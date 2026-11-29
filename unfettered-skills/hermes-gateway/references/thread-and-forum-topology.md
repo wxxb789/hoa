@@ -19,7 +19,7 @@ agent:<ns>:<platform>:<chat_type>[:<chat_id>][:<thread_id>]
 所以并发能力来自 thread，不来自频道数量；加频道只是把上下文再切一份，不放宽任何上限。
 
 thread 名（auto-thread 从消息首行取，截 100 字符）= 任务名 ⇒ **首行就是任务标题**。
-让 owner 首行写 `[type] slug`（`[dev] funnysharp 0036` / `[fix] dreaming cron`），侧边栏即任务索引。
+让 owner 首行写 `[type] slug`（`[dev] <project> 0036` / `[fix] dreaming cron`），侧边栏即任务索引。
 
 ## 帖里存了什么 vs 每次 run 加载什么
 

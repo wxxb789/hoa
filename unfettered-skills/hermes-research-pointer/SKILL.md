@@ -1,5 +1,5 @@
 ---
-name: hermes-nana-research
+name: hermes-research-pointer
 description: Use when working on <research-repo> (NRS) outside its repo.
 version: 1.0.0
 author: Zoe
@@ -30,7 +30,7 @@ methodology. Read the repo files themselves instead of copying their content in 
 ## Ownership boundary (do not conflate repos)
 
 - `<research-repo>` = 配偶 Nana 的研究仓库，研究方法、控制记录与产出归它。
-- `<notes-repo>` = owner 个人 Notes 仓库（personal notes + `<notes-vault>/`，其中 `<notes-vault>/<work-tag-a>/` 是工作笔记）。它有自己的 vault 契约和 `thoughtscape-sync` 自动提交。
+- `<notes-repo>` = owner 个人 Notes 仓库（personal notes + `<notes-vault>/`，其中 `<notes-vault>/<work-tag-a>/` 是工作笔记）。它有自己的 vault 契约和 `<notes-repo>-sync` 自动提交。
 - Nana 研究产出去 <research-repo>；个人/工作笔记去 <notes-repo>。两者不互相写入，也不共用 skill 放置规则。
 
 ## Route (load only what the task needs)

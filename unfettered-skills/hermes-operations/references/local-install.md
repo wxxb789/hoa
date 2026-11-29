@@ -161,7 +161,7 @@ these are the numbers of record, written by `~/.hermes/scripts/sync-litellm-cata
 | [ops] obflow-daily-exhaust | `20 23 * * *` | `discord:${HERMES_DASHBOARD_CHANNEL_ID}` | `obflow-daily-exhaust-cron.sh` |
 | [ops] dreaming: optimistic promotion + weekly digest | `0 4 * * 1` | `local` | `dream-optimistic-promote.py` |
 | [bot:default] tasks board watch | `*/30 * * * *` | `discord` | `tasks-watch.py` |
-| [task] passquest conductor watch | `every 20m` | `discord:${HERMES_DASHBOARD_CHANNEL_ID}` | `passquest-conductor-watch.py` |
+| [task] <project> conductor watch | `every 20m` | `discord:${HERMES_DASHBOARD_CHANNEL_ID}` | `<project>-conductor-watch.py` |
 | [review] free-pool routing 两周复盘 | `30 9 24 11 *` | `discord` | `agent` |
 | [ops] hoa catalog sweep | `0 4 1 * *` | `discord:${HERMES_DASHBOARD_CHANNEL_ID}` | `hoa-catalog-sweep.sh` |
 

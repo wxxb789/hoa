@@ -672,7 +672,7 @@ runs: prompt text, toolsets, schedule, model, deliver target, retention, deletio
   Cron passes because it has no `PYTHONPATH`. Run project-env commands as
   `env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV uv run --project <p> python …`; when a scheduled
   wrapper's own gate can be invoked from a session, sanitize inside the wrapper too (done for
-  `thoughtscape-sync.sh`, 2026-11-14).
+  `<notes-repo>-sync.sh`, 2026-11-14).
 - **A scratch TMPDIR under `~/.hermes/cache/...` breaks AF_UNIX-socket tests.** The session scratch
   path is long, and Unix socket paths cap at ~108 bytes, so `tmux`/socket-based tests fail as if the
   code were broken. Re-run with a short `TMPDIR=/tmp/x` before believing a failure.
@@ -682,8 +682,8 @@ runs: prompt text, toolsets, schedule, model, deliver target, retention, deletio
   profile jobs through `agent-dispatch.py start`, which resumes the printed session id instead of
   resending the work; a run may reach attempt 3 and still finish.
 - **Never archive or delete a host script on a literal-name scan alone.** `repo-sync.sh` invokes its
-  workers by *computed* name (`script="$SCRIPTS_DIR/${repo}-sync.sh"`), so `thoughtscape-sync.sh` and
-  `nana-research-sync.sh` scan as "referenced nowhere" while every 2-hourly sync needs them. Before
+  workers by *computed* name (`script="$SCRIPTS_DIR/${repo}-sync.sh"`), so `<notes-repo>-sync.sh` and
+  `<research-repo>-sync.sh` scan as "referenced nowhere" while every 2-hourly sync needs them. Before
   moving a script: (1) build the corpus from `scripts/**`, every cron store's full job JSON, systemd user
   units, `~/claw/tools` + `~/claw/AGENTS.md` + `references/`, and the repos' `.harness`/`.agents` — the
   docs corpus is easy to forget and it is where the sync chain is described; (2) grep for computed-name

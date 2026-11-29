@@ -30,12 +30,12 @@ Obsidian vault, and routing material between `~/claw`, <notes-vault>, and <resea
 
 1. **<notes-vault> is a subdirectory of the <notes-repo> repo** (`~/repos/<notes-repo>`, single `.git`,
    remote `<owner>/<notes-repo>`) — never treat it as its own repo. Write the working tree only;
-   commit + push belongs to the `[ops] repo auto-sync` cron (`~/.hermes/scripts/thoughtscape-sync.sh`,
+   commit + push belongs to the `[ops] repo auto-sync` cron (`~/.hermes/scripts/<notes-repo>-sync.sh`,
    every 2h at :15). Never hand-commit and never pre-stage the index — the sync script refuses a
    pre-staged index and fails closed. When content must land now, invoke the script yourself
-   (`bash ~/.hermes/scripts/thoughtscape-sync.sh`): it runs the same scope/size/validate/secret
+   (`bash ~/.hermes/scripts/<notes-repo>-sync.sh`): it runs the same scope/size/validate/secret
    gates and pushes, so it is not a bypass. Verify with the run's appended `OK pushed <sha>` line in
-   `~/.hermes/logs/thoughtscape-sync.log` plus `git status -sb` showing no divergence from
+   `~/.hermes/logs/<notes-repo>-sync.log` plus `git status -sb` showing no divergence from
    `origin/main` — exit code alone is not proof.
 2. **New files sync only under the allowlist roots**: `garden/ gtd/ journals/ sources/ templates/ <work-tag-a>/
    prompts/ bases/ assets/ .agents/ .harness/ .docs/ .obsidian/` (paths relative to `<notes-vault>/`).
@@ -46,7 +46,7 @@ Obsidian vault, and routing material between `~/claw`, <notes-vault>, and <resea
    not the live artifact), the structure audit, scope/size, the staged secret scan. **Advisory = a verdict
    that moves when the owner's real data or a freshly-imported file moves** — the fin suite loads the live
    portfolio snapshot, lint judges whatever mirror was just imported — so `sync_warn` logs it, prints
-   `thoughtscape-sync WARNING: <stage>: <first lines>`, and lets the run continue. Both helpers live in
+   `<notes-repo>-sync WARNING: <stage>: <first lines>`, and lets the run continue. Both helpers live in
    `~/.hermes/scripts/lib/git-sync-common.sh`; the warning keeps its **own**
    `~/.hermes/cache/sync-state/<name>.warn` and delivers once per distinct finding (signature = first 12 hex
    of the md5 of the message, so a new defect re-alerts while `suppressed duplicate warning` marks a repeat);
@@ -257,7 +257,7 @@ Obsidian vault, and routing material between `~/claw`, <notes-vault>, and <resea
     fixed order (`.harness/tests` → `.harness/fin/tests` → `vault.status` → markdownlint) and the run stops at
     the first red one, so a red `fin` hides a red markdownlint. A stage line that *changes* between ticks
     means the earlier gate healed or a new commit entered the tree — never that the same failure mutated.
-    Read `~/.hermes/logs/thoughtscape-sync.log` first: `FAIL(<sig12>)` is a hash of the failure message, so a
+    Read `~/.hermes/logs/<notes-repo>-sync.log` first: `FAIL(<sig12>)` is a hash of the failure message, so a
     changed signature is a **different** failure (and therefore a separate alert), while the matching
     `suppressed duplicate alert` line means that tick equalled the already-notified failure, not that the tick
     was healthy. `~/.hermes/logs/ops-alerts.log` gives the alert timeline. Then run every gate by hand before

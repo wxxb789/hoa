@@ -41,7 +41,7 @@ Forum channel `#tasks` = `${HERMES_TASKS_FORUM}`（guild `zoe/home` = `${DISCORD
 
 ## 用法约定
 
-- 一个帖 = 一个跨天任务。标题 `[类型] slug | 执行者`，例如 `[dev] funnysharp 0040 | OMP`。
+- 一个帖 = 一个跨天任务。标题 `[类型] slug | 执行者`，例如 `[dev] <project> 0040 | OMP`。
 - 首帖第一行给**结论/验收标准**，不要过程；过程留帖内后续回复。
 - 状态流转靠标签：`wip` → `blocked`（帖内写卡在哪、要 owner 做什么）→ `review` → `done`。
 - 建完必须回报帖链接；不要静默建帖。
