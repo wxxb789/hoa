@@ -135,7 +135,13 @@ When it trips, do not raise the cap. **Supersede the increment:** close the bran
 first, so nothing becomes unreachable), keep its review log as an adversarial-shape corpus, and rewrite the
 contract to the smallest unit that can still prove the idea end to end — **one reference route, not five** —
 then fan out one route per later increment. Verified numbers are the argument: a loop whose reviewed diff went
-191 KB → 1.47 MB with zero clean rounds in 19 tries is not one round from converging.
+191 KB → 1.47 MB with zero clean rounds in 19 tries is not one round from converging. Two facts decide the
+re-cut's price, so establish them before writing it: **what actually landed on `main`** (an unmerged branch's
+net additions are not there to delete, so the deletion half of the re-cut is often zero) and **whether the
+next unit is a feature increment or the cascading machinery itself** (move that out, one concern per PR, and
+freeze the judge read-only). Close the PR with the trip conditions and the per-round series in a comment, not
+silently — otherwise the next session reads it as a flaky-CI close and re-attempts the same increment.
+Procedure: [`references/superseding-an-increment.md`](references/superseding-an-increment.md).
 
 ## The patch-to-pass loop
 

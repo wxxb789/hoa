@@ -256,7 +256,12 @@ gates, same caps — the plan document plus the PR description carry the clauses
   which is exactly the evidence the narrowed replacement has to be red against. Tag the head first
   (`git tag archive/<goal>-pre-<fork> <sha>`), push the tag, and delete the branch only once the tag is on the
   remote; then keep the superseded attempt's review log as the corpus of negative cases, carrying them into the
-  narrowed contract as **must fail without the mechanism / pass with it** rows rather than as prose.
+  narrowed contract as **must fail without the mechanism / pass with it** rows rather than as prose. Close the
+  pull request **with the trip conditions and the per-round series in a comment**, not silently: a bare close
+  reads to the next session as a flaky-CI close and gets re-attempted. Then re-scope the replacement against
+  what actually **landed on `main`** — an unmerged branch's net additions are not there to delete, so the
+  deletion half of the re-cut is frequently zero and the replacement is small. Procedure:
+  `root-cause-consult` → `references/superseding-an-increment.md`.
 - **When two forks have not closed the loop, decompose the goal along its proof obligations — and land the
   verifier first.** A goal that has already survived a narrowed restart and an instrument change is too large
   for one contract to judge: split it into ordered increments, one per proof obligation, ordered so the

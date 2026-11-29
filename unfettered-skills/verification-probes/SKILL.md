@@ -399,6 +399,18 @@ an inline foreground cell, so a timeout cannot strand the tree on the base revis
 commit** the round: `HEAD` is the pre-fix revision only while the fix is uncommitted, so once it is committed
 name the previous head explicitly (`git show <previous-head>:<path>`).
 
+**A pin over a generator and its committed baseline is two runs, and the baseline's digest is read again every
+round.** The **default** invocation must leave the frozen tree byte-identical (`sha256sum` before and after,
+plus the tool's own "left untouched" line), and the **opt-in** invocation must reproduce the committed
+artifacts byte for byte: the first is what shows the baseline is not rewritten by accident, the second that it
+is not unfalsifiable either, and a baseline that fails either half is not a baseline (design rules: skill
+`mechanical-gate-design` §6). Then re-read those digests on the fix head whenever the round touches the code the
+baseline judges — equal digests across the two heads is the evidence that the round repaired the writer instead
+of moving the judge, and a digest that moved is a finding about the **round**, not about the values. Take the
+control the same way as any other pin: the mutation that must be caught (a generated identity shortened to one
+character) run against the fix's test **and** against the pre-fix test from `git show <previous-head>:<path>` —
+pre-fix green is what proves the hole was real, and the fix's red must quote the raw count.
+
 Read *how* it failed. A signature mismatch (`takes 2 positional arguments but 3 were given`) proves
 incompatibility, not that the assertion catches the defect — acceptable as a first cut, and it must be
 reported as such rather than as "the test fails without the fix".
@@ -828,7 +840,13 @@ consumer honoured it.
   happen to have, and scrub the ambient environment before concluding anything: a `PYTHONPATH` / `PYTHONHOME`
   / `VIRTUAL_ENV` exported for a different checkout re-points the imports and turns a healthy gate red —
   re-run as `env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV <runner>`, and the failure that survives that is
-  the artifact's.
+  the artifact's. **The tell covers the invocation too, not only the interpreter.** A tool path resolves
+  against the cwd *you* are in, so a package or entry point composed from the repo layout (`go run ./<pkg>`
+  from the module root, for a package the suite legitimately runs as `./<pkg>` from a subdirectory) exits
+  non-zero with **no** output, and reading that silence as "the tool does not do this" is a verdict about a
+  probe that never reached its subject. Copy the invocation out of the suite that already runs it
+  (`grep -n 'go run\|python -m' <test>`) instead of rebuilding it, and read the command's own stderr before
+  any conclusion.
 - **A scenario whose setup silently no-ops passes for a reason unrelated to the rule.** Matrices assembled
   from chained one-liners are where this hides, because the setup commands are quiet: a `git commit -q` with
   nothing staged prints *nothing to commit* and exits non-zero, so the "foreign commit at HEAD" scenario ran

@@ -71,7 +71,14 @@ Obsidian vault, and routing material between `~/claw`, <notes-vault>, and <resea
      `_index.md` per domain, linked once from the domain `_index.md`.
    - `gtd/<area>/` — commitments and projects. A project that owns more than one file (a topic pool, per-item material, a plan) becomes a DIRECTORY `gtd/projects/<slug>/` whose `_index.md` carries the project frontmatter (`type: project`, `status: active`) so the active-projects Base still lists it, plus a placement table saying which subdirectory holds what and who writes it. Dated machine-written files live in subdirectories (`topics/`, `facts/`), never loose at the project root.
   - `sources/<topic>/` — raw originals + a provenance README (origin path, ingest date, limits).
-   - `.harness/` — executable control scripts (finance capture, ledger generators), not garden.
+    **A personal capture lane routes by KIND, not into one bucket**: a commitment becomes a
+    `- [ ] … #gtd/inbox` line in the day's journal note (that is the form the Tasks query behind the GTD
+    attention inbox reads — a plain bullet or a prose sentence is invisible to it), an idea stays a listed
+    *candidate* in the note, and work material goes to the weekly note's marked block (rule 13). One
+    bucket for everything loses exactly the aspect the later reader came for. **A request addressed TO the
+     agent inside a channel it does not reply in is a commitment too** (a capture/journal channel is exactly
+     that place) — extracted into the inbox lane it survives; left as prose only, it dies with the day.
+  - `.harness/` — executable control scripts (finance capture, ledger generators), not garden.
 6. **Naming pitfalls**: the interview domain is `interview-prep`, not `interview` (a classifier that
    emits `interview` creates a ghost top-level domain); kebab-case ASCII or Chinese filenames both
    valid; no catch-all status dirs (`draft/`, `todo/`); `garden/` rejects active `type: project`
@@ -199,6 +206,20 @@ Obsidian vault, and routing material between `~/claw`, <notes-vault>, and <resea
     verbatim: exactly one file per run, kebab-case name, headings + lists only, no frontmatter, no index
     page, no orphan wikilinks.    A producer left writing loose files, or with a catch-all name, blocks the
     ENTIRE next sync batch — including unrelated finance/ops content.
+    **The same sweep applies when the producer is RENAMED, not just retargeted — and its address points are
+    wider than the three above**: the platform object the owner sees (Discord channel name + topic, one
+    `PATCH /channels/<id> {"name","topic"}`), the artifact-name convention the producer itself emits (a daily
+    post title), the **machine-owned section heading inside the destination file** — a literal constant in the
+    writer script (`SECTION` / `PROMPT`), so renaming a section is a script edit first and a file migration
+    question second — the launcher scripts' docstrings, the cron job's display `name` (`cronjob_manage update`;
+    nothing reads it, so a stale name is pure confusion at the next audit), the task/living README, and the
+    fact-layer entry that records the surface. Verify the whole rename in one pass, not by eye: `grep -rn
+    '<old literal>'` over the producer's scripts → 0 hits; re-run the **idempotent** open/create command and
+    require its own "already open" answer (a thread created here is the tell that the day key changed);
+    `--dry-run` the writer and read the new heading/prompt back out of the emitted payload; and count the
+    existing destination files carrying the old literal — **0 means no migration**, so report that instead of
+    planning one. Never leave the vault-side literal changed while the emitter's constant still writes the old
+    one: the section then splits in two and both halves look edit-worthy to the next reader.
     When that producer is also under a capacity policy (a pool that must not grow past N), the verdict
     arrives as a token computed by its own collector script, and the human-owned index — the table whose
     rows are counted — stays outside its write scope: candidates land in the dated file and promotion into
@@ -211,7 +232,17 @@ Obsidian vault, and routing material between `~/claw`, <notes-vault>, and <resea
     file's own generator (the daily-note exhaust writer) runs in between. **And the producer must exclude its
     own output from what it ingests**: a collector that re-reads the channel it posts receipts into records
     those receipts as content, so filter by author id and never by prompt text — a new receipt wording reopens
-    it silently. Keep the ingest target env-overridable (`<X>_VAULT=<scratch>`) so the whole chain can be
+    it silently. **An enrichment pass is a second stage, and the managed section still has ONE writer.** The
+    collector renders the section from the enrichment stage's cache; the enrichment stage writes the cache and
+    the other lanes (weekly note, inbox task line, read-later), never the section — two writers of one managed
+    section is the split-section failure with extra steps, and it survives every gate. Inside the section, put
+    the machine-owned part (the digest) FIRST and the verbatim/last-part LAST: a re-render that anchors on "up
+    to the next heading" stops at the first heading it meets, so a digest appended after the verbatim block
+    truncates the verbatim tail on the next tick instead of erroring. The enrichment stage must also stay out
+    of the lanes whose admission it cannot satisfy — a classifier may LIST an idea as a candidate, never create
+    the note, because `garden/` admission needs a `goal_id` no model can pick (rule 6) — and it must expose a
+    stub seam (`<X>_ORG_STUB_JSON`) so a fixture-vault test can drive the whole chain with the model off the
+    test path. Keep the ingest target env-overridable (`<X>_VAULT=<scratch>`) so the whole chain can be
     driven against a fixture vault, and delete that fixture's test rows and scratch artifacts afterwards: a
     stash left in the real daily note is the one failure the gates cannot see.
 14. **Material lives in the vault; only the finished artifact goes to its publication repo.** 选题、计划、

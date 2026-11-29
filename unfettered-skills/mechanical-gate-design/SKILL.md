@@ -195,6 +195,16 @@ A guard buried in a CLI handler is tested only by accident.
   mutation that turns it red — and with no change to the implementation at all. State in the checker's own file
   that it is frozen for the remainder of the series, and give the pipeline a signal that blocks a round whose
   diff touches it; the lock is what lets every later "the artifact is well-formed" claim mean something.
+- **The freeze holds only while the ordinary action cannot rewrite it — put the baseline's generation behind an
+explicit flag.** A committed golden artifact, a pinned digest or a generated fixture tree is unfrozen the moment
+its own tool rewrites it, and both halves of that are self-inflicted: the generator's **default** run writes the
+frozen tree, so the repair path and the verification path are the same command and one writer regression turns
+both green; and the mismatch message names regeneration as the remedy, which teaches the next operator to move
+the judge instead of the code. Make writing the baseline opt-in behind a flag, have the default run print that
+the frozen tree was left untouched, and word the mismatch text as what a rewrite actually is (a deliberate,
+disclosed act) rather than as a suggested command. Then pin the pair — the default run leaves every frozen file
+byte-identical, the opt-in run reproduces the committed tree byte for byte — because a baseline nobody can
+re-derive is unfalsifiable and one that is rewritten by accident is not a baseline.
 - **An assertion that cannot fail is not a pin, and a rewrite can delete one without moving the count.**
   The expected side must come from the contract's own literal, never from the collection under test:
   `assertEqual(len(set(d)), len(d))` on a `dict` is true for every input — `set(d)` is built from `d`'s own
@@ -396,6 +406,16 @@ and its FAIL sends the next session hunting a defect that does not exist.
   pinned digest of the file, is green on one platform leg and red only on the translating one. State
   `newline="\n"` beside the encoding, or compare parsed content; a byte contract that moves with the host
   is not a contract (mechanism: skill `code-review-gates`, reference *platform-premises*).
+- **The mirror of that bullet: an anchor read *after* a normalization passes every value the normalization
+touches.** When a comparison substitutes generated or host-specific values out of the artifact before matching
+it against a frozen baseline (a random id, a timestamp, a scratch path), read the anchors — the byte count, the
+whole-file digest, a per-line digest — on the **raw** bytes first. Checking only the normalized form lets a
+value of the wrong *length* pass, because the substitution replaces whatever it finds and the frozen side is
+then compared against the substituted result rather than against the bytes. Narrow the substitution to the
+field it is about (the `"turn_id":"<id>"` byte pair, never the first occurrence of the quoted id anywhere on
+the line), count the substitutions, and fail on any occurrence left unsubstituted — a line the normalizer
+refused to handle is a pass it granted itself. Prove it with the degenerate value: a one-character replacement
+must go red, and the diagnostic must quote the **raw** count.
 - **Take each check's baseline immediately before the step it measures.** A baseline captured before an
   intervening write turns a correct rollback or restore into a FAIL. Sharing one baseline across a
   sequence of mutating steps is what produces it; recompute per step.
