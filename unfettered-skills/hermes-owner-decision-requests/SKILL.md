@@ -114,7 +114,13 @@ goes on the list.** A plausible-sounding lever that the mechanism cannot support
 "essential only" set still contains the very skill being duplicated) is worse than an omitted option:
 the owner picks it, and the round costs a second round plus a correction. When the check is cheap
 (source read, one grep, a dry run), do it before writing the options; when it is not, write the option
-as `needs a probe: <what would prove it>` instead of asserting the outcome.
+as `needs a probe: <what would prove it>` instead of asserting the outcome. **Ask the executor, not only
+the source:** when the option would be carried out by a script, gate or CLI, its own acceptance list is
+the cheapest authority and answers in one call — `--help`, the header comment, the numbered criteria
+("records evidence but blocks merge"; an opt-out that accepts only the *absence* of a marker). A lever the
+executor refuses is not an executable option no matter how sensible the intent, and when it turns out to be
+the executor of a letter the owner already gave, the correction follows the already-picked rule above: the
+refusal quoted in one line, the intent kept expressible, and a re-ask before anything lands.
 
 **An option that names a party — a team, a vendor, a site owner, another service's maintainers — is priced
 against that party's real relationship to the work, never against an artifact that merely mentions them.**

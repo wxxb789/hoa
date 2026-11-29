@@ -51,6 +51,22 @@ capability layer before any of the mechanism detail.
 7. **Mark the epistemic level.** `Fact` = read in source at `file:line`; `Inference` = read in docs
    only; `Judgment` = our comparison. Never present a documented policy as observed behaviour.
 
+## Delegating the review to a model lane
+
+The judgement can be produced by a named model lane (launch it with `gdd-route-omp`; write the brief per
+`multi-model-generation-pipeline`). Three things change when it is delegated:
+
+- **Require `file:line` for their tree and a path for ours**, so every claim is checkable in one pass and
+  a wrong reading is distinguishable from a different judgement.
+- **Order its two jobs: independent first, review of our prior analysis last.** A second model asked to
+  revisit a review we already wrote must reach its own conclusions from the source *before* it reads that
+  analysis, then list agree / disagree / omitted. The increment is usually exactly that disagreement list —
+  an over-claimed gap or a mis-diagnosed weakness in our own stack sends the follow-on plan the wrong way,
+  so surface it in the chat reply instead of burying it in the artifact.
+- **Spot-check the lane's claims about our own tree** (the hooks directory, which plugins are enabled, the
+  files it says are missing) before relaying them as fact: a clean-context lane reads our paths but does not
+  know our runtime.
+
 ## Pitfalls
 
 - **Leading with mechanism detail earns "你说人话".** The owner's first question is what the thing

@@ -165,6 +165,46 @@ one. Identify it before touching anything:
 Then stop or adopt — never write into a checkout a live lane is using. Report the collision with the
 evidence (HEAD drift, mtimes, session id) and hand the item to the owning lane.
 
+**Serialize on a live reader too, not only on a live writer.** A read-only lane (a review, an audit, a probe
+run) issues its inspection commands over minutes, so a writer that starts into the same checkout mid-way
+leaves that verdict describing no single tree — the reader copied its diff at dispatch while the files it
+quotes changed underneath it, which makes the report ungradable rather than merely stale. Wait for the reader
+to exit before dispatching a writer into that checkout, and treat any verdict whose measured head you then
+changed as void: the fix push invalidates it, so it cannot be reused as the merge marker.
+
+**A reader's "settled" is a fact about the reader's loop, not about the target.** A status wait written by hand
+can end on its first iteration and still look conclusive: the forge CLI exits nonzero while a check is
+pending, so a captured read with stderr dropped parses as "nothing pending". Verify the reader's own exit
+condition against the target's current state before you act on its verdict, and prefer a bundled watcher to a
+one-off loop.
+
+## The shared surface may not be a repo at all
+
+A host script tree (`~/.hermes/scripts/`), a generator, a config or a `.env` a live job reads: several lanes
+edit these too, and none of the git commands above applies to them. The discipline does not change — only the
+commands do.
+
+1. **Detect by mtime against your own turn, then name the writer.** `ls -la <script>` (a mtime minutes old that
+   you did not cause), the backup the peer took beside it or in their task dir
+   (`~…/tasks/<date>/<task>/backups/<name>.<ext>.<YYYYMMDDTHHMMSS>`) — a timestamped backup *is* attribution,
+   and its parent path names the lane — then `grep -rl '<script name>' ~/…/tasks/*/` and a session search on
+   the changed concept. A task dir holding **only** `backups/` (no status, no brief) is a lane mid-flight, not
+   a finished one: its edit is applied but unrecorded, so nothing else will explain the breakage to you.
+2. **Never revert a peer's half-applied edit — complete it through the seam their own code opened.** The edit
+   that broke the consumer is usually the one that *introduced* the indirection its fix needs (a new env/config
+   lookup, with no value supplied yet). Restoring the previous literal starts a write-war over a change that is
+   the intended direction, and re-implementing it in your own copy forks the file. Supply the missing value
+   where *their* reader looks — the config file, `.env`, the job's own environment — and leave their code as the
+   single implementation of the indirection.
+3. **Verify through the consumer, not through the diff.** A shared script can import cleanly while resolving a
+   required value to the empty string; the breakage appears only when the entry point builds a path, URL or
+   argv from it. Run the consumer's own entry point once before you report anything, and print the **resolved**
+   values — "the file is syntactically fine" is not a verification of a refactor (`hermes-cron` rule 38).
+4. **Report the collision as a finding with the attribution and your repair.** This is the deliverable, not a
+   silent fix: the lane that owns the change needs to know its in-flight state broke a live consumer, and the
+   next session needs to know why a value appeared in a config file nobody mentioned. Name the lane, the file
+   and the timestamped backup that identified it.
+
 ## A shared append-only ledger has no lock
 
 Decision logs, run ledgers and evidence indexes are appended to by every lane, and none of them takes a lock.

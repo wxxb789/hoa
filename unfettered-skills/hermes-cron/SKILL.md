@@ -230,6 +230,17 @@ Create, audit, and repair scheduled jobs — including watchdogs that must stay 
     producer's chat. The consumer must treat a missing/empty file as "nothing today" so a silent
     producer is a no-op rather than a failure, and the producer must overwrite its handoff each run —
     appending leaves a resolved blocker resurfacing for days.
+    **When that handoff file is the input to a content-hash cache, hash the CONTENT, not the file.**
+    The overwrite-each-run producer stamps a fresh envelope into the file (a fetch timestamp, a run
+    counter), so a consumer that keys its model call or its dedupe on `sha256(file)` sees a change on
+    every tick and redoes the expensive step on identical input — and with a non-deterministic model the
+    output then flaps between runs. Cut the file at the payload heading and hash only the tail
+    (`text.split("## <payload heading>", 1)[-1]`). **And mirror the producer's window in the consumer**:
+    a producer that processes `[today, yesterday]` (the shape that catches a post landing after the day's
+    last run) paired with a consumer that defaults to today enriches yesterday never, because no later run
+    names that day again — take the window from the producer's own argument parsing, not from the job's
+    schedule. Chain both stages in ONE launcher so the consumer cannot be forgotten at wiring time, and
+    keep the chain silent when the producer found nothing.
 
 24. **A script job that shells out to an interpreter must pick it by capability, not by version or path.**
     "Newest `python-*` under the tools dir" selected an interpreter that lacked the dependency the job's
@@ -434,6 +445,22 @@ Create, audit, and repair scheduled jobs — including watchdogs that must stay 
     (a prebuilt index file that only a hand-run script refreshes is a stale cache: it resolves nothing for
     newer items and the brief loses its links with no error, so print the run's own resolution rate) — in
     `references/script-briefs.md`.
+
+38. **A config value that resolves to an empty string is a silent misconfiguration — assert it at startup, and
+    never let the next tick be your test.** A script whose settings come from env or a dotenv file, with no
+    default, builds a wrong path, URL or argv out of `''` and then fails somewhere unrelated (measured: a
+    resolved-to-empty channel id turned a guild lookup into `/guilds//threads/active` and a platform 404, which
+    reads as an API fault and sends the reader to the transport layer). Three consequences:
+    - **Fail closed at startup for any key with no sane empty value**, naming the key and every place you looked
+      for it — never proceed into a request with a hole in it.
+    - **A set-but-empty variable in the process env shadows the file fallback.** A `get(key, default)` whose
+      default is only reached on *absence* returns `''` when the variable is exported empty, so a lookup that
+      reads env-then-file must treat `''` as absent for keys the file may legitimately carry.
+    - **An edit to a script a cron job runs is unverified until you exercise it in the same session.** Run the
+      job's own command — or the consumer's entry point, under its no-side-effect switch when it has one
+      (`repo-automation-publishing` rule 9) — and print the **resolved** values; a clean import that resolves a
+      required value to `''` is exactly the case that ships, and a scheduled script's first real signal is
+      otherwise a tick away and arrives looking like an unrelated API error.
 
 ## Portfolio and redundancy audit
 
