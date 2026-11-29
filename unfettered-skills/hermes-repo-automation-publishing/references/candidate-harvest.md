@@ -26,6 +26,10 @@ ever sees candidates.
 - **Private identifiers** (owner handle, private repositories, host names) are substituted from the local
   `[redactions]` map, in the landed copy only. A token with no mapping parks the candidate: the map is
   written down by the operator, so it stays a substitution rather than a replacement invented at check time.
+- Identifiers also occur in **compound** forms (`<name>-sync.sh`, `<name>-conductor-watch.py`,
+  `<owner>/<name>`). The matcher must find a name *inside* a hyphenated identifier, not only as a standalone
+  word: word-boundary matching passes `X-sync` forms through both the substitution and the park screen
+  untouched, which is how a private name reaches the published copy.
 
 ## Pitfalls (each one cost a debugging session)
 
@@ -42,3 +46,11 @@ ever sees candidates.
   the lock fd is never released and every later run is a silent no-op.
 - A run killed by a timeout or SIGKILL skips its `finally` and leaves a worktree behind; the next run's
   `prepare_worktree` clears it, so no manual cleanup is needed.
+- **The landed copy is not the only public surface.** A pre-push gate reads a *diff*; an identifier typed
+  into a commit message, PR title/body, branch name or tag is published just the same and passes the gate
+  unseen. Hold the metadata to the same discipline as the file.
+- **`~/.hermes/scripts/` is chezmoi-managed, and its source is rebuilt from *live*.** The scripts this
+  feeder and its publisher run are materialised from `~/.local/share/chezmoi/.../scripts/`, and the host's
+  6h config autosync regenerates that source **from the live files** before publishing it. So edit the
+  **live** file and mirror the same bytes into the source (or `chezmoi apply`) — a change applied to only
+  one side is reverted by whichever rebuild runs next.

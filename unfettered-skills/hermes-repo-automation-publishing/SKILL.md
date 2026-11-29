@@ -257,6 +257,36 @@ semantics that make the automation safe to leave unattended.
       refusal, then run it again and require silence (a clean tree must be a no-op, not a per-tick rewrite).
       Recipe and the reconcile ordering: `references/git-delivery-engine.md` → *Wedge*.
 
+19. **A publisher whose destination is public owns the private-identifier gate — that repo's own CI is not it.**
+    Read what that CI actually scans before trusting it: it normally runs *after* the push and looks for
+    secrets, host paths, e-mails and IPs — never private repo names or personal handles — so the leak is
+    already on the public remote and in its history by the time anything reports, and the only cheap moment
+    to stop it is the publisher's own pre-commit step. Run the gate there, at the same point as the staged
+    secret scan, over the **staged set only**, with the same fail-closed idiom: on a hit `git reset` the
+    index, leave the working tree for a human to desensitise, and fail the run naming the finding. A gate
+    script that exists but is never invoked from the loop is a green light with extra steps.
+    - **Exercise the wiring with a staged fixture, never by running the publisher.** Stage a throwaway file
+      carrying a known private token, run the exact command the loop will run, require a non-zero exit plus
+      the index reset; stage a clean file and require zero; then unstage and delete the probe and assert
+      `git status --porcelain` equals its pre-test value. No commit, no push.
+    - **A scanner that prints only its first N findings cannot be used to inventory them.** A
+      whole-tree/whole-history run truncates its printed list, so the paths you most need — the ones
+      sorting last, or an entire subtree — never appear, and a `grep` over that output reads as "clean".
+      Read the token set *out of the gate script* and scan the target tree directly instead.
+    - **An already-public leak is a decision, not a cleanup.** Desensitising the current files publishes a
+      fix commit while the names stay in the branch's history; rewriting a public branch's history is
+      destructive and a separate owner call. Report the inventory with the two options and let the owner
+      choose — never force-push a public repo on your own initiative, and say plainly when an option you
+      proposed earlier underrated the finding.
+    - **The matcher tokenizes, and it catches a name carried inside a compound.** A screen built on a word
+      boundary is an incomplete model of the text: `name-sync.sh`, `owner/name` and a key with a suffix all
+      carry the name while matching nothing, so the substitution and the refusal pass them through together
+      — the owner's standing rule is a parser or tokenizer over a pattern wherever the artifact has a
+      grammar (rule and mechanism: skill `mechanical-gate-design` §15). Screen the **changed** set, not the
+      tree: this gate is change-scoped, so a whole-tree inventory reports collisions from unrelated content
+      — a lockfile or fixture entry that happens to equal a denylisted word is not a leak, and the fix is
+      never to allowlist the token that also names something private.
+
 ## Decided-flow variant: direct push to the default branch
 
 A repo's operating contract may decide the automation **owns** its default branch — typically because the
