@@ -1307,7 +1307,7 @@ to re-link them.
 
 ## 2026-11-13 — the ledger gets its landing row, and the protocol loses two phantom commands
 
-Field audit of four consumer repos (`anc`, `funnysharp`, `passquest`, `symmetry`) against
+Field audit of four consumer repos (`anc`, `symmetry`, and two others) against
 `~/.local/state/gdd/ledger.tsv`: 36 rows, **zero** `verify`/`review`/`gates`/`pr`/`merge`/`done`
 entries, `pr`/`rounds_*`/`findings` columns empty throughout, and four goals whose recorded `head_sha`
 was the tree *before* the final stage. More than 80% of merged PRs were absent from the ledger.
