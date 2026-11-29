@@ -57,7 +57,7 @@ unrelated credentials.
 Review generated paths/diff, run source secret/data-plane scans, apply, and run the repo verification
 gate. Compare live targets with the pre-apply snapshot to prove retained defaults and unrelated data.
 For this installation the existing autosync entry point is
-`~/.hermes/scripts/dotclaw-autosync.sh`; inspect its auto-commit scope and invoke it only when pushing
+`~/.hermes/scripts/<private-repo>-autosync.sh`; inspect its auto-commit scope and invoke it only when pushing
 is authorized. It regenerates, applies, verifies, commits and performs a non-forced push.
 
 After push, compare local HEAD with `git ls-remote origin refs/heads/<branch>`, check Git and chezmoi

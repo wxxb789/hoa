@@ -19,9 +19,9 @@ When the owner wants to back up or sync the Hermes **setup** (config, skills, sy
 ## The sanctioned sync pipeline (<private-repo> / chezmoi)
 
 Config-plane changes on this host are committed by the cockpit autosync, not by hand:
-`~/.hermes/scripts/dotclaw-autosync.sh` = regenerate source from live (`tools/sync-from-live.py`) →
+`~/.hermes/scripts/<private-repo>-autosync.sh` = regenerate source from live (`tools/sync-from-live.py`) →
 `chezmoi apply --force` → `tools/verify.sh` gates → `git add` → safety gates → commit → fast-forward push.
-A `dotclaw-autosync.timer` (every 6h) runs it; a manual run is the normal close-out after config work.
+A `<private-repo>-autosync.timer` (every 6h) runs it; a manual run is the normal close-out after config work.
 
 - **Never hand-edit `home/private_dot_hermes/`** — it is generated. Edit live, then run the script.
 - Gates you must not "fix away": staged credential/data files are refused (`.env`, `auth.json`, `*.db`,

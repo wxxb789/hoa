@@ -180,7 +180,7 @@ Order inside the script matters:
 5. Commit **only if** `git diff --cached --quiet` is false; then `git push origin main`.
 
 Idempotency proof: run the service twice — the second run must log `no changes` and leave HEAD
-unchanged. A failed run is journal-only (`journalctl --user -u dotclaw-autosync.service`); it never
+unchanged. A failed run is journal-only (`journalctl --user -u <private-repo>-autosync.service`); it never
 leaves a half-committed repo.
 
 **The literal gate scans the whole tree: one personal/host identifier freezes every pending change.**
