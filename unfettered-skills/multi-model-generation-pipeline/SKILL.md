@@ -124,6 +124,15 @@ as content, and never diagnose it as an upstream outage before checking the sess
   rather than resubmitting the same one: breadth x tool count is what ran out, and the same prompt tends
   to die at the same point. Resubmitting once is a fair transient check; twice is a habit that burns an
   hour.
+- **A lane wedged on one non-terminating command is the opposite shape: nothing is being spent, the tool
+  call simply never returns.** Decide it by the event log's *growth over a window*, never by liveness —
+  a process check shows a wedged lane and a working one identically. When the last recorded tool call is an
+  unbounded recursive search (a bare `grep -rn <needle> ~`, an `rg`/`find` over the whole home), the host's
+  large repo set and skills tree are what make it hang: kill it and relaunch on the *same* model and effort
+  setting with the prompt hardened — name the search roots you want, or require locating a file by name
+  under one bounded directory — and pin the lane's working directory to the single tree it must read.
+  Reaching for a different model first is the wrong move: the model was never the constraint, and the same
+  command hangs the replacement.
 
 ## Running one named model on this host
 
@@ -179,6 +188,11 @@ where they disagree.
   harness that already holds credentials (provider entry in the model catalog) and separately tell the owner
   the login command for the original harness. One working lane plus a named owner action beats one lane and
   a silent gap in the "two independent audits" the work was asked for.
+- **A lane asked to both form its own view and critique your prior analysis must do the two jobs in that
+  order.** Tell it to reach its own conclusions from the raw material *first*, read the earlier analysis
+  *last*, and mark each point agree / disagree / omitted. Handing it the prior write-up up front anchors it
+  into extending that document instead of re-deriving, and the disagreement list is where a second
+  opinion's value sits.
 
 ## Verify the audit lane's citations before adopting anything
 

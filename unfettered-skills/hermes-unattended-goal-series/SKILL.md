@@ -162,7 +162,19 @@ same treatment.
     changes state. Arm it on the **next decision's own artifact** too — the verdict file of the round whose
     result the next step depends on, the stage directory the loop is about to write — not only on terminal
     states: a waiter that wakes only on merge or block makes the session sit through a stage whose output
-    decides what happens next, and reading that output late is the same as not having it. Build detail, dedupe rule and the
+    decides what happens next, and reading that output late is the same as not having it.    **A lane that is alive is not a lane that is progressing.** A launched run can block forever with the
+    process healthy: started in a home directory, it reaches for `grep -rn <pattern> ~` / `rg` / `find ~` and
+    a recursive walk over every repo and skills tree never returns — no error, no red exit code, nothing
+    appended to the event log, and `state: running` describing a run that will never advance. Scope the
+    lane's working directory to the tree it edits, and write the discipline into its brief: name the exact
+    paths the task needs, forbid unbounded recursive search over `$HOME` or any large tree, and require
+    `timeout` on every command that could run long. Detect the hang from the artifact's own growth rather
+    than from the process — counters that stop moving plus an event log whose `mtime` has stopped advancing
+    is a stall, not a long think — and answer it with kill → diff the working copy against the pre-launch
+    backup (a kill mid-edit leaves a half-written file, and re-running on top of it makes the next failure
+    unattributable) → relaunch with the narrowed cwd and the corrected brief, since relaunching the same
+    brief reproduces the same hang.
+    Build detail, dedupe rule and the
     detached-launch nuance: [`references/conductor-design.md`](references/conductor-design.md#liveness--cover-the-silence-not-just-the-failures).
 
 ## Scaling to many similar goals

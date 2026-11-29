@@ -15,7 +15,14 @@ metadata:
 
 Topic depth: `references/platform-premises.md` — a suite leg that fails on one OS only (undeclared host premises: path grammar vs kernel semantics, dual-dialect assertions, the import-time host probe, the idiom lint, byte contracts vs line-ending translation).
 
+Hosted-bot depth: `references/hosted-bot-findings.md` — an unpinned connector's inline finding blocks the gate like your own lane's; grade it against the repo's written rule, give your lane the axes that catch that class, and fix before spending the round.
+
 Triage depth: `references/red-leg-triage.md` — reading a red required step: the raw job log, cause vs cascade, host block vs repo rule.
+
+Verdict depth: `references/merge-verdict-paths.md` — what a findings verdict does to the landing path
+(there is no findings-carrying marker route: a clean review on the final head, or a recorded exception),
+and the two documentation classes that keep an otherwise stable increment from going clean
+(hand-transcribed measurement rows, a rule restated in several documents).
 
 ## The reviewed revision is pinned to the PUSHED head
 

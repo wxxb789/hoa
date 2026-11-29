@@ -54,3 +54,11 @@ ever sees candidates.
   6h config autosync regenerates that source **from the live files** before publishing it. So edit the
   **live** file and mirror the same bytes into the source (or `chezmoi apply`) — a change applied to only
   one side is reverted by whichever rebuild runs next.
+- **Fixing the screen does not clean what the old screen let through.** A matcher bug publishes compounds
+  past the gate for as long as it exists, and correcting the matcher only stops the *next* occurrence: the
+  already-landed copies keep the identifier until something re-reads them, and the harvest will not, because
+  a candidate is reconsidered only when its host content changes. So after any matcher or `[redactions]`
+  change, run the corrected matcher over the whole published zone yourself and treat the hits as a fresh
+  inventory. A skill the ledger records as **parked** (or does not record at all) never re-lands, so its
+  zone copy is hand-maintained and a fix belongs there directly — the ledger continuing to report it stale
+  is the design, not a defect to repair by re-enabling the landing.

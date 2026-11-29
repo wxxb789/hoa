@@ -102,6 +102,54 @@ lane; splitting it across lanes is what the review round does, not this.
   exists; keep a historical on-disk format because a sibling reads it). Quote it into the implementation
   dispatch and into every grader packet, or "conform to the spec" means one thing to each lane.
 
+## Sort the findings before choosing the rung
+
+A review round returns a mixed list, and the mix is what makes a loop *look* divergent: the fix round closes the
+mechanical items, is re-reviewed on them, and the items no code round can close come back as findings — so the
+count rises over a tree that is strictly better.
+
+- Split every finding into **mechanical** (a defect in the artifact: a wrong number, a stated shape, a hole in a
+  check) and **scope/policy** (a sentence claiming a mechanism that does not exist, an edit outside the
+  increment's declared path boundary, a rule whose enforcement belongs to another increment). The second class is
+  closed by the owner recording a decision, never by another round of code: fix the mechanical items and put the
+  scope ones to the owner in the same report as costed options.
+- A LOC waiver covers size, never paths. When a fix must edit records outside the increment's declared boundary
+  to keep one rule consistent, record an explicit scope exception instead of riding it inside the waiver.
+- Decide the rung before dispatching, and put the residue no mechanism covers in the closeout as a disclosed
+  limit. A round that tries to satisfy a scope item ends up rewriting prose, and the next round finds the new
+  prose overstating something else.
+- The trigger to escalate is the trend, not the count: severity rising, a top-severity finding returning, or a
+  round whose findings land inside the files the previous round's repair created.
+
+## A repair round is a change surface — re-audit the artifact it built
+
+The cause of a non-closing loop is usually that the fix *built something new* (split a command, extracted an
+entry point, added a helper) and only the property that motivated the fix was checked. Re-prove the properties
+of whatever you moved, on the new artifact; the list is short and the same every time:
+
+- **Build prerequisite.** Diff the import block against the base revision and require an empty diff where the
+  split exists to keep a heavier dependency off the original entry point — a new entry point that pulls what its
+  sibling just shed has undone the fix.
+- **How the harness hands it configuration.** An option passed to the outer process — a module file, a profile,
+  an environment variable, a working directory — is **not** inherited by a nested child. A check that shells out
+  to the new command then verifies against whatever the tree resolves by default (a local `replace`, an installed
+  copy) and prints green without touching the pristine input: pass the same configuration down explicitly, or keep
+  the check in-process.
+- **Its default behaviour with no arguments.** A new command whose default output path is inside the repo can
+  rewrite committed golden data on a bare invocation; require an explicit output path and refuse to overwrite by
+  default (mechanism: skill `mechanical-gate-design` §6, the freeze).
+- **The names its messages use.** An assertion that moved between commands must rename its subject in the
+  mismatch text, or the next reader debugs the wrong generator.
+
+## Deleting a rule's home renames its referrers
+
+When the fix removes a block that states a rule (a header comment, a section), grep the tree for the files that
+cite it as the home **first** and repoint them in the same edit: a citation left pointing at deleted text is a
+false claim the next round files as a new defect rather than as fallout from the last fix. The mirror is the
+other half of the rule — do not compensate for the deletion by moving the deleted prose into another document,
+because two statements of one rule drift and the pin reads one of them. One home, and every other place a
+pointer.
+
 ## Stop rules
 
 - If the post-implementation grader still returns the class, stop and answer it with the spec's residual-limits

@@ -204,7 +204,7 @@ the judge instead of the code. Make writing the baseline opt-in behind a flag, h
 the frozen tree was left untouched, and word the mismatch text as what a rewrite actually is (a deliberate,
 disclosed act) rather than as a suggested command. Then pin the pair — the default run leaves every frozen file
 byte-identical, the opt-in run reproduces the committed tree byte for byte — because a baseline nobody can
-re-derive is unfalsifiable and one that is rewritten by accident is not a baseline.
+re-derive is unfalsifiable and one that is rewritten by accident is not a baseline. **The freeze is a property of every command that can write the tree, not of the command that owns it** — the guard is "nothing writes the frozen tree without an explicit request", so a refactor that splits, copies or re-homes the writer must re-prove it on the new artifact (explicit output path, refusal to overwrite, no default that lands in the repo) before the split is called done; a second writer introduced by a repair reintroduces the defect the first one was hardened against. And **do not word the lock as an enforcement claim before the signal exists**: a contract sentence saying the freeze is mechanically enforced while only a document states it is itself a finding, so state where the freeze lives, name the increment that will carry the signal that blocks a round touching it, and record the owner's approval for the deferral — or land the signal first.
 - **An assertion that cannot fail is not a pin, and a rewrite can delete one without moving the count.**
   The expected side must come from the contract's own literal, never from the collection under test:
   `assertEqual(len(set(d)), len(d))` on a `dict` is true for every input — `set(d)` is built from `d`'s own
@@ -627,6 +627,22 @@ claim false while the pin prints green.
   line it opened on (a plain scalar folds, so `runs-on: ${{ matrix.os }}` continued on an indented line is a
   different runner), so the refusal bound must cover every line of the construct's own subtree, not just the
   line that opened it.
+- **Do not build the reader on a regex; tokenize.** A pattern is a model of the text, not the text: its
+  word boundaries encode one guess at where an identifier begins and ends, so a name carried inside a
+  compound (`name-sync`, `owner/name`, a key with a suffix) is not a match — and every scan sharing that
+  pattern, the substitution and the refusal alike, passes it through while printing green. Split the text
+  into tokens by the alphabet the domain actually uses (the identifier-character class, the container's own
+  token rules, a real parser for structured formats) and decide on token membership, so screen and
+  substitution agree and a compound is caught as one token. Prefer a parser wherever the artifact has a
+  grammar — an incomplete model of the syntax is how a check certifies the spelling it was written to refuse.
+- **Prove the swap in both directions on the live input, and enumerate the patterns that stayed.** A
+  tokenizer replacing a pattern owes two cases against the real configuration, not a fixture: a compound
+  the pattern let through (`name-sync`) must now be refused, and a word that merely *contains* the token (an
+  unrelated word, a dependency name inside a lockfile) must not become a new false positive — an over-eager
+  tokenizer blocks valid input (§8) exactly as the pattern passed invalid. And because "no patterns left" is
+  not a diff anyone can read, list every pattern the artifact still carries beside the reason it stayed (a
+  path, e-mail or credential shape is a lexical class, not a grammar); a silent residue is how a
+  half-finished migration reads as complete.
 - **Model the reader's consumer, not only the syntax.** A structurally correct reading can still certify a shape the
   consumer runs differently, because the consumer has semantics of its own: `exclude` applies to the base matrix
   *before* `include` adds combinations back, so a label named by both is executed; branch patterns are *ordered*, so
