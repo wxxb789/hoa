@@ -170,8 +170,15 @@ destination's landing zone: `~/repos/hoa/unfettered-skills/<name>/SKILL.md`, pre
 
 On this host `~/.hermes/scripts/hoa-sync.sh` (wired into `[ops] repo auto-sync`) stages only the landing
 zone, scans it, commits, runs the same `check_unfettered` preflight and pushes `main` — so writing the
-candidate is the whole job. `hoa` is a **PUBLIC** repo: a landed candidate is world-visible
-before review. Full brief, write rules and CI checks:
+candidate is the whole job. Run **both** repo scans before stopping — `check_unfettered.py`
+  (landing zone) and `check_public_privacy.py` (whole public tree); the first's scope is not the second's.
+  **A knob the SKILL.md documents must be read by an implementation.** A config table, an env override or an
+  "the operator sets this" line whose key the code never reads is decoration: the operator sets it, nothing
+  changes, every run still succeeds — the silent-no-op class again, entered from the other side. Grep every
+  key the candidate names against the implementation and add the read (`flag → env → config → default`) in
+  the same change, rather than deleting the claim: the keys that document real behavior are the ones worth
+  keeping. `hoa` is a **PUBLIC** repo: a landed candidate is world-visible
+  before review. Full brief, write rules and CI checks:
 [`references/self-evolved-skill-handoff.md`](references/self-evolved-skill-handoff.md).
 
 ## Renaming or restructuring a skill family
