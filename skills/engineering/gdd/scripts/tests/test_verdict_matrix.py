@@ -877,10 +877,9 @@ GOLDEN_CALLS = frozenset({
     # The repository identity read that names owner/name for the two api calls above.
     (("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"),
      REPO_TOKEN, False),
-    # Base-branch freshness check: fetch remote base and verify ancestry against PR head.
-    (("git", "-C", REPO_TOKEN, "fetch", "--", "origin", "main"), None, False),
-    (("git", "-C", REPO_TOKEN, "merge-base", "--is-ancestor", "refs/remotes/origin/main", HEAD), None, False),
-    # The local branch read; `--repo` travels as the adjacent `-C <repo>` pair, not as a cwd.
+    # Base-branch freshness check: fetch remote base ref and verify FETCH_HEAD ancestry against PR head.
+    (("git", "-C", REPO_TOKEN, "fetch", "--", "origin", "refs/heads/main"), None, False),
+    (("git", "-C", REPO_TOKEN, "merge-base", "--is-ancestor", "FETCH_HEAD", HEAD), None, False),
     (("git", "-C", REPO_TOKEN, "rev-parse", "--abbrev-ref", "HEAD"), None, False),
     # The local head read; same `-C <repo>` forwarding.
     (("git", "-C", REPO_TOKEN, "rev-parse", "HEAD"), None, False),

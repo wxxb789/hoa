@@ -179,13 +179,12 @@ def evaluate_base(base_ref, mergeable, merge_state, base_is_ancestor=True, allow
 
 
 def check_base_ancestry(repo, remote, base_ref, head_sha):
-    """Fetch remote/<base_ref> and verify it is an ancestor of head_sha."""
+    """Fetch remote/<base_ref> and verify FETCH_HEAD is an ancestor of head_sha."""
     if not base_ref or not head_sha:
         return None
-    sh(["git", "-C", repo, "fetch", "--", remote, base_ref])
-    remote_ref = f"refs/remotes/{remote}/{base_ref}"
+    sh(["git", "-C", repo, "fetch", "--", remote, f"refs/heads/{base_ref}"])
     rc, _, stderr = sh_raw(
-        ["git", "-C", repo, "merge-base", "--is-ancestor", remote_ref, head_sha]
+        ["git", "-C", repo, "merge-base", "--is-ancestor", "FETCH_HEAD", head_sha]
     )
     if rc == 0:
         return True
