@@ -50,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True  # no __pycache__ inside an installed skill
 import agent_run
 import gdd_process
+import skill_config
 from repo_identity import normalize_repo as _normalize_repo
 
 STAGES = [
@@ -238,7 +239,18 @@ def attributable_lineage(run_dir, goal):
     return lineage.get("goal") == goal and lineage.get("stage") in AGENT_STAGES
 
 
-def live_facts(repo, goal, run_root, path_hint=None):
+def resolve_base_ref(path, explicit=None):
+    """Resolve remote base ref: explicit flag -> GDD_BASE_BRANCH -> config -> origin/HEAD -> origin/main."""
+    branch = skill_config.resolve("gdd", "GDD_BASE_BRANCH", flag=explicit, default=None)
+    if branch:
+        return f"origin/{branch.strip()}"
+    ok, out, _ = run(["git", "-C", path, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+    prefix = "refs/remotes/origin/"
+    if ok and out.startswith(prefix) and out[len(prefix):]:
+        return f"origin/{out[len(prefix):]}"
+    return "origin/main"
+
+def live_facts(repo, goal, run_root, path_hint=None, base_branch=None):
     facts = []
     path = None
     reason = None
@@ -270,28 +282,28 @@ def live_facts(repo, goal, run_root, path_hint=None):
     ok, head, why = run(["git", "-C", path, "rev-parse", "--short=7", "HEAD"])
     facts.append(f"head: {head if ok else unknown(why)}")
 
+    base_ref = resolve_base_ref(path, base_branch)
     ok, ahead, why = run(
-        ["git", "-C", path, "rev-list", "--count", "origin/main..HEAD"]
+        ["git", "-C", path, "rev-list", "--count", f"{base_ref}..HEAD"]
     )
     facts.append(f"ahead_of_origin_main: {ahead if ok else unknown(why)}")
 
     ok, behind, why = run(
-        ["git", "-C", path, "rev-list", "--count", "HEAD..origin/main"]
+        ["git", "-C", path, "rev-list", "--count", f"HEAD..{base_ref}"]
     )
     facts.append(f"behind_origin_main: {behind if ok else unknown(why)}")
 
-    ok, merge_base, why = run(["git", "-C", path, "merge-base", "HEAD", "origin/main"])
+    ok, merge_base, why = run(["git", "-C", path, "merge-base", "HEAD", base_ref])
     if not ok:
         facts.append(f"base_is_origin_main: {unknown(why)}")
     else:
-        ok, origin_main, why = run(["git", "-C", path, "rev-parse", "origin/main"])
+        ok, origin_main, why = run(["git", "-C", path, "rev-parse", base_ref])
         if not ok:
             facts.append(f"base_is_origin_main: {unknown(why)}")
         else:
             facts.append(
                 f"base_is_origin_main: {'yes' if merge_base == origin_main else 'no'}"
             )
-
     ok, status, why = run(["git", "-C", path, "status", "--porcelain"])
     if ok:
         dirty = len([line for line in status.splitlines() if line.strip()])
@@ -419,7 +431,7 @@ def cmd_show(args):
     lines.append("LIVE")
     if repo:
         lines.extend(
-            live_facts(repo, args.goal, args.run_root, args.repo)
+            live_facts(repo, args.goal, args.run_root, args.repo, getattr(args, "base_branch", None))
         )
     else:
         lines.append("repo: unknown (no rows and no --repo)")
@@ -487,6 +499,7 @@ Environment:
   GDD_TASK_ROOT   task/state root    (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks)
   GDD_RUN_ROOT    launcher run root  (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs)
   GDD_REPO_ROOT   optional root used to resolve a bare repo name
+  GDD_BASE_BRANCH default base branch name (default: origin/HEAD, else main)
 
 Run discovery covers <run_root>/<date>/<name>/. A `running` state.json whose
 runner and agent pids are both gone prints `stale`.
@@ -529,6 +542,7 @@ def build_parser():
     show.add_argument("--state-file", default=DEFAULT_STATE)
     show.add_argument("--task-root", default=DEFAULT_TASK_ROOT)
     show.add_argument("--run-root", default=DEFAULT_RUN_ROOT)
+    show.add_argument("--base-branch", default=None, help="base branch name (default: $GDD_BASE_BRANCH, origin/HEAD, or main)")
     show.set_defaults(func=cmd_show)
 
     listing = sub.add_parser("list", help="one line per (repo, goal)")

@@ -81,9 +81,25 @@ print(f"stub gh: unsupported invocation {args}", file=sys.stderr)
 sys.exit(2)
 '''
 
-PASS_ROW = "test\tpass\t1m0s\thttps://github.com/o/r/actions/runs/11/job/1\n"
-PENDING_ROW = "test\tpending\t0\thttps://github.com/o/r/actions/runs/11/job/1\n"
+def check_json(name="test", bucket="pass", state="SUCCESS", started="2026-01-01T00:00:00Z",
+               completed="2026-01-01T00:01:00Z", link="https://github.com/o/r/actions/runs/11/job/1"):
+    return {
+        "name": name,
+        "state": state,
+        "bucket": bucket,
+        "startedAt": started,
+        "completedAt": completed,
+        "link": link,
+    }
 
+
+def checks_payload(*items):
+    import json
+    return json.dumps(list(items))
+
+
+PASS_ROW = checks_payload(check_json())
+PENDING_ROW = checks_payload(check_json(bucket="pending", state="IN_PROGRESS", completed=""))
 
 class WatchTests(unittest.TestCase):
     @classmethod
@@ -174,6 +190,16 @@ class WatchTests(unittest.TestCase):
         self.assertIn("poll 2", self.log_text())
         checks = [call for call in self.calls() if call.startswith("pr checks")]
         self.assertEqual(len(checks), 2, self.calls())
+        self.assertTrue(all("--json" in call for call in checks), checks)
+
+    def test_passing_job_named_pending_does_not_stall(self):
+        row = checks_payload(check_json(name="verify-pending-migrations", bucket="pass"))
+        self.script([row], [f"MERGEABLE CLEAN {self.head}"])
+        done = self.watch("7")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("CI green", self.log_text())
+        checks = [call for call in self.calls() if call.startswith("pr checks")]
+        self.assertEqual(len(checks), 1, checks)
 
     def test_an_empty_check_list_is_never_a_pass(self):
         self.script(
@@ -186,7 +212,11 @@ class WatchTests(unittest.TestCase):
         self.assertIn("CI green", self.log_text())
 
     def test_an_infra_sized_fail_is_rerun_once(self):
-        failing = "build\tfail\t32s\thttps://github.com/o/r/actions/runs/12345/job/9\n"
+        failing = checks_payload(check_json(
+            name="build", bucket="fail", state="FAILURE",
+            started="2026-01-01T00:00:00Z", completed="2026-01-01T00:00:32Z",
+            link="https://github.com/o/r/actions/runs/12345/job/9",
+        ))
         self.script([failing, PASS_ROW], [f"MERGEABLE CLEAN {self.head}"])
         done = self.watch("7")
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
@@ -195,16 +225,36 @@ class WatchTests(unittest.TestCase):
         self.assertIn("run rerun 12345 --failed", self.log_text())
 
     def test_a_real_fail_is_not_rerun(self):
-        failing = "build\tfail\t5m0s\thttps://github.com/o/r/actions/runs/12345/job/9\n"
+        failing = checks_payload(check_json(
+            name="build", bucket="fail", state="FAILURE",
+            started="2026-01-01T00:00:00Z", completed="2026-01-01T00:05:00Z",
+            link="https://github.com/o/r/actions/runs/12345/job/9",
+        ))
         self.script([failing], [f"MERGEABLE CLEAN {self.head}"])
         done = self.watch("7")
         self.assertEqual(done.returncode, 1, done.stderr + done.stdout)
-        self.assertIn("real fail: build (5m0s)", self.log_text())
+        self.assertIn("real fail: build (fail, 5m0s)", self.log_text())
         self.assertIn("CI failed after 0 infra rerun(s)", self.log_text())
         self.assertEqual([call for call in self.calls() if call.startswith("run rerun")], [])
 
+    def test_cancelled_bucket_fails_without_rerun(self):
+        cancelled = checks_payload(check_json(
+            name="build", bucket="cancel", state="CANCELLED",
+            started="2026-01-01T00:00:00Z", completed="2026-01-01T00:00:10Z",
+            link="https://github.com/o/r/actions/runs/12345/job/9",
+        ))
+        self.script([cancelled], [f"MERGEABLE CLEAN {self.head}"])
+        done = self.watch("7")
+        self.assertEqual(done.returncode, 1, done.stderr + done.stdout)
+        self.assertIn("real fail: build (cancel, 10s)", self.log_text())
+        self.assertEqual([call for call in self.calls() if call.startswith("run rerun")], [])
+
     def test_the_rerun_budget_is_bounded(self):
-        failing = "build\tfail\t30s\thttps://github.com/o/r/actions/runs/99/job/9\n"
+        failing = checks_payload(check_json(
+            name="build", bucket="fail", state="FAILURE",
+            started="2026-01-01T00:00:00Z", completed="2026-01-01T00:00:30Z",
+            link="https://github.com/o/r/actions/runs/99/job/9",
+        ))
         self.script([failing], [f"MERGEABLE CLEAN {self.head}"])
         done = self.watch(max_reruns="1")
         self.assertEqual(done.returncode, 1, done.stderr + done.stdout)
@@ -247,34 +297,35 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
         self.assertIn("must be integers", done.stderr)
 
-    def test_an_unreadable_duration_is_logged_and_treated_as_infra_sized(self):
-        failing = "build\tfail\t-\thttps://github.com/o/r/actions/runs/7/job/9\n"
-        self.script([failing, PASS_ROW], [f"MERGEABLE CLEAN {self.head}"])
+    def test_an_unreadable_duration_fails_closed_without_rerun(self):
+        failing = checks_payload(check_json(
+            name="build", bucket="fail", state="FAILURE",
+            started="", completed="",
+            link="https://github.com/o/r/actions/runs/7/job/9",
+        ))
+        self.script([failing], [f"MERGEABLE CLEAN {self.head}"])
         done = self.watch("7")
-        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertIn("unreadable duration '-'", self.log_text())
+        self.assertEqual(done.returncode, 1, done.stderr + done.stdout)
+        self.assertIn("failing closed (not infra-eligible)", self.log_text())
+        self.assertEqual([call for call in self.calls() if call.startswith("run rerun")], [])
 
 
 class DurationTests(unittest.TestCase):
     def setUp(self):
         self.module = load_watcher()
 
-    def test_durations_match_the_reference_script(self):
-        cases = {
-            "1m5s": (65, True),
-            "32s": (32, True),
-            "5m45s": (345, True),
-            "5m": (300, True),
-            "": (0, False),
-            "-": (0, False),
-            # Hours are read as the reference script reads them: minutes and
-            # seconds only, so '1h2m3s' is 2m3s. The raw duration is in the log.
-            "1h2m3s": (123, True),
-        }
-        for text, expected in cases.items():
-            with self.subTest(duration=text):
-                self.assertEqual(self.module.rerun_seconds(text), expected)
-
+    def test_iso_durations_and_fail_closed_missing_timestamps(self):
+        cases = [
+            ({"startedAt": "2026-01-01T00:00:00Z", "completedAt": "2026-01-01T00:01:05Z"}, (65.0, "1m5s")),
+            ({"startedAt": "2026-01-01T00:00:00Z", "completedAt": "2026-01-01T00:00:32Z"}, (32.0, "32s")),
+            ({"startedAt": "2026-01-01T00:00:00Z", "completedAt": "2026-01-01T01:02:03Z"}, (3723.0, "1h2m3s")),
+            ({"startedAt": "", "completedAt": "2026-01-01T00:00:32Z"}, (None, "-")),
+            ({"startedAt": "2026-01-01T00:00:32Z", "completedAt": "2026-01-01T00:00:00Z"}, (None, "-")),
+            ({"startedAt": "not-a-ts", "completedAt": "2026-01-01T00:00:32Z"}, (None, "-")),
+        ]
+        for payload, expected in cases:
+            with self.subTest(payload=payload):
+                self.assertEqual(self.module.check_duration_seconds(payload), expected)
 
 def load_watcher():
     """The watcher as a module, without leaving bytecode in the skill directory."""

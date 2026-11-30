@@ -57,8 +57,9 @@ to fit the launcher's 48-character sanitize, and a name any retained run dir (li
 never handed out, so an attempt number reused after a ledger reset cannot alias an older run dir. Only a run in a recognized terminal state
 (`done`, `failed`, `killed`, or a stale `running`) is summed; a running, missing, unknown-state, malformed or
 all-zero-usage state is listed as `unknown` and never summed — the bundled launcher writes an all-zero accumulator
-even when it saw no usage event, and no state field distinguishes that placeholder from a reported zero. A
-completion note labels the route as executed and model/thinking as `req:<value>` unless the state marks them
+even when it saw no usage event, and no state field distinguishes that placeholder from a reported zero. When
+`budgets.token_cap` is configured, any nonzero `unknown` count fails closed (exit 3) unless `--over-budget` is passed
+(note: `gdd-route-copilot` does not emit token usage). A completion note labels the route as executed and model/thinking as `req:<value>` unless the state marks them
 observed (`<key>_observed: true`); the bundled launcher records its request arguments, not the provider's
 effective settings. `gdd.py status` prints the plan, the goal-wide known/unknown total beside the cap, and
 per-stage usage; with no plan file it prints the legacy ledger view and dispatch notes unchanged.
