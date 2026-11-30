@@ -304,6 +304,49 @@
           ]
         }
       ]
+    },
+    "alignment-checkpoint": {
+      "description": "Screen a finished increment or explanation for unasked hardening, unconfirmed assumptions, and label-only explanations (reverse-alignment-loop).",
+      "questions": [
+        {
+          "name": "drift_signal",
+          "type": "choice",
+          "instructions": "Inspect the supplied increment, decisions, and operator goal/constraints. Classify the primary alignment risk before the next step.",
+          "choices": [
+            {
+              "value": "on_track",
+              "description": "Increment stays within the requested slice, states its key decisions cleanly, and introduces no unasked hardening or hidden assumptions."
+            },
+            {
+              "value": "unasked_hardening",
+              "description": "Increment adds high-cost best-practice work (security hardening, audit setup, extra abstraction, or broad refactor) that the operator did not request for this slice and that can be deferred."
+            },
+            {
+              "value": "unconfirmed_assumption",
+              "description": "Increment relies on an implicit priority, environment, or scope assumption that could stall delivery or diverge from the operator's goal if left unchecked."
+            },
+            {
+              "value": "label_only_explanation",
+              "description": "The supplied explanation or answer relies on buzzwords or labels without stating the concrete mechanism, compared quantities, or failure path."
+            }
+          ]
+        },
+        {
+          "name": "needs_human_override",
+          "type": "predicate",
+          "instructions": "Should the operator explicitly confirm, cut, or defer an assumption or hardening item before proceeding to the next increment?"
+        },
+        {
+          "name": "explanation_depth",
+          "type": "score",
+          "instructions": "Rate the causal completeness of the supplied explanation or decision rationale.",
+          "levels": [
+            {"label": "label_only", "description": "Buzzwords or category labels with no causal mechanism."},
+            {"label": "partial", "description": "Correct direction, but one concrete link, boundary, or trade-off is blurred."},
+            {"label": "mechanism", "description": "States concrete cause-and-effect, affected boundary, and trade-off in plain words."}
+          ]
+        }
+      ]
     }
   }
 }
