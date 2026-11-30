@@ -101,8 +101,8 @@ class HoaCliTests(unittest.TestCase):
 
     def test_decide_bundled_presets_config_skip_and_wire_payload(self):
         presets = self.invoke("decide", "--list-presets")
-        self.assertEqual(len(presets), 9)
-        self.assertTrue({"claim-audit", "pr-feedback-triage", "spec-readiness"}.issubset(presets))
+        self.assertEqual(len(presets), 10)
+        self.assertTrue({"claim-audit", "pr-feedback-triage", "spec-readiness", "alignment-checkpoint"}.issubset(presets))
         rubrics = self.write("presets.json", {"presets": {"evidence": stage()}})
         state = self.write("state.json", {"note": "positive café"})
         args = ("decide", "--rubrics-file", rubrics, "--preset", "evidence")

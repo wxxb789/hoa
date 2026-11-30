@@ -68,9 +68,9 @@ targets:  runtime-agnostic | repo-only |
 | privileged-host-handoff | skill | software-development,work-management | runtime-agnostic | `skills/engineering/privileged-host-handoff/` | 人工代跑特权主机：先探测能力、钉住要跑的文件、交付自包含带闸门的命令块、先 dry run 再执行、把贴回的输出当证据核对 |
 | report-claim-audit | skill | work-management,software-development | runtime-agnostic | `skills/research-writing/report-claim-audit/` | 审计报告声明和遗漏，或用任务清单、实际发布与部署锁定版本核查阶段收尾 |
 | research-stream-consolidation | skill | work-management | runtime-agnostic | `skills/research-writing/research-stream-consolidation/` | 把重复的研究流并成一个项目，并修好绑定旧路径的记录 |
-| reverse-alignment-loop | skill | self-management,software-development | runtime-agnostic | `skills/productivity/reverse-alignment-loop/` | 对自己的成品跑反向对齐回路：每轮一问、把标签和机制分开诊断、只补缺口那一环、缺口与跳过全部记账 |
+| reverse-alignment-loop | skill | self-management,software-development,work-management | runtime-agnostic | `skills/productivity/reverse-alignment-loop/` | 在每个可验证小步增量上运行反向对齐回路：显影 AI 决策、隐含假设与过早加固项，按需白话建立直觉并每轮一问校准理解，双轨记录理解债与被纠正假设 |
 | review-revision-candidates | skill | work-management | runtime-agnostic | `skills/productivity/review-revision-candidates/` | 被驳回候选的返修轮：编号清单就是全部变更集，交的是字节不是辩解 |
-| rubric-judge | skill | software-development,work-management | runtime-agnostic | `skills/productivity/rubric-judge/` | 按需启用（opt-in）的 `/v1/decisions` 与 `/v1/chat/completions` 结构化 Rubric 分类器，内置 9 大日常预设 |
+| rubric-judge | skill | software-development,work-management | runtime-agnostic | `skills/productivity/rubric-judge/` | 按需启用（opt-in）的 `/v1/decisions` 与 `/v1/chat/completions` 结构化 Rubric 分类器，内置 10 大日常预设 |
 | rubric-tune | skill | software-development,work-management | runtime-agnostic | `skills/productivity/rubric-tune/` | 用有界训练试验、盲测晋升门槛和人工标注迭代分类准则 |
 | spec-convergence | skill | software-development | runtime-agnostic | `skills/productivity/spec-convergence/` | 把模糊需求收敛为已确认 spec：每轮一个根问题、每轮问题数有上限、每问附事实、写前显式确认共同理解 |
 | spin-breaker | skill | self-management,software-development | runtime-agnostic | `skills/productivity/spin-breaker/` | 开工前或中途打转时刹车：3 要素执行锁、5 行现状清点、停放 side quest、重启面包屑与静态 HTML 决策板 |

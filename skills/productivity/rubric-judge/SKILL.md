@@ -5,16 +5,16 @@ description: >-
   decision model or `/v1/chat/completions` fallback. Use when a parent workflow
   or operator explicitly opts in to fast predicate, choice, or score triage across
   bundled presets (claim-audit, ci-triage, tool-risk, skill-review, memory-curation,
-  pr-feedback-triage, citation-entailment, model-escalation, spec-readiness). Not
-  a substitute for deterministic gates, artifact inspection, or primary agent sign-off.
-  Use rubric-tune for iterative rubric optimization.
+  pr-feedback-triage, citation-entailment, model-escalation, spec-readiness,
+  alignment-checkpoint). Not a substitute for deterministic gates, artifact inspection,
+  or primary agent sign-off. Use rubric-tune for iterative rubric optimization.
 disable-model-invocation: true
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
-  summary: "opt-in `/v1/decisions` and `/v1/chat/completions` rubric classifier with 9 bundled presets"
-  summary_zh: "按需启用（opt-in）的 `/v1/decisions` 与 `/v1/chat/completions` 结构化 Rubric 分类器，内置 9 大日常预设"
+  summary: "opt-in `/v1/decisions` and `/v1/chat/completions` rubric classifier with 10 bundled presets"
+  summary_zh: "按需启用（opt-in）的 `/v1/decisions` 与 `/v1/chat/completions` 结构化 Rubric 分类器，内置 10 大日常预设"
   kind: "mechanism"
 ---
 
@@ -80,6 +80,7 @@ uvx --from git+https://github.com/wxxb789/hoa hoa decide --preset pr-feedback-tr
 | `citation-entailment` | `entailment` (`choice`: `strictly_entailed`/`temporal_or_scope_drift`/`unsupported_extrapolation`/`insufficient_evidence`) | `evidence-boundary-discipline`, `official-document-verification` |
 | `model-escalation` | `route` (`choice`: `stay_fast_worker`/`escalate_single_reviewer`/`escalate_dual_audit`) | `gdd` review tier routing |
 | `spec-readiness` | `readiness` (`choice`: `ready_to_dispatch`/`missing_acceptance_seam`/`unbounded_scope`) | `spec-convergence`, `define-goal` pre-dispatch gate |
+| `alignment-checkpoint` | `drift_signal` (`choice`), `needs_human_override` (`predicate`), `explanation_depth` (`score`) | `reverse-alignment-loop` increment assumption/hardening and anti-label triage |
 
 ## Configuration
 
