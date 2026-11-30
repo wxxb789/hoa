@@ -63,9 +63,14 @@ Read the report. Set `REVIEW_FINDINGS` to `true` or `false` explicitly according
 a completed review. The generator does not infer the verdict, invoke a model, or post anything.
 
 ```text
-uv run "$GDD_SKILL/scripts/review-evidence.py" --report "$REVIEW_REPORT" --head "$REVIEW_HEAD" --model "$REVIEW_MODEL" --provider "$REVIEW_PROVIDER" --findings "$REVIEW_FINDINGS" --output "$REVIEW_COMMENT"
+uv run "$GDD_SKILL/scripts/review-evidence.py" --report "$REVIEW_REPORT" --head "$REVIEW_HEAD" --model "$REVIEW_MODEL" --provider "$REVIEW_PROVIDER" --findings "$REVIEW_FINDINGS" --session-dir "$REVIEW_SESSION_DIR" --route pi --transport "$REVIEW_TRANSPORT" --api-id "$REVIEW_API" --output "$REVIEW_COMMENT"
 ```
 
+Passing `--session-dir` wires runtime-receipt validation directly into `review-evidence.py` so an
+aborted, truncated, or mismatched run exits 2 and writes no comment file. Supported `--route`
+receipt formats are `pi` (strict provider/model/transport/API check), `omp`, `codex`, and `claude`
+(terminal completion + report presence, plus model/provider match when emitted in the stream);
+other `gdd-route-*` adapters are not validated by `review-receipt.py` yet.
 The generated comment starts with a plain marker token and JSON (the gate also accepts an HTML-comment
 envelope). No preamble or HTML delimiter precedes the token, avoiding custom-token collisions:
 
@@ -89,11 +94,12 @@ expose the actual resolved provider/model receipt too; a requested CLI pattern i
 
 `--marker TOKEN` is available on both generator and merge gate for another installation, but it
 changes **only the token**, never the schema or validation. The default is
-`machine-review-state:v1`. The gate reads **all pages** of issue comments and checks the newest
-matching comment: malformed newest evidence blocks older clean evidence, even with
-`--allow-no-machine-review`. That opt-out applies only when no selected marker exists, for a project
-whose profile explicitly declares no machine-review lane; it is not a repair for broken evidence.
-
+`machine-review-state:v1`. The gate reads **all pages** of issue comments, ignores marker comments
+from untrusted authors (requiring repo write/maintain/admin permission or `--allowed-review-authors`),
+and checks the newest trusted matching comment: malformed newest trusted evidence blocks older clean
+evidence, even with `--allow-no-machine-review`. That opt-out applies only when no trusted selected
+marker exists, for a project whose profile explicitly declares no machine-review lane; it is not a
+repair for broken evidence.
 ## Post from a file and read back the exact target
 
 After confirming the PR head is still `REVIEW_HEAD`, post the generated file, not shell-quoted

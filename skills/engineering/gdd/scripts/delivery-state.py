@@ -250,7 +250,21 @@ def resolve_base_ref(path, explicit=None):
         return f"origin/{out[len(prefix):]}"
     return "origin/main"
 
-def live_facts(repo, goal, run_root, path_hint=None, base_branch=None):
+
+def ledger_run_names(rows):
+    """Extract run=<name> correlation tokens recorded in agent-stage ledger rows."""
+    names = set()
+    for row in rows or ():
+        if row.get("stage") not in AGENT_STAGES:
+            continue
+        note = row.get("note") or ""
+        for token in note.split():
+            if token.startswith("run=") and len(token) > 4:
+                names.add(token[4:])
+    return names
+
+
+def live_facts(repo, goal, run_root, path_hint=None, base_branch=None, ledger_runs=None):
     facts = []
     path = None
     reason = None
@@ -359,7 +373,7 @@ def live_facts(repo, goal, run_root, path_hint=None, base_branch=None):
                 continue
             if resolved_path(state.get("cwd")) != path:
                 continue
-            if not attributable_lineage(run_dir, goal):
+            if not attributable_lineage(run_dir, goal) and name not in (ledger_runs or set()):
                 continue
             started = aware_start(state.get("started"))
             if started is None:
@@ -431,7 +445,14 @@ def cmd_show(args):
     lines.append("LIVE")
     if repo:
         lines.extend(
-            live_facts(repo, args.goal, args.run_root, args.repo, getattr(args, "base_branch", None))
+            live_facts(
+                repo,
+                args.goal,
+                args.run_root,
+                args.repo,
+                getattr(args, "base_branch", None),
+                ledger_runs=ledger_run_names(matching),
+            )
         )
     else:
         lines.append("repo: unknown (no rows and no --repo)")

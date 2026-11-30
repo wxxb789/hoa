@@ -22,11 +22,20 @@ on any other basis:
    and PR body record `workflows: 0`, `checks: 0` beside the script's literal `checks: 0 total, 0 ok,
    0 pending, 0 failing (no checks)` line. Not `--allow-no-checks`: red or pending checks, or a repo
    that *has* workflows but shows none on this head, stay blocked.
-2. newest `machine-review-state:v1` evidence: `status: completed`, `has_any_findings: false`,
-   **full 40-hex `commit_sha` exactly equal to that head**, nonempty operator-selected `model` and
-   configured `provider`, full UTF-8 `report`, and matching `report_sha256`;
-3. unresolved review threads = 0;
-4. local gate re-run recorded for this tree (no `--gates-rc` ⇒ `UNKNOWN` ⇒ blocked).
+2. newest `machine-review-state:v1` evidence **from a trusted author** (repository `admin`,
+   `maintain`, or `write` permission via GitHub collaborator check, or explicitly listed with
+   `--allowed-review-authors`; untrusted commenters' marker comments — clean or malformed — are
+   ignored and recorded in `--json`, while a 403/failed permission lookup fails closed with exit 2):
+   `status: completed`, `has_any_findings: false`, **full 40-hex `commit_sha` exactly equal to
+   that head**, nonempty operator-selected `model` and configured `provider`, full UTF-8 `report`,
+   and matching `report_sha256`;
+3. base-branch currency and mergeability: `mergeable != CONFLICTING`, `mergeStateStatus` not in
+   `{DIRTY, CONFLICTING, BEHIND}`, and freshly fetched `origin/<baseRefName>` is an ancestor of
+   `headRefOid` (pass `--allow-behind-base` only on repos that deliberately skip strict base
+   currency; conflicts always block). When the base branch moves, rebase onto the latest base and
+   re-verify gates, CI, and machine review on the new head;
+4. unresolved review threads = 0;
+5. local gate re-run recorded for this tree (no `--gates-rc` ⇒ `UNKNOWN` ⇒ blocked).
 
 The manual gate requires structured output from `gh pr checks --json name,state,bucket`.
 Upgrade gh if it cannot export these fields; the human table is never used as merge evidence.

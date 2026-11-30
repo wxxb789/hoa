@@ -355,7 +355,7 @@ FINDINGS_MARKER_BODY = ('machine-review-state:v1 '
 # read; the marker lives on the newest page, which `evaluate_review()` reaches first after reversal.
 COMMENT_PAGES_WITH_MARKER = [
     [dict(CLEAN_COMMENT, id=100 + index) for index in range(100)],
-    [{"id": 200, "body": FINDINGS_MARKER_BODY}],
+    [{"id": 200, "user": {"login": "fixture-maintainer"}, "body": FINDINGS_MARKER_BODY}],
 ]
 UNRESOLVED_THREAD = {"isResolved": False, "path": "skills/engineering/gdd/SKILL.md", "line": 3}
 THREAD_PAGES_WITH_UNRESOLVED = [([], True, "THREAD-CURSOR-2"),
@@ -569,7 +569,15 @@ TERMINAL_THREADS = _threads_page([], False, None)
 
 
 def _fake_run_for(cell_, records=None, repo_token=None):
-    view = {"state": "OPEN", "isDraft": False, "headRefOid": HEAD, "headRefName": "feature"}
+    view = {
+        "state": "OPEN",
+        "isDraft": False,
+        "headRefOid": HEAD,
+        "headRefName": "feature",
+        "baseRefName": "main",
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "CLEAN",
+    }
 
     def fake_run(cmd, cwd=None, capture_output=False, text=False, env=None, **_options):
         # The golden call log keeps what the gate forwards to the child: the command, the working
@@ -580,6 +588,8 @@ def _fake_run_for(cell_, records=None, repo_token=None):
         if records is not None:
             records.append((list(cmd), cwd))
         if cmd[:1] == ["git"]:
+            if "fetch" in cmd or "merge-base" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
             branch = "--abbrev-ref" in cmd
             return subprocess.CompletedProcess(cmd, 0, "feature" if branch else HEAD, "")
         if cmd[:3] == ["gh", "pr", "checks"]:
@@ -590,9 +600,6 @@ def _fake_run_for(cell_, records=None, repo_token=None):
         if cmd[:3] == ["gh", "repo", "view"]:
             return subprocess.CompletedProcess(cmd, 0, "fixture-owner/fixture-repo", "")
         if cmd[:3] == ["gh", "api", "graphql"]:
-            # Without a fixture the thread read is terminal; with one, the page the request's
-            # cursor names decides — so a gate that drops the cursor is served page 1 again and
-            # cannot see the page-2 thread.
             pages = cell_.thread_pages
             if not pages:
                 return subprocess.CompletedProcess(cmd, 0, TERMINAL_THREADS, "")
@@ -608,13 +615,14 @@ def _fake_run_for(cell_, records=None, repo_token=None):
             return subprocess.CompletedProcess(cmd, 0,
                                               _threads_page(nodes, has_next, end_cursor), "")
         if cmd[:2] == ["gh", "api"]:
+            if "/collaborators/" in cmd[2] and cmd[2].endswith("/permission"):
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"permission": "write"}), "")
             pages = cell_.comment_pages
             if not pages:
                 return subprocess.CompletedProcess(cmd, 0, "[]", "")
             page = int(cmd[2].split("&page=")[1])
             return subprocess.CompletedProcess(cmd, 0, json.dumps(pages[page - 1]), "")
         raise AssertionError("unexpected command: %s" % (cmd,))
-
     return fake_run
 
 
@@ -857,20 +865,26 @@ GOLDEN_CALLS = frozenset({
     # page 1 — the continuation the marker's own page depends on.
     (("gh", "api", "repos/fixture-owner/fixture-repo/issues/7/comments?per_page=100&page=2"),
      REPO_TOKEN, False),
+    # The collaborator permission check for the trusted comment author on page 2.
+    (("gh", "api", "repos/fixture-owner/fixture-repo/collaborators/fixture-maintainer/permission"),
+     REPO_TOKEN, False),
     # The structured check read: the requested PR, the bucket field list, in the named repository.
     (("gh", "pr", "checks", "7", "--json", "name,state,bucket"), REPO_TOKEN, False),
-    # The PR state/head read: the requested PR and the four fields it needs.
-    (("gh", "pr", "view", "7", "--json", "headRefOid,headRefName,state,isDraft"),
+    # The PR state/head/base read: the requested PR and the seven fields it needs.
+    (("gh", "pr", "view", "7", "--json",
+      "headRefOid,headRefName,state,isDraft,baseRefName,mergeable,mergeStateStatus"),
      REPO_TOKEN, False),
     # The repository identity read that names owner/name for the two api calls above.
     (("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"),
      REPO_TOKEN, False),
+    # Base-branch freshness check: fetch remote base and verify ancestry against PR head.
+    (("git", "-C", REPO_TOKEN, "fetch", "--", "origin", "main"), None, False),
+    (("git", "-C", REPO_TOKEN, "merge-base", "--is-ancestor", "refs/remotes/origin/main", HEAD), None, False),
     # The local branch read; `--repo` travels as the adjacent `-C <repo>` pair, not as a cwd.
     (("git", "-C", REPO_TOKEN, "rev-parse", "--abbrev-ref", "HEAD"), None, False),
     # The local head read; same `-C <repo>` forwarding.
     (("git", "-C", REPO_TOKEN, "rev-parse", "HEAD"), None, False),
 })
-
 
 def _format_call(entry):
     """One recorded invocation as a copyable line: the argv, the working directory, the env flag."""

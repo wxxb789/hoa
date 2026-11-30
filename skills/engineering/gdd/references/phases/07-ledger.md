@@ -17,6 +17,10 @@ increment, `--next review`, and a note starting `exit=not-run skipped: <reason>`
 scope hash and push outcome. The gates column records the commands run and their exit codes. The
 `exit=` prefix marks a completion, not a dispatch round.
 
+Every `gdd.py stage` dispatch records `run=<run_name>` in `note` (with or without a run plan) so
+`delivery-state.py show` can still resolve `last_run` if `lineage.json` is absent, and public PR
+bodies can carry optional `goal` + `scope_sha` correlation metadata without exposing local paths.
+
 `gdd.py stage` counts the rows for this repo+goal+stage before dispatching and refuses the third
 `implement`, `simplify` or `review` run; `--over-budget` is the explicit override, and every dispatch
 writes its `rounds_simplify` / `rounds_review` value so the next session can read the count instead of

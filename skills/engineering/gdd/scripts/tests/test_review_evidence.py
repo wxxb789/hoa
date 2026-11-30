@@ -43,9 +43,8 @@ def clean_evidence():
     return make_evidence(REPORT.encode("utf-8"), HEAD, MODEL, PROVIDER, False)
 
 
-def comment(evidence, marker=DEFAULT_MARKER, comment_id=1):
-    return {"id": comment_id, "body": evidence_comment(evidence, marker)}
-
+def comment(evidence, marker=DEFAULT_MARKER, comment_id=1, login="maintainer"):
+    return {"id": comment_id, "user": {"login": login}, "body": evidence_comment(evidence, marker)}
 
 class EvidenceTests(unittest.TestCase):
     def test_full_schema_roundtrip_and_default_marker(self):
@@ -326,6 +325,63 @@ class GeneratorCLITests(unittest.TestCase):
         result = self.run_cli(self.args + ["--output", str(self.root / "absent" / "comment")])
         self.assertEqual(result.returncode, 2)
 
+    def test_wired_receipt_validation_blocks_mismatched_and_accepts_valid_multi_route(self):
+        session = self.root / "session-pi"
+        session.mkdir()
+        pi_records = [
+            {"type": "model_change", "provider": PROVIDER, "modelId": MODEL},
+            {"type": "message", "message": {
+                "role": "assistant", "provider": PROVIDER, "model": MODEL,
+                "api": "openai-responses", "stopReason": "stop",
+                "content": [{"type": "text", "text": "No findings."}],
+            }},
+        ]
+        (session / "s.jsonl").write_text("\n".join(json.dumps(r) for r in pi_records) + "\n", encoding="utf-8")
+        ok = self.run_cli(self.args + [
+            "--session-dir", str(session), "--route", "pi",
+            "--transport", "responses", "--api-id", "openai-responses",
+            "--output", str(self.output),
+        ])
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertTrue(self.output.exists())
+        self.output.unlink()
+
+        # Aborted pi receipt must exit 2 and write no comment file.
+        pi_records[1]["message"]["stopReason"] = "aborted"
+        (session / "s.jsonl").write_text("\n".join(json.dumps(r) for r in pi_records) + "\n", encoding="utf-8")
+        bad = self.run_cli(self.args + [
+            "--session-dir", str(session), "--route", "pi",
+            "--transport", "responses", "--api-id", "openai-responses",
+            "--output", str(self.output),
+        ])
+        self.assertEqual(bad.returncode, 2)
+        self.assertFalse(self.output.exists())
+
+        # Multi-route receipts: omp, codex, claude.
+        route_fixtures = {
+            "omp": [
+                {"type": "message_end", "message": {
+                    "role": "assistant", "provider": PROVIDER, "model": MODEL,
+                    "stopReason": "stop", "content": [{"type": "text", "text": "No findings."}],
+                }},
+            ],
+            "codex": [
+                {"type": "item.completed", "item": {"type": "agent_message", "text": "No findings."}},
+                {"type": "turn.completed"},
+            ],
+            "claude": [
+                {"type": "system", "subtype": "init", "model": MODEL},
+                {"type": "result", "subtype": "success", "is_error": False, "result": "No findings.", "num_turns": 1},
+            ],
+        }
+        for route_name, recs in route_fixtures.items():
+            with self.subTest(route=route_name):
+                rdir = self.root / f"session-{route_name}"
+                rdir.mkdir()
+                (rdir / "events.ndjson").write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+                res = self.run_cli(self.args + ["--session-dir", str(rdir), "--route", route_name])
+                self.assertEqual(res.returncode, 0, res.stderr)
+
 
 class RuntimeReceiptTests(unittest.TestCase):
     def records(self, model=MODEL, api="openai-responses"):
@@ -427,16 +483,29 @@ class RuntimeReceiptTests(unittest.TestCase):
 
 
 class MergeGateIntegrationTests(unittest.TestCase):
-    def evaluate(self, evidence=None, checks=None, threads=None, gates_rc=0, verified_head=HEAD):
-        view = {"state": "OPEN", "isDraft": False, "headRefOid": HEAD, "headRefName": "feature"}
+    def evaluate(self, evidence=None, checks=None, threads=None, gates_rc=0, verified_head=HEAD,
+                 comments=None, view_overrides=None, allowed_review_authors=None, allow_behind_base=False,
+                 base_is_ancestor=True):
+        view = {
+            "state": "OPEN", "isDraft": False, "headRefOid": HEAD, "headRefName": "feature",
+            "baseRefName": "main", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            **(view_overrides or {}),
+        }
         responses = [HEAD, "feature", json.dumps(view), "fixture-owner/fixture-repo"]
         with patch.object(gate, "sh", side_effect=responses), \
+             patch.object(gate, "check_base_ancestry", return_value=base_is_ancestor), \
+             patch.object(gate, "make_author_trust_checker",
+                          return_value=(lambda login: login in (allowed_review_authors or {"maintainer"}))), \
              patch.object(gate, "fetch_checks", return_value=(checks if checks is not None else
                           [{"state": "COMPLETED", "conclusion": "SUCCESS"}])), \
-             patch.object(gate, "fetch_issue_comments", return_value=[comment(evidence or clean_evidence())]), \
+             patch.object(gate, "fetch_issue_comments",
+                          return_value=(comments if comments is not None else [comment(evidence or clean_evidence())])), \
              patch.object(gate, "fetch_review_threads", return_value=threads or []):
-            return gate.evaluate(1, ".", gates_rc, verified_head=verified_head)
-
+            return gate.evaluate(
+                1, ".", gates_rc, verified_head=verified_head,
+                allowed_review_authors=allowed_review_authors,
+                allow_behind_base=allow_behind_base,
+            )
     def test_complete_clean_evidence_with_other_clauses_passes(self):
         facts, reasons = self.evaluate()
         self.assertEqual(reasons, [])
@@ -469,6 +538,21 @@ class MergeGateIntegrationTests(unittest.TestCase):
         facts, reasons = self.evaluate(evidence=evidence)
         self.assertFalse(facts["review"]["pass"])
         self.assertEqual(reasons, ["review"])
+
+    def test_untrusted_author_and_base_behind_block_merge(self):
+        facts, reasons = self.evaluate(comments=[comment(clean_evidence(), login="outsider")])
+        self.assertFalse(facts["review"]["pass"])
+        self.assertEqual(reasons, ["marker unknown"])
+        self.assertEqual(len(facts["review"]["ignored_untrusted"]), 1)
+
+        facts2, reasons2 = self.evaluate(view_overrides={"mergeStateStatus": "BEHIND"})
+        self.assertIn("base behind", reasons2)
+        facts3, reasons3 = self.evaluate(view_overrides={"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"})
+        self.assertIn("pr conflicting", reasons3)
+        facts4, reasons4 = self.evaluate(base_is_ancestor=False)
+        self.assertIn("base behind", reasons4)
+        facts5, reasons5 = self.evaluate(base_is_ancestor=False, allow_behind_base=True)
+        self.assertEqual(reasons5, [])
 
 
 class CheckFetchTests(unittest.TestCase):
@@ -593,14 +677,19 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
         "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}})
 
     def run_boundary(self, *, json_result, extra=(),
-                     api=None, comments=(), threads=THREADS, merge_result=(0, "", "")):
+                     api=None, comments=(), threads=THREADS, merge_result=(0, "", ""),
+                     view_overrides=None):
         calls = []
         view = {"state": "OPEN", "isDraft": False, "headRefOid": HEAD,
-                "headRefName": "feature", "baseRefName": "release/next"}
+                "headRefName": "feature", "baseRefName": "release/next",
+                "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+                **(view_overrides or {})}
 
         def fake_run(cmd, cwd=None, capture_output=False, text=False, **_options):
             calls.append(list(cmd))
             if cmd[:1] == ["git"]:
+                if "fetch" in cmd or "merge-base" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
                 branch = "--abbrev-ref" in cmd
                 return subprocess.CompletedProcess(cmd, 0, "feature" if branch else HEAD, "")
             if cmd[:3] == ["gh", "pr", "checks"]:
@@ -619,10 +708,13 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
             if cmd[:2] == ["gh", "api"]:
                 if "/issues/7/comments?" in cmd[2]:
                     return subprocess.CompletedProcess(cmd, 0, json.dumps(comments), "")
+                if "/collaborators/" in cmd[2] and cmd[2].endswith("/permission"):
+                    if api is not None and tuple(cmd[2:]) in api:
+                        return subprocess.CompletedProcess(cmd, *api[tuple(cmd[2:])])
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({"permission": "write"}), "")
                 if api is not None:
                     return subprocess.CompletedProcess(cmd, *api[tuple(cmd[2:])])
             raise AssertionError(f"unexpected command: {cmd}")
-
         out, err = io.StringIO(), io.StringIO()
         argv = ["pr-merge-check.py", "7", "--repo", ".", *extra]
         with patch.object(subprocess, "run", side_effect=fake_run), \
@@ -723,6 +815,18 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("HTTP 404", err)
+
+    def test_collaborator_permission_403_fails_closed_with_exit_2(self):
+        perm_api = ("repos/fixture-owner/fixture-repo/collaborators/maintainer/permission",)
+        code, out, err, _ = self.run_boundary(
+            json_result=(0, json.dumps([{"name": "build", "bucket": "pass"}]), ""),
+            api={perm_api: (1, "", "gh: Resource not accessible by integration (HTTP 403)")},
+            comments=[comment(clean_evidence(), login="maintainer")],
+            extra=("--verified-head", HEAD, "--gates-rc", "0"),
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("--allowed-review-authors", err)
 
     def test_forwarding_of_directory_text_and_capture_at_a_real_child(self):
         # No fake at all: sh_raw() runs a real child, and the child reports the directory it ran

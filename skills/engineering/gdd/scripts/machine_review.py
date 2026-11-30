@@ -212,3 +212,89 @@ def validate_runtime_receipt(records, provider, model, transport, api_ids):
         raise EvidenceError("completed final assistant response has no report text")
     return {"provider": provider, "model": model, "transport": transport,
             "apis": sorted({m["api"] for m in answers})}
+
+
+RECEIPT_FORMATS = ("pi", "omp", "codex", "claude")
+
+
+def validate_route_receipt(records, route_format, provider, model, transport=None, api_ids=None):
+    """Validate a headless review session receipt for pi, omp, codex, or claude."""
+    fmt = str(route_format or "pi").strip().lower()
+    if fmt not in RECEIPT_FORMATS:
+        raise EvidenceError(f"unsupported receipt format {route_format!r} (expected one of {', '.join(RECEIPT_FORMATS)})")
+    if fmt == "pi":
+        return validate_runtime_receipt(records, provider, model, transport, api_ids)
+    if not nonempty_text(provider) or not nonempty_text(model):
+        raise EvidenceError("provider/model must be explicit nonempty IDs")
+    if not isinstance(records, list) or not records or not all(isinstance(r, dict) for r in records):
+        raise EvidenceError("session records must be a non-empty list of objects")
+    if fmt == "omp":
+        answers = [
+            r["message"] for r in records
+            if r.get("type") == "message_end"
+            and isinstance(r.get("message"), dict)
+            and r["message"].get("role") == "assistant"
+        ]
+        if not answers:
+            raise EvidenceError("omp receipt has no completed assistant message_end event")
+        if any(m.get("stopReason") not in {"stop", "toolUse", "deferred"} for m in answers):
+            raise EvidenceError("omp review contains failed/aborted/truncated assistant output")
+        if answers[-1].get("stopReason") != "stop":
+            raise EvidenceError("final omp assistant response is not completed")
+        for m in answers:
+            if m.get("provider") is not None and m.get("provider") != provider:
+                raise EvidenceError("omp assistant provider mismatched")
+            if m.get("model") is not None and m.get("model") != model:
+                raise EvidenceError("omp assistant model mismatched")
+        content = answers[-1].get("content")
+        if not isinstance(content, list) or not any(
+            isinstance(block, dict) and block.get("type") == "text" and nonempty_text(block.get("text"))
+            for block in content
+        ):
+            raise EvidenceError("final omp assistant response has no report text")
+        return {"route": "omp", "provider": provider, "model": model, "turns": len(answers)}
+    if fmt == "codex":
+        turns = [r for r in records if r.get("type") in {"turn.completed", "turn.failed", "error"}]
+        if not turns or turns[-1].get("type") != "turn.completed":
+            raise EvidenceError("codex receipt did not finish with turn.completed")
+        if any(r.get("type") in {"turn.failed", "error"} for r in turns):
+            raise EvidenceError("codex receipt contains turn.failed or error")
+        messages = [
+            r.get("item") for r in records
+            if r.get("type") == "item.completed"
+            and isinstance(r.get("item"), dict)
+            and r["item"].get("type") == "agent_message"
+            and nonempty_text(r["item"].get("text"))
+        ]
+        if not messages:
+            raise EvidenceError("codex receipt has no non-empty agent_message report")
+        return {"route": "codex", "provider": provider, "model": model, "turns": len(turns)}
+    # claude stream-json
+    results = [r for r in records if r.get("type") == "result"]
+    if not results:
+        raise EvidenceError("claude receipt has no terminal result event")
+    final = results[-1]
+    if final.get("subtype") != "success" or final.get("is_error") is not False:
+        raise EvidenceError("claude receipt did not succeed cleanly")
+    inits = [r for r in records if r.get("type") == "system" and r.get("subtype") == "init"]
+    for init in inits:
+        if init.get("model") is not None and init.get("model") != model:
+            raise EvidenceError("claude init model mismatched")
+    has_text = nonempty_text(final.get("result")) or any(
+        isinstance(b, dict) and b.get("type") == "text" and nonempty_text(b.get("text"))
+        for r in records if r.get("type") == "assistant" and isinstance(r.get("message"), dict)
+        for b in (r["message"].get("content") or [])
+    )
+    if not has_text:
+        raise EvidenceError("claude receipt has no report text")
+    return {"route": "claude", "provider": provider, "model": model, "turns": int(final.get("num_turns") or 1)}
+
+
+def load_receipt_records(session_dir):
+    """Load the single JSONL/NDJSON receipt file inside session_dir."""
+    files = sorted(set(session_dir.rglob("*.jsonl")) | set(session_dir.rglob("*.ndjson")))
+    if len(files) != 1:
+        raise EvidenceError("expected exactly one current-run session receipt")
+    with files[0].open(encoding="utf-8") as stream:
+        records = [json.loads(line) for line in stream if line.strip()]
+    return files[0], records

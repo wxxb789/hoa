@@ -25,13 +25,16 @@ Checks:
   1. Manual CI reads `gh pr checks --json name,state,bucket`. All checks must
      pass, skip or be neutral; unknown buckets block. An unreadable response
      exits 2. `--allow-no-checks` accepts only a confirmed zero-check result.
-  2. Newest --marker comment: completed, no findings, full 40-hex commit_sha
-     equal to the PR head, nonempty model/provider, and full UTF-8 report with
-     matching SHA256. A malformed newest marker blocks older evidence.
-     --allow-no-machine-review accepts only the absence of the selected marker.
-  3. No unresolved review threads.
-  4. Local gates supplied via --gates-rc 0 count only on the verified head.
-
+  2. Newest --marker comment from a trusted author (repository admin/maintain/write
+     or explicitly named via --allowed-review-authors): completed, no findings, full
+     40-hex commit_sha equal to the PR head, nonempty model/provider, and full UTF-8
+     report with matching SHA256. Untrusted authors' marker comments are ignored;
+     a trusted author's malformed newest marker blocks older evidence.
+     --allow-no-machine-review accepts only the absence of a trusted marker.
+  3. Base branch currency and mergeability: PR must not be CONFLICTING/DIRTY/BEHIND,
+     and remote base must be an ancestor of headRefOid (unless --allow-behind-base).
+  4. No unresolved review threads.
+  5. Local gates supplied via --gates-rc 0 count only on the verified head.
 Head precondition: verify the exact full PR head via --verified-head (the SHA
 the gates ran on) or local HEAD when the PR branch is checked out.
 
@@ -102,11 +105,106 @@ def extract_marker(body, marker=DEFAULT_MARKER):
         return None
 
 
+TRUSTED_PERMISSIONS = {"admin", "maintain", "write"}
+BLOCKING_MERGE_STATES = {"DIRTY", "BEHIND", "CONFLICTING"}
+
+
+def comment_author(comment):
+    """Return lowercase GitHub login for a comment dict, or None when absent."""
+    user = comment.get("user")
+    if isinstance(user, dict):
+        login = user.get("login")
+        if isinstance(login, str) and login.strip():
+            return login.strip().lower()
+    return None
+
+
+def make_author_trust_checker(owner, name, repo, allowed_authors=None):
+    """Return predicate(login) -> bool using explicit allowlist or GitHub collaborator permission.
+
+    Fail closed (GateError -> exit 2) if collaborator permission lookup fails (e.g. 403 token).
+    """
+    if allowed_authors:
+        allowed = {str(item).strip().lower() for item in allowed_authors if str(item).strip()}
+        return lambda login: bool(login and login.lower() in allowed)
+    cache = {}
+
+    def is_trusted(login):
+        if not login:
+            return False
+        key = login.lower()
+        if key in cache:
+            return cache[key]
+        endpoint = f"repos/{owner}/{name}/collaborators/{quote(key, safe='')}/permission"
+        rc, stdout, stderr = sh_raw(["gh", "api", endpoint], cwd=repo)
+        if rc != 0:
+            detail = (stderr or stdout or f"exit {rc}").strip()
+            first = detail.splitlines()[0] if detail else f"exit {rc}"
+            raise GateError(
+                f"cannot verify review comment author {login!r} via {endpoint}: {first} "
+                "(pass --allowed-review-authors to specify trusted logins explicitly)"
+            )
+        try:
+            payload = json.loads(stdout)
+        except ValueError as exc:
+            raise GateError(f"unreadable permission response for {login!r}") from exc
+        perm = str((payload or {}).get("permission") or "").strip().lower()
+        trusted = perm in TRUSTED_PERMISSIONS
+        cache[key] = trusted
+        return trusted
+
+    return is_trusted
+
+
+def evaluate_base(base_ref, mergeable, merge_state, base_is_ancestor=True, allow_behind_base=False):
+    """Pure. Check PR mergeability and base-branch currency: (facts, reasons)."""
+    mergeable_norm = str(mergeable or "").strip().upper() or None
+    state_norm = str(merge_state or "").strip().upper() or None
+    facts = {
+        "ref": base_ref or None,
+        "mergeable": mergeable_norm,
+        "merge_state": state_norm,
+        "ancestor": base_is_ancestor,
+        "allow_behind": bool(allow_behind_base),
+    }
+    reasons = []
+    if mergeable_norm == "CONFLICTING" or state_norm in {"DIRTY", "CONFLICTING"}:
+        reasons.append("pr conflicting")
+    elif state_norm == "BEHIND" and not allow_behind_base:
+        reasons.append("base behind")
+    if base_is_ancestor is False and not allow_behind_base and "base behind" not in reasons:
+        reasons.append("base behind")
+    facts["pass"] = len(reasons) == 0
+    return facts, reasons
+
+
+def check_base_ancestry(repo, remote, base_ref, head_sha):
+    """Fetch remote/<base_ref> and verify it is an ancestor of head_sha."""
+    if not base_ref or not head_sha:
+        return None
+    sh(["git", "-C", repo, "fetch", "--", remote, base_ref])
+    remote_ref = f"refs/remotes/{remote}/{base_ref}"
+    rc, _, stderr = sh_raw(
+        ["git", "-C", repo, "merge-base", "--is-ancestor", remote_ref, head_sha]
+    )
+    if rc == 0:
+        return True
+    if rc == 1:
+        return False
+    detail = (stderr or f"exit {rc}").strip()
+    raise GateError(f"git merge-base --is-ancestor failed: {detail.splitlines()[0]}")
+
+
 def evaluate_review(
-    comments, head_sha, marker=DEFAULT_MARKER, allow_no_machine_review=False
+    comments,
+    head_sha,
+    marker=DEFAULT_MARKER,
+    allow_no_machine_review=False,
+    is_trusted_author=None,
 ):
-    """comments are newest-first. Pure: no gh/git."""
+    """comments are newest-first. Pure when is_trusted_author is pure (no gh/git)."""
     validate_marker(marker)
+    ignored_untrusted = []
     for comment in comments or []:
         if not isinstance(comment, dict):
             raise GateError("comment must be an object")
@@ -116,6 +214,10 @@ def evaluate_review(
         if not isinstance(body, str):
             raise GateError("comment body must be text")
         if marker not in body:
+            continue
+        author = comment_author(comment)
+        if is_trusted_author is not None and not is_trusted_author(author):
+            ignored_untrusted.append({"comment_id": comment.get("id"), "author": author})
             continue
         parsed = extract_marker(body, marker)
         if parsed is None:
@@ -128,6 +230,8 @@ def evaluate_review(
                 "commit_sha": None,
                 "head_match": False,
                 "comment_id": comment.get("id"),
+                "author": author,
+                "ignored_untrusted": ignored_untrusted,
                 "reason": "marker unparsable",
             }
         return {
@@ -135,6 +239,8 @@ def evaluate_review(
             "found": True,
             "allowed": False,
             "comment_id": comment.get("id"),
+            "author": author,
+            "ignored_untrusted": ignored_untrusted,
         }
     return {
         "found": False,
@@ -145,9 +251,10 @@ def evaluate_review(
         "commit_sha": None,
         "head_match": False,
         "comment_id": None,
+        "author": None,
+        "ignored_untrusted": ignored_untrusted,
         "reason": "none" if allow_no_machine_review else "marker unknown",
     }
-
 
 def evaluate_checks(checks, allow_no_checks=False):
     """A PR with no check runs is not green: no workflow ran, or none was dispatched."""
@@ -412,6 +519,9 @@ def evaluate(
     allow_no_machine_review=False,
     allow_no_checks=False,
     auto=False,
+    allowed_review_authors=None,
+    allow_behind_base=False,
+    remote="origin",
 ):
     facts = {"pr": int(pr) if str(pr).isdigit() else pr, "gates": {}, "marker": marker}
     reasons = []
@@ -420,10 +530,9 @@ def evaluate(
     local_head = sh(["git", "-C", repo, "rev-parse", "HEAD"])
     local_branch = sh(["git", "-C", repo, "rev-parse", "--abbrev-ref", "HEAD"])
     view_cmd = [
-        "gh", "pr", "view", str(pr), "--json", "headRefOid,headRefName,state,isDraft",
+        "gh", "pr", "view", str(pr), "--json",
+        "headRefOid,headRefName,state,isDraft,baseRefName,mergeable,mergeStateStatus",
     ]
-    if auto:
-        view_cmd[-1] += ",baseRefName"
     view = json.loads(sh(view_cmd, cwd=repo))
     pr_state, state_reasons = evaluate_pr_state(view.get("state"), view.get("isDraft"))
     facts["pr_state"] = pr_state
@@ -438,6 +547,20 @@ def evaluate(
     facts["head"] = head_facts
     reasons.extend(head_reasons)
 
+    base = view.get("baseRefName")
+    base_is_ancestor = True
+    if base and not allow_behind_base and re.fullmatch(r"[0-9a-f]{40}", head):
+        base_is_ancestor = check_base_ancestry(repo, remote, base, head)
+    base_facts, base_reasons = evaluate_base(
+        base,
+        view.get("mergeable"),
+        view.get("mergeStateStatus"),
+        base_is_ancestor=base_is_ancestor,
+        allow_behind_base=allow_behind_base,
+    )
+    facts["base_state"] = base_facts
+    reasons.extend(base_reasons)
+
     facts["gates"], gate_reasons = evaluate_gates(gates_rc, gates_note, head_verified, now)
     reasons.extend(gate_reasons)
 
@@ -447,7 +570,6 @@ def evaluate(
     )
     owner, _, name = name_with_owner.partition("/")
 
-    base = view.get("baseRefName")
     if auto and supports_auto_merge(repo, name_with_owner, base):
         facts["checks_source"] = "github"
         facts["base"] = base
@@ -455,8 +577,15 @@ def evaluate(
         evaluate_ci(pr, repo, facts, reasons, allow_no_checks)
 
     comments = fetch_issue_comments(owner, name, pr, repo)
+    trust_checker = make_author_trust_checker(
+        owner, name, repo, allowed_authors=allowed_review_authors
+    )
     review = evaluate_review(
-        list(reversed(comments)), head, marker, allow_no_machine_review
+        list(reversed(comments)),
+        head,
+        marker,
+        allow_no_machine_review,
+        is_trusted_author=trust_checker,
     )
     facts["review"] = review
     if not review["pass"]:
@@ -475,13 +604,24 @@ def evaluate(
     facts["repo"] = name_with_owner
     return facts, reasons
 
-
 def print_human(facts, reasons):
     if facts.get("pr_state"):
         print(pr_state_line(facts["pr_state"]))
     head = facts.get("head")
     if head:
         print(head_line(head))
+    base_state = facts.get("base_state")
+    if base_state:
+        print(
+            "base: {} mergeable={} state={} ancestor={}".format(
+                base_state.get("ref") or "-",
+                base_state.get("mergeable") or "-",
+                base_state.get("merge_state") or "-",
+                "yes" if base_state.get("ancestor") is True else (
+                    "no" if base_state.get("ancestor") is False else "-"
+                ),
+            )
+        )
     checks = facts.get("checks")
     if checks:
         print(
@@ -729,8 +869,54 @@ def selftest():
         # The bucket is the authority: a recognized raw state under an unknown bucket is pending.
         ("bucket-unknown-with-success-state", "SUCCESS", "unreleased-bucket", ("PENDING", None)),
     ]
+    trust_cases = [
+        (
+            "untrusted-clean-marker-ignored",
+            [{"id": 21, "user": {"login": "outsider"}, "body": DEFAULT_MARKER + "\n" + json.dumps(marker_ok)}],
+            lambda login: login == "maintainer",
+            False,
+            False,
+            "marker unknown",
+            1,
+        ),
+        (
+            "untrusted-malformed-does-not-block-trusted-clean",
+            [
+                {"id": 23, "user": {"login": "outsider"}, "body": DEFAULT_MARKER + "\n{broken"},
+                {"id": 22, "user": {"login": "maintainer"}, "body": DEFAULT_MARKER + "\n" + json.dumps(marker_ok)},
+            ],
+            lambda login: login == "maintainer",
+            False,
+            True,
+            "ok",
+            1,
+        ),
+        (
+            "trusted-malformed-still-blocks-older-trusted-clean",
+            [
+                {"id": 25, "user": {"login": "maintainer"}, "body": DEFAULT_MARKER + "\n{broken"},
+                {"id": 24, "user": {"login": "maintainer"}, "body": DEFAULT_MARKER + "\n" + json.dumps(marker_ok)},
+            ],
+            lambda login: login == "maintainer",
+            True,
+            False,
+            "marker unparsable",
+            0,
+        ),
+    ]
+    base_cases = [
+        ("base-clean-ancestor", ("main", "MERGEABLE", "CLEAN", True, False), []),
+        ("base-behind-state", ("main", "MERGEABLE", "BEHIND", True, False), ["base behind"]),
+        ("base-dirty-state", ("main", "MERGEABLE", "DIRTY", True, False), ["pr conflicting"]),
+        ("base-conflicting", ("main", "CONFLICTING", "DIRTY", True, False), ["pr conflicting"]),
+        ("base-not-ancestor", ("main", "MERGEABLE", "CLEAN", False, False), ["base behind"]),
+        ("base-behind-allowed", ("main", "MERGEABLE", "BEHIND", False, True), []),
+        ("base-conflict-never-allowed", ("main", "CONFLICTING", "DIRTY", False, True), ["pr conflicting"]),
+    ]
     total = (
         len(marker_cases)
+        + len(trust_cases)
+        + len(base_cases)
         + len(head_cases)
         + len(gate_cases)
         + len(state_cases)
@@ -750,6 +936,20 @@ def selftest():
             f"allowed={result['allowed']}"
         )
         passed += 1 if actual == expected else 0
+
+    for name, comments, checker, allow, expected_pass, expected_reason, expected_ignored in trust_cases:
+        result = evaluate_review(comments, head, DEFAULT_MARKER, allow, is_trusted_author=checker)
+        actual = (result["pass"], result["reason"], len(result["ignored_untrusted"]))
+        expected = (expected_pass, expected_reason, expected_ignored)
+        mark = "ok" if actual == expected else "FAIL"
+        print(f"  {mark}  {name}: pass={actual[0]} reason={actual[1]} ignored={actual[2]}")
+        passed += 1 if actual == expected else 0
+
+    for name, args, expected_reasons in base_cases:
+        _, reasons = evaluate_base(*args)
+        mark = "ok" if reasons == expected_reasons else "FAIL"
+        print(f"  {mark}  {name}: reasons={reasons}")
+        passed += 1 if reasons == expected_reasons else 0
 
     for name, args, expected_line, expected_reasons, expected_verified in head_cases:
         facts, reasons, verified = resolve_head(*args)
@@ -836,6 +1036,22 @@ def build_parser():
         action="store_true",
         help="accept a PR with zero check runs (only for repos with no CI; explicit opt-out)",
     )
+    parser.add_argument(
+        "--allowed-review-authors",
+        action="append",
+        default=None,
+        help="trusted GitHub login(s) for machine-review comments (repeatable; default checks repo write/maintain/admin permission)",
+    )
+    parser.add_argument(
+        "--allow-behind-base",
+        action="store_true",
+        help="allow merging when base branch has moved ahead (conflicts still block)",
+    )
+    parser.add_argument(
+        "--remote",
+        default="origin",
+        help="git remote name used for base-branch ancestry check (default: %(default)s)",
+    )
     parser.add_argument("--json", action="store_true", help="emit one JSON object")
     parser.add_argument("--auto", action="store_true",
                         help="submit auto-merge if GitHub enforces required checks; otherwise gate only")
@@ -865,6 +1081,9 @@ def main():
             allow_no_machine_review=args.allow_no_machine_review,
             allow_no_checks=args.allow_no_checks,
             auto=args.auto,
+            allowed_review_authors=args.allowed_review_authors,
+            allow_behind_base=args.allow_behind_base,
+            remote=args.remote,
         )
         verdict = "BLOCKED" if reasons else "MERGE-OK"
         if not reasons and facts.get("checks_source") == "github":

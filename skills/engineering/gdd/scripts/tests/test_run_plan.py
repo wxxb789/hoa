@@ -547,11 +547,10 @@ class AttemptNameTests(InProcessRunPlanCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             name, _ = self.dispatched(done.stdout)
             self.assertEqual(name, "workrepo-0001-implement")
-        # origin/main passes --next and no --note, and records nothing else on the row.
+        # Every stage dispatch records run=<run_name> even without a plan.
         notes = [row["note"] for row in self.ledger()
                  if row["stage"] == "implement" and not row["note"].startswith("exit=")]
-        self.assertEqual(notes, ["-", "-"])
-        # The second launch still archives the first run dir instead of aliasing it.
+        self.assertEqual(notes, ["run=workrepo-0001-implement", "run=workrepo-0001-implement"])
         self.assertTrue(any(".prev-" in os.path.basename(d) for d in self.run_dirs()))
         self.assertNotIn("RUN PLAN", self.status())
 
@@ -932,13 +931,12 @@ class InvalidPlanTests(RunPlanCase):
 
 
 class NoPlanByteTests(RunPlanCase):
-    def test_no_plan_dispatch_row_note_matches_main(self):
+    def test_no_plan_dispatch_row_note_records_run_name(self):
         done = self.stage("implement")  # no --wait: only the dispatch row lands
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         dispatch = [row for row in self.ledger() if row["stage"] == "implement"][-1]
-        # origin/main passed --next implement and no --note; delivery-state stores "-".
-        self.assertEqual((dispatch["next_action"], dispatch["note"]), ("implement", "-"))
-
+        self.assertEqual((dispatch["next_action"], dispatch["note"]),
+                         ("implement", "run=workrepo-0001-implement"))
     def test_no_plan_completion_note_matches_main(self):
         done = self.stage("implement", "--wait")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

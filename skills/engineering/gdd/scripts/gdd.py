@@ -1261,7 +1261,7 @@ def cmd_stage(args):
         head,
         gates,
         next_stage=args.stage,
-        note=f"run={run_name}" if plan is not None else None,
+        note=f"run={run_name}",
         rounds=rounds_seen + 1 if args.stage in ("simplify", "review") else None,
     )
     print(f"run: {run_name}")
