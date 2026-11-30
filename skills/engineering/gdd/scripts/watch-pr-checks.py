@@ -34,6 +34,7 @@ disagree with the infra call instead of trusting it.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -41,16 +42,17 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import agent_run
 import gdd_process
-# `gh pr checks` prints one row per check: name, state, duration, optional link.
-ROW_RE = re.compile(r"^[^\t]+\t(pass|fail|pending|skipping)")
+
 NO_CHECKS_RE = re.compile(r"no checks reported|no check runs found", re.IGNORECASE)
 RUN_ID_RE = re.compile(r"runs/(\d+)")
-PENDING_RE = re.compile(r"pending|queued|in_progress")
-STATE = {"pass", "fail", "pending", "skipping"}
+CHECKS_JSON_FIELDS = "name,state,bucket,startedAt,completedAt,link"
+PASS_BUCKETS = {"pass", "skipping", "neutral"}
+FAIL_BUCKETS = {"fail", "cancel"}
+PENDING_BUCKETS = {"pending"}
 
 
 def env_seconds(key, default):
@@ -73,19 +75,56 @@ def run(argv, cwd=None):
     )
 
 
-def rerun_seconds(duration: str) -> tuple:
-    """'1m5s' -> (65, True) · '32s' -> (32, True) · 'weird' -> (0, False).
+def parse_iso_timestamp(value) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
-    The reference script reads a missing duration as 0, which makes the job
-    infra-eligible; the boolean here is what lets the log say so out loud.
+
+def check_duration_seconds(check: dict) -> tuple[float | None, str]:
+    """Return (duration_seconds, label) from startedAt/completedAt ISO timestamps.
+
+    Missing, unparseable, or negative durations return (None, '-') so callers fail
+    closed and never treat an unreadable duration as an infra-sized 0s failure.
     """
-    minutes = re.search(r"(\d+)m", duration or "")
-    seconds = re.search(r"(\d+)s", duration or "")
-    if not minutes and not seconds:
-        return 0, False
-    return (int(minutes.group(1)) * 60 if minutes else 0) + (int(seconds.group(1)) if seconds else 0), True
+    started = parse_iso_timestamp(check.get("startedAt"))
+    completed = parse_iso_timestamp(check.get("completedAt"))
+    if started is None or completed is None:
+        return None, "-"
+    elapsed = (completed - started).total_seconds()
+    if elapsed < 0:
+        return None, "-"
+    total = int(elapsed)
+    if total < 60:
+        return elapsed, f"{total}s"
+    minutes, secs = divmod(total, 60)
+    if minutes < 60:
+        return elapsed, f"{minutes}m{secs}s"
+    hours, minutes = divmod(minutes, 60)
+    return elapsed, f"{hours}h{minutes}m{secs}s"
 
 
+def classify_bucket(check: dict) -> str:
+    """Fail-closed bucket classification matching pr-merge-check.py semantics."""
+    raw = str(check.get("bucket") or "").strip().lower()
+    if raw in PASS_BUCKETS:
+        return "pass"
+    if raw in FAIL_BUCKETS:
+        return "fail"
+    if raw in PENDING_BUCKETS:
+        return "pending"
+    return "pending"
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or len(argv) > 4:
@@ -158,44 +197,63 @@ def main(argv=None) -> int:
     poll = 0
     while poll < max_polls:
         poll += 1
-        checks = gh_run(["pr", "checks", pull_request])
-        output = (checks.stdout or "") + (checks.stderr or "")
+        checks = gh_run(["pr", "checks", pull_request, "--json", CHECKS_JSON_FIELDS])
+        stdout = checks.stdout or ""
+        stderr = checks.stderr or ""
+        output = stdout + stderr
         log(f"poll {poll}")
         append(output.rstrip())
 
         # Immediately after a push GitHub lists no checks at all and `gh pr checks`
-        # exits 1 with "no checks reported", which matches none of the pending
-        # words: reading that as "nothing left to wait for" declares a false green
-        # before the matrix has registered. Require real rows, then require the
-        # merge state to agree with them.
+        # exits 1 with "no checks reported": reading that as "nothing left to wait for"
+        # declares a false green before the matrix has registered.
         if NO_CHECKS_RE.search(output):
             log(f"  poll {poll}: no checks registered yet")
             time.sleep(poll_seconds)
             continue
-        rows = [line for line in output.splitlines() if ROW_RE.match(line)]
-        if not rows:
-            log(f"  poll {poll}: no parseable check rows yet")
+        try:
+            items = json.loads(stdout)
+        except ValueError:
+            log(f"  poll {poll}: unreadable JSON from gh pr checks")
             time.sleep(poll_seconds)
             continue
-        if PENDING_RE.search(output):
+        if not isinstance(items, list) or not items:
+            log(f"  poll {poll}: no check rows registered yet")
+            time.sleep(poll_seconds)
+            continue
+        if any(not isinstance(item, dict) for item in items):
+            log(f"  poll {poll}: malformed check entry in gh pr checks JSON")
             time.sleep(poll_seconds)
             continue
 
-        failed = [line for line in rows if line.split("\t")[1] == "fail"]
+        classified = [(item, classify_bucket(item)) for item in items]
+        if any(bucket == "pending" for _, bucket in classified):
+            time.sleep(poll_seconds)
+            continue
+
+        failed = [item for item, bucket in classified if bucket == "fail"]
         real_failure = False
         reran = False
-        for line in failed:
-            fields = line.split("\t")
-            name = fields[0]
-            duration = fields[2] if len(fields) > 2 else ""
-            seconds, parsed = rerun_seconds(duration)
-            if not parsed:
-                log(f"  unreadable duration {duration!r} for {name}; treating it as infra-sized 0s")
-            if seconds < fast_fail_seconds and reruns < max_reruns:
-                found = RUN_ID_RE.search(line)
+        for item in failed:
+            name = str(item.get("name") or "<unnamed>")
+            raw_bucket = str(item.get("bucket") or "").strip().lower()
+            seconds, label = check_duration_seconds(item)
+            if seconds is None:
+                log(
+                    f"  unreadable duration for {name} (startedAt={item.get('startedAt')!r}, "
+                    f"completedAt={item.get('completedAt')!r}); failing closed (not infra-eligible)"
+                )
+            if (
+                raw_bucket == "fail"
+                and seconds is not None
+                and seconds < fast_fail_seconds
+                and reruns < max_reruns
+            ):
+                link = str(item.get("link") or "")
+                found = RUN_ID_RE.search(link)
                 run_id = found.group(1) if found else ""
                 log(
-                    f"infra-looking fail: {name} ({duration or '-'}) -> "
+                    f"infra-looking fail: {name} ({label}) -> "
                     f"gh run rerun {run_id or '<no run id>'} --failed"
                 )
                 if run_id:
@@ -204,7 +262,7 @@ def main(argv=None) -> int:
                 reruns += 1
                 reran = True
                 break
-            log(f"real fail: {name} ({duration or '-'})")
+            log(f"real fail: {name} ({raw_bucket}, {label})")
             real_failure = True
         if reran:
             time.sleep(rerun_wait)
@@ -212,7 +270,6 @@ def main(argv=None) -> int:
         if real_failure:
             log(f"CI failed after {reruns} infra rerun(s)")
             return 1
-
         view = gh_run(
             [
                 "pr",

@@ -316,6 +316,48 @@ class CommitTests(unittest.TestCase):
         with self.ledger.open(encoding="utf-8", newline="") as handle:
             self.assertCountEqual([row["goal"] for row in csv.DictReader(handle, delimiter="\t")], goals)
 
+    def test_non_main_base_branch_master_works_for_commit_close_and_status(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        origin = root / "origin.git"
+        repo = root / "repo"
+        self.run_cmd("git", "init", "-q", "--bare", "--template=", "-b", "master", origin, check=True)
+        self.run_cmd("git", "init", "-q", "--template=", "-b", "master", repo, check=True)
+        (repo / "docs" / "goals").mkdir(parents=True)
+        (repo / "docs" / "goals" / "173-task.md").write_text("# Goal\n", encoding="utf-8")
+        (repo / "notes.txt").write_text("base\n", encoding="utf-8")
+        self.run_cmd("git", "-C", repo, "add", ".", check=True)
+        self.run_cmd("git", "-C", repo, "commit", "-qm", "base", check=True)
+        self.run_cmd("git", "-C", repo, "remote", "add", "origin", origin, check=True)
+        self.run_cmd("git", "-C", repo, "push", "origin", "master", check=True)
+        self.run_cmd("git", "-C", repo, "switch", "-c", "topic", check=True)
+
+        snap = self.run_cmd(sys.executable, SCOPE, "snapshot", "--repo", repo, "--label", "173", "--json")
+        self.assertEqual(snap.returncode, 0, snap.stderr)
+        (repo / "notes.txt").write_text("changed\n", encoding="utf-8")
+        self.purposes("notes.txt")
+
+        commit = self.run_cmd(
+            sys.executable, SCRIPTS / "gdd.py", "commit",
+            "--repo", repo, "--goal", "173", "-m", "Ship on master",
+            "--result", self.result, "--gate", self.gate, "--base-branch", "master", "--json",
+        )
+        self.assertEqual(commit.returncode, 0, commit.stdout + commit.stderr)
+        payload = json.loads(commit.stdout)
+        self.assertTrue(payload["ok"])
+
+        close = self.run_cmd(
+            sys.executable, SCRIPTS / "gdd.py", "close",
+            "--repo", repo, "--goal", "173", "--pr", "12", "--base-branch", "master",
+        )
+        self.assertEqual(close.returncode, 0, close.stdout + close.stderr)
+
+        status = self.run_cmd(
+            sys.executable, SCRIPTS / "gdd.py", "status",
+            "--repo", repo, "--goal", "173", "--base-branch", "master",
+        )
+        self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+        self.assertIn("base_is_origin_main: yes", status.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

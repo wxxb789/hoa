@@ -367,16 +367,18 @@ class UsageAccountingTests(InProcessRunPlanCase):
         self.assertEqual(refused.returncode, 3, refused.stdout)
         self.assertIn("token cap 1", refused.stderr)
 
-    def test_running_and_legacy_rows_stay_unknown_and_are_never_summed(self):
+    def test_running_and_legacy_rows_stay_unknown_and_fail_closed_under_token_cap(self):
         self.setup({"budgets": {"token_cap": 10}})
         self.craft_usage_run("workrepo-0001-implement", usage={"total_tokens": 100}, state="running")
         self.append_dispatch("implement", "workrepo-0001-implement")
         self.append_row("implement")  # legacy: no run= reference
         out = self.status()
         self.assertIn("tokens: 0 used, 2 unknown (cap 10)", out)
-        allowed = self.stage("review", "--dry-run")
+        refused = self.stage("review", "--dry-run")
+        self.assertEqual(refused.returncode, 3, refused.stderr)
+        self.assertIn("2 attempt(s) with unknown token usage", refused.stderr)
+        allowed = self.stage("review", "--dry-run", "--over-budget")
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
-
     def test_completion_rows_are_display_only_not_accounted(self):
         self.setup({"budgets": {"token_cap": 10}})
         self.append_row("implement", "exit=0 tokens=999")
@@ -386,7 +388,7 @@ class UsageAccountingTests(InProcessRunPlanCase):
         allowed = self.stage("implement", "--dry-run")
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
-    def test_malformed_usage_is_unknown_and_never_fails_the_stage(self):
+    def test_malformed_usage_is_unknown_and_fails_closed_under_token_cap(self):
         self.setup({"budgets": {"token_cap": 10}})
         self.craft_usage_run("a", usage={"total_tokens": -5})       # negative
         self.craft_usage_run("b", usage={"total_tokens": 1.5})      # fractional
@@ -398,9 +400,11 @@ class UsageAccountingTests(InProcessRunPlanCase):
             self.append_dispatch("implement", name)
         out = self.status()
         self.assertIn("tokens: 7 used, 4 unknown (cap 10)", out)
-        allowed = self.stage("review", "--dry-run")
+        refused = self.stage("review", "--dry-run")
+        self.assertEqual(refused.returncode, 3, refused.stderr)
+        self.assertIn("4 attempt(s) with unknown token usage", refused.stderr)
+        allowed = self.stage("review", "--dry-run", "--over-budget")
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
-
 
 class AttemptNameTests(InProcessRunPlanCase):
     ATTEMPT_NAME = re.compile(r"^(?P<stem>.+)-a(?P<attempt>\d+)-(?P<ident>[0-9a-f]{6})$")
@@ -507,6 +511,35 @@ class AttemptNameTests(InProcessRunPlanCase):
         refused = self.stage("implement", "--dry-run")
         self.assertEqual(refused.returncode, 3, refused.stdout)
         self.assertIn("token cap 30 reached (33 used, 0 unknown)", refused.stderr)
+
+    def test_token_cap_fails_closed_when_prior_attempt_usage_is_unknown(self):
+        self.setup({"budgets": {"rounds": {"implement": 10}, "token_cap": 1000}})
+        first = self.stage("implement", "--wait")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        _, first_dir = self.dispatched(first.stdout)
+        self.patch_usage(first_dir, 0)
+        refused = self.stage("implement", "--dry-run")
+        self.assertEqual(refused.returncode, 3, refused.stdout)
+        self.assertIn("unknown token usage", refused.stderr)
+        override = self.stage("implement", "--dry-run", "--over-budget")
+        self.assertEqual(override.returncode, 0, override.stdout + override.stderr)
+
+    def test_apply_and_fix_default_to_two_round_cap(self):
+        os.makedirs(self.state_home, exist_ok=True)
+        findings = os.path.join(self.state_home, "findings.md")
+        with open(findings, "w", encoding="utf-8") as handle:
+            handle.write("finding 1\n")
+        self.setup({"budgets": {"rounds": {"apply": None, "fix": None}}})
+        for stage_name in ("apply", "fix"):
+            with self.subTest(stage=stage_name):
+                for _ in range(2):
+                    done = self.stage(stage_name, "--wait", "--findings", findings)
+                    self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                refused = self.stage(stage_name, "--dry-run", "--findings", findings)
+                self.assertEqual(refused.returncode, 3, refused.stdout)
+                self.assertIn(f"{stage_name} has already run 2x", refused.stderr)
+                override = self.stage(stage_name, "--dry-run", "--findings", findings, "--over-budget")
+                self.assertEqual(override.returncode, 0, override.stdout + override.stderr)
 
     def test_without_a_plan_the_run_name_is_unchanged(self):
         for _ in range(2):

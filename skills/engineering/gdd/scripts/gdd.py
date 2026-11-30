@@ -175,6 +175,27 @@ def run_root():
         config("GDD_RUN_ROOT", default=os.path.join(xdg_state_home(), "gdd", "runs"))
     )
 
+def base_branch(repo=None, remote="origin", flag=None):
+    """Resolve the repo's default base branch: flag -> GDD_BASE_BRANCH -> config -> remote HEAD -> main."""
+    explicit = config("GDD_BASE_BRANCH", flag=flag, default=None)
+    if explicit:
+        return explicit.strip()
+    if repo:
+        proc = gdd_process.run(
+            ["git", "-C", repo, "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
+            capture_output=True, text=True,
+        )
+        prefix = f"refs/remotes/{remote}/"
+        if proc.returncode == 0 and proc.stdout.strip().startswith(prefix):
+            detected = proc.stdout.strip()[len(prefix):]
+            if detected:
+                return detected
+    return "main"
+
+
+def base_ref(repo, remote="origin", flag=None):
+    return f"refs/remotes/{remote}/{base_branch(repo, remote=remote, flag=flag)}"
+
 
 def git(repo, *args):
     proc = gdd_process.run(
@@ -375,7 +396,7 @@ def final_head_for(stage, head_supplied, head, post_head):
     return head
 
 
-STAGE_BUDGETS = {"implement": 2, "simplify": 2, "review": 2}
+STAGE_BUDGETS = {"implement": 2, "simplify": 2, "apply": 2, "review": 2, "fix": 2}
 RUN_PLAN_ROLE_FIELDS = ("agent", "model", "thinking", "max_time")
 LEDGER_COLUMNS = (
     "ts repo goal stage base_sha head_sha pr gates rounds_simplify rounds_review "
@@ -1042,7 +1063,7 @@ def cmd_stage(args):
     if args.base:
         base = args.base
     else:
-        base = git(repo, "merge-base", "origin/main", "HEAD")
+        base = git(repo, "merge-base", base_ref(repo, flag=args.base_branch), "HEAD")
 
     if args.head:
         head = args.head
@@ -1103,6 +1124,14 @@ def cmd_stage(args):
     token_cap = budgets.get("token_cap")
     if token_cap is not None and not args.over_budget:
         used, unknown = accounted_usage(rounds_state, repo_name, args.goal, exact=True)
+        if unknown > 0:
+            print(
+                f"gdd: {args.stage}: goal {args.goal} has {unknown} attempt(s) with unknown "
+                f"token usage ({used} used); cannot verify token cap {token_cap} — pass "
+                "--over-budget only if a different attempt is worth the tokens",
+                file=sys.stderr,
+            )
+            return 3
         if used >= token_cap:
             print(
                 f"gdd: {args.stage}: goal {args.goal} token cap {token_cap} reached "
@@ -1365,7 +1394,7 @@ def run_commit(args, repo, report):
     fetched = run_git("fetch", "--", args.remote, check=False)
     if fetched.returncode:
         raise CommitRefusal("FETCH_FAILED", process_detail(fetched))
-    main_ref = f"refs/remotes/{args.remote}/main"
+    main_ref = base_ref(repo, remote=args.remote, flag=args.base_branch)
     main = git_text("rev-parse", "--verify", main_ref)
     report["oid"] = git_text("rev-parse", "HEAD")
     merged = run_git("merge-base", report["oid"], main, check=False)
@@ -1570,7 +1599,7 @@ def cmd_close(args):
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
     repo = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel"))
-    base = args.base or git(repo, "merge-base", "origin/main", "HEAD")
+    base = args.base or git(repo, "merge-base", base_ref(repo, flag=args.base_branch), "HEAD")
     head = args.head or git(repo, "rev-parse", "HEAD")
     pr = args.pr or "-"
     note = args.note or f"pr={pr} head={head[:7]}"
@@ -1611,6 +1640,7 @@ def cmd_status(args):
         task_root(),
         "--run-root",
         run_root(),
+        *(["--base-branch", args.base_branch] if getattr(args, "base_branch", None) else []),
     ]
     result = gdd_process.run(cmd, capture_output=True, text=True,
                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
@@ -1663,6 +1693,7 @@ Environment or operator config file:
                   (agent_run.py: an installed route; default omp, claude uses gdd-route-cc)
   GDD_TEMPLATES   template root (default <script dir>/../references/stage-templates)
   GDD_GOAL_GLOB   goal-contract glob (default docs/goals/*<goal>*.md)
+  GDD_BASE_BRANCH default base branch name (default: remote HEAD, else main)
   GDD_RUN_PLAN_DEFAULTS
                   JSON defaults `setup` merges under --plan-file
   GDD_MODEL, GDD_THINKING, GDD_MAX_TIME
@@ -1699,6 +1730,7 @@ def build_parser():
     stage.add_argument("--goal", required=True, help="goal / increment id")
     stage.add_argument("--stage", required=True)
     stage.add_argument("--base", default=None, help="base sha (default merge-base)")
+    stage.add_argument("--base-branch", default=None, help="base branch name (default: $GDD_BASE_BRANCH, remote HEAD, or main)")
     stage.add_argument("--head", default=None, help="head sha (default HEAD)")
     stage.add_argument("--findings", default=None, help="findings file (apply/fix)")
     stage.add_argument("--gates", default=None, help="gate command text")
@@ -1722,7 +1754,7 @@ def build_parser():
     stage.add_argument(
         "--over-budget",
         action="store_true",
-        help="dispatch past the stage's round cap (implement/simplify/review: 2)",
+        help="dispatch past the stage's round cap (implement/simplify/apply/review/fix: 2) or token_cap",
     )
     stage.set_defaults(func=cmd_stage)
 
@@ -1750,6 +1782,7 @@ def build_parser():
     commit.add_argument("--accept-overlap", action="store_true")
     commit.add_argument("--no-push", action="store_true")
     commit.add_argument("--remote", default="origin")
+    commit.add_argument("--base-branch", default=None, help="base branch name (default: $GDD_BASE_BRANCH, remote HEAD, or main)")
     commit.add_argument("--json", action="store_true")
     commit.set_defaults(func=cmd_commit)
 
@@ -1760,6 +1793,7 @@ def build_parser():
     close.add_argument("--goal", required=True)
     close.add_argument("--pr", default=None, help="PR number")
     close.add_argument("--base", default=None, help="base sha (default merge-base)")
+    close.add_argument("--base-branch", default=None, help="base branch name (default: $GDD_BASE_BRANCH, remote HEAD, or main)")
     close.add_argument("--head", default=None, help="merged head sha (default HEAD)")
     close.add_argument("--gates", default=None, help="gate summary")
     close.add_argument("--note", default=None, help="free-form note")
@@ -1768,6 +1802,7 @@ def build_parser():
     status = sub.add_parser("status", help="delegate to delivery-state.py show")
     status.add_argument("--repo", required=True)
     status.add_argument("--goal", required=True)
+    status.add_argument("--base-branch", default=None, help="base branch name (default: $GDD_BASE_BRANCH, remote HEAD, or main)")
     status.set_defaults(func=cmd_status)
     return parser
 
