@@ -35,6 +35,11 @@ attempts on this goal have already closed unmerged, what is preserved (tag, corp
 increment, and the branch the re-cut will use. A PR closed with no comment reads as a flaky-CI close and
 gets re-attempted by the next session; a closure carrying the series is the citation the re-plan needs.
 
+When the answer is a **reduction** of the same goal — the verified core still lands — leaving the PR open and
+unmerged is legitimate and keeps its findings readable. Post the same comment and add that it is superseded
+and that no round runs on its branch again: what makes the close (or the open) honest is the recorded
+disposition, not the state transition.
+
 ## 5. Re-cut the contract, and name what must not come back
 
 - Keep the prerequisite/context sections; **replace** the held clauses with the live contract instead of
@@ -47,6 +52,31 @@ gets re-attempted by the next session; a closure carrying the series is the cita
 - Move the machinery that kept cascading out of the feature increment into its own tiny increment — one
   platform or portability concern per PR — and freeze the judge (read-only) so a fix round cannot move the
   thing that judges it.
+
+### Carrying the verified core: boundary, conservation check, dispositions
+
+A reduction keeps whatever the increment verified **end to end** and drops the rest. Cut it on a new branch
+from a freshly fetched `origin/main`; the stalled branch takes no further round.
+
+- **Enumerate the boundary in the dispatch prompt as three lists**: files carried verbatim (named, with where
+they come from), files rewritten and how, files **excluded**. The exclusion list is what a reviewer checks the
+diff against.
+- **Name one file that must be byte-identical to `origin/main`** and say so in the prompt. "I did not touch X"
+is a claim; a named file with an empty diff is evidence. Pick the one the excluded surface would have
+changed.
+- **Require a disposition row per prior finding** in the report: *resolved by removal* (the surface left the
+increment), *moved to the named successor goal*, or *relabelled* (the claim was overstated). A finding with no
+row reopens next round.
+- **State the successor goal's new scope where the evidence lives**, not only in chat — the ledger, the
+decomposition note, and the increment's own record — because the moved-out surface now has no other owner.
+
+Two things are easy to get wrong when only *part* of an increment is cut:
+
+- A clause whose mechanism now lives in the successor states the **position**, names the **deferral**, and
+names its **authority**. Never leave a clause asserting a mechanism the increment no longer contains — the
+surviving clause is what a later reader cites.
+- **Re-derive the evidence against the reduced tree.** Re-run the commands; do not transcribe the old
+increment's counts and outputs for files that were removed, and drop evidence about the excluded surface.
 
 ## 6. Report the re-plan as a decision, not a story
 

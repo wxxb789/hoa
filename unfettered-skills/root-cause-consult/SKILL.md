@@ -131,7 +131,9 @@ wrote", the option that continues patching is priced as a contract violation rat
 and the ancestry — how many attempts already closed unmerged — is the number that makes re-decomposition
 cheaper than another round.
 
-When it trips, do not raise the cap. **Supersede the increment:** close the branch unmerged (tag its head
+When it trips, do not raise the cap. **Supersede the increment:** close the branch unmerged, or leave the PR open and unmerged when the answer is a
+reduction of the same goal rather than an abandonment — post the same disposition comment either way and say
+that no further round runs on its branch. Tag its head
 first, so nothing becomes unreachable), keep its review log as an adversarial-shape corpus, and rewrite the
 contract to the smallest unit that can still prove the idea end to end — **one reference route, not five** —
 then fan out one route per later increment. Verified numbers are the argument: a loop whose reviewed diff went
@@ -142,6 +144,8 @@ next unit is a feature increment or the cascading machinery itself** (move that 
 freeze the judge read-only). Close the PR with the trip conditions and the per-round series in a comment, not
 silently — otherwise the next session reads it as a flaky-CI close and re-attempts the same increment.
 Procedure: [`references/superseding-an-increment.md`](references/superseding-an-increment.md).
+The reduced increment's carry/rewrite/exclude boundary, its byte-identical conservation check and the
+per-finding disposition rows are in the same reference, under "Carrying the verified core".
 
 ## The patch-to-pass loop
 
