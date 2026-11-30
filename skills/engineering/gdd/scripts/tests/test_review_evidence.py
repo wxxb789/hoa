@@ -371,6 +371,10 @@ class GeneratorCLITests(unittest.TestCase):
             ],
             "claude": [
                 {"type": "system", "subtype": "init", "model": MODEL},
+                {"type": "assistant", "message": {
+                    "role": "assistant", "model": MODEL,
+                    "content": [{"type": "text", "text": "No findings."}],
+                }},
                 {"type": "result", "subtype": "success", "is_error": False, "result": "No findings.", "num_turns": 1},
             ],
         }
@@ -382,6 +386,21 @@ class GeneratorCLITests(unittest.TestCase):
                 res = self.run_cli(self.args + ["--session-dir", str(rdir), "--route", route_name])
                 self.assertEqual(res.returncode, 0, res.stderr)
 
+        # Claude assistant.message.model mismatch must block even when init matches.
+        bad_claude = self.root / "session-claude-mismatch"
+        bad_claude.mkdir()
+        mismatch_recs = [
+            {"type": "system", "subtype": "init", "model": MODEL},
+            {"type": "assistant", "message": {
+                "role": "assistant", "model": "other-model",
+                "content": [{"type": "text", "text": "No findings."}],
+            }},
+            {"type": "result", "subtype": "success", "is_error": False, "result": "No findings.", "num_turns": 1},
+        ]
+        (bad_claude / "events.ndjson").write_text("\n".join(json.dumps(r) for r in mismatch_recs) + "\n", encoding="utf-8")
+        bad_res = self.run_cli(self.args + ["--session-dir", str(bad_claude), "--route", "claude", "--output", str(self.output)])
+        self.assertEqual(bad_res.returncode, 2)
+        self.assertFalse(self.output.exists())
 
 class RuntimeReceiptTests(unittest.TestCase):
     def records(self, model=MODEL, api="openai-responses"):

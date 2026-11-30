@@ -280,10 +280,17 @@ def validate_route_receipt(records, route_format, provider, model, transport=Non
     for init in inits:
         if init.get("model") is not None and init.get("model") != model:
             raise EvidenceError("claude init model mismatched")
+    assistants = [
+        r["message"] for r in records
+        if r.get("type") == "assistant" and isinstance(r.get("message"), dict)
+    ]
+    for msg in assistants:
+        if msg.get("model") is not None and msg.get("model") != model:
+            raise EvidenceError("claude assistant model mismatched")
     has_text = nonempty_text(final.get("result")) or any(
         isinstance(b, dict) and b.get("type") == "text" and nonempty_text(b.get("text"))
-        for r in records if r.get("type") == "assistant" and isinstance(r.get("message"), dict)
-        for b in (r["message"].get("content") or [])
+        for msg in assistants
+        for b in (msg.get("content") or [])
     )
     if not has_text:
         raise EvidenceError("claude receipt has no report text")
