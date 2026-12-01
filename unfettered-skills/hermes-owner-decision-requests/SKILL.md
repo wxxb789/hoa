@@ -541,6 +541,8 @@ disclose the undefined value in one line (`版权行仍是 <X>，要改成 <Y> �
 invented holder, name or identity in a legal/attribution field is the one class of guess a later edit cannot
 quietly repair.
 
+**A letter that grants one bounded round is spent by that round — stay inside the surface it names, and send the next unclean result back to him.** "One more round, documentation only" is two bounds at once. The **surface**: zero product code, zero build scripts, even when the real defect class lives in code — say which paths the surface excludes and register anything outside it as a finding rather than widening the round to fix it. The **exhaustion**: a result that is still not clean returns to the owner with the next costed rows, never into a self-authorized pass, and the report that executes the letter states that rule in one line (`still unclean ⇒ stop and hand it back`). A round that widens past its surface, or one more self-round after it, turns a licence he granted into an assumption he never made — and it is the second one that makes the next round unpriceable.
+
 ## Pitfalls
 
 - **A round asked in a thread scoped to another workstream must move out of it.** When the owner says

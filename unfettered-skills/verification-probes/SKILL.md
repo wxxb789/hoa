@@ -178,7 +178,7 @@ typed, separate "never ran" from "ran and failed":
   readiness check, and `mkdir -p` its directory in the same command that launches. The same holds for the
   Hermes terminal tool: shell-level detachment (`nohup`, `disown`, `setsid`, a trailing `&`) is rejected
   outright — launch with `background=true` (and `notify_on_complete`) so the runtime tracks the job and hands
-  back a session id to poll.
+  back a session id to poll. Then read the job's status rather than the call's return: `poll` answers immediately while the job is still running, a blocking wait is clamped to a few minutes, and a mis-named wait parameter is silently ignored — all three return fast, which reads exactly like a finished job.
 - **Liveness comes from the pid and the growing event log, not from the state file's counters.** Counters
   such as `events_bytes` legitimately stay `0` until the run finalizes; `running` + live pid + a growing
   event file is healthy, `running` + dead pid is the stale case. Arm a small poller that exits when the
