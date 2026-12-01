@@ -127,6 +127,17 @@ def choice_probabilities(answer: dict) -> dict[str, float]:
     return ({label: p / total for label, p in probabilities.items()} if total != 1 else probabilities)
 
 
+def normalized_choice_probabilities(answer: dict) -> dict[str, float] | None:
+    """Return normalized probabilities only when an explicit non-empty distribution was supplied."""
+    probabilities = answer.get("probabilities")
+    if not isinstance(probabilities, Mapping) or not probabilities:
+        return None
+    total = sum(probabilities.values())
+    if total <= 0:
+        return None
+    return {label: p / total for label, p in probabilities.items()} if total != 1 else dict(probabilities)
+
+
 def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | None:
     if has_refusal(answers):
         return None
@@ -137,6 +148,50 @@ def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | Non
     nonroutine = 1 - sum(probs.get(label, 0) for label in stage_cfg["routine_labels"])
     return min(1.0, max(0.0, 0.6 * score + 0.4 * nonroutine))
 
+
+def is_admitted_positive(
+    answers: Mapping[str, dict],
+    stage_cfg: dict,
+    *,
+    min_score: float = 0.675,
+    min_anomaly: float | None = None,
+    score_threshold: float | None = None,
+) -> bool:
+    """Single source of truth for positive admission across production survivors, anchors, and binary hillclimb.
+
+    When `score_threshold` is supplied, composite_score must also meet `score_threshold`; otherwise the
+    production normalized score floor (`min_score`) applies. All declared multi-head stage guards
+    (non-routine top choice, `survivor_min_anomaly`/`min_anomaly`, and `exclude_choices`) always apply.
+    """
+    if has_refusal(answers):
+        return False
+    mech_ans = answers.get(stage_cfg["mech_question"])
+    score_name = stage_cfg["score_question"]
+    score_ans = answers.get(score_name)
+    if not isinstance(mech_ans, Mapping) or not isinstance(score_ans, Mapping):
+        return False
+    choice = _value(mech_ans, "choice")
+    if choice in stage_cfg["routine_labels"]:
+        return False
+    score_question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
+    norm_score = normalize_score(_value(score_ans, "score"), score_question)
+    if score_threshold is not None:
+        comp = composite_score(answers, stage_cfg)
+        if comp is None or comp < score_threshold:
+            return False
+    elif norm_score < min_score:
+        return False
+    effective_min_anomaly = stage_cfg.get("survivor_min_anomaly") if min_anomaly is None else min_anomaly
+    if effective_min_anomaly is not None and "anomaly_probe" in answers:
+        if answers["anomaly_probe"].get("probability", 0.0) < effective_min_anomaly:
+            return False
+    exclude_choices = stage_cfg.get("exclude_choices") or {}
+    if any(
+        q_name in answers and _value(answers[q_name], "choice") in blocked
+        for q_name, blocked in exclude_choices.items()
+    ):
+        return False
+    return True
 
 def overlap(probabilities: Mapping[str, float], routine_labels: Collection[str], novel_label: str
             ) -> tuple[tuple[str, str], float] | None:

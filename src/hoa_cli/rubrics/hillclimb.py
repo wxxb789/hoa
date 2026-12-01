@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Literal
 
 from hoa_cli.config import Endpoint
-from hoa_cli.decisions.rubric import confusion_pairs, load_stage, overlap, stage_from_document
+from hoa_cli.decisions.rubric import (
+    confusion_pairs, is_admitted_positive, load_stage, overlap, stage_from_document,
+)
 from hoa_cli.io import write_jsonl
-
 from .hillclimb_data import output_paths, read_anchors, read_records, record_step
 from .hillclimb_scoring import (
     OVERLAP_CUTOFF,
@@ -59,6 +60,7 @@ def evaluate_dataset(
     rubric: Path, dataset: Path, *, endpoint: EndpointSource, stage: str | None = None,
     mode: Literal["train", "holdout"] = "train", max_errors: int = 10, threshold: float = 0.5,
     beta: float = 0.5, anchors: Path | None = None, check_anchors: bool = False,
+    cache_dir: Path | None = None,
 ) -> tuple[dict, int]:
     """Return metrics and the anchor gate status, hiding all holdout diagnostics."""
     if mode not in ("train", "holdout"):
@@ -72,11 +74,15 @@ def evaluate_dataset(
         rows = read_records(dataset, labeled=True)
         anchor_rows = read_anchors(rubric, config["anchors"], anchors, check_anchors)
         resolved = endpoint() if callable(endpoint) else endpoint
+        # Holdout cache namespace is strictly isolated from train cache namespace.
+        ns = "train" if train else "holdout"
         result = score_rows(rows, config, resolved, threshold=threshold, beta=beta,
-                            max_errors=max_errors if train else None)
+                            max_errors=max_errors if train else None,
+                            cache_dir=cache_dir, cache_namespace=ns)
         if anchor_rows is None:
             return result, 0
-        gate = score_anchors(anchor_rows, config, resolved, threshold=threshold, beta=beta)
+        gate = score_anchors(anchor_rows, config, resolved, threshold=threshold, beta=beta,
+                             cache_dir=cache_dir, cache_namespace=f"{ns}-anchors")
         if train:
             result["anchors"] = gate
         return result, 0 if gate["passed"] else 1
@@ -91,7 +97,7 @@ def run_step(
     baseline: Path, candidate: Path, train: Path, best_out: Path, ledger: Path, *, endpoint: EndpointSource,
     stage: str | None = None, baseline_stage: str | None = None, candidate_stage: str | None = None,
     threshold: float = 0.5, beta: float = 0.5, anchors: Path | None = None, check_anchors: bool = False,
-    out_dir: Path | None = None, note: str = "",
+    out_dir: Path | None = None, note: str = "", cache_dir: Path | None = None,
 ) -> dict:
     """Record one training comparison and promote only a strict, anchor-safe improvement."""
     validate_scoring(threshold, beta)
@@ -107,35 +113,43 @@ def run_step(
     if check_anchors and anchors is None and after_stage["anchors"] != before_stage["anchors"]:
         raise ValueError("candidate changed the locked embedded anchors; use an external --anchors file instead")
     resolved = endpoint() if callable(endpoint) else endpoint
-    before = score_rows(rows, before_stage, resolved, threshold=threshold, beta=beta)
-    after = score_rows(rows, after_stage, resolved, threshold=threshold, beta=beta)
+    before = score_rows(rows, before_stage, resolved, threshold=threshold, beta=beta,
+                        cache_dir=cache_dir, cache_namespace="train")
+    after = score_rows(rows, after_stage, resolved, threshold=threshold, beta=beta,
+                       cache_dir=cache_dir, cache_namespace="train")
     passed = True
     if anchor_rows is not None:
         for config, result in ((before_stage, before), (after_stage, after)):
-            result["anchors"] = score_anchors(anchor_rows, config, resolved, threshold=threshold, beta=beta)
+            result["anchors"] = score_anchors(anchor_rows, config, resolved, threshold=threshold, beta=beta,
+                                              cache_dir=cache_dir, cache_namespace="train-anchors")
         passed = after["anchors"]["passed"]
-    accepted = passed and after["f_beta"] > before["f_beta"]
+    coverage_ok = after["coverage"] >= before["coverage"] - 1e-12
+    accepted = passed and coverage_ok and after["f_beta"] > before["f_beta"]
     return record_step(ledger, best_out, candidate_bytes, before, after, accepted=accepted, note=note)
 
 
-def _disagreement(before: Prediction, after: Prediction, threshold: float) -> tuple[float, dict] | None:
-    before_binary = before.score >= threshold
-    after_binary = after.score >= threshold
+def _disagreement(
+    before: Prediction, after: Prediction, before_stage: dict, after_stage: dict, threshold: float,
+) -> tuple[float, dict] | None:
+    before_binary = is_admitted_positive(before.answers, before_stage, score_threshold=threshold)
+    after_binary = is_admitted_positive(after.answers, after_stage, score_threshold=threshold)
     choice_changed = before.choice != after.choice
     if not choice_changed and before_binary == after_binary:
         return None
     choice_gap = min(before.probs.get(before.choice, 0), after.probs.get(after.choice, 0)) if choice_changed else 0
     binary_gap = abs(before.score - after.score) if before_binary != after_binary else 0.0
+    if before_binary != after_binary and binary_gap == 0.0:
+        # Multi-head guard (e.g., survivor_min_anomaly or exclude_choices) flipped admission with equal composite score.
+        binary_gap = max(before.score, after.score)
     return max(choice_gap, binary_gap), {
         "baseline_choice": before.choice, "candidate_choice": after.choice,
         "baseline_positive": before_binary, "candidate_positive": after_binary,
     }
 
-
 def sample_unlabeled(
     baseline: Path, candidate: Path, pool: Path, *, endpoint: EndpointSource, stage: str | None = None,
     baseline_stage: str | None = None, candidate_stage: str | None = None,
-    threshold: float = 0.5, max_items: int = 10,
+    threshold: float = 0.5, max_items: int = 10, cache_dir: Path | None = None,
 ) -> dict:
     """Rank unlabeled items for review without producing expected labels or evaluation scores."""
     validate_threshold(threshold)
@@ -145,13 +159,13 @@ def sample_unlabeled(
     after_stage = load_stage(candidate, candidate_stage or stage, require_axes=True)
     rows = read_records(pool, labeled=False)
     resolved = endpoint() if callable(endpoint) else endpoint
-    left = predict(rows, before_stage, resolved)
-    right = predict(rows, after_stage, resolved)
+    left = predict(rows, before_stage, resolved, cache_dir=cache_dir, cache_namespace="unlabeled")
+    right = predict(rows, after_stage, resolved, cache_dir=cache_dir, cache_namespace="unlabeled")
     disagreement, confusion, ood = [], [], []
     pairs = Counter()
     for row, before, after in zip(rows, left, right, strict=True):
         if before is not None and after is not None:
-            change = _disagreement(before, after, threshold)
+            change = _disagreement(before, after, before_stage, after_stage, threshold)
             if change is not None:
                 rank, detail = change
                 disagreement.append((rank, row, detail))

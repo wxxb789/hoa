@@ -18,9 +18,9 @@ from hoa_cli.cli import main
 
 
 LABELS = ("routine", "alpha", "beta", "novel")
-METRICS = {"precision", "recall", "f_beta", "worst_case_gap", "false_negatives",
-           "false_positives", "confusion_pairs", "refusal_count"}
-
+BINARY_METRICS = {"precision", "recall", "f_beta", "coverage", "worst_case_gap",
+                  "false_negatives", "false_positives", "confusion_pairs", "refusal_count"}
+MULTICLASS_METRICS = BINARY_METRICS | {"accuracy", "macro_f_beta"}
 
 def rubric(variant: str) -> dict:
     return {
@@ -190,10 +190,9 @@ class HillclimbTests(unittest.TestCase):
             for private in ("secret-holdout", "secret-label", "blind-id", "error_samples"):
                 self.assertNotIn(private, stdout + stderr)
             outputs.append(json.loads(stdout))
-        self.assertEqual(set(outputs[0]), METRICS)
+        self.assertEqual(set(outputs[0]), MULTICLASS_METRICS)
         self.assertEqual(outputs[0], outputs[1])
         self.assertEqual(outputs[0]["confusion_pairs"], [{"labels": ["alpha", "beta"], "count": 1}])
-
     def test_refusals_and_four_level_normalization(self) -> None:
         path = self.labeled("train.jsonl", ("case-positive", True), ("ordinary", False),
                             ("model-refusal positive", True), ("payload-refusal negative", False))
@@ -239,8 +238,7 @@ class HillclimbTests(unittest.TestCase):
         self.assertEqual(records, [first, second, third])
         self.assertEqual([record["iter"] for record in records], [1, 2, 3])
         result = self.evaluate(train, "--anchors", anchors, rubric_path=regression, command="eval-holdout", status=1)
-        self.assertEqual(set(result), METRICS)
-
+        self.assertEqual(set(result), BINARY_METRICS)
     def test_sample_unlabeled_pool(self) -> None:
         items = [
             {"id": "different", "text": "case-positive"},
@@ -279,3 +277,36 @@ class HillclimbTests(unittest.TestCase):
         self.assertNotIn("secret-echo", stderr)
         self.assertNotIn("Traceback", stderr)
 
+    def test_multiclass_refusal_does_not_inflate_precision_and_cache_isolates_holdout(self) -> None:
+        train = self.labeled("mc.jsonl", ("case-positive", "alpha"), ("model-refusal", "beta"))
+        cache_dir = self.root / "cache"
+        first = self.evaluate(train, "--cache-dir", cache_dir, rubric_path=self.candidate)
+        self.assertEqual(first["coverage"], 0.5)
+        self.assertEqual(first["accuracy"], 0.5)
+        # Refusal counts as both FP and FN in multiclass, so precision cannot exceed 0.5.
+        self.assertEqual(first["precision"], 0.5)
+        self.assertIn("macro_f_beta", first)
+        calls_after_first = len(self.server.requests)
+        second = self.evaluate(train, "--cache-dir", cache_dir, rubric_path=self.candidate)
+        self.assertEqual(second, first)
+        self.assertEqual(len(self.server.requests), calls_after_first)
+        # Holdout namespace is isolated and must not hit train cache.
+        self.evaluate(train, "--cache-dir", cache_dir, rubric_path=self.candidate, command="eval-holdout")
+        self.assertGreater(len(self.server.requests), calls_after_first)
+
+    def test_binary_admission_enforces_multihead_anomaly_guard(self) -> None:
+        guarded = rubric("candidate")
+        guarded["survivor_min_anomaly"] = 0.9
+        guarded_path = self.write_json("guarded.json", guarded)
+        # Stub returns score=2/3, P(nonroutine)=0.95 (composite=0.78 >= 0.5), but anomaly_probe=0.8 < 0.9.
+        dataset = self.labeled("guard.jsonl", ("case-positive", True))
+        res = self.evaluate(dataset, rubric_path=guarded_path)
+        self.assertEqual(res["false_negatives"], 1)
+        self.assertEqual(res["recall"], 0.0)
+        # Unlabeled sampling must also surface this multi-head admission disagreement.
+        pool = self.write_rows("guard-pool.jsonl", [{"id": "g1", "text": "case-positive"}])
+        stdout, _ = self.command("sample", "--baseline", self.candidate, "--candidate", guarded_path, "--pool", pool)
+        sampled = json.loads(stdout)
+        self.assertEqual([item["id"] for item in sampled["disagreement_pool"]], ["g1"])
+        self.assertTrue(sampled["disagreement_pool"][0]["baseline_positive"])
+        self.assertFalse(sampled["disagreement_pool"][0]["candidate_positive"])

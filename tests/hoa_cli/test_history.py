@@ -27,9 +27,12 @@ class _StubDecisionsHandler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length).decode("utf-8"))
         inp = str(body.get("input", ""))
         questions = body.get("questions", [])
-        is_pos = any(k in inp for k in ("anchor:pos_", "HOOK_ERROR", "CREATE_NO_WINDOW", "auto-merge", "NOVEL_TRAP"))
+        is_pos = any(k in inp for k in (
+            "HOOK_ERROR", "CREATE_NO_WINDOW", "auto-merge", "NOVEL_TRAP",
+            "LOCALAPPDATA", "source template in dotfiles", "delegated worker",
+            "git worktree remove --force", "wrong email fallback",
+        ))
         is_novel = "NOVEL_TRAP" in inp
-
         answers = []
         for q in questions:
             qname = q["name"]
@@ -41,7 +44,10 @@ class _StubDecisionsHandler(BaseHTTPRequestHandler):
                 if is_novel and any("novel" in c for c in choices):
                     pick = next(c for c in choices if "novel" in c)
                 elif is_pos:
-                    pick = next(c for c in choices if "routine" not in c and "clean" not in c and "no_lesson" not in c)
+                    pick = next(
+                        c for c in choices
+                        if "routine" not in c and "clean" not in c and "no_lesson" not in c and "single_app" not in c
+                    )
                 else:
                     pick = choices[0]
                 probs = [

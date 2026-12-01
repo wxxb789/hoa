@@ -236,16 +236,15 @@ class HoaCliTests(unittest.TestCase):
         self.assertEqual({row["id"] for row in self.rows(selected)}, {"strong", "medium", "refusal", "failure"})
 
     def test_anchor_check_four_levels_and_refusal(self):
-        anchors = [{"id": "keep", "expected": True, "text": "positive medium"}, {"id": "drop", "expected": False, "text": "routine"}]
+        anchors = [{"id": "keep", "expected": True, "text": "positive strong"}, {"id": "drop", "expected": False, "text": "routine"}]
         path = self.write("locked.json", {"anchors": anchors, "stages": {"base": stage(), "good": stage("candidate"), "bad": stage("reject")}})
         common = ("mine", "anchor-check", "--rubrics", path, "--baseline-stage", "base", *self.endpoint)
         passed = self.invoke(*common, "--candidate-stage", "good")
-        self.assertAlmostEqual(passed["candidate"]["worst_case_gap"], 0.8)
+        self.assertAlmostEqual(passed["candidate"]["worst_case_gap"], 1.0)
         rejected = self.invoke(*common, "--candidate-stage", "bad", status=1)
         self.assertFalse(rejected["passed"])
         self.assertEqual(rejected["candidate"]["refused_anchors"], ["keep"])
         self.assertIsNone(rejected["candidate"]["worst_case_gap"])
-
     def test_hillclimb_split_eval_and_blind_failure(self):
         dataset = self.write("data.jsonl", [{"id": ident, "text": text, "expected": want} for ident, text, want in (
             ("p1", "positive", True), ("p2", "positive miss HOLDOUT_MARKER", True), ("n1", "routine", False), ("n2", "routine again", False))], lines=True)
@@ -514,3 +513,24 @@ class HoaCliTests(unittest.TestCase):
             "--output", self.root / "fail.json", status=2, raw=True,
         )
         self.assertIn("missing predicate question", err)
+
+    def test_mine_security_boundaries_anchor_leak_and_baseline_redaction(self):
+        from hoa_cli.decisions.rubric import DEFAULT_MINING_RUBRICS
+        # 1. Bundled anchors must not leak expected labels in wire text.
+        bundled = json.loads(DEFAULT_MINING_RUBRICS.read_text(encoding="utf-8"))
+        for anchor in bundled["anchors"]:
+            self.assertNotIn("anchor:pos_", anchor["text"])
+            self.assertNotIn("anchor:neg_", anchor["text"])
+        # 2. hoa mine must not silently inherit EVALS_* / RUBRIC_JUDGE_*.
+        spans = self.write("s.jsonl", [{"id": "s1", "session_id": "s1", "has_pivot": True, "text": "routine"}], lines=True)
+        with patch.dict(os.environ, {"EVALS_BASE_URL": self.endpoint[1], "EVALS_MODEL": "fixture"}):
+            _, err = self.invoke("mine", "judge", "--stage", "l0", "--input", spans, "--output", self.root / "o.jsonl", status=2, raw=True)
+            self.assertIn("HOA_PRACTICE_MINE_BASE_URL", err)
+        # 3. Manual --baseline-file is redacted before sending to endpoint.
+        custom = self.write("rubrics_sec.json", {"stages": {"first": stage()}})
+        secret_baseline = self.write("base.md", "Rule with ghp_123456789012345678901234567890")
+        self.invoke("mine", "judge", "--stage", "first", "--rubrics", custom, "--input", spans,
+                    "--baseline-file", secret_baseline, "--output", self.root / "o2.jsonl", *self.endpoint)
+        sent_input = self.server.requests[-1][1]["input"]
+        self.assertNotIn("ghp_1234567890", sent_input)
+        self.assertIn("<REDACTED_GH_TOKEN>", sent_input)

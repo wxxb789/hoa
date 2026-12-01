@@ -24,16 +24,19 @@ spans when truncated.
 2. **High-anomaly gray-zone pool** (`P(anomaly) >= 0.80` with a normalized
    guardrail score in `[0.25, 0.70]` or Shannon entropy `>= 1.50`): inspect
    routine noise and add explicit negative exclusions if needed.
-3. **Refusal pool**: `refusal_count` sums model refusals (`reason: model_refusal`)
-   and failed requests (any other `reason`, such as HTTP errors or timeouts).
-   Fix the endpoint for the latter; for the former, inspect the framing and strip
-   any new fixed injection shell with `--redact-regex`.
-4. **Distribution profile (`calibration_profile`)**: check `quantized_001`,
+3. **Refusal & failure pool**: `refusal_count` and `failed_count` are reported
+   separately (`refusals` lists top-K unscored items with their `reason`). Fix the
+   endpoint for failed requests; for `model_refusal`, inspect the framing and strip
+   any new fixed injection shell with `--redact-regex`. `novel_escape_rate` uses
+   `valid_scored` (excluding refusals and failures) as its denominator.
+4. **Negative boundary audit (`max_neg_audit_top`)**: inspect the highest-scoring
+   non-admitted spans to verify zero missed cross-repo lessons before stopping.
+5. **Distribution profile (`calibration_profile`)**: check `quantized_001`,
    `extreme_predicate_rate`, and `head_discordance_pred_high_routine_rate` to
    spot quantized or keyword-overtriggered backends. Bundled `l1-v2` gates
-   `select-survivors` on `anomaly_probe` (`--min-anomaly`, default `0.50`) and
-   excludes `evidence_backing` in `{no_lesson_evidence, single_app_only}`.
-
+   `select-survivors` and `anchor-check` through the same multi-head admission
+   rule (`anomaly_probe >= 0.50`, `exclude_choices` on `evidence_backing`,
+   non-routine top choice, and normalized score threshold).
 Use `confusion_pairs` to find recurring overlap between two known positive
 buckets. Inspect examples before merging labels that call for the same action.
 

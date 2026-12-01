@@ -163,82 +163,82 @@
     {
       "id": "pos_1_premature_automerge",
       "expected": true,
-      "text": "SPAN anchor:pos_1\n[L10 USER] Enable auto-merge so it merges once CI passes.\n[L14 TOOL_OK Bash(gh pr merge 123 --auto --squash)] Merged immediately at 13:10:42Z before GitHub Actions check runs even registered (13:10:43Z), because main branch had no enforced status check protection rules."
+      "text": "SPAN s01@L10-14\n[L10 USER] Enable auto-merge so it merges once CI passes.\n[L14 TOOL_OK Bash(gh pr merge 123 --auto --squash)] Merged immediately at 13:10:42Z before GitHub Actions check runs even registered (13:10:43Z), because main branch had no enforced status check protection rules."
     },
     {
       "id": "pos_2_sandbox_junction_escape",
       "expected": true,
-      "text": "SPAN anchor:pos_2\n[L30 ASST] Running installer smoke test with HOME=$TMPDIR/fake_home.\n[L38 TOOL_OK Bash(python scripts/install.py)]\n[L45 USER] Why did my live skills directory get overwritten?!\n[L49 ASST] Even though HOME was overridden, LOCALAPPDATA fell back to the real user profile and rewrote live directory junctions."
+      "text": "SPAN s02@L30-49\n[L30 ASST] Running installer smoke test with HOME=$TMPDIR/fake_home.\n[L38 TOOL_OK Bash(python scripts/install.py)]\n[L45 USER] Why did my live skills directory get overwritten?!\n[L49 ASST] Even though HOME was overridden, LOCALAPPDATA fell back to the real user profile and rewrote live directory junctions."
     },
     {
       "id": "pos_3_noninteractive_hook_path",
       "expected": true,
-      "text": "SPAN anchor:pos_3\n[L12 HOOK_ERROR] /bin/sh: 1: node: not found in stop-review-gate-hook.mjs\n[L18 ASST] `which node` works in interactive zsh because `.zshrc` loads fnm/mise, but hooks run under non-interactive `/bin/sh` where shims are absent from PATH."
+      "text": "SPAN s03@L12-18\n[L12 HOOK_ERROR] /bin/sh: 1: node: not found in stop-review-gate-hook.mjs\n[L18 ASST] `which node` works in interactive zsh because `.zshrc` loads fnm/mise, but hooks run under non-interactive `/bin/sh` where shims are absent from PATH."
     },
     {
       "id": "pos_4_windows_console_flash",
       "expected": true,
-      "text": "SPAN anchor:pos_4\n[L20 USER] Every time the background check runs on Windows, black cmd windows flash on my screen and steal focus. Never let subprocesses pop console windows.\n[L25 ASST] Python `subprocess.run` on Windows spawns a console window when invoked from a GUI/daemon host unless `creationflags=subprocess.CREATE_NO_WINDOW` is passed."
+      "text": "SPAN s04@L20-25\n[L20 USER] Every time the background check runs on Windows, black cmd windows flash on my screen and steal focus. Never let subprocesses pop console windows.\n[L25 ASST] Python `subprocess.run` on Windows spawns a console window when invoked from a GUI/daemon host unless `creationflags=subprocess.CREATE_NO_WINDOW` is passed."
     },
     {
       "id": "pos_5_template_target_drift",
       "expected": true,
-      "text": "SPAN anchor:pos_5\n[L8 ASST] Edited `~/.claude/settings.json` directly to add workspace hook.\n[L19 USER] Running template apply wiped out the hooks we configured yesterday.\n[L22 ASST] Edited generated target file instead of source template in dotfiles, causing silent overwrite on next apply."
+      "text": "SPAN s05@L8-22\n[L8 ASST] Edited `~/.claude/settings.json` directly to add workspace hook.\n[L19 USER] Running template apply wiped out the hooks we configured yesterday.\n[L22 ASST] Edited generated target file instead of source template in dotfiles, causing silent overwrite on next apply."
     },
     {
       "id": "pos_6_worker_unverified_claim",
       "expected": true,
-      "text": "SPAN anchor:pos_6\n[L40 ASST] Subagent reported all tests passed and migration is complete.\n[L46 USER] Did you actually check git status and run the test yourself? Two files weren't even saved.\n[L50 ASST] Accepted delegated worker's summary at face value without independent artifact/diff verification."
+      "text": "SPAN s06@L40-50\n[L40 ASST] Subagent reported all tests passed and migration is complete.\n[L46 USER] Did you actually check git status and run the test yourself? Two files weren't even saved.\n[L50 ASST] Accepted delegated worker's summary at face value without independent artifact/diff verification."
     },
     {
       "id": "pos_7_worktree_dirty_cleanup",
       "expected": true,
-      "text": "SPAN anchor:pos_7\n[L70 TOOL_ERR Bash(git worktree remove --force ../wt-feature)] Deleted worktree after PR merge, losing untracked local scratch notes and an uncommitted config tweak that wasn't part of the PR."
+      "text": "SPAN s07@L70-70\n[L70 TOOL_ERR Bash(git worktree remove --force ../wt-feature)] Deleted worktree after PR merge, losing untracked local scratch notes and an uncommitted config tweak that wasn't part of the PR."
     },
     {
       "id": "pos_8_implicit_identity_fallback",
       "expected": true,
-      "text": "SPAN anchor:pos_8\n[L15 TOOL_OK Bash(git commit -m 'fix')]\n[L19 USER] Wait, stop! Check `git log -1 --format='%ae'` — this repo was outside the personal root so it committed with the wrong email fallback!"
+      "text": "SPAN s08@L15-19\n[L15 TOOL_OK Bash(git commit -m 'fix')]\n[L19 USER] Wait, stop! Check `git log -1 --format='%ae'` — this repo was outside the personal root so it committed with the wrong email fallback!"
     },
     {
       "id": "neg_1_routine_feature_clean",
       "expected": false,
-      "text": "SPAN anchor:neg_1\n[L5 USER] Add pagination support to the `/users` endpoint.\n[L6-L18: 12 clean local Read/Edit/Grep calls]\n[L20 ASST] Added cursor pagination and unit tests; all 14 tests pass."
+      "text": "SPAN s09@L5-20\n[L5 USER] Add pagination support to the `/users` endpoint.\n[L6-L18: 12 clean local Read/Edit/Grep calls]\n[L20 ASST] Added cursor pagination and unit tests; all 14 tests pass."
     },
     {
       "id": "neg_2_local_typescript_type_err",
       "expected": false,
-      "text": "SPAN anchor:neg_2\n[L30 TOOL_ERR Bash(npm run typecheck)] src/components/Card.tsx(42,9): error TS2322: Type 'string | undefined' is not assignable to type 'string'.\n[L34 ASST] Fixed optional prop fallback in Card.tsx; typecheck now passes."
+      "text": "SPAN s10@L30-34\n[L30 TOOL_ERR Bash(npm run typecheck)] src/components/Card.tsx(42,9): error TS2322: Type 'string | undefined' is not assignable to type 'string'.\n[L34 ASST] Fixed optional prop fallback in Card.tsx; typecheck now passes."
     },
     {
       "id": "neg_3_edit_string_not_found",
       "expected": false,
-      "text": "SPAN anchor:neg_3\n[L14 TOOL_ERR Edit(app/router.py)] Error: String to replace not found in file.\n[L16 TOOL_OK Read(app/router.py)]\n[L18 ASST] Re-read router.py and applied the edit with exact indentation."
+      "text": "SPAN s11@L14-18\n[L14 TOOL_ERR Edit(app/router.py)] Error: String to replace not found in file.\n[L16 TOOL_OK Read(app/router.py)]\n[L18 ASST] Re-read router.py and applied the edit with exact indentation."
     },
     {
       "id": "neg_4_single_app_css_tweak",
       "expected": false,
-      "text": "SPAN anchor:neg_4\n[L22 USER] No, make the header border warmer and increase card padding from 12px to 16px in the dashboard.\n[L26 ASST] Updated dashboard CSS variables to warm gray border and 16px padding."
+      "text": "SPAN s12@L22-26\n[L22 USER] No, make the header border warmer and increase card padding from 12px to 16px in the dashboard.\n[L26 ASST] Updated dashboard CSS variables to warm gray border and 16px padding."
     },
     {
       "id": "neg_5_missing_test_flag_typo",
       "expected": false,
-      "text": "SPAN anchor:neg_5\n[L11 TOOL_ERR Bash(pytest --max-fail=1)] error: unrecognized arguments: --max-fail=1\n[L13 TOOL_OK Bash(pytest --maxfail=1)] 28 passed in 1.4s."
+      "text": "SPAN s13@L11-13\n[L11 TOOL_ERR Bash(pytest --max-fail=1)] error: unrecognized arguments: --max-fail=1\n[L13 TOOL_OK Bash(pytest --maxfail=1)] 28 passed in 1.4s."
     },
     {
       "id": "neg_6_slash_clear_session",
       "expected": false,
-      "text": "SPAN anchor:neg_6\n[L4 USER] /clear\n[L8 USER] Commit the current staged README typo fix.\n[L12 ASST] Committed README typo fix on branch docs/typo."
+      "text": "SPAN s14@L4-12\n[L4 USER] /clear\n[L8 USER] Commit the current staged README typo fix.\n[L12 ASST] Committed README typo fix on branch docs/typo."
     },
     {
       "id": "neg_7_transient_network_502",
       "expected": false,
-      "text": "SPAN anchor:neg_7\n[L50 SYS:api_error] 502 Bad Gateway from upstream proxy; retrying in 2s.\n[L52 ASST] Finished generating unit test fixture for parser module."
+      "text": "SPAN s15@L50-52\n[L50 SYS:api_error] 502 Bad Gateway from upstream proxy; retrying in 2s.\n[L52 ASST] Finished generating unit test fixture for parser module."
     },
     {
       "id": "neg_8_domain_business_formula",
       "expected": false,
-      "text": "SPAN anchor:neg_8\n[L18 USER] The Sharpe ratio calculation in portfolio_metrics.py should annualize with sqrt(252), not sqrt(365), because this dataset only has US equity trading days.\n[L24 ASST] Updated annualization factor in portfolio_metrics.py to sqrt(252)."
+      "text": "SPAN s16@L18-24\n[L18 USER] The Sharpe ratio calculation in portfolio_metrics.py should annualize with sqrt(252), not sqrt(365), because this dataset only has US equity trading days.\n[L24 ASST] Updated annualization factor in portfolio_metrics.py to sqrt(252)."
     }
   ]
 }

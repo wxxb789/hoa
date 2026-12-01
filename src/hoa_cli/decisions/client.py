@@ -1,7 +1,13 @@
+import hashlib
+import http.client
 import json
+import random
+import threading
 import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -12,7 +18,13 @@ DEFAULT_API = "decisions"
 DEFAULT_EFFORT = "low"
 TIMEOUT = 60.0
 MAX_TOKENS = 1024
+_RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
+
+class RetryableEndpointError(RuntimeError):
+    def __init__(self, message: str, *, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 def _endpoint_url(base_url: str, endpoint: str) -> str:
     parsed = urlsplit(base_url)
@@ -61,11 +73,22 @@ def build_chat_prompt(state: object, questions: list[dict]) -> str:
             f"Reply with ONLY a raw JSON object {{{schema}}} with no markdown fences.")
 
 
+def _parse_retry_after(header_value: str | None) -> float | None:
+    if not header_value:
+        return None
+    try:
+        delay = float(header_value.strip())
+    except ValueError:
+        return None
+    return delay if delay >= 0 else None
+
+
 def _post(request: Request, timeout: float) -> dict:
     try:
         with urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
+        retry_after = _parse_retry_after(exc.headers.get("Retry-After") if exc.headers else None)
         with exc:
             try:
                 error = json.loads(exc.read().decode("utf-8"))
@@ -73,16 +96,73 @@ def _post(request: Request, timeout: float) -> dict:
                 error = None
         if is_refusal(error) or (isinstance(error, dict) and is_refusal(error.get("error"))):
             raise ModelRefusal("model_refusal") from exc
-        raise RuntimeError(f"HTTP endpoint returned status {exc.code}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"request failed: {exc.reason}") from exc
+        message = f"HTTP endpoint returned status {exc.code}"
+        if exc.code in _RETRYABLE_HTTP_CODES:
+            raise RetryableEndpointError(message, retry_after=retry_after) from exc
+        raise RuntimeError(message) from exc
+    except (URLError, TimeoutError, ConnectionError, http.client.HTTPException) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise RetryableEndpointError(f"request failed: {reason}") from exc
     if not isinstance(payload, dict):
         raise ValueError("endpoint response is not a JSON object")
     return payload
 
 
+def _cache_key(
+    base_url: str,
+    model: str,
+    api: str,
+    effort: str,
+    questions: list[dict],
+    state: object,
+    namespace: str,
+) -> str:
+    parsed = urlsplit(base_url)
+    host = parsed.hostname or ""
+    port = f":{parsed.port}" if parsed.port else ""
+    normalized_url = f"{parsed.scheme}://{host}{port}{parsed.path.rstrip('/')}"
+    material = json.dumps(
+        {
+            "v": 1,
+            "namespace": namespace,
+            "url": normalized_url,
+            "model": model,
+            "api": api,
+            "effort": effort if api == "chat-completions" else None,
+            "questions": questions,
+            "state": _state_text(state),
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
+
+
+def _read_cache(cache_dir: Path, key: str) -> dict | None:
+    path = cache_dir / f"{key}.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and isinstance(data.get("answers"), dict):
+        return data
+    return None
+
+
+def _write_cache(cache_dir: Path, key: str, result: dict) -> None:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    path = cache_dir / f"{key}.json"
+    payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    with NamedTemporaryFile(dir=cache_dir, delete=False) as tmp:
+        tmp.write(payload)
+        tmp_path = Path(tmp.name)
+    tmp_path.replace(path)
+
 def evaluate_one(base_url: str, model: str, questions: list[dict], state: object, *, api: str = DEFAULT_API,
-                 effort: str = DEFAULT_EFFORT, api_key: str | None = None, timeout: float = TIMEOUT) -> dict:
+                 effort: str = DEFAULT_EFFORT, api_key: str | None = None, timeout: float = TIMEOUT,
+                 cache_dir: Path | None = None, cache_namespace: str = "default") -> dict:
     if api == DEFAULT_API:
         url = decisions_url(base_url)
         body = build_decisions_payload(model, state, questions)
@@ -94,6 +174,12 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
         parse = parse_chat_response
     else:
         raise ValueError(f"unsupported api {api!r}")
+    key = None
+    if cache_dir is not None:
+        key = _cache_key(base_url, model, api, effort, questions, state, cache_namespace)
+        cached = _read_cache(cache_dir, key)
+        if cached is not None:
+            return {**cached, "cached": True}
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -108,29 +194,47 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
     usage = payload.get("usage") or {}
     if not isinstance(usage, dict):
         raise ValueError("endpoint usage is not a JSON object")
-    return {"model": payload.get("model", model), "api": api,
-            "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
-            "usage": {"input_tokens": usage.get("input_tokens") or usage.get("prompt_tokens") or 0,
-                      "output_tokens": usage.get("output_tokens") or usage.get("completion_tokens") or 0},
-            "answers": answers}
+    result = {"model": payload.get("model", model), "api": api,
+              "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+              "usage": {"input_tokens": usage.get("input_tokens") or usage.get("prompt_tokens") or 0,
+                        "output_tokens": usage.get("output_tokens") or usage.get("completion_tokens") or 0},
+              "answers": answers}
+    if cache_dir is not None and key is not None:
+        _write_cache(cache_dir, key, result)
+    return result
 
 
 def evaluate_batch(base_url: str, model: str, questions: list[dict], states: Iterable[object], *,
                    api: str = DEFAULT_API, effort: str = DEFAULT_EFFORT, api_key: str | None = None,
-                   workers: int = 16, retries: int = 2, timeout: float = 35.0) -> list[dict]:
+                   workers: int = 16, retries: int = 2, timeout: float = 35.0,
+                   fail_fast: bool = False, cache_dir: Path | None = None,
+                   cache_namespace: str = "default") -> list[dict]:
     if retries < 0:
         raise ValueError("retries must be non-negative")
+    abort = threading.Event()
 
     def evaluate(state: object) -> dict:
+        if fail_fast and abort.is_set():
+            return {"ok": False, "error": "aborted after earlier batch failure"}
         for attempt in range(retries + 1):
+            if fail_fast and abort.is_set():
+                return {"ok": False, "error": "aborted after earlier batch failure"}
             try:
                 result = evaluate_one(base_url, model, questions, state, api=api, effort=effort,
-                                      api_key=api_key, timeout=timeout)
+                                      api_key=api_key, timeout=timeout, cache_dir=cache_dir,
+                                      cache_namespace=cache_namespace)
                 return {"ok": True, **result}
-            except (OSError, RuntimeError, ValueError) as exc:
+            except RetryableEndpointError as exc:
                 if attempt == retries:
+                    if fail_fast:
+                        abort.set()
                     return {"ok": False, "error": str(exc)}
-                time.sleep(0.3 * (attempt + 1))
+                base_delay = exc.retry_after if exc.retry_after is not None else 0.3 * (2 ** attempt)
+                time.sleep(min(15.0, base_delay + random.uniform(0.0, 0.15)))
+            except (OSError, RuntimeError, ValueError) as exc:
+                if fail_fast:
+                    abort.set()
+                return {"ok": False, "error": str(exc)}
         raise AssertionError("unreachable retry loop")
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
