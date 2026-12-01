@@ -6,7 +6,7 @@ import math
 import re
 import subprocess
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from pathlib import Path
 
 from ..history.redact import redact_text
@@ -187,14 +187,14 @@ def _classify_rule_file(rel_posix: str) -> int | None:
 
 
 def _list_repo_files(root: Path) -> list[str]:
-    """List tracked files via git ls-files (zero gitignore leaks), with controlled rglob fallback."""
+    """List tracked files via NUL-delimited git ls-files -z (zero gitignore leaks), with rglob fallback."""
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files"],
+            ["git", "-C", str(root), "ls-files", "-z"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
         )
-        if proc.returncode == 0 and proc.stdout.strip():
-            files = [line.strip().replace("\\", "/") for line in proc.stdout.splitlines() if line.strip()]
+        if proc.returncode == 0 and proc.stdout:
+            files = [entry.replace("\\", "/") for entry in proc.stdout.split("\0") if entry]
             return sorted(set(files))
     except (OSError, subprocess.SubprocessError):
         pass
@@ -248,10 +248,20 @@ def _split_long_section(
             sub_start = para[0]
             sub_len = 0
             for idx, pl in enumerate(p_lines):
+                lineno = para[0] + idx
+                if len(pl) > max_chars:
+                    if sub_buf:
+                        chunks.append((sub_start, lineno - 1, "\n".join(sub_buf)))
+                        sub_buf = []
+                        sub_len = 0
+                    for off in range(0, len(pl), max_chars):
+                        chunks.append((lineno, lineno, pl[off : off + max_chars]))
+                    sub_start = lineno + 1
+                    continue
                 if sub_buf and sub_len + len(pl) + 1 > max_chars:
-                    chunks.append((sub_start, para[0] + idx - 1, "\n".join(sub_buf)))
+                    chunks.append((sub_start, lineno - 1, "\n".join(sub_buf)))
                     sub_buf = [pl]
-                    sub_start = para[0] + idx
+                    sub_start = lineno
                     sub_len = len(pl)
                 else:
                     sub_buf.append(pl)
@@ -746,13 +756,12 @@ class RuleRetriever:
             if file_counts[fkey] >= max_per_file:
                 return False
             clen = len(chunk["text"]) + len(chunk["id"]) + len(chunk["heading"]) + 16
-            if selected_indices and used_chars + clen > max_chars:
+            if used_chars + clen > max_chars:
                 return False
             selected_indices.append((score, idx))
             file_counts[fkey] += 1
             used_chars += clen
             return True
-
         main_limit = max(1, top_k - reserve_sibling)
         for score, _, _, _, _, idx in scored:
             if len(selected_indices) >= main_limit:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -269,3 +270,29 @@ class ReconcileIndexTests(unittest.TestCase):
                 "--output", str(out_path),
             )
             self.assertEqual(len(_CaptureStateHandler.captured_states), 0)
+
+    def test_git_ls_files_handles_non_ascii_paths_and_enforces_chunk_and_retrieval_budgets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            repo = Path(tmp_s) / "unicode-repo"
+            (repo / "docs").mkdir(parents=True)
+            (repo / "docs" / "规则.md").write_text(
+                "# 中文规则\n\n## 长行切片\n" + ("ALPHA_RULE " * 300) + "\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "docs/规则.md"], check=True)
+
+            index = build_baseline_index([repo], chunk_max_chars=500)
+            paths = {c["path"] for c in index["chunks"]}
+            self.assertIn("docs/规则.md", paths)
+            self.assertGreater(len(index["chunks"]), 1)
+            self.assertTrue(all(len(c["text"]) <= 500 for c in index["chunks"]))
+
+            retriever = RuleRetriever(index)
+            # Budget smaller than the first chunk must enforce max_chars strictly (return 0 chunks).
+            tiny, _ = retriever.retrieve({"id": "q1", "text": "ALPHA_RULE"}, max_chars=200)
+            self.assertEqual(tiny, [])
+            # Budget large enough for one chunk returns bounded chunks within max_chars.
+            bounded, _ = retriever.retrieve({"id": "q2", "text": "ALPHA_RULE"}, max_chars=700)
+            self.assertEqual(len(bounded), 1)
+            self.assertLessEqual(len(bounded[0]["text"]), 500)
