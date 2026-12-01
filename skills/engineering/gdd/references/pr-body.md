@@ -13,6 +13,8 @@ material, not the contract: this shape wins, and every value is re-derived befor
 Closes the [<NNNN> goal](docs/goals/archive/<NNNN>-<slug>.md) (moved to `docs/goals/archive/` in
 this PR).
 
+<!-- Optional correlation metadata (no local paths): goal: <NNNN> | scope_sha: <sha> -->
+
 **Observable pass condition:** <quote the goal file's pass condition; if it has none, write the one
 sentence a stranger could check against the built output>
 

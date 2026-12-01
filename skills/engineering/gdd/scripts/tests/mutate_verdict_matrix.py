@@ -162,8 +162,8 @@ MUTATIONS = [
      'sh(["git", repo, "rev-parse", "--abbrev-ref", "HEAD"])',
      "the second git call loses its -C pair too, so the branch is read from the caller's repository"),
     ("pr-view-field-list-trimmed",
-     '"headRefOid,headRefName,state,isDraft",',
-     '"headRefOid,headRefName,state",',
+     '"headRefOid,headRefName,state,isDraft,baseRefName,mergeable,mergeStateStatus",',
+     '"headRefOid,headRefName,state,baseRefName,mergeable,mergeStateStatus",',
      "the structured PR read asks for fewer fields than the gate needs — no cell names this argv, "
      "so only the golden call log catches it"),
     ("comment-pagination-inclusive-boundary",

@@ -13,26 +13,31 @@ import json
 from pathlib import Path
 import sys
 
-from machine_review import EvidenceError, validate_runtime_receipt
+from machine_review import (
+    EvidenceError, RECEIPT_FORMATS, load_receipt_records, validate_route_receipt,
+)
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--session-dir', type=Path, required=True)
+    p.add_argument('--route', choices=RECEIPT_FORMATS, default='pi',
+                   help='session receipt schema (default: pi)')
     p.add_argument('--provider', required=True)
     p.add_argument('--model', required=True)
-    p.add_argument('--transport', choices=('responses', 'other'), required=True)
-    p.add_argument('--api-id', action='append', required=True, help='permitted actual API ID; repeat for multiple')
+    p.add_argument('--transport', choices=('responses', 'other'), default=None,
+                   help='required for --route pi')
+    p.add_argument('--api-id', action='append', default=None,
+                   help='permitted actual API ID (required for --route pi; repeat for multiple)')
     a = p.parse_args(argv)
     try:
-        files = list(a.session_dir.rglob('*.jsonl'))
-        if len(files) != 1:
-            raise EvidenceError('expected exactly one current-run session receipt')
-        # JSONL uses LF delimiters; Unicode separators inside strings are data.
-        with files[0].open(encoding='utf-8') as stream:
-            records = [json.loads(line) for line in stream]
-        identity = validate_runtime_receipt(records, a.provider, a.model, a.transport, a.api_id)
-        identity['session_file'] = str(files[0])
+        if a.route == 'pi' and (not a.transport or not a.api_id):
+            raise EvidenceError('--transport and --api-id are required for --route pi')
+        session_file, records = load_receipt_records(a.session_dir)
+        identity = validate_route_receipt(
+            records, a.route, a.provider, a.model, transport=a.transport, api_ids=a.api_id
+        )
+        identity['session_file'] = str(session_file)
         print(json.dumps(identity, sort_keys=True))
     except (OSError, ValueError, RecursionError) as exc:
         p.error(str(exc))

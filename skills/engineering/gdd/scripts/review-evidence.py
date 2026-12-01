@@ -19,7 +19,10 @@ import argparse
 from pathlib import Path
 import sys
 
-from machine_review import DEFAULT_MARKER, EvidenceError, evidence_comment, make_evidence
+from machine_review import (
+    DEFAULT_MARKER, EvidenceError, RECEIPT_FORMATS, evidence_comment,
+    load_receipt_records, make_evidence, validate_route_receipt,
+)
 
 
 def main(argv=None):
@@ -32,10 +35,26 @@ def main(argv=None):
                         help="explicit report verdict; true records evidence but blocks merge")
     parser.add_argument("--marker", default=DEFAULT_MARKER, help="marker token (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="comment file (default: UTF-8 stdout)")
+    parser.add_argument("--session-dir", type=Path, default=None,
+                        help="optional per-round receipt directory; validates runtime receipt before emitting comment")
+    parser.add_argument("--route", choices=RECEIPT_FORMATS, default="pi",
+                        help="receipt format when --session-dir is supplied (default: pi)")
+    parser.add_argument("--transport", choices=("responses", "other"), default=None,
+                        help="lane transport (required with --session-dir --route pi)")
+    parser.add_argument("--api-id", action="append", default=None,
+                        help="permitted actual API ID (required with --session-dir --route pi)")
     args = parser.parse_args(argv)
     try:
         if args.output is not None and args.output.resolve() == args.report.resolve():
             raise EvidenceError("output must not overwrite the report")
+        if args.session_dir is not None:
+            if args.route == "pi" and (not args.transport or not args.api_id):
+                raise EvidenceError("--transport and --api-id are required when validating a pi receipt")
+            _, records = load_receipt_records(args.session_dir)
+            validate_route_receipt(
+                records, args.route, args.provider, args.model,
+                transport=args.transport, api_ids=args.api_id,
+            )
         evidence = make_evidence(args.report.read_bytes(), args.head, args.model,
                                  args.provider, args.findings == "true")
         comment = evidence_comment(evidence, args.marker).encode("utf-8")
@@ -43,7 +62,7 @@ def main(argv=None):
             sys.stdout.buffer.write(comment)
         else:
             args.output.write_bytes(comment)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         parser.error(str(exc))
     return 0
 
