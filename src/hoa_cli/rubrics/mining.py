@@ -11,6 +11,7 @@ from ..decisions.rubric import (
     normalize_score, normalized_choice_probabilities, overlap, summarize_distribution,
 )
 from ..history.redact import redact_text
+from .reconcile import DEFAULT_RETRIEVAL_MAX_CHARS, DEFAULT_TOP_K, RuleRetriever, is_baseline_index
 
 MIN_STRONG_SCORE = 0.675
 DEFAULT_BASELINE_MAX_CHARS = 24000
@@ -79,15 +80,39 @@ def _status(judgment: dict) -> str | None:
     return None
 
 
-def judge_records(records: list[dict], stage_cfg: dict, endpoint: Endpoint, baseline: str = "", *,
-                  cache_dir: Path | None = None, cache_namespace: str = "mine") -> list[dict]:
-    redacted_baseline = redact_text(baseline) if baseline else ""
-    states = (redacted_baseline + redact_text(row["text"]) for row in records)
+def judge_records(
+    records: list[dict],
+    stage_cfg: dict,
+    endpoint: Endpoint,
+    baseline: str = "",
+    *,
+    baseline_index: dict | None = None,
+    top_k: int = DEFAULT_TOP_K,
+    retrieval_max_chars: int = DEFAULT_RETRIEVAL_MAX_CHARS,
+    cache_dir: Path | None = None,
+    cache_namespace: str = "mine",
+) -> list[dict]:
+    retrieval_meta: list[dict | None]
+    if baseline_index is not None:
+        if not is_baseline_index(baseline_index):
+            raise ValueError("invalid baseline index payload")
+        retriever = RuleRetriever(baseline_index)
+        states_list: list[str] = []
+        retrieval_meta = []
+        for row in records:
+            state, meta = retriever.format_state(row, top_k=top_k, max_chars=retrieval_max_chars)
+            states_list.append(state)
+            retrieval_meta.append(meta)
+        states: Iterable[str] = states_list
+    else:
+        redacted_baseline = redact_text(baseline) if baseline else ""
+        states = (redacted_baseline + redact_text(row["text"]) for row in records)
+        retrieval_meta = [None] * len(records)
     results = evaluate_batch(endpoint.base_url, endpoint.model, stage_cfg["questions"], states,
                              workers=endpoint.workers, cache_dir=cache_dir, cache_namespace=cache_namespace,
                              **endpoint.request_options())
     rows = []
-    for row, result in zip(records, results, strict=True):
+    for row, result, meta_info in zip(records, results, retrieval_meta, strict=True):
         if result["ok"]:
             answers = result["answers"]
             for answer in answers.values():
@@ -98,9 +123,11 @@ def judge_records(records: list[dict], stage_cfg: dict, endpoint: Endpoint, base
             result = {"ok": True, **meta, "answers": answers}
             if has_refusal(answers):
                 result["reason"] = "model_refusal"
-        rows.append({**{key: value for key, value in row.items() if key != "text"}, "judgment": result})
+        out_row = {**{key: value for key, value in row.items() if key != "text"}, "judgment": result}
+        if meta_info is not None:
+            out_row["retrieval"] = meta_info
+        rows.append(out_row)
     return rows
-
 
 def filter_spans(l0_rows: list[dict], spans: Iterable[dict], stage_cfg: dict, *, include_non_pivot: bool = False
                  , min_anomaly: float = 0.20, min_correction: float = 0.20,
@@ -220,7 +247,7 @@ def select_survivors(scored: Iterable[dict], spans: Iterable[dict], stage_cfg: d
             continue
         if row["id"] not in source:
             raise ValueError(f"missing source span for survivor {row['id']!r}")
-        rows.append(source[row["id"]])
+        rows.append({**source[row["id"]], "l1_taxonomy": choice})
     return rows
 
 

@@ -1,0 +1,271 @@
+"""Unit tests for chunked L3 rule indexing and multi-channel BM25 retrieval."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from hoa_cli.cli import main
+from hoa_cli.rubrics.reconcile import RuleRetriever, build_baseline_index, is_baseline_index
+
+FAKE_SECRET = "ghp_" + "z" * 28
+
+
+class _CaptureStateHandler(BaseHTTPRequestHandler):
+    captured_states: list[str] = []
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("content-length") or 0)
+        body = json.loads(self.rfile.read(length).decode("utf-8"))
+        self.__class__.captured_states.append(str(body.get("input", "")))
+        answers = []
+        for q in body.get("questions", []):
+            if q["type"] == "choice":
+                pick = q["choices"][0]["value"]
+                answers.append({
+                    "name": q["name"],
+                    "type": "choice",
+                    "choice": pick,
+                    "confidence": 0.9,
+                    "probabilities": [{"value": c["value"], "probability": 0.9 if c["value"] == pick else 0.05} for c in q["choices"]],
+                })
+            elif q["type"] == "score":
+                answers.append({
+                    "name": q["name"],
+                    "type": "score",
+                    "score": 0.1,
+                    "confidence": 0.9,
+                    "probabilities": [{"value": i, "label": lvl["label"], "probability": 0.9 if i == 0 else 0.05} for i, lvl in enumerate(q["levels"])],
+                })
+        raw = json.dumps({"model": body.get("model"), "answers": answers}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        pass
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class ReconcileIndexTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        server = cls.enterClassContext(_Server(("127.0.0.1", 0), _CaptureStateHandler))
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(server.shutdown)
+        cls.base_url = f"http://127.0.0.1:{server.server_port}/v1"
+
+    def setUp(self) -> None:
+        self.xdg = self.enterContext(tempfile.TemporaryDirectory())
+        _CaptureStateHandler.captured_states.clear()
+
+    def _run(self, *args: str, expected: int = 0) -> tuple[str, str]:
+        env = {
+            k: v for k, v in os.environ.items()
+            if not k.startswith(("HOA_PRACTICE_MINE_", "RUBRIC_JUDGE_", "SESSION_HISTORY_MINING_", "GHC_DECISIONS_", "EVALS_"))
+        }
+        env["XDG_CONFIG_HOME"] = self.xdg
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, env, clear=True), redirect_stdout(out), redirect_stderr(err):
+            status = main(list(args))
+        self.assertEqual(status, expected, err.getvalue())
+        return out.getvalue(), err.getvalue()
+
+    def _make_sample_repos(self, root: Path) -> tuple[Path, Path]:
+        target = root / "target-repo"
+        sibling = root / "sibling-dotfiles"
+        (target / "skills" / "ops" / "demo-skill" / "references").mkdir(parents=True)
+        (target / "scripts").mkdir(parents=True)
+        (target / "docs" / "plans").mkdir(parents=True)
+        (sibling / "docs").mkdir(parents=True)
+
+        # Long AGENTS.md where the critical rule lives past 4,000 chars (would be truncated by static baseline)
+        filler = "\n\n".join(f"Paragraph {i}: routine guidance about formatting and naming." for i in range(45))
+        (target / "AGENTS.md").write_text(
+            f"# Target Governance\n\n## Intro\n{filler}\n\n"
+            f"## Windows Subprocess Guard\n"
+            f"Always pass `creationflags=subprocess.CREATE_NO_WINDOW` to prevent black console flash on Windows.\n"
+            f"Never leak token {FAKE_SECRET}.\n",
+            encoding="utf-8",
+        )
+        # Deep skill + reference with bilingual frontmatter
+        (target / "skills" / "ops" / "demo-skill" / "SKILL.md").write_text(
+            "---\n"
+            "name: demo-skill\n"
+            "metadata:\n"
+            "  summary: \"guard hook PATH and non-interactive shell shims\"\n"
+            "  summary_zh: \"防止非交互式 hook 丢失 PATH 与垫片\"\n"
+            "---\n"
+            "# Demo Skill\n\n## Hook PATH\nHooks execute under `/bin/sh` without `.zshrc` shims.\n",
+            encoding="utf-8",
+        )
+        (target / "skills" / "ops" / "demo-skill" / "references" / "deep.md").write_text(
+            "# Deep Reference\n\n## Sandbox Isolation\n"
+            "Override both `HOME` and `LOCALAPPDATA` when smoke-testing Windows installers.\n",
+            encoding="utf-8",
+        )
+        # Mechanical Python gate script
+        (target / "scripts" / "check_privacy.py").write_text(
+            '"""Public repository privacy gate checking leaked tokens and work hosts."""\n'
+            'FORBIDDEN_PATTERN = r"ghp_[A-Za-z0-9]{20,}"\n\n'
+            'def check_tree(paths):\n'
+            '    """Fail if any tracked file contains private tokens."""\n'
+            '    raise SystemExit("privacy gate failed: leaked secret token")\n',
+            encoding="utf-8",
+        )
+        # Historical plan must be skipped
+        (target / "docs" / "plans" / "old-plan.md").write_text(
+            "# Old Plan\n\nCREATE_NO_WINDOW should not come from docs/plans.\n",
+            encoding="utf-8",
+        )
+        # Sibling repo rule for route_to_sibling_repo
+        (sibling / "AGENTS.md").write_text("# Sibling Dotfiles\n\n## Templates\nOwned by dotfiles.\n", encoding="utf-8")
+        (sibling / "docs" / "chezmoi.md").write_text(
+            "# Chezmoi Templates\n\n## Source vs Target\n"
+            "Never edit generated `~/.claude/settings.json`; edit the chezmoi source template instead.\n"
+            "中文提示：禁止直接修改生成的配置文件，必须修改模板源文件。\n",
+            encoding="utf-8",
+        )
+        return target, sibling
+
+    def test_chunking_preserves_tails_extracts_ast_gates_and_redacts_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            target, sibling = self._make_sample_repos(Path(tmp_s))
+            index = build_baseline_index([target], sibling_repos=[sibling], chunk_max_chars=900)
+            self.assertTrue(is_baseline_index(index))
+            self.assertEqual(index["target_repos"], ["target-repo"])
+            self.assertEqual(index["sibling_repos"], ["sibling-dotfiles"])
+
+            blob = json.dumps(index, ensure_ascii=False)
+            self.assertNotIn(FAKE_SECRET, blob)
+            self.assertIn("<REDACTED_GH_TOKEN>", blob)
+            # Tail of long AGENTS.md must survive intact (no truncation)
+            self.assertIn("CREATE_NO_WINDOW", blob)
+            # Deep skill reference and AST gate must be indexed
+            paths = {c["path"] for c in index["chunks"]}
+            self.assertIn("skills/ops/demo-skill/references/deep.md", paths)
+            self.assertIn("scripts/check_privacy.py", paths)
+            self.assertNotIn("docs/plans/old-plan.md", paths)
+            # Bilingual summary_zh must appear in shared digest
+            self.assertIn("防止非交互式 hook 丢失 PATH 与垫片", index["shared_digest"])
+
+            # Determinism: building twice yields identical JSON
+            index2 = build_baseline_index([target], sibling_repos=[sibling], chunk_max_chars=900)
+            self.assertEqual(json.dumps(index, sort_keys=True), json.dumps(index2, sort_keys=True))
+
+    def test_multichannel_bm25_retrieves_identifiers_cjk_and_sibling_chunks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            target, sibling = self._make_sample_repos(Path(tmp_s))
+            index = build_baseline_index([target], sibling_repos=[sibling], chunk_max_chars=900)
+            retriever = RuleRetriever(index)
+
+            # 1. Exact identifier in long tail of AGENTS.md
+            chunks_win, meta_win = retriever.retrieve({
+                "id": "s1",
+                "text": "[L10 USER] Black cmd windows flash!\n[L12 ASST] Pass CREATE_NO_WINDOW to subprocess.run.",
+                "l1_taxonomy": "windows_shell_or_path_trap",
+            })
+            self.assertTrue(any(c["path"] == "AGENTS.md" and "CREATE_NO_WINDOW" in c["text"] for c in chunks_win[:2]))
+            self.assertFalse(meta_win["low_lexical_overlap"])
+
+            # 2. Deep skill reference via env var identifier
+            chunks_ref, _ = retriever.retrieve({
+                "id": "s2",
+                "text": "[L10 TOOL_ERR] Installer overwrote live junction because LOCALAPPDATA was not overridden.",
+            })
+            self.assertEqual(chunks_ref[0]["path"], "skills/ops/demo-skill/references/deep.md")
+
+            # 3. CJK-only query matching sibling repo rule
+            chunks_zh, _ = retriever.retrieve({
+                "id": "s3",
+                "text": "[L10 USER] 禁止直接修改生成的配置文件，每次 apply 都会覆盖，必须改模板源文件。",
+            })
+            self.assertTrue(any(c["role"] == "sibling" and c["path"] == "docs/chezmoi.md" for c in chunks_zh[:2]))
+
+            # 4. AST-extracted Python gate
+            chunks_py, _ = retriever.retrieve({
+                "id": "s4",
+                "text": "[L10 TOOL_ERR] privacy gate failed: leaked secret token in tracked file.",
+            })
+            self.assertTrue(any(c["path"] == "scripts/check_privacy.py" for c in chunks_py[:2]))
+
+    def test_cli_baseline_index_and_judge_shared_prefix_and_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            target, sibling = self._make_sample_repos(tmp)
+            idx_path = tmp / "baseline-index.json"
+            spans_path = tmp / "l3-candidates.jsonl"
+            out_path = tmp / "l3-scored.jsonl"
+            cache_dir = tmp / "cache"
+
+            stdout, _ = self._run(
+                "mine", "baseline",
+                "--repo", str(target),
+                "--sibling-repo", str(sibling),
+                "--output", str(idx_path),
+            )
+            report = json.loads(stdout)
+            self.assertEqual(report["format"], "index")
+            self.assertGreaterEqual(report["chunk_count"], 5)
+
+            spans_path.write_text(
+                "\n".join([
+                    json.dumps({"id": "sp1", "text": "[L1 USER] Pass CREATE_NO_WINDOW to subprocess.run"}),
+                    json.dumps({"id": "sp2", "text": "[L1 USER] Override LOCALAPPDATA in installer smoke test"}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            stdout, _ = self._run(
+                "mine", "judge",
+                "--stage", "l3-novelty",
+                "--base-url", self.base_url,
+                "--model", "stub-decisions",
+                "--baseline-file", str(idx_path),
+                "--cache-dir", str(cache_dir),
+                "--input", str(spans_path),
+                "--output", str(out_path),
+            )
+            judge_report = json.loads(stdout)
+            self.assertEqual(judge_report["baseline_mode"], "chunked_index")
+            self.assertEqual(judge_report["ok"], 2)
+            self.assertEqual(len(_CaptureStateHandler.captured_states), 2)
+
+            # Both requests share the exact byte-identical Shared Digest prefix
+            prefix = json.loads(idx_path.read_text(encoding="utf-8"))["shared_digest"]
+            for state in _CaptureStateHandler.captured_states:
+                self.assertTrue(state.startswith(prefix))
+                self.assertNotIn(FAKE_SECRET, state)
+
+            # Output JSONL attaches retrieval locators
+            scored = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
+            self.assertIn("retrieval", scored[0])
+            self.assertTrue(scored[0]["retrieval"]["top_chunks"][0]["locator"].startswith("target:target-repo/"))
+
+            # Second run hits cache with zero new HTTP requests
+            _CaptureStateHandler.captured_states.clear()
+            self._run(
+                "mine", "judge",
+                "--stage", "l3-novelty",
+                "--base-url", self.base_url,
+                "--model", "stub-decisions",
+                "--baseline-file", str(idx_path),
+                "--cache-dir", str(cache_dir),
+                "--input", str(spans_path),
+                "--output", str(out_path),
+            )
+            self.assertEqual(len(_CaptureStateHandler.captured_states), 0)
