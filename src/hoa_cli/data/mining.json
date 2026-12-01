@@ -138,12 +138,22 @@
         {
           "name": "novelty_status",
           "type": "choice",
-          "instructions": "Compare the operational lesson in the SPAN against the CURRENT CODIFIED BASELINE prepended above. Classify whether it is already covered, an uncovered target gap, owned by a sibling repository, or local noise.",
+          "instructions": "Compare the operational lesson in the SPAN against the CURRENT CODIFIED BASELINE (Shared Digest and Retrieved Candidate Rules) prepended above. Classify whether the SPECIFIC failure mechanism is already covered, an uncovered target gap, owned by a sibling repository, or local noise.",
           "choices": [
-            {"value": "already_covered", "description": "The core rule or fix in this span is ALREADY explicitly covered by the baseline documents, scripts, or tests."},
-            {"value": "target_gap", "description": "A concrete cross-repo playbook, onboarding diagnostic, or harness check gap that belongs in the target repository and is NOT yet covered in the baseline."},
-            {"value": "route_to_sibling_repo", "description": "Real reusable operational trap/lesson, but canonical ownership belongs to a sibling skill or dotfiles repository rather than the target repository."},
+            {"value": "already_covered", "description": "The SPECIFIC failure mechanism or directive in this span is ALREADY explicitly prevented by a cited rule, skill, script, or check in the baseline—not merely touching the same tool or topic."},
+            {"value": "target_gap", "description": "A concrete cross-repo playbook, onboarding diagnostic, or harness check gap that belongs in the target repository (target_repos) and is NOT yet covered in the baseline."},
+            {"value": "route_to_sibling_repo", "description": "Real reusable operational trap/lesson not yet covered, whose canonical ownership belongs to a sibling repository (sibling_repos) such as a skill or dotfiles repo rather than target_repos."},
             {"value": "false_alarm_or_local_detail", "description": "Upon closer inspection against the baseline, this span is single-project implementation work, mid-flight status, or lacks a durable rule."}
+          ]
+        },
+        {
+          "name": "coverage_grounding",
+          "type": "choice",
+          "instructions": "Report where the baseline evidence (if any) for this span appeared.",
+          "choices": [
+            {"value": "explicit_chunk_match", "description": "A retrieved rule chunk or baseline excerpt explicitly addresses the span's failure mechanism."},
+            {"value": "catalog_only_match", "description": "Only the Shared Digest catalog summary hints at a relevant skill/doc/check, without a matching detailed chunk retrieved below."},
+            {"value": "no_matching_rule", "description": "Neither the Shared Digest nor the retrieved chunks cover this failure mechanism."}
           ]
         },
         {

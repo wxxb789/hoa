@@ -10,11 +10,14 @@ from .mining import (
     DEFAULT_BASELINE_FILE_CHARS, DEFAULT_BASELINE_MAX_CHARS, MIN_STRONG_SCORE,
     anchor_check, build_baseline, compute_residuals, filter_spans, judge_records, select_survivors,
 )
+from .reconcile import (
+    DEFAULT_CHUNK_MAX_CHARS, DEFAULT_DIGEST_MAX_CHARS, DEFAULT_RETRIEVAL_MAX_CHARS, DEFAULT_TOP_K,
+    build_baseline_index, is_baseline_index,
+)
 from .comparison import (
     DEFAULT_HEAD_CONFLICT_PREDICATE, DEFAULT_MIN_PRIORITY, DEFAULT_TAXONOMY_MIN_INCIDENT,
     compute_disagreements,
 )
-
 
 def _endpoint(args: argparse.Namespace) -> Endpoint:
     return resolve_endpoint(
@@ -26,21 +29,54 @@ def _report(value: dict) -> None:
     print(json.dumps(value, indent=2, ensure_ascii=False))
 
 
+def _load_baseline_arg(path: Path | None) -> tuple[str, dict | None]:
+    if path is None:
+        return "", None
+    raw = path.read_text(encoding="utf-8")
+    if path.suffix.lower() == ".json":
+        parsed = json.loads(raw)
+        if is_baseline_index(parsed):
+            return "", parsed
+    else:
+        stripped = raw.lstrip()
+        if stripped.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if is_baseline_index(parsed):
+                return "", parsed
+    return raw.strip() + "\n\n---\n", None
+
+
 def _judge(args: argparse.Namespace) -> int:
     endpoint = _endpoint(args)
     stage = load_stage(args.rubrics, args.stage)
-    baseline = args.baseline_file.read_text(encoding="utf-8").strip() + "\n\n---\n" if args.baseline_file else ""
+    baseline_text, baseline_index = _load_baseline_arg(args.baseline_file)
     records = read_jsonl(args.input)
     start = perf_counter()
-    rows = judge_records(records, stage, endpoint, baseline, cache_dir=args.cache_dir)
+    rows = judge_records(
+        records, stage, endpoint, baseline_text,
+        baseline_index=baseline_index,
+        top_k=args.top_k,
+        retrieval_max_chars=args.retrieval_max_chars,
+        cache_dir=args.cache_dir,
+    )
     write_jsonl(args.output, rows)
     ok = sum(row["judgment"].get("ok") and row["judgment"].get("reason") != "model_refusal" for row in rows)
     refused = sum(row["judgment"].get("reason") == "model_refusal" for row in rows)
     failed = sum(not row["judgment"].get("ok") for row in rows)
-    _report({"stage": args.stage, "total": len(rows), "ok": ok, "refused": refused, "failed": failed,
-             "elapsed_s": round(perf_counter() - start, 2), "output": str(args.output)})
+    report = {
+        "stage": args.stage, "total": len(rows), "ok": ok, "refused": refused, "failed": failed,
+        "elapsed_s": round(perf_counter() - start, 2), "output": str(args.output),
+    }
+    if baseline_index is not None:
+        report["baseline_mode"] = "chunked_index"
+        report["low_lexical_overlap"] = sum(
+            1 for row in rows if (row.get("retrieval") or {}).get("low_lexical_overlap")
+        )
+    _report(report)
     return int(failed != 0)
-
 def _filter(args: argparse.Namespace) -> int:
     stage = load_stage(args.rubrics, args.stage, require_axes=True)
     rows, report = filter_spans(
@@ -95,12 +131,22 @@ def _anchors(args: argparse.Namespace) -> int:
     return int(not report["passed"])
 
 def _baseline(args: argparse.Namespace) -> int:
+    use_index = args.format == "index" or (args.format == "auto" and args.output.suffix.lower() == ".json")
+    if use_index:
+        index = build_baseline_index(
+            args.repo,
+            sibling_repos=args.sibling_repo or (),
+            chunk_max_chars=args.chunk_max_chars,
+            digest_max_chars=args.digest_max_chars,
+        )
+        write_json(args.output, index)
+        _report({"format": "index", **index["stats"], "output": str(args.output)})
+        return 0
     text, report = build_baseline(args.repo, max_chars=args.max_chars, per_file_chars=args.per_file_chars)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(text, encoding="utf-8", newline="\n")
-    _report({**report, "output": str(args.output)})
+    _report({"format": "markdown", **report, "output": str(args.output)})
     return 0
-
 
 def _disagreements(args: argparse.Namespace) -> int:
     predicate_question = args.predicate
@@ -173,7 +219,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     judge = commands.add_parser("judge", help="score JSONL skeletons or spans")
     _endpoint_flags(judge)
     judge.add_argument("--stage", required=True, help="rubric stage (l0, l1-v1, l1-v2, l3-novelty)")
-    judge.add_argument("--baseline-file", type=Path, help="baseline to prepend for novelty scoring")
+    judge.add_argument("--baseline-file", type=Path, help="static markdown baseline or chunked index JSON for novelty scoring")
+    judge.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="max retrieved rule chunks per span when using an index baseline")
+    judge.add_argument("--retrieval-max-chars", type=int, default=DEFAULT_RETRIEVAL_MAX_CHARS, help="character budget for retrieved rule chunks per span")
     judge.add_argument("--input", type=Path, required=True, help="input JSONL with text")
     judge.add_argument("--output", type=Path, required=True, help="scored JSONL output")
     judge.set_defaults(func=_judge)
@@ -244,9 +292,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     anchors.add_argument("--anchors", type=Path, help="optional external locked anchors JSON or JSONL file")
     anchors.add_argument("--min-per-class", type=int, default=1, help="minimum positive and negative anchors required")
     anchors.set_defaults(func=_anchors)
-    baseline = commands.add_parser("baseline", help="assemble a redacted rules baseline from target repos for l3-novelty")
+    baseline = commands.add_parser("baseline", help="assemble a redacted rules baseline or chunked index from target/sibling repos for l3-novelty")
     baseline.add_argument("--repo", type=Path, action="append", required=True, help="target repository root (repeatable)")
-    baseline.add_argument("--max-chars", type=int, default=DEFAULT_BASELINE_MAX_CHARS, help="total character budget")
-    baseline.add_argument("--per-file-chars", type=int, default=DEFAULT_BASELINE_FILE_CHARS, help="max chars per file")
-    baseline.add_argument("--output", type=Path, required=True, help="output baseline markdown path")
+    baseline.add_argument("--sibling-repo", type=Path, action="append", help="sibling repository root for route_to_sibling_repo ownership (repeatable)")
+    baseline.add_argument("--format", choices=("auto", "markdown", "index"), default="auto",
+                          help="output format: auto selects index for .json and markdown otherwise")
+    baseline.add_argument("--chunk-max-chars", type=int, default=DEFAULT_CHUNK_MAX_CHARS, help="max chars per semantic chunk in index mode")
+    baseline.add_argument("--digest-max-chars", type=int, default=DEFAULT_DIGEST_MAX_CHARS, help="max chars for shared prefix digest in index mode")
+    baseline.add_argument("--max-chars", type=int, default=DEFAULT_BASELINE_MAX_CHARS, help="total character budget (markdown mode)")
+    baseline.add_argument("--per-file-chars", type=int, default=DEFAULT_BASELINE_FILE_CHARS, help="max chars per file (markdown mode)")
+    baseline.add_argument("--output", type=Path, required=True, help="output baseline markdown or index JSON path")
     baseline.set_defaults(func=_baseline)
