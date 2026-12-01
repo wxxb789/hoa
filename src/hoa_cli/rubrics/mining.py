@@ -7,8 +7,8 @@ from ..config import Endpoint
 from ..decisions.client import evaluate_batch
 from ..decisions.responses import is_refusal
 from ..decisions.rubric import (
-    choice_probabilities, composite_score, confusion_pairs, has_refusal, normalize_score, overlap,
-    summarize_distribution,
+    choice_probabilities, composite_score, confusion_pairs, has_refusal, is_admitted_positive,
+    normalize_score, normalized_choice_probabilities, overlap, summarize_distribution,
 )
 from ..history.redact import redact_text
 
@@ -79,10 +79,13 @@ def _status(judgment: dict) -> str | None:
     return None
 
 
-def judge_records(records: list[dict], stage_cfg: dict, endpoint: Endpoint, baseline: str = "") -> list[dict]:
-    states = (baseline + redact_text(row["text"]) for row in records)
+def judge_records(records: list[dict], stage_cfg: dict, endpoint: Endpoint, baseline: str = "", *,
+                  cache_dir: Path | None = None, cache_namespace: str = "mine") -> list[dict]:
+    redacted_baseline = redact_text(baseline) if baseline else ""
+    states = (redacted_baseline + redact_text(row["text"]) for row in records)
     results = evaluate_batch(endpoint.base_url, endpoint.model, stage_cfg["questions"], states,
-                             workers=endpoint.workers, **endpoint.request_options())
+                             workers=endpoint.workers, cache_dir=cache_dir, cache_namespace=cache_namespace,
+                             **endpoint.request_options())
     rows = []
     for row, result in zip(records, results, strict=True):
         if result["ok"]:
@@ -107,22 +110,33 @@ def filter_spans(l0_rows: list[dict], spans: Iterable[dict], stage_cfg: dict, *,
     question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
     surviving = set()
     refusals = set()
+    failed = set()
+    seen_l0 = set()
     pruned = []
     for row in l0_rows:
         sid, judgment = row["id"], row.get("judgment") or {}
+        seen_l0.add(sid)
         status = _status(judgment)
         if status is not None:
             surviving.add(sid)
             if status == "model_refusal":
                 refusals.add(sid)
+            else:
+                failed.add(sid)
             continue
         answers = judgment["answers"]
         anomaly = answers.get("anomaly_probe", {}).get("probability", 0.0)
         correction = answers.get("user_correction_probe", {}).get("probability", 0.0)
         answer = answers.get(score_name, {})
         durability = normalize_score(answer.get("value", answer.get("score", 0)), question)
-        probs = answers.get(stage_cfg["mech_question"], {}).get("probabilities", {})
-        clean = sum(probs.get(label, 0.0) for label in stage_cfg["routine_labels"])
+        mech_answer = answers.get(stage_cfg["mech_question"], {})
+        norm_probs = normalized_choice_probabilities(mech_answer)
+        if norm_probs is not None:
+            clean = sum(norm_probs.get(label, 0.0) for label in stage_cfg["routine_labels"])
+            has_clean_dist = True
+        else:
+            clean = 0.0
+            has_clean_dist = False
         if strict:
             keep = (
                 (anomaly >= min_anomaly and durability >= min_durability)
@@ -134,14 +148,25 @@ def filter_spans(l0_rows: list[dict], spans: Iterable[dict], stage_cfg: dict, *,
                 anomaly >= min_anomaly
                 or correction >= min_correction
                 or durability >= min_durability
-                or clean < max_clean
+                or (has_clean_dist and clean < max_clean)
+                or (not has_clean_dist)
                 or row.get("hook_errors", 0) > 0
             )
         if keep:
             surviving.add(sid)
         else:
             pruned.append((round(max(anomaly, durability), 4), round(1.0 - clean, 4), sid))
-    selected = [span for span in spans if span["session_id"] in surviving and (span.get("has_pivot") or include_non_pivot)]
+    all_spans = list(spans)
+    missing_l0_sessions = {span["session_id"] for span in all_spans if span["session_id"] not in seen_l0}
+    surviving.update(missing_l0_sessions)
+    selected = [
+        span for span in all_spans
+        if span["session_id"] in surviving and (span.get("has_pivot") or include_non_pivot)
+    ]
+    dropped_no_pivot = sum(
+        1 for span in all_spans
+        if span["session_id"] in surviving and not span.get("has_pivot") and not include_non_pivot
+    )
     profile = summarize_distribution(
         l0_rows,
         predicate_question="anomaly_probe",
@@ -151,11 +176,14 @@ def filter_spans(l0_rows: list[dict], spans: Iterable[dict], stage_cfg: dict, *,
     )
     pruned.sort(key=lambda item: (-item[0], -item[1], item[2]))
     return selected, {"l0_total_sessions": len(l0_rows), "l0_surviving_sessions": len(surviving),
-                      "l0_pruned_sessions": len(l0_rows) - len(surviving), "l0_refusal_sessions": len(refusals),
+                      "l0_pruned_sessions": len(l0_rows) - len(surviving - missing_l0_sessions),
+                      "l0_refusal_sessions": len(refusals),
+                      "l0_failed_sessions": len(failed),
+                      "l0_missing_sessions": len(missing_l0_sessions),
+                      "l1_dropped_no_pivot_spans": dropped_no_pivot,
                       "top_pruned_boundary_sessions": [sid for _, _, sid in pruned[:8]],
                       "l1_selected_spans": len(selected),
                       "calibration_profile": profile}
-
 
 def _span_answers(answers: dict, stage: dict, score_question: dict) -> tuple[str, dict, float, float]:
     mechanism = answers[stage["mech_question"]]
@@ -174,21 +202,7 @@ def _is_strong_survivor(
     min_score: float = MIN_STRONG_SCORE,
     min_anomaly: float | None = None,
 ) -> bool:
-    if choice in stage_cfg["routine_labels"] or score < min_score:
-        return False
-    effective_min_anomaly = stage_cfg.get("survivor_min_anomaly") if min_anomaly is None else min_anomaly
-    if effective_min_anomaly is not None and "anomaly_probe" in answers:
-        if answers["anomaly_probe"].get("probability", 0.0) < effective_min_anomaly:
-            return False
-    exclude_choices = stage_cfg.get("exclude_choices") or {}
-    if any(
-        q_name in answers and (
-            answers[q_name]["value"] if "value" in answers[q_name] else answers[q_name].get("choice")
-        ) in blocked
-        for q_name, blocked in exclude_choices.items()
-    ):
-        return False
-    return True
+    return is_admitted_positive(answers, stage_cfg, min_score=min_score, min_anomaly=min_anomaly)
 
 
 def select_survivors(scored: Iterable[dict], spans: Iterable[dict], stage_cfg: dict, *, min_score: float = MIN_STRONG_SCORE
@@ -215,9 +229,10 @@ def compute_residuals(scored: list[dict], spans: Iterable[dict], stage_cfg: dict
     source = {span["id"]: span for span in spans}
     question = next(q for q in stage_cfg["questions"] if q["name"] == stage_cfg["score_question"])
     routine, novel = set(stage_cfg["routine_labels"]), stage_cfg["novel_label"]
-    refusals, ood, gray, strong = [], [], [], []
+    refusals, failed_rows, ood, gray, strong, neg_audit = [], [], [], [], [], []
     overlaps = Counter()
     novel_count = 0
+    valid_count = 0
     for row in scored:
         sid, judgment = row["id"], row.get("judgment") or {}
         span = source.get(sid) or {}
@@ -225,8 +240,13 @@ def compute_residuals(scored: list[dict], spans: Iterable[dict], stage_cfg: dict
         project = row.get("project") or span.get("project")
         runtime = row.get("runtime") or span.get("runtime")
         if (status := _status(judgment)) is not None:
-            refusals.append({"id": sid, "reason": status, "text": text[:800]})
+            item = {"id": sid, "reason": status, "text": text[:800]}
+            if status == "model_refusal":
+                refusals.append(item)
+            else:
+                failed_rows.append(item)
             continue
+        valid_count += 1
         answers = judgment["answers"]
         choice, probs, raw_score, score = _span_answers(answers, stage_cfg, question)
         anomaly = answers.get("anomaly_probe", {}).get("probability", 1.0)
@@ -249,9 +269,13 @@ def compute_residuals(scored: list[dict], spans: Iterable[dict], stage_cfg: dict
             gray.append(entry)
         if _is_strong_survivor(answers, stage_cfg, choice, score, min_score=MIN_STRONG_SCORE):
             strong.append(entry)
+        else:
+            comp = composite_score(answers, stage_cfg)
+            neg_audit.append({**entry, "composite_score": round(comp, 4) if comp is not None else 0.0})
     ood.sort(key=lambda entry: (-entry["ood_residual"], -entry["entropy"], entry["id"]))
     gray.sort(key=lambda entry: (-entry["entropy"], -entry["p_anomaly"], -entry["score"], entry["id"]))
     strong.sort(key=lambda entry: (-entry["score"], -entry["p_anomaly"], entry["id"]))
+    neg_audit.sort(key=lambda entry: (-entry["composite_score"], -entry["p_anomaly"], entry["id"]))
     profile = summarize_distribution(
         scored,
         predicate_question="anomaly_probe",
@@ -260,17 +284,23 @@ def compute_residuals(scored: list[dict], spans: Iterable[dict], stage_cfg: dict
         routine_labels=routine,
         min_strong_score=MIN_STRONG_SCORE,
     )
-    return {"stage": stage, "total_scored": len(scored), "refusal_count": len(refusals),
-            "novel_escape_top_choice_count": novel_count, "novel_escape_rate": round(novel_count / max(1, len(scored)), 4),
+    all_unscored = refusals + failed_rows
+    return {"stage": stage, "total_scored": len(scored), "valid_scored": valid_count,
+            "refusal_count": len(refusals), "failed_count": len(failed_rows),
+            "novel_escape_top_choice_count": novel_count,
+            "novel_escape_rate": round(novel_count / max(1, valid_count), 4),
             "strong_positive_count": len(strong), "calibration_profile": profile,
             "ood_pool_top": ood[:top_k], "gray_zone_pool_top": gray[:top_k],
-            "refusals": refusals[:top_k], "strong_positives_top": strong[:top_k * 2],
+            "max_neg_audit_top": neg_audit[:top_k],
+            "refusals": all_unscored[:top_k], "strong_positives_top": strong[:top_k * 2],
             "confusion_pairs": confusion_pairs(overlaps, top_k)}
 
 
-def _anchor_scores(stage: dict, anchors: list[dict], endpoint: Endpoint) -> dict:
+def _anchor_scores(stage: dict, anchors: list[dict], endpoint: Endpoint, *,
+                   cache_dir: Path | None = None, min_score: float = MIN_STRONG_SCORE) -> tuple[dict, float | None]:
     results = evaluate_batch(endpoint.base_url, endpoint.model, stage["questions"], (row["text"] for row in anchors),
-                             workers=endpoint.workers, **endpoint.request_options())
+                             workers=endpoint.workers, cache_dir=cache_dir, cache_namespace="anchors",
+                             **endpoint.request_options())
     positives, negatives, false_negatives, false_positives = [], [], [], []
     refusals, failed = [], []
     for row, result in zip(anchors, results, strict=True):
@@ -278,14 +308,16 @@ def _anchor_scores(stage: dict, anchors: list[dict], endpoint: Endpoint) -> dict
         if status is not None:
             (refusals if status == "model_refusal" else failed).append(row["id"])
             continue
-        score = composite_score(result["answers"], stage)
+        answers = result["answers"]
+        score = composite_score(answers, stage)
+        admitted = is_admitted_positive(answers, stage, min_score=min_score)
         if row["expected"]:
             positives.append(score)
-            if score < 0.5:
+            if not admitted:
                 false_negatives.append(row["id"])
         else:
             negatives.append(score)
-            if score >= 0.5:
+            if admitted:
                 false_positives.append(row["id"])
     pos_mean = sum(positives) / len(positives) if positives else None
     neg_mean = sum(negatives) / len(negatives) if negatives else None
@@ -299,13 +331,23 @@ def _anchor_scores(stage: dict, anchors: list[dict], endpoint: Endpoint) -> dict
     return report, summary["worst_case_gap"]
 
 
-def anchor_check(baseline: dict, candidate: dict, anchors: list[dict], endpoint: Endpoint) -> dict:
+def anchor_check(baseline: dict, candidate: dict, anchors: list[dict], endpoint: Endpoint, *,
+                 min_per_class: int = 1, cache_dir: Path | None = None) -> dict:
     if not isinstance(anchors, list) or not anchors or not all(
-        isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("text"), str)
+        isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"] and isinstance(row.get("text"), str)
         and type(row.get("expected")) is bool for row in anchors
-    ) or {row["expected"] for row in anchors} != {False, True}:
-        raise ValueError("anchors must include positive and negative labeled records with an id and text")
-    (before, before_gap), (after, after_gap) = (_anchor_scores(stage, anchors, endpoint) for stage in (baseline, candidate))
+    ):
+        raise ValueError("anchors must include positive and negative labeled records with unique non-empty id and text")
+    ids = [row["id"] for row in anchors]
+    if len(set(ids)) != len(ids):
+        raise ValueError("anchors must have unique ids")
+    pos_count = sum(1 for row in anchors if row["expected"])
+    neg_count = len(anchors) - pos_count
+    if pos_count < min_per_class or neg_count < min_per_class:
+        raise ValueError(f"anchors must include at least {min_per_class} positive and {min_per_class} negative records")
+    (before, before_gap), (after, after_gap) = (
+        _anchor_scores(stage, anchors, endpoint, cache_dir=cache_dir) for stage in (baseline, candidate)
+    )
     valid = not any(result[key] for result in (before, after) for key in ("refusal_count", "failed_anchors"))
     passed = (valid and not after["false_negatives"] and not after["false_positives"]
               and after_gap >= before_gap - 1e-6)

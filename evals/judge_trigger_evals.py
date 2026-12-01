@@ -70,12 +70,21 @@ from urllib.parse import urlsplit
 EVALS = Path(__file__).resolve().parent
 ROOT = EVALS.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "src"))
 
 import generate_index as gi  # noqa: E402
 import skill_config as sc  # noqa: E402
 import skill_metadata as sm  # noqa: E402
 import yaml  # noqa: E402
-
+from hoa_cli.decisions.client import (  # noqa: E402
+    chat_completions_url as _shared_chat_url,
+    decisions_url as _shared_decisions_url,
+)
+from hoa_cli.decisions.responses import (  # noqa: E402
+    ModelRefusal,
+    is_refusal,
+    parse_decisions_response,
+)
 try:  # `python evals/judge_trigger_evals.py` puts evals/ on sys.path
     import run_trigger_evals as gate  # noqa: E402
 except ModuleNotFoundError as error:  # imported as evals.judge_trigger_evals
@@ -149,22 +158,21 @@ def build_prompt(catalog: str, request: str) -> str:
 
 def chat_completions_url(base_url: str) -> str:
     """The chat-completions URL for an OpenAI-compatible base URL."""
-    base = base_url.rstrip("/")
-    if base.endswith("/chat/completions"):
-        return base
-    return f"{base}/chat/completions"
+    return _shared_chat_url(base_url)
 
 
 def decisions_url(base_url: str) -> str:
     """The decisions URL for an OpenAI-compatible Decisions API base URL."""
-    base = base_url.rstrip("/")
-    if base.endswith("/decisions"):
-        return base
-    return f"{base}/decisions"
-def endpoint_host(base_url: str) -> str:
-    """The recordable endpoint identity: host plus port, no path, query or key."""
-    return urlsplit(base_url).netloc
+    return _shared_decisions_url(base_url)
 
+
+def endpoint_host(base_url: str) -> str:
+    """The recordable endpoint identity: host plus port, never userinfo/credentials."""
+    parts = urlsplit(base_url)
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"{host}:{parts.port}" if parts.port is not None else host
 
 def _validate_base_url(base_url: str) -> str | None:
     parts = urlsplit(base_url)
@@ -218,17 +226,30 @@ def parse_answer(payload) -> str:
     return content.strip()
 
 
-def parse_decisions_answer(payload) -> str:
-    """Pull the chosen artifact name out of one /decisions reply."""
+def parse_decisions_answer(payload, choices: list[str] | None = None) -> str:
+    """Pull the chosen artifact name out of one /decisions reply using the shared parser."""
+    if choices is not None:
+        questions = [{"name": "route", "type": "choice", "instructions": "",
+                      "choices": [{"value": name} for name in choices]}]
+        try:
+            answers = parse_decisions_response(payload, questions)
+        except ModelRefusal as exc:
+            raise ValueError("decision model refused to answer") from exc
+        route = answers["route"]
+        if route.get("type") == "refusal":
+            raise ValueError("decision model refused to answer")
+        return str(route["value"]).strip()
     if not isinstance(payload, dict):
         raise ValueError("response is not a JSON object")
+    if is_refusal(payload) or is_refusal(payload.get("error")):
+        raise ValueError("decision model refused to answer")
     if payload.get("error"):
         raise ValueError(f"endpoint error: {payload['error']}")
     answers = payload.get("answers")
     if not isinstance(answers, list) or not answers or not isinstance(answers[0], dict):
         raise ValueError("response has no answers")
     answer = answers[0]
-    if answer.get("type") == "refusal":
+    if is_refusal(answer):
         raise ValueError("decision model refused to answer")
     choice = answer.get("choice")
     if not isinstance(choice, str) or not choice.strip():
@@ -240,8 +261,9 @@ def judge_one(base_url: str, model: str, effort: str, api_key: str | None,
               catalog: str, request: str, *, api: str = DEFAULT_API) -> str:
     if api == API_DECISIONS:
         url = decisions_url(base_url)
-        body = build_decisions_body(model, catalog, request)
-        parser = parse_decisions_answer
+        names = catalog_choices(catalog)
+        body = build_decisions_body(model, catalog, request, choices=names)
+        parser = lambda payload: parse_decisions_answer(payload, choices=names)
     elif api == API_CHAT_COMPLETIONS:
         url = chat_completions_url(base_url)
         body = build_body(model, effort, build_prompt(catalog, request))
@@ -261,8 +283,7 @@ def judge_one(base_url: str, model: str, effort: str, api_key: str | None,
         with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:300]
-        raise RuntimeError(f"HTTP {error.code}: {detail}".rstrip()) from error
+        raise RuntimeError(f"HTTP {error.code}: request failed") from error
     except urllib.error.URLError as error:
         raise RuntimeError(f"request failed: {error.reason}") from error
     try:
@@ -270,7 +291,6 @@ def judge_one(base_url: str, model: str, effort: str, api_key: str | None,
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError(f"response is not JSON: {error}") from error
     return parser(payload)
-
 def resolve_settings(args, env=None):
     """Resolve (base_url, model, effort, api_key, api) through the shared resolver."""
     environ = os.environ if env is None else env
@@ -307,11 +327,12 @@ def unconfigured_message(base_url, model, effort, env=None) -> str:
     ]
     return "\n".join(lines)
 
-def baseline_record(cases, model, effort, base_url, results) -> dict:
+def baseline_record(cases, model, effort, base_url, results, *, api: str = DEFAULT_API) -> dict:
     return {
         "case_count": len(cases),
         "model": model,
-        "effort": effort,
+        "api": api,
+        "effort": effort if api == API_CHAT_COMPLETIONS else "n/a",
         "passed": sum(1 for result in results if result["passed"]),
         "total": len(results),
         "judge_endpoint_host": endpoint_host(base_url),
@@ -321,7 +342,6 @@ def baseline_record(cases, model, effort, base_url, results) -> dict:
             for result in results
         ],
     }
-
 
 def record_baseline(record: dict, *, path=None, force: bool = False) -> Path:
     """Write the record atomically; never replace an earlier one without force."""
@@ -438,7 +458,7 @@ def main(argv=None) -> int:
         print(f"\n{passed}/{len(results)} passed")
 
     if args.record:
-        record = baseline_record(cases, model, effort, base_url, results)
+        record = baseline_record(cases, model, effort, base_url, results, api=api)
         rejected = gate.baseline_errors(cases, record)
         if rejected:
             print("judge_trigger_evals: the run's failures cannot be represented in "

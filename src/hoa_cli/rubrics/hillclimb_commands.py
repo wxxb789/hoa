@@ -32,7 +32,7 @@ def _evaluate(args: argparse.Namespace) -> int:
     result, status = evaluate_dataset(
         args.rubric, args.dataset, endpoint=partial(_endpoint, args), stage=args.stage,
         mode=args.mode, max_errors=args.max_errors, threshold=args.threshold, beta=args.beta,
-        anchors=args.anchors, check_anchors=args.check_anchors,
+        anchors=args.anchors, check_anchors=args.check_anchors, cache_dir=args.cache_dir,
     )
     return _emit(result, status)
 
@@ -43,6 +43,7 @@ def _step(args: argparse.Namespace) -> int:
         endpoint=partial(_endpoint, args), stage=args.stage, baseline_stage=args.baseline_stage,
         candidate_stage=args.candidate_stage, threshold=args.threshold, beta=args.beta,
         anchors=args.anchors, check_anchors=args.check_anchors, out_dir=args.out_dir, note=args.note,
+        cache_dir=args.cache_dir,
     ))
 
 
@@ -50,7 +51,7 @@ def _sample(args: argparse.Namespace) -> int:
     return _emit(sample_unlabeled(
         args.baseline, args.candidate, args.pool, endpoint=partial(_endpoint, args), stage=args.stage,
         baseline_stage=args.baseline_stage, candidate_stage=args.candidate_stage,
-        threshold=args.threshold, max_items=args.max_items,
+        threshold=args.threshold, max_items=args.max_items, cache_dir=args.cache_dir,
     ))
 
 
@@ -62,8 +63,7 @@ def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--workers", type=int, help="concurrent requests (default: 16)")
     parser.add_argument("--stage", help="stage key for a multi-stage rubric")
     parser.add_argument("--threshold", type=float, default=0.5, help="binary score threshold (default: 0.5)")
-
-
+    parser.add_argument("--cache-dir", type=Path, help="optional directory to cache structured answers (isolated by mode)")
 def _scoring_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--beta", type=float, default=0.5, help="F-beta weight (default: 0.5)")
     parser.add_argument("--anchors", type=Path, help="locked anchor JSONL or JSON file")

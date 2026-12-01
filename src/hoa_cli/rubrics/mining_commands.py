@@ -19,9 +19,8 @@ from .comparison import (
 def _endpoint(args: argparse.Namespace) -> Endpoint:
     return resolve_endpoint(
         "hoa-practice-mine", args.base_url, args.model, args.api, args.effort, args.workers,
-        fallback_prefixes=("SESSION_HISTORY_MINING", "RUBRIC_JUDGE", "GHC_DECISIONS", "EVALS"),
+        fallback_prefixes=("SESSION_HISTORY_MINING",),
     )
-
 
 def _report(value: dict) -> None:
     print(json.dumps(value, indent=2, ensure_ascii=False))
@@ -33,7 +32,7 @@ def _judge(args: argparse.Namespace) -> int:
     baseline = args.baseline_file.read_text(encoding="utf-8").strip() + "\n\n---\n" if args.baseline_file else ""
     records = read_jsonl(args.input)
     start = perf_counter()
-    rows = judge_records(records, stage, endpoint, baseline)
+    rows = judge_records(records, stage, endpoint, baseline, cache_dir=args.cache_dir)
     write_jsonl(args.output, rows)
     ok = sum(row["judgment"].get("ok") and row["judgment"].get("reason") != "model_refusal" for row in rows)
     refused = sum(row["judgment"].get("reason") == "model_refusal" for row in rows)
@@ -41,7 +40,6 @@ def _judge(args: argparse.Namespace) -> int:
     _report({"stage": args.stage, "total": len(rows), "ok": ok, "refused": refused, "failed": failed,
              "elapsed_s": round(perf_counter() - start, 2), "output": str(args.output)})
     return int(failed != 0)
-
 
 def _filter(args: argparse.Namespace) -> int:
     stage = load_stage(args.rubrics, args.stage, require_axes=True)
@@ -86,11 +84,15 @@ def _anchors(args: argparse.Namespace) -> int:
     root = read_json(args.rubrics)
     before, after = (stage_from_document(root, stage, str(args.rubrics), require_axes=True)
                      for stage in (args.baseline_stage, args.candidate_stage))
-    anchors = before.get("anchors")
-    report = anchor_check(before, after, anchors, _endpoint(args))
+    if args.anchors:
+        raw_anchors = read_jsonl(args.anchors) if args.anchors.suffix.lower() == ".jsonl" else read_json(args.anchors)
+        anchors = raw_anchors.get("anchors") if isinstance(raw_anchors, dict) else raw_anchors
+    else:
+        anchors = before.get("anchors")
+    report = anchor_check(before, after, anchors, _endpoint(args),
+                          min_per_class=args.min_per_class, cache_dir=args.cache_dir)
     _report({"baseline_stage": args.baseline_stage, "candidate_stage": args.candidate_stage, **report})
     return int(not report["passed"])
-
 
 def _baseline(args: argparse.Namespace) -> int:
     text, report = build_baseline(args.repo, max_chars=args.max_chars, per_file_chars=args.per_file_chars)
@@ -162,8 +164,8 @@ def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--api", help="decisions or chat-completions (default: decisions)")
     parser.add_argument("--effort", help="chat-completions reasoning effort (default: low)")
     parser.add_argument("--workers", type=int, help="concurrent requests (default: 16)")
+    parser.add_argument("--cache-dir", type=Path, help="optional directory to cache structured decision answers")
     _rubric_flag(parser)
-
 
 def register(subparsers: argparse._SubParsersAction) -> None:
     mine = subparsers.add_parser("mine", help="judge and filter mined session data")
@@ -239,8 +241,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     _endpoint_flags(anchors)
     anchors.add_argument("--baseline-stage", default="l1-v1")
     anchors.add_argument("--candidate-stage", default="l1-v2")
+    anchors.add_argument("--anchors", type=Path, help="optional external locked anchors JSON or JSONL file")
+    anchors.add_argument("--min-per-class", type=int, default=1, help="minimum positive and negative anchors required")
     anchors.set_defaults(func=_anchors)
-
     baseline = commands.add_parser("baseline", help="assemble a redacted rules baseline from target repos for l3-novelty")
     baseline.add_argument("--repo", type=Path, action="append", required=True, help="target repository root (repeatable)")
     baseline.add_argument("--max-chars", type=int, default=DEFAULT_BASELINE_MAX_CHARS, help="total character budget")

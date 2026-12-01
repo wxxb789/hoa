@@ -69,6 +69,16 @@ def validate_cases(cases: list[dict], rubrics: dict[str, dict]) -> list[str]:
                 valid_choices = {c["value"] for c in q["choices"]}
                 if exp_val not in valid_choices:
                     errors.append(f"{cid}.{qname}: {exp_val!r} not in {sorted(valid_choices)}")
+            elif q["type"] == "score":
+                levels = [lvl["label"] for lvl in q["levels"]]
+                valid_str = isinstance(exp_val, str) and exp_val in levels
+                valid_num = (
+                    isinstance(exp_val, (int, float))
+                    and not isinstance(exp_val, bool)
+                    and 0 <= float(exp_val) <= len(levels) - 1
+                )
+                if not (valid_str or valid_num):
+                    errors.append(f"{cid}.{qname}: score expectation must be a level label in {levels} or number in [0, {len(levels) - 1}]")
     return errors
 
 
@@ -78,8 +88,19 @@ def grade_case(case: dict, result: dict) -> dict:
     all_passed = True
     for key, want in case["expected"].items():
         ans = answers.get(key)
-        got = ans.get("value") if isinstance(ans, dict) else None
-        ok = got == want
+        if not isinstance(ans, dict) or ans.get("type") == "refusal":
+            got = None
+            ok = False
+        else:
+            if ans.get("type") == "score" and isinstance(want, str):
+                got = ans.get("top_label")
+                ok = got == want
+            elif ans.get("type") == "score" and isinstance(want, (int, float)) and not isinstance(want, bool):
+                got = ans.get("value")
+                ok = isinstance(got, (int, float)) and abs(float(got) - float(want)) <= 1e-6
+            else:
+                got = ans.get("value")
+                ok = got == want and want is not None
         if not ok:
             all_passed = False
         checks[key] = {
@@ -97,7 +118,6 @@ def grade_case(case: dict, result: dict) -> dict:
         "usage": result.get("usage", {}),
         "checks": checks,
     }
-
 
 def run_suite(
     cases: list[dict],
@@ -127,10 +147,13 @@ def run_suite(
                 "id": case["id"],
                 "preset": case["preset"],
                 "passed": False,
-                "elapsed_ms": 0.0,
+                "elapsed_ms": None,
                 "usage": {"input_tokens": 0, "output_tokens": 0},
                 "error": str(error),
-                "checks": {},
+                "checks": {
+                    key: {"want": want, "got": None, "passed": False, "confidence": None, "probability": None}
+                    for key, want in case["expected"].items()
+                },
             }
 
     t0 = time.perf_counter()
@@ -154,6 +177,7 @@ def run_suite(
                 bucket["passed_checks"] += 1
                 passed_checks += 1
 
+    timed_ms = [r["elapsed_ms"] for r in rows if isinstance(r.get("elapsed_ms"), (int, float))]
     return {
         "model": model,
         "api": api,
@@ -162,8 +186,9 @@ def run_suite(
         "total_cases": len(rows),
         "passed_checks": passed_checks,
         "total_checks": total_checks,
+        "error_cases": sum(1 for r in rows if "error" in r),
         "wall_ms": wall_ms,
-        "mean_case_ms": round(sum(r["elapsed_ms"] for r in rows) / max(len(rows), 1), 1),
+        "mean_case_ms": round(sum(timed_ms) / max(len(timed_ms), 1), 1) if timed_ms else 0.0,
         "total_input_tokens": sum(r.get("usage", {}).get("input_tokens", 0) for r in rows),
         "total_output_tokens": sum(r.get("usage", {}).get("output_tokens", 0) for r in rows),
         "by_preset": by_preset,

@@ -81,10 +81,14 @@ hoa() { uvx --from git+https://github.com/wxxb789/hoa hoa "$@"; }
    hoa hillclimb step --baseline CURRENT --candidate CANDIDATE --train SCRATCH/train.jsonl --anchors SCRATCH/anchors.jsonl --out-dir SCRATCH --best-out BEST_FOR_THIS_ITERATION --ledger rubric-ledger.jsonl --note HYPOTHESIS
    ```
 
-   `step` compares only train `f_beta`, with the locked anchor gate. A reversion
-   is a normal result, not an endpoint failure. For interpreting metrics and
-   deciding whether a taxonomy overlap merits a merge, read
-   [references/methodology.md](references/methodology.md).
+   `step` compares train `f_beta` (with coverage non-decreasing and the locked
+   anchor gate). `rubric-tune` requires a multi-head rubric with mining axes
+   (`mech_question`, `score_question`, `routine_labels`, `novel_label`); single-head
+   `rubric-judge` presets cannot be tuned directly without those axes. A reversion
+   is a normal result, not an endpoint failure. Pass `--cache-dir SCRATCH/cache`
+   to reuse structured answers across steps (train and holdout namespaces are isolated).
+   For interpreting metrics and deciding whether a taxonomy overlap merits a merge,
+   read [references/methodology.md](references/methodology.md).
 
 3. **Run the blind promotion gate once.** Freeze the finalist; have the custodian
    evaluate the original and the finalist separately with the same holdout and
@@ -96,13 +100,14 @@ hoa() { uvx --from git+https://github.com/wxxb789/hoa hoa "$@"; }
    hoa hillclimb eval-holdout --rubric FINALIST --dataset HOLDOUT --anchors LOCKED_ANCHORS
    ```
 
-   The custodian shares the metrics and gate exit status only (`0` passed,
-   `1` anchor failure, `2` evaluation failure). No item-level results are emitted
-   by `eval-holdout` or `eval --mode holdout`. If either promotion condition fails,
-   report no promotion and do not tune against or reuse this holdout for a new
-   finalist. Otherwise produce a diff from original to finalist with training
-   and holdout scores, anchor result, and ledger path. Do not apply it.
-
+   The custodian shares the metrics and gate exit status only (`0` command succeeded
+   and any supplied anchors passed — **not** proof of beating original, which the
+   custodian compares directly from the two JSON reports; `1` anchor failure; `2`
+   evaluation failure). No item-level results are emitted by `eval-holdout` or
+   `eval --mode holdout`. If either promotion condition fails, report no promotion
+   and do not tune against or reuse this holdout for a new finalist. Otherwise
+   produce a diff from original to finalist with training and holdout scores,
+   anchor result, and ledger path. Do not apply it.
 4. **Queue human labels.** If the operator supplied a separate unlabeled JSONL
    (`id`, `text`, no `expected`), run `sample` after the loop and save its JSON
    under `SCRATCH`. Use the original and the selected scratch candidate, marked

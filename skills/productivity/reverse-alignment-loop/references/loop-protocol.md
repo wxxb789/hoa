@@ -91,9 +91,11 @@ At most two rungs per concept, then record debt instead of drilling.
 
 ## Opt-in decision-model triage
 
-If the operator has configured `rubric-judge`, you may run the `alignment-checkpoint` preset before
-presenting the brief (to catch unasked hardening or hidden assumptions) and/or when diagnosing an
-explanation (to guard against sycophantic pass on label-only answers):
+If the operator has configured `rubric-judge`, you may run the `alignment-checkpoint` preset on
+non-Skip tiers before presenting the brief (to catch unasked hardening or hidden assumptions)
+and/or after a human answer when diagnosing an explanation (to guard against sycophantic pass
+on label-only answers; omit `explanation_candidate` and ignore `explanation_depth` when no human
+answer exists yet):
 
 ```bash
 uvx --from git+https://github.com/wxxb789/hoa hoa decide --if-configured \
@@ -118,11 +120,12 @@ Multi-head gating guidance:
 - When `drift_signal` is `unasked_hardening` or `unconfirmed_assumption` (or `needs_human_override`
   is high / gray-zone), surface that item at the top of the Checkpoint brief for explicit
   `keep` / `defer` / `cut`.
-- When `drift_signal` is `label_only_explanation` or `explanation_depth` is `label_only`, enter the
-  Remediation ladder rather than awarding `aligned`.
-- If the command prints `{"skipped": true}` or fails to reach the endpoint, ignore it and run the
-  manual protocol unchanged.
-
+- Only after a human answer is present: when `drift_signal.value` is `label_only_explanation` or
+  `explanation_depth.top_label` is `label_only` (note: `explanation_depth.value` is numeric and
+  `top_label` may be `null` if the backend omitted score probabilities), enter the Remediation
+  ladder rather than awarding `aligned`.
+- If the command prints `{"skipped": true}`, returns a `refusal` answer, or fails to reach the
+  endpoint, fall back to the manual protocol unchanged rather than auto-entering remediation.
 ## Ledger format
 
 Append to the `ledger` path resolved by `SKILL.md`. Keep three sections so both human comprehension

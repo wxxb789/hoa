@@ -381,8 +381,9 @@ class RecordTests(unittest.TestCase):
         self.assertTrue(self.baseline.exists())
         record = json.loads(self.baseline.read_text(encoding="utf-8"))
         self.assertEqual(set(record), {
-            "case_count", "model", "effort", "passed", "total",
+            "case_count", "model", "api", "effort", "passed", "total",
             "judge_endpoint_host", "generated_at", "per_case"})
+        self.assertEqual(record["api"], "chat-completions")
         self.assertEqual(record["case_count"], len(_cases()))
         self.assertEqual(record["total"], record["case_count"])
         self.assertEqual(record["passed"], record["case_count"])

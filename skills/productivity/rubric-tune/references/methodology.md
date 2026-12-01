@@ -26,19 +26,18 @@ review capacity. Choose $F_2$ when missing positives is more expensive. Neither
 score replaces red-line anchors: evaluate their zero-error gate separately so
 common cases cannot hide a critical regression.
 
-For boolean labels, the positive score is `0.6 × normalized score + 0.4 ×
-P(non-routine)`. Normalize the score by `max(1, number_of_levels - 1)` and use the
-fixed threshold (default `0.5`, inclusive). `worst_case_gap` is the minimum
-positive score minus the maximum negative score, or `null` without both classes.
-For string labels, compare the top mechanism choice to the expected label;
-precision and recall are micro-averaged (a wrong choice adds both a false
-positive and a false negative). No scalar margin is defined for these labels.
-A refusal is an abstention and never a correct result: count it as a false
-negative on a binary positive or as a false positive on a binary negative, with
-the pessimistic score for the margin. For a string label, it misses the
-expected class without predicting another one. Any refusal blocks an anchor
-pass. Transport and malformed-response errors abort rather than becoming labels.
-
+For boolean labels, positive admission uses the unified production multi-head gate
+(`non-routine top choice`, `composite_score >= threshold`, and any declared
+`survivor_min_anomaly` / `exclude_choices` stage guards), where `composite_score =
+0.6 × normalized score + 0.4 × P(non-routine)`. Normalize the score by
+`max(1, number_of_levels - 1)` and use the fixed threshold (default `0.5`, inclusive).
+`worst_case_gap` is the minimum positive score minus the maximum negative score,
+or `null` without both classes.
+For string labels, compare the top mechanism choice to the expected label; refusals
+count on par with wrong predictions (so raising refusal rate cannot inflate precision),
+and the report exposes `accuracy`, `macro_f_beta`, and `coverage`. `step` also locks
+`coverage` non-decreasing. Any refusal blocks an anchor pass. Transport and
+malformed-response errors fail fast and abort rather than becoming labels.
 The rubric may be standalone or selected from a `stages` object. A mechanism
 choice head (`mech_question`), ordered score head (`score_question`), routine
 labels, and a distinct escape-hatch `novel_label` are required. Optional

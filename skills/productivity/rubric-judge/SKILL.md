@@ -21,8 +21,8 @@ metadata:
 # rubric-judge
 
 Opt-in structured rubric classifier for fast `predicate`, `choice`, and `score`
-checks (`0 output tokens` on native `/v1/decisions` models, with
-`/v1/chat/completions` fallback).
+checks (`0 output tokens` on native `/v1/decisions` models, or explicit
+`--api chat-completions` mode when no native endpoint is available).
 
 ## Gates
 
@@ -30,8 +30,9 @@ checks (`0 output tokens` on native `/v1/decisions` models, with
   nor `$XDG_CONFIG_HOME/rubric-judge/config.yaml` (`~/.config/rubric-judge/config.yaml`)
   is configured, `hoa decide --if-configured` prints JSON with `"skipped": true`
   and a reason, then exits `0` (or exits `2` on direct required calls).
-  Parent workflows must continue their deterministic verification without failing when
-  this skill is unconfigured or unreachable.
+  `--api chat-completions` is an explicit backend choice, not an automatic transport
+  fallback. Parent workflows must distinguish `skipped`, `refusal` answers (which still
+  exit `0`), and answered verdicts, and must never treat exit `0` alone as approval.
 - **Advisory triage, never sole acceptance.** A decision model does not run commands,
   inspect the filesystem, or prove a claim. Always re-derive numbers and run
   deterministic repository gates independently.

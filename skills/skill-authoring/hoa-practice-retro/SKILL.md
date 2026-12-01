@@ -35,10 +35,13 @@ never evidence of absence.
    `prompts/cross-agent-history-retrieval.md` produces one), or bounded mode over only the paths the
    user supplied. Bounded mode lowers scope, not rigor; say what it excludes. If history is unavailable,
    use a manifest-only bundle that records the gap for the scripts; do not invent session records.
-   When a decision-model endpoint is configured, reduce transcript-reading cost for `treadmills`,
-   `delegation`, `boundary`, `recurrence`, and unknown unknowns by pre-filtering session history
-   and memory stores first: Read `../hoa-practice-mine/SKILL.md` (relative to this skill's
-   directory) and follow it. Do not call the Skill tool for it.
+   When the operator has **explicitly authorized** sending session/memory data to a
+   configured `hoa-practice-mine` endpoint (`HOA_PRACTICE_MINE_*` or its config file),
+   you may reduce transcript-reading cost for `treadmills`, `delegation`, `boundary`,
+   `recurrence`, and unknown unknowns by pre-filtering as an **auxiliary candidate-retrieval
+   branch** (never replacing the full Retrieval Bundle for deterministic facets, `decided-not-done`,
+   or independent-origin counting): Read `../hoa-practice-mine/SKILL.md` (relative to this
+   skill's directory) and follow its authorization and redaction gates. Do not call the Skill tool for it.
 2. **Memory store** with search, if present: the owner's dated decisions.
 3. **Cross-repo activity** in the window: PRs authored (for example
    `gh search prs --author @me --created ">=SINCE"`) and `git log` across the workspace roots listed
