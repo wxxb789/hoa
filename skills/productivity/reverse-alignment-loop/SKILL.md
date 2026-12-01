@@ -6,7 +6,7 @@ description: >-
   unfamiliar mechanisms in plain words, and verify grasp one probe per round. Not for
   spec-convergence.
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "checkpoint reverse-alignment loop on verifiable increments: surface AI decisions, implicit assumptions and unasked hardening, orient unfamiliar mechanisms, probe one question per round, and log comprehension debt plus overridden assumptions"

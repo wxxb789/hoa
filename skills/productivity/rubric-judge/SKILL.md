@@ -10,7 +10,7 @@ description: >-
   or primary agent sign-off. Use rubric-tune for iterative rubric optimization.
 disable-model-invocation: true
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "opt-in `/v1/decisions` and `/v1/chat/completions` rubric classifier with 10 bundled presets"
