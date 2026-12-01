@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Literal
 
 from hoa_cli.config import Endpoint
-from hoa_cli.decisions.rubric import confusion_pairs, load_stage, overlap, stage_from_document
+from hoa_cli.decisions.rubric import (
+    confusion_pairs, is_admitted_positive, load_stage, overlap, stage_from_document,
+)
 from hoa_cli.io import write_jsonl
-
 from .hillclimb_data import output_paths, read_anchors, read_records, record_step
 from .hillclimb_scoring import (
     OVERLAP_CUTOFF,
@@ -127,19 +128,23 @@ def run_step(
     return record_step(ledger, best_out, candidate_bytes, before, after, accepted=accepted, note=note)
 
 
-def _disagreement(before: Prediction, after: Prediction, threshold: float) -> tuple[float, dict] | None:
-    before_binary = before.score >= threshold
-    after_binary = after.score >= threshold
+def _disagreement(
+    before: Prediction, after: Prediction, before_stage: dict, after_stage: dict, threshold: float,
+) -> tuple[float, dict] | None:
+    before_binary = is_admitted_positive(before.answers, before_stage, score_threshold=threshold)
+    after_binary = is_admitted_positive(after.answers, after_stage, score_threshold=threshold)
     choice_changed = before.choice != after.choice
     if not choice_changed and before_binary == after_binary:
         return None
     choice_gap = min(before.probs.get(before.choice, 0), after.probs.get(after.choice, 0)) if choice_changed else 0
     binary_gap = abs(before.score - after.score) if before_binary != after_binary else 0.0
+    if before_binary != after_binary and binary_gap == 0.0:
+        # Multi-head guard (e.g., survivor_min_anomaly or exclude_choices) flipped admission with equal composite score.
+        binary_gap = max(before.score, after.score)
     return max(choice_gap, binary_gap), {
         "baseline_choice": before.choice, "candidate_choice": after.choice,
         "baseline_positive": before_binary, "candidate_positive": after_binary,
     }
-
 
 def sample_unlabeled(
     baseline: Path, candidate: Path, pool: Path, *, endpoint: EndpointSource, stage: str | None = None,
@@ -160,7 +165,7 @@ def sample_unlabeled(
     pairs = Counter()
     for row, before, after in zip(rows, left, right, strict=True):
         if before is not None and after is not None:
-            change = _disagreement(before, after, threshold)
+            change = _disagreement(before, after, before_stage, after_stage, threshold)
             if change is not None:
                 rank, detail = change
                 disagreement.append((rank, row, detail))

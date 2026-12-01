@@ -303,3 +303,10 @@ class HillclimbTests(unittest.TestCase):
         res = self.evaluate(dataset, rubric_path=guarded_path)
         self.assertEqual(res["false_negatives"], 1)
         self.assertEqual(res["recall"], 0.0)
+        # Unlabeled sampling must also surface this multi-head admission disagreement.
+        pool = self.write_rows("guard-pool.jsonl", [{"id": "g1", "text": "case-positive"}])
+        stdout, _ = self.command("sample", "--baseline", self.candidate, "--candidate", guarded_path, "--pool", pool)
+        sampled = json.loads(stdout)
+        self.assertEqual([item["id"] for item in sampled["disagreement_pool"]], ["g1"])
+        self.assertTrue(sampled["disagreement_pool"][0]["baseline_positive"])
+        self.assertFalse(sampled["disagreement_pool"][0]["candidate_positive"])

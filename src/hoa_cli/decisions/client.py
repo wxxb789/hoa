@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import json
 import random
 import threading
@@ -99,7 +100,7 @@ def _post(request: Request, timeout: float) -> dict:
         if exc.code in _RETRYABLE_HTTP_CODES:
             raise RetryableEndpointError(message, retry_after=retry_after) from exc
         raise RuntimeError(message) from exc
-    except (URLError, TimeoutError) as exc:
+    except (URLError, TimeoutError, ConnectionError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", exc)
         raise RetryableEndpointError(f"request failed: {reason}") from exc
     if not isinstance(payload, dict):
