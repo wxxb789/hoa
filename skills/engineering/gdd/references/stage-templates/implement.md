@@ -85,7 +85,10 @@ rather than copied.
 - Do **not** push and do **not** rewrite history. Do not commit your own edit — leave the tree for
   verification; only unit commits from a `ce-work` delegation you accepted above are allowed on this
   branch.
+- Do **not** run `git stash` (stashes are shared across linked worktrees and corrupt sibling lanes).
 - Do not weaken, delete or rename a test that pins a contract clause to make a gate pass.
+- Do not leave untracked scratch plans (such as `.plans/` or unrequested `docs/plans/*` files) in
+  the worktree.
 - If a contract-preserving decision is genuinely ambiguous, state the options and your
   recommendation in the plan instead of guessing silently.
 - If a measurement or comparison is part of the contract, the baseline must do the same work as the
