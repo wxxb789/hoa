@@ -94,24 +94,24 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.skill("parent", "Read ../child/SKILL.md.")
         code, out, err = self.run_main()
         self.assertEqual(code, 0, out + err)
-        (self.skills / "hermes").mkdir()
-        shutil.move(self.skills / "engineering" / "child", self.skills / "hermes" / "child")
+        (self.skills / "productivity").mkdir()
+        shutil.move(self.skills / "engineering" / "child", self.skills / "productivity" / "child")
         code, out, err = self.run_main()
         self.assertEqual(code, 1, out + err)
         self.assertIn("skills/engineering/parent/SKILL.md:4: ../child/SKILL.md is a "
-                      "cross-category reference to skills/hermes/child/SKILL.md", out)
+                      "cross-category reference to skills/productivity/child/SKILL.md", out)
 
     def test_explicit_category_traversal_fails(self):
         self.skill("child")
-        self.skill("moved", category="hermes")
+        self.skill("moved", category="productivity")
         self.skill("parent", "Read ../child/SKILL.md and ../../engineering/child/SKILL.md "
-                             "and ../../hermes/moved/SKILL.md.")
+                             "and ../../productivity/moved/SKILL.md.")
         code, out, err = self.run_main()
         self.assertEqual(code, 1, out + err)
         self.assertIn("../../engineering/child/SKILL.md climbs above engineering/ and resolves "
                       "to skills/engineering/child/SKILL.md", out)
-        self.assertIn("../../hermes/moved/SKILL.md climbs above engineering/ and resolves "
-                      "to skills/hermes/moved/SKILL.md", out)
+        self.assertIn("../../productivity/moved/SKILL.md climbs above engineering/ and resolves "
+                      "to skills/productivity/moved/SKILL.md", out)
 
     def test_sibling_suffix_that_escapes_the_sibling_fails(self):
         self.skill("child")
@@ -123,14 +123,14 @@ class CheckSkillLinksTests(unittest.TestCase):
                       "'../../other/SKILL.md'", out)
 
     def test_cross_category_target_reached_through_references_fails(self):
-        self.skill("child", category="hermes")
+        self.skill("child", category="productivity")
         self.skill("parent", files={"references/x.md":
-                                    "See ../references/../../../hermes/child/SKILL.md."})
+                                    "See ../references/../../../productivity/child/SKILL.md."})
         code, out, err = self.run_main()
         self.assertEqual(code, 1, out + err)
         self.assertIn("skills/engineering/parent/references/x.md:1: "
-                      "../references/../../../hermes/child/SKILL.md climbs above engineering/ "
-                      "and resolves to skills/hermes/child/SKILL.md", out)
+                      "../references/../../../productivity/child/SKILL.md climbs above engineering/ "
+                      "and resolves to skills/productivity/child/SKILL.md", out)
 
     def test_document_outside_the_curated_root_is_ignored(self):
         self.skill("parent", "Read ../../engineering/../../docs/contributing.md.")

@@ -693,6 +693,15 @@ class TestCollisions:
         assert result.returncode == 1
         assert "name collides with curated skills/engineering/foo" in result.stdout
 
+    def test_hermes_curated_name_collision_fails(self, tmp_path):
+        root = init_repo(tmp_path)
+        write(root, "unfettered-skills/hermes-foo/SKILL.md", valid_skill("hermes-foo"))
+        write(root, "hermes-skills/hermes-foo/SKILL.md", valid_skill("hermes-foo"))
+        commit_all(root)
+        result = run_checker(root)
+        assert result.returncode == 1
+        assert "name collides with curated hermes-skills/hermes-foo" in result.stdout
+
     def test_candidate_named_for_a_category_does_not_collide(self, tmp_path):
         root = init_repo(tmp_path)
         write(root, "unfettered-skills/engineering/SKILL.md", valid_skill("engineering"))

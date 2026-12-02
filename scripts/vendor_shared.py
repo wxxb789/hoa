@@ -58,7 +58,7 @@ CONSUMERS: dict[str, list[str]] = {
         "skills/productivity/agent-operating-contract-evolution/references",
         "skills/engineering/gdd/references",
         "skills/research-writing/ghc-search/references",
-        "skills/hermes/hermes-models/references",
+        "hermes-skills/hermes-models/references",
         "skills/skill-authoring/hoa-practice-mine/references",
         "skills/skill-authoring/hoa-practice-retro/references",
         "skills/skill-authoring/hoa-skill-curate/references",

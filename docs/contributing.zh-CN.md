@@ -51,8 +51,8 @@ npx skills update -g -y
   缺失或分裂、重复和遮蔽。根目录与链接细节见[跨平台规则](../rules/cross-platform-skills.md)。
 
 对于 Hermes 模型路由，用父 skill 生成的命令一起安装
-[hermes-models](../skills/hermes/hermes-models/SKILL.md) 和
-[hermes-models-cutover](../skills/hermes/hermes-models-cutover/SKILL.md)。
+[hermes-models](../hermes-skills/hermes-models/SKILL.md) 和
+[hermes-models-cutover](../hermes-skills/hermes-models-cutover/SKILL.md)。
 子 skill 支持可回滚的全量切换和同 provider 的 ID 替换，并逐一提供受影响运行面的在线证据。
 Hermes 不识别 `disable-model-invocation`，仍会列出子 skill。
 在其他 runtime 手动调用时，按[各 host 的调用语法](../rules/skill-composition.md#visibility)操作。

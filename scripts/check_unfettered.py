@@ -50,6 +50,7 @@ ROOT_DEFAULT = Path(__file__).resolve().parent.parent
 INSIDE = "unfettered-skills"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 CURATED = "skills"
+HERMES_CURATED = "hermes-skills"
 RETIRED = "scripts/retired_skills.toml"
 
 
@@ -509,12 +510,16 @@ def _collision_findings(root: Path, entries: list[Entry],
         return findings
     curated: dict[str, str] = {}
     for entry in entries:
-        if entry.kind != "tree" or not entry.path.startswith(CURATED + "/"):
+        if entry.kind != "tree":
             continue
-        parts = entry.path[len(CURATED) + 1:].split("/")
-        if len(parts) != 2:
-            continue
-        curated[parts[1]] = entry.path
+        if entry.path.startswith(CURATED + "/"):
+            parts = entry.path[len(CURATED) + 1:].split("/")
+            if len(parts) == 2:
+                curated[parts[1]] = entry.path
+        elif entry.path.startswith(HERMES_CURATED + "/"):
+            parts = entry.path[len(HERMES_CURATED) + 1:].split("/")
+            if len(parts) == 1:
+                curated[parts[0]] = entry.path
     retired: set[str] = set()
     registry = next((entry for entry in entries if entry.path == RETIRED), None)
     if registry is not None:

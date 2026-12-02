@@ -22,12 +22,13 @@ npx skills add wxxb789/hoa -g -s official-document-verification
 `-g` installs globally; omit it for the current project. Add `-a <agent>` to
 choose a runtime. For skills with siblings, use the generated command so they
 land in the same skills root: `npx skills` does not install dependencies
-automatically. To install the collection, use the generated **Without Hermes**
-command unless you also want the Hermes-only skills.
+automatically. Installing the collection with `npx skills add wxxb789/hoa -g -s '*' -y`
+installs all general skills under `skills/` and skips `hermes-skills/` automatically;
+Hermes operators can install `hermes-skills/` separately.
 
-In the source tree each skill lives at `skills/<category>/<name>/`; the
-categories are a checkout convenience only — installs keep the flat
-`<skills-root>/<name>/` layout and every command stays name-based.
+In the source tree general skills live at `skills/<category>/<name>/` (and Hermes-only
+skills live flat at `hermes-skills/<name>/`); categories are a checkout convenience only —
+installs keep the flat `<skills-root>/<name>/` layout and every command stays name-based.
 
 ## What's inside
 
@@ -50,8 +51,8 @@ self-management. Start with the [generated skill catalog](index.md#catalog).
   project phases.
 - **Other capabilities:** converge on a spec, consolidate research, and work
   with individual tools such as Discord.
-- **Hermes operations (opt-in):** `hermes-*` skills are only for people operating
-  Hermes, including model routing, Kanban, updates, and runtime repairs.
+- **Hermes operations (opt-in, [`hermes-skills/`](hermes-skills/)):** `hermes-*` skills live
+  outside `skills/` for people operating Hermes, covering model routing, Kanban, updates, and runtime repairs.
 
 ### gdd: Goal-driven delivery
 

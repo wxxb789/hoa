@@ -120,9 +120,9 @@ def _clean(token: str) -> str:
     return token
 
 
-def references(skill_dir: Path) -> list[Reference]:
+def references(skill_dir: Path, skills_root: Path | None = None) -> list[Reference]:
     """Every `../` reference that leaves `skill_dir`, resolved lexically."""
-    curated = skill_dir.parent.parent
+    roots = skill_paths.curated_roots(skills_root) if skills_root is not None else (skill_dir.parent.parent,)
     found = []
     for path in skill_files(skill_dir):
         depth = len(path.relative_to(skill_dir).parts) - 1
@@ -140,7 +140,7 @@ def references(skill_dir: Path) -> list[Reference]:
                         found.append(Reference(path, number, token, "skill-relative", name,
                                                rest, ups))
                     continue
-                if not target.is_relative_to(curated):
+                if not any(target.is_relative_to(curated) for curated in roots):
                     continue
                 if ups == depth + 1:
                     found.append(Reference(path, number, token, "sibling", name, rest, ups))
@@ -186,16 +186,16 @@ def code_spans(path: Path) -> list[tuple[int, str]]:
 
 
 def resolve_script(token: str, source: Path, skill_dir: Path, skills_root: Path) -> Path | None:
-    """The file under skills_root a command's script token names, or None."""
+    """The file under curated skill roots a command's script token names, or None."""
     rest = token.strip("\"'")
     while LEADING_VARIABLE.match(rest):
         rest = LEADING_VARIABLE.sub("", rest, count=1)
     if not rest or "$" in rest or "<" in rest:
         return None
-    root = skills_root.resolve()
+    roots = [r.resolve() for r in skill_paths.curated_roots(skills_root)]
     for base in (skill_dir, source.parent, skill_dir.parent, skills_root, skills_root.parent):
         candidate = Path(os.path.normpath(base / rest)).resolve()
-        if candidate.is_file() and candidate.is_relative_to(root):
+        if candidate.is_file() and any(candidate.is_relative_to(root) for root in roots):
             return candidate
     return None
 
@@ -305,7 +305,7 @@ def check(skills_root: Path) -> list[str]:
         errors.extend(shebang_errors(skill_dir, skills_root))
         errors.extend(script_reference_errors(skill_dir, skills_root))
         category = skill_dir.parent
-        for ref in references(skill_dir):
+        for ref in references(skill_dir, skills_root):
             where = f"{ref.source.relative_to(skills_root.parent).as_posix()}:{ref.line}"
             if ref.scope == "skill-relative":
                 errors.append(f"{where}: {ref.text} resolves inside the skill; paths are relative "

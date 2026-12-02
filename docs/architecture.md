@@ -66,9 +66,10 @@ do not need a consumer. The checker rejects:
 
 ## Catalog metadata and labels
 
-Skills live at `skills/<category>/<name>/SKILL.md` in one of the five source-only
-categories — `engineering`, `productivity`, `research-writing`, `skill-authoring`, and
-`hermes`; installed packages stay flat at `<skills-root>/<name>/`. `npx skills` also
+General skills live at `skills/<category>/<name>/SKILL.md` in one of the four source-only
+categories — `engineering`, `productivity`, `research-writing`, and `skill-authoring`;
+Hermes-only skills live flat at `hermes-skills/<name>/SKILL.md` so default `npx skills`
+installs skip them. Installed packages stay flat at `<skills-root>/<name>/`. `npx skills` also
 recognizes dot-prefixed layouts such as `skills/.curated/`, `skills/.experimental/`,
 and `skills/.system/`. Skill frontmatter holds
 `revision`, `kind`, optional `consumes` and `produces`, and the catalog fields:

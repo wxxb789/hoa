@@ -66,11 +66,12 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
 
 ## Composition contracts
 
-These contracts bind the curated catalog in `skills/`. The catalog is grouped into five
-source-only categories — `engineering`, `productivity`, `research-writing`, `skill-authoring`,
-`hermes` — so a package lives at `skills/<category>/<name>/`; installation stays flat at
-`<skills-root>/<name>/` and a skill's name is its global identity across categories. A landing-zone
-candidate is exempt until promotion.
+These contracts bind the curated catalog in `skills/` and `hermes-skills/`. General skills are
+grouped into four source-only categories — `engineering`, `productivity`, `research-writing`,
+`skill-authoring` — at `skills/<category>/<name>/`; Hermes-specific skills live flat at
+`hermes-skills/<name>/` so default `npx skills add wxxb789/hoa -g -s '*' -y` installs skip them.
+Installation stays flat at `<skills-root>/<name>/` and a skill's name is its global identity across
+roots and categories. A landing-zone candidate is exempt until promotion.
 
 Skills declare their role and artifacts in `metadata` as comma-separated strings:
 

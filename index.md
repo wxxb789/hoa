@@ -49,13 +49,13 @@ targets:  runtime-agnostic | repo-only |
 | ghc-search | skill | software-development | runtime-agnostic | `skills/research-writing/ghc-search/` | web and X/Twitter search via a local ghc-proxy Responses API; answer plus deduped sources |
 | git-auto-sync-pipelines | skill | software-development,work-management | runtime-agnostic | `skills/engineering/git-auto-sync-pipelines/` | scheduled commit/push for hand-edited repos: ordered gates, allowlist and size caps, staged secret scan, heartbeat and deduped alerts |
 | harness-engineering | skill | software-development | runtime-agnostic | `skills/engineering/harness-engineering/` | restructure and design harness scripts: self-containment, obligations bound to owner decisions, pure checks plus one thin runner, net-negative line budget |
-| hermes-context-file-loading | skill | software-development | hermes | `skills/hermes/hermes-context-file-loading/` | which Hermes instruction file loads from where, which project file wins, and which prompt tier a rule belongs to |
-| hermes-kanban | skill | work-management,software-development | hermes | `skills/hermes/hermes-kanban/` | multi-card board work: decomposition, parallel dispatch, review gates, stuck-card recovery |
-| hermes-models | skill | software-development | hermes | `skills/hermes/hermes-models/` | configure Hermes providers, transports and routing; prove every route with live signals, not `config get` |
-| hermes-models-cutover | skill | software-development | hermes | `skills/hermes/hermes-models-cutover/` | cut over provider routes across Hermes homes and harnesses with live proof and rollback |
-| hermes-ops-claim-verification | skill | software-development,work-management | hermes | `skills/hermes/hermes-ops-claim-verification/` | verify Hermes scheduled-job, repair or deployment claims: find the recording surface, separate manual from scheduled runs, audit the auditor |
-| hermes-runtime-repairs | skill | software-development,work-management | hermes | `skills/hermes/hermes-runtime-repairs/` | repair the template/generator, prove the staged artifact, then deploy and read back the live runtime |
-| hermes-updates | skill | software-development | hermes | `skills/hermes/hermes-updates/` | upgrade a live Hermes install and diagnose drift: snapshot, official updater, post-check, failure index |
+| hermes-context-file-loading | skill | software-development | hermes | `hermes-skills/hermes-context-file-loading/` | which Hermes instruction file loads from where, which project file wins, and which prompt tier a rule belongs to |
+| hermes-kanban | skill | work-management,software-development | hermes | `hermes-skills/hermes-kanban/` | multi-card board work: decomposition, parallel dispatch, review gates, stuck-card recovery |
+| hermes-models | skill | software-development | hermes | `hermes-skills/hermes-models/` | configure Hermes providers, transports and routing; prove every route with live signals, not `config get` |
+| hermes-models-cutover | skill | software-development | hermes | `hermes-skills/hermes-models-cutover/` | cut over provider routes across Hermes homes and harnesses with live proof and rollback |
+| hermes-ops-claim-verification | skill | software-development,work-management | hermes | `hermes-skills/hermes-ops-claim-verification/` | verify Hermes scheduled-job, repair or deployment claims: find the recording surface, separate manual from scheduled runs, audit the auditor |
+| hermes-runtime-repairs | skill | software-development,work-management | hermes | `hermes-skills/hermes-runtime-repairs/` | repair the template/generator, prove the staged artifact, then deploy and read back the live runtime |
+| hermes-updates | skill | software-development | hermes | `hermes-skills/hermes-updates/` | upgrade a live Hermes install and diagnose drift: snapshot, official updater, post-check, failure index |
 | hoa-practice-mine | skill | self-management,software-development | runtime-agnostic | `skills/skill-authoring/hoa-practice-mine/` | mine local session history and memory stores for reusable guardrails and unknown unknowns using a decision model |
 | hoa-practice-retro | skill | self-management,work-management | runtime-agnostic | `skills/skill-authoring/hoa-practice-retro/` | periodic retro on the owner's own engineering practice across repos, sessions and memory: habits to stop, decisions never executed, unknown unknowns, each with two independent origins |
 | hoa-repo-reckoning | skill | software-development,work-management | runtime-agnostic | `skills/skill-authoring/hoa-repo-reckoning/` | explicit shortcut for a read-only repository review: what should stop and what the owner needs to know |
@@ -96,8 +96,9 @@ targets:  runtime-agnostic | repo-only |
 ## Install
 
 `npx skills` installs only the skills you name and does not follow the `../` links between them.
-Install everything with `npx skills add wxxb789/hoa -g -s '*' -y`, or one skill with its row's command
-below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g -s <skill> -y`.
+Install all general skills (`skills/`) with `npx skills add wxxb789/hoa -g -s '*' -y` (Hermes-only
+skills live in `hermes-skills/` and are skipped by default), or install one skill with its row's
+command below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g -s <skill> -y`.
 `gdd` runs agents through a separately installed route: install it with a `gdd-route-*` row
 (`gdd-route-omp` is the default agent), not with the `gdd` row alone.
 
@@ -113,15 +114,15 @@ below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g
 | gdd-route-omp | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-omp -s delegated-work-acceptance -s gdd -y` |
 | gdd-route-opencode | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-opencode -s delegated-work-acceptance -s gdd -y` |
 | gdd-route-pi | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-pi -s delegated-work-acceptance -s gdd -y` |
-| hermes-models | hermes-models-cutover | `npx skills add wxxb789/hoa -g -s hermes-models -s hermes-models-cutover -y` |
+| hermes-models | hermes-models-cutover | `npx skills add wxxb789/hoa/hermes-skills -g -s hermes-models -s hermes-models-cutover -y` |
 | hoa-practice-retro | hoa-practice-mine | `npx skills add wxxb789/hoa -g -s hoa-practice-retro -s hoa-practice-mine -y` |
 | hoa-skill-set-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-set-audit -s hoa-skill-create -y` |
 
-Without Hermes, skip the `hermes-*` skills: they only operate a Hermes install, and no other skill
-links to them. Install everything else with:
+Hermes-only skills live in `hermes-skills/`, so `npx skills add wxxb789/hoa -g -s '*' -y` skips them
+automatically. If you operate Hermes, install them separately with:
 
 ```bash
-npx skills add wxxb789/hoa -g -s agent-harness-settings-parity -s agent-operating-contract-evolution -s contract-bound-deliverables -s define-goal -s delegated-work-acceptance -s dotnet-repo-workflow -s evidence-backed-analytical-writing -s evidence-boundary-discipline -s gdd -s gdd-route-cc -s gdd-route-codex -s gdd-route-copilot -s gdd-route-dsh -s gdd-route-omo -s gdd-route-omp -s gdd-route-opencode -s gdd-route-pi -s ghc-search -s git-auto-sync-pipelines -s harness-engineering -s hoa-practice-mine -s hoa-practice-retro -s hoa-repo-reckoning -s hoa-skill-create -s hoa-skill-curate -s hoa-skill-port -s hoa-skill-review -s hoa-skill-set-audit -s measurement-campaign-evidence -s official-document-verification -s package-release-verification -s privileged-host-handoff -s report-claim-audit -s research-stream-consolidation -s reverse-alignment-loop -s review-revision-candidates -s rubric-judge -s rubric-tune -s spec-convergence -s spin-breaker -s tmux-agent-control -s writing -y
+npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y
 ```
 
 After a release that renames or retires skills, remove the names this repo no longer ships

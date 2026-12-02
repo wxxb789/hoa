@@ -47,13 +47,13 @@ targets:  runtime-agnostic | repo-only |
 | ghc-search | skill | software-development | runtime-agnostic | `skills/research-writing/ghc-search/` | 经本机 `ghc-proxy` Responses API 做 web 与 X/Twitter 搜索；返回答案加去重来源 |
 | git-auto-sync-pipelines | skill | software-development,work-management | runtime-agnostic | `skills/engineering/git-auto-sync-pipelines/` | 手改仓库的定时提交推送：固定门序、白名单与体积上限、暂存区密钥扫描、心跳与去重告警 |
 | harness-engineering | skill | software-development | runtime-agnostic | `skills/engineering/harness-engineering/` | 重构与设计 harness 脚本：自包含、检查绑定 owner 决策、纯函数检查加薄 runner、净减行数 |
-| hermes-context-file-loading | skill | software-development | hermes | `skills/hermes/hermes-context-file-loading/` | Hermes 指令文件各自从何处加载、哪个项目文件生效，以及规则该放进哪个 prompt 层 |
-| hermes-kanban | skill | work-management,software-development | hermes | `skills/hermes/hermes-kanban/` | 多卡片看板工作：拆解、并行派发、评审门禁、卡住任务恢复 |
-| hermes-models | skill | software-development | hermes | `skills/hermes/hermes-models/` | 配置 Hermes provider、传输与路由；用实时信号证明路由，而非 `config get` |
-| hermes-models-cutover | skill | software-development | hermes | `skills/hermes/hermes-models-cutover/` | 跨 Hermes home 与 harness 切换供应商路由，实时验证并保留回滚 |
-| hermes-ops-claim-verification | skill | software-development,work-management | hermes | `skills/hermes/hermes-ops-claim-verification/` | 验证 Hermes 定时任务、修复或部署的说法：找准记录面、区分手动与调度运行、审查审计者 |
-| hermes-runtime-repairs | skill | software-development,work-management | hermes | `skills/hermes/hermes-runtime-repairs/` | 修模板/生成器、验证暂存产物，再部署并回读线上运行时 |
-| hermes-updates | skill | software-development | hermes | `skills/hermes/hermes-updates/` | 升级运行中的 Hermes 并诊断漂移：快照、官方更新器、更新后检查、故障索引 |
+| hermes-context-file-loading | skill | software-development | hermes | `hermes-skills/hermes-context-file-loading/` | Hermes 指令文件各自从何处加载、哪个项目文件生效，以及规则该放进哪个 prompt 层 |
+| hermes-kanban | skill | work-management,software-development | hermes | `hermes-skills/hermes-kanban/` | 多卡片看板工作：拆解、并行派发、评审门禁、卡住任务恢复 |
+| hermes-models | skill | software-development | hermes | `hermes-skills/hermes-models/` | 配置 Hermes provider、传输与路由；用实时信号证明路由，而非 `config get` |
+| hermes-models-cutover | skill | software-development | hermes | `hermes-skills/hermes-models-cutover/` | 跨 Hermes home 与 harness 切换供应商路由，实时验证并保留回滚 |
+| hermes-ops-claim-verification | skill | software-development,work-management | hermes | `hermes-skills/hermes-ops-claim-verification/` | 验证 Hermes 定时任务、修复或部署的说法：找准记录面、区分手动与调度运行、审查审计者 |
+| hermes-runtime-repairs | skill | software-development,work-management | hermes | `hermes-skills/hermes-runtime-repairs/` | 修模板/生成器、验证暂存产物，再部署并回读线上运行时 |
+| hermes-updates | skill | software-development | hermes | `hermes-skills/hermes-updates/` | 升级运行中的 Hermes 并诊断漂移：快照、官方更新器、更新后检查、故障索引 |
 | hoa-practice-mine | skill | self-management,software-development | runtime-agnostic | `skills/skill-authoring/hoa-practice-mine/` | 用 Decision Model 低成本挖掘本地会话与记忆中的可复用护栏和未知盲区 |
 | hoa-practice-retro | skill | self-management,work-management | runtime-agnostic | `skills/skill-authoring/hoa-practice-retro/` | 定期复盘负责人跨仓库、会话与记忆的工程实践：应停止的习惯、未执行的决定、未知的未知，每条都有两个独立来源 |
 | hoa-repo-reckoning | skill | software-development,work-management | runtime-agnostic | `skills/skill-authoring/hoa-repo-reckoning/` | 仅显式调用的只读仓库审查提示词：哪些事该停止，哪些未知会改变工作 |
@@ -94,7 +94,8 @@ targets:  runtime-agnostic | repo-only |
 ## 安装
 
 `npx skills` 只安装你点名的 skill，不跟随它们之间的 `../` 链接。
-整库安装用 `npx skills add wxxb789/hoa -g -s '*' -y`；单装某个 skill 用下表该行的命令。
+安装全部通用 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`（Hermes 专用 skill
+位于 `hermes-skills/`，默认跳过）；单装某个 skill 用下表该行的命令。
 表中没有的 skill 没有依赖：`npx skills add wxxb789/hoa -g -s <skill> -y`。
 `gdd` 通过单独安装的 route 运行 agent：请用某个 `gdd-route-*` 行安装（默认 agent 是
 `gdd-route-omp`），不要只用 `gdd` 那一行。
@@ -111,15 +112,15 @@ targets:  runtime-agnostic | repo-only |
 | gdd-route-omp | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-omp -s delegated-work-acceptance -s gdd -y` |
 | gdd-route-opencode | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-opencode -s delegated-work-acceptance -s gdd -y` |
 | gdd-route-pi | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-pi -s delegated-work-acceptance -s gdd -y` |
-| hermes-models | hermes-models-cutover | `npx skills add wxxb789/hoa -g -s hermes-models -s hermes-models-cutover -y` |
+| hermes-models | hermes-models-cutover | `npx skills add wxxb789/hoa/hermes-skills -g -s hermes-models -s hermes-models-cutover -y` |
 | hoa-practice-retro | hoa-practice-mine | `npx skills add wxxb789/hoa -g -s hoa-practice-retro -s hoa-practice-mine -y` |
 | hoa-skill-set-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-set-audit -s hoa-skill-create -y` |
 
-不使用 Hermes 时，不要安装 `hermes-*` skill：它们只用于操作 Hermes，其他 skill 也不链接它们。
-安装其余全部 skill：
+Hermes 专用 skill 位于 `hermes-skills/`，因此 `npx skills add wxxb789/hoa -g -s '*' -y` 会自动跳过它们。
+如需操作 Hermes，可单独安装：
 
 ```bash
-npx skills add wxxb789/hoa -g -s agent-harness-settings-parity -s agent-operating-contract-evolution -s contract-bound-deliverables -s define-goal -s delegated-work-acceptance -s dotnet-repo-workflow -s evidence-backed-analytical-writing -s evidence-boundary-discipline -s gdd -s gdd-route-cc -s gdd-route-codex -s gdd-route-copilot -s gdd-route-dsh -s gdd-route-omo -s gdd-route-omp -s gdd-route-opencode -s gdd-route-pi -s ghc-search -s git-auto-sync-pipelines -s harness-engineering -s hoa-practice-mine -s hoa-practice-retro -s hoa-repo-reckoning -s hoa-skill-create -s hoa-skill-curate -s hoa-skill-port -s hoa-skill-review -s hoa-skill-set-audit -s measurement-campaign-evidence -s official-document-verification -s package-release-verification -s privileged-host-handoff -s report-claim-audit -s research-stream-consolidation -s reverse-alignment-loop -s review-revision-candidates -s rubric-judge -s rubric-tune -s spec-convergence -s spin-breaker -s tmux-agent-control -s writing -y
+npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y
 ```
 
 某次发布改名或退役了 skill 时：移除本仓库已不再提供的名称（由 `scripts/retired_skills.toml`

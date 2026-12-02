@@ -54,14 +54,20 @@ def _matches(path: str, prefix: str) -> bool:
 
 
 def _base_manifests(base: str) -> dict[str, tuple[str, str]]:
-    """Base tree `skills/` manifests: name → (package prefix, blob object ID)."""
+    """Base tree `skills/` and `hermes-skills/` manifests: name → (package prefix, blob object ID)."""
     manifests: dict[str, tuple[str, str]] = {}
-    output = _git("ls-tree", "-r", "-z", base, "--", "skills/")
+    output = _git("ls-tree", "-r", "-z", base, "--", "skills/", "hermes-skills/")
     for record in _nul(output):
         meta, path = record.split("\t", 1)
         _mode, _kind, object_id = meta.split(" ")
         parts = path.split("/")
-        if parts[0] != "skills" or parts[-1] != "SKILL.md" or len(parts) not in (3, 4):
+        if parts[-1] != "SKILL.md":
+            continue
+        if parts[0] == "skills" and len(parts) in (3, 4):
+            pass
+        elif parts[0] == "hermes-skills" and len(parts) == 3:
+            pass
+        else:
             continue
         prefix = "/".join(parts[:-1])
         name = parts[-2]
@@ -147,8 +153,8 @@ def check_revisions() -> list[str]:
     base_manifests = _base_manifests(base)
     base_packages = {name: prefix for name, (prefix, _object) in base_manifests.items()}
     current_packages = _current_packages()
-    diff_paths = _nul(_git("diff", "--name-only", "-z", "--no-renames", base, "--", "skills/"))
-    untracked = _nul(_git("ls-files", "--others", "--exclude-standard", "-z", "--", "skills/"))
+    diff_paths = _nul(_git("diff", "--name-only", "-z", "--no-renames", base, "--", "skills/", "hermes-skills/"))
+    untracked = _nul(_git("ls-files", "--others", "--exclude-standard", "-z", "--", "skills/", "hermes-skills/"))
     changed = _changed_names([*diff_paths, *untracked], base_packages, current_packages)
     findings = []
     checked = []
