@@ -83,13 +83,13 @@ jobs:
         timeout-minutes: 5
         run: python skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py
 
-  # Paseo gdd-observer plugin: every OS the plugin ships to runs the same checks
-  # in parallel, and one platform failing must not cancel the others.
+  # Paseo gdd-observer plugin: Linux and Windows run on every PR/push;
+  # macOS verification is manual-only in macos-manual.yml.
   gdd-observer:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
@@ -106,11 +106,13 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  # Shared gdd runner: Linux and Windows run on every PR/push;
+  # macOS verification is manual-only in macos-manual.yml.
   gdd-runner:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
