@@ -64,7 +64,7 @@ live run. Real agent CLI smoke is opt-in via `GDD_SMOKE_AGENTS`.
 ## Launcher contract
 
 ```text
-<launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L] [--max-time D]
+<launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L] [--max-time D] [--lint-paths]
 <launcher> list
 <launcher> status SLUG
 <launcher> result SLUG
@@ -97,6 +97,9 @@ current interpreter; a Windows batch shim uses `%COMSPEC%` and is refused for
 metacharacters (`" & | < > ^ ( ) % !` or newlines).
 The Omo and Copilot routes require a native executable on Windows: set
 `OMO_BIN` or `COPILOT_BIN` if PATH would only find a batch shim.
+Pass `--lint-paths` to `start` to emit non-blocking stderr warnings for
+absolute paths referenced in `--prompt` that do not exist on disk (useful when
+briefing literal-following workers).
 
 The runner discovers `gdd-route-*/scripts/route.py` beside the lexical path of
 the installed `gdd` skill. If the harness supplies the resolved path but a route

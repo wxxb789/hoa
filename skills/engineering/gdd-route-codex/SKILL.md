@@ -6,7 +6,7 @@ description: >-
   the overall delivery protocol.
 disable-model-invocation: true
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "Codex exec and resume route with native JSON schema and integrations off by default"
@@ -42,6 +42,9 @@ isolated environment.
   `--extra "-c mcp_servers.example.enabled=false"` to the runner's `start`
   command. Replace `example` with the server name; repeat the `-c` pair for
   each server to disable.
+- Set `GDD_CODEX_NO_HOST_SKILLS=1` to disable every `*/SKILL.md` under
+  `AGENTS_SKILLS_DIR` (defaults to `~/.agents/skills`) via Codex's
+  `skills.config` override. Useful for clean evaluations or isolated runs.
 
 See [gdd transport](../gdd/references/transport.md) for detach, logs and
 recovery. Check the stage result and run the repository's gates independently.

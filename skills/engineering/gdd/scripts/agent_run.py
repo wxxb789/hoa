@@ -73,6 +73,22 @@ KILLED_EXITS = (130, -2, 137, -9, 143, -15)
 KILL_EXIT, TIMEOUT_EXIT = 143, 124
 POLL, PROGRESS_SECONDS = 0.25, 2.0
 CMD_UNSAFE = re.compile(r'[\r\n"&|<>^()%!]')
+ABS_PATH_RE = re.compile(r"(?<![A-Za-z0-9_./:-])(?:[A-Za-z]:[/\\][^\s`\"'<>()\[\],;]+|/(?:Users|home|tmp|var|opt|etc|srv|mnt)/[^\s`\"'<>()\[\],;]+)")
+
+
+def lint_prompt_paths(prompt_bytes):
+    """Return sorted unique absolute paths referenced in prompt_bytes that do not exist on disk."""
+    text = prompt_bytes.decode("utf-8", "replace")
+    missing = []
+    seen = set()
+    for match in ABS_PATH_RE.finditer(text):
+        candidate = match.group(0).rstrip(".,;:)")
+        if candidate in seen or not candidate:
+            continue
+        seen.add(candidate)
+        if not os.path.exists(candidate):
+            missing.append(candidate)
+    return sorted(missing)
 _RENAMED = ("EVENTS_MAX_BYTES", "START_GRACE_SECONDS", "STOP_WAIT_SECONDS", "DRAIN_TIMEOUT_SECONDS")
 RETIRED = {
     "OMP_RUN_ROOT": "GDD_RUN_ROOT", "DSH_RUN_ROOT": "GDD_RUN_ROOT",
@@ -589,6 +605,12 @@ def cmd_start(args):
             prompt = handle.read()
     except OSError as exc:
         die(f"start: cannot read --prompt: {exc}")
+    if getattr(args, "lint_paths", False):
+        for missing_path in lint_prompt_paths(prompt):
+            print(
+                f"agent_run: brief-lint: missing path {missing_path} (fine only if the worker must create it)",
+                file=sys.stderr,
+            )
     cwd = os.path.abspath(os.path.expanduser(args.cwd or os.getcwd()))
     if not os.path.isdir(cwd):
         die(f"start: --cwd {cwd} is not a directory")
@@ -903,6 +925,8 @@ def main(argv=None):
     start.add_argument("--name", required=True)
     start.add_argument("--prompt", required=True)
     start.add_argument("--replace", action="store_true")
+    start.add_argument("--lint-paths", action="store_true",
+                       help="warn on stderr for absolute paths in --prompt that do not exist on disk")
     start.set_defaults(func=cmd_start)
     internal = sub.add_parser("_run")
     internal.add_argument("--run-dir", required=True)

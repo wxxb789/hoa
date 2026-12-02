@@ -1,6 +1,8 @@
 """codex CLI route for gdd's shared runner."""
-from agent_run import Route, flags, tokens
+import os
+from pathlib import Path
 
+from agent_run import Route, flags, tokens
 
 def fold_codex(acc, event):
     kind, item = event.get("type"), event.get("item") if isinstance(event.get("item"), dict) else {}
@@ -24,15 +26,37 @@ DISABLED_FEATURES = (
     "image_generation", "skill_search", "plugins", "apps", "memories",
 )
 
+_TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _disabled_host_skills():
+    """Build Codex skills.config entries disabling every installed host SKILL.md."""
+    raw = os.environ.get("GDD_CODEX_NO_HOST_SKILLS", "").strip().lower()
+    if raw not in _TRUTHY:
+        return []
+    root = Path(os.path.expanduser(os.environ.get("AGENTS_SKILLS_DIR") or "~/.agents/skills"))
+    if not root.is_dir():
+        return []
+    entries = []
+    for child in sorted(root.iterdir()):
+        if not child.is_dir():
+            continue
+        for candidate in sorted(child.iterdir()):
+            if candidate.is_file() and candidate.name.lower() == "skill.md":
+                resolved = str(candidate.resolve()).replace("\\", "/")
+                entries.append(f'{{path="{resolved}",enabled=false}}')
+                break
+    return ["-c", f"skills.config=[{','.join(entries)}]"] if entries else []
+
 
 def codex_argv(args, extra):
     """Unquoted -c values parse as literal strings, so a Windows `.cmd` shim can carry them too."""
     effort = args.thinking and f"model_reasoning_effort={args.thinking}"
     disabled = [token for feature in DISABLED_FEATURES for token in ("--disable", feature)]
     return ["exec", *(["resume"] if args.resume else []), "--json", "--dangerously-bypass-approvals-and-sandbox",
-            *disabled, *flags(("-m", args.model), ("-c", effort), ("--output-schema", args.schema)), *extra,
+            *disabled, *_disabled_host_skills(),
+            *flags(("-m", args.model), ("-c", effort), ("--output-schema", args.schema)), *extra,
             *([args.resume] if args.resume else []), "-"]
-
 
 ROUTE = Route("codex", "stdin", codex_argv, fold_codex, "the last turn event",
               lambda marker: marker == "turn.completed")
