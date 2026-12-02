@@ -47,13 +47,16 @@ STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
 # Runtime-injected host packages loaded via sys.path at runtime (e.g. Hermes install tree).
 HOST_RUNTIME_MODULES: dict[str, set[str]] = {
-    "skills/hermes/": {"hermes_cli"},
+    "hermes-skills/": {"hermes_cli"},
 }
 
 
 def discover_scripts(root: Path) -> list[Path]:
+    roots = ["scripts", "skills"]
+    if (root / "hermes-skills").is_dir():
+        roots.append("hermes-skills")
     out = subprocess.check_output(
-        ["git", "-C", str(root), "ls-files", "-z", "scripts", "skills"],
+        ["git", "-C", str(root), "ls-files", "-z", *roots],
         creationflags=NO_WINDOW,
     )
     found: list[Path] = []

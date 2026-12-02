@@ -44,7 +44,7 @@ import skill_paths
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ROOT / "skills"
-CATEGORIES = ("engineering", "productivity", "research-writing", "skill-authoring", "hermes")
+CATEGORIES = ("engineering", "productivity", "research-writing", "skill-authoring")
 HIDDEN = "disable-model-invocation"
 DESCRIPTION_MAX = 1024
 VISIBLE_DESCRIPTION_MAX = 350
@@ -166,6 +166,22 @@ def layout_findings() -> tuple[list[str], list[Path]]:
             if _alias(package):
                 findings.append(f"{package}: skill package must be a real directory, "
                                 f"not a symlink")
+    hermes = skill_paths.hermes_root(SKILLS)
+    if hermes.exists():
+        if _alias(hermes):
+            findings.append(f"{hermes}: hermes-skills directory must be a real directory, not a symlink")
+        elif hermes.is_dir():
+            for package in sorted(hermes.iterdir()):
+                if package.name.startswith("."):
+                    continue
+                if _alias(package):
+                    findings.append(f"{package}: skill package must be a real directory, not a symlink")
+            for skill_md in sorted(hermes.rglob("SKILL.md")):
+                parts = skill_md.relative_to(hermes).parts
+                if len(parts) == 2:
+                    continue
+                findings.append(f"{skill_md}: misplaced SKILL.md; a Hermes skill lives at "
+                                f"hermes-skills/<name>/SKILL.md")
     packages = skill_paths.skill_dirs(SKILLS)
     if not packages:
         findings.append(f"{SKILLS}: no skill packages found")
@@ -183,7 +199,6 @@ def layout_findings() -> tuple[list[str], list[Path]]:
         findings.append(f"{skill_md}: misplaced SKILL.md; a skill lives at "
                         f"skills/<category>/<name>/SKILL.md")
     return findings, packages
-
 
 def main(argv=None) -> int:
     if not SKILLS.is_dir():

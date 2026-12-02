@@ -175,9 +175,9 @@ def _classify_rule_file(rel_posix: str) -> int | None:
         return 1
     if parts[0] == "docs" and name.endswith(".md"):
         return 2
-    if parts[0] == "skills" and name == "SKILL.md":
+    if parts[0] in ("skills", "hermes-skills") and name == "SKILL.md":
         return 2
-    if parts[0] == "skills" and "references" in parts and name.endswith(".md"):
+    if parts[0] in ("skills", "hermes-skills") and "references" in parts and name.endswith(".md"):
         return 3
     if parts[0] == "scripts" and name.startswith("check_") and name.endswith(".py"):
         return 3

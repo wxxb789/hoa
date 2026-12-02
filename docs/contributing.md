@@ -59,8 +59,8 @@ npx skills update -g -y
   missing or split sibling closures, duplicates, and shadowing. See the
   [cross-platform rules](../rules/cross-platform-skills.md) for root and link details.
 
-For Hermes model routing, install [hermes-models](../skills/hermes/hermes-models/SKILL.md)
-and [hermes-models-cutover](../skills/hermes/hermes-models-cutover/SKILL.md) together
+For Hermes model routing, install [hermes-models](../hermes-skills/hermes-models/SKILL.md)
+and [hermes-models-cutover](../hermes-skills/hermes-models-cutover/SKILL.md) together
 using the parent's generated command. The child covers reversible fleet
 cutovers and same-provider ID swaps, with live proof per affected surface.
 Hermes does not honor `disable-model-invocation` and still lists the child.

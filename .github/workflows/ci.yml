@@ -63,9 +63,9 @@ jobs:
         run: python scripts/version.py check-revisions
 
       - name: Ruff
-        run: uvx ruff@0.17.5 check --config ruff.toml --force-exclude scripts evals skills src tests
+        run: uvx ruff@0.17.5 check --config ruff.toml --force-exclude scripts evals skills hermes-skills src tests
 
-      # Python tests: every test_*.py under scripts/ evals/ skills/ tests/ (pytest.ini)
+      # Python tests: every test_*.py under scripts/ evals/ skills/ hermes-skills/ tests/ (pytest.ini)
       - name: pytest
         timeout-minutes: 12
         run: python -m pytest -n auto --dist load
@@ -74,9 +74,9 @@ jobs:
       - name: Trigger cases
         run: python evals/run_trigger_evals.py
       - name: hermes-models routing inventory
-        run: python skills/hermes/hermes-models/scripts/tests/test-routing-inventory.py
+        run: python hermes-skills/hermes-models/scripts/tests/test-routing-inventory.py
       - name: hermes-models provider metadata
-        run: python skills/hermes/hermes-models/scripts/tests/test-provider-metadata.py
+        run: python hermes-skills/hermes-models/scripts/tests/test-provider-metadata.py
       - name: gdd verdict matrix
         run: python skills/engineering/gdd/scripts/tests/test_verdict_matrix.py
       - name: gdd merge-gate mutation harness

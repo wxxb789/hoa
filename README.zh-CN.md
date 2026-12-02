@@ -20,11 +20,12 @@ npx skills add wxxb789/hoa -g -s official-document-verification
 
 `-g` 表示全局安装；省略则安装到当前项目。用 `-a <agent>` 选择 runtime。
 如果 skill 依赖同级 skill，请用生成的命令把它们装到同一个 skills 根目录：
-`npx skills` 不会自动安装依赖。想安装整个集合时，除非也需要 Hermes 专用 skill，
-否则请用生成的**不使用 Hermes 时**命令。
+`npx skills` 不会自动安装依赖。使用 `npx skills add wxxb789/hoa -g -s '*' -y` 会安装
+`skills/` 下全部通用 skill 并自动跳过 `hermes-skills/`；Hermes 运维人员可按需单独安装 `hermes-skills/`。
 
-源码树中每个 skill 位于 `skills/<category>/<name>/`；分类只是 checkout 的组织方式，
-安装仍保持扁平的 `<skills-root>/<name>/` 布局，所有命令都按名称执行。
+源码树中通用 skill 位于 `skills/<category>/<name>/`，Hermes 专用 skill 扁平位于
+`hermes-skills/<name>/`；分类只是 checkout 的组织方式，安装仍保持扁平的
+`<skills-root>/<name>/` 布局，所有命令都按名称执行。
 
 ## 仓库内容
 
@@ -42,8 +43,8 @@ npx skills add wxxb789/hoa -g -s official-document-verification
 - **写作：**撰写和修订可发布的文稿，包括以证据支撑的分析论证。
 - **交付：**定义交付产物、检查软件包发布以及收尾项目阶段。
 - **其他能力：**收敛 spec、整合研究，以及使用 Discord 等具体工具。
-- **Hermes 运维（按需安装）：**`hermes-*` 只供 Hermes 运维人员使用，
-  涵盖模型路由、Kanban、更新和 runtime 修复。
+- **Hermes 运维（按需安装，[`hermes-skills/`](hermes-skills/)）：**`hermes-*` 独立放在
+  `skills/` 之外，供 Hermes 运维人员使用，涵盖模型路由、Kanban、更新和 runtime 修复。
 
 ### gdd：Goal-driven delivery
 

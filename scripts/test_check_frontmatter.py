@@ -144,12 +144,12 @@ class CheckFrontmatterTests(unittest.TestCase):
 
     def test_duplicate_skill_name_fails_and_names_both_paths(self):
         self.skill("dup")
-        self.skill("dup", category="hermes")
+        self.skill("dup", category="productivity")
         code, out, _ = self.run_main()
         self.assertEqual(code, 1)
         self.assertIn("duplicate skill directory name 'dup'", out)
         self.assertIn("engineering/dup", out)
-        self.assertIn("hermes/dup", out)
+        self.assertIn("productivity/dup", out)
 
     def symlink(self, source: Path, target: Path, *, directory: bool = False) -> None:
         try:
@@ -168,7 +168,7 @@ class CheckFrontmatterTests(unittest.TestCase):
 
     def test_dangling_category_alias_is_rejected_with_a_valid_package(self):
         self.skill("real")
-        self.symlink(self.skills / "hermes", self.tmp / "missing", directory=True)
+        self.symlink(self.skills / "productivity", self.tmp / "missing", directory=True)
         code, out, _ = self.run_main()
         self.assertEqual(code, 1, out)
         self.assertIn("category directory must be a real directory", out)

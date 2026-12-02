@@ -62,8 +62,9 @@ Read 链接，见[组合规则](../rules/skill-composition.md)。
 
 ## 目录 metadata 与标签
 
-Skill 位于 `skills/<category>/<name>/SKILL.md`，属于五个仅存在于源码树的分类之一：
-`engineering`、`productivity`、`research-writing`、`skill-authoring`、`hermes`；
+通用 skill 位于 `skills/<category>/<name>/SKILL.md`，属于四个仅存在于源码树的分类之一：
+`engineering`、`productivity`、`research-writing`、`skill-authoring`；Hermes 专用 skill
+扁平位于 `hermes-skills/<name>/SKILL.md`，使默认 `npx skills` 安装自动跳过它们。
 安装后的包仍保持扁平 `<skills-root>/<name>/`。`npx skills` 也识别带点号的布局，
 如 `skills/.curated/`、`skills/.experimental/` 和 `skills/.system/`。
 Skill frontmatter 存放 `revision`、`kind`、可选的

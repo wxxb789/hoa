@@ -56,6 +56,7 @@ LIBRARY_FOLDERS = {
 
 AREAS = ("software-development", "work-management", "self-management")
 NPX_ADD = "npx skills add wxxb789/hoa -g"
+NPX_ADD_HERMES = "npx skills add wxxb789/hoa/hermes-skills -g"
 TARGETS = ("runtime-agnostic", "repo-only", "claude-code", "codex", "opencode",
            "hermes", "pi", "kimi-code")
 
@@ -236,7 +237,7 @@ def collect() -> list[dict]:
         note_en, note_zh = _resolve_notes(meta, skill_md, "skill", name)
         for key in ("summary", "summary_zh"):
             meta.pop(key, None)
-        path = "skills/" + skill_dir.relative_to(SKILLS).as_posix() + "/"
+        path = skill_dir.relative_to(SKILLS.parent).as_posix() + "/"
         rows.append({"name": name, "type": "skill", "path": path,
                      "note_en": note_en, "note_zh": note_zh, "closure": closure(skill_dir),
                      **meta})
@@ -330,8 +331,9 @@ INSTALL_EN = """
 ## Install
 
 `npx skills` installs only the skills you name and does not follow the `../` links between them.
-Install everything with `npx skills add wxxb789/hoa -g -s '*' -y`, or one skill with its row's command
-below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g -s <skill> -y`.
+Install all general skills (`skills/`) with `npx skills add wxxb789/hoa -g -s '*' -y` (Hermes-only
+skills live in `hermes-skills/` and are skipped by default), or install one skill with its row's
+command below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g -s <skill> -y`.
 `gdd` runs agents through a separately installed route: install it with a `gdd-route-*` row
 (`gdd-route-omp` is the default agent), not with the `gdd` row alone.
 
@@ -389,7 +391,8 @@ INSTALL_ZH = """
 ## 安装
 
 `npx skills` 只安装你点名的 skill，不跟随它们之间的 `../` 链接。
-整库安装用 `npx skills add wxxb789/hoa -g -s '*' -y`；单装某个 skill 用下表该行的命令。
+安装全部通用 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`（Hermes 专用 skill
+位于 `hermes-skills/`，默认跳过）；单装某个 skill 用下表该行的命令。
 表中没有的 skill 没有依赖：`npx skills add wxxb789/hoa -g -s <skill> -y`。
 `gdd` 通过单独安装的 route 运行 agent：请用某个 `gdd-route-*` 行安装（默认 agent 是
 `gdd-route-omp`），不要只用 `gdd` 那一行。
@@ -413,28 +416,33 @@ FOOTER_ZH = """
 """
 
 HERMES = "hermes-"
+HERMES_PREFIX = "hermes-skills/"
 
-WITHOUT_HERMES_EN = """
-Without Hermes, skip the `hermes-*` skills: they only operate a Hermes install, and no other skill
-links to them. Install everything else with:
+HERMES_INSTALL_EN = """
+Hermes-only skills live in `hermes-skills/`, so `npx skills add wxxb789/hoa -g -s '*' -y` skips them
+automatically. If you operate Hermes, install them separately with:
+
+```bash
+"""
+
+HERMES_INSTALL_ZH = """
+Hermes 专用 skill 位于 `hermes-skills/`，因此 `npx skills add wxxb789/hoa -g -s '*' -y` 会自动跳过它们。
+如需操作 Hermes，可单独安装：
 
 ```bash
 """
 
-WITHOUT_HERMES_ZH = """
-不使用 Hermes 时，不要安装 `hermes-*` skill：它们只用于操作 Hermes，其他 skill 也不链接它们。
-安装其余全部 skill：
-
-```bash
-"""
 
 def check_hermes_isolation(rows: list[dict]) -> None:
-    """The install-without-Hermes command is complete only if no other skill links to hermes-*."""
+    """General skills under skills/ must not link to hermes-skills/ packages."""
+    hermes_names = {r["name"] for r in rows if r["type"] == "skill" and r["path"].startswith(HERMES_PREFIX)}
     for r in rows:
-        needs = [n for n in r.get("closure", ()) if n.startswith(HERMES)]
-        if needs and not r["name"].startswith(HERMES):
-            raise ValueError(f"{r['name']} links to {', '.join(needs)}: the install-without-Hermes "
-                             f"command would leave it incomplete")
+        if r["type"] != "skill" or r["name"] in hermes_names:
+            continue
+        needs = [n for n in r.get("closure", ()) if n in hermes_names or n.startswith(HERMES)]
+        if needs:
+            raise ValueError(f"{r['name']} links to {', '.join(needs)}: general skills under skills/ "
+                             f"must stay independent of hermes-skills/")
 
 
 def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
@@ -451,12 +459,12 @@ def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
     out.append(install)
     for r in rows:
         if r.get("closure"):
-            command = " ".join([NPX_ADD] + [f"-s {name}" for name in [r["name"], *r["closure"]]] + ["-y"])
+            base_cmd = NPX_ADD_HERMES if r["path"].startswith(HERMES_PREFIX) else NPX_ADD
+            command = " ".join([base_cmd] + [f"-s {name}" for name in [r["name"], *r["closure"]]] + ["-y"])
             out.append(f"| {r['name']} | {', '.join(r['closure'])} | `{command}` |\n")
-    general = [r["name"] for r in rows if r["type"] == "skill" and not r["name"].startswith(HERMES)]
-    if len(general) < sum(r["type"] == "skill" for r in rows):
-        command = " ".join([NPX_ADD] + [f"-s {name}" for name in general] + ["-y"])
-        out.append(f"{WITHOUT_HERMES_EN if lang == 'en' else WITHOUT_HERMES_ZH}{command}\n```\n")
+    if any(r["type"] == "skill" and r["path"].startswith(HERMES_PREFIX) for r in rows):
+        command = f"{NPX_ADD_HERMES} -s '*' -y"
+        out.append(f"{HERMES_INSTALL_EN if lang == 'en' else HERMES_INSTALL_ZH}{command}\n```\n")
     if retired:
         out.append(f"{removal}npx skills remove -g {' '.join(retired)}\n```\n")
     out.append(footer)
