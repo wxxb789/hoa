@@ -54,22 +54,24 @@ Hand-off to hoa (the operator's skill library):
   unconstrained, not shown in normal root discovery while standard locations yield valid
   skills, and reachable by explicit path, recursive fallback, `--full-depth` or a
   specific-name retry. Never a replacement for a curated skill, and never edit `skills/`
-  directly.
+  or `hermes-skills/` directly.
 - Preflight the exact candidate, committed. Make the candidate-only local commit first
   (only paths under `unfettered-skills/`), then run
   `uv run --script scripts/check_unfettered.py --base <publication base>` in the checkout
   against committed HEAD, using the base the change will actually be compared against
   (`origin/main`, or the branch's merge base), and fix every finding: sensitive content, a
-  missing or mismatched candidate shape, or a name collision with `skills/` or the retired
-  list. A staged or uncommitted candidate is invisible to the checker, and a mixed change
-  that also touches another path must fail the base comparison. CI runs the same scan only
-  after the push, and neither the preflight nor CI can see content that an intermediate
-  commit added and a later commit removed.
+  missing or mismatched candidate shape, or a name collision with `skills/`, `hermes-skills/`,
+  or the retired list. A staged or uncommitted candidate is invisible to the checker, and a
+  mixed change that also touches another path must fail the base comparison. CI runs the same
+  scan only after the push, and neither the preflight nor CI can see content that an
+  intermediate commit added and a later commit removed.
 - Promotion is the operator's move, never a sync or a copy. One authorized PR deletes the raw
-  copy and lands the normalized package in `skills/<category>/<name>/` at `metadata.revision: "1"`
-  through hoa's port review and curated gates. Send the operator what changed and why (the
-  failure or improvement that drove it), every literal path/id/model you introduced, and the
-  commands that show the skill works.
+  copy and lands the normalized package at `metadata.revision: "1"` through hoa's port review
+  and curated gates:
+  - Hermes-coupled skills (`hermes-*`) promote to flat `hermes-skills/<name>/`.
+  - Portable skills promote to `skills/<category>/<name>/`.
+  Send the operator what changed and why (the failure or improvement that drove it), every
+  literal path/id/model you introduced, and the commands that show the skill works.
 ```
 
 ## Usage notes
