@@ -38,6 +38,11 @@ The agent's report is a claim, never evidence:
 - Diff the plan's file list against every path changed since the recorded base — committed
   (`git diff --name-status <base>`) and untracked (`git status --short`); missing tests or docs are
   the usual gap.
+- **Check for silent drops, weakened assertions, and stray scratch plans.** Multi-item briefs can
+  return `DONE` with `unmet_criteria: []` while omitting lower-priority items, replacing strict
+  assertions with weaker checks, deleting an invariant's last end-to-end test during "consolidation",
+  or leaving `.plans/` / `docs/plans/*` files. Verify every brief item and every removed or modified
+  test assertion in the diff before accepting.
 - **The worker's exit codes are claims.** Re-run the gates yourself on the settled implementation
   tree, even if they passed earlier — gdd's own author does not commit (a delegated ce-work run may), so
   test the working tree, not a commit object that can miss uncommitted output. Phase 5 repeats the gates on the shipping commit. A

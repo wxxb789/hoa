@@ -152,6 +152,13 @@ class LedgerAndRenderTests(GddCase):
         missing = self.stage("apply", "--dry-run")
         self.assertEqual(missing.returncode, 2)
         self.assertIn("--findings is required", missing.stderr)
+        findings = os.path.join(self.tmp, "findings.md")
+        write(findings, "F1 - FIX: sample\n")
+        for ignored_stage in ("implement", "review", "simplify"):
+            with self.subTest(stage=ignored_stage):
+                rejected = self.stage(ignored_stage, "--findings", findings, "--dry-run")
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("--findings is only consumed by apply/fix", rejected.stderr)
         self.assertEqual(self.run_dirs(), [])
 
     def test_dispatch_guards(self):

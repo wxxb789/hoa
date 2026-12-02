@@ -34,6 +34,7 @@ Findings file: `${FINDINGS_FILE}`
 ## Rules
 
 - Do not commit, do not push, do not rewrite history.
+- Do not run `git stash` (stashes are shared across linked worktrees and corrupt sibling lanes).
 
 ## Finish with
 

@@ -1036,8 +1036,11 @@ def cmd_stage(args):
             fail("--findings is required for stage " + args.stage)
         if not os.path.isfile(args.findings):
             fail(f"--findings file does not exist: {args.findings}")
-    elif args.findings and not os.path.isfile(args.findings):
-        fail(f"--findings file does not exist: {args.findings}")
+    elif args.findings:
+        fail(
+            f"--findings is only consumed by apply/fix stages, not {args.stage}; "
+            "for implement, point GDD_GOAL_GLOB at the contract/brief file"
+        )
 
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
