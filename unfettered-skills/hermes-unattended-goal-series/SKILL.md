@@ -121,7 +121,20 @@ the increment itself needs gets committed.
 long series is meant to start (see skill `concurrent-agent-repo-workflow` for the detection commands).
    On a repo several sessions share, the open-PR guard means the series **pauses** (BLOCKED + notification)
    while a peer's pull request is open. That is the guard working, not a crash: read the repo's open PRs
-   before predicting how far the series will get, and report a pause as by design.
+   before predicting how far the series will get, and report a pause as by design — with the reading below,
+   because the same guard is a coupling the moment the blocking artifact is one the owner deliberately keeps.
+   **A guard that refuses before launch leaves no artifact, so its pause is invisible.** Every liveness
+   surface the series has (the state file, the watchdog, the block-triage lane) reads something the *driver*
+   writes, so a refusal at the door produces no `BLOCKED.md`, no ledger row and no run dir: the series is not
+   paused-but-visible, it is indistinguishable from one nobody ever scheduled, and it stays that way until
+   someone asks. Register the expectation where a schedule reads it — a dated row on the owner's
+   waiting/blocked surface, or a watchdog that tests the guard's precondition itself — and treat "the
+   precondition can no longer be satisfied without an owner decision" as its own state rather than a pause.
+   The bypass is a hand-driven stage under the session's own single-writer role, never a weakened guard:
+   the driver is inactive, so dispatch that stage yourself into its own worktree from freshly fetched
+   `origin/main`, and hand the owner the fork as numbered options (archive the blocking artifact and close
+   it, or keep it and accept hand-driven stages). Never weaken, skip or locally patch a guard so the chain
+   can move.
 7. **Resumable in one command, provable by a dry run.** A `--dry-run` that dispatches nothing and prints
    the plan plus one `PROBLEM` line per missing prerequisite / dirty tree / wrong branch / red gate; a
    `--start-stage` that resumes an in-flight goal and refuses when it cannot prove the earlier stages are
@@ -333,6 +346,23 @@ that means the audit-findings stop becomes a *bounded self-continue*, not a lett
 
 ## Pitfalls
 
+- **A direction question is not a reason for the series to be idle.** When the next dispatch is a fork you
+  would otherwise have asked the owner about, state in the same message the default you will take and when
+  you will take it, then take it: prefer the option on the critical path for *every* downstream goal, since
+  it costs nothing under any ordering the owner may later choose. An unanswered question that stops the
+  machine turns a preference into dead wall-clock, and the owner's next message is then a status question
+  whose only honest answer is "nothing ran" — he notices the dead window long before he notices the fork.
+  The mirror case: a stall with no ledger row and no run dir is a **guard or budget refusal, not a hard
+  goal** — a budget-constant stall has rows to read, a dispatch refused at the door has none, so establish
+  whether anything was dispatched at all before analyzing the work.
+- **A launch that succeeded is not a lane that started.** The launcher's success line proves the supervisor
+  forked, not that the agent is working: a provider or credential refusal ends the run seconds later behind
+  a launch output that reads the same. Poll `status` once right after dispatch and require the run still
+  running, its event log growing, and its event head naming the repo, working directory and model you meant
+  to dispatch, before reporting the lane as running. Model names copied out of a repo's own prompt template
+  are a stale copy of pool configuration — check each against the live model listing when you build the
+  prompt, and patch the template (backup first) rather than dispatching a prompt whose consult path fails at
+  the moment it is first needed.
 - **"Intermittent" is not a disposition a round may report.** A flaky case is a defect with a mechanism
   (a readiness handshake that demands liveness, a bounded wait on a fixed sleep, a state file read before
   it was settled), and the round that produced it has the means to name it. Accept only a named mechanism

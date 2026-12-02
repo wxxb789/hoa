@@ -243,7 +243,12 @@ When the unit being closed has a finished primary task but the conversation accr
   orchestrator that refuses to start a lane while its repo has a "running" run will refuse forever.
   Read the state file *back* after any recovery command — the launcher's own `status`/`result` does not
   always finalize a record that never captured a pid — and when the record sits in another session's
-  task dir, report the false-block risk to that lane: it is their bookkeeping, not yours to edit.
+  task dir, report the false-block risk to that lane: it is their bookkeeping, not yours to edit. The same shape
+  covers every orchestrator precondition, not only a stuck run record — an open pull request, an
+  unarchived predecessor, a dirty tree: read the precondition against live repo state before reporting
+  an idle project as "nothing scheduled", and name the artifact that must change for dispatch to resume.
+  A refusal at the door writes nothing, so absence of a block record proves absence of a *run*, never
+  absence of a blocker.
 - **Board state is a notification, not the state.** A driver that stops itself (writes `BLOCKED.md` / a
   refusal artifact and exits) notifies nobody, so the thread keeps reading `wip` and a gated stall looks
   like a dead session. When the sweep finds the refusal artifact, reconcile the board in the same pass:
