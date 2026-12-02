@@ -6,7 +6,7 @@ description: >-
   the overall delivery protocol.
 disable-model-invocation: true
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "Claude Code stream-JSON route with session resume and native JSON schema"

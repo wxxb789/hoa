@@ -129,6 +129,22 @@ SHA matches. Recheck the head after review, after posting/readback, and immediat
 Invocation/evidence/readback commands, finding dispositions, thread ids, and infra-flake handling:
 [`references/bot-review-loop.md`](../bot-review-loop.md).
 
+## Serial landing queue (`scripts/land-queue.py`)
+
+When multiple PRs are ready to land against the same base branch, serialize them through
+`scripts/land-queue.py` (`enqueue`, `status`, `drain [--once] [--dry-run] [--auto]`) instead of
+racing parallel merges:
+
+- `enqueue` validates preconditions up front (worktree exists, review report is non-empty and free
+  of raw `\uXXXX` escapes, `model`/`provider` set when a report is attached).
+- `drain` catches up a behind PR onto `origin/<base>` only when the PR's own non-blank diff lines
+  per touched file remain identical (otherwise it aborts/resets and marks the entry `manual`),
+  verifies `pr-merge-check.py --json`, squash-merges pinned to the verified head, and runs
+  `gdd.py close`.
+- A PR whose checks stay pending for 3 attempts holds the lane exclusively (starvation guard); a
+  hard-blocked PR increments `blocked_attempts` without resetting and escalates to `blocked` after
+  3 attempts.
+
 ## Pitfalls this phase answers
 
 - **CI green is not merge permission.** PRs have been squashed with unresolved P2 findings under green

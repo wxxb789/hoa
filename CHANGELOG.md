@@ -6,6 +6,7 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-02
 
+- `gdd` (rev 39 -> 40) & `gdd-route-cc` (rev 1 -> 2): absorb observed model receipt tracking into `agent_run.py` / `gdd-route-cc` (`observed_provider`, `observed_model`, `observed_api`, `model_observed: true` in `state.json`), add `--exclude-model` reviewer-independence enforcement to `review-receipt.py` and `review-evidence.py`, and add a portable stdlib serial landing queue (`scripts/land-queue.py`) with catch-up own-diff verification, starvation hold, and bounded `BLOCKED` escalation.
 - `gdd` (rev 38 -> 39) & `gdd-route-pi` (rev 6 -> 7): codify field-mined multi-project dispatch, review, and failure-mode guardrails (pre-dispatch path walk & live probe, `GDD_GOAL_GLOB` vs `--findings FIX` contract resolution, effective route verification, write-capable worker git env isolation, draft freeze & consumer-producer alignment during review, pipe-hang / unchecked-exit / `BLOCKED` retry-reset traps, live census over inbox-only checks, and flake-misattribution / brief-item acceptance checks).
 
 ## 2026-11-27

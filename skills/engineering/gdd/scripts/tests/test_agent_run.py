@@ -939,6 +939,25 @@ class RunnerMechanicsTests(unittest.TestCase):
             self.assertIn("/workspace/nonexistent/file.py", found)
             self.assertNotIn("/single", found)
 
+    def test_fold_message_events_records_observed_model_receipt(self):
+        acc = agent_run.new_acc()
+        agent_run.fold_message_events(acc, {"type": "model_change", "provider": "p-init", "modelId": "m-init"})
+        self.assertEqual((acc["observed_provider"], acc["observed_model"]), ("p-init", "m-init"))
+        agent_run.fold_message_events(acc, {
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "provider": "p-live",
+                "model": "m-live",
+                "api": "openai-completions",
+                "stopReason": "stop",
+                "content": [{"type": "text", "text": "done"}],
+            },
+        })
+        prog = agent_run.progress(acc)
+        self.assertEqual((prog["observed_provider"], prog["observed_model"], prog["observed_api"]),
+                         ("p-live", "m-live", "openai-completions"))
+
 @unittest.skipUnless(os.environ.get("GDD_SMOKE_AGENTS"), "set GDD_SMOKE_AGENTS=omp,... to run real CLIs")
 class SmokeTests(RunnerCase):
     def test_real_agents(self):

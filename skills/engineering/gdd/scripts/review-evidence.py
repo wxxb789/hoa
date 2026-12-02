@@ -43,6 +43,8 @@ def main(argv=None):
                         help="lane transport (required with --session-dir --route pi)")
     parser.add_argument("--api-id", action="append", default=None,
                         help="permitted actual API ID (required with --session-dir --route pi)")
+    parser.add_argument("--exclude-model", action="append", default=None,
+                        help="reject evidence if reviewer model matches this author model (enforces independence)")
     args = parser.parse_args(argv)
     try:
         if args.output is not None and args.output.resolve() == args.report.resolve():
@@ -51,10 +53,16 @@ def main(argv=None):
             if args.route == "pi" and (not args.transport or not args.api_id):
                 raise EvidenceError("--transport and --api-id are required when validating a pi receipt")
             _, records = load_receipt_records(args.session_dir)
-            validate_route_receipt(
+            identity = validate_route_receipt(
                 records, args.route, args.provider, args.model,
                 transport=args.transport, api_ids=args.api_id,
             )
+            observed = identity.get("model")
+        else:
+            observed = args.model
+        excluded = {m.strip() for m in (args.exclude_model or []) if m and m.strip()}
+        if observed in excluded:
+            raise EvidenceError(f"reviewer model {observed!r} matches excluded author model")
         evidence = make_evidence(args.report.read_bytes(), args.head, args.model,
                                  args.provider, args.findings == "true")
         comment = evidence_comment(evidence, args.marker).encode("utf-8")

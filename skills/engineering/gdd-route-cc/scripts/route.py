@@ -9,10 +9,14 @@ def fold_claude(acc, event):
     kind, message = event.get("type"), event.get("message") if isinstance(event.get("message"), dict) else {}
     if kind == "system" and event.get("subtype") == "init":
         acc["session_id"] = event.get("session_id") or acc["session_id"]
+        if isinstance(event.get("model"), str) and event["model"].strip():
+            acc["observed_model"] = event["model"].strip()
     elif kind == "assistant":
         blocks = [b for b in message.get("content") or [] if isinstance(b, dict)]
         acc["tool_calls"] += sum(b.get("type") == "tool_use" and b.get("name") != "StructuredOutput" for b in blocks)
         acc["answer"] = acc["report"] = text_parts(blocks) or acc["answer"]
+        if isinstance(message.get("model"), str) and message["model"].strip():
+            acc["observed_model"] = message["model"].strip()
     elif kind == "result":
         ok = event.get("subtype") == "success" and event.get("is_error") is False
         acc["success_marker"] = "success" if ok else str(event.get("terminal_reason") or event.get("subtype"))
