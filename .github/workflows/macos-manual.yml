@@ -1,0 +1,40 @@
+name: macOS manual verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gdd-runner-macos:
+    name: gdd-runner (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: python -m pip install -r scripts/requirements.txt
+      - name: Shared gdd runner, dispatch, and watcher contracts
+        run: >-
+          python -m pytest -q
+          skills/engineering/gdd/scripts/tests/test_agent_run.py
+          skills/engineering/gdd/scripts/tests/test_detach_supervisors.py
+          skills/engineering/gdd/scripts/tests/test_gdd.py
+          skills/engineering/gdd/scripts/tests/test_no_window.py
+          skills/engineering/gdd/scripts/tests/test_paseo_run_python.py
+          skills/engineering/gdd/scripts/tests/test_watch_pr_checks.py
+          skills/engineering/gdd/scripts/tests/test_route_loading.py
+          skills/engineering/gdd-route-cc/scripts/tests
+          skills/engineering/gdd-route-codex/scripts/tests
+          skills/engineering/gdd-route-copilot/scripts/tests
+          skills/engineering/gdd-route-dsh/scripts/tests
+          skills/engineering/gdd-route-omo/scripts/tests
+          skills/engineering/gdd-route-omp/scripts/tests
+          skills/engineering/gdd-route-opencode/scripts/tests
+          skills/engineering/gdd-route-pi/scripts/tests
