@@ -922,6 +922,23 @@ class RunnerMechanicsTests(unittest.TestCase):
             self.assertEqual(agent_run.read_state(tmp)["state"], "done")
 
 
+    def test_lint_prompt_paths_warns_only_for_missing_absolute_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            existing = Path(tmp) / "present.txt"
+            existing.write_text("ok\n", encoding="utf-8")
+            missing = Path(tmp) / "does-not-exist.txt"
+            prompt = (
+                f"Read {existing} and create {missing}.\n"
+                f"Also check /tmp/definitely-missing-hoa-test-path and /workspace/nonexistent/file.py.\n"
+                f"Ignore https://example.com/home/foo, /single, and relative/path.py.\n"
+            ).encode("utf-8")
+            found = agent_run.lint_prompt_paths(prompt)
+            self.assertNotIn(str(existing), found)
+            self.assertIn(str(missing), found)
+            self.assertIn("/tmp/definitely-missing-hoa-test-path", found)
+            self.assertIn("/workspace/nonexistent/file.py", found)
+            self.assertNotIn("/single", found)
+
 @unittest.skipUnless(os.environ.get("GDD_SMOKE_AGENTS"), "set GDD_SMOKE_AGENTS=omp,... to run real CLIs")
 class SmokeTests(RunnerCase):
     def test_real_agents(self):
