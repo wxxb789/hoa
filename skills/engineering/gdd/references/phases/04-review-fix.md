@@ -45,3 +45,9 @@
    per call site the grant it consumes, what it may touch, and its destination; if any differs, share
    only the mechanics (parsing, query) and keep two decisions. After splitting a predicate, re-assign a
    rule to every caller — any caller left on the old helper silently inherits whichever rule remained.
+10. **Freeze the subject during review and check consumer-producer alignment.** Never spawn overlapping
+    reviews against a moving draft; freeze the tree/draft and ask reviewers for quote-ready replacement
+    text plus a prior disposition table (`Fixed / Dismissed / Known`) on repeat rounds. Verify that new
+    consumers or parsers test against real producer output (never only fixtures hand-built from the
+    consumer's own schema), and scan all-PASS or minor-only verdicts for hidden hard-rule breaches
+    (deleted/weakened assertions, non-`ENOENT` error skips, missing vendored-package notices).

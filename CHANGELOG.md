@@ -4,6 +4,10 @@ Entries are dated and optional; no CI gate requires one. There is no project ver
 counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
 `VERSION` numbers and historical per-skill versions.
 
+## 2026-12-02
+
+- `gdd` (rev 38 -> 39) & `gdd-route-pi` (rev 6 -> 7): codify field-mined multi-project dispatch, review, and failure-mode guardrails (pre-dispatch path walk & live probe, `GDD_GOAL_GLOB` vs `--findings FIX` contract resolution, effective route verification, write-capable worker git env isolation, draft freeze & consumer-producer alignment during review, pipe-hang / unchecked-exit / `BLOCKED` retry-reset traps, live census over inbox-only checks, and flake-misattribution / brief-item acceptance checks).
+
 ## 2026-11-27
 
 - Rename and align the rubric and practice-mining skill families: `ghc-decisions` -> `rubric-judge`, `rubric-hillclimb` -> `rubric-tune`, and `session-history-mining` -> `hoa-practice-mine` (moved to `skills/skill-authoring/` alongside `hoa-practice-retro`). Legacy env-var prefixes remain supported as fallbacks.

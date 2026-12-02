@@ -136,3 +136,16 @@ not against a real macOS/BSD service restart.
   killed by a shell timeout does not mean the detached stage exited; conversely, a hung stream can
   keep the process alive for hours without emitting events. Poll `events` byte growth with an idle
   threshold larger than the slowest build/test gate (for example 1800 s when compiling).
+
+## 10. Pipe hangs, unchecked pipeline exits, and unbounded retry loops
+
+- **Never pipe background-spawning scripts into `| tail` or similar filters.** A child daemon or
+  service inherits stdout and holds the pipe open until the outer timeout kills the stage. Redirect
+  to a log file with an explicit `timeout` and read the log afterwards.
+- **Check every pipeline exit code and never reset retry counters on `BLOCKED`.** An automated
+  landing or retry daemon that ignores a failed upstream pipe (such as a missing evidence report)
+  and resets its attempt counter on `BLOCKED` loops indefinitely instead of escalating. Verify queue
+  preconditions before enqueuing and diagnose stalls with a read-only `pr-merge-check.py` run.
+- **Run a live census instead of trusting notification inboxes alone.** Completion notifications can
+  drop or lag in long sessions; check active agent/process lists and the ledger before declaring
+  "no new progress".
