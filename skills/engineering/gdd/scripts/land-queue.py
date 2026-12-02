@@ -16,26 +16,31 @@ Subcommands:
 
 Design invariants (learned from production landing daemons):
   - Preconditions are checked at enqueue AND before landing: a missing report
-    file or invalid entry fails immediately instead of looping silently.
-  - Catch-up merges onto origin/<base> are accepted ONLY when the PR's own
-    non-blank diff lines per touched file are unchanged; otherwise the merge is
-    aborted/reset and the entry escalates to `manual`.
-  - Every subprocess exit code is checked explicitly (no unchecked pipes).
-  - Starvation guard: a PR whose checks are pending for `--starve-threshold`
-    consecutive attempts holds the lane exclusively until it settles, while
-    hard-blocked PRs never reset their retry counter — they escalate to
-    `blocked` after `--max-blocked-attempts` instead of looping forever.
+    file, missing verdict, or invalid entry fails immediately instead of looping.
+  - Review evidence is strictly bound to `reviewed_head` and the explicit
+    `findings` boolean; if HEAD moves (including via catch-up), landing stops
+    with `manual` for a fresh review rather than restamping an old report.
+  - Local gates run on the final HEAD (via `--gate` / `GDD_GATES`) or require
+    pre-verified `--gates-rc` bound to that exact `verified_head`; `--gates-rc 0`
+    is never fabricated.
+  - Auto-merged PRs (`queued_auto`) poll live PR state to confirm `MERGED` and
+    run `gdd.py close` instead of re-entering the open-PR merge gate.
+  - `--dry-run` never mutates or persists terminal queue state.
+  - Queue file updates are lock-serialized and reconciled against the latest
+    on-disk queue after each landing attempt so concurrent enqueues are never lost.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -48,11 +53,14 @@ import gdd_process
 import skill_config
 
 RAW_UNICODE_ESCAPE = re.compile(r"\\u[0-9a-fA-F]{4}")
+FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 TERMINAL_STATES = {"landed", "manual", "blocked", "failed"}
 DEFAULT_RETRY_INTERVAL_S = 300.0
 DEFAULT_POLL_INTERVAL_S = 30.0
 DEFAULT_STARVE_THRESHOLD = 3
 DEFAULT_MAX_BLOCKED_ATTEMPTS = 3
+LOCK_STALE_SECONDS = 300.0
+LOCK_WAIT_SECONDS = 15.0
 
 
 class QueueError(RuntimeError):
@@ -65,12 +73,19 @@ class QueueEntry:
     worktree: str
     goal: str
     report: str | None = None
+    reviewed_head: str | None = None
+    findings: bool | None = None
     model: str | None = None
     provider: str | None = None
+    gates: list[str] = field(default_factory=list)
+    verified_head: str | None = None
+    gates_rc: int | None = None
     base_branch: str = "main"
     remote: str = "origin"
     allow_no_machine_review: bool = False
     state: str = "queued"
+    queued_head: str | None = None
+    marker_posted_head: str | None = None
     pending_attempts: int = 0
     blocked_attempts: int = 0
     last_attempt_at: float = 0.0
@@ -96,6 +111,40 @@ def default_queue_file() -> Path:
     return Path(os.path.abspath(os.path.expanduser(resolved)))
 
 
+@contextlib.contextmanager
+def queue_lock(path: Path, timeout: float = LOCK_WAIT_SECONDS):
+    """Cross-platform exclusive lock file for queue read-modify-write operations."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    deadline = time.monotonic() + timeout
+    fd = None
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+            os.close(fd)
+            fd = None
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - lock_path.stat().st_mtime
+                if age > LOCK_STALE_SECONDS:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                raise QueueError(f"timed out waiting for queue lock: {lock_path}")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def load_queue(path: Path) -> list[QueueEntry]:
     if not path.exists():
         return []
@@ -119,6 +168,21 @@ def save_queue(path: Path, entries: list[QueueEntry]) -> None:
         except OSError:
             pass
         raise
+
+
+def reconcile_and_save_entry(path: Path, updated: QueueEntry) -> None:
+    """Reload the latest queue under lock, update only `updated`, and save atomically."""
+    with queue_lock(path):
+        latest = load_queue(path)
+        replaced = False
+        for idx, item in enumerate(latest):
+            if item.pr == updated.pr and item.enqueued_at == updated.enqueued_at:
+                latest[idx] = updated
+                replaced = True
+                break
+        if not replaced:
+            latest.append(updated)
+        save_queue(path, latest)
 
 
 def _run(argv: list[str], cwd: str | None = None) -> tuple[int, str, str]:
@@ -193,6 +257,34 @@ def catchup_worktree(repo: str, remote: str, base_branch: str) -> tuple[str, str
     return "caught-up", new_head.strip()[:12]
 
 
+def resolve_configured_gates(cli_gates: list[str] | None) -> list[str]:
+    if cli_gates:
+        return [g for g in cli_gates if g.strip()]
+    raw = skill_config.resolve("gdd", "GDD_GATES", default=None)
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise QueueError(f"GDD_GATES must be a JSON array of command strings: {exc}") from exc
+    if not isinstance(parsed, list) or not all(isinstance(x, str) and x.strip() for x in parsed):
+        raise QueueError("GDD_GATES must be a JSON array of non-empty strings")
+    return list(parsed)
+
+
+def run_local_gates(worktree: str, gates: list[str]) -> tuple[int, str]:
+    """Run each gate command in worktree; return (0, 'ok') or (rc, detail) on first failure."""
+    for cmd_text in gates:
+        argv = shlex.split(cmd_text)
+        if not argv:
+            raise QueueError("empty gate command")
+        rc, out, err = _run(argv, cwd=worktree)
+        if rc != 0:
+            first = ((err or out).strip().splitlines() or [f"exit {rc}"])[0]
+            return rc, f"gate {cmd_text!r} exited {rc}: {first}"
+    return 0, "ok"
+
+
 def validate_entry_preconditions(entry: QueueEntry) -> None:
     if entry.pr <= 0:
         raise QueueError(f"PR number must be positive, got {entry.pr}")
@@ -209,6 +301,12 @@ def validate_entry_preconditions(entry: QueueEntry) -> None:
             raise QueueError(f"review report contains raw \\uXXXX escape: {entry.report}")
         if not (entry.model and entry.provider):
             raise QueueError("model and provider are required when --report is supplied")
+        if not entry.reviewed_head or not FULL_SHA_RE.fullmatch(entry.reviewed_head):
+            raise QueueError("a full 40-hex reviewed_head is required when --report is supplied")
+        if type(entry.findings) is not bool:
+            raise QueueError("an explicit boolean findings verdict (--findings true|false) is required with --report")
+    if entry.verified_head is not None and not FULL_SHA_RE.fullmatch(entry.verified_head):
+        raise QueueError(f"verified_head must be a full 40-hex SHA, got {entry.verified_head!r}")
 
 
 def select_next_entry(
@@ -249,6 +347,68 @@ def classify_merge_check(rc: int, payload: dict | None, raw_out: str) -> tuple[s
     return "blocked", reason_text
 
 
+def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str) -> tuple[str, str]:
+    entry.merge_commit = merge_oid
+    rc_c, c_out, c_err = _run(
+        [
+            sys.executable,
+            "-B",
+            str(SCRIPT_DIR / "gdd.py"),
+            "close",
+            "--repo",
+            entry.worktree,
+            "--goal",
+            entry.goal,
+            "--pr",
+            str(entry.pr),
+            "--head",
+            head_sha,
+        ],
+        cwd=entry.worktree,
+    )
+    if rc_c != 0:
+        return "failed", f"merged {merge_oid[:12]} but gdd close failed: {(c_err or c_out).strip()}"
+    return "landed", f"merged {merge_oid[:12]}"
+
+
+def _poll_auto_merge(entry: QueueEntry) -> tuple[str, str]:
+    """Confirm completion of a previously queued auto-merge without re-entering the open-PR gate."""
+    rc_v, v_out, v_err = _run(
+        [
+            "gh",
+            "pr",
+            "view",
+            str(entry.pr),
+            "--json",
+            "state,headRefOid,mergeCommit,autoMergeRequest",
+        ],
+        cwd=entry.worktree,
+    )
+    if rc_v != 0:
+        return "failed", f"gh pr view failed while polling auto-merge: {(v_err or v_out).strip()}"
+    view = json.loads(v_out)
+    state = view.get("state")
+    head = view.get("headRefOid") or ""
+    if state == "MERGED":
+        if entry.queued_head and head != entry.queued_head:
+            return (
+                "manual",
+                f"PR #{entry.pr} merged at {head[:12]}, expected queued head {entry.queued_head[:12]}",
+            )
+        merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
+        return _close_merged_pr(entry, head or (entry.queued_head or ""), merge_oid)
+    if state == "CLOSED":
+        return "failed", f"PR #{entry.pr} closed without merging"
+    if entry.queued_head and head != entry.queued_head:
+        return (
+            "manual",
+            f"PR #{entry.pr} head moved to {head[:12]} while auto-merge was queued (expected {entry.queued_head[:12]})",
+        )
+    if view.get("autoMergeRequest"):
+        return "queued_auto", f"auto-merge still queued at {head[:12]}"
+    return "manual", f"auto-merge request cleared while PR #{entry.pr} is still open"
+
+
 def attempt_land_entry(
     entry: QueueEntry,
     *,
@@ -259,9 +419,12 @@ def attempt_land_entry(
     """Run one landing attempt for `entry`.
 
     Returns (outcome, detail) where outcome is one of:
-      'landed', 'pending', 'blocked', 'manual', 'failed'.
+      'landed', 'queued_auto', 'dry_run', 'pending', 'blocked', 'manual', 'failed'.
     """
     validate_entry_preconditions(entry)
+    if entry.state == "queued_auto":
+        return _poll_auto_merge(entry)
+
     status, detail = catchup_worktree(entry.worktree, entry.remote, entry.base_branch)
     if status == "manual":
         return "manual", detail
@@ -271,45 +434,66 @@ def attempt_land_entry(
         return "failed", f"git rev-parse HEAD failed: {err.strip()}"
     head_sha = head_out.strip()
 
-    # Optional: post review-evidence marker if a report file is attached and not yet present.
-    if entry.report and entry.model and entry.provider and not dry_run:
-        with tempfile.NamedTemporaryFile(
-            mode="w", prefix=f"gdd-marker-{entry.pr}-", suffix=".md", delete=False
-        ) as tmp:
-            marker_file = tmp.name
-        try:
-            rc_ev, ev_out, ev_err = _run(
-                [
-                    sys.executable,
-                    "-B",
-                    str(SCRIPT_DIR / "review-evidence.py"),
-                    "--report",
-                    entry.report,
-                    "--head",
-                    head_sha,
-                    "--model",
-                    entry.model,
-                    "--provider",
-                    entry.provider,
-                    "--findings",
-                    "false",
-                    "--output",
-                    marker_file,
-                ]
+    # Bind review evidence strictly to reviewed_head: never stamp an old report onto a new HEAD.
+    if entry.report and entry.model and entry.provider:
+        if entry.reviewed_head != head_sha:
+            return (
+                "manual",
+                f"HEAD {head_sha[:12]} differs from reviewed_head {(entry.reviewed_head or '')[:12]}; rerun review",
             )
-            if rc_ev != 0:
-                return "failed", f"review-evidence failed: {(ev_err or ev_out).strip()}"
-            rc_cm, cm_out, cm_err = _run(
-                ["gh", "pr", "comment", str(entry.pr), "--body-file", marker_file],
-                cwd=entry.worktree,
-            )
-            if rc_cm != 0:
-                return "failed", f"gh pr comment failed: {(cm_err or cm_out).strip()}"
-        finally:
+        if not dry_run and entry.marker_posted_head != head_sha:
+            with tempfile.NamedTemporaryFile(
+                mode="w", prefix=f"gdd-marker-{entry.pr}-", suffix=".md", delete=False
+            ) as tmp:
+                marker_file = tmp.name
             try:
-                os.unlink(marker_file)
-            except OSError:
-                pass
+                rc_ev, ev_out, ev_err = _run(
+                    [
+                        sys.executable,
+                        "-B",
+                        str(SCRIPT_DIR / "review-evidence.py"),
+                        "--report",
+                        entry.report,
+                        "--head",
+                        head_sha,
+                        "--model",
+                        entry.model,
+                        "--provider",
+                        entry.provider,
+                        "--findings",
+                        "true" if entry.findings else "false",
+                        "--output",
+                        marker_file,
+                    ]
+                )
+                if rc_ev != 0:
+                    return "failed", f"review-evidence failed: {(ev_err or ev_out).strip()}"
+                rc_cm, cm_out, cm_err = _run(
+                    ["gh", "pr", "comment", str(entry.pr), "--body-file", marker_file],
+                    cwd=entry.worktree,
+                )
+                if rc_cm != 0:
+                    return "failed", f"gh pr comment failed: {(cm_err or cm_out).strip()}"
+                entry.marker_posted_head = head_sha
+            finally:
+                try:
+                    os.unlink(marker_file)
+                except OSError:
+                    pass
+
+    # Local gates must be executed on the exact HEAD or match pre-verified evidence for that HEAD.
+    gates_rc: int | None
+    if entry.gates:
+        gates_rc, gate_detail = run_local_gates(entry.worktree, entry.gates)
+        if gates_rc != 0:
+            return "blocked", gate_detail
+    elif entry.verified_head == head_sha and entry.gates_rc is not None:
+        gates_rc = entry.gates_rc
+    else:
+        return (
+            "manual",
+            f"no local gate commands or verified gate result for HEAD {head_sha[:12]}",
+        )
 
     gate_cmd = [
         sys.executable,
@@ -321,7 +505,7 @@ def attempt_land_entry(
         "--verified-head",
         head_sha,
         "--gates-rc",
-        "0",
+        str(gates_rc),
         "--json",
     ]
     if entry.allow_no_machine_review:
@@ -347,10 +531,11 @@ def attempt_land_entry(
         return "failed", reason
 
     if dry_run:
-        return "landed", f"dry-run {reason} at {head_sha[:12]}"
+        return "dry_run", f"dry-run {reason} at {head_sha[:12]}"
 
     if auto_merge and reason == "MERGE-QUEUED":
-        return "pending", f"auto-merge queued at {head_sha[:12]}"
+        entry.queued_head = head_sha
+        return "queued_auto", f"auto-merge queued at {head_sha[:12]}"
 
     rc_m, m_out, m_err = _run(
         [
@@ -378,28 +563,7 @@ def attempt_land_entry(
     if view.get("state") != "MERGED":
         return "failed", f"PR #{entry.pr} state after merge is {view.get('state')!r}"
     merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
-    entry.merge_commit = merge_oid
-
-    rc_c, c_out, c_err = _run(
-        [
-            sys.executable,
-            "-B",
-            str(SCRIPT_DIR / "gdd.py"),
-            "close",
-            "--repo",
-            entry.worktree,
-            "--goal",
-            entry.goal,
-            "--pr",
-            str(entry.pr),
-            "--head",
-            head_sha,
-        ],
-        cwd=entry.worktree,
-    )
-    if rc_c != 0:
-        return "failed", f"merged {merge_oid[:12]} but gdd close failed: {(c_err or c_out).strip()}"
-    return "landed", f"merged {merge_oid[:12]}"
+    return _close_merged_pr(entry, head_sha, merge_oid)
 
 
 def process_one_cycle(
@@ -411,8 +575,8 @@ def process_one_cycle(
     max_blocked_attempts: int,
     attempter=attempt_land_entry,
     **attempt_kwargs,
-) -> tuple[QueueEntry | None, str]:
-    """Pick at most one eligible entry, attempt to land it, and update its state."""
+) -> tuple[QueueEntry | None, str, bool]:
+    """Pick at most one eligible entry, attempt to land it, and return (entry, line, persist)."""
     entry = select_next_entry(
         entries,
         now=now,
@@ -420,51 +584,88 @@ def process_one_cycle(
         starve_threshold=starve_threshold,
     )
     if entry is None:
-        return None, "idle"
+        return None, "idle", False
 
-    entry.last_attempt_at = now
-    entry.updated_at = now_iso()
     try:
         outcome, detail = attempter(entry, **attempt_kwargs)
     except QueueError as exc:
         outcome, detail = "failed", str(exc)
 
+    if outcome == "dry_run" or attempt_kwargs.get("dry_run"):
+        return entry, f"DRY-RUN #{entry.pr} ({outcome}: {detail})", False
+
+    entry.last_attempt_at = now
+    entry.updated_at = now_iso()
     entry.last_reason = detail
     if outcome == "landed":
         entry.state = "landed"
-        return entry, f"LANDED #{entry.pr} ({detail})"
+        return entry, f"LANDED #{entry.pr} ({detail})", True
+    if outcome == "queued_auto":
+        entry.state = "queued_auto"
+        entry.pending_attempts += 1
+        return entry, f"QUEUED-AUTO #{entry.pr} ({detail})", True
     if outcome == "manual":
         entry.state = "manual"
-        return entry, f"MANUAL #{entry.pr}: {detail}"
+        return entry, f"MANUAL #{entry.pr}: {detail}", True
     if outcome == "pending":
         entry.pending_attempts += 1
         entry.state = "pending"
-        return entry, f"RETRY #{entry.pr} (pending {entry.pending_attempts}: {detail})"
+        return entry, f"RETRY #{entry.pr} (pending {entry.pending_attempts}: {detail})", True
     if outcome == "blocked":
         # Never reset retry counters on BLOCKED: escalate once max_blocked_attempts is reached.
         entry.blocked_attempts += 1
         if entry.blocked_attempts >= max_blocked_attempts:
             entry.state = "blocked"
-            return entry, f"BLOCKED #{entry.pr} (escalated after {entry.blocked_attempts} attempts: {detail})"
+            return (
+                entry,
+                f"BLOCKED #{entry.pr} (escalated after {entry.blocked_attempts} attempts: {detail})",
+                True,
+            )
         entry.state = "queued"
-        return entry, f"RETRY #{entry.pr} (blocked {entry.blocked_attempts}/{max_blocked_attempts}: {detail})"
+        return (
+            entry,
+            f"RETRY #{entry.pr} (blocked {entry.blocked_attempts}/{max_blocked_attempts}: {detail})",
+            True,
+        )
     entry.state = "failed"
-    return entry, f"FAILED #{entry.pr}: {detail}"
+    return entry, f"FAILED #{entry.pr}: {detail}", True
 
 
 def cmd_enqueue(args: argparse.Namespace) -> int:
     qpath = Path(args.queue) if args.queue else default_queue_file()
-    entries = load_queue(qpath)
-    if any(e.pr == args.pr and e.state not in TERMINAL_STATES for e in entries):
-        raise QueueError(f"PR #{args.pr} is already active in {qpath}")
+    worktree = os.path.abspath(os.path.expanduser(args.worktree))
+    reviewed_head = args.reviewed_head
+    if args.report and not reviewed_head:
+        rc, head_out, err = _run(["git", "-C", worktree, "rev-parse", "HEAD"])
+        if rc != 0:
+            raise QueueError(f"could not resolve reviewed_head from {worktree}: {err.strip()}")
+        reviewed_head = head_out.strip()
+    findings: bool | None = None
+    if args.findings is not None:
+        findings = args.findings == "true"
+    gates = resolve_configured_gates(args.gate)
+    verified_head = args.verified_head
+    if args.gates_rc is not None and not verified_head:
+        rc, head_out, err = _run(["git", "-C", worktree, "rev-parse", "HEAD"])
+        if rc != 0:
+            raise QueueError(f"could not resolve verified_head from {worktree}: {err.strip()}")
+        verified_head = head_out.strip()
+    if not gates and args.gates_rc is None:
+        raise QueueError("supply --gate <cmd> (or GDD_GATES) or pre-verified --gates-rc <rc>")
+
     ts = now_iso()
     entry = QueueEntry(
         pr=args.pr,
-        worktree=os.path.abspath(os.path.expanduser(args.worktree)),
+        worktree=worktree,
         goal=args.goal,
         report=os.path.abspath(os.path.expanduser(args.report)) if args.report else None,
+        reviewed_head=reviewed_head,
+        findings=findings,
         model=args.model,
         provider=args.provider,
+        gates=gates,
+        verified_head=verified_head,
+        gates_rc=args.gates_rc,
         base_branch=args.base_branch,
         remote=args.remote,
         allow_no_machine_review=args.allow_no_machine_review,
@@ -472,15 +673,20 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
         updated_at=ts,
     )
     validate_entry_preconditions(entry)
-    entries.append(entry)
-    save_queue(qpath, entries)
+    with queue_lock(qpath):
+        entries = load_queue(qpath)
+        if any(e.pr == args.pr and e.state not in TERMINAL_STATES for e in entries):
+            raise QueueError(f"PR #{args.pr} is already active in {qpath}")
+        entries.append(entry)
+        save_queue(qpath, entries)
     print(f"ENQUEUED #{entry.pr} goal={entry.goal} wt={entry.worktree} queue={qpath}")
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     qpath = Path(args.queue) if args.queue else default_queue_file()
-    entries = load_queue(qpath)
+    with queue_lock(qpath):
+        entries = load_queue(qpath)
     if args.json:
         print(json.dumps([asdict(e) for e in entries], indent=2, sort_keys=True))
         return 0
@@ -489,7 +695,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 0
     for e in entries:
         print(
-            f"#{e.pr:<5} state={e.state:<8} goal={e.goal:<20} "
+            f"#{e.pr:<5} state={e.state:<11} goal={e.goal:<20} "
             f"pending={e.pending_attempts} blocked={e.blocked_attempts} "
             f"reason={e.last_reason or '-'}"
         )
@@ -499,12 +705,13 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_drain(args: argparse.Namespace) -> int:
     qpath = Path(args.queue) if args.queue else default_queue_file()
     while True:
-        entries = load_queue(qpath)
+        with queue_lock(qpath):
+            entries = load_queue(qpath)
         active = [e for e in entries if e.state not in TERMINAL_STATES]
         if not active:
             print("QUEUE-EMPTY")
             return 0
-        picked, line = process_one_cycle(
+        picked, line, should_persist = process_one_cycle(
             entries,
             now=time.time(),
             retry_interval=args.retry_interval,
@@ -515,7 +722,8 @@ def cmd_drain(args: argparse.Namespace) -> int:
             allowed_review_authors=args.allowed_review_authors,
         )
         if picked is not None:
-            save_queue(qpath, entries)
+            if should_persist:
+                reconcile_and_save_entry(qpath, picked)
             print(line, flush=True)
         if args.once:
             if picked is None:
@@ -535,8 +743,13 @@ def build_parser() -> argparse.ArgumentParser:
     enq.add_argument("--worktree", required=True)
     enq.add_argument("--goal", required=True)
     enq.add_argument("--report", default=None)
+    enq.add_argument("--reviewed-head", default=None, help="full 40-hex SHA the report reviewed (defaults to worktree HEAD)")
+    enq.add_argument("--findings", choices=("true", "false"), default=None, help="explicit verdict for --report")
     enq.add_argument("--model", default=None)
     enq.add_argument("--provider", default=None)
+    enq.add_argument("--gate", action="append", default=None, help="local gate command to run on the final head (repeatable)")
+    enq.add_argument("--gates-rc", type=int, default=None, help="pre-verified local gate exit code bound to --verified-head")
+    enq.add_argument("--verified-head", default=None, help="full 40-hex SHA for --gates-rc (defaults to worktree HEAD)")
     enq.add_argument("--base-branch", default="main")
     enq.add_argument("--remote", default="origin")
     enq.add_argument("--allow-no-machine-review", action="store_true")
@@ -548,7 +761,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     dr = sub.add_parser("drain", help="process queued PRs serially")
     dr.add_argument("--once", action="store_true", help="process at most one eligible entry and exit")
-    dr.add_argument("--dry-run", action="store_true", help="run catch-up and gate checks without commenting or merging")
+    dr.add_argument("--dry-run", action="store_true", help="run checks without commenting, merging, or mutating queue state")
     dr.add_argument("--auto", action="store_true", help="delegate CI via pr-merge-check.py --auto when supported")
     dr.add_argument("--retry-interval", type=float, default=DEFAULT_RETRY_INTERVAL_S)
     dr.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL_S)

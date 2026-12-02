@@ -136,11 +136,16 @@ When multiple PRs are ready to land against the same base branch, serialize them
 racing parallel merges:
 
 - `enqueue` validates preconditions up front (worktree exists, review report is non-empty and free
-  of raw `\uXXXX` escapes, `model`/`provider` set when a report is attached).
+  of raw `\uXXXX` escapes, `model`/`provider`, full 40-hex `--reviewed-head`, and explicit
+  `--findings true|false` when a report is attached, plus `--gate` / `GDD_GATES` or pre-verified
+  `--gates-rc` bound to `--verified-head`).
 - `drain` catches up a behind PR onto `origin/<base>` only when the PR's own non-blank diff lines
-  per touched file remain identical (otherwise it aborts/resets and marks the entry `manual`),
-  verifies `pr-merge-check.py --json`, squash-merges pinned to the verified head, and runs
-  `gdd.py close`.
+  per touched file remain identical, refuses to stamp an attached report onto a moved HEAD
+  (marking `manual` for fresh review), runs the configured local gates on the final HEAD (never
+  fabricating `--gates-rc 0`), verifies `pr-merge-check.py --json`, squash-merges pinned to the
+  verified head, and runs `gdd.py close`. Under `--auto`, `queued_auto` entries poll live PR state
+  to confirm `MERGED` and close the goal. `--dry-run` never mutates persisted queue state, and
+  updates are lock-serialized and reconciled against the latest queue file.
 - A PR whose checks stay pending for 3 attempts holds the lane exclusively (starvation guard); a
   hard-blocked PR increments `blocked_attempts` without resetting and escalates to `blocked` after
   3 attempts.

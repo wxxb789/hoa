@@ -1,14 +1,14 @@
-"""Unit tests for land-queue.py (serial landing queue, catch-up invariant, starvation & escalation)."""
+"""Unit tests for land-queue.py (serial landing queue, gates, review binding, auto-merge, locking)."""
 from __future__ import annotations
 
 import importlib.util
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
@@ -21,6 +21,9 @@ assert spec is not None and spec.loader is not None
 lq = importlib.util.module_from_spec(spec)
 sys.modules["land_queue"] = lq
 spec.loader.exec_module(lq)
+
+HEAD_A = "a" * 40
+HEAD_B = "b" * 40
 
 GIT_ENV = {
     **os.environ,
@@ -50,12 +53,14 @@ class LandQueueLogicTests(unittest.TestCase):
         self.report = self.tmp / "report.md"
         self.report.write_text("No findings.\n", encoding="utf-8")
 
-    def test_preconditions_reject_missing_empty_or_raw_unicode_report(self) -> None:
+    def test_preconditions_reject_missing_empty_unicode_or_missing_verdict_and_sha(self) -> None:
         base = lq.QueueEntry(
             pr=10,
             worktree=str(self.wt),
             goal="0010",
             report=str(self.tmp / "missing.md"),
+            reviewed_head=HEAD_A,
+            findings=False,
             model="m1",
             provider="p1",
         )
@@ -75,16 +80,24 @@ class LandQueueLogicTests(unittest.TestCase):
             lq.validate_entry_preconditions(base)
 
         base.report = str(self.report)
+        base.findings = None
+        with self.assertRaisesRegex(lq.QueueError, "findings verdict"):
+            lq.validate_entry_preconditions(base)
+
+        base.findings = False
+        base.reviewed_head = "short"
+        with self.assertRaisesRegex(lq.QueueError, "reviewed_head"):
+            lq.validate_entry_preconditions(base)
+
+        base.reviewed_head = HEAD_A
         lq.validate_entry_preconditions(base)
 
     def test_starvation_hold_gives_exclusive_lane_to_pending_pr(self) -> None:
         e1 = lq.QueueEntry(pr=1, worktree=str(self.wt), goal="g1", pending_attempts=3, last_attempt_at=100.0)
         e2 = lq.QueueEntry(pr=2, worktree=str(self.wt), goal="g2", pending_attempts=0, last_attempt_at=0.0)
-        # While e1 is in cooldown, e2 must NOT jump the line because e1 holds the lane.
         self.assertIsNone(
             lq.select_next_entry([e1, e2], now=200.0, retry_interval=300.0, starve_threshold=3)
         )
-        # Once cooldown passes, e1 is selected.
         picked = lq.select_next_entry([e1, e2], now=500.0, retry_interval=300.0, starve_threshold=3)
         self.assertIs(picked, e1)
 
@@ -95,7 +108,7 @@ class LandQueueLogicTests(unittest.TestCase):
             return "blocked", "marker unknown"
 
         for i in range(1, 3):
-            picked, msg = lq.process_one_cycle(
+            picked, msg, persist = lq.process_one_cycle(
                 [e],
                 now=float(i * 400),
                 retry_interval=300.0,
@@ -104,11 +117,12 @@ class LandQueueLogicTests(unittest.TestCase):
                 attempter=always_blocked,
             )
             self.assertIs(picked, e)
+            self.assertTrue(persist)
             self.assertEqual(e.blocked_attempts, i)
             self.assertEqual(e.state, "queued")
             self.assertIn(f"blocked {i}/3", msg)
 
-        picked, msg = lq.process_one_cycle(
+        picked, msg, persist = lq.process_one_cycle(
             [e],
             now=1200.0,
             retry_interval=300.0,
@@ -117,13 +131,154 @@ class LandQueueLogicTests(unittest.TestCase):
             attempter=always_blocked,
         )
         self.assertIs(picked, e)
+        self.assertTrue(persist)
         self.assertEqual(e.blocked_attempts, 3)
         self.assertEqual(e.state, "blocked")
         self.assertIn("escalated", msg)
-        # Escalated entry is terminal and never picked again.
         self.assertIsNone(
             lq.select_next_entry([e], now=5000.0, retry_interval=300.0, starve_threshold=3)
         )
+
+    def test_dry_run_never_persists_or_mutates_entry_state(self) -> None:
+        e = lq.QueueEntry(pr=55, worktree=str(self.wt), goal="g55", state="queued")
+
+        def ok_dry(_entry, **_kw):
+            return "dry_run", "dry-run MERGE-OK at aaaaaaaaaaaa"
+
+        picked, msg, persist = lq.process_one_cycle(
+            [e],
+            now=1000.0,
+            retry_interval=300.0,
+            starve_threshold=3,
+            max_blocked_attempts=3,
+            attempter=ok_dry,
+            dry_run=True,
+        )
+        self.assertIs(picked, e)
+        self.assertFalse(persist)
+        self.assertEqual(e.state, "queued")
+        self.assertEqual(e.last_attempt_at, 0.0)
+        self.assertIn("DRY-RUN #55", msg)
+
+    def test_reconcile_and_save_preserves_concurrently_enqueued_entries(self) -> None:
+        qfile = self.tmp / "q.json"
+        e1 = lq.QueueEntry(pr=1, worktree=str(self.wt), goal="g1", enqueued_at="t1")
+        lq.save_queue(qfile, [e1])
+        # Simulate another process enqueuing PR #2 while PR #1 is mid-attempt.
+        e2 = lq.QueueEntry(pr=2, worktree=str(self.wt), goal="g2", enqueued_at="t2")
+        lq.save_queue(qfile, [e1, e2])
+
+        e1_updated = lq.QueueEntry(pr=1, worktree=str(self.wt), goal="g1", enqueued_at="t1", state="landed")
+        lq.reconcile_and_save_entry(qfile, e1_updated)
+
+        final = lq.load_queue(qfile)
+        self.assertEqual([(e.pr, e.state) for e in final], [(1, "landed"), (2, "queued")])
+
+    def test_attempt_stops_manual_when_head_differs_from_reviewed_head(self) -> None:
+        e = lq.QueueEntry(
+            pr=77,
+            worktree=str(self.wt),
+            goal="g77",
+            report=str(self.report),
+            reviewed_head=HEAD_A,
+            findings=False,
+            model="m1",
+            provider="p1",
+            verified_head=HEAD_B,
+            gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "catchup_worktree", return_value=("caught-up", HEAD_B[:12])),
+            mock.patch.object(lq, "_run", return_value=(0, HEAD_B + "\n", "")),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "manual")
+        self.assertIn("differs from reviewed_head", detail)
+
+    def test_attempt_forwards_dirty_findings_and_runs_local_gates(self) -> None:
+        e = lq.QueueEntry(
+            pr=78,
+            worktree=str(self.wt),
+            goal="g78",
+            report=str(self.report),
+            reviewed_head=HEAD_A,
+            findings=True,
+            model="m1",
+            provider="p1",
+            gates=["python -c pass"],
+        )
+        calls = []
+
+        def fake_run(argv, cwd=None):
+            calls.append(argv)
+            if argv[:3] == ["git", "-C", str(self.wt)]:
+                return 0, HEAD_A + "\n", ""
+            if any("review-evidence.py" in str(a) for a in argv):
+                self.assertIn("--findings", argv)
+                self.assertEqual(argv[argv.index("--findings") + 1], "true")
+                return 0, "", ""
+            if argv[:3] == ["gh", "pr", "comment"]:
+                return 0, "", ""
+            if argv == ["python", "-c", "pass"]:
+                return 1, "", "lint failed"
+            raise AssertionError(f"unexpected call: {argv}")
+
+        with (
+            mock.patch.object(lq, "catchup_worktree", return_value=("clean", "up to date")),
+            mock.patch.object(lq, "_run", side_effect=fake_run),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "blocked")
+        self.assertIn("exited 1", detail)
+
+    def test_attempt_refuses_without_local_gates_or_matching_verified_head(self) -> None:
+        e = lq.QueueEntry(
+            pr=79,
+            worktree=str(self.wt),
+            goal="g79",
+            allow_no_machine_review=True,
+            verified_head=HEAD_A,
+            gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "catchup_worktree", return_value=("caught-up", HEAD_B[:12])),
+            mock.patch.object(lq, "_run", return_value=(0, HEAD_B + "\n", "")),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "manual")
+        self.assertIn("no local gate commands or verified gate result", detail)
+
+    def test_queued_auto_polls_live_pr_and_closes_once_merged(self) -> None:
+        e = lq.QueueEntry(
+            pr=88,
+            worktree=str(self.wt),
+            goal="g88",
+            allow_no_machine_review=True,
+            state="queued_auto",
+            queued_head=HEAD_A,
+        )
+        merged_view = json.dumps({
+            "state": "MERGED",
+            "headRefOid": HEAD_A,
+            "mergeCommit": {"oid": "c" * 40},
+            "autoMergeRequest": None,
+        })
+        seen = []
+
+        def fake_run(argv, cwd=None):
+            seen.append(argv)
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, merged_view, ""
+            if any("gdd.py" in str(a) for a in argv):
+                return 0, "closed", ""
+            raise AssertionError(f"unexpected call: {argv}")
+
+        with mock.patch.object(lq, "_run", side_effect=fake_run):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed")
+        self.assertIn("merged cccccccccccc", detail)
+        self.assertEqual(e.merge_commit, "c" * 40)
+        self.assertFalse(any("pr-merge-check.py" in str(a) for cmd in seen for a in cmd))
 
     def test_classify_merge_check_distinguishes_pending_vs_hard_blocked(self) -> None:
         self.assertEqual(
@@ -156,13 +311,18 @@ class LandQueueLogicTests(unittest.TestCase):
             "--worktree", str(self.wt),
             "--goal", "0042",
             "--report", str(self.report),
+            "--reviewed-head", HEAD_A,
+            "--findings", "false",
             "--model", "m1",
             "--provider", "p1",
+            "--gate", "python -c pass",
         ])
         self.assertEqual(rc, 0)
         entries = lq.load_queue(qfile)
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0].pr, 42)
+        self.assertEqual(entries[0].findings, False)
+        self.assertEqual(entries[0].reviewed_head, HEAD_A)
         # Duplicate active PR is refused.
         rc_dup = lq.main([
             "--queue", str(qfile),
@@ -171,8 +331,11 @@ class LandQueueLogicTests(unittest.TestCase):
             "--worktree", str(self.wt),
             "--goal", "0042",
             "--report", str(self.report),
+            "--reviewed-head", HEAD_A,
+            "--findings", "false",
             "--model", "m1",
             "--provider", "p1",
+            "--gate", "python -c pass",
         ])
         self.assertEqual(rc_dup, 2)
 
