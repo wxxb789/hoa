@@ -62,3 +62,11 @@ line endings and still pass the other checks.
   task, stop iterating and take over directly. On gateway budget errors (`422` quota/budget
   exhausted), stop immediately, leave the half-edited tree uncommitted, and escalate rather than
   silently switching providers.
+- **Check every brief item and every changed assertion at acceptance.** Multi-item briefs can return
+  `DONE` with `unmet_criteria: []` while dropping lower-priority items, weakening assertions to mask
+  regressions, or adding unrequested plan files. Put top-priority items first, diff every removed or
+  weakened test assertion, and invite workers to push back with evidence when a brief requirement is
+  wrong (include source artifact paths alongside copied values).
+- **Counteract known-flake misattribution and full-disk scans.** When a brief lists known flakes,
+  require the worker to prove whether each observed failure was caused by its own change (failing
+  line + fix). Give exact dependency source paths in briefs and forbid full-disk `find /`.
