@@ -29,6 +29,8 @@ def main(argv=None):
                    help='required for --route pi')
     p.add_argument('--api-id', action='append', default=None,
                    help='permitted actual API ID (required for --route pi; repeat for multiple)')
+    p.add_argument('--exclude-model', action='append', default=None,
+                   help='reject receipt if observed model matches this author model (enforces reviewer independence)')
     a = p.parse_args(argv)
     try:
         if a.route == 'pi' and (not a.transport or not a.api_id):
@@ -37,6 +39,12 @@ def main(argv=None):
         identity = validate_route_receipt(
             records, a.route, a.provider, a.model, transport=a.transport, api_ids=a.api_id
         )
+        excluded = {m.strip() for m in (a.exclude_model or []) if m and m.strip()}
+        if identity.get('model') in excluded:
+            raise EvidenceError(
+                f"reviewer model {identity.get('model')!r} matches excluded author model "
+                "(independent review requires a different model)"
+            )
         identity['session_file'] = str(session_file)
         print(json.dumps(identity, sort_keys=True))
     except (OSError, ValueError, RecursionError) as exc:

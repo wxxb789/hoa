@@ -860,6 +860,46 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
         self.assertEqual((code, stderr), (0, ""))
         self.assertEqual(stdout.strip(), repo)
 
+    def test_exclude_model_rejects_same_author_and_accepts_different_reviewer(self):
+        tmp = Path(tempfile.mkdtemp(prefix="gdd-excl-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        report = tmp / "report.md"
+        report.write_text("No findings.\n", encoding="utf-8")
+        sess_dir = tmp / "sess"
+        sess_dir.mkdir()
+        (sess_dir / "events.ndjson").write_text(
+            json.dumps({
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "provider": PROVIDER,
+                    "model": MODEL,
+                    "stopReason": "stop",
+                    "content": [{"type": "text", "text": "No findings."}],
+                },
+            }) + "\n",
+            encoding="utf-8",
+        )
+        receipt_script = str(SCRIPTS / "review-receipt.py")
+        evidence_script = str(SCRIPTS / "review-evidence.py")
+        base_args = ["--session-dir", str(sess_dir), "--route", "omp", "--provider", PROVIDER, "--model", MODEL]
+        # Reject when reviewer model matches excluded author model
+        bad_r = gdd_process.run([sys.executable, "-B", receipt_script, *base_args, "--exclude-model", MODEL],
+                                capture_output=True, text=True)
+        self.assertEqual(bad_r.returncode, 2)
+        self.assertIn("excluded author model", bad_r.stderr)
+        # Accept when reviewer model differs from excluded author model
+        ok_r = gdd_process.run([sys.executable, "-B", receipt_script, *base_args, "--exclude-model", "other-author"],
+                               capture_output=True, text=True)
+        self.assertEqual(ok_r.returncode, 0, ok_r.stderr)
+        # review-evidence.py enforces the same --exclude-model check
+        bad_e = gdd_process.run(
+            [sys.executable, "-B", evidence_script, "--report", str(report), "--head", HEAD,
+             "--provider", PROVIDER, "--model", MODEL, "--findings", "false", "--exclude-model", MODEL],
+            capture_output=True, text=True)
+        self.assertEqual(bad_e.returncode, 2)
+        self.assertIn("excluded author model", bad_e.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -163,7 +163,8 @@ def cmd_gc(args):
 def new_acc():
     return {"session_id": "", "answer": "", "turns": 0, "tool_calls": 0, "cost_usd": None,
             "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
-            "error": "", "success_marker": None, "structured": None, "report": ""}
+            "error": "", "success_marker": None, "structured": None, "report": "",
+            "observed_provider": None, "observed_model": None, "observed_api": None}
 
 
 def text_parts(content):
@@ -183,10 +184,19 @@ def fold_message_events(acc, event):
         acc["tool_calls"] += 1
     elif kind == "turn_end":
         acc["turns"] += 1
+    elif kind == "model_change":
+        if isinstance(event.get("provider"), str) and event["provider"].strip():
+            acc["observed_provider"] = event["provider"].strip()
+        if isinstance(event.get("modelId"), str) and event["modelId"].strip():
+            acc["observed_model"] = event["modelId"].strip()
     elif kind == "message_end" and (event.get("message") or {}).get("role") == "assistant":
         message = event["message"]
         acc["answer"] = text_parts(message.get("content")) or acc["answer"]
         acc["success_marker"] = message.get("stopReason")
+        for field, target in (("provider", "observed_provider"), ("model", "observed_model"), ("api", "observed_api")):
+            val = message.get(field)
+            if isinstance(val, str) and val.strip():
+                acc[target] = val.strip()
         if message.get("stopReason") in ("error", "aborted", "length"):
             acc["error"] = str(message.get("errorMessage") or f"stopReason {message.get('stopReason')}")
         usage = message.get("usage") or {}
@@ -430,7 +440,11 @@ def event_stats(run_dir):
 
 
 def progress(acc):
-    return {key: acc[key] for key in ("session_id", "turns", "tool_calls", "usage", "cost_usd")}
+    out = {key: acc[key] for key in ("session_id", "turns", "tool_calls", "usage", "cost_usd")}
+    for key in ("observed_provider", "observed_model", "observed_api"):
+        if acc.get(key):
+            out[key] = acc[key]
+    return out
 
 
 def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=None, *, spec=None):
@@ -466,6 +480,8 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
     stats = event_stats(run_dir)
     state.update(progress(acc), **stats, state=verdict, exit=exit_code, ended=now_iso(),
                  session_id=acc["session_id"] or state.get("session_id") or "")
+    if state.get("observed_model"):
+        state["model_observed"] = True
     duration = state_age_seconds(state)
     state["duration_s"] = round(duration, 1) if duration != float("inf") else None
     if failure or (verdict != "done" and acc["error"]):
