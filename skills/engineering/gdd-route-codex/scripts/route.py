@@ -44,7 +44,12 @@ def _disabled_host_skills():
         for candidate in sorted(child.iterdir()):
             if candidate.is_file() and candidate.name.lower() == "skill.md":
                 resolved = str(candidate.resolve()).replace("\\", "/")
-                entries.append(f'{{path="{resolved}",enabled=false}}')
+                # TOML single-quoted literal strings avoid `"` so Windows `.cmd` shims pass shim_hazard().
+                if "'" in resolved:
+                    escaped = resolved.replace("\\", "\\\\").replace('"', '\\"')
+                    entries.append(f'{{path="{escaped}",enabled=false}}')
+                else:
+                    entries.append(f"{{path='{resolved}',enabled=false}}")
                 break
     return ["-c", f"skills.config=[{','.join(entries)}]"] if entries else []
 

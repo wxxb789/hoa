@@ -73,7 +73,9 @@ KILLED_EXITS = (130, -2, 137, -9, 143, -15)
 KILL_EXIT, TIMEOUT_EXIT = 143, 124
 POLL, PROGRESS_SECONDS = 0.25, 2.0
 CMD_UNSAFE = re.compile(r'[\r\n"&|<>^()%!]')
-ABS_PATH_RE = re.compile(r"(?<![A-Za-z0-9_./:-])(?:[A-Za-z]:[/\\][^\s`\"'<>()\[\],;]+|/(?:Users|home|tmp|var|opt|etc|srv|mnt)/[^\s`\"'<>()\[\],;]+)")
+ABS_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./:-])(?:[A-Za-z]:[/\\][^\s`\"'<>()\[\],;]+|/[A-Za-z0-9_.-]+/[^\s`\"'<>()\[\],;]+)"
+)
 
 
 def lint_prompt_paths(prompt_bytes):

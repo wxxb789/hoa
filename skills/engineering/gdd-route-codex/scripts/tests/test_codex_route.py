@@ -49,9 +49,13 @@ def test_no_host_skills_env():
         idx = argv.index("-c")
         cfg = argv[idx + 1]
         assert cfg.startswith("skills.config=[") and cfg.endswith("]")
+        assert '"' not in cfg  # Windows .cmd shim safety (shim_hazard rejects double quotes)
         assert str(alpha.resolve()).replace("\\", "/") in cfg
         assert str(beta.resolve()).replace("\\", "/") in cfg
         assert "enabled=false" in cfg
+
+        from agent_run import CMD_UNSAFE
+        assert not CMD_UNSAFE.findall(cfg)
 
         with mock.patch.dict(os.environ, {"GDD_CODEX_NO_HOST_SKILLS": "0", "AGENTS_SKILLS_DIR": str(root)}, clear=False):
             assert "-c" not in route.argv(args, [])
