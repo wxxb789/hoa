@@ -56,6 +56,13 @@ different worlds — "nothing is wrong" and "the query never ran" — and the ga
   not-PASS in its own words, and keep a control case whose error names nothing that must not read as the
   expected refusal. The report side matters as much: "the dependency refused it" printed from an unrelated
   error is a false positive the next reader takes as verified coverage.
+- **A non-empty floor is per-plane, and it expires when the producer grows.** A pipeline that asserts "the
+  staged tree is not empty" against only the planes it was born with leaves every plane added later
+  unguarded: a truncated or skipped copy of the new one stages as nothing, the floor still passes, and the
+  next commit records the shortfall as a mass deletion. When the producer's scope widens, widen the floor
+  in the same edit — one count assertion per mandatory plane, run on the staging tree before the swap — and
+  prove it by pointing the producer at an empty source and requiring a refusal, not by reading the new
+  assertion.
 
 ## 2. Any list endpoint is truncated until you paginate
 

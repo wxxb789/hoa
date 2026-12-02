@@ -126,11 +126,12 @@ literal credentials in probes, variables inside quoted heredocs, and name-only s
 change look like no change.
 
 **The privacy red line is repo-wide, and an edit is an arrival.** The catalog repo is public, so the scan
-covers every path, not only `skills/`; and a **change to an already-curated skill re-opens the same question**
+covers every path, not only the curated roots; and a **change to an already-curated skill re-opens the same question**
 as a new candidate — an edit is the easiest way for a host path, an account id or a personal handle to slip
 back into a file that was already clean. State the boundary in the verdict instead of implying coverage:
-`check_unfettered.py` enforces this for the landing zone only, so for `skills/`, `prompts/`, `docs/` and
-`rules/` the reviewer runs the literal scan by hand and puts the hit counts in the report. Invented fixture
+`check_unfettered.py` enforces this for the landing zone only, so for `skills/`, `hermes-skills/`,
+`prompts/`, `docs/` and `rules/` the reviewer runs the literal scan by hand and puts the hit counts in the
+report. Invented fixture
 identities (the reserved `example.*` domains, invented user names) are not leaks — sharpen the scan, never
 rewrite the fixture.
 
@@ -161,12 +162,13 @@ generator eating live files. Allow deletions only through an explicit reviewed a
 
 ## Where a self-evolved skill lands (write path)
 
-A self-evolved skill **never** goes into `skills/` directly and never forks a built-in. Settle three
+A self-evolved skill **never** goes into a curated root directly and never forks a built-in. Settle three
 things first — is it a Hermes built-in (then stop: use upstream, or file the change upstream), is it
-coupled to Hermes (then `hermes-<topic>` in both tiers), what is its name — then land a candidate in the
+coupled to Hermes (then `hermes-<topic>`, promoted to `hermes-skills/`; portable promotes to
+`skills/<category>/`), what is its name — then land a candidate in the
 destination's landing zone: `~/repos/hoa/unfettered-skills/<name>/SKILL.md`, preflight it with
 `uv run --script scripts/check_unfettered.py --base origin/main`, and stop. Promotion into
-`skills/<category>/<name>/` is the owner's PR — never a sync and never a copy.
+`hermes-skills/<name>/` or `skills/<category>/<name>/` is the owner's PR — never a sync and never a copy.
 
 On this host `~/.hermes/scripts/hoa-sync.sh` (wired into `[ops] repo auto-sync`) stages only the landing
 zone, scans it, commits, runs the same `check_unfettered` preflight and pushes `main` — so writing the

@@ -15,21 +15,24 @@ Upstream source of truth: `~/repos/hoa/prompts/hermes-skill-naming.md` (hoa's He
    configuration, Hermes-only tools or commands, the gateway, or Hermes memory. PORTABLE if a coding
    agent in another runtime (Claude Code, Codex, OpenCode, pi) could follow it unchanged given ordinary
    shell, git and the files the skill ships. A mixed skill splits: the portable method stays, and a small
-   `hermes-` skill holds the Hermes-specific steps.
-3. **Name it.** Coupled → `hermes-<topic>` in both tiers (e.g. `hermes-updates`). Portable → never the
-   prefix. The name is a global kebab-case identity, equal to its directory.
+   `hermes-` skill holds the Hermes-specific steps. The answer picks the promotion target: coupled →
+   `hermes-skills/`, portable → `skills/<category>/`.
+3. **Name it.** Coupled → `hermes-<topic>` in both tiers (e.g. `hermes-updates` → landed at
+   `unfettered-skills/hermes-updates/`, promoted to `hermes-skills/hermes-updates/`). Portable → never
+   the prefix. The name is a global kebab-case identity, equal to its directory.
 
 ## 2. Land it in hoa — never in `skills/`
 
 - The **only** landing point for a self-evolved skill is a candidate at
   `~/repos/hoa/unfettered-skills/<name>/SKILL.md` (required; `name` must equal the directory), with any
   support files under `unfettered-skills/<name>/`.
-- `unfettered-skills/` is the landing zone — a sibling of the curated `skills/` catalog, and never an
-  install source, never a manifest search path, never something a curated skill may depend on. Only an
-  authorized self-evolving writer (this line) lands candidates, automatically, one folder-only change at
-  a time. Humans and ordinary agents only promote or delete.
-- **Never edit `~/repos/hoa/skills/` directly** and never fork a built-in: `skills/` is owner- and
-  review-gated. To propose a change there, open a PR.
+- `unfettered-skills/` is the landing zone — a sibling of the two curated roots (`skills/` general,
+  `hermes-skills/` Hermes-coupled), and never an install source, never a manifest search path, never
+  something a curated skill may depend on. Only an authorized self-evolving writer (this line) lands
+  candidates, automatically, one folder-only change at a time. Humans and ordinary agents only promote
+  or delete.
+- **Never edit the curated roots (`~/repos/hoa/skills/`, `~/repos/hoa/hermes-skills/`) directly** and
+  never fork a built-in: they are owner- and review-gated. To propose a change there, open a PR.
 - The `~/repos/hoa` main worktree stays on `main` and clean — the host's `~/.hermes/skills/*` symlink
   into it, so a branch checked out there goes live immediately. Do any catalogue edit in a dedicated
   worktree (`git worktree add <dir> <branch>`), never in that checkout. Writing into
@@ -50,7 +53,8 @@ uv run --script scripts/check_unfettered.py --base origin/main
 2. **Sensitive content** — keys, tokens, e-mail addresses, personal home paths, private-range IPs,
    corporate package feeds.
 3. **Shape and collisions** — `SKILL.md` under its own directory, non-empty `name` equal to that
-   directory, plus `description`; no name collision with `skills/` or `scripts/retired_skills.toml`.
+   directory, plus `description`; no name collision with either curated root (`skills/`, `hermes-skills/`)
+   or `scripts/retired_skills.toml`.
 
 The candidate must be **committed** first — a staged or uncommitted candidate is invisible to the
 checker, and `--base` compares `<rev>..HEAD`. CI (`.github/workflows/ci.yml`, `--event` mode) runs the
@@ -58,8 +62,10 @@ same scan only **after** the push, so the local preflight is the real gate.
 
 ## 4. Promotion is the owner's move
 
-- One authorized PR moves the candidate into `skills/<category>/<name>/` and deletes the raw copy:
-  a **review, not a sync and not a copy**.
+- One authorized PR moves the candidate into its target root and deletes the raw copy: Hermes-coupled →
+  flat `hermes-skills/<name>/`, portable → `skills/<category>/<name>/` (categories are a checkout
+  convenience; the install name is the directory name either way). A **review, not a sync and not a
+  copy**.
 - On promotion the package is normalized to the full bar: the port review plus every curated gate — no
   environment literals, each environment-specific value read from configuration (flag → env var → config
   file → documented default) with the default stated inside the skill.
