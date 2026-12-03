@@ -155,3 +155,53 @@ verified control → gate → squash merge with the residual disclosed in the PR
 that body into history, so the disclosure *is* the record). Name that last ordinary round for what it is in
 the decision record — it satisfies the marker clause on the final head and is neither a resumed audit nor a
 raised standing budget.
+
+## Step 7 — the cap is consumed, the residue is small, and no round can produce a clean marker
+
+Open this when the last ordinary round returned findings *and* the allowance is spent. Do the arithmetic
+before offering a fork, or the owner is choosing between prices that do not exist: **repairing the residue
+commits a new head, and a clean marker can only exist on a head some round returned zero findings for** —
+so at a spent cap "repair it, then merge clean" is not an available option. The repair head carries no
+marker, and the round that would produce one is *above* the cap, which is the raise this ladder forbids.
+What is actually left:
+
+- **Disclosed exception merge — the default.** The cost is the residual plus the disclosure; it is
+  reversible and it does not touch what the increment was accepted for.
+- **An owner-authorized extra round — a *labelled exception*, never a "mop-up".** One repair plus one
+  marker round, the count moved by exactly one, and still disclosing if that round is not clean. Reach for
+  it only when the repair is small *and* the disclosure would leave a surface the increment claims to have
+  closed; a hand-rolled repair that skips its own marker round lands unreviewed code behind the exception,
+  which is the worst of the three.
+- **A re-cut — re-price it, never assume it.** A cut discards every green review round already spent, so
+  it is right when the residue is the increment's own class and waste when it is a small defect inside code
+  the cut itself introduced.
+
+Decide *converging tail* versus *still the class* with Step 1's instrument, sharpened for a small residue:
+
+- Zero findings in the post-cut rounds asking for what the newly declared limit forbids — the class is
+  **extinct**, not re-sited. This is the strongest single reading available.
+- Zero findings in the last rounds on the surface the fix was supposed to stabilise (the comparator, the
+  schema, the new tests), with that file's size flat across those rounds.
+- Each round sealing a **distinct** new escape of the new design, none re-opening — draining a surface the
+  cut itself created is convergence; one invariant reappearing under new titles is not.
+
+Two cross-family lanes reaching the same classification — one reading the tree, one closed-book on the
+same dossier — is what makes it evidence; a single lane is a reading. Then grade each residual before
+deciding where it goes:
+
+- **Repairable in place only if closing it needs no new inference.** If the repair would make the component
+  infer something the read never attributed, that repair *is* another instance of the class the cut exists
+  to end — disclose it with a replacement condition instead of repairing it, and say in the record that the
+  omission is deliberate, so a later reader does not read it as an oversight.
+- **Assign every disclosed residual to a named later increment, justified from that increment's own
+  contract text** — its `Non-scope`, its changed-path set, any clause that freezes a surface for another
+  id. A residual with no owner is a silent deletion; an assignment that contradicts a freeze clause is a
+  scope violation the next reader inherits.
+- **Every disclosure carries a replacement condition** — the artifact or the increment that would make the
+  residual establishable. "Not offered here, because establishing it needs X" is a fact about the design;
+  "TODO" is a promise with no owner.
+- Put the disclosure where the merge writes history: the PR body and the acceptance comment (a squash
+  merge records them), plus the repository's own open-questions file when the increment's diff can carry it
+  as a docs-only commit. That extra commit moves the head, so name in the exception what the last review
+  round actually read, that the delta above it adds disclosure text and nothing else, and what the
+  exception does **not** cover (a further round, a raised cap, the next head).

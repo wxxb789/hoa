@@ -271,6 +271,19 @@ N cards:
   rounds landing on **distinct** files/areas are ordinary convergence. "A new finding every round, so it must
   be fine" is the misread: the tempo and the surfaces, not the novelty, are the signal. Read the count as a
   trend beside the constant, exactly as for a cap stop.
+- **Price the review surface before dispatch — three authoring choices buy rounds, and all three are cheap
+  to avoid while authoring.** (i) Put a guarded type behind the language's *real* encapsulation boundary:
+  in Go that is the **package**, not the file, so a snapshot struct sitting in the same package as its
+  writers invites a round per field that same-package code could forge or mutate — an internal subpackage
+  with unexported fields makes those rounds unrepresentable rather than merely unwritten. (ii) Make the
+  before/after artifacts *literally* comparable (inject deterministic id and clock sources into the
+  writers' existing option structs and compare bytes) instead of hand-rolling a schema or path-matching
+  engine inside a test: a bespoke canonicaliser becomes the largest single reviewed surface in the
+  increment and the next rounds' finding source. (iii) A fix round **replaces** the settled-head
+  verification block in the evidence document instead of appending a per-round transcript, and new code
+  keeps the repo's comment default — append-only evidence plus defensive prose is reviewed-diff inflation
+  that a later round can raise as its own finding. The loop's round count is set by these choices, so make
+  them before the first dispatch and record in the increment which one you took.
 - **Churn observed from outside a live, owner-blessed loop is not itself a licence to interrupt it.** Before
   stopping a run whose rounds keep finding things, read the driver's constant block: if it already carries
   the post-cap systematic switch (ordinary rounds → a scoped audit of a **frozen obligation list** → a bounded
