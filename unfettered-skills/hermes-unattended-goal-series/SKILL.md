@@ -135,6 +135,17 @@ long series is meant to start (see skill `concurrent-agent-repo-workflow` for th
    `origin/main`, and hand the owner the fork as numbered options (archive the blocking artifact and close
    it, or keep it and accept hand-driven stages). Never weaken, skip or locally patch a guard so the chain
    can move.
+   **Executing the archive-and-close branch: tag first, close with the disposition, then prove the
+   precondition is gone.** A pull request kept as a *record* is the only index of the head it froze, so push
+   an annotated tag at exactly that head (`git tag -a archive/<goal>-<slug>-r<N> <sha> -m …`; confirm with
+   `git ls-remote --tags origin`) **before** closing — the branch may then stay in place, because the tag is
+   the durable pointer and losing the branch costs nothing. Attach the disposition as the close comment
+   (`gh pr close <n> --comment "$(cat <file>)"`; there is no comment-*file* flag, so the text is read into
+   the command line) — a bare close reads to the next session as a flaky-CI close and gets re-attempted.
+   Then verify the guard's own precondition rather than assuming closure released it: `gh pr list --state
+   open` empty, or the driver's dry run, before relaunching. The guard is mechanical; a second blocking
+   artifact nobody indexed reproduces the identical invisible pause, and the tag is what makes the disposal
+   auditable a month later.
 7. **Resumable in one command, provable by a dry run.** A `--dry-run` that dispatches nothing and prints
    the plan plus one `PROBLEM` line per missing prerequisite / dirty tree / wrong branch / red gate; a
    `--start-stage` that resumes an in-flight goal and refuses when it cannot prove the earlier stages are
@@ -583,7 +594,11 @@ that means the audit-findings stop becomes a *bounded self-continue*, not a lett
   a 40-minute round and removing a 19-hour wait are different changes, and the session's own unanswered
   letter is usually on the list.
 - **The dry run is not instant.** It fetches and runs the gate, so give it minutes (or run it detached)
-  before reading an empty result as a broken conductor.
+  before reading an empty result as a broken conductor. Read its `HEAD is <sha>, not main` line as an
+  interlock reporting a precondition that no longer applies, not as a blocker: `HEAD == main` is what a
+  from-scratch `--all` launch needs so a series cannot start on an unlanded harness, while a mid-flight
+  resume runs on the goal branch by construction. A `PROBLEM` line only ever blocks the launch it belongs to
+  — read each one, and grep the harness for constants that path line implicates before dismissing it.
 - **An exit code is a claim; check the artifact it implies.** With codes `0 accepted / 1 findings written /
   2 infra failure` and nothing catching the runner's exceptions, an `UnicodeDecodeError`, a missing binary or
   a bad path make the runner exit **1** — indistinguishable, to the driver, from a real findings verdict. The
@@ -609,6 +624,18 @@ that means the audit-findings stop becomes a *bounded self-continue*, not a lett
   out into its own worktree first (`git worktree add <path> <branch>`) so its commits keep a home, then
   `checkout main && pull --ff-only`, then prove the live path serves the committed revision (the helper's own
   `--selftest`) and drop the env pin at the **next** launch, never mid-run.
+- **A constant that names a literal path into a shared hub dies the day the hub reorganizes — resolve, do
+  not hard-code, and prove the resolution before launching.** Host-side harnesses reach into a skills/tools
+  hub (`<hub>/skills/<name>/scripts/…`) for their marker validators and check-watchers, and hub trees get
+  restructured: a package moves under a category directory (`skills/gdd` → `skills/engineering/gdd`) and
+  every literal path into it now points at nothing. The failure is deferred and demoted — the stage that
+  *uses* the missing file is hours into the run (the CI/review tail), while the launch-time dry run prints a
+  single `PROBLEM`/`missing <script>` line beside an otherwise healthy plan, so it reads as cosmetic. Build
+  such constants as a **candidate list with an env override** (explicit env var → each known layout → fail
+  loudly naming the variable) instead of one literal: the override is also what lets you pin a revision or a
+  scratch copy without editing the harness. Probe by importing the harness module in a throwaway interpreter
+  and printing every path constant with `.exists()` — seconds, side-effect free, and it catches all of them
+  at once rather than the one line the dry run happened to print.
 - **"Accepted" must not be a hand gesture.** If the driver gates every goal on an artifact a human moves (a
   contract file relocated by hand, a status cell edited in a ledger table), the unattended run stops at the
   first goal boundary and looks like a dependency problem (`prerequisites not accepted: <id>`) one second

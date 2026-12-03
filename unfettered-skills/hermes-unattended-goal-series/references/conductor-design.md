@@ -10,6 +10,11 @@ root, gate command, model/effort env, template root, notification channel + thre
 prerequisites and slugs). A conductor rewritten from scratch loses the guards and interlocks that a series
 took to learn; a diff of the constant block is also the review artifact you hand over.
 
+Re-derive every constant that points **outside the series directory** on the day you patch it — hub-provided
+script roots, marker validators, watcher paths — because a hub tree can be reorganized under you while the
+series' own files never move: resolve them through a candidate list with an env override (see the pitfall in
+SKILL.md), and print each resolved path with `.exists()` from a throwaway import before the first launch.
+
 ## Per-goal sequence
 
 ```

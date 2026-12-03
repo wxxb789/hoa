@@ -80,7 +80,12 @@ bytes are re-runnable and diffable.
    rounds), the findings grouped into classes with **short IDs**, and your hypotheses with the evidence path
    beside each. The series is what lets the lane answer the classification and bound questions instead of
    restating your hypothesis, and the class IDs are what make its mapping checkable and the next round
-   diffable.
+   diffable. Carry the class IDs **across rounds as a mapping table** — per round, which class was *retired*,
+   which *recurred at a new site*, and which that round's own fix *introduced* — because a flat finding count
+   carries no verdict: an equal count where three classes retired and the fix created two new ones is a
+   different diagnosis from one where every class recurred, and the fix-introduced rows are the sharpest
+   evidence of a gain > 1 fix operator. Put the attribution in the table, not in prose, so an answer of "the
+   implementation is sloppy in N places" can be checked row by row.
 2. **Give at least one lane read access to the tree** (`--tools read,grep,find,ls`) and point it at the
    readers, the helper and its tests, the contract paragraph, the plan and the evidence. A closed-book
    question about code returns a plausible design for code the model has not read — so when a closed-book
@@ -131,6 +136,17 @@ wrote", the option that continues patching is priced as a contract violation rat
 and the ancestry — how many attempts already closed unmerged — is the number that makes re-decomposition
 cheaper than another round.
 
+**The written clause and the breaker that implements it can disagree — evaluate the run against both.** A
+driver often evaluates a *calibrated* variant of the documented condition: a different quantity (executable
+churn instead of the whole reviewed diff) or the same quantity behind an absolute byte floor, precisely
+because the coarse form false-positives on a round whose growth is data, retained evidence artefacts or
+tables. Then the literal clause fires and the instrument stays silent, and the fork prices differently under
+the two readings. Establish the **byte split** first (executable vs test vs docs/evidence), and put the
+disagreement into the dossier as its own numbered question instead of silently choosing a reading. Two live
+sources for one threshold is a harness defect of its own: say that the contract and the instrument must be
+reconciled to read the same quantity (or the clause restated in the instrument's terms), and note that
+findings a round introduced itself are evidence no byte test can see.
+
 When it trips, do not raise the cap. **Supersede the increment:** close the branch unmerged, or leave the PR open and unmerged when the answer is a
 reduction of the same goal rather than an abandonment — post the same disposition comment either way and say
 that no further round runs on its branch. Tag its head
@@ -162,7 +178,9 @@ next defect always sits in the gap the latest predicate does not cover. The clos
 the control flow, so a violating site cannot be written without going through the seam: one ownership object
 for a resource created in a surface you do not own; one evaluation over the raw input, where a skipped or
 disabled check is recorded rather than read as a pass; one result type, whose refusal variant only the one
-matcher can construct. When the answer says "another round will keep finding sites", that *is* the answer —
+matcher can construct; one derived view keyed by stable identity rather than position, since a cache indexed
+beside an exported mutable slice goes stale on append, on a same-length reorder, and panics when the slice
+outgrows it. When the answer says "another round will keep finding sites", that *is* the answer —
 carry the seam fix as the mandate for the next fix dispatch, and the residual it names (the window no cleanup
 runs for) into the report as a declared limit. Closure shapes and their pins live in the
 `design-first-hardening` reference of the `code-review-gates` skill, under "The cheaper rung first".
