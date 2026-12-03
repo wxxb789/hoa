@@ -15,7 +15,7 @@ Pi 等 runtime，也可使用 [gdd 做 goal-driven delivery](docs/gdd.zh-CN.md)�
 生成的命令。以一个独立 skill 为例：
 
 ```sh
-npx skills add wxxb789/hoa -g -s official-document-verification
+npx skills add wxxb789/hoa -g -s report-claim-audit
 ```
 
 `-g` 表示全局安装；省略则安装到当前项目。用 `-a <agent>` 选择 runtime。
@@ -37,7 +37,7 @@ npx skills add wxxb789/hoa -g -s official-document-verification
 可安装的 [`skills/`](skills/) 目录面向需要可复用 agent 能力的用户，
 覆盖软件开发、工作管理和自我管理。请从[生成的 skill 目录](index.zh-CN.md#编目)开始。
 
-- **证据与验证：**审计主张、核查官方文档，以及验证委派工作或测量活动的结果。
+- **证据与验证：**审计主张、守住证据边界，以及验证委派工作或测量活动的结果。
 - **Skill 生命周期：**`hoa-skill-*` 用于创建、评审、移植、整理和审计 skill，
   另有仅显式调用的实践复盘与仓库复盘。
 - **写作：**撰写和修订可发布的文稿，包括以证据支撑的分析论证。

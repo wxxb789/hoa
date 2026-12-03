@@ -63,7 +63,6 @@ targets:  runtime-agnostic | repo-only |
 | hoa-skill-review | skill | software-development,work-management,self-management | runtime-agnostic | `skills/skill-authoring/hoa-skill-review/` | 依据消费者证据审计 skill 行为与修改，不改动被审查对象 |
 | hoa-skill-set-audit | skill | software-development,self-management | runtime-agnostic | `skills/skill-authoring/hoa-skill-set-audit/` | 审计会话实际提供的整套技能：单项质量、重叠、遮蔽、指令冲突、同名漂移、可见性、../ 闭包、清单预算；只出报告 |
 | measurement-campaign-evidence | skill | software-development,work-management | runtime-agnostic | `skills/engineering/measurement-campaign-evidence/` | 测量活动：先钉候选身份、串行跑、一致报告集，不让基线伪造延迟对比 |
-| official-document-verification | skill | work-management | runtime-agnostic | `skills/research-writing/official-document-verification/` | 用文档的确切版本核验结论，含只能用真浏览器取到的被封来源 |
 | package-release-verification | skill | software-development | runtime-agnostic | `skills/engineering/package-release-verification/` | 发版：先补 changelog、同一 commit 的门禁、分派、按版本号核 registry、单独获批的清理 |
 | privileged-host-handoff | skill | software-development,work-management | runtime-agnostic | `skills/engineering/privileged-host-handoff/` | 人工代跑特权主机：先探测能力、钉住要跑的文件、交付自包含带闸门的命令块、先 dry run 再执行、把贴回的输出当证据核对 |
 | report-claim-audit | skill | work-management,software-development | runtime-agnostic | `skills/research-writing/report-claim-audit/` | 审计报告声明和遗漏，或用任务清单、实际发布与部署锁定版本核查阶段收尾 |
@@ -130,7 +129,7 @@ npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y
 把你从其它来源安装的同名 skill 从命令中去掉：
 
 ```bash
-npx skills remove -g ai-coding-agent-delegation arch-improvement-plan cross-agent-repair-routing design-an-interface design-md discord-rich-message dsh-headless-gdd find-nearby generated-runtime-repairs ghc-decisions git-worktree-workflow github-code-review github-repo-management grounded-citations hoa-agent-retrieve hoa-introspect hoa-introspect-distill hoa-skill-work html-artifact jupyter-live-kernel kanban-workflows m365-copilot-cdp microsoft-office my-ado-cppr notes-to-prd ocr-and-documents omp-headless-orchestration ops-claim-verification plan-to-issues project-phase-closeout rss-feeds rubric-hillclimb session-history-mining skill-library-curation skill-porting-and-publishing structural-validity-gates subagent-driven-development systematic-debugging teams-cdp to-issues to-prd whisper writing-plans
+npx skills remove -g ai-coding-agent-delegation arch-improvement-plan cross-agent-repair-routing design-an-interface design-md discord-rich-message dsh-headless-gdd find-nearby generated-runtime-repairs ghc-decisions git-worktree-workflow github-code-review github-repo-management grounded-citations hoa-agent-retrieve hoa-introspect hoa-introspect-distill hoa-skill-work html-artifact jupyter-live-kernel kanban-workflows m365-copilot-cdp microsoft-office my-ado-cppr notes-to-prd ocr-and-documents official-document-verification omp-headless-orchestration ops-claim-verification plan-to-issues project-phase-closeout rss-feeds rubric-hillclimb session-history-mining skill-library-curation skill-porting-and-publishing structural-validity-gates subagent-driven-development systematic-debugging teams-cdp to-issues to-prd whisper writing-plans
 ```
 
 > reflections 与 eval 结果属于文章 / 知识类，不在此索引。
