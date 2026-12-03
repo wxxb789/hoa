@@ -150,13 +150,7 @@
       "id": "route-to-evidence-boundary-discipline",
       "request": "Revise this regulator profile using only the two dated press releases I supplied. The page treats a planned launch as current and calls an unmentioned pilot canceled. Fix the tense, citations, and provenance labels without looking for new sources.",
       "must_pick": ["evidence-boundary-discipline"],
-      "distractors": ["official-document-verification", "evidence-backed-analytical-writing"]
-    },
-    {
-      "id": "route-to-official-document-verification",
-      "request": "Our policy note says section 904 extends the subsidy. Compare the engrossed House and Senate bill prints, locate the provision by number and subject, and tell me exactly which print supports the claim. Do not rewrite the note.",
-      "must_pick": ["official-document-verification"],
-      "distractors": ["evidence-boundary-discipline", "report-claim-audit"]
+      "distractors": ["report-claim-audit", "evidence-backed-analytical-writing"]
     },
     {
       "id": "route-to-delegated-work-acceptance",
@@ -186,7 +180,7 @@
       "id": "route-to-evidence-backed-analytical-writing",
       "request": "Write a new Chinese policy brief on why regional grid batteries are being deployed unevenly. Start from my hypotheses, look up recent sources, and explain what mechanism each key figure supports and where the evidence falls short.",
       "must_pick": ["evidence-backed-analytical-writing"],
-      "distractors": ["evidence-boundary-discipline", "official-document-verification"]
+      "distractors": ["evidence-boundary-discipline", "report-claim-audit"]
     },
     {
       "id": "route-to-hermes-ops-claim-verification",
@@ -198,7 +192,7 @@
       "id": "no-trigger-evidence-terminology",
       "request": "In a footnote, what does 'ibid.' mean?",
       "must_pick": ["none"],
-      "distractors": ["evidence-boundary-discipline", "official-document-verification"]
+      "distractors": ["evidence-boundary-discipline", "evidence-backed-analytical-writing"]
     },
     {
       "id": "no-trigger-python-expression",

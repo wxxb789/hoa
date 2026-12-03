@@ -183,3 +183,7 @@ reason = "renamed into the rubric-<verb> family; removed implementation detail w
 [retired.session-history-mining]
 replacement = "hoa-practice-mine"
 reason = "renamed into the hoa-practice-<verb> family and moved to skill-authoring alongside hoa-practice-retro (2026-11-27)"
+
+[retired.official-document-verification]
+replacement = "none"
+reason = "retired the standalone official-document verification skill by owner decision (2026-12-03)"

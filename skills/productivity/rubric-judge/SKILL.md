@@ -10,7 +10,7 @@ description: >-
   or primary agent sign-off. Use rubric-tune for iterative rubric optimization.
 disable-model-invocation: true
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "opt-in `/v1/decisions` and `/v1/chat/completions` rubric classifier with 10 bundled presets"
@@ -78,7 +78,7 @@ uvx --from git+https://github.com/wxxb789/hoa hoa decide --preset pr-feedback-tr
 | `skill-review` | `bucket` (`choice`: `change`/`verify`/`consider`), `has_direct_contradiction` (`predicate`) | `hoa-skill-review` intake and candidate grading |
 | `memory-curation` | `durability` (`choice`), `relationship` (`choice`) | `distill-memory` pre-write deduplication and noise filtering |
 | `pr-feedback-triage` | `resolution` (`choice`: `resolved_root_cause`/`symptom_patch`/`unaddressed`/`regression_introduced`) | `review-revision-candidates`, `ce-resolve-pr-feedback` |
-| `citation-entailment` | `entailment` (`choice`: `strictly_entailed`/`temporal_or_scope_drift`/`unsupported_extrapolation`/`insufficient_evidence`) | `evidence-boundary-discipline`, `official-document-verification` |
+| `citation-entailment` | `entailment` (`choice`: `strictly_entailed`/`temporal_or_scope_drift`/`unsupported_extrapolation`/`insufficient_evidence`) | `evidence-boundary-discipline`, `evidence-backed-analytical-writing` |
 | `model-escalation` | `route` (`choice`: `stay_fast_worker`/`escalate_single_reviewer`/`escalate_dual_audit`) | `gdd` review tier routing |
 | `spec-readiness` | `readiness` (`choice`: `ready_to_dispatch`/`missing_acceptance_seam`/`unbounded_scope`) | `spec-convergence`, `define-goal` pre-dispatch gate |
 | `alignment-checkpoint` | `drift_signal` (`choice`), `needs_human_override` (`predicate`), `explanation_depth` (`score`) | `reverse-alignment-loop` increment assumption/hardening and anti-label triage |

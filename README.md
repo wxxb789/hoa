@@ -16,7 +16,7 @@ Pick a skill from the [catalog](index.md#catalog), then use its generated comman
 in the [install guide](index.md#install). For a standalone skill, for example:
 
 ```sh
-npx skills add wxxb789/hoa -g -s official-document-verification
+npx skills add wxxb789/hoa -g -s report-claim-audit
 ```
 
 `-g` installs globally; omit it for the current project. Add `-a <agent>` to
@@ -41,7 +41,7 @@ The installable [`skills/`](skills/) catalog is for people looking for reusable
 agent capabilities across software development, work management, and
 self-management. Start with the [generated skill catalog](index.md#catalog).
 
-- **Evidence and verification:** audit claims, check official documents, and
+- **Evidence and verification:** audit claims, enforce evidence boundaries, and
   verify delegated work or measurement campaigns.
 - **Skill lifecycle:** `hoa-skill-*` skills create, review, port, curate, and audit
   skills. There are also explicit-only practice and repository retros.
