@@ -143,9 +143,11 @@ because the coarse form false-positives on a round whose growth is data, retaine
 tables. Then the literal clause fires and the instrument stays silent, and the fork prices differently under
 the two readings. Establish the **byte split** first (executable vs test vs docs/evidence), and put the
 disagreement into the dossier as its own numbered question instead of silently choosing a reading. Two live
-sources for one threshold is a harness defect of its own: say that the contract and the instrument must be
-reconciled to read the same quantity (or the clause restated in the instrument's terms), and note that
-findings a round introduced itself are evidence no byte test can see.
+sources for one threshold is a harness defect of its own: say that the contract and the instrument must be reconciled to read the same quantity (or the clause restated in the instrument's terms), and note that findings a round introduced itself are evidence no byte test can see.
+
+**Size the instrument's floor against the surface it has to watch before reading its silence as a pass.** A breaker is calibrated for the pathological run it was written from, so its floors can sit above anything the increment under review will ever produce — an executable-growth floor of tens of KiB against a helper a few KiB long, or a whole-diff floor two orders of magnitude past it. Then the literal clause fires and the instrument stays silent for a *different* reason than the coarse-form false positive, and the silence gets quoted as a clean run. Measure it: compare each floor against the total size of the surfaces the increment changes, and if the floor exceeds them, say in the dossier that the instrument **cannot** fire on this increment and carries no weight either way — including as a denominator for "it was silent, so the class closed". Check whether it was equally silent on an earlier round the operator already judged a failure; that is the cheapest proof of blindness.
+
+**Never commit a copy of a source file as its own evidence.** Evidence dirs holding full before/after copies of a test triples the reviewed diff for every edit to that test, so a twenty-line change reads as a thousand-line round, byte-growth breakers see churn that is pure duplication, and the reviewer spends its budget on the copy. Commit the *receipt* (the outputs the comparison produced, the command, the SHA) and cite the source path.
 
 When it trips, do not raise the cap. **Supersede the increment:** close the branch unmerged, or leave the PR open and unmerged when the answer is a
 reduction of the same goal rather than an abandonment — post the same disposition comment either way and say
@@ -178,9 +180,9 @@ next defect always sits in the gap the latest predicate does not cover. The clos
 the control flow, so a violating site cannot be written without going through the seam: one ownership object
 for a resource created in a surface you do not own; one evaluation over the raw input, where a skipped or
 disabled check is recorded rather than read as a pass; one result type, whose refusal variant only the one
-matcher can construct; one derived view keyed by stable identity rather than position, since a cache indexed
-beside an exported mutable slice goes stale on append, on a same-length reorder, and panics when the slice
-outgrows it. When the answer says "another round will keep finding sites", that *is* the answer —
+matcher can construct; one derived view keyed by stable identity rather than position, since a cache indexed beside an exported mutable slice goes stale on append, on a same-length reorder, and panics when the slice outgrows it; one identity **minted** where the record enters code you own — an unforgeable handle stamped by the boundary pass — so a caller-constructed, replaced, duplicated or reordered record cannot be attributed anything at all, instead of being caught by re-deriving a fingerprint from a mutable value (a hash of a struct two callers can both build is the enumeration again, one shape further out).
+
+**When the class sits beyond a boundary you do not own, the closure is a narrowed claim, not a stronger guard.** If the recurrence is in what an upstream reader, an inherited parser or a read-only dependency discards before your code sees it, no round of yours can establish the promised fact, and every round that tries is the reviewer doing your representation work. Close it by stating the invariant over **what your code actually receives** (the surfaced record, the post-read document), naming the pre-boundary loss as a declared limit *with the reason the boundary cannot move* (that surface is read-only, a second scanner is forbidden), and deleting any code comment that quietly narrows the guarantee the contract still states unconditionally — a code-vs-contract divergence is the next round's finding, and it is the one shape a reviewer can always find. Say in the increment's own words which fork it took, so the owner is choosing against the graded reading rather than the one that would have been comforting. When the answer says "another round will keep finding sites", that *is* the answer —
 carry the seam fix as the mandate for the next fix dispatch, and the residual it names (the window no cleanup
 runs for) into the report as a declared limit. Closure shapes and their pins live in the
 `design-first-hardening` reference of the `code-review-gates` skill, under "The cheaper rung first".
@@ -203,8 +205,9 @@ raising it is not a remedy, and "one more round" is the same purchase at a highe
 mechanism is a **contractive breaker** that halts instead of continuing: block the increment when a round's
 diff grows by more than about a quarter, or when the findings count failed to strictly decrease over about
 three rounds. Adopt it into the conductor as the loop's stopping rule — without it, "review until clean" has
-no stopping rule at all — and put the fork to the owner structurally (narrow the contract so one route is
-proved end to end, accept a disclosed residual, or abandon the branch).
+no stopping rule at all — and put the fork to the owner structurally (narrow the contract so one route is proved end to end, accept a disclosed residual, or abandon the branch).
+
+**Park the cut where the driver picks it up, and give the verification round its stop rule before it runs.** When the diagnosis is a narrowed claim, waiting for a clean round is waiting for a round the un-narrowed claim will never produce: write the amendment to a known file and have the driver's post-review step append it to the **next** repair dispatch's findings — consumed once, on the implement-stage budget, because it changes the representation rather than a check — so the amendment rides a round the reviewer already forced. The review that follows is the *verification of the amended claim*, and it gets its stopping rule in advance: clean ⇒ land; only an out-of-class nit ⇒ at most one further round, which must be clean; any recurrence of the class ⇒ stop immediately and take the fork to the owner. Two lanes disagreeing on how many rounds to spend for that verification (stop now versus one shot at the next round) is a scheduling disagreement, not a diagnosis disagreement — resolve it by what the next round buys (a fresh counterexample set for a round you were going to run anyway), and never by raising the cap.
 
 **The cap's own block is the consult's dispatch point, not the owner's.** A run that reached a bounded review
 cap with no clean round has already produced the evidence this section asks for — no clean round, monotonic

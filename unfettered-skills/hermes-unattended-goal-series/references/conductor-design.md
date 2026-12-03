@@ -137,6 +137,42 @@ then going inactive while the series is unfinished is exactly what the watchdog 
 - **Confirm the resume from the log, not from a notification.** The first lines name the stage it re-entered
 and the branch/PR it verified; a driver that resumed and then died emits no per-goal notification to miss.
 
+### Resuming inside the loop (the after-PR tail)
+
+The stages before the PR are entered by name; the after-PR tail is a loop and has no `--start-stage` point of
+its own. Read where the loop's round number comes from *before* resuming, because that decides whether a
+resume repeats work:
+
+- The loop derives its round from the **artifact directories it already wrote**
+  (`artifacts/pr<N>/review-<k>/`), so any resume re-enters at the next round and re-reviews the head that is
+  already checked out: the same findings come back, the round count advances, and a non-decrease trip rule
+  then reads that identical round as failed convergence — a false trip produced by the resume, not by the
+  work.
+- It can also re-review at a *stale* target instead of the next round, because the round it enters is the one
+  `--start-stage` implies — either way, the round the block interrupted is never re-entered.
+- Replay the blocked step through the driver's **own functions** and hand back at the stage *after* it. The
+  findings file the step consumes (`goals/<goal>/review-findings-r<N>.md`) is written *before* the fix is
+  dispatched, which is what makes the replay possible without re-running the review:
+
+  ```python
+  spec = importlib.util.spec_from_file_location("conductor", TASK / "conductor.py")
+  m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+  m.dispatch(goal, "fix", "60m", findings=TASK/"goals"/goal/f"review-findings-r{round}", label=label)
+  m.gate(goal, label)
+  head = m.commit(goal, label, f"fix({goal}): address review findings (round {round})")
+  m.git("push", "-q", "origin", "HEAD")     # then: conductor.py --all --start-stage ci
+  ```
+
+  Importing rather than re-implementing is the point: `dispatch` writes the stage artifact and the ledger
+  row, `commit` builds the message and the sealed index, so the next reader sees exactly what a driver-run
+  round leaves. A hand-rolled pipeline diverges in the artifact names and the ledger row — precisely where a
+  later session reads the history.
+- Keep that replay script **in the task root, named for the step it replays**, so the audit trail is a file
+  the next session can read instead of a command nobody recorded, and so the count it logged (the round it
+  ran under) sits beside the artifacts it produced.
+- Then resume with `--start-stage <the stage after the replayed one>` so the head has moved before the loop
+  derives its next round, and read the log line to confirm which round it entered.
+
 ## The stage runner's exit-code contract
 
 The driver decides what happened from the runner's exit code plus the artifacts it finds, so the codes are a

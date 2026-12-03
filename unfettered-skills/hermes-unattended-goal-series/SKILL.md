@@ -226,6 +226,33 @@ N cards:
   **corrections inside existing code** (surface-neutral → the loop can close) or new machinery (it cannot) —
   and for a prose-only increment the same test reads: a corrected sentence *inside* an existing statement is
   surface-neutral, while a new claim the next round can grade is new surface and the loop keeps producing.
+- **A contract that exists only as prose is repaired by moving its address, not by another round.** A
+  standalone spec pull request quantifies over everything ("every source", "every dialect", "every target"),
+  and a sentence of that shape can always be read into a new hole: the rounds stay in the low-single-digit
+  findings band forever (observed trend `3 → 5 → 5 → 4 → 2 → 2 → 4`, with the local gate and CI green at
+  every head), because each repair is real *and* each repair is new gradeable surface. Stop patching it as a
+  document. Close the spec pull request unmerged — head tagged first, and the per-round findings series plus
+  the trip conditions in the close comment — then relocate the contract to an address the loop can close: a
+  section of the **operator's stage addendum**, which the stage templates render into every dispatch (so the
+  text reaches the lane as instruction and is not a file the review stage grades), with the **increment
+  itself** carrying the repository's own goal / plan / decomposition / open-questions edits inside its diff.
+  The address is the mechanism: outside the merge path the words are instruction, inside the increment's diff
+  the same words are judged by the bounded loop and the mechanical merge gate together with the code they
+  govern.  Narrow the claim while you relocate it — established facts only, with anything not yet established
+  named as a named consumer's projection rather than folded into a universal — because a smaller ∀ is not a
+  smaller hole.
+- **A parked amendment rides the next repair round; it never waits for a clean one.** Once the disposition is
+  written (a narrowed claim, a declared limit, a structural identity, a frozen comparator), do not hold it for
+  a round the un-narrowed claim will not produce: write it as its own file and have the driver's post-review
+  step append it to the findings of the **next** repair dispatch — consumed once, on the implement-stage budget
+  (it changes the representation, not a check), and logged with the round so a larger-than-usual diff is
+  explained rather than suspected. The review that follows is the verification of the *amended* claim, so fix
+  its stop rule before it runs: clean ⇒ land; only an out-of-class nit ⇒ at most one further round, which must
+  be clean; any recurrence of the class ⇒ stop immediately and take the fork to the owner. Two things belong
+  beside it: size the breaker's byte floors against the surface it must watch before quoting its silence as a
+  pass (a floor above the whole changed surface cannot fire — diagnosis side in `root-cause-consult`), and
+  treat a lane disagreement about *how many rounds* that verification is worth as scheduling, not diagnosis —
+  settle it by what the next round buys, never by raising the cap.
 - **A fix that lands one side of a symmetric pair IS the next round's findings — enumerate the siblings
   before the round closes.** Where a rule is spelled more than once, repair every spelling in the same
   round: the write side of a read-side encoding fix, the consumer of a producer's renamed field, the
@@ -258,7 +285,12 @@ N cards:
   variable names the wrong commit. Read the reviewed head out of the audit report itself.
 - **A green local gate does not predict a green matrix on other platforms.** A new assertion whose
   *expectation* is built from the local host (temp paths, quoting, separators) passes on Linux and fails on
-  `windows-latest`. The real runner is the referee; treat that red as content to repair, not as infra.
+  `windows-latest`, and one whose *precondition* is an ambient environment fact (a home-directory config or
+  cache the runner does not have) fails on every leg. Before spending a repair round, check whether two red
+  legs are re-running the same test — a portability step that builds and tests the repo's own modules
+  reproduces the same failure, which is one root cause and not two defects. The real runner is the referee;
+  treat that red as content to repair, not as infra. Rule and mechanism: skill `mechanical-gate-design` §11
+  (platform-fixture depth: `gdd` → `references/cross-platform-increments.md`).
 - **Price a stop condition in wall-clock before you design it: a gate that asks the owner once per round
   spends his wake-ups, not his judgement.** A letter round-trip costs hours of dead run (the owner is
   asleep, at work, or answers into a thread nobody relaunches), while the round it gates is tens of minutes
@@ -409,7 +441,10 @@ that means the audit-findings stop becomes a *bounded self-continue*, not a lett
   with no feature in it. Land a prep increment the operator's way — branch → PR → merge directly, **no ledger
   row** — and confirm the convention against the record before relying on it (`grep` the ledger for an earlier
   prep's goal id: it has no row at all). The tell that a run is about to do this is a dispatch at a
-  post-authoring stage whose increment changes documents only.
+  post-authoring stage whose increment changes documents only. **Price a prose-only contract before landing it
+  this way**: where the artifact under review *is* the contract (rather than a plan or generated cards), a
+  standalone reviewed PR is usually the wrong carrier — relocate it to the stage addendum and let the
+  increment carry the repository's own copies (procedure under *Review-loop convergence* below).
   **Order prep increments by what the queued goals will read.** A binding rule, a boundary/layout change or a
   gate that the queued goals are accepted against belongs *before* those goals run: a repository-wide rename
   (a carried tree moving into its own folder, a root reorg) conflicts with every in-flight branch, so the only
@@ -432,11 +467,27 @@ that means the audit-findings stop becomes a *bounded self-continue*, not a lett
   does not expose the flag.** `gdd` refuses a stage once N dispatches are recorded against that `goal:stage`
   (`implement has already run 2x for this goal (cap 2)`), and the rounds a **superseded** attempt consumed are
   still on that goal's own rows: the narrowed replacement blocks on its very first dispatch, reading exactly
-  like a fresh defect. Give the series an operator passthrough from the start — an env var listing the
-  `goal:stage` pairs (`SERIES_OVER_BUDGET=<goal>:implement,<goal>:simplify,<goal>:review`) that the dispatcher
-  appends the override flag for and logs per authorization — rather than hand-editing the driver mid-run. Read
-  the pairs out of the record instead of guessing them: every capped stage the abandoned attempt ran needs its
-  own entry, and the per-stage counts are one `awk` over the ledger's goal column.
+  like a fresh defect. **The repair is not a bigger cap** — a re-cut is a new artifact, so the trip rule
+  ("report and re-decompose, never raise the budget") inverts if the replacement cannot enter at all. Make
+  the authorization **attempt-scoped and bounded, and put it in the record rather than in the launch
+  environment**: one append-only row marks the supersession (a fixed opening phrase plus the per-attempt
+  cap), the dispatcher counts only that goal's rows **after** the marker and appends the override itself
+  under that count, printing the count in the log line, and no marker means behaviour unchanged — so the
+  scope cannot leak to another goal. A bare list of `goal:stage` pairs in an env var is the fallback, not the
+  shape: one entry carries no bound, and it lives in the launch environment, so the next session's relaunch
+  drops it and blocks again. Either way, read the counts out of the record instead of guessing them — the
+  per-stage counts are one `awk` over the ledger's goal column. Both artifacts a closed attempt leaves behind
+  that block its replacement — this counter and its remote branch of the same name — are step zero of
+  `root-cause-consult` → `references/superseding-an-increment.md`.
+  **One stage's cap is the wrong counter when that stage carries several duties, and a bound must be sized
+  against the rule that reads it.** A review-driven repair, a bookkeeping follow-up and a CI repair are all
+  one `fix` stage to the ledger, so a single per-stage cap lets the round that greened a red CI spend the
+  review loop's rounds and cut the loop off while it is converging. Give each kind (its label prefix) its own
+  attempt-scoped counter, and size each one to the number of rounds the series' own convergence rule needs to
+  be *read* on: a rule that declares a trip when findings fail to decrease across **three** rounds means the
+  third repair round is the round that decision is read on, so a bound of two trips the goal for arithmetic
+  rather than for evidence. The absolute cap and the breaker stay the mechanical stop; a per-kind bound is a
+  decision point and must never be the thing that ends the loop.
 - **A standing operator disposition belongs in the driver's policy, not in hand-edits at each merge.** When
   the owner relaxes a gate for a window ("use the independent review lane instead of CI until the repo can
   run CI again"), encode it as a precondition the driver re-reads, marks in the record and the PR, and that
@@ -580,10 +631,21 @@ that means the audit-findings stop becomes a *bounded self-continue*, not a lett
   contract is archived inside the *next* goal's increment, so between the hand merge and that increment the
   only thing marking the goal accepted is its ledger row: write it yourself (base, merge head, PR number,
   the gate result on that head, and one note naming any disclosed residual) before relaunching, or `--all`
-  re-runs the goal you just merged from `implement` and re-pays a whole increment. Relaunch with the same
+  re-runs the goal you just merged from `implement` and re-pays a whole increment. **Acceptance is usually a
+  disjunction whose halves land at different times** — the landing recorded by a `done` ledger row *or* by the
+  contract file having moved out of the goals directory into the archive — so a merge whose acceptance comment
+  defers the archive move to "the next increment" leaves a latent hole that opens the day that increment is
+  superseded: the goal reads as never accepted, and a later `--all` implements it again from scratch. Backfill
+  the half that is missing *and* probe the predicate itself (`is_accepted(<id>)` imported in a throwaway
+  interpreter), never the artifact you remember writing. Relaunch with the same
   command the driver was started with and read the first lines of the log: the finished goal skipped as
   accepted, the next goal's branch cut from the freshly pulled `origin/main`, and its first stage dispatched
-  — those three lines are the proof the hand-finish landed in the driver's world, not just in the PR.
+  — those three lines are the proof the hand-finish landed in the driver's world, not just in the PR. A plan
+  line that names a goal you believe is done is the signal to **stop the unit before the lane spends its
+  budget**, not to watch it: kill the dispatched lane by the label the driver itself recorded for that
+  dispatch, never by a pid read out of a run record (the driver owns that record, and a pid you killed behind
+  its back desynchronises it — it then reports a live lane as stale-but-running), then fix the predicate and
+  relaunch.
 - **Attribute the wall-clock before you explain a series' pace — and before you change anything about it.**
   "It is slow" has three causes that need three different fixes, and only the timestamps separate them:
   machine-busy time (dispatch → gate → CI → round), dead wait on an owner decision, and dead wait nothing
@@ -681,6 +743,17 @@ that means the audit-findings stop becomes a *bounded self-continue*, not a lett
   restarts the whole series or nothing. Skip any goal already accepted (archived, or a `done` ledger row)
   and let `--start-stage` apply to the first goal the invocation actually runs; then a relaunch is safe,
   cheap, and useful after every kind of stop, not only a crash.
+  **A resume re-enters at a stage, never at the round a mid-loop block stopped on — and a loop that derives
+  its round number from its own artifacts will repeat the round it just ran.** Blocked inside the after-PR
+  review loop, `--start-stage ci` re-enters that loop and computes the next round from the existing round
+  directories: it re-reviews the *same head*, the same findings come back, the round count advances, and
+  against a three-round non-decrease rule that identical round is read as a trip. Replay the blocked step
+  through the harness' **own functions** instead — import the driver module in a throwaway script and call
+  its `dispatch` / `gate` / `commit` for that one round, so the ledger row, the stage artifact and the commit
+  message are the ones it would have written (a hand-rolled pipeline diverges exactly where the next reader
+  looks) — then hand the run back at the stage **after** the step, so the head has moved before the loop
+  derives its next round. Read the loop's resume path before resuming at all, and know where its round number
+  comes from. Recipe: `references/conductor-design.md`.
 - **A queue with no driver still needs a scheduled poller — and exactly one writer.** Not every unattended run
   is a goal series: a migration's stages plus a few unrelated repo follow-ups dispatched from a chat thread is
   a *queue*, and its runs carry no completion notification (a chat thread has no turn boundaries, so a

@@ -115,7 +115,10 @@ One commit has many spellings (`HEAD`, `HEAD~1`, a branch, 7 or 40 characters).
 - **An unattributed verdict spends a real budget, and the spend is invisible.** A red attributed to the
   wrong head consumes a repair round; where rounds are bounded, exhaustion then writes a block for an
   event that never happened, and the block is read as a real signal. Bound the unattributable polls too,
-  so the outcome is a named block rather than a loop.
+  so the outcome is a named block rather than a loop. Before opening two repairs, check that the second red
+  leg is not a **re-run** of the same test: a portability or packaging step that builds the repo and runs
+  its own modules reproduces the case the matrix job just failed on, so two red legs are one root cause and
+  one fix greens both.
 
 ## 5. The machine writes the record, not the operator
 
@@ -185,6 +188,15 @@ A guard buried in a CLI handler is tested only by accident.
   is the signature of a loop that cannot close), and whether the outstanding set is shrinking. Ship a retired
   rule **with the history it would have blocked attached** — quote the corpus row a rejected scalar rule would
   have wrongly stopped, or the next reader re-derives the same simple rule and blocks a run that was closing.
+  **Shape predicates go through the same replay, and the honest outcome can be "no stop signal exists".** A
+  rule keyed on *where this round's findings landed* reads like the safe upgrade over a scalar and still trips
+  runs that landed (observed: several variants of "this round's findings sit inside the previous round's own
+  repair", each firing on one or more corpus sequences that were merged after more rounds) — only the replay
+  says so before the rule blocks live work. When **every** candidate you can state, scalar or shape, trips at
+  least one run that landed, the class-level stop is a **judgement, not a gate**: leave the mechanical stop at
+  the per-stage cap, make the escalation the operator's disposition (a cross-family consult carrying the
+  trend), and record the rejection beside the code plus keep the probe that produced it — otherwise the next
+  session re-derives the same plausible rule and blocks a series that was closing.
 - **Two stopping rules that overlap are one rule plus a dead constant — say which is which before shipping
   the pair.** A predicate that fires unconditionally at N rounds (`round > 6 -> block`) puts every higher
   bound out of reach: a `MAX_ROUNDS = 12` beside it decides nothing, and the second tier it was meant to
@@ -534,6 +546,15 @@ only on the machine that wrote it.
   require the same verdict and the same message at both, because a bound that holds under one interpreter
   setting only is the host's rule rather than the artifact's. When a decoder runs the same input afterwards,
   state which of the two refuses first and prove the case only one of them can reach.
+
+- **A gate that is green locally and red on *every* runner leg is reading something ambient.** A control
+  case whose *precondition* is an ambient path — a `HOME`-scoped config, a user-level cache, a tool's state
+  directory (`~/.<tool>`) — exists on the author's box and nowhere on a fresh runner, so it fails on
+  `ubuntu-latest` exactly as on `windows-latest` and the local green refutes nothing. Inject the root the
+  case needs (a temp dir, an explicit target-home parameter) and assert on that; a case that silently falls
+  back to the ambient path reports a product defect for a missing fixture. The tell that separates this from
+  the other bullets here: the failure is *both* legs, and the missing thing is state the case never asked
+  for.
 
 ## 12. A dependency that did not run is a third state — not a pass, not an ordinary failure
 

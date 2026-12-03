@@ -84,3 +84,29 @@ Lead with the class, the bound, the numbers, and the revised chain with a budget
 genuninely open choices to the owner (which layer a new rule lands in, which increment runs next), each with
 one recommendation first and a one-clause trade-off. Dispatch the first re-cut **before** those answers
 arrive — its shape does not depend on them, and waiting converts an async lane into an idle turn.
+
+## 7. Re-entry: what the closed attempt still holds, and blocks the replacement with
+
+A disposed attempt leaves two artifacts behind that its replacement collides with, and both produce a stop
+that reads like a fresh defect. They are written down, not remembered: find them before relaunching, not
+after a block.
+
+- **Its rounds are still counted against that goal.** A driver that refuses a stage once N dispatches are
+  recorded against `goal:stage` holds the closed attempt's rows on the same key, so the narrowed increment
+  blocks on its very first dispatch. Do not raise the cap — the trip rule is *report and re-decompose, never a
+  budget to raise*, and a re-cut's rounds start at zero because it is a new artifact. Write the supersession
+  into the same append-only record the driver reads (one row, a terminal `blocked` stage, note opening with a
+  fixed phrase and carrying the per-attempt cap), and have the dispatcher count only that goal's rows **after**
+  the marker, appending the override itself under that cap and printing the count in the log line. No marker →
+  behaviour unchanged, so a scoped authorization cannot leak to another goal. An env-var list of `goal:stage`
+  pairs is the weaker fallback: unbounded per entry, and lost by the next session's relaunch.
+- **Its remote branch, when the replacement reuses the branch name.** A push is commonly followed by a sync
+  (`fetch`, then rebase onto `origin/<branch>`), so a leftover remote branch of the same name lands the
+  replacement on top of the *superseded* attempt's history and the rebase conflicts on the very text being
+  replaced — a stall hours in, on the increment's first stage, that reads as a contract defect. Delete the
+  remote branch **after** its head is tagged and the tag is read back: the tag is the durable pointer, so
+  nothing becomes unreachable, and this is the one case where "the branch may stay in place" does not hold,
+  because the name is about to be reused. Make the relaunch's own preflight assert it (the name absent from
+  `git ls-remote --heads origin`, local tree clean, on the replacement's branch), and let the relaunch's first
+  log lines carry the override and its count — that launch line is what proves the scope took effect; learning
+  it from the third round is a phase you already paid for.
