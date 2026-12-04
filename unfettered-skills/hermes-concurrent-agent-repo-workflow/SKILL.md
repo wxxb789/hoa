@@ -347,6 +347,9 @@ belongs in the report with those commands named — not asserted from a green ru
   silently gone — while the CLI's own output can read as an unrelated help text, which sends the next reader
   debugging the wrong thing. Write the body to a file and pass `--body-file`; when a body was already created
   mangled, read it back (`gh pr view <n> --json body`) and repair it with `gh pr edit <n> --body-file`.
+  Silent truncation is only one arm: an apostrophe or any unbalanced quote inside a shell-quoted body closes
+  the word early, the remainder reaches the CLI as stray arguments, and it answers with its usage text without
+  creating anything — the same misleading symptom from ordinary prose, not from a backtick. Pass the file.
 - **Liveness, not `state`, decides a lane.** `state=running` with a dead or null pid is the ordinary
   debris of an interrupted driver — and since the step-6 guard keys on that record, the debris refuses
   lanes for that repo indefinitely while looking exactly like a live writer. Check the pid before

@@ -233,7 +233,17 @@ Editing the catalog is a normal PR with a paperwork gate of its own:
   is cheap (use an interpreter that has `scripts/requirements.txt`; see the interpreter note above):
   `vendor_shared.py --check`, `generate_index.py --check`, `check_frontmatter.py`,
   `check_contract_graph.py`, `version.py check`, `version.py check-bump`,
-  `check_changelog.py --base origin/main`.
+  `version.py check-revisions`, `check_changelog.py --base origin/main`. `check_public_privacy.py` and
+  `check_skill_links.py` live in the same tree and are cheap to run by hand over the pushed tree.
+- **A skill-scoped edit owes that skill's own revision bump — a scalar separate from the repo version.**
+  `python scripts/version.py check-revisions` (after `git fetch origin main`; it resolves the base itself)
+  fails with `skills/<path>: changed since <sha> but metadata.revision "N" is not above the base's "N"` for
+  any file changed under a skill directory. So an edit that scope-wise is "docs-only" — one bullet appended
+  to `references/<topic>.md`, no code — is still a skill change here and needs `metadata.revision` in that
+  skill's `SKILL.md` moved by hand (`"41"` → `"42"`). Do not reach for `version.py bump` for this: that one
+  rewrites `VERSION` and every mirrored scalar. `check-bump` and `check-revisions` guard different things and
+  both run in the same job, so a gate list read without the second passes locally and fails CI at the
+  revision check.
 - **Read the CI config in *your* tree before running a command copied out of it.** A step can invoke a
   script that exists only on another branch (a discoverer landing in its own PR), so the file-not-found is
   your base, not a broken repo — run the steps that exist there and re-read the config after a fetch.
