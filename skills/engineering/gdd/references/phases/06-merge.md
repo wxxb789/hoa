@@ -161,3 +161,9 @@ racing parallel merges:
   on its own head and fails it on the pull-request *merge ref*. Either the repo has each pull request
   bump its own patch (then a rebase onto a newer main means bumping again) or you rebase and re-sync
   before merging — never after CI goes red.
+- **The marker string is read out of *any* comment, so a comment that quotes it blocks the merge.**
+  The merge gate takes the newest comment that *contains* the marker string as the newest evidence. An
+  operator's own acceptance or closeout comment is a trusted author's comment, so quoting the literal
+  marker text inside it reads as a malformed marker: it shadows older clean evidence and blocks — and
+  the no-review opt-out cannot override it. Refer to the marker in prose ("the machine-review evidence
+  comment") and never reproduce its literal text in a comment on the PR.
