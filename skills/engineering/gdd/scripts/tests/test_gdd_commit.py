@@ -358,6 +358,18 @@ class CommitTests(unittest.TestCase):
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
         self.assertIn("base_is_origin_main: yes", status.stdout)
 
+    def test_commit_refuses_forbidden_repo_internal_scratch_dir(self):
+        self.snapshot()
+        self.write("notes.txt", "changed\n")
+        (self.repo / ".scratch").mkdir()
+        (self.repo / ".scratch" / "draft.md").write_text("temp\n", encoding="utf-8")
+        self.purposes("notes.txt")
+
+        payload = self.commit("--result", self.result, "--no-push", code=3, error="WORKSPACE_HYGIENE")
+        self.assertIn(".scratch", payload["detail"])
+        self.assertIn("move to legal scratch path:", payload["detail"])
+        self.assertFalse(payload["committed"])
+
 
 if __name__ == "__main__":
     unittest.main()

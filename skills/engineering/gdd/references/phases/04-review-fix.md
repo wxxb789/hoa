@@ -26,8 +26,10 @@
 4. Dispatch `fix` with a per-finding table requirement and an explicit reason for anything judged
    invalid. A silent skip reopens next round — that is why the table is mandatory.
 5. **Reproduce every finding yourself before dispatching it**, inside the repo, and give the fixer the
-   measured before/after rather than a description. A finding that is merely consistent with documented
-   semantics is still unverified, and a plausible false positive costs a 20–40 minute agent round.
+   measured before/after rather than a description. Blocking findings must carry concrete reproduction
+   steps or exact `file:line` evidence (matching `/interrogate`): a finding that is merely consistent
+   with documented semantics is still unverified, and a plausible false positive costs a 20–40 minute
+   agent round.
 6. **Classify before dispatching: regression or pre-existing.** If this goal added one of two paths that
    now disagree about the same input (producer vs renderer, writer vs reader, resolver vs sanitiser), it
    is in scope. If the divergence is decided in the predecessor's completion record, it is not a defect —

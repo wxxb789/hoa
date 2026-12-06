@@ -84,6 +84,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 sys.dont_write_bytecode = True  # no __pycache__ inside an installed skill
 import agent_run
+import check_workspace_hygiene
 import gdd_process
 import skill_config
 import stage_result
@@ -1420,6 +1421,16 @@ def run_commit(args, repo, report):
     scope = scope_diff(tool, repo, args.goal)
     if scope["overlapping_paths"] and not args.accept_overlap:
         refuse_paths("OVERLAP", scope["overlapping_paths"])
+
+    hygiene_violations = check_workspace_hygiene.check_repo_hygiene(
+        repo,
+        slug=str(args.goal),
+    )
+    if hygiene_violations:
+        raise CommitRefusal(
+            "WORKSPACE_HYGIENE",
+            "; ".join(v.message for v in hygiene_violations),
+        )
 
     inventory = git_inventory(repo)
     pending = pending_paths(inventory, scope["excluded_preexisting_paths"])
