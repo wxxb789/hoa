@@ -58,6 +58,8 @@ jobs:
         run: python scripts/check_external_skills.py
       - name: Skill hygiene
         run: python scripts/check_skill_hygiene.py
+      - name: Document hygiene
+        run: python scripts/check_doc_hygiene.py --repo .
       - name: Catalog index drift
         run: python scripts/generate_index.py --check
       - name: Vendored shared scripts drift

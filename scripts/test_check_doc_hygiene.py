@@ -1,0 +1,229 @@
+"""Unit tests for scripts/check_doc_hygiene.py (must-fail and must-pass fixtures)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "check_doc_hygiene.py"
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+
+class CheckDocHygieneTests(unittest.TestCase):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            creationflags=NO_WINDOW,
+        )
+
+    def _make_clean_repo(self, root: Path) -> None:
+        (root / "docs").mkdir(parents=True, exist_ok=True)
+        (root / "docs" / "guide.md").write_text("# Guide\n\nSee [home](../README.md).\n", encoding="utf-8")
+        (root / "README.md").write_text("# Demo\n\nRead [guide](docs/guide.md#guide).\n", encoding="utf-8")
+        (root / "AGENTS.md").write_text(
+            "# Agents\n\nFollow [the guide](docs/guide.md) and https://example.com.\n",
+            encoding="utf-8",
+        )
+
+    def test_must_pass_clean_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["findings"], [])
+            self.assertEqual(len(data["agent_stats"]), 1)
+            self.assertEqual(data["agent_stats"][0]["path"], "AGENTS.md")
+
+    def test_must_pass_symlinked_claude_md_deduplicated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            try:
+                (root / "CLAUDE.md").symlink_to(root / "AGENTS.md")
+            except OSError:
+                self.skipTest("symlinks require elevated privileges in this environment")
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            self.assertTrue(data["ok"])
+            self.assertEqual(len(data["agent_stats"]), 1)
+
+    def test_must_pass_fenced_code_and_external_urls_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "examples.md").write_text(
+                "\n".join(
+                    [
+                        "# Examples",
+                        "",
+                        "External [site](https://example.org/missing), [mail](mailto:dev@example.com), [top](#examples).",
+                        "Inline code `[not a link](docs/does-not-exist.md)` is skipped.",
+                        "",
+                        "```markdown",
+                        "[broken inside fence](docs/never-existed.md)",
+                        "```",
+                        "",
+                        "~~~markdown",
+                        "[broken inside tilde fence](docs/also-missing.md)",
+                        "~~~",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["findings"], [])
+
+    def test_must_pass_balanced_and_escaped_parentheses_in_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "guide(v2).md").write_text("# Guide v2\n", encoding="utf-8")
+            (root / "README.md").write_text(
+                "\n".join(
+                    [
+                        "# Demo",
+                        "Balanced: [v2](docs/guide(v2).md).",
+                        r"Escaped: [v2 esc](docs/guide\(v2\).md).",
+                        "Angle: [v2 angle](<docs/guide(v2).md>).",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["findings"], [])
+
+    def test_must_fail_oversized_agents_md_lines_and_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "AGENTS.md").write_text(
+                "\n".join(f"rule {i}: " + ("x" * 90) for i in range(200)) + "\n",
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            self.assertFalse(data["ok"])
+            kinds = {f["kind"] for f in data["findings"]}
+            self.assertIn("agent-line-budget", kinds)
+            self.assertIn("agent-byte-budget", kinds)
+            for finding in data["findings"]:
+                self.assertEqual(finding["file"], "AGENTS.md")
+                self.assertIn("docs/<topic>.md", finding["fix"])
+
+    def test_must_fail_broken_relative_link_and_anchor_stripped_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "guide.md").write_text(
+                "\n".join(
+                    [
+                        "# Guide",
+                        "",
+                        "Broken [plain](missing.md).",
+                        "Broken [anchored](no-such-doc.md#section-2).",
+                        "Escaping [outside](../../outside-repo.md).",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            self.assertFalse(data["ok"])
+            targets = {f["target"] for f in data["findings"]}
+            self.assertEqual(targets, {"missing.md", "no-such-doc.md#section-2", "../../outside-repo.md"})
+            lines = {f["target"]: f["line"] for f in data["findings"]}
+            self.assertEqual(lines["missing.md"], 3)
+            self.assertEqual(lines["no-such-doc.md#section-2"], 4)
+            self.assertEqual(lines["../../outside-repo.md"], 5)
+
+    def test_must_fail_broken_code_citation_when_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "scripts").mkdir()
+            (root / "scripts" / "real.py").write_text("print('ok')\n", encoding="utf-8")
+            (root / "docs" / "guide.md").write_text(
+                "Valid `scripts/real.py`, broken `scripts/ghost.py`.\n",
+                encoding="utf-8",
+            )
+            # Disabled by default
+            off = self.run_cli("--repo", str(root))
+            self.assertEqual(off.returncode, 0, off.stderr + off.stdout)
+            # Enabled via flag
+            on = self.run_cli("--repo", str(root), "--check-code-citations", "--json")
+            self.assertEqual(on.returncode, 1)
+            data = json.loads(on.stdout)
+            self.assertEqual(len(data["findings"]), 1)
+            self.assertEqual(data["findings"][0]["kind"], "broken-code-citation")
+            self.assertEqual(data["findings"][0]["target"], "scripts/ghost.py")
+
+    def test_allow_gitignored_emits_visible_notice_instead_of_silent_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            init = subprocess.run(
+                ["git", "init", "-q"],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                check=False,
+                creationflags=NO_WINDOW,
+            )
+            if init.returncode != 0:
+                self.skipTest("git init unavailable")
+            (root / ".gitignore").write_text("docs/generated.md\n", encoding="utf-8")
+            (root / "README.md").write_text("See [gen](docs/generated.md).\n", encoding="utf-8")
+
+            strict = self.run_cli("--repo", str(root))
+            self.assertEqual(strict.returncode, 1)
+
+            allowed = self.run_cli("--repo", str(root), "--allow-gitignored", "--json")
+            self.assertEqual(allowed.returncode, 0, allowed.stderr + allowed.stdout)
+            data = json.loads(allowed.stdout)
+            self.assertTrue(data["ok"])
+            self.assertEqual(len(data["notices"]), 1)
+            self.assertEqual(data["notices"][0]["kind"], "gitignored-target")
+            self.assertEqual(data["notices"][0]["target"], "docs/generated.md")
+
+    def test_repo_config_file_and_cli_override_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "AGENTS.md").write_text("line\n" * 10, encoding="utf-8")
+            (root / ".doc-hygiene.json").write_text(
+                json.dumps({"max_agent_lines": 5}),
+                encoding="utf-8",
+            )
+            # Config cap triggers failure
+            fail = self.run_cli("--repo", str(root))
+            self.assertEqual(fail.returncode, 1)
+            # CLI flag overrides config cap
+            ok = self.run_cli("--repo", str(root), "--max-agent-lines", "20")
+            self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

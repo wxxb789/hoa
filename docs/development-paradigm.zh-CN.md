@@ -110,9 +110,13 @@ uv run scripts/workspace_paths.py --repo . --slug my-task --explain
 
 # 审计当前仓库（及可选父目录）是否存在卫生违规
 uv run scripts/check_workspace_hygiene.py --repo . --check-parent
+
+# 审计根目录 AGENTS.md/CLAUDE.md 行数/字节预算与 Markdown 相对文档引用
+uv run scripts/check_doc_hygiene.py --repo .
 ```
 
-每条卫生违规诊断都会同时指出违规路径与 `workspace_paths.py` 解析出的合法替代路径。
+每条工作区卫生违规诊断都会同时指出违规路径与 `workspace_paths.py` 解析出的合法替代路径；
+每条文档卫生违规诊断都会指出确切的 `file:line`、超限指标或失效目标及修复建议。
 
 ## 4. 外部 Skill 清单与漂移治理
 

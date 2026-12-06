@@ -137,10 +137,14 @@ uv run scripts/workspace_paths.py --repo . --slug my-task --explain
 
 # Audit the current repo (and optionally its parent directory) for hygiene violations
 uv run scripts/check_workspace_hygiene.py --repo . --check-parent
+
+# Audit root AGENTS.md/CLAUDE.md line/byte budgets and relative Markdown doc citations
+uv run scripts/check_doc_hygiene.py --repo .
 ```
 
 Every hygiene violation names both the offending path and the exact legal replacement resolved by
-`workspace_paths.py`.
+`workspace_paths.py`, and every document hygiene violation names the exact `file:line`, offending
+target/metric, and concrete fix.
 
 ## 4. External Skills Manifest & Drift Governance
 

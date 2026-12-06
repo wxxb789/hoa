@@ -5,7 +5,7 @@ description: >-
   runner. When maintenance scripts sprawl or checks multiply, consolidate duplicate machinery and
   tie each check to an owner decision. Not for agent-harness-settings-parity.
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "restructure and design harness scripts: self-containment, obligations bound to owner decisions, pure checks plus one thin runner, net-negative line budget"
@@ -55,3 +55,5 @@ dependency on another repository's harness. A domain pipeline is a tenant, not a
 
 For large extractions or failures involving commit gates, test discovery or draft promotion,
 see [2026-11-21 implementation notes](references/2026-11-21-implementation-notes.md).
+For proving every gate rejects real mistakes without false positives, see
+[must-fail gate self-test pattern](references/must-fail-gate-selftest.md).
