@@ -29,12 +29,16 @@ SHARED = ROOT / "scripts" / "shared"
 # A root-level script that must be vendored like a shared one.
 SOURCES: dict[str, Path] = {
     "skill_config.py": ROOT / "scripts" / "skill_config.py",
+    "workspace_paths.py": ROOT / "scripts" / "workspace_paths.py",
+    "check_workspace_hygiene.py": ROOT / "scripts" / "check_workspace_hygiene.py",
 }
 
 # shared file name → destination skill dirs
 CONSUMERS: dict[str, list[str]] = {
     "skill_config.py": ["skills/engineering/gdd/scripts",
                         "skills/productivity/spin-breaker/scripts"],
+    "workspace_paths.py": ["skills/engineering/gdd/scripts"],
+    "check_workspace_hygiene.py": ["skills/engineering/gdd/scripts"],
     "findings.py": ["skills/skill-authoring/hoa-practice-retro/scripts"],
     "panel.md": ["skills/skill-authoring/hoa-practice-retro/references"],
     "usage-based-recommendations.md": [

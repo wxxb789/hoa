@@ -123,4 +123,4 @@ Skills that run Python scripts require uv and Python 3.13 or newer.
 ## License and project links
 
 [MIT license](LICENSE) · [Changelog](CHANGELOG.md) ·
-[Architecture](docs/architecture.md) · [Contributing and skill requests](docs/contributing.md)
+[Development paradigm](docs/development-paradigm.md) · [Architecture](docs/architecture.md) · [Contributing and skill requests](docs/contributing.md)

@@ -53,7 +53,8 @@ Three things decide whether the review is useful, and the orchestrator owes all 
   for any contract-forbidden literals so trivial omissions do not waste a full review round.
 
 Ask for the diff of the branch against its base, never a single commit, and for each finding:
-severity, `file:line`, and **the input that breaks** — not just the concern.
+severity, exact `file:line`, and **a concrete reproduction or breaking input** — never speculative
+concerns without evidence.
 
 ## Grade by what is false, not by severity label
 
