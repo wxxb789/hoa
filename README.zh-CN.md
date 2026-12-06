@@ -107,4 +107,4 @@ gdd route 则有各自的 CLI 要求。运行 Python 脚本的 skill 需要 uv �
 ## 许可证与项目链接
 
 [MIT 许可证](LICENSE) · [变更日志](CHANGELOG.md) ·
-[架构](docs/architecture.zh-CN.md) · [贡献与 skill 请求](docs/contributing.zh-CN.md)
+[开发范式](docs/development-paradigm.zh-CN.md) · [架构](docs/architecture.zh-CN.md) · [贡献与 skill 请求](docs/contributing.zh-CN.md)

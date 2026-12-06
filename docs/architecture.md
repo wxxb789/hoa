@@ -21,6 +21,7 @@ Classify an artifact by its primary consumption interface, not its internals.
 | [`evals/`](../evals/README.md) | Repeatably scored cases, fixtures, and rubrics | Prose analysis of results |
 | [`reflections/`](../reflections/) | Observations, decisions, comparisons, and retros | Runtime fixtures, configs, or datasets |
 | [`ref/`](../ref/README.md) | External submodules for study | Runtime code or install dependencies |
+| [`catalog/`](../catalog/external-skills.yaml) | Curated external-skill manifest and drift-check source of truth | Vendored third-party skill code |
 | [`scripts/`](../scripts/) | Catalog generation, vendoring, validation, and shared tooling such as config resolution | Machine-specific settings and hooks |
 | [`docs/goals/`](goals/README.md), [`docs/plans/`](plans/) | Delivery contracts and planning records | Runtime inputs |
 

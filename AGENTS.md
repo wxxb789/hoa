@@ -123,6 +123,9 @@ commits; the daily [ref sync workflow](.github/workflows/ref-sync.yml) owns them
 ## Generated Artifacts Output
 
 Write all generated HTML reports, dashboards, screenshots, and backing assets into a self-contained
-bundle subfolder under git-ignored `./.tmp-artifacts/<artifact-name>/` — never in repo root or
-source directories. Read [`docs/generated-artifacts.md`](docs/generated-artifacts.md) for the full
-bundle layout rules when generating HTML or visual artifacts.
+bundle subfolder under the configured `artifacts_dir` resolved by `scripts/workspace_paths.py`
+(default: `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/{repo}/{slug}/artifacts`, outside the git
+working tree) — never in repo root, source directories, or repo-internal `.tmp-artifacts/`. Read
+[`docs/generated-artifacts.md`](docs/generated-artifacts.md) and
+[`docs/development-paradigm.md`](docs/development-paradigm.md) for the full 4-way path taxonomy
+(`temp` / `scratch` / `worktree` / `state`) and hygiene rules.

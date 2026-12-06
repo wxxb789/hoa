@@ -180,3 +180,10 @@
 	branch = main
 	ignore = dirty
 	update = none
+[submodule "ref/noodle"]
+	path = ref/noodle
+	url = https://github.com/poteto/noodle
+	branch = main
+	shallow = true
+	update = none
+	ignore = dirty

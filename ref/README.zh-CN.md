@@ -45,6 +45,7 @@ git submodule update --init --checkout --remote --depth 1 ref/<name>
 | [backnotprop/pstack](https://github.com/backnotprop/pstack)（`cursor/plugins/pstack` 的镜像）<br>`ref/pstack` | 工程 skills | Poteto 的约 60 个可独立安装的 AI 驱动开发 Agent Skills：原则类（prove it works、subtract before you add、guard the context window）、architect/arena/swarm、验证 skill 生成器和教学类 skill。 | 一条原则一个 skill，并附明确的依赖表；把仓库检查变成可复用 skill 的 verification-skill 生成器。gdd 从中借鉴很多。 |
 | [Imbad0202/academic-research-skills](https://github.com/Imbad0202/academic-research-skills)<br>`ref/academic-research-skills` | research | 人在回路的学术流水线（deep research、论文写作、审稿、完整性闸门），带引用定位锚点和主张忠实度审计。CC BY-NC 4.0：只借鉴思路，不复制文本。 | 按具名的 AI 研究失败模式清单设置的阶段完整性闸门，以及逐条引用的定位锚点并对照原文核查；供 nana-research 参考。 |
 | [victorchen96/victorchen96.github.io](https://victorchen96.github.io/auto_research/framework.html) (`auto_research/`)<br>`ref/auto_research-site` | 编排 | HTML 展示页加综述 PDF，记录 Deli_AutoResearch：一个长时程自主 agent 协议，以及一条产出 ICLR 风格综述的 5 子 skill 论文写作流水线。 | 三层心跳看门狗（常驻 shell 守卫 / 持久 cron / 会话内 last_seen），加上由 stale_count 驱动的强制结构性转向。 |
+| [poteto/noodle](https://github.com/poteto/noodle)<br>`ref/noodle` | 编排 | Poteto 的开源 AI 软件工程框架，包含 `.agents/skills/` 下 29 个工作流 skill，涵盖调度、规划、执行、对抗式评审、worktree 管理与复盘。 | 与 runtime 无关的方法论（需复现支撑的评审、清晰的 schedule/plan/execute/reflect 边界）已吸收进 HOA/GDD；其 runtime skill 在 `catalog/external-skills.yaml` 中登记为排除项。 |
 
 > 仓库单元格显示上游仓库（带链接），下方是其本地 submodule 路径。有一行是某个
 > 更大 vendor 仓库的子目录——见括号里的路径（`auto_research/`）。
