@@ -1,0 +1,211 @@
+schema_version: 1
+description: >-
+  Curated external-skill manifest across HOA's four upstream skill repositories.
+  Every upstream skill under each source's skill_root must be classified into
+  either `include` or `exclude` (strictly disjoint) with a crisp reason.
+
+sources:
+  pstack:
+    repo: backnotprop/pstack
+    upstream_mirror_of: cursor/plugins/pstack
+    branch: main
+    submodule: ref/pstack
+    skill_root: skills
+    install_source: backnotprop/pstack
+    include:
+      architect: "System architecture design and trade-off analysis for Semi-Auto mode."
+      arena: "Competing independent design exploration before committing to one approach."
+      benchmark-checklist: "Empirical performance measurement discipline."
+      blast-radius: "Map downstream impact before modifying shared interfaces."
+      correct: "Encode repeat mistakes into architecture, types, lints, or tests and delete prose."
+      create-formal-verification-skill: "Generate formal verification skills for high-stakes invariants."
+      create-verification-skill: "Turn repository checks into a reusable single-entry verification skill."
+      figure-it-out: "Autonomous root-cause investigation without blocking on the human."
+      how: "Document how a subsystem actually works grounded in live code."
+      in-your-own-words: "Verify deep comprehension by reconstructing intent without parroting."
+      interrogate: "Adversarial review requiring concrete reproduction or file:line evidence."
+      maintain-formal-verification-skill: "Keep generated formal verification skills aligned with code changes."
+      maintain-verification-skill: "Keep generated repository verification skills aligned with code changes."
+      no-comments: "Delete redundant comments that restate code instead of explaining non-obvious invariants."
+      no-prose: "Audit agent-facing prose, replace enforceable rules with code/lints/tests, and ablate bloat."
+      reframe: "Challenge the problem framing before writing code."
+      sharpen: "Narrow vague requests into falsifiable acceptance criteria."
+      statechart: "Model complex stateful transitions explicitly before implementing."
+      swarm: "Coordinate parallel subagent exploration when slices are genuinely independent."
+      tdd: "Red-green-refactor behavior-driven implementation loop."
+      teach: "Explain complex codebases and invariants concisely."
+      technical-writing: "Clear, evidence-grounded engineering documentation."
+      unslop: "Strip filler and AI writing tells from engineering prose."
+      why: "Record architectural rationale tied to concrete constraints."
+      principle-attack-the-premise: "Core pstack principle: question hidden assumptions before optimizing."
+      principle-boundary-discipline: "Core pstack principle: enforce clean module and trust boundaries."
+      principle-build-the-lever: "Core pstack principle: invest in reusable leverage over one-off toil."
+      principle-encode-lessons-in-structure: "Core pstack principle: move lessons from prose into code/lints/types."
+      principle-exhaust-the-design-space: "Core pstack principle: explore alternatives before locking in."
+      principle-experience-first: "Core pstack principle: verify the actual user-facing surface."
+      principle-explain-the-number: "Core pstack principle: every metric claim must explain how it was measured."
+      principle-fix-root-causes: "Core pstack principle: fix underlying causes rather than symptoms."
+      principle-foundational-thinking: "Core pstack principle: reason from first principles and invariants."
+      principle-guard-the-context-window: "Core pstack principle: keep agent context lean and high-signal."
+      principle-laziness-protocol: "Core pstack principle: avoid speculative work and unnecessary abstraction."
+      principle-make-operations-idempotent: "Core pstack principle: design repeatable, safe-to-rerun operations."
+      principle-migrate-callers-then-delete-legacy-apis: "Core pstack principle: clean cutovers without legacy shims."
+      principle-minimize-reader-load: "Core pstack principle: optimize code and docs for the reader."
+      principle-model-the-domain: "Core pstack principle: make illegal states unrepresentable in types."
+      principle-never-block-on-the-human: "Core pstack principle: gather evidence and decide when safe instead of stalling."
+      principle-outcome-oriented-execution: "Core pstack principle: optimize for verified end-to-end outcomes."
+      principle-prove-it-works: "Core pstack principle: never claim success without running verification."
+      principle-redesign-from-first-principles: "Core pstack principle: simplify broken designs instead of patching layers."
+      principle-separate-before-serializing-shared-state: "Core pstack principle: isolate state ownership before locking."
+      principle-sequence-verifiable-units: "Core pstack principle: break work into independently verifiable steps."
+      principle-subtract-before-you-add: "Core pstack principle: delete deadweight before introducing new code."
+      principle-test-behavior-not-implementation: "Core pstack principle: test public contracts rather than internals."
+      principle-type-system-discipline: "Core pstack principle: push invariants into static types."
+    exclude:
+      automate-me: "Cursor-specific automation bootstrap outside HOA's runtime-agnostic core."
+      bro: "Persona/tone gimmick not needed in engineering workflows."
+      ketchup: "Upstream team-specific catch-up workflow."
+      ketchup-video: "Upstream team-specific video catch-up workflow."
+      make-bot-ui: "Narrow bot-UI generator outside core development paradigm."
+      poteto-help: "pstack-specific help menu redundant with HOA catalog."
+      poteto-mode: "Author-specific global mode toggle; HOA selects individual skills explicitly."
+      recall: "Overlaps with runtime-native memory/recall tools."
+      reflect: "Overlaps with runtime-native memory/reflect tools and HOA retro skills."
+      setup-pstack: "pstack installer script; HOA manages installs via catalog/external-skills.yaml."
+      show-me-your-work: "Redundant with explicit verification evidence and interrogate."
+      typescript-best-practices: "Language-specific style guide; keep language rules in target repo linters."
+
+  compound-engineering-plugin:
+    repo: EveryInc/compound-engineering-plugin
+    branch: main
+    submodule: ref/compound-engineering-plugin
+    skill_root: skills
+    install_source: EveryInc/compound-engineering-plugin
+    include:
+      ce-babysit-pr: "Watch open PRs through CI and review feedback until merge-ready."
+      ce-code-review: "Structured multi-lens code review before shipping."
+      ce-debug: "Disciplined root-cause diagnosis loop for bugs and regressions."
+      ce-optimize: "Measured optimization loop with baseline attribution and variant scoring."
+      ce-pov: "Evidence-backed judgment on external adoption, docs, or competing approaches."
+      ce-resolve-pr-feedback: "Judge PR feedback centrally, apply valid fixes, and verify publication."
+      ce-simplify-code: "Post-implementation simplification pass preserving behavior."
+    exclude:
+      afg: "Autonomous scheduled runner overlapping with GDD full-auto mode and tied to CE compound.yaml."
+      ce-bakeoff: "Overlaps with pstack arena."
+      ce-brainstorm: "Replaced by pstack reframe + sharpen + architect + arena and mattpocock grilling / HOA spec-convergence."
+      ce-commit: "Plain git or host commit tooling suffices; no dedicated skill needed."
+      ce-commit-push-pr: "Standard git/gh workflow; PR lifecycle covered by ce-babysit-pr and ce-resolve-pr-feedback."
+      ce-compound: "Overlaps with pstack correct (encode lessons in code/tests/lints rather than prose logs)."
+      ce-compound-refresh: "Legacy alias for ce-compound."
+      ce-doc-review: "Overlaps with ce-pov and technical-writing / perfect-docs."
+      ce-dogfood: "CE-specific dogfooding flow."
+      ce-explain: "Overlaps with pstack how / why / teach."
+      ce-handoff: "Replaced by HOA/runtime continuity and explicit written contracts."
+      ce-help: "CE plugin help menu."
+      ce-ideate: "Overlaps with pstack reframe + arena."
+      ce-noslop: "Overlaps with pstack unslop and HOA writing."
+      ce-plan: "Overlaps with pstack architect + sharpen and HOA define-goal."
+      ce-polish: "Overlaps with ce-simplify-code and interrogate."
+      ce-product-pulse: "CE-specific product telemetry workflow."
+      ce-promote: "Marketing/channel copy outside core engineering paradigm."
+      ce-proof: "Tied to external Proof markdown service."
+      ce-prototype: "Overlaps with pstack arena and direct empirical prototyping."
+      ce-retro: "Overlaps with HOA hoa-practice-retro and pstack correct."
+      ce-retune: "CE-specific tuning workflow."
+      ce-riffrec-feedback-analysis: "Tied to Riffrec recording tool."
+      ce-setup: "CE-specific compound.yaml setup wizard."
+      ce-strategy: "Product strategy doc template outside daily engineering loop."
+      ce-sweep: "Tied to CE Slack/GitHub/email sweep configuration."
+      ce-test-browser: "Runtime/browser-tool specific; use project's own browser verification."
+      ce-test-xcode: "Apple/Xcode-specific test runner."
+      ce-work: "Overlaps with Semi-Auto TDD/implement loop and GDD full-auto mode."
+      ce-worktree: "Replaced by HOA configurable workspace_paths worktree contract."
+      lfg: "Autonomous end-to-end runner overlapping with GDD full-auto mode."
+      wtf: "CE-specific diagnostic helper overlapping with ce-debug."
+
+  mattpocock-skills:
+    repo: mattpocock/skills
+    branch: main
+    submodule: ref/mattpocock-skills
+    skill_root: skills
+    install_source: mattpocock/skills
+    include:
+      engineering/codebase-design: "Deep-module vocabulary and interface boundary design."
+      engineering/domain-modeling: "Type-driven domain modeling to make invalid states unrepresentable."
+      engineering/improve-codebase-architecture: "Identify deepening opportunities and structural refactors."
+      engineering/wizard: "Generate interactive bash wizards for human-only setup/cutover steps."
+      in-progress/perfect-docs: "Target state and CI-checked docs site structure (Learn/Guides/Reference, checked examples, export coverage); note in-progress provenance."
+      productivity/grilling: "Relentless pre-build interview to stress-test plans and surface hidden edge cases."
+      productivity/writing-for-agents: "Authoring concise, high-signal agent instructions and skills."
+    exclude:
+      engineering/ask-matt: "Author-specific persona skill."
+      engineering/code-review: "Overlaps with ce-code-review and pstack interrogate."
+      engineering/diagnosing-bugs: "Overlaps with ce-debug."
+      engineering/grill-with-docs: "Covered by productivity/grilling + HOA spec-convergence."
+      engineering/implement: "Overlaps with Semi-Auto TDD loop and GDD."
+      engineering/implement-spec: "Overlaps with GDD contract execution."
+      engineering/pr: "Standard gh pr workflow; PR lifecycle covered by ce-babysit-pr."
+      engineering/prototype: "Overlaps with pstack arena and direct empirical prototyping."
+      engineering/research: "Overlaps with direct code exploration and pstack figure-it-out."
+      engineering/retro: "Overlaps with HOA hoa-practice-retro and pstack correct."
+      engineering/setup-matt-pocock-skills: "Upstream installer script; HOA manages installs via manifest."
+      engineering/tdd: "Overlaps with pstack tdd."
+      engineering/to-spec: "Overlaps with HOA spec-convergence and pstack sharpen."
+      engineering/to-tickets: "Issue-tracker ticket breakdown outside core paradigm."
+      engineering/triage: "Issue triage workflow outside core paradigm."
+      engineering/wayfinder: "Repo orientation helper overlapping with pstack how / why."
+      in-progress/chief-of-staff: "Experimental personal assistant workflow outside engineering paradigm."
+      in-progress/claude-handoff: "Claude-Code-specific handoff skill."
+      in-progress/loop-me: "Experimental loop runner overlapping with GDD."
+      in-progress/setup-ts-deep-modules: "TypeScript-specific repo scaffolding."
+      in-progress/software-factory: "Experimental autonomous factory overlapping with GDD."
+      in-progress/writing-beats: "Experimental prose structure helper overlapping with technical-writing."
+      in-progress/writing-fragments: "Experimental prose helper overlapping with unslop."
+      in-progress/writing-shape: "Experimental prose helper overlapping with technical-writing."
+      misc/git-guardrails-claude-code: "Claude-Code-specific hooks; HOA uses runtime-agnostic hygiene scripts."
+      misc/migrate-to-shoehorn: "Narrow migration helper for one external library."
+      misc/scaffold-exercises: "Course/exercise scaffolding outside engineering paradigm."
+      misc/setup-pre-commit: "Repo-specific pre-commit bootstrap."
+      productivity/grill-me: "Superseded by productivity/grilling."
+      productivity/handoff: "Overlaps with HOA/runtime continuity contracts."
+      productivity/teach: "Overlaps with pstack teach."
+      productivity/to-questionnaire: "Overlaps with productivity/grilling."
+      productivity/wait-what: "Informal explanation helper overlapping with pstack how / why."
+
+  noodle:
+    repo: poteto/noodle
+    branch: main
+    submodule: ref/noodle
+    skill_root: .agents/skills
+    install_source: poteto/noodle
+    include: {}
+    exclude:
+      adversarial-review: "Ideology absorbed into HOA/GDD and pstack interrogate; noodle runtime not installed."
+      ast-grep: "Tool-specific helper redundant with runtime ast-grep tooling."
+      brain: "Noodle-runtime memory/knowledge store; not installed."
+      codex: "Noodle-runtime Codex adapter; HOA uses gdd-route-codex."
+      commit: "Noodle-runtime commit wrapper; plain git or gdd.py commit used instead."
+      debugging: "Overlaps with ce-debug and pstack figure-it-out."
+      execute: "Noodle-runtime task execution stage; replaced by GDD implement stage."
+      find-skills: "Noodle-runtime skill discovery; HOA uses its own catalog."
+      frontend-design: "Stack-specific frontend design helper outside core paradigm."
+      go-best-practices: "Language-specific style guide; keep in target repo linters."
+      interaction-design: "Stack-specific UI design helper outside core paradigm."
+      make-interfaces-feel-better: "Stack-specific UI polish helper outside core paradigm."
+      meditate: "Noodle-runtime reflection cycle; replaced by pstack correct and HOA retro."
+      noodle: "Noodle orchestrator entrypoint; orchestrators are opt-in and noodle is not installed."
+      oops: "Noodle-runtime error recovery helper; replaced by ce-debug and pstack correct."
+      plan: "Noodle-runtime planning stage; replaced by pstack architect/sharpen and GDD contract."
+      quality: "Noodle-runtime quality pass; replaced by ce-simplify-code and interrogate."
+      react-best-practices: "Framework-specific style guide; keep in target repo linters."
+      refine: "Noodle-runtime refinement pass; replaced by pstack sharpen."
+      reflect: "Noodle-runtime reflection pass; replaced by pstack correct."
+      review: "Noodle-runtime review stage; replaced by ce-code-review and pstack interrogate."
+      ruminate: "Noodle-runtime deep-thought pass; replaced by pstack reframe and arena."
+      schedule: "Noodle-runtime scheduler; replaced by GDD fixed stage machine."
+      skill-creator: "Overlaps with HOA hoa-skill-create."
+      testing: "Overlaps with pstack tdd and principle-test-behavior-not-implementation."
+      todo: "Noodle-runtime todo tracker; host runtime manages todos."
+      ts-best-practices: "Language-specific style guide; keep in target repo linters."
+      unslop: "Overlaps with pstack unslop."
+      worktree: "Replaced by HOA configurable workspace_paths worktree contract."

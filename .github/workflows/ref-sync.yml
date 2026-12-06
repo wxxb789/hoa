@@ -24,6 +24,21 @@ jobs:
       - name: Advance every ref/ submodule to its upstream branch head
         # --checkout overrides the update = none that keeps installs from cloning ref/.
         run: git submodule update --init --checkout --remote --depth 1 --jobs 8
+      - name: Report external-skills upstream drift
+        # Non-blocking so daily pointer sync still lands; writes an actionable triage table to Job Summary.
+        continue-on-error: true
+        run: |
+          python -m pip install --quiet -r scripts/requirements.txt
+          if ! output=$(python scripts/check_external_skills.py --check-upstream --require-checked-out 2>&1); then
+            echo "$output"
+            {
+              echo "### External Skills Upstream Drift"
+              echo ""
+              echo "$output"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "$output"
       - name: Push changed pointers to main
         run: |
           git add ref
