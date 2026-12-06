@@ -141,8 +141,20 @@ def check_repo_hygiene(
     if check_parent:
         parent = repo_path.parent
         if parent.is_dir():
+            # Configured external destinations (and their ancestors inside parent) are legal,
+            # even if their basename matches a sibling-clutter pattern like `wt-*`.
+            legal_destinations = {
+                Path(res.value).expanduser().resolve()
+                for res in resolved.values()
+            }
             for entry in sorted(parent.iterdir(), key=lambda p: p.name):
                 if entry == repo_path or not entry.is_dir():
+                    continue
+                entry_resolved = entry.resolve()
+                if any(
+                    dest == entry_resolved or entry_resolved in dest.parents
+                    for dest in legal_destinations
+                ):
                     continue
                 if any(fnmatch.fnmatch(entry.name, pat) for pat in PARENT_CLUTTER_PATTERNS):
                     category, replacement = _replacement_for_parent_entry(entry.name, resolved)

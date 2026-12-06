@@ -370,6 +370,23 @@ class CommitTests(unittest.TestCase):
         self.assertIn("move to legal scratch path:", payload["detail"])
         self.assertFalse(payload["committed"])
 
+    def test_commit_refuses_ignored_forbidden_dir_created_by_gate(self):
+        self.write(".gitignore", ".tmp-artifacts/\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "ignore artifacts")
+        self.git("push", "origin", "HEAD:main")
+        self.snapshot()
+        self.write("notes.txt", "changed\n")
+        self.purposes("notes.txt")
+        dirty_gate = self.python_gate(
+            "from pathlib import Path; Path('.tmp-artifacts').mkdir(exist_ok=True); "
+            "Path('.tmp-artifacts/report.html').write_text('x', encoding='utf-8')"
+        )
+
+        payload = self.commit("--result", self.result, "--gate", dirty_gate, code=3, error="WORKSPACE_HYGIENE")
+        self.assertIn(".tmp-artifacts", payload["detail"])
+        self.assertFalse(payload["pushed"])
+
 
 if __name__ == "__main__":
     unittest.main()

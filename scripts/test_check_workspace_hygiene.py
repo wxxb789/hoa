@@ -120,6 +120,46 @@ class CheckWorkspaceHygieneTests(unittest.TestCase):
             self.assertEqual(kinds, {"parent-sibling-clutter"})
             self.assertEqual(len(data["violations"]), 2)
 
+    def test_check_parent_exempts_configured_workspace_destinations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "demo"
+            repo.mkdir()
+            configured_wt = root / "wt-task"
+            configured_wt.mkdir()
+            other_clutter = root / "wt-stray"
+            other_clutter.mkdir()
+
+            proc = self.run_cli(
+                "--repo",
+                str(repo),
+                "--slug",
+                "task",
+                "--check-parent",
+                "--config-root",
+                str(root / "cfg"),
+                "--json",
+                env={"HOA_WORKTREE_ROOT": "{repo_parent}/wt-{slug}"},
+            )
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            offenders = {Path(v["offending_path"]).name for v in data["violations"]}
+            self.assertEqual(offenders, {"wt-stray"})
+
+            # Removing the stray dir leaves only the configured legal destination -> clean.
+            other_clutter.rmdir()
+            ok = self.run_cli(
+                "--repo",
+                str(repo),
+                "--slug",
+                "task",
+                "--check-parent",
+                "--config-root",
+                str(root / "cfg"),
+                env={"HOA_WORKTREE_ROOT": "{repo_parent}/wt-{slug}"},
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
