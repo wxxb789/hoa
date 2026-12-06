@@ -40,9 +40,9 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
-# Matches [label](target) or [label](<target>) with optional title, skipping ![image] syntax?
-# Images with relative paths are also valid local file citations, so include both [..](..) and ![..](..).
-MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+# Matches the start of a Markdown link or image `[label](` / `![label](`.
+# Destinations are parsed with balanced/escaped parenthesis scanning in `_iter_markdown_links`.
+MD_LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 # Explicit repo-relative file citation inside inline code (only when --check-code-citations is enabled).
 CODE_PATH_RE = re.compile(
@@ -246,7 +246,58 @@ def _strip_link_target(raw_target: str) -> str:
             return s[1:end].strip()
     # Strip optional title: `path/to/file.md "title"` or `path/to/file.md 'title'`
     parts = s.split()
-    return parts[0] if parts else ""
+    if not parts:
+        return ""
+    # Unescape backslash-escaped parentheses (`\(`, `\)`) inside Markdown destinations.
+    return parts[0].replace(r"\(", "(").replace(r"\)", ")")
+
+
+def _iter_markdown_links(line: str) -> list[str]:
+    """Extract raw Markdown link destinations from a line, honoring balanced/escaped parentheses."""
+    targets: list[str] = []
+    pos = 0
+    n = len(line)
+    while pos < n:
+        match = MD_LINK_START_RE.search(line, pos)
+        if not match:
+            break
+        i = match.end()
+        if i >= n:
+            break
+        # Angle-bracket destination: `<path with (parens) or spaces>`
+        if line[i] == "<":
+            close_angle = line.find(">", i + 1)
+            if close_angle == -1:
+                pos = i
+                continue
+            close_paren = line.find(")", close_angle + 1)
+            if close_paren == -1:
+                pos = close_angle + 1
+                continue
+            targets.append(line[i:close_paren])
+            pos = close_paren + 1
+            continue
+
+        depth = 1
+        start = i
+        while i < n and depth > 0:
+            ch = line[i]
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        if depth == 0:
+            targets.append(line[start:i])
+            pos = i + 1
+        else:
+            pos = start
+    return targets
 
 
 def _is_external_or_anchor(target: str) -> bool:
@@ -351,8 +402,8 @@ def _check_doc_citations(
         text = path.read_text(encoding="utf-8", errors="replace")
         for lineno, line in _iter_non_fenced_lines(text):
             masked = _mask_inline_code(line)
-            for match in MD_LINK_RE.finditer(masked):
-                target = _strip_link_target(match.group(1))
+            for raw_dest in _iter_markdown_links(masked):
+                target = _strip_link_target(raw_dest)
                 if _is_external_or_anchor(target):
                     continue
                 if PLACEHOLDER_RE.search(target):

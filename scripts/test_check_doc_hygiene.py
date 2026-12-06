@@ -89,6 +89,29 @@ class CheckDocHygieneTests(unittest.TestCase):
             self.assertTrue(data["ok"])
             self.assertEqual(data["findings"], [])
 
+    def test_must_pass_balanced_and_escaped_parentheses_in_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "guide(v2).md").write_text("# Guide v2\n", encoding="utf-8")
+            (root / "README.md").write_text(
+                "\n".join(
+                    [
+                        "# Demo",
+                        "Balanced: [v2](docs/guide(v2).md).",
+                        r"Escaped: [v2 esc](docs/guide\(v2\).md).",
+                        "Angle: [v2 angle](<docs/guide(v2).md>).",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["findings"], [])
+
     def test_must_fail_oversized_agents_md_lines_and_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

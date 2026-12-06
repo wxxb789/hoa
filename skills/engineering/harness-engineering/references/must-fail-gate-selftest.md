@@ -1,6 +1,6 @@
-# Must-Fail Gate Self-Test Pattern
+# Must-Fail Gate Test Pattern
 
-Every programmatic guard or drift gate must prove two things on every CI run:
+A programmatic guard or drift gate should prove two things in its public CLI tests:
 
 1. **Must-fail proof**: a deliberately broken fixture (ideally distilled from a real past
    mistake) causes the gate to exit non-zero and name the exact offending file, line, or key.
@@ -10,10 +10,22 @@ Every programmatic guard or drift gate must prove two things on every CI run:
 A gate that has only been run against a clean repository is unverified — a broken glob,
 regex typo, or silent early return passes forever while providing zero protection.
 
+## Scope & Restraint
+
+- **Default (ordinary gates)**: put must-fail and must-pass cases in a normal public-CLI unit
+  test file (`test_check_<domain>.py`) collected by the test runner (`python -m pytest`). Do
+  not build a custom verification envelope, standalone `--self-test` harness, or self-tests of
+  test infrastructure for reversible checks.
+- **Exception (irreversible-harm gates)**: a dedicated standalone self-test or mutation
+  harness is justified **only** when a fail-open gate causes irreversible harm (for example, an
+  unattended merge gate, destructive retention/deletion, or irreversible production publish).
+  In this repository, the `gdd` merge-gate mutation harness clears that bar; ordinary doc or
+  hygiene checks stay in plain `test_*.py` tests.
+
 ## Contract
 
-For every new or refactored gate script (`check_<domain>.py`), ship a companion test suite
-(`test_check_<domain>.py`) or `--self-test` mode that:
+For a gate script (`check_<domain>.py`), its public CLI tests (`test_check_<domain>.py` — or a
+standalone runner when the gate clears the irreversible-harm bar) should:
 
 - Runs each case in an **isolated temporary directory** (`tempfile.TemporaryDirectory()`),
   never mutating the working tree or depending on host-specific paths.
@@ -23,10 +35,10 @@ For every new or refactored gate script (`check_<domain>.py`), ship a companion 
   **diagnostic contract** (exact rule/kind, offending path/line/key, or structured JSON field)
   so a gate cannot pass a must-fail case by crashing with an unrelated `KeyError` or syntax
   error.
-- Emits a deterministic summary when run as a standalone matrix runner:
-  `PASS N cases (M must-fail, K must-pass)`.
+- When a standalone matrix runner is warranted by the irreversible-harm bar, emits a
+  deterministic summary: `PASS N cases (M must-fail, K must-pass)`.
 
-## Minimal Zero-Dependency Runner Pattern
+## Minimal Zero-Dependency Runner Pattern (Irreversible-Harm Gates)
 
 ```python
 #!/usr/bin/env -S uv run --script
