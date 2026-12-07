@@ -334,7 +334,9 @@ def start(args):
     schema = args.schema and os.path.abspath(os.path.expanduser(args.schema))
     if schema and not isinstance(support.read_json(schema), dict):
         raise RuntimeError(f"--schema {schema} is not a readable JSON object")
-    agent = setting("HOA_ORCA_AGENT") or setting("GDD_AGENT") or "omp"
+    # The dispatcher's resolved selection (a flag or run-plan field) wins over the
+    # adapter's own default; HOA_ORCA_AGENT serves direct adapter use.
+    agent = setting("GDD_AGENT") or setting("HOA_ORCA_AGENT") or "omp"
     environment = setting("HOA_ORCA_ENVIRONMENT", "local")
     item, run = setting("HOA_ORCA_ITEM") or "", setting("HOA_ORCA_RUN") or ""
     keep_open = (setting("HOA_ORCA_KEEP_OPEN") or "").lower() in ("1", "true", "yes", "on")

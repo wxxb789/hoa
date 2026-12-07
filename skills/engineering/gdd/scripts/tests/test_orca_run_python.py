@@ -284,6 +284,11 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--agent") + 1], "cursor")
         self.assertEqual(argv[argv.index("--item") + 1], "12")
         self.assertIn("--keep-open", argv)
+        self.start(name="dispatched-agent", env=dict(self.env, PATH=str(self.home / "empty-bin"),
+                                                     GDD_AGENT="omp-dispatched"))
+        dispatched = self.dispatch_calls("worker-start")[2]
+        self.assertEqual(dispatched[dispatched.index("--agent") + 1], "omp-dispatched",
+                         "an explicit dispatcher selection beats the adapter default")
 
     def test_each_orca_worker_state(self):
         # Complete worker_dispatches.state enum, not inferred aliases.

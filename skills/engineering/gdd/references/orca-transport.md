@@ -12,7 +12,7 @@ resolved, never the remaining literal arguments. Every optional knob is
 | Variable | Meaning | Default |
 |---|---|---|
 | `HOA_ORCA_ENVIRONMENT` | Orca server selector passed to every verb; `local` pins this machine | `local` |
-| `HOA_ORCA_AGENT` | Orca agent id; `GDD_AGENT` then `omp` when unset | `omp` |
+| `HOA_ORCA_AGENT` | Orca agent id for direct adapter use; the dispatcher's resolved `GDD_AGENT` wins, then `omp` | `omp` |
 | `HOA_ORCA_ITEM` | `--item N` for a worker started from a bot's own chat | none |
 | `HOA_ORCA_RUN` | `--run R` to bind the worker to an existing Run | none |
 | `HOA_ORCA_KEEP_OPEN` | `1`/`true`/`yes`/`on` keeps the worker's chat after it finishes | off |
