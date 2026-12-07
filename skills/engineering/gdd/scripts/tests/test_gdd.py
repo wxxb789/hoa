@@ -268,6 +268,28 @@ class LaunchTests(GddCase):
         self.assertEqual(failed.returncode, 3)
         self.assertIn("OMP compatibility flags", failed.stderr)
 
+        # Ambient GDD_PROFILE from config/env is skipped for non-bundled launchers (e.g. Paseo).
+        custom_launcher = os.path.join(self.tmp, "paseo-like.py")
+        custom_args = os.path.join(self.tmp, "paseo-like-args.json")
+        write(custom_launcher, "\n".join([
+            "import json, os, sys",
+            "from datetime import datetime",
+            f"with open({custom_args!r}, 'w', encoding='utf-8') as f: json.dump(sys.argv[1:], f)",
+            "name = sys.argv[sys.argv.index('--name') + 1]",
+            "run_dir = os.path.join(os.environ['GDD_RUN_ROOT'], datetime.now().strftime('%Y-%m-%d'), name)",
+            "os.makedirs(run_dir, exist_ok=True)",
+            "with open(os.path.join(run_dir, 'state.json'), 'w', encoding='utf-8') as f:",
+            "    json.dump({'name': name, 'state': 'done', 'exit': 0, 'cwd': os.getcwd(),",
+            "               'started': '2024-01-01T00:00:00+00:00', 'ended': '2024-01-01T00:01:00+00:00',",
+            "               'duration_s': 1.0}, f)",
+            "print(f'started: {name}')",
+            "print(f'run dir: {run_dir}')",
+        ]) + "\n")
+        done = self.stage("implement", "--wait", "--force", "--launcher", custom_launcher,
+                          env={"GDD_PROFILE": "work"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("--profile", json.loads(read(custom_args)))
+
     def test_report_only_stage_keeps_the_supplied_head(self):
         write(os.path.join(self.repo, "b.txt"), "b\n")
         moved = self.commit("moved on")

@@ -1231,10 +1231,12 @@ def cmd_stage(args):
     )
     profile_explicit = args.profile is not None or bool(role.get("profile"))
     profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE"))
-    # Ambient GDD_PROFILE (env/config) applies only when the target route is omp (or omitted,
-    # which defaults to omp). An explicit --profile flag or role.profile is always forwarded so
-    # an unsupported route fails clearly rather than silently ignoring the override.
-    if profile and not profile_explicit and agent and agent != "omp":
+    # Ambient GDD_PROFILE (env/config) applies only when using the bundled headless runner
+    # targeting omp (or omitted agent, which defaults to omp) — never for custom/Paseo
+    # launchers or non-omp routes. An explicit --profile flag or role.profile is always
+    # forwarded so an unsupported launcher or route fails clearly.
+    using_bundled_runner = os.path.realpath(launcher) == os.path.realpath(DEFAULT_LAUNCHER)
+    if profile and not profile_explicit and (not using_bundled_runner or (agent and agent != "omp")):
         profile = None
     if isinstance(max_time, (int, float)) and not isinstance(max_time, bool):
         max_time = forwarded_duration(max_time)
