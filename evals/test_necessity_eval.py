@@ -50,9 +50,9 @@ if RUNTIME == "pi":
         {"report-claim-audit"} if HAS_SKILL else set()
     )
     assert json.loads((agent / "models.json").read_text(encoding="utf-8")) == {
-        "providers": {"tencent-litellm": PI_CONFIG}}
+        "providers": {"example-provider": PI_CONFIG}}
     assert json.loads((agent / "auth.json").read_text(encoding="utf-8")) == {
-        "tencent-litellm": PI_AUTH}
+        "example-provider": PI_AUTH}
     assert os.environ["PI_STUB_HEADER"] == "private-pi-header"
     assert "OTHER_PI_KEY" not in os.environ
     assert "ANTHROPIC_AUTH_TOKEN" not in os.environ
@@ -248,7 +248,7 @@ def run_stub(argv, constants, *, cwd, env, input_text):
 
 PI_CONFIG = {"baseUrl": "https://pi.invalid/v1", "apiKey": "private-pi-model-key",
              "headers": {"X-Stub": "${PI_STUB_HEADER}"}, "api": "openai-completions",
-             "models": [{"id": "deepseek-v4.1-flash-fast"}, {"id": "stub-model"}]}
+             "models": [{"id": "example-model"}, {"id": "stub-model"}]}
 PI_AUTH = {"type": "api_key", "key": "private-pi-auth-key"}
 
 
@@ -288,10 +288,10 @@ command = "do-not-run"
         agent = outside / ".pi" / "agent"
         agent.mkdir(parents=True)
         (agent / "models.json").write_text(json.dumps({"providers": {
-            "tencent-litellm": PI_CONFIG, "other": {"apiKey": "$OTHER_PI_KEY"},
+            "example-provider": PI_CONFIG, "other": {"apiKey": "$OTHER_PI_KEY"},
         }}), encoding="utf-8")
         (agent / "auth.json").write_text(json.dumps({
-            "tencent-litellm": PI_AUTH, "other": {"type": "api_key", "key": "unrelated-pi-auth"},
+            "example-provider": PI_AUTH, "other": {"type": "api_key", "key": "unrelated-pi-auth"},
         }), encoding="utf-8")
         for name in ("settings.json", "extensions", "sessions", "skills"):
             (agent / name).write_text("do not copy", encoding="utf-8")
@@ -330,7 +330,7 @@ command = "do-not-run"
         score = next(scores) if scores is not None and arm else (42 if has_skill else 0)
         constants = (runtime, mode, has_skill, is_terse, shell, load, leak, fake_load and has_skill,
                      score, control_path, str(runner.SKILLS), response, PI_CONFIG, PI_AUTH,
-                     f"tencent-litellm/{'stub-model' if pi_override else 'deepseek-v4.1-flash-fast'}",
+                     f"example-provider/{'stub-model' if pi_override else 'example-model'}",
                      "high" if pi_override == "thinking" else "max", failure)
         if arm and failure == "timeout":
             raise runner.subprocess.TimeoutExpired(argv, kwargs["timeout"])
@@ -345,7 +345,10 @@ command = "do-not-run"
     results = tmp_path / "results"
     argv = ["runner", str(task), "--runtime", runtime, "--mode", mode, f"--{runtime}", sys.executable,
             "--results", str(results), "--repeats", str(repeats)]
-    if runtime != "pi" or pi_override:
+    if runtime == "pi":
+        argv.extend(("--pi-provider", "example-provider",
+                     "--model", "stub-model" if pi_override else "example-model"))
+    else:
         argv.extend(("--model", "stub-model"))
     if pi_override == "thinking":
         argv.extend(("--thinking", "high"))
@@ -393,7 +396,7 @@ def test_three_arm_results_and_process_isolation(tmp_path, monkeypatch, runtime,
         assert "private-token" not in report.read_text(encoding="utf-8")
         assert "private-header" not in report.read_text(encoding="utf-8")
     elif runtime == "pi":
-        assert record["model"] == "tencent-litellm/deepseek-v4.1-flash-fast"
+        assert record["model"] == "example-provider/example-model"
         assert record["thinking"] == "max"
         run = record["runs"]["skill"][0]
         assert run["usage"] == {"input_tokens": 24, "output_tokens": 6, "cache_read_tokens": 16,
@@ -413,7 +416,7 @@ def test_pi_natural_skill_discovery_and_overrides(tmp_path, monkeypatch, overrid
     assert runner.main() == 0
     report, = results.glob("*.json")
     record = json.loads(report.read_text(encoding="utf-8"))
-    assert record["model"] == "tencent-litellm/stub-model"
+    assert record["model"] == "example-provider/stub-model"
     assert record["thinking"] == ("high" if override == "thinking" else "max")
     assert record["runs"]["skill"][0]["skill_loaded"]
 
@@ -440,12 +443,59 @@ def test_pi_rejects_credential_commands_before_launch(tmp_path, monkeypatch, cap
     results, seen = setup_trial(tmp_path, monkeypatch, runtime="pi", repeats=1)
     auth_file = tmp_path / "outside/.pi/agent/auth.json"
     auth_file.write_text(json.dumps({
-        "tencent-litellm": {"type": "api_key", "key": "!never-run-private-command"},
+        "example-provider": {"type": "api_key", "key": "!never-run-private-command"},
     }), encoding="utf-8")
     assert runner.main() == 2
     assert not seen
     assert not results.exists()
     assert "never-run-private-command" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("flags", "env", "expected"), [
+    (["--pi-provider", "example-provider", "--model", "example-model"], {},
+     ("example-provider", "example-provider/example-model")),
+    (["--model", "example-provider/example-model"], {},
+     ("example-provider", "example-provider/example-model")),
+    (["--pi-provider", "example-provider"], {"HOA_EVAL_PI_MODEL": "example-model"},
+     ("example-provider", "example-provider/example-model")),
+    (["--model", "example-model"], {"HOA_EVAL_PI_PROVIDER": "example-provider"},
+     ("example-provider", "example-provider/example-model")),
+])
+def test_pi_provider_and_model_resolve_from_flags_or_environment(
+        tmp_path, monkeypatch, flags, env, expected):
+    for key in ("HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    seen = {}
+    monkeypatch.setattr(runner, "run_eval", lambda args: seen.update(vars(args)) or 0)
+    monkeypatch.setattr(runner.shutil, "which", lambda _name: str(tmp_path / "pi.exe"))
+    monkeypatch.setattr(sys, "argv", ["runner", str(tmp_path / "task.json"), "--runtime", "pi", *flags])
+    assert runner.main() == 0
+    assert (seen["pi_provider"], seen["model"]) == expected
+
+
+def test_pi_without_provider_or_model_names_the_flag(tmp_path, monkeypatch, capsys):
+    for key in ("HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(runner, "run_eval", lambda _args: pytest.fail("launched without a provider"))
+    monkeypatch.setattr(sys, "argv", ["runner", str(tmp_path / "task.json"), "--runtime", "pi"])
+    with pytest.raises(SystemExit) as exit_info:
+        runner.main()
+    assert exit_info.value.code == 2
+    error = capsys.readouterr().err
+    assert "--pi-provider" in error and "HOA_EVAL_PI_PROVIDER" in error
+
+
+def test_pi_rejects_a_provider_that_disagrees_with_the_model(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("HOA_EVAL_PI_PROVIDER", raising=False)
+    monkeypatch.setattr(runner, "run_eval", lambda _args: pytest.fail("launched with conflicting targets"))
+    monkeypatch.setattr(sys, "argv", ["runner", str(tmp_path / "task.json"), "--runtime", "pi",
+                                      "--pi-provider", "example-provider", "--model", "other/model"])
+    with pytest.raises(SystemExit) as exit_info:
+        runner.main()
+    assert exit_info.value.code == 2
+    assert "disagrees" in capsys.readouterr().err
 
 
 def test_redact_windows_paths_and_credentials(monkeypatch):

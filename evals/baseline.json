@@ -4,7 +4,7 @@
   "effort": "low",
   "passed": 36,
   "total": 36,
-  "judge_endpoint_host": "127.0.0.1:4141",
+  "judge_endpoint_host": "loopback",
   "generated_at": "2026-11-21T02:20:01Z",
   "per_case": [
     {

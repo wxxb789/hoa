@@ -366,32 +366,62 @@ def codex_trace(_args, events, skill_file, workspace, skill_text):
     return result, list(calls.values())
 
 
-PI_PROVIDER = "tencent-litellm"
-PI_DEFAULT_MODEL = f"{PI_PROVIDER}/deepseek-v4.1-flash-fast"
+PI_ENV_PROVIDER = "HOA_EVAL_PI_PROVIDER"
+PI_ENV_MODEL = "HOA_EVAL_PI_MODEL"
 PI_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)")
 
 
-def pi_provider(model=None):
+def pi_target(provider=None, model=None):
+    """Resolve the Pi provider and full `<provider>/<model>` id from flags or environment.
+
+    A `--model` that carries a `/` names its own provider, so `--pi-provider` is
+    optional then. Without either source the error names the flag and variable.
+    """
+    provider = (provider or os.environ.get(PI_ENV_PROVIDER) or "").strip()
+    model = (model or os.environ.get(PI_ENV_MODEL) or "").strip()
+    prefix, slash, model_id = model.partition("/")
+    if not slash:
+        model_id = model
+    if provider and slash and prefix != provider:
+        raise ValueError(f"--model provider {prefix!r} disagrees with --pi-provider {provider!r}")
+    if not provider:
+        if not slash:
+            raise ValueError(f"a Pi run needs its provider: pass --pi-provider or set {PI_ENV_PROVIDER}, "
+                             "or pass --model as <provider>/<model>")
+        provider = prefix
+    if not model_id:
+        raise ValueError(f"a Pi run needs its model: pass --model or set {PI_ENV_MODEL}")
+    if ":" in model_id:
+        raise ValueError("Pi --model must not carry a thinking suffix; use --thinking")
+    return provider, f"{provider}/{model_id}"
+
+
+def pi_provider(provider, model=None):
+    """The files, credential environment names and secrets one Pi provider contributes.
+
+    `model` is a full `<provider>/<model>` id or a bare model id; when given, only
+    that model entry travels into the trial.
+    """
     home = Path.home() / ".pi" / "agent"
     models = home / "models.json"
-    provider = json.loads(models.read_text(encoding="utf-8")).get("providers", {}).get(PI_PROVIDER)
-    if not provider:
-        raise ValueError(f"{models.name}: missing providers.{PI_PROVIDER}")
+    entry = json.loads(models.read_text(encoding="utf-8")).get("providers", {}).get(provider)
+    if not entry:
+        raise ValueError(f"{models.name}: missing providers.{provider}")
     if model is not None:
-        model_id = model.split("/", 1)[1]
-        selected = [entry for entry in provider.get("models", ()) if entry["id"] == model_id]
+        model_id = model.partition("/")[2] or model
+        selected = [candidate for candidate in entry.get("models", ()) if candidate["id"] == model_id]
         if len(selected) != 1:
-            raise ValueError(f"{models.name}: expected one model entry for {model}")
-        provider["models"] = selected
-        if "modelOverrides" in provider:
-            provider["modelOverrides"] = {key: value for key, value in provider["modelOverrides"].items()
-                                          if key == model_id}
-    files = {"models.json": {"providers": {PI_PROVIDER: provider}}}
+            raise ValueError(f"{models.name}: expected one model entry for {provider}/{model_id}")
+        entry["models"] = selected
+        if "modelOverrides" in entry:
+            entry["modelOverrides"] = {key: value for key, value in entry["modelOverrides"].items()
+                                       if key == model_id}
+    files = {"models.json": {"providers": {provider: entry}}}
     auth_file = home / "auth.json"
-    auth = json.loads(auth_file.read_text(encoding="utf-8")).get(PI_PROVIDER) if auth_file.is_file() else None
+    auth = json.loads(auth_file.read_text(encoding="utf-8")).get(provider) if auth_file.is_file() else None
     credentials, secrets = set(), set()
     if auth is not None:
-        files["auth.json"] = {PI_PROVIDER: auth}
+        files["auth.json"] = {provider: auth}
         secrets.update(argument_strings({key: value for key, value in auth.items() if key != "type"}))
 
     def credential(match):
@@ -399,12 +429,12 @@ def pi_provider(model=None):
         credentials.add(key)
         return os.getenv(key, match[0])
 
-    for config in (provider, *provider.get("models", ()), *provider.get("modelOverrides", {}).values(),
+    for config in (entry, *entry.get("models", ()), *entry.get("modelOverrides", {}).values(),
                    {"apiKey": (auth or {}).get("key")}):
         secrets.update(argument_strings(config.get("baseUrl")))
         for value in argument_strings([config.get("apiKey"), config.get("headers")]):
             if value.startswith("!"):
-                raise ValueError(f"{PI_PROVIDER}: Pi credential commands are not supported in isolated trials")
+                raise ValueError(f"{provider}: Pi credential commands are not supported in isolated trials")
             secrets.add(value)
             if value.startswith(("$$", "$!")):
                 secrets.add(value[1:])

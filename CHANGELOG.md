@@ -6,6 +6,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-08
 
+- Evaluations: `run_necessity_eval.py` and `setup_pi_wsl.py` take the Pi provider
+  and model from `--pi-provider` / `--model` or `HOA_EVAL_PI_PROVIDER` /
+  `HOA_EVAL_PI_MODEL`, inferring the provider from `<provider>/<model>`; the
+  hard-coded provider, model, and localhost baseline endpoint are gone from the
+  public surface.
+- README: add a 60-second quick start; `docs/gdd.md` documents local-first
+  headless delivery, the opt-in native Orca adapter and its `HOA_ORCA_*`
+  settings, and route selection across Claude Code, Codex, Copilot, DeepSeek
+  Harness, Omo, OpenCode, OMP, and Pi.
 - `hoa` decisions: add native Google Gemini Decisions (`gemini-decisions`,
   `POST /v1beta/decisions`, `x-goog-api-key`) and TypeSafe System One
   (`systemone`, `POST /v1/systemone`, Bearer) wire protocols with the shared

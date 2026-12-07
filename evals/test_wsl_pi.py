@@ -60,10 +60,10 @@ def test_boundary_failure_prevents_all_trials(monkeypatch, tmp_path):
         return subprocess.CompletedProcess(command, 78, "", "must not echo private diagnostics")
 
     monkeypatch.setattr(runner, "run_process", process)
-    monkeypatch.setattr(runner, "pi_provider", lambda _model: ({}, (), ()))
+    monkeypatch.setattr(runner, "pi_provider", lambda *_args: ({}, (), ()))
     monkeypatch.setattr(runner, "trial", lambda *_args: pytest.fail("launched a trial after a boundary failure"))
     args = Namespace(task=runner.EVALS / "tasks/set-b/ghc-search.json", runtime="pi", mode="natural",
-                     model=runner.PI_DEFAULT_MODEL,
+                     pi_provider="example-provider", model="example-provider/example-model",
                      thresholds=runner.EVALS / "necessity-thresholds.json", results=tmp_path,
                      wsl_pi=wsl_pi.WslPi(process, "wsl.exe", "Ubuntu", tmp_path))
     with pytest.raises(OSError, match=wsl_pi.BOUNDARY):

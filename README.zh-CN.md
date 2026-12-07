@@ -9,6 +9,27 @@ hoa 是一套面向 AI coding agent 的开放 skill 集合：可直接获取 Cla
 或用 [`npx skills`](https://github.com/vercel-labs/skills) 将它们安装到 Codex、OpenCode、
 Pi 等 runtime，也可使用 [gdd 做 goal-driven delivery](docs/gdd.zh-CN.md)。
 
+## 60 秒快速开始
+
+1. **先选模式。**半自动模式（Semi-Auto）适合日常增量开发，人始终在环路中；
+   全自动模式（GDD）把一项书面、可机器检查的增量交给分阶段 agent run。
+   见[开发范式](docs/development-paradigm.zh-CN.md)。
+2. **安装 skill 与 CLI。**`npx skills add wxxb789/hoa -g -s '*' -y` 安装全部通用
+   skill（`-s <name>` 只装一个）；`uv tool install git+https://github.com/wxxb789/hoa`
+   安装 `hoa` CLI，也可免安装直接运行：
+   `uvx --from git+https://github.com/wxxb789/hoa hoa decide --help`。
+3. **配置一个决策模型。**设置 `HOA_DECISION_PROVIDER=openai`、`gemini` 或 `typesafe`，
+   以及对应的 `OPENAI_API_KEY`、`GEMINI_API_KEY` 或 `TYPESAFE_API_KEY`；
+   `hoa decide --check` 打印解析后的 endpoint，未配置时直接报错。
+   不做模型判定的 skill 无需此项。
+4. **本地运行 GDD，或按需接入编排器。**GDD 默认纯本地 headless 运行，零编排器开销：
+   安装 `gdd` 和一个 route skill，再用
+   `GDD_AGENT=omp|codex|claude|pi|opencode|dsh|omo|copilot` 选择 CLI。Orca（原生，
+   [`adapters/orca-run.py`](skills/engineering/gdd/scripts/adapters/orca-run.py) 加
+   `HOA_ORCA_*`）与 Paseo（
+   [`paseo-run.py`](skills/engineering/gdd/scripts/adapters/paseo-run.py)）都是严格
+   opt-in 的适配器。见 [gdd](docs/gdd.zh-CN.md)。
+
 ## 安装 agent skills
 
 从[目录](index.zh-CN.md#编目)挑选 skill，然后使用[安装指南](index.zh-CN.md#安装)
