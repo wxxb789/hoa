@@ -310,7 +310,9 @@ class RunSupervisors:
         launch = _Launch(runner, run_dir, cwd, env, state, launcher, executable)
         strategy = self._strategies.get(mode, self._strategies["windows"])
         state["detach"] = mode
-        if state.get("backend") != "paseo":
+        if not state.get("execution_owner"):
+            # A headless run records its supervisor; an external adapter's backend
+            # names the orchestrator and stays descriptive metadata.
             state["backend"] = mode
         target = strategy.target(launch) if strategy.target else None
         if target:

@@ -40,12 +40,14 @@ model routing; hiding does not grant authorization. See the
 [transport contract](../skills/engineering/gdd/references/transport.md) for configuration,
 answer retrieval, completion rules, and platform evidence.
 
-## Native Paseo transport
+## Orchestrator adapters
 
-Explicitly point `GDD_LAUNCHER` at the bundled `paseo-run.py` to run stages as
-native Paseo agents. This option requires a reachable daemon. Reachability
-never changes the selected launcher automatically. The transport contract
-documents native and headless platform evidence separately.
+Explicitly point `GDD_LAUNCHER` at the bundled `orca-run.py` or `paseo-run.py`
+to run stages as workers of that orchestrator. Each option requires a
+reachable server, and reachability never changes the selected launcher
+automatically. The adapters are opt-in: a default headless run records no
+orchestrator state and reads none of their transport documentation. The
+transport contract documents native and headless platform evidence separately.
 
 ## Optional Paseo GDD Observer
 

@@ -129,6 +129,6 @@ failure. Launcher contract, artifacts, recovery and liveness: [`references/trans
   (merge gate), `review-evidence.py` (full report evidence generator), `watch-pr-checks.py`
   (bounded CI poller with infra-only rerun),
   `agent_run.py` (bundled cross-platform headless runner, one for every agent CLI),
-  `adapters/paseo-run.py` (opt-in native Paseo launcher), `tests/test_gdd.py` (dispatch and ledger),
+  `adapters/{orca,paseo}-run.py` (opt-in orchestrator launchers), `tests/test_gdd.py` (dispatch and ledger),
   `tests/test_agent_run.py` (the runner suite that runs on any platform),
   `tests/test_watch_pr_checks.py` (the CI watcher's state machine, against a scripted `gh`).

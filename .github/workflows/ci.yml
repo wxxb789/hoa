@@ -146,6 +146,7 @@ jobs:
           skills/engineering/gdd/scripts/tests/test_gdd.py
           skills/engineering/gdd/scripts/tests/test_no_window.py
           skills/engineering/gdd/scripts/tests/test_paseo_run_python.py
+          skills/engineering/gdd/scripts/tests/test_orca_run_python.py
           skills/engineering/gdd/scripts/tests/test_watch_pr_checks.py
           skills/engineering/gdd/scripts/tests/test_route_loading.py
           skills/engineering/gdd-route-cc/scripts/tests

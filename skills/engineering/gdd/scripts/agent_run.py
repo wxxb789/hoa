@@ -40,10 +40,12 @@ import stage_result
 from run_gc import RunGC, gc_claiming as gc_claiming
 from run_process import (
     DATE_RE,
+    EXTERNAL_OWNER as EXTERNAL_OWNER,
     PID_KEYS,
     STATES,
     STOP_WAIT_SECONDS,
     RunProcess,
+    externally_owned as externally_owned,
     group_alive as group_alive,
     identity_matches,
     is_starting,
@@ -519,7 +521,7 @@ def effective_state(run_dir):
         return state, False
     if state.get("state") not in STATES:
         return state, False
-    if state.get("backend") == "paseo" or state.keys().isdisjoint(PID_KEYS):
+    if externally_owned(state) or state.keys().isdisjoint(PID_KEYS):
         return state, False  # another launcher's run: its liveness is not ours to settle
     if is_starting(state) and not (Path(run_dir, ".supervisor-started").exists() and missing_tmux_session(state)):
         return state, False
@@ -667,8 +669,10 @@ def start_locked(args, spec, slug, cwd, run_dir, command, prompt, max_time, mode
     previous = find_run(slug)
     if previous:
         state, _ = effective_state(previous)
-        if state.get("backend") == "paseo" and state.get("state") in ("running", "unknown"):
-            die(f"start: native Paseo run '{slug}' is unresolved; use the Paseo adapter")
+        if externally_owned(state) and state.get("state") in ("running", "unknown"):
+            owner = state.get("backend") or EXTERNAL_OWNER
+            die(f"start: run '{slug}' is owned by an external {owner} adapter and is unresolved; "
+                f"use that adapter's status and kill commands")
         live = not os.path.exists(os.path.join(previous, "finalized")) and (run_alive(previous, state) or is_starting(state))
         if live and not args.replace:
             die(f"start: run '{slug}' is still running (pid {state.get('pid')}/{state.get('agent_pid')}; use --replace)")

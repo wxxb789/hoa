@@ -362,12 +362,59 @@ class LineageTests(GddCase):
         [run_dir] = self.run_dirs()
         self.assertEqual(self.lineage(run_dir), {"goal": "0001", "stage": "implement"})
 
-    def test_lineage_sidecar_records_inherited_parent_agent(self):
+    def test_inherited_paseo_environment_is_ignored_by_core(self):
         done = self.stage("implement", "--wait", env={"PASEO_AGENT_ID": "selftest-parent.01"})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         [run_dir] = self.run_dirs()
+        self.assertEqual(self.lineage(run_dir), {"goal": "0001", "stage": "implement"},
+                         "a headless dispatch must not read PASEO_AGENT_ID")
+
+    def test_lineage_sidecar_keeps_fields_a_launcher_wrote(self):
+        # A native adapter writes its own fields (Paseo's `parentAgentId`); the
+        # dispatcher merges goal and stage without probing that adapter's environment.
+        launcher = os.path.join(self.tmp, "lineage-launcher.py")
+        write(launcher, "\n".join([
+            "import json, os, sys",
+            "from datetime import datetime",
+            "name = sys.argv[sys.argv.index('--name') + 1]",
+            "run_dir = os.path.join(os.environ['GDD_RUN_ROOT'], datetime.now().strftime('%Y-%m-%d'), name)",
+            "os.makedirs(run_dir, exist_ok=True)",
+            "state = {'name': name, 'state': 'done', 'exit': 0, 'cwd': os.getcwd(),",
+            "         'started': '2024-01-01T00:00:00+00:00', 'ended': '2024-01-01T00:01:00+00:00',",
+            "         'duration_s': 1.0}",
+            "with open(os.path.join(run_dir, 'state.json'), 'w', encoding='utf-8') as f:",
+            "    json.dump(state, f)",
+            "with open(os.path.join(run_dir, 'lineage.json'), 'w', encoding='utf-8') as f:",
+            "    json.dump({'parentAgentId': 'adapter-parent'}, f)",
+            "print(f'started: {name}')",
+            "print(f'run dir: {run_dir}')",
+        ]) + "\n")
+        done = self.stage("implement", "--wait", "--launcher", launcher)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        [run_dir] = self.run_dirs()
         self.assertEqual(self.lineage(run_dir), {"goal": "0001", "stage": "implement",
-                                                 "parentAgentId": "selftest-parent.01"})
+                                                 "parentAgentId": "adapter-parent"})
+
+    def test_lineage_never_reads_an_orchestrator_environment(self):
+        import gdd
+
+        seen = []
+
+        class Probe(dict):
+            def get(self, key, default=None):
+                seen.append(key)
+                return super().get(key, default)
+
+        root = os.path.join(self.tmp, "probe-runs")
+        name = "workrepo-0001-implement"
+        target = os.path.join(root, "2024-02-29", name)
+        os.makedirs(target)
+        with mock.patch.object(os, "environ", Probe(os.environ)):
+            gdd.write_lineage_sidecar(root, name, target, "0001", "implement")
+        self.assertEqual(json.loads(read(os.path.join(target, "lineage.json"))),
+                         {"goal": "0001", "stage": "implement"})
+        self.assertEqual([key for key in seen if key.startswith(("PASEO_", "ORCA_", "HOA_ORCA_"))], [],
+                         "core must not probe an orchestrator's environment")
 
     def test_lineage_sidecar_outside_run_root_warns_and_still_records(self):
         outside = os.path.join(self.tmp, "outside", "workrepo-0001-implement")

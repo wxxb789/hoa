@@ -59,7 +59,7 @@ class RunnerCase(unittest.TestCase):
         self.record = os.path.join(self.tmp, "record.json")
         self.prompt = os.path.join(self.tmp, "prompt.md")
         write(self.prompt, PROMPT)
-        drop = ("GDD_", "STUB_", "DSH_", "OMP_")
+        drop = ("GDD_", "STUB_", "DSH_", "OMP_", "PASEO_", "ORCA_", "HOA_ORCA_")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
         # A detached auto-GC child cannot be joined, and it writes into the root while teardown
         # deletes it; GC behaviour is covered by suites that run `_gc` in the foreground.

@@ -5,7 +5,7 @@ description: >-
   resume from a saved stage ledger. Hand a bounded patch or review to a CLI agent with a written brief and isolated
   checkout; compare independent coding assistants in separate worktrees and check changes before integration.
 metadata:
-  revision: "44"
+  revision: "45"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -102,7 +102,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_TASK_ROOT` | task/state root | `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks` |
 | `GDD_RUN_ROOT` | launcher run root | `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs` |
 | `GDD_SKILLS_ROOT` | override the headless runner's route discovery root | lexical sibling skills root |
-| `GDD_LAUNCHER`, `GDD_AGENT`, `GDD_PROFILE` | explicit launcher/agent/OMP-profile selection (`GDD_PROFILE` applies only to `omp` unless passed explicitly) | bundled `scripts/agent_run.py`, agent `omp` (`gdd-route-omp`), no profile; native Paseo via `scripts/adapters/paseo-run.py` |
+| `GDD_LAUNCHER`, `GDD_AGENT`, `GDD_PROFILE` | launcher/agent/OMP-profile selection (`GDD_PROFILE` applies only to `omp` unless passed explicitly) | bundled `scripts/agent_run.py`, agent `omp` (`gdd-route-omp`), no profile; opt-in orchestrator adapters live in `scripts/adapters/{orca,paseo}-run.py` and their transport docs are read only when selected |
 | `GDD_RUN_DETACH` | detach mode: `auto`, `systemd`, `launchd`, `setsid`, `windows`, or environment-only `tmux` / `herdr` | `auto` (Linux user unit, macOS LaunchAgent, POSIX double fork, or native Windows) |
 | `GDD_TEMPLATES` | stage-template root | the bundled `references/stage-templates` |
 | `GDD_GOAL_GLOB` | goal-contract glob | `docs/goals/*<goal>*.md` |
@@ -115,6 +115,6 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 Run bundled scripts with `uv run <path>` (if a script command fails, read [references/troubleshooting.md](references/troubleshooting.md)).
 
 Read [`references/transport.md`](references/transport.md) before selecting or dispatching a launcher:
-it covers installed headless routes, native Paseo, artifact polling, and platform-specific evidence.
-Native stages are Paseo agents and require a reachable daemon; never substitute routes by reachability.
-Missing state/agents and an unreachable daemon are unknown, never success; headless evidence is not native evidence.
+it covers installed headless routes, the opt-in orchestrator adapters, artifact polling, and
+platform-specific evidence. Never substitute routes by reachability. Missing state/agents and an
+unreachable orchestrator are unknown, never success; headless evidence is not native evidence.

@@ -428,6 +428,20 @@ sys.exit(agent_run.main())
             write(os.path.join(run_dir, "state.json"), raw if raw is not None else json.dumps(state))
         return run_dir
 
+    def test_headless_run_ignores_orchestrator_environment_and_writes_no_sidecar(self):
+        env = {"PASEO_AGENT_ID": "sentinel-parent", "PASEO_WORKSPACE_ID": "sentinel-workspace",
+               "ORCA_ENVIRONMENT": "sentinel-server", "HOA_ORCA_BIN": "sentinel-orca"}
+        self.start("plain", env=env, in_process=True)
+        state = self.finished("plain")
+        self.assertEqual(state["state"], "done")
+        self.assertNotIn("execution_owner", state)
+        run_dir = Path(self.run_dir("plain"))
+        self.assertFalse((run_dir / "lineage.json").exists(), "a headless run writes no adapter sidecar")
+        artifacts = [path for path in run_dir.rglob("*") if path.is_file()]
+        self.assertTrue(artifacts)
+        for path in artifacts:
+            self.assertNotIn("sentinel", path.read_bytes().decode("utf-8", "replace"), path.name)
+
     def test_status_treats_a_reused_runner_pid_as_stale(self):
         state = {"name": "reused-runner", "agent": "omp", "state": "running", "pid": os.getpid(),
                  "pid_identity": different_identity(agent_run.identity(os.getpid())), "agent_pid": None}
@@ -489,7 +503,10 @@ sys.exit(agent_run.main())
         self.assertIn("stale_recovered: true", out)
         self.assertEqual((self.state("old")["state"], self.state("old")["exit"]), ("failed", -1))
         foreign = {"name": "s", "state": "running", "exit": None, "started": old}
-        for name, state in (("paseo", {**base, **foreign, "backend": "paseo"}), ("custom", foreign)):
+        for name, state in (
+            ("external", {**base, **foreign, "execution_owner": "external", "backend": "orca"}),
+            ("custom", foreign),
+        ):
             with self.subTest(name=name):  # another launcher's run is never settled here
                 run_dir = self.craft(name, state)
                 self.cli("list")

@@ -22,6 +22,16 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SLUG_RE = re.compile(r"[^a-z0-9._-]+")
 STATES = ("running", "done", "failed", "killed")
 PID_KEYS = ("pid", "agent_pid")
+EXTERNAL_OWNER = "external"
+
+
+def externally_owned(state):
+    """True when an external orchestrator adapter owns this run's lifecycle.
+
+    Such a run's process tree belongs to the orchestrator, so a local reader never
+    settles it; only the adapter's recorded terminal state releases its worktree.
+    """
+    return state.get("execution_owner") == EXTERNAL_OWNER
 
 
 def knob(name, default):

@@ -228,6 +228,18 @@ class PaseoLauncherTests(unittest.TestCase):
         self.assertEqual(state["cwd"], str(self.home))
         self.assertEqual(json.loads((self.home / "run-env.json").read_text(encoding="utf-8")), {})
 
+    def test_inherited_parent_agent_is_written_for_the_dispatcher_to_merge(self):
+        # This adapter owns the only PASEO_AGENT_ID probe in the skill; gdd.py merges
+        # goal and stage into the sidecar without reading Paseo's environment.
+        self.start(env=dict(self.env, PASEO_AGENT_ID="selftest-parent.01"), external=True)
+        lineage = self.run_dir() / "lineage.json"
+        self.assertEqual(json.loads(lineage.read_text(encoding="utf-8")),
+                         {"parentAgentId": "selftest-parent.01"})
+        self.start(name="absent", external=True)
+        self.assertFalse((self.run_dir("absent") / "lineage.json").exists())
+        self.start(name="malformed", env=dict(self.env, PASEO_AGENT_ID="not a valid id!"), external=True)
+        self.assertFalse((self.run_dir("malformed") / "lineage.json").exists())
+
     def test_start_cwd_mismatch_stays_unknown_until_verified(self):
         wrong_cwd = str(self.home / "not-the-stage")
         self.save_fixture(status="idle", run_cwd=wrong_cwd, inspect_cwd=wrong_cwd)
@@ -395,7 +407,8 @@ raise SystemExit(int(overlap))
                 name = "reservation-" + termination
                 run_dir = self.root / "2000-01-01" / name
                 run_dir.mkdir(parents=True)
-                state = {"name": name, "backend": "paseo", "state": "running", "exit": None,
+                state = {"name": name, "backend": "paseo", "execution_owner": "external",
+                         "state": "running", "exit": None,
                          "cwd": str(self.home), "cwd_verified": True, "pid": None,
                          "started": datetime.now().astimezone().isoformat(),
                          "run_dir": str(run_dir), "agent_id": self.fixture["id"],
@@ -442,7 +455,7 @@ raise SystemExit(int(overlap))
         spec.loader.exec_module(gdd)
         run_dir = self.root / "2000-01-01" / "stage"
         run_dir.mkdir(parents=True)
-        state = {"name": "stage", "backend": "paseo", "state": "running",
+        state = {"name": "stage", "backend": "paseo", "execution_owner": "external", "state": "running",
                  "cwd": str(self.home), "pid": 999999999}
         env = dict(self.env, GDD_TASK_ROOT=str(self.home / "tasks"))
         expected = [("stage", str(run_dir))]

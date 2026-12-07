@@ -62,7 +62,7 @@ The store scans `<run-root>/<YYYY-MM-DD>/<slug>/`. The contract is defined by
 | `answer.md` | Answer presence and a bounded tail for display, not an accepted delivery result. |
 | `finalized` | Settled-run marker and exit code; if declared state is absent or still `running`, the exit code determines the displayed terminal state. |
 | `run.json`, `runner.log` | Launcher invocation and runner diagnostics. These are inspection artifacts, not parsed by the observer. |
-| `lineage.json` | Goal, stage, and optional initiating Paseo agent ID, recorded once by the GDD dispatcher. It is not the selected run's own `session_id`. |
+| `lineage.json` | Goal and stage from the GDD dispatcher, plus the initiating Paseo agent ID when the native Paseo adapter inherited one and the dispatcher merged it. It is not the selected run's own `session_id`. |
 
 The detail view lists paths and sizes for `prompt.md` and `stderr.log` without rendering their bodies.
 `events.stats.json`, `lock`, `session.id`, and `runner.out` are legacy adapter artifacts; the shared
