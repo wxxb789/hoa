@@ -622,9 +622,13 @@ class OrcaLauncherTests(unittest.TestCase):
             self.save_fixture(status="ready")
             legacy = self.craft("legacy", {"name": "legacy", "backend": "paseo", "state": "unknown",
                                            "cwd": os.path.realpath(self.home)})
-            self.assertEqual(gdd.active_runs(os.path.realpath(self.home)), [],
-                             "the contract is execution_owner, not a backend name")
-            self.assertTrue(legacy.is_dir())
+            headless = self.craft("headless", {"name": "headless", "backend": "windows",
+                                               "state": "unknown",
+                                               "cwd": os.path.realpath(self.home)})
+            self.assertEqual(gdd.active_runs(os.path.realpath(self.home)),
+                             [("legacy", str(legacy))],
+                             "a pre-marker Paseo record keeps its daemon-owned reservation")
+            self.assertTrue(legacy.is_dir() and headless.is_dir())
 
 
 if __name__ == "__main__":

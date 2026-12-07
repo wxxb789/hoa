@@ -30,8 +30,11 @@ def externally_owned(state):
 
     Such a run's process tree belongs to the orchestrator, so a local reader never
     settles it; only the adapter's recorded terminal state releases its worktree.
+    A Paseo record written before `execution_owner` existed keeps the daemon-owned
+    reservation it had; the marker is the contract for every newer run.
     """
-    return state.get("execution_owner") == EXTERNAL_OWNER
+    return (state.get("execution_owner") == EXTERNAL_OWNER
+            or (not state.get("execution_owner") and state.get("backend") == "paseo"))
 
 
 def knob(name, default):

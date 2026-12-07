@@ -16,7 +16,8 @@ dispatching or interpreting its state. A run an adapter owns records
 `"execution_owner": "external"`: its worktree stays reserved while the
 recorded state is `running` or `unknown` and no `finalized` marker exists,
 whatever the local monitor reports, and the headless runner refuses to reuse
-that slug. `"backend"` stays descriptive metadata (`orca`, `paseo`).
+that slug. `"backend"` stays descriptive metadata (`orca`, `paseo`). A Paseo
+record written before `execution_owner` existed is still treated as external.
 
 The optional [GDD run observer plugin](https://github.com/wxxb789/hoa/blob/main/paseo-plugins/gdd-observer/README.md)
 only reads artifacts; it runs trusted, unsandboxed daemon/client code when

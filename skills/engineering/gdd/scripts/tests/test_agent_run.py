@@ -505,6 +505,7 @@ sys.exit(agent_run.main())
         foreign = {"name": "s", "state": "running", "exit": None, "started": old}
         for name, state in (
             ("external", {**base, **foreign, "execution_owner": "external", "backend": "orca"}),
+            ("legacy-paseo", {**base, **foreign, "backend": "paseo"}),
             ("custom", foreign),
         ):
             with self.subTest(name=name):  # another launcher's run is never settled here
