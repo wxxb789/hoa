@@ -17,6 +17,10 @@ resolved, never the remaining literal arguments. Every optional knob is
 | `HOA_ORCA_RUN` | `--run R` to bind the worker to an existing Run | none |
 | `HOA_ORCA_KEEP_OPEN` | `1`/`true` keeps the worker's chat after it finishes | off |
 
+Each key resolves through the shared gdd chain: environment, then
+`$XDG_CONFIG_HOME/gdd/config.yaml` (fallback `~/.config/gdd/config.yaml`), then
+the default. `ORCA_BIN` is an environment-only legacy alias for `HOA_ORCA_BIN`.
+
 - **Dispatch:** `worker-start --environment <env> --spec-file prompt.md
   --worktree path:<cwd> --agent <agent>` plus `--model`/`--effort` only when a
   model is set (`--effort` requires `--model` on Orca). The prepared worktree is
@@ -28,7 +32,9 @@ resolved, never the remaining literal arguments. Every optional knob is
   `backend: "orca"`, `dispatch_id`, `task_id`, `run_id`, `terminal`, `cwd`,
   `environment` and the executable prefix. A start whose outcome Orca cannot
   confirm (`outcome_unknown`) is recorded as `unknown` and is never resent; a
-  failed start records its dispatch identity and fails the launch.
+  failed start records its dispatch identity and fails the launch, and a refusal
+  that returns no dispatch identity is recorded as `failed` so it does not
+  reserve the worktree.
 - **Lifecycle:** `status` and the detached monitor call
   `worker-show --dispatch ID --json`. `starting`/`ready`/`stopping` are
   `running`; `succeeded` is `done`; `failed` is `failed`; `stopped` and
@@ -37,9 +43,10 @@ resolved, never the remaining literal arguments. Every optional knob is
   until Orca records an outcome. An unreachable server or a missing, mismatched
   dispatch, or a workspace path that disagrees with the requested `cwd` is
   `unknown`, never success.
-- **Human waits:** `observation.agentWait` surfaces as `waiting_on_human` (or
-  the concise `waitingOnHuman`, `unknown` when never evaluated). A worker parked
-  on a prompt only a human can answer is healthy `running`, not `failed`.
+- **Human waits:** `worker-show --json` reports Orca's `waitingOnHuman` summary
+  of `observation.agentWait`; a string is recorded as `waiting_on_human` and
+  `unknown` (never evaluated) is not. A worker parked on a prompt only a human
+  can answer is healthy `running`, not `failed`.
 - **Answer:** `worker-read --dispatch ID --source auto --json` supplies the final
   assistant text: the last transcript message carrying text, else the terminal
   tail. It is written to `answer.md`; `--schema` validation writes `result.json`
@@ -47,8 +54,8 @@ resolved, never the remaining literal arguments. Every optional knob is
   answer stays absent and `answer` exits nonzero with the exact `worker-read`
   argv.
 - **Kill:** `worker-stop --dispatch ID --json` fences the worker and its helpers
-  and never deletes the worktree. A confirmed stop finalizes killed/143 with any
-  capture marked partial; `stop_unknown` stays `unknown` and the command exits
+  and never deletes the worktree. A confirmed stop captures the final output and
+  finalizes killed/143; `stop_unknown` stays `unknown` and the command exits
   nonzero so the operator can retry. A worker that settled first keeps its own
   outcome.
 - **Claim:** a persistent `refresh` kernel lock serializes observations. One CLI

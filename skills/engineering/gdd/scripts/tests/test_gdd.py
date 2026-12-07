@@ -83,7 +83,7 @@ class GddCase(unittest.TestCase):
         self.addCleanup(cleanup_child, self.children)
         self.state_home = os.path.join(self.tmp, "state")
         self.record = os.path.join(self.tmp, "record.json")
-        drop = ("GDD_", "STUB_", "DSH_", "OMP_", "PASEO_", "XDG_")
+        drop = ("GDD_", "STUB_", "DSH_", "OMP_", "PASEO_", "ORCA_", "HOA_ORCA_", "XDG_")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
         # A detached auto-GC child cannot be joined, and it writes into the root while teardown deletes it.
         self.env.update(GDD_RUN_MAX_MB="off", XDG_STATE_HOME=self.state_home,

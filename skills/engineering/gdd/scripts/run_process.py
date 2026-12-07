@@ -319,6 +319,7 @@ class RunProcess:
         recorded = str(state.get("state") or "?")
         if (recorded != "running" or state.keys().isdisjoint(PID_KEYS)
                 or os.path.exists(os.path.join(run_dir, "finalized"))
+                or externally_owned(state)
                 or self.runtime.run_alive(run_dir, state) or is_starting(state)):
             return recorded
         return "stale"

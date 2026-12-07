@@ -53,8 +53,9 @@ running|done|killed|failed|unknown) and answer.md holding the final assistant te
 --schema is references/stage-result.schema.json; a launcher that checks the answer against
 it records state.result (valid|invalid|missing) and writes result.json when valid.
 This tool polls that file and treats a missing file as unknown, never success; a
-`running` run whose recorded runner and agent pids are both gone reads as `stale`; a
-launcher that records neither `pid` nor `agent_pid` is trusted as recorded.
+`running` run whose recorded runner and agent pids are both gone reads as `stale`
+unless the run is externally owned; a launcher that records neither `pid` nor
+`agent_pid` is trusted as recorded.
 A run that records `"execution_owner": "external"` belongs to an orchestrator
 adapter: it reserves its worktree while running or unknown, regardless of local
 monitor liveness, until a terminal state or finalized marker is recorded.

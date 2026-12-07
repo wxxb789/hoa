@@ -3,7 +3,7 @@
 # requires-python = ">=3.13"
 # dependencies = []
 # ///
-"""Native Orca launcher: start|status|result|answer|kill|list (stdlib only)."""
+"""Native Orca launcher: start|status|result|answer|kill|tail|list (stdlib only)."""
 from __future__ import annotations
 
 import argparse
@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(ADAPTER)))
 sys.dont_write_bytecode = True  # no __pycache__ inside an installed skill
 import agent_run as support
 import gdd_process
+import skill_config
 import stage_result
 
 # Every state `worker_dispatches.state` allows, mapped to the launcher contract.
@@ -59,11 +60,19 @@ def parse_command(raw, key):
     return [os.path.abspath(binary), *prefix[1:]]
 
 
+def setting(key, default=None):
+    """Resolve one adapter setting: environment, then gdd/config.yaml, then default."""
+    try:
+        return skill_config.resolve("gdd", key, default=default)
+    except skill_config.ConfigError as exc:
+        raise RuntimeError(f"{key}: {exc}") from None
+
+
 def configured_command():
-    for key in ("HOA_ORCA_BIN", "ORCA_BIN"):
-        raw = os.environ.get(key, "").strip()
-        if raw:
-            return parse_command(raw, key)
+    if raw := setting("HOA_ORCA_BIN"):
+        return parse_command(raw, "HOA_ORCA_BIN")
+    if raw := os.environ.get("ORCA_BIN", "").strip():
+        return parse_command(raw, "ORCA_BIN")
     binary = shutil.which("orca")
     if not binary:
         raise RuntimeError("orca is not on PATH; set HOA_ORCA_BIN to an executable path or JSON argv array")
@@ -153,7 +162,8 @@ def strict(state, argv, action):
 
 def read_argv(state):
     return ["orchestration", "worker-read", "--environment", state.get("environment") or "local",
-            "--dispatch", state.get("dispatch_id") or "<dispatch-id>", "--source", "auto", "--json"]
+            "--dispatch", state.get("dispatch_id") or "<dispatch-id>", "--source", "auto",
+            "--limit", "100", "--json"]
 
 
 def assistant_text(result):
@@ -176,7 +186,7 @@ def assistant_text(result):
     return ""
 
 
-def fetch_answer(state, provisional=False):
+def fetch_answer(state):
     try:
         result = strict(state, read_argv(state), "worker-read")
     except RuntimeError as exc:
@@ -188,8 +198,7 @@ def fetch_answer(state, provisional=False):
     state["answer_argv"] = command_argv(state["orca_argv"], read_argv(state))
     state.pop("answer_error", None)
     if text:
-        text_file(state["run_dir"], "answer.partial.md" if provisional else "answer.md",
-                  text + ("" if text.endswith("\n") else "\n"))
+        text_file(state["run_dir"], "answer.md", text + ("" if text.endswith("\n") else "\n"))
 
 
 def publish(state):
@@ -243,11 +252,15 @@ def refresh_locked(run_dir):
             state["reported_cwd"] = reported_cwd(result.get("workspace"))
             if state["reported_cwd"] is not None:
                 if not cwd_matches(state["reported_cwd"], state["cwd"]):
-                    raise RuntimeError(
+                    state["cwd_error"] = (
                         state.get("cwd_error") or
                         "worker-show reported a different cwd; dispatch provenance is unknown")
+                    raise RuntimeError(state["cwd_error"])
                 state["cwd_verified"] = True
                 state.pop("cwd_error", None)
+            elif state.get("cwd_error"):
+                # An earlier observation proved the mismatch; silence never clears it.
+                raise RuntimeError(state["cwd_error"])
         native = result.get("state")
         word = STATES.get(native, "unknown")
         wait = result.get("waitingOnHuman")
@@ -302,11 +315,6 @@ def find_run(name):
     raise RuntimeError(f"no recorded run: {name}")
 
 
-def flag_value(name, default=""):
-    value = os.environ.get(name, "").strip()
-    return value or default
-
-
 def start(args):
     if args.max_time:
         raise RuntimeError("--max-time is unsupported by orca; --timeout-ms bounds only the start wait")
@@ -324,10 +332,10 @@ def start(args):
     schema = args.schema and os.path.abspath(os.path.expanduser(args.schema))
     if schema and not isinstance(support.read_json(schema), dict):
         raise RuntimeError(f"--schema {schema} is not a readable JSON object")
-    agent = flag_value("HOA_ORCA_AGENT") or flag_value("GDD_AGENT", "omp")
-    environment = flag_value("HOA_ORCA_ENVIRONMENT", "local")
-    item, run = flag_value("HOA_ORCA_ITEM"), flag_value("HOA_ORCA_RUN")
-    keep_open = flag_value("HOA_ORCA_KEEP_OPEN").lower() in ("1", "true", "yes", "on")
+    agent = setting("HOA_ORCA_AGENT") or setting("GDD_AGENT") or "omp"
+    environment = setting("HOA_ORCA_ENVIRONMENT", "local")
+    item, run = setting("HOA_ORCA_ITEM") or "", setting("HOA_ORCA_RUN") or ""
+    keep_open = (setting("HOA_ORCA_KEEP_OPEN") or "").lower() in ("1", "true", "yes", "on")
     root = support.run_root()
     run_dir = str(Path(root) / datetime.now().strftime("%Y-%m-%d") / slug)
     support.warn_wsl(prefix[0], run_dir)
@@ -375,16 +383,26 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
             argv.append("--keep-open")
         argv.append("--json")
         # Refuse unsafe shim input before claiming a dispatch.
-        command_argv(prefix, argv)
+        resolved_argv = command_argv(prefix, argv)
         support.write_json(os.path.join(run_dir, "run.json"),
-                           {"argv": command_argv(prefix, argv), "cwd": cwd,
-                            "backend": "orca", "launcher": ADAPTER})
+                           {"argv": resolved_argv, "cwd": cwd, "backend": "orca", "launcher": ADAPTER})
         try:
             code, stdout, stderr = invoke(state, argv)
             payload = receipt(stdout)
             result = payload.get("result") if isinstance(payload, dict) else None
             if not isinstance(result, dict):
-                raise RuntimeError(f"worker-start: exit {code}: {reason(payload, stderr)}")
+                message = f"worker-start: exit {code}: {reason(payload, stderr)}"
+                refusal = (isinstance(payload, dict) and payload.get("ok") is False
+                           and isinstance(payload.get("error"), dict))
+                if refusal:
+                    # A structured refusal carries no dispatch id: no worker exists.
+                    state.update(state="failed", exit=1, error=message)
+                    finalize(state)
+                else:
+                    # Empty stdout or invalid JSON cannot rule out a live worker.
+                    state.update(state="unknown", error=message)
+                    publish(state)
+                raise RuntimeError(message)
             dispatch_id = result.get("dispatchId")
             if not isinstance(dispatch_id, str) or not dispatch_id.strip():
                 raise RuntimeError("worker-start returned no dispatchId; "
@@ -396,7 +414,7 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
                 state.update(state="failed", exit=1,
                              error=f"{result.get('failedStage') or 'start'}: "
                                    f"{result.get('lastError') or 'worker start failed'}")
-                publish(state)
+                finalize(state)
                 raise RuntimeError(state["error"])
             state["reported_cwd"] = reported_cwd(result.get("workspace"))
             if state["reported_cwd"] is not None and not cwd_matches(state["reported_cwd"], cwd):
@@ -407,7 +425,7 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
                 publish(state)
                 raise RuntimeError(state["error"])
             state["cwd_verified"] = state["reported_cwd"] is not None
-            if result.get("state") == "outcome_unknown" or code:
+            if STATES.get(result.get("state"), "unknown") != "running" or code:
                 # Orca typed the task in but cannot prove the turn started: it may be live.
                 state.update(state="unknown", error=(
                     "start outcome unconfirmed; do not resend the dispatch"))
@@ -482,18 +500,10 @@ def kill(run_dir):
             if native in ("succeeded", "failed"):
                 # The worker settled before the stop arrived; its outcome stands.
                 return refresh_locked(run_dir)
-            captured = dict(state)
-            if not captured.get("answer_available"):
-                fetch_answer(captured, provisional=True)
-            partial = os.path.join(run_dir, "answer.partial.md")
-            if os.path.exists(partial):
-                # The stop is confirmed, so the pre-stop capture is now the final text.
-                with suppress(OSError):
-                    os.replace(partial, os.path.join(run_dir, "answer.md"))
-                captured["answer_available"] = True
-            state = captured
+            if not state.get("answer_available"):
+                # Orca keeps output readable after a stop, so this capture is final.
+                fetch_answer(state)
             state.update(termination_verb="worker-stop", terminated_at=support.now_iso(),
-                         answer_partial=bool(state.get("answer_available")),
                          state="killed", exit=143)
             state.pop("error", None)
             finalize(state)
@@ -557,6 +567,11 @@ def main(argv=None):
             with claim(os.path.join(run_dir, "refresh")):
                 state = support.read_state(run_dir)
                 fetch_answer(state)
+                text = ""
+                with suppress(OSError):
+                    text = answer.read_text(encoding="utf-8")
+                if state.get("result_schema") and text:
+                    state.update(stage_result.record(run_dir, text, None, state["result_schema"]))
                 publish(state)
             cached = os.path.isfile(answer)
         if state.get("state") not in EXITS or not cached:

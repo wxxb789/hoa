@@ -461,12 +461,14 @@ raise SystemExit(int(overlap))
         expected = [("stage", str(run_dir))]
         with mock.patch.dict(os.environ, env, clear=True):
             (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
-            self.assertEqual(gdd.agent_run.observed_state(str(run_dir), state), "stale")
+            self.assertEqual(gdd.agent_run.observed_state(str(run_dir), state), "running",
+                             "a dead local monitor never reports an external run as stale")
             self.assertEqual(gdd.active_runs(os.path.realpath(self.home)), expected)
             (run_dir / "finalized").write_text("143\n", encoding="utf-8")
             self.assertEqual(gdd.active_runs(os.path.realpath(self.home)), [])
             (run_dir / "finalized").unlink()
 
+            state.pop("execution_owner")
             state.update(backend="windows", pid=None, started=datetime.now().astimezone().isoformat())
             for word in ("running", "done", "failed", "killed"):
                 with self.subTest(headless_state=word):

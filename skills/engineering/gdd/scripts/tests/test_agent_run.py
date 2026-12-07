@@ -513,6 +513,28 @@ sys.exit(agent_run.main())
                 self.assertEqual(self.state(name)["state"], "running")
                 self.assertFalse(os.path.exists(os.path.join(run_dir, "finalized")))
 
+    def test_kill_refuses_an_external_owner_run(self):
+        old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        state = {"name": "native", "backend": "orca", "execution_owner": "external",
+                 "state": "running", "exit": None, "started": old,
+                 "pid": os.getpid(), "pid_identity": agent_run.identity(os.getpid())}
+        run_dir = self.craft("native", state)
+        refused = self.cli("kill", "native")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("external orca adapter", refused.stderr)
+        self.assertEqual(self.state("native")["state"], "running")
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "finalized")))
+
+    def test_start_refuses_an_external_owner_run(self):
+        run_dir = self.craft("native", {"name": "native", "backend": "orca",
+                                        "execution_owner": "external", "state": "running",
+                                        "exit": None, "cwd": self.work})
+        refused = self.start("native", expect=1)
+        self.assertIn("external orca adapter", refused.stderr)
+        self.assertIn("use that adapter", refused.stderr)
+        self.assertEqual(self.state("native")["state"], "running")
+        self.assertFalse((Path(run_dir) / "finalized").exists())
+
     def test_t8_missing_or_garbage_state_is_unknown(self):
         self.craft("missing")
         self.craft("garbage", raw="{not json")

@@ -49,6 +49,10 @@ def fail(code, message):
     print("error: " + message, file=sys.stderr)
     sys.exit(1)
 if verb == "worker-start":
+    if config.get("start_refused"):
+        fail("runtime_unavailable", "No Orca runtime is reachable.")
+    if config.get("start_crash"):
+        sys.exit(2)
     (root / "start-env.json").write_text(json.dumps({key: os.environ[key] for key in os.environ
         if key.startswith(("HOA_ORCA_", "ORCA_", "PASEO_"))}), encoding="utf-8")
     state = config.get("start_state", "ready")
@@ -56,14 +60,16 @@ if verb == "worker-start":
               "runId": config["run"], "state": state, "terminal": "term-1",
               "workspace": config.get("workspace") or ("repo::" + os.getcwd()),
               "failedStage": config.get("failed_stage"), "lastError": config.get("last_error")}
-    emit(result, ok=state != "failed", code=0 if state in ("ready", "starting") else 1)
+    emit(result, ok=state != "failed", code=config.get("start_code", 0 if state in ("ready", "starting") else 1))
 elif verb == "worker-show":
     if config.get("missing"):
         fail("dispatch_not_found", "Worker Dispatch not found.")
-    emit({"dispatchId": config.get("show_id") or config["id"], "state": config["status"],
-          "liveness": config.get("liveness", "live"),
-          "waitingOnHuman": config.get("waitingOnHuman", "unknown"),
-          "workspace": config.get("workspace") or ("repo::" + os.getcwd())})
+    shown = {"dispatchId": config.get("show_id") or config["id"], "state": config["status"],
+             "liveness": config.get("liveness", "live"),
+             "waitingOnHuman": config.get("waitingOnHuman", "unknown")}
+    if config.get("workspace") != "absent":
+        shown["workspace"] = config.get("workspace") or ("repo::" + os.getcwd())
+    emit(shown)
 elif verb == "worker-read":
     if config.get("read_failed"):
         fail("read_unavailable", "read refused")
@@ -120,8 +126,11 @@ class OrcaLauncherTests(unittest.TestCase):
                     or key in ("GDD_AGENT", "ORCA_BIN"):
                 self.env.pop(key, None)
         # A detached auto-GC child cannot be joined, and it writes into the root while teardown deletes it.
+        config = self.home / "config"
+        config.mkdir()
         self.env.update(GDD_RUN_MAX_MB="off", GDD_RUN_ROOT=str(self.root), STUB_HOME=str(self.home),
-                        STUB_TESTS=str(Path(__file__).resolve().parent), STUB_SCRIPTS=str(ADAPTER.parents[1]),
+                        XDG_CONFIG_HOME=str(config), STUB_TESTS=str(Path(__file__).resolve().parent),
+                        STUB_SCRIPTS=str(ADAPTER.parents[1]),
                         GDD_RUN_DETACH="windows" if os.name == "nt" else "setsid",
                         PATH=str(self.bin) + os.pathsep + os.environ.get("PATH", ""))
 
@@ -244,6 +253,25 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--model"):argv.index("--model") + 4],
                          ["--model", "picked", "--effort", "deliberate"])
 
+    def test_settings_resolve_through_the_operator_config_file(self):
+        stub = str(self.bin / ("orca.cmd" if os.name == "nt" else "orca"))
+        config = self.home / "config" / "gdd" / "config.yaml"
+        config.parent.mkdir(parents=True)
+        config.write_text("\n".join([
+            f"HOA_ORCA_BIN: {json.dumps(stub)}",
+            "HOA_ORCA_ENVIRONMENT: lab-config",
+            "HOA_ORCA_AGENT: cursor",
+            "HOA_ORCA_ITEM: 12",
+            "HOA_ORCA_KEEP_OPEN: '1'",
+        ]) + "\n", encoding="utf-8")
+        env = dict(self.env, PATH=str(self.home / "empty-bin"))
+        self.start(name="configured", env=env)
+        argv = self.dispatch_calls("worker-start")[0]
+        self.assertEqual(argv[argv.index("--environment") + 1], "lab-config")
+        self.assertEqual(argv[argv.index("--agent") + 1], "cursor")
+        self.assertEqual(argv[argv.index("--item") + 1], "12")
+        self.assertIn("--keep-open", argv)
+
     def test_each_orca_worker_state(self):
         # Complete worker_dispatches.state enum, not inferred aliases.
         for native, expected in (("starting", "running"), ("ready", "running"), ("stopping", "running"),
@@ -305,7 +333,10 @@ class OrcaLauncherTests(unittest.TestCase):
             self.assertEqual(self.state()["state"], "unknown")
             for name in ("finalized", "exit.code", "answer.md"):
                 self.assertFalse((self.run_dir() / name).exists(), name)
-        self.save_fixture(workspace=None, status="succeeded")
+        self.save_fixture(workspace="absent", status="succeeded")
+        self.assertEqual(self.status()["state"], "unknown",
+                         "a prior cwd mismatch is not cleared by a response that omits the workspace")
+        self.save_fixture(workspace="repo::" + str(self.home), status="succeeded")
         verified = self.status()
         self.assertEqual((verified["state"], verified["exit"]), ("done", 0))
         self.assertTrue(verified["cwd_verified"])
@@ -349,6 +380,19 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertIn("worker-read argv", result.stderr)
         self.assertFalse((self.run_dir("unreadable") / "answer.md").exists())
 
+    def test_answer_retry_revalidates_the_recorded_schema(self):
+        schema = ADAPTER.parent.parent.parent / "references" / "stage-result.schema.json"
+        result = {"stage": "review", "verdict": "APPROVE", "summary": "ok", "changed_files": [], "gates": [],
+                  "findings": [], "unmet_criteria": []}
+        self.save_fixture(status="succeeded", read_failed=True)
+        self.start("--schema", str(schema))
+        self.assertEqual(self.wait_state("done")["result"], "missing")
+        self.save_fixture(read_failed=False, answer=f"Late report.\n```json\n{json.dumps(result)}\n```")
+        printed = self.run_adapter("answer", "stage")
+        self.assertEqual(printed.returncode, 0, printed.stderr)
+        self.assertEqual(self.status()["result"], "valid")
+        self.assertEqual(json.loads((self.run_dir() / "result.json").read_text(encoding="utf-8")), result)
+
     def test_kill_stops_the_worker_and_preserves_the_worktree(self):
         worktree = self.home / "worktree"
         worktree.mkdir()
@@ -359,7 +403,6 @@ class OrcaLauncherTests(unittest.TestCase):
         state = self.status()
         self.assertEqual((state["state"], state["exit"], state["termination_verb"]),
                          ("killed", 143, "worker-stop"))
-        self.assertTrue(state["answer_partial"])
         self.assertTrue(finalized(self.run_dir(), state))
         self.assertTrue(worktree.is_dir())
         stop = self.dispatch_calls("worker-stop")[0]
@@ -435,6 +478,34 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertIn(state["state"], ("unknown", "running"))
         self.assertEqual(len(self.dispatch_calls("worker-start")), 1)
 
+    def test_start_crash_or_unobserved_start_never_becomes_success(self):
+        self.save_fixture(start_crash=True)
+        crashed = self.start(name="crashed", expect=1)
+        self.assertIn("worker-start: exit 2", crashed.stderr)
+        state = self.state("crashed")
+        self.assertEqual(state["state"], "unknown")
+        self.assertFalse((self.run_dir("crashed") / "finalized").exists())
+        self.save_fixture(start_crash=False, start_state="start_unknown", start_code=0)
+        self.start(name="unobserved")
+        state = self.state("unobserved")
+        self.assertEqual(state["state"], "unknown")
+        self.assertIn("do not resend", state["error"])
+
+    def test_refused_start_settles_without_reserving_the_worktree(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("gdd_under_test", ADAPTER.parent.parent / "gdd.py")
+        gdd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gdd)
+        self.save_fixture(start_refused=True)
+        result = self.start(expect=1)
+        self.assertIn("runtime_unavailable", result.stderr)
+        state = self.state()
+        self.assertEqual((state["state"], state["exit"], state["dispatch_id"]), ("failed", 1, None))
+        self.assertTrue(finalized(self.run_dir(), state), "a settled refusal is collectable")
+        with mock.patch.dict(os.environ, dict(self.env, GDD_TASK_ROOT=str(self.home / "tasks")), clear=True):
+            self.assertEqual(gdd.active_runs(os.path.realpath(self.home)), [],
+                             "a refusal with no dispatch must not reserve the worktree")
+
     def test_failed_start_records_identity_and_fails_launch(self):
         self.save_fixture(start_state="failed", failed_stage="agent_readiness", last_error="agent missing")
         result = self.start(expect=1)
@@ -442,7 +513,7 @@ class OrcaLauncherTests(unittest.TestCase):
         state = self.state()
         self.assertEqual((state["state"], state["exit"], state["dispatch_id"]),
                          ("failed", 1, self.fixture["id"]))
-        self.assertFalse((self.run_dir() / "finalized").exists())
+        self.assertTrue(finalized(self.run_dir(), state))
 
     def test_unknown_external_run_reserves_worktree_until_terminal(self):
         import importlib.util

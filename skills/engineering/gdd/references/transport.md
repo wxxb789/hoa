@@ -141,7 +141,8 @@ Route documentation (configuration, input, and exit-0 success marker):
   unverifiable PID is never signalled. Zombie-only groups count as stopped.
 - **Recovery:** once startup grace expires, a reader finalizes abandoned
   running state as failed/-1 with `stale_recovered`, or killed if stop was
-  requested. Dispatcher and ledger liveness reads report stale without writing.
+  requested. Dispatcher and ledger liveness reads report stale without writing,
+  except that an externally owned run keeps its recorded state.
   New runs keep a private snapshot of the validated route for detached startup
   and event refolding even after uninstall. Keep `GDD_RUN_ROOT` in a trusted
   location: these artifacts include executable route code. For old runs

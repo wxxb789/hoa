@@ -669,7 +669,8 @@ def start_locked(args, spec, slug, cwd, run_dir, command, prompt, max_time, mode
     previous = find_run(slug)
     if previous:
         state, _ = effective_state(previous)
-        if externally_owned(state) and state.get("state") in ("running", "unknown"):
+        if (externally_owned(state) and state.get("state") in ("running", "unknown")
+                and not os.path.exists(os.path.join(previous, "finalized"))):
             owner = state.get("backend") or EXTERNAL_OWNER
             die(f"start: run '{slug}' is owned by an external {owner} adapter and is unresolved; "
                 f"use that adapter's status and kill commands")
@@ -926,6 +927,10 @@ def cmd_kill(args):
     state, _ = effective_state(run_dir)
     if marker.exists():
         die(f"kill: run '{args.name}' is already finished (state {state.get('state')})")
+    if externally_owned(state):
+        owner = state.get("backend") or EXTERNAL_OWNER
+        die(f"kill: run '{args.name}' is owned by an external {owner} adapter; "
+            f"use that adapter's kill command")
     if not (run_alive(run_dir, state) or is_starting(state)):
         die(f"kill: no live process recorded for '{args.name}' (state {reported_state(state)['state']})")
     if problem := stop_run(run_dir):
