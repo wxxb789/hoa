@@ -30,25 +30,40 @@ capability layer before any of the mechanism detail.
    into the same home that is serving you. Say in the report that nothing was installed or executed.
 2. **Verify its own numbers before repeating them.** Stars / last commit / license from the API
    (`/repos/<owner>/<repo>`); counts you compute yourself (`find -name SKILL.md | wc -l`, `wc -l`,
-   `ls tests | wc -l`); maturity from the commit log. A README line is a claim, not evidence.
-3. **Read its boundary sections first** — the "not for", "does not", terms and pitfalls docs. A
+   `ls tests | wc -l`). A README line is a claim, not evidence. Reach metrics measure distribution,
+   not engineering: star count, the watcher/star ratio and a README obviously written for virality
+   are context for the report, never inputs to the verdict — and a burst commit calendar is
+   generated activity, so judge the artifacts (gates, tests, manifests), not the activity.
+3. **Find the project's own evidence of what works, and compute the split yourself.** A shipped
+   acceptance manifest, a CI job that exercises the real thing, a doctor or verified-status record, a
+   waivers list — parse it with a script and quote pass / fail / waived counts with each waiver's
+   written reason. It outranks the README feature table because it is the project grading itself, and
+   the reasons attached to the waivers are the honest part. A feature with no artifact behind it is
+   `Inference`; an acceptance row is `Fact`.
+4. **Read the test tree as the spec, not as coverage.** Tests are where enforced behaviour lives:
+   they name the guards, and a file named after a past report or incident is the maintainer's
+   hard-won boundary list — read it to learn which failure modes the project has already burned
+   itself on. Recipe and artifact names: `references/adoption-evidence.md`.
+5. **Read its boundary sections** — the "not for", "does not", terms and pitfalls docs. A
    project that documents what it refuses to do tells you where it sits relative to us; quote its
    stated limits instead of inferring them, and reuse them to argue what *not* to copy.
-4. **Map, then judge.** (a) what it is; (b) what it explicitly does not do; (c) its integration points
+6. **Map, then judge.** (a) what it is; (b) what it explicitly does not do; (c) its integration points
    against our stack. Then extract mechanisms — for each: the mechanism, **the guard that enforces
    it** (`file:line`), its cost, and the layer here that would carry it (instruction / config / skill /
    script / runtime source = owner-decision scale).
-5. **Quantify the scale gap before recommending anything.** LOC, skill and test counts, dependency
+7. **Quantify the scale gap before recommending anything.** LOC, skill and test counts, dependency
    count. What is cheap at their size may be unaffordable at ours; the adoptable mechanisms cluster
    around evidence, vocabulary, gates and budgets — not orchestration scale, which we run on the
-   harness primitives we already have.
-6. **Report in two layers, capability first.** Layer 1 (chat, plain language): the capability the
+   harness primitives we already have. Then **rank the adoptable ones by value per cost** and keep an
+   explicit *reported but not recommended* list with a reason each; without it the owner re-derives
+   why the rejected ones are sitting in the artifact.
+8. **Report in two layers, capability first.** Layer 1 (chat, plain language): the capability the
    project implements for a user, and which parts of *our* stack it maps onto or would enhance,
    named as our components (skills, plugin hooks, kanban, delegate_task, config, memory). Layer 2
    (artifact): mechanism detail with `file:line`, constants and the project's own stated boundaries at
    `~/claw/tasks/YYYY-MM-DD/<slug>/{analysis.md,mechanics.md}`; chat carries conclusion + evidence
    paths + 2–3 options, and the artifact is linked by path, not pasted.
-7. **Mark the epistemic level.** `Fact` = read in source at `file:line`; `Inference` = read in docs
+9. **Mark the epistemic level.** `Fact` = read in source at `file:line`; `Inference` = read in docs
    only; `Judgment` = our comparison. Never present a documented policy as observed behaviour.
 
 ## Delegating the review to a model lane
@@ -84,6 +99,17 @@ The judgement can be produced by a named model lane (launch it with `gdd-route-o
 - **Check what we already do before proposing adoption.** A mechanism we already implement (a queue
   gate, a review clock, a budget check) is a difference in *enforcement strength*, not a missing
   feature — say which of the two you found, with the evidence from our own tree.
+- **Before proposing anyone's tool, grep its installer for our own paths.** Read the install / setup /
+  management code for what it writes outside its own directory: an agent-skill link into the skills
+  folder of every AI it detects on the machine, a second credential store, a resident browser or
+  service on a fixed port, self-updating upstream packages. Anything that writes into `~/.hermes`, our
+  skills directory or another credential store is a Red-zone change, not a trial — name the paths it
+  touches by `file:line` in the report so the owner sees the blast radius, not just the feature list.
+- **A gate you recommend comes with its blind spots listed.** Read what the validator does *not*
+  cover: a required set declared in the manifest instead of re-derived from live code, a digest that
+  skips any path part matching a name, fields checked only for truthiness (a self-declared platform
+  string passing as coverage), provenance self-reported by the recorder. Reporting a gate without
+  having looked for its holes is a recommendation you cannot stand behind.
 
 ## Follow-on
 

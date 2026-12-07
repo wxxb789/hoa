@@ -56,6 +56,15 @@ Create, audit, and repair scheduled jobs — including watchdogs that must stay 
    `no_agent`, `script` and `timezone` — by reading the job's own record back out of `jobs.json`:
    `cron list` prints a subset of the definition, and the field your create/edit never mentioned is the
    one that costs you (rules 4, 32).
+   **A wrapper that drops the child's exit code converts a crash into `ok`.** A launcher (or a lane script
+   that shells out to the real work) which returns 0 regardless of what the child did reports a healthy run
+   while the child died: the child's traceback went into a discarded pipe, so the run's own output is empty
+   and no failure alarms fires — the job is then indistinguishable from "nothing to do". Propagate the child's
+   exit code (`sys.exit(rc)` / `exec`) and forward the child's last few stderr lines on the failure branch —
+   a bare non-zero code still sends the next reader to the journal for the cause — keeping *findings* on exit 0 (rule 11): the exit code answers "did the
+   harness work", never "did it find something". Operationally: a job that logs nothing and returns instantly
+   is a swallowed non-zero exit until proven otherwise — run the child directly and read its own exit code
+   before concluding the queue was empty.
 3. **Agent-run jobs must be self-contained**: fresh session; prior context exists only through explicitly
    configured attachment/continuity. Supply evidence paths and output rules even when continuity is on;
    scheduled runs cannot resolve missing requirements interactively. Verify the writer's persisted context

@@ -1,6 +1,6 @@
 ---
 name: hermes-profile-independence
-version: 1.3.0
+version: 1.4.0
 description: Use when a profile home inherits identity or skills.
 author: Zoe
 license: MIT
@@ -28,6 +28,7 @@ metadata:
 | 某个技能在 home 里静默消失 / `--check` 报 `MISSING` | rule 10（上游改名留下悬空链接） |
 | 某个技能在 host 池里是实体目录、`install_host_skills --check` 报 `drifted` | rule 12（先判方向：退休还是回流） |
 | 要让 default home 真正用上某个技能（没出现 / 名单里有死名） | rule 13（`allowed_skills` + `skills.disabled`） |
+| 改完 host 技能后 hoa 落地区或家副本看着"漂移" / 想直接改落地区 | rule 21（三层副本的方向、禁手改、evolvable 例外） |
 | owner 要一次 fleet 级只读审计：本应做没做 / 潜在风险 / 效率 | `references/profile-layer-audit.md`（工具顺序 + 每类结果怎么读） |
 
 **Not for**: gateway restart mechanics → `hermes-gateway`; scheduling → `hermes-cron`; model routing →
@@ -381,6 +382,36 @@ cd ~/repos/<research-repo> && python3 bots/bindings/hermes/materialize.py --chec
       bundled/hub-installed one (`is bundled or hub-installed — cannot pin`), so a restored bundled skill
       stays exposed to `curator.prune_builtins`: report that flag as the owner's config decision (turning it
       off stops pruning *every* builtin), never flip it silently.
+
+21. **One skill, three copies — fix the source, never a generated copy.** A skill exists as the host hub
+    `~/.hermes/skills/**` (source of truth) plus two artifacts generated *from* it: each home's materialized
+    copy (`profile-skill-materialize.py`) and the public landing zone `hoa/unfettered-skills/<name>`
+    (`skill-harvest-unfettered.py`, desensitized — home paths → `/home/<user>`, e-mail → `<user>@example.com`,
+    identifiers → the `[redactions]` placeholders). A host-vs-zone diff is therefore **expected**, not drift;
+    only the host side is edited.
+    - **Never hand-edit a generated copy.** A hand-edited landing zone fails the harvester's ownership guard
+      (`existing != ledger.zone_hash`) and every later run prints "landed copy differs from the recorded
+      landing — left alone": zone and source diverge permanently and the red never clears. Edit the host copy
+      and re-run the generator. To re-land a zone that was legitimately reconciled, accept the live bytes as
+      the owned landing — back the ledger (`state/skill-harvest.json`) up, set that entry's `zone_hash` to the
+      live zone hash, record why — then run the harvester; it re-sanitizes from the host and re-validates
+      through the repo's own gate.
+    - `profile.yaml: evolvable_skills` marks a copy the home **owns** (`status="forked"`): the materializer
+      never overwrites it and it is exempt from the tree/mode comparison (the exemption list is rule 16's).
+      Every *other* checker owes the same exemption — a fork-blind one (`skill-applyback-guard.py` was) emits
+      a permanent FAIL per fork that buries a real silent edit; fix the checker, not the fork. Never "heal" a
+      fork back to upstream; promote what it learned through the port review (`skill-generalization-gate`).
+    - **Establish which side is newer, then say the disposition out loud — discard, or merge and trim.** Two
+      copies that disagree have exactly three outcomes and the choice is a judgment, not a mechanism: side A
+      supersedes side B (B holds nothing of its own) ⇒ **discard B and regenerate it** — the zone re-land
+      above, or rule 19's re-apply; each side holds something unique ⇒ **merge, and the merge happens in the
+      source** (port the derived side's unique parts back up, then re-run the generator) — never hand-edit
+      both copies into an agreement you have to remember; neither clearly supersedes ⇒ stop and hand the
+      owner the two diffs instead of picking. Name which line you kept, which you dropped, and why, in the
+      same message: an unreported pick is the next session's divergence again. The mechanics that make it
+      decidable — hash both trees and read the split: `tree_hash` == live copy but != source ⇒ **the source
+      moved on** (re-materializing is the fix; rule 15's auto-heal does it, rule 18 governs a paused source);
+      `tree_hash` != live copy ⇒ **someone edited the copy** — the hard stop, not something to re-apply.
 
 ## Pitfalls
 

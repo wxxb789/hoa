@@ -50,7 +50,8 @@
 - **队列去重键是 `(thread_id, url)`，不是 `thread_id`**：同一个 thread 里后来才暴露问题的单条 URL（典型：账本行停在 `captured`），按 thread 去重会被「这条 thread 已在队列里」挡掉，永远补不到。重开一条已 `done` 的条目要同时重置 `done=false, attempts=0` 并写 `reason`（如 `ledger-captured`），日志才能说明它为什么又回来了。**改完队列要重启 supervisor**：lane 在启动时读一次队列，跑着的 supervisor 要到下一轮才看得见新条目。
 - **分类器必须容忍残缺 session 行**：孤儿 session（`msgs=0`、`last_activity_at IS NULL`）会让 lane 的年龄格式化（`f"{age:.0f}"`）抛 `TypeError`，整个 lane 在分类阶段就崩。症状取决于包装——直接跑看得到 traceback，但 cron 包装脚本吞掉输出，表现出来是「lane 启动了、立刻退出、零日志」，极易被误判成「队列为空、没活干」。见到「零日志退出」先按分类器崩溃查（给年龄兜底，如 `age = age or 0`），改 lane 正本前先备份。
 - **标题已是 `[档|域]`（`NAME_OK`）不等于这条已完成：收尾报告的投递没有确定性保证**。模型倾向**先改标题、后写报告**，撞轮次上限时报告就丢了；lane 见标题已规范即跳过 → 报告永久缺失且不会重试。两条规则：① 顺序上先把报告落盘并发出、再改标题；② 完成判据是「thread 里有 `THREAD <id> DONE` 报告」**且**「账本终态」**且**「笔记文件存在」，缺一都不算完，缺口按 §6 从耐久产物确定性补出，不重跑流水线。
-- **反方向的同类缺口：`classify()` 里 `if has_report(tid): continue` 会漏掉「有报告、但没改名」的 thread**。这一支的注释写「only the rename never happened」，但它并不补改名 —— 于是「报告已发、名字还是默认、笔记还停在 `captured`」的帖被每轮扫描永久跳过（典型：早期手工收尾、或上一轮把报告发完就撞上限）。盘点判据不能只信 `has_report` 或只信 `NAME_OK`，两者都不是完成证明；判据永远是上面那条三件套，任一缺失就按缺口处理（补改名 / 补账本终态 / 补蒸馏），而不是跳过。
+- **反方向的同类缺口：分类器里 `if has_report(tid): continue` 会漏掉「有报告、但收尾没做完」的 thread**。这一支的注释写「只差改名」，但它并不补改名 —— 于是「报告已发、名字还是默认、笔记仍停在 `draft/`、账本停在 `captured`」的帖被每轮扫描**永久**跳过（典型：上一轮把报告发完就撞轮次上限、或人工收尾只做了一半）。所以盘点判据既不能只信 `has_report`，也不能只信 `NAME_OK` —— 两者都不是完成证明（`has_report` 只证明「thread 里有条长消息」，旧的中途 `PARTIAL` 就满足它）。判据永远是三件套，任一缺失就按缺口补，不跳过。
+- **这类帖的补法：直接 import lane 的 `run_one` 手工喂条目强制跑**（item 带 `session` → 走 resume 路径；沿用 lane 自己的 flock 与并发闸；`reason` 写清上一轮断点）。**必须按内容核验** —— `run_one` 返回的 `delivered` 用的是同一个松口径 `has_report`，会被 thread 里那条旧 `PARTIAL` 判成「已完成」而假通过；真判据是读回最新一条含 `THREAD <id> DONE`。这批帖的断点高度雷同：「笔记已写但仍在 `draft/`」「账本停在 `captured`」「只差改名 + 档位回执」—— 续跑 prompt 的「只做剩余步骤」必须逐条点明，否则重写已落库笔记或重复 capture。补完再做一次**全频道复审**（非法名 thread 数 = 0）才算收口。
 
 ## 5 网关重启后的续跑：先 `discard`，再 `resume`
 

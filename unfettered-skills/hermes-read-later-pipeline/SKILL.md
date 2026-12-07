@@ -24,7 +24,7 @@ metadata:
 | 提炼 | vault `.agents/skills/process-clips`、`deep-reading` | draft → `sources/references` 或 `sources/research/<category>/`，`status: distilled` 或 `archived` |
 | 收敛 | cron `d26e66eba2c8`（周日 10:00，`no_agent`）+ `~/.hermes/scripts/read-later-nudge.py` | 积压 ≥7 天才发一条 ZH-CN 提醒，否则静默 |
 
-支持文件：`scripts/verify-quotes.py`（引文逐字核验）、`references/extraction-recipes.md`（capture 失败后按平台取正文的配方：小红书/xhslink、YouTube、X thread、图片型线程、厂商文档站正文丢结构时取官方 markdown 出口、站点按 Accept-Language 返回机器翻译版时的重抽）、`references/thread-sweep-and-resume.md`（批量 thread 盘点/改名与中断续跑：读回核对、archived 帖改名、channel 改名限速、`--resume` 续跑 prompt 四件事、报告回投去重、lane 队列生命周期与分类器残缺行崩溃、网关停摆后按 snowflake 区间找回漏处理链接并重建入口 thread）。
+支持文件：`scripts/verify-quotes.py`（引文逐字核验）、`references/extraction-recipes.md`（capture 失败后按平台取正文的配方：小红书/xhslink、YouTube、X thread、图片型线程、厂商文档站正文丢结构时取官方 markdown 出口、站点按 Accept-Language 返回机器翻译版时的重抽）、`references/thread-sweep-and-resume.md`（批量 thread 盘点/改名与中断续跑：读回核对、archived 帖改名、channel 改名限速、`--resume` 续跑 prompt 四件事、报告回投去重、lane 队列生命周期与分类器残缺行崩溃、分类器把「有报告但收尾没做完」的帖永久跳过及其强制补跑配方、网关停摆后按 snowflake 区间找回漏处理链接并重建入口 thread）。
 
 ## 命令
 
