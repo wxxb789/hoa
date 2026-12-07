@@ -15,7 +15,7 @@ resolved, never the remaining literal arguments. Every optional knob is
 | `HOA_ORCA_AGENT` | Orca agent id; `GDD_AGENT` then `omp` when unset | `omp` |
 | `HOA_ORCA_ITEM` | `--item N` for a worker started from a bot's own chat | none |
 | `HOA_ORCA_RUN` | `--run R` to bind the worker to an existing Run | none |
-| `HOA_ORCA_KEEP_OPEN` | `1`/`true` keeps the worker's chat after it finishes | off |
+| `HOA_ORCA_KEEP_OPEN` | `1`/`true`/`yes`/`on` keeps the worker's chat after it finishes | off |
 
 Each key resolves through the shared gdd chain: environment, then
 `$XDG_CONFIG_HOME/gdd/config.yaml` (fallback `~/.config/gdd/config.yaml`), then
@@ -26,8 +26,9 @@ the default. `ORCA_BIN` is an environment-only legacy alias for `HOA_ORCA_BIN`.
   model is set (`--effort` requires `--model` on Orca). The prepared worktree is
   reused: `--worktree path:<cwd>` and no `--repo`, and no worktree creation flag
   such as `--name`, which Orca rejects for an existing worktree. The run name is
-  passed as `--task-title`. `--max-time` is refused: Orca's `--timeout-ms`
-  bounds only the start wait. Raw receipts are appended to `cli.ndjson`.
+  passed as `--task-title`. A requested thinking level without a model warns
+  and is not forwarded. `--max-time` is refused: Orca's `--timeout-ms` bounds
+  only the start wait. Raw receipts are appended to `cli.ndjson`.
 - **Identity:** `state.json` records `execution_owner: "external"`,
   `backend: "orca"`, `dispatch_id`, `task_id`, `run_id`, `terminal`, `cwd`,
   `environment` and the executable prefix. A start whose outcome Orca cannot
@@ -48,7 +49,8 @@ the default. `ORCA_BIN` is an environment-only legacy alias for `HOA_ORCA_BIN`.
   of `observation.agentWait`; a string is recorded as `waiting_on_human` and
   `unknown` (never evaluated) is not. A worker parked on a prompt only a human
   can answer is healthy `running`, not `failed`.
-- **Answer:** `worker-read --dispatch ID --source auto --json` supplies the final
+- **Answer:** `worker-read --environment <env> --dispatch ID --source auto
+  --limit 100 --json` supplies the final
   assistant text: the last transcript message carrying text, else the terminal
   tail. It is written to `answer.md`; `--schema` validation writes `result.json`
   when valid; `finalized` is written only on a terminal state. An unreadable

@@ -57,6 +57,9 @@ if verb == "worker-start":
         sys.exit(1)
     if config.get("start_crash"):
         sys.exit(2)
+    if config.get("start_bad_json"):
+        print("not json")
+        sys.exit(1)
     (root / "start-env.json").write_text(json.dumps({key: os.environ[key] for key in os.environ
         if key.startswith(("HOA_ORCA_", "ORCA_", "PASEO_"))}), encoding="utf-8")
     state = config.get("start_state", "ready")
@@ -262,16 +265,21 @@ class OrcaLauncherTests(unittest.TestCase):
         stub = str(self.bin / ("orca.cmd" if os.name == "nt" else "orca"))
         config = self.home / "config" / "gdd" / "config.yaml"
         config.parent.mkdir(parents=True)
-        config.write_text("\n".join([
-            f"HOA_ORCA_BIN: {json.dumps(stub)}",
-            "HOA_ORCA_ENVIRONMENT: lab-config",
-            "HOA_ORCA_AGENT: cursor",
-            "HOA_ORCA_ITEM: 12",
-            "HOA_ORCA_KEEP_OPEN: '1'",
-        ]) + "\n", encoding="utf-8")
-        env = dict(self.env, PATH=str(self.home / "empty-bin"))
-        self.start(name="configured", env=env)
-        argv = self.dispatch_calls("worker-start")[0]
+        def save_config(binary):
+            config.write_text("\n".join([
+                f"HOA_ORCA_BIN: {json.dumps(binary)}",
+                "HOA_ORCA_ENVIRONMENT: lab-config",
+                "HOA_ORCA_AGENT: cursor",
+                "HOA_ORCA_ITEM: 12",
+                "HOA_ORCA_KEEP_OPEN: '1'",
+            ]) + "\n", encoding="utf-8")
+
+        save_config(str(self.home / "absent-orca"))
+        self.start(name="environment-wins", env=dict(self.env, PATH=str(self.home / "empty-bin"),
+                                                    ORCA_BIN=stub))
+        save_config(stub)
+        self.start(name="configured", env=dict(self.env, PATH=str(self.home / "empty-bin")))
+        argv = self.dispatch_calls("worker-start")[1]
         self.assertEqual(argv[argv.index("--environment") + 1], "lab-config")
         self.assertEqual(argv[argv.index("--agent") + 1], "cursor")
         self.assertEqual(argv[argv.index("--item") + 1], "12")
@@ -369,6 +377,22 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertIn("is not a readable JSON object", refused.stderr)
         self.assertEqual(list(self.run_dir().parent.glob("noschema*")), [])
 
+    def test_answer_recovery_clears_a_stale_result_error(self):
+        schema = ADAPTER.parent.parent.parent / "references" / "stage-result.schema.json"
+        valid = {"stage": "review", "verdict": "APPROVE", "summary": "ok", "changed_files": [], "gates": [],
+                 "findings": [], "unmet_criteria": []}
+        self.save_fixture(status="succeeded", answer='{"stage": "review"}')
+        self.start("--schema", str(schema))
+        state = self.wait_state("done")
+        self.assertEqual(state["result"], "invalid")
+        self.assertTrue(state["result_error"])
+        (self.run_dir() / "answer.md").unlink()
+        self.save_fixture(answer=f"Late report.\n```json\n{json.dumps(valid)}\n```")
+        self.assertEqual(self.run_adapter("answer", "stage").returncode, 0)
+        recovered = self.status()
+        self.assertEqual(recovered["result"], "valid")
+        self.assertNotIn("result_error", recovered)
+
     def test_terminal_source_and_read_failure_never_fabricate_an_answer(self):
         self.save_fixture(status="succeeded", read_source="terminal", answer="Terminal final line")
         self.start()
@@ -385,6 +409,15 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertIn("worker-read argv", result.stderr)
         self.assertFalse((self.run_dir("unreadable") / "answer.md").exists())
 
+    def test_invalid_start_json_records_the_error_without_finalizing(self):
+        self.save_fixture(start_bad_json=True)
+        result = self.start(expect=1)
+        self.assertIn("invalid JSON", result.stderr)
+        state = self.state()
+        self.assertEqual(state["state"], "unknown")
+        self.assertIn("invalid JSON", state["error"])
+        self.assertFalse((self.run_dir() / "finalized").exists())
+
     def test_answer_retry_revalidates_the_recorded_schema(self):
         schema = ADAPTER.parent.parent.parent / "references" / "stage-result.schema.json"
         result = {"stage": "review", "verdict": "APPROVE", "summary": "ok", "changed_files": [], "gates": [],
@@ -397,6 +430,14 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertEqual(printed.returncode, 0, printed.stderr)
         self.assertEqual(self.status()["result"], "valid")
         self.assertEqual(json.loads((self.run_dir() / "result.json").read_text(encoding="utf-8")), result)
+
+    def test_kill_fails_loudly_when_a_settled_worker_cannot_be_refreshed(self):
+        self.save_fixture(stop_state="succeeded", missing=True)
+        self.start()
+        result = self.run_adapter("kill", "stage")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("status refresh failed", result.stderr)
+        self.assertFalse((self.run_dir() / "finalized").exists())
 
     def test_kill_stops_the_worker_and_preserves_the_worktree(self):
         worktree = self.home / "worktree"

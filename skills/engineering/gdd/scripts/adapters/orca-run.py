@@ -69,10 +69,11 @@ def setting(key, default=None):
 
 
 def configured_command():
+    for key in ("HOA_ORCA_BIN", "ORCA_BIN"):
+        if raw := os.environ.get(key, "").strip():
+            return parse_command(raw, key)
     if raw := setting("HOA_ORCA_BIN"):
         return parse_command(raw, "HOA_ORCA_BIN")
-    if raw := os.environ.get("ORCA_BIN", "").strip():
-        return parse_command(raw, "ORCA_BIN")
     binary = shutil.which("orca")
     if not binary:
         raise RuntimeError("orca is not on PATH; set HOA_ORCA_BIN to an executable path or JSON argv array")
@@ -224,6 +225,7 @@ def finalize(state):
         text = ""
         with suppress(OSError):
             text = Path(run_dir, "answer.md").read_text(encoding="utf-8")
+        state.pop("result_error", None)
         state.update(stage_result.record(run_dir, text, None, schema))
     state.update(ended=support.now_iso(), duration_s=round(support.state_age_seconds(state), 1))
     exit_text = f"{state['exit']}\n"
@@ -449,9 +451,9 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
             state["spawn"] = {"creationflags": flags, "platform": sys.platform}
             state.update(pid=pid, pid_identity=support.identity(pid))
             publish(state)
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            if state.get("state") not in ("failed", "unknown"):
-                state.update(state="unknown", error=state.get("error") or "worker-start failed")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+            if not os.path.exists(os.path.join(run_dir, "finalized")):
+                state.update(state="unknown", error=state.get("error") or str(exc))
                 publish(state)
             raise
     print(f"started: {slug}\n  backend   : orca\n  run dir   : {run_dir}\n"
@@ -509,7 +511,11 @@ def kill(run_dir):
                 raise RuntimeError(str(message))
             if native in ("succeeded", "failed"):
                 # The worker settled before the stop arrived; its outcome stands.
-                return refresh_locked(run_dir)
+                refreshed = refresh_locked(run_dir)
+                if not os.path.exists(os.path.join(run_dir, "finalized")):
+                    raise RuntimeError(f"worker settled as {native} but status refresh failed: "
+                                       f"{refreshed.get('error') or 'no recorded state'}")
+                return refreshed
             if not state.get("answer_available"):
                 # Orca keeps output readable after a stop, so this capture is final.
                 fetch_answer(state)
@@ -581,6 +587,7 @@ def main(argv=None):
                 with suppress(OSError):
                     text = answer.read_text(encoding="utf-8")
                 if state.get("result_schema") and text:
+                    state.pop("result_error", None)
                     state.update(stage_result.record(run_dir, text, None, state["result_schema"]))
                 publish(state)
             cached = os.path.isfile(answer)
