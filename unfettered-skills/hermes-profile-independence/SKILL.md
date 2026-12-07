@@ -368,6 +368,20 @@ cd ~/repos/<research-repo> && python3 bots/bindings/hermes/materialize.py --chec
     already be stale — `daily-hygiene.py`'s `relink_hoa_skills()` and `rematerialize_drifted()` (rule 10)
     repair declared-but-absent and upstream-drifted skills — so re-run the checker before sweeping for fixes.
 
+20. **A pool skill the curator archived is drift, not death — restore it, re-materialize, and mind what cannot
+    be pinned.** The curator's auto-transition is pure time-based staleness (`curator.stale_after_days` /
+    `archive_after_days`), not a judgment that the capability is unwanted, so a skill the homes still declare
+    can land in `~/.hermes/skills/.archive/`: every declaring home loses it, the materializer reports
+    `not found in the host library` (later `missing on disk`), and `contract-drift-check.py` goes red.
+    - Recover through the curator's own path — `hermes curator restore <name>` — then
+      `profile-skill-materialize.py --apply` + `--check` and `contract-drift-check.py`. It lands at the pool
+      **root** (flat); the materializer resolves by name, so a category is not required. Do **not** delete the
+      declarations: the capability was never revoked, the archive entry was the accident.
+    - `hermes curator pin <name>` stops the recurrence for an agent-created skill. It **refuses** for a
+      bundled/hub-installed one (`is bundled or hub-installed — cannot pin`), so a restored bundled skill
+      stays exposed to `curator.prune_builtins`: report that flag as the owner's config decision (turning it
+      off stops pruning *every* builtin), never flip it silently.
+
 ## Pitfalls
 
 Every trap that cost a session — read `references/pitfalls.md` **before** touching a live

@@ -415,6 +415,11 @@ Order matters — each step either names the failing stage or rules it out:
 
 ## Pitfalls
 
+- **Pre-staging the landing zone yourself wedges the publisher.** A `git add` in the repo before the loop
+  runs makes the wrapper refuse (`index already holds staged changes — refusing to auto-commit; commit or
+  unstage them yourself`) — a non-empty index means a human owns the delivery. Unstage (`git reset -q`) and
+  let the wrapper stage its own scope. To pre-verify a candidate against the loop's own gate, stage it in a
+  throwaway clone, or stage, run the gate, then `git reset -q` before invoking the wrapper.
 - **One byte in a repo-wide gate blocks every delivery.** A pre-commit scan over the whole ported tree (host
   paths, account/machine names, ids, credential shapes) aborts the *entire* commit on a single hit, so
   unrelated pending changes freeze with it and the destination sits at the last good commit while the log
