@@ -2,6 +2,7 @@
 
 import base64
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -25,13 +26,19 @@ DRIVES = {"/mnt/c": "/mnt/c/Windows/win.ini", "/mnt/q": "/mnt/q/repos/hoa/README
 BOUNDARY = "Pi sandbox boundary check failed"
 
 
+def provisioning(config):
+    """The digest that binds a run to the provider configuration its preflight checked."""
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def wsl_command(wsl, distro, *command):
     return [str(wsl), "--distribution", distro, "--user", "root", "--cd", "/", "--exec", *map(str, command)]
 
 
 class WslPi:
-    def __init__(self, process, wsl, distro, cwd):
+    def __init__(self, process, wsl, distro, cwd, *, generation=None):
         self.process, self.wsl, self.distro, self.cwd = process, wsl, distro, cwd
+        self.generation = generation
 
     def call(self, operation, *, payload=None, timeout=30):
         command = wsl_command(self.wsl, self.distro, *MOUNT_NS, PYTHON, "-I", HELPER, operation)
@@ -41,7 +48,9 @@ class WslPi:
             if proc.returncode == 78:
                 raise OSError(BOUNDARY)
             if proc.returncode == 79:
-                raise OSError("Pi provider credentials or model changed; rerun setup_pi_wsl.py")
+                if operation == "--check":
+                    raise OSError("Pi provider credentials or model changed; rerun setup_pi_wsl.py")
+                raise OSError("Pi provisioning changed during the run; restart the evaluation")
             raise OSError(f"WSL Pi {operation} failed (exit {proc.returncode}); see evals/README.md")
         return json.loads(proc.stdout)
 
@@ -50,6 +59,7 @@ class WslPi:
                  for tree in (root / "work", root / "home/.pi/agent/skills")
                  for path in tree.rglob("*") if path.is_file()}
         result = self.call("--trial", payload={"files": files, "args": command[1:], "prompt": prompt,
+                                               "generation": self.generation,
                                                "outputs": sorted(outputs), "timeout": timeout}, timeout=timeout + 30)
         if result["timed_out"]:
             raise subprocess.TimeoutExpired(command, timeout)
@@ -155,11 +165,14 @@ def supervise(operation):
         raise PermissionError(BOUNDARY)
     install = Path(INSTALL)
     config = json.loads((install / "provider.json").read_text(encoding="utf-8"))
+    generation = provisioning(config)
     request = json.load(sys.stdin)
     if operation == "--check":
         if request != {"secrets": config["secrets"], "model": config.get("model")}:
             return None
         request = None
+    elif operation == "--trial" and request.pop("generation", None) != generation:
+        return None
     with tempfile.TemporaryDirectory(prefix="trial-", dir=account.pw_dir) as temp:
         outer = Path(temp)
         # The account cannot rename the bind source or access this directory outside the sandbox.
@@ -217,7 +230,10 @@ def supervise(operation):
                               timeout=request["timeout"] + 10 if operation == "--trial" else 20)
         if proc.returncode:
             raise PermissionError(BOUNDARY)
-        return json.loads(proc.stdout)
+        result = json.loads(proc.stdout)
+        if operation == "--check":
+            result["generation"] = generation
+        return result
 
 
 def system_mounts():

@@ -17,12 +17,13 @@ with [`npx skills`](https://github.com/vercel-labs/skills), or use
    See the [development paradigm](docs/development-paradigm.md).
 2. **Install skills and the CLI.** `npx skills add wxxb789/hoa -g -s '*' -y` installs
    every general skill (`-s <name>` installs one). `uv tool install
-   git+https://github.com/wxxb789/hoa` installs the `hoa` CLI, or run it without
-   installing: `uvx --from git+https://github.com/wxxb789/hoa hoa decide --help`.
+   git+https://github.com/wxxb789/hoa` installs the `hoa` CLI
+   (`uvx --from git+https://github.com/wxxb789/hoa hoa` runs it without installing).
 3. **Configure one decision model.** Set `HOA_DECISION_PROVIDER=openai`, `gemini`, or
    `typesafe` and the matching `OPENAI_API_KEY`, `GEMINI_API_KEY`, or
-   `TYPESAFE_API_KEY`; `hoa decide --check` prints the resolved endpoint or fails
-   loudly. Skills that never judge with a model need nothing here.
+   `TYPESAFE_API_KEY`; verify with `hoa decide --check` (or
+   `uvx --from git+https://github.com/wxxb789/hoa hoa decide --check`). It prints the
+   resolved endpoint or fails loudly. Skills that never judge with a model need nothing here.
 4. **Run GDD locally, or add an orchestrator.** GDD runs pure local headless by
    default with zero orchestrator overhead: install `gdd` plus one route skill, then
    pick the CLI with `GDD_AGENT=omp|codex|claude|pi|opencode|dsh|omo|copilot`. Orca

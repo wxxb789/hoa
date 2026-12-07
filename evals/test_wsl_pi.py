@@ -38,6 +38,7 @@ def test_trial_transfers_only_fixture_treatment_events_and_rubric_files(tmp_path
         wire = json.loads(kwargs["input"])
         assert (wire["args"], wire["prompt"], wire["timeout"]) == (["--offline"], "prompt", 23)
         assert wire["outputs"] == ["deleted.txt", "nested/report.txt"]
+        assert wire["generation"] == "generation-1"
         expected = {"work/deleted.txt": b"stale", "work/fixture.txt": b"fixture\x00"}
         if arm == "skill":
             expected["home/.pi/agent/skills/test/SKILL.md"] = b"instructions"
@@ -45,11 +46,20 @@ def test_trial_transfers_only_fixture_treatment_events_and_rubric_files(tmp_path
         result = {"events": event, "exit": 0, "timed_out": False, "outputs": {"nested/report.txt": "cmVwb3J0"}}
         return subprocess.CompletedProcess(command, 0, json.dumps(result))
 
-    sandbox = wsl_pi.WslPi(process, "C:/Windows/System32/wsl.exe", "Test Ubuntu", tmp_path)
+    sandbox = wsl_pi.WslPi(process, "C:/Windows/System32/wsl.exe", "Test Ubuntu", tmp_path,
+                           generation="generation-1")
     proc = sandbox.run(root, [wsl_pi.PI, "--offline"], "prompt", {"deleted.txt", "nested/report.txt"}, 23)
     assert proc.stdout == event and proc.returncode == 0
     assert (work / "nested/report.txt").read_bytes() == b"report"
     assert not (work / "deleted.txt").exists()
+
+
+def test_provisioning_digest_binds_the_checked_configuration():
+    config = {"files": {}, "env": {}, "model": "example-provider/example-model", "secrets": ["private-key"]}
+    digest = wsl_pi.provisioning(config)
+    assert digest == wsl_pi.provisioning(dict(reversed(list(config.items()))))
+    assert digest != wsl_pi.provisioning({**config, "model": "example-provider/other-model"})
+    assert digest != wsl_pi.provisioning({**config, "secrets": ["rotated-key"]})
 
 
 def test_boundary_failure_prevents_all_trials(monkeypatch, tmp_path):

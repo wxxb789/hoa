@@ -14,8 +14,9 @@ ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的�
 
 默认 transport 为本地 headless：随附的
 [`agent_run.py`](../skills/engineering/gdd/scripts/agent_run.py) runner 在当前仓库中
-启动所选 CLI。它不需要 daemon、server 或编排器状态；退出状态、产物和 ledger 都是
-`GDD_RUN_ROOT` 下的磁盘文件。默认路径不读取任何编排器 transport 文档。
+启动所选 CLI。它不需要 daemon、server 或编排器状态；退出状态与产物是
+`GDD_RUN_ROOT` 下的磁盘文件，ledger 由 `GDD_STATE_FILE` 指定。默认路径不读取任何
+编排器 transport 文档。
 
 `GDD_AGENT` 选择 CLI，每个 CLI 都有自己的 route skill，需单独装入同一个 skills 根目录。
 `gdd` 本身不安装任何 route，因此在第一次 stage 前先装一个。共享 runner 负责进程、

@@ -16,11 +16,12 @@ Pi 等 runtime，也可使用 [gdd 做 goal-driven delivery](docs/gdd.zh-CN.md)�
    见[开发范式](docs/development-paradigm.zh-CN.md)。
 2. **安装 skill 与 CLI。**`npx skills add wxxb789/hoa -g -s '*' -y` 安装全部通用
    skill（`-s <name>` 只装一个）；`uv tool install git+https://github.com/wxxb789/hoa`
-   安装 `hoa` CLI，也可免安装直接运行：
-   `uvx --from git+https://github.com/wxxb789/hoa hoa decide --help`。
+   安装 `hoa` CLI（`uvx --from git+https://github.com/wxxb789/hoa hoa` 可免安装运行）。
 3. **配置一个决策模型。**设置 `HOA_DECISION_PROVIDER=openai`、`gemini` 或 `typesafe`，
    以及对应的 `OPENAI_API_KEY`、`GEMINI_API_KEY` 或 `TYPESAFE_API_KEY`；
-   `hoa decide --check` 打印解析后的 endpoint，未配置时直接报错。
+   用 `hoa decide --check`（或
+   `uvx --from git+https://github.com/wxxb789/hoa hoa decide --check`）验证，
+   它会打印解析后的 endpoint，未配置时直接报错。
    不做模型判定的 skill 无需此项。
 4. **本地运行 GDD，或按需接入编排器。**GDD 默认纯本地 headless 运行，零编排器开销：
    安装 `gdd` 和一个 route skill，再用

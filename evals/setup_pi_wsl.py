@@ -47,7 +47,11 @@ def main():
         run_process(command, input=json.dumps(config), cwd=EVALS, check=True, timeout=300)
         sandbox = wsl_pi.WslPi(run_process, wsl, args.wsl_distro, EVALS)
         print(json.dumps(sandbox.call("--probe")))
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except json.JSONDecodeError:
+        parser.exit(2, "Pi WSL setup failed: JSONDecodeError\n")
+    except ValueError as error:
+        parser.exit(2, f"Pi WSL setup failed: {error}\n")
+    except (OSError, subprocess.SubprocessError) as error:
         parser.exit(2, f"Pi WSL setup failed: {type(error).__name__}\n")
     return 0
 

@@ -374,56 +374,59 @@ PI_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)")
 def pi_target(provider=None, model=None):
     """Resolve the Pi provider and full `<provider>/<model>` id from flags or environment.
 
-    A model that carries a `/` names its own provider, so `--pi-provider` is
-    optional then, and an explicit `--model` beats the environment default.
-    Without either source the error names the flag and variable.
+    Without a provider, a model that carries a `/` names its own provider; an
+    explicit provider makes `--model` that provider's model id, so a namespaced
+    id such as `org/model` stays intact. Without either source the error names
+    the flag and variable.
     """
     flag_provider = (provider or "").strip()
     flag_model = (model or "").strip()
     env_provider = (os.environ.get(PI_ENV_PROVIDER) or "").strip()
-    model = flag_model or (os.environ.get(PI_ENV_MODEL) or "").strip()
-    prefix, slash, model_id = (part.strip() for part in model.partition("/"))
-    if not slash:
-        model_id = model
-    if slash and not prefix:
-        raise ValueError(f"a Pi --model must not start with '/': {model!r}")
-    if slash and prefix:
-        if flag_provider and prefix != flag_provider:
-            raise ValueError(f"--model provider {prefix!r} disagrees with --pi-provider {flag_provider!r}")
-        if not flag_model and env_provider and prefix != env_provider:
+    env_model = (os.environ.get(PI_ENV_MODEL) or "").strip()
+    model = flag_model or env_model
+    prefix, slash, _ = (part.strip() for part in model.partition("/"))
+    if flag_provider:
+        provider = flag_provider
+    elif flag_model and slash and prefix:
+        provider = prefix
+    elif env_provider:
+        if not flag_model and slash and prefix != env_provider:
             raise ValueError(f"model provider {prefix!r} disagrees with {PI_ENV_PROVIDER} {env_provider!r}")
-    flag_source = flag_provider or (prefix if slash else "")
-    provider = flag_source or env_provider
+        provider = env_provider
+    else:
+        provider = prefix if slash and prefix else ""
     if not provider:
         raise ValueError(f"a Pi run needs its provider: pass --pi-provider or set {PI_ENV_PROVIDER}, "
                          "or pass --model as <provider>/<model>")
+    model_id = model.removeprefix(f"{provider}/")
     if not model_id:
         raise ValueError(f"a Pi run needs its model: pass --model or set {PI_ENV_MODEL}")
     if ":" in provider or ":" in model_id:
         raise ValueError("Pi --model must not carry a thinking suffix; use --thinking")
+    if "/" in provider or model_id.startswith("/") or model_id.endswith("/") or "//" in model_id:
+        raise ValueError("a Pi provider must not contain '/' and a model id must have no empty path segment")
     return provider, f"{provider}/{model_id}"
 
 
-def pi_provider(provider, model=None):
+def pi_provider(provider, model):
     """The files, credential environment names and secrets one Pi provider contributes.
 
-    `model` is a full `<provider>/<model>` id or a bare model id; when given, only
-    that model entry travels into the trial.
+    `model` is a full `<provider>/<model>` id or a bare model id; only that model
+    entry travels into the trial.
     """
     home = Path.home() / ".pi" / "agent"
     models = home / "models.json"
     entry = json.loads(models.read_text(encoding="utf-8")).get("providers", {}).get(provider)
     if not entry:
         raise ValueError(f"{models.name}: missing providers.{provider}")
-    if model is not None:
-        model_id = model.removeprefix(f"{provider}/")
-        selected = [candidate for candidate in entry.get("models", ()) if candidate["id"] == model_id]
-        if len(selected) != 1:
-            raise ValueError(f"{models.name}: expected one model entry for {provider}/{model_id}")
-        entry["models"] = selected
-        if "modelOverrides" in entry:
-            entry["modelOverrides"] = {key: value for key, value in entry["modelOverrides"].items()
-                                       if key == model_id}
+    model_id = model.removeprefix(f"{provider}/")
+    selected = [candidate for candidate in entry.get("models", ()) if candidate["id"] == model_id]
+    if len(selected) != 1:
+        raise ValueError(f"{models.name}: expected one model entry for {provider}/{model_id}")
+    entry["models"] = selected
+    if "modelOverrides" in entry:
+        entry["modelOverrides"] = {key: value for key, value in entry["modelOverrides"].items()
+                                   if key == model_id}
     files = {"models.json": {"providers": {provider: entry}}}
     auth_file = home / "auth.json"
     auth = json.loads(auth_file.read_text(encoding="utf-8")).get(provider) if auth_file.is_file() else None

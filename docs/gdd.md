@@ -18,9 +18,9 @@ no stage ledger, PR, merge gate, or merge.
 The default transport is local headless: the bundled
 [`agent_run.py`](../skills/engineering/gdd/scripts/agent_run.py) runner starts the
 selected CLI in this repository. It needs no daemon, server, or orchestrator
-state; exit status, artifacts, and the ledger are files on disk under
-`GDD_RUN_ROOT`. The default path reads none of the orchestration transport
-documentation.
+state; exit status and artifacts are files under `GDD_RUN_ROOT`, and the ledger
+is the `GDD_STATE_FILE` file. The default path reads none of the orchestration
+transport documentation.
 
 `GDD_AGENT` selects the CLI, and every CLI has its own route skill installed
 separately into the same skills root. `gdd` installs no route, so install one

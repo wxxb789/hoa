@@ -402,6 +402,7 @@ def run_eval(args):
     args.host_skill_rules = codex_host_skill_rules() if args.runtime == "codex" else []
     if sandbox:
         preflight = sandbox.call("--check", payload={"secrets": args.provider[2], "model": args.model})
+        sandbox.generation = preflight["generation"]
         version, model = redact(EVALS, [preflight["version"], args.model], secrets=args.provider[2])
     else:
         with tempfile.TemporaryDirectory(prefix="hoa-eval-version-") as temp:
@@ -513,6 +514,12 @@ def main():
     parser.add_argument("--max-total-tokens", type=int, help="stop starting trials at this CLI-reported token total")
     parser.add_argument("--timeout", type=int, help="seconds per trial; default 300, or 3000 for Pi")
     args = parser.parse_args()
+    if args.sandbox:
+        if args.runtime != "pi" or args.pi != "pi":
+            parser.error("--sandbox wsl requires --runtime pi with Pi's installed executable")
+        if os.name != "nt":
+            print("necessity eval: skipped; --sandbox wsl is Windows-only", file=sys.stderr)
+            return 0
     if not args.model:
         if args.runtime == "claude":
             parser.error("--model is required for Claude")
@@ -535,11 +542,6 @@ def main():
     if args.max_total_tokens is not None and args.max_total_tokens <= 0:
         parser.error("--max-total-tokens must be positive")
     if args.sandbox:
-        if args.runtime != "pi" or args.pi != "pi":
-            parser.error("--sandbox wsl requires --runtime pi with Pi's installed executable")
-        if os.name != "nt":
-            print("necessity eval: skipped; --sandbox wsl is Windows-only", file=sys.stderr)
-            return 0
         wsl = shutil.which("wsl.exe")
         if not wsl:
             parser.error("--sandbox wsl requires wsl.exe")

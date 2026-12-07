@@ -465,6 +465,10 @@ def test_pi_rejects_credential_commands_before_launch(tmp_path, monkeypatch, cap
      ("example-provider", "example-provider/example-model")),
     (["--model", "example-provider/example-model"], {"HOA_EVAL_PI_PROVIDER": "other-provider"},
      ("example-provider", "example-provider/example-model")),
+    (["--pi-provider", "example-provider", "--model", "org/example-model"], {},
+     ("example-provider", "example-provider/org/example-model")),
+    (["--pi-provider", "example-provider", "--model", "other/model"], {},
+     ("example-provider", "example-provider/other/model")),
 ])
 def test_pi_provider_and_model_resolve_from_flags_or_environment(
         tmp_path, monkeypatch, flags, env, expected):
@@ -481,14 +485,15 @@ def test_pi_provider_and_model_resolve_from_flags_or_environment(
 
 
 @pytest.mark.parametrize(("flags", "env", "message"), [
-    ([], {}, "--pi-provider"),
+    ([], {}, "needs its provider"),
     (["--pi-provider", "example-provider"], {}, "needs its model"),
-    (["--model", "/example-model"], {}, "start with '/'"),
+    (["--model", "/example-model"], {}, "needs its provider"),
     (["--pi-provider", "example-provider", "--model", "example-model:high"], {}, "thinking suffix"),
     (["--pi-provider", "example:high", "--model", "example-model"], {}, "thinking suffix"),
-    (["--pi-provider", "example-provider", "--model", "other/model"], {}, "disagrees"),
     ([], {"HOA_EVAL_PI_PROVIDER": "other-provider", "HOA_EVAL_PI_MODEL": "example-provider/example-model"},
      "disagrees"),
+    (["--pi-provider", "example-provider", "--model", "example-model/"], {}, "empty path segment"),
+    (["--pi-provider", "example/provider", "--model", "example-model"], {}, "must not contain"),
 ])
 def test_pi_target_errors_are_actionable(tmp_path, monkeypatch, capsys, flags, env, message):
     for key in ("HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):

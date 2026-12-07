@@ -107,8 +107,9 @@ Claude Code needs `--restricted` (tested with 2.1.329) and
 `gpt-6.2-sol` by default.
 
 ```sh
-uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime pi --pi-provider <provider> --model <model> --mode forced
-uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime pi --model <provider>/<model> --mode natural
+provider=example-provider model=example-model  # replace with your Pi target
+uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime pi --pi-provider "$provider" --model "$model" --mode forced
+uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime pi --model "$provider/$model" --mode natural
 uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime claude --model claude-haiku-5.5 --mode forced
 uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime codex --model gpt-6.2-sol --mode forced
 uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime claude --model claude-haiku-5.5 --mode natural
@@ -164,8 +165,9 @@ PowerShell:
 
 ```powershell
 $repo = (Get-Location).Path
-uv run --script "$repo/evals/setup_pi_wsl.py" --pi-provider <provider> --model <model>
-uv run --script "$repo/evals/run_necessity_eval.py" "$repo/evals/tasks/set-b/ghc-search.json" --runtime pi --pi-provider <provider> --model <model> --sandbox wsl --mode natural --repeats 1 --results "$repo/.tmp-artifacts/pi-wsl-smoke"
+$provider = 'example-provider'; $model = 'example-model'  # replace with your Pi target
+uv run --script "$repo/evals/setup_pi_wsl.py" --pi-provider $provider --model $model
+uv run --script "$repo/evals/run_necessity_eval.py" "$repo/evals/tasks/set-b/ghc-search.json" --runtime pi --pi-provider $provider --model $model --sandbox wsl --mode natural --repeats 1 --results "$repo/.tmp-artifacts/pi-wsl-smoke"
 ```
 
 Setup uses root in the existing WSL2 `Ubuntu-24.04` distro to install Bubblewrap
