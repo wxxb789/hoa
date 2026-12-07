@@ -112,13 +112,17 @@ def claim(path):
 
 
 def invoke(state, argv):
+    """(exit, stdout, stderr, started); a spawn OSError proves the CLI never ran."""
     command = command_argv(state["orca_argv"], argv)
     cwd = state["cwd"] if os.path.isdir(state["cwd"]) else state["run_dir"]
+    started = True
     try:
         result = gdd_process.run(command, cwd=cwd, capture_output=True, text=True,
                                  timeout=CLI_TIMEOUT_SECONDS, env=dict(os.environ))
         code, stdout, stderr = result.returncode, result.stdout, result.stderr
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except OSError as exc:
+        started, code, stdout, stderr = False, -1, "", str(exc)
+    except subprocess.TimeoutExpired as exc:
         code, stdout, stderr = -1, "", str(exc)
     with open(os.path.join(state["run_dir"], "cli.ndjson"), "a", encoding="utf-8") as handle:
         handle.write(json.dumps({"at": support.now_iso(), "argv": command, "exit": code,
@@ -126,7 +130,7 @@ def invoke(state, argv):
     if stderr:
         with open(os.path.join(state["run_dir"], "stderr.log"), "a", encoding="utf-8") as handle:
             handle.write(stderr + ("" if stderr.endswith("\n") else "\n"))
-    return code, stdout, stderr
+    return code, stdout, stderr, started
 
 
 def receipt(stdout):
@@ -153,7 +157,7 @@ def reason(payload, stderr):
 
 
 def strict(state, argv, action):
-    code, stdout, stderr = invoke(state, argv)
+    code, stdout, stderr, _ = invoke(state, argv)
     payload = receipt(stdout)
     result = payload.get("result") if isinstance(payload, dict) else None
     if code == 0 and isinstance(result, dict):
@@ -394,19 +398,19 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
         support.write_json(os.path.join(run_dir, "run.json"),
                            {"argv": resolved_argv, "cwd": cwd, "backend": "orca", "launcher": ADAPTER})
         try:
-            code, stdout, stderr = invoke(state, argv)
+            code, stdout, stderr, started = invoke(state, argv)
             payload = receipt(stdout)
             refusal = (isinstance(payload, dict) and payload.get("ok") is False
                        and isinstance(payload.get("error"), dict))
             result = payload.get("result") if isinstance(payload, dict) else None
             if not isinstance(result, dict):
                 message = f"worker-start: exit {code}: {reason(payload, stderr)}"
-                if refusal:
-                    # A structured refusal carries no dispatch id: no worker exists.
+                if refusal or not started:
+                    # A refusal or a spawn failure provably created no worker.
                     state.update(state="failed", exit=1, error=message)
                     finalize(state)
                 else:
-                    # Empty stdout or invalid JSON cannot rule out a live worker.
+                    # A timeout or empty output cannot rule out a live worker.
                     state.update(state="unknown", error=message)
                     publish(state)
                 raise RuntimeError(message)
@@ -493,7 +497,7 @@ def kill(run_dir):
         if not state.get("dispatch_id"):
             raise RuntimeError("kill: no recorded dispatch identity")
         try:
-            code, stdout, stderr = invoke(
+            code, stdout, stderr, _ = invoke(
                 state, ["orchestration", "worker-stop",
                         "--environment", state.get("environment") or "local",
                         "--dispatch", state["dispatch_id"], "--json"])

@@ -494,6 +494,17 @@ class OrcaLauncherTests(unittest.TestCase):
         self.start(expect=1)
         self.assertEqual(len(self.dispatch_calls("worker-start")), 1)
 
+    @unittest.skipIf(os.name == "nt", "POSIX execute permission")
+    def test_unexecutable_binary_settles_as_a_confirmed_failure(self):
+        binary = self.home / "noexec-orca"
+        binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        binary.chmod(0o644)
+        result = self.start(name="noexec", env=dict(self.env, HOA_ORCA_BIN=str(binary)), expect=1)
+        self.assertIn("Permission denied", result.stderr)
+        state = self.state("noexec")
+        self.assertEqual((state["state"], state["exit"], state["dispatch_id"]), ("failed", 1, None))
+        self.assertTrue(finalized(self.run_dir("noexec"), state))
+
     def test_binary_override_and_invalid_argv_refuse(self):
         stub = str(self.bin / ("orca.cmd" if os.name == "nt" else "orca"))
         env = dict(self.env, ORCA_BIN=stub)
