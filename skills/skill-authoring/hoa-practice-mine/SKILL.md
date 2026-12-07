@@ -8,7 +8,7 @@ description: >-
   and rubric-tune for iterative rubric refinement.
 disable-model-invocation: true
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "mine local session history and memory stores for reusable guardrails and unknown unknowns using a decision model"

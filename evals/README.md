@@ -1,10 +1,13 @@
 # Evaluations
 
 `run_trigger_evals.py` validates the routing cases and recorded baseline offline.
-`judge_trigger_evals.py` runs the trigger suite against a configured OpenAI-compatible
-`/chat/completions` endpoint by default, or against an opt-in `/decisions` endpoint
-when `--api decisions` (`EVALS_API=decisions` or `api: decisions` in
-`$XDG_CONFIG_HOME/evals/config.yaml`) is set.
+`judge_trigger_evals.py` runs the trigger suite against a configured
+`/chat/completions` endpoint by default, or against a native decision endpoint
+with `--api decisions` (OpenAI), `--api gemini-decisions`, or `--api systemone`
+(TypeSafe). Settings resolve from `HOA_EVALS_*`, `$XDG_CONFIG_HOME/evals/config.yaml`,
+`HOA_DECISION_*`, `$XDG_CONFIG_HOME/hoa/decision.yaml`, or a `--provider`
+shortcut (`openai`, `gemini`, `typesafe`). A non-loopback endpoint needs an API
+key; loopback gateways may stay unauthenticated.
 `run_necessity_eval.py` compares outcomes on the same task with no skill (`none`),
 frozen short instructions (`terse`), and the installed skill (`skill`).
 

@@ -1,0 +1,384 @@
+import io
+import json
+import os
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from hoa_cli import config
+from hoa_cli.cli import main
+from hoa_cli.config import ConfigError, EndpointNotConfigured, resolve_endpoint
+from hoa_cli.decisions.responses import is_blocked_error, is_refusal
+
+
+def questions():
+    return [
+        {"name": "flag", "type": "predicate", "instructions": "Does the state carry the marker?"},
+        {"name": "kind", "type": "choice", "instructions": "Classify the state.",
+         "choices": [{"value": "routine", "description": "Ordinary work"},
+                     {"value": "workflow", "description": "Process change"}]},
+        {"name": "strength", "type": "score", "instructions": "Rate the evidence.",
+         "levels": [{"label": "none"}, {"label": "low", "description": "Thin"},
+                    {"label": "medium"}, {"label": "high"}]},
+    ]
+
+
+class WireHandler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.requests.append({"path": self.path, "body": body,
+                                     "authorization": self.headers.get("Authorization"),
+                                     "api_key": self.headers.get("x-goog-api-key")})
+        if self.path.endswith("/systemone"):
+            self._named(body, "state")
+        elif self.path.endswith("/decisions") and isinstance(body.get("questions"), dict):
+            self._named(body, "input")
+        elif self.path.endswith("/decisions"):
+            self._openai(body)
+        else:
+            self._send(404, {"error": "unknown path"})
+
+    def _named(self, body, state_field):
+        text = body[state_field]
+        if "blocked" in text:
+            self._send(400, {"error": {"code": "safety",
+                                       "message": "Request blocked due to safety violations."}})
+            return
+        positive = "positive" in text
+        answers = {}
+        for name, question in body["questions"].items():
+            kind = question["type"]
+            if kind == "noul":
+                answers[name] = {"type": "noul", "noul": 0.9 if positive else 0.1, "confidence": 0.9}
+            elif kind == "choice":
+                options = list(question["criteria"])
+                chosen = "workflow" if positive and "workflow" in options else options[0]
+                others = [option for option in options if option != chosen]
+                answers[name] = {"type": "choice", "choice": chosen, "confidence": 0.8,
+                                 "probabilities": {option: (0.8 if option == chosen else 0.2 / max(len(others), 1))
+                                                   for option in options}}
+            else:
+                levels = question["criteria"]
+                score = 2.4 if positive else 0.0
+                top = round(score)
+                answers[name] = {"type": "score", "score": score, "confidence": 0.7,
+                                 "legend": {str(index): level for index, level in enumerate(levels)},
+                                 "probabilities": {str(index): (0.7 if index == top else 0.3 / max(len(levels) - 1, 1))
+                                                   for index in range(len(levels))}}
+        usage = ({"total_input_tokens": 120, "total_output_tokens": 0}
+                 if self.path.startswith("/v1beta") else {"input_tokens": 120, "output_tokens": 0})
+        self._send(200, {"model": body["model"], "answers": answers, "usage": usage})
+
+    def _openai(self, body):
+        answers = []
+        for question in body["questions"]:
+            if question["type"] == "predicate":
+                answers.append({"name": question["name"], "type": "predicate", "probability": 0.9})
+            elif question["type"] == "choice":
+                choice = question["choices"][0]["value"]
+                answers.append({"name": question["name"], "type": "choice", "choice": choice,
+                                "confidence": 0.8,
+                                "probabilities": [{"value": choice, "probability": 0.8}]})
+            else:
+                level = question["levels"][0]["label"]
+                answers.append({"name": question["name"], "type": "score", "score": 0,
+                                "confidence": 0.8,
+                                "probabilities": [{"label": level, "probability": 0.8}]})
+        self._send(200, {"model": body["model"], "answers": answers,
+                         "usage": {"input_tokens": 10, "output_tokens": 0}})
+
+    def _send(self, status, payload):
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+class DecisionsBackendTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = cls.enterClassContext(ThreadingHTTPServer(("127.0.0.1", 0), WireHandler))
+        cls.server.requests = []
+        thread = threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(cls.server.shutdown)
+        cls.port = cls.server.server_port
+
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        prefixes = ("HOA_", "RUBRIC_JUDGE_", "RUBRIC_TUNE_", "EVALS_", "GHC_DECISIONS_",
+                    "SESSION_HISTORY_MINING_", "RUBRIC_HILLCLIMB_",
+                    "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "TYPESAFE_API_KEY")
+        env = {key: value for key, value in os.environ.items() if not key.startswith(prefixes)}
+        self.enterContext(patch.dict(os.environ, {**env, "XDG_CONFIG_HOME": str(self.root / "config")}, clear=True))
+        self.server.requests.clear()
+        self.rubrics = self.root / "presets.json"
+        self.rubrics.write_text(json.dumps({"presets": {"fixture": {"questions": questions()}}}), encoding="utf-8")
+
+    def invoke(self, *args, status=0, raw=False):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main([str(arg) for arg in args])
+        self.assertEqual(code, status, err.getvalue())
+        return (out.getvalue(), err.getvalue()) if raw else json.loads(out.getvalue())
+
+    def decide(self, *args, status=0):
+        return self.invoke("decide", "--rubrics-file", self.rubrics, "--preset", "fixture", *args, status=status)
+
+    def test_gemini_decisions_payload_answers_and_safety_refusal(self):
+        env = {"HOA_RUBRIC_JUDGE_API_KEY": "gemini-secret"}
+        with patch.dict(os.environ, env):
+            result = self.decide("--base-url", f"http://127.0.0.1:{self.port}/v1beta",
+                                 "--model", "gemini-decision-1", "--api", "gemini-decisions",
+                                 "--state", "positive marker")
+            refusal = self.decide("--base-url", f"http://127.0.0.1:{self.port}",
+                                  "--model", "gemini-decision-1", "--api", "gemini-decisions",
+                                  "--state", "blocked marker")
+        route, posted, token = self.server.requests[0]["path"], self.server.requests[0]["body"], \
+            self.server.requests[0]["api_key"]
+        self.assertEqual((route, token), ("/v1beta/decisions", "gemini-secret"))
+        self.assertIsNone(self.server.requests[0]["authorization"])
+        self.assertEqual(posted["input"], "positive marker")
+        self.assertEqual(posted["questions"]["flag"], {"type": "noul", "instructions": questions()[0]["instructions"]})
+        self.assertEqual(posted["questions"]["kind"]["criteria"], {"routine": "Ordinary work",
+                                                                   "workflow": "Process change"})
+        self.assertEqual(posted["questions"]["strength"]["criteria"], ["none", "low: Thin", "medium", "high"])
+        self.assertEqual(result["answers"]["flag"], {"type": "predicate", "value": True, "probability": 0.9})
+        self.assertEqual(result["answers"]["kind"]["value"], "workflow")
+        self.assertEqual(result["answers"]["kind"]["probabilities"], {"routine": 0.2, "workflow": 0.8})
+        self.assertEqual(result["answers"]["strength"]["value"], 2.4)
+        self.assertEqual(result["answers"]["strength"]["top_label"], "medium")
+        self.assertEqual({label: round(value, 6)
+                          for label, value in result["answers"]["strength"]["probabilities"].items()},
+                         {"none": 0.1, "low": 0.1, "medium": 0.7, "high": 0.1})
+        self.assertEqual(result["usage"], {"input_tokens": 120, "output_tokens": 0})
+        self.assertEqual(self.server.requests[1]["path"], "/v1beta/decisions")
+        self.assertEqual({answer["type"] for answer in refusal["answers"].values()}, {"refusal"})
+        self.assertTrue(is_blocked_error({"code": "safety"}))
+        self.assertFalse(is_refusal({"reason": "safety"}))
+        self.assertFalse(is_refusal({"code": ["not", "hashable"]}))
+        self.assertTrue(is_refusal("refusal"))
+
+    def test_systemone_payload_answers_and_bearer(self):
+        env = {"HOA_RUBRIC_JUDGE_API_KEY": "typesafe-secret"}
+        with patch.dict(os.environ, env):
+            result = self.decide("--base-url", f"http://127.0.0.1:{self.port}/v1",
+                                 "--model", "jev-latest", "--api", "systemone",
+                                 "--state-file", self.write_state())
+        request = self.server.requests[0]
+        self.assertEqual((request["path"], request["authorization"]), ("/v1/systemone", "Bearer typesafe-secret"))
+        self.assertEqual(json.loads(request["body"]["state"]), {"marker": "positive"})
+        self.assertEqual(request["body"]["questions"]["flag"]["type"], "noul")
+        self.assertEqual(result["answers"]["flag"]["probability"], 0.9)
+        self.assertEqual(result["answers"]["kind"]["confidence"], 0.8)
+        self.assertEqual(result["answers"]["strength"]["top_label"], "medium")
+        self.assertEqual(result["usage"], {"input_tokens": 120, "output_tokens": 0})
+
+    def write_state(self):
+        path = self.root / "state.json"
+        path.write_text('{"marker": "positive"}', encoding="utf-8")
+        return path
+
+    def test_cloud_endpoints_require_a_key_and_loopback_does_not(self):
+        endpoint = resolve_endpoint("rubric-judge", flag_base_url=f"http://127.0.0.1:{self.port}/v1",
+                                    flag_model="fixture", env={})
+        self.assertIsNone(endpoint.api_key)
+        with self.assertRaisesRegex(ConfigError, "HOA_RUBRIC_JUDGE_API_KEY"):
+            resolve_endpoint("rubric-judge", flag_base_url="https://example.test/v1", flag_model="fixture", env={})
+        with self.assertRaisesRegex(ConfigError, "OPENAI_API_KEY"):
+            resolve_endpoint("rubric-judge", flag_provider="openai", env={})
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
+                                    env={"OPENAI_API_KEY": "provider-key"})
+        self.assertEqual((endpoint.api_key, endpoint.api, endpoint.model),
+                         ("provider-key", "decisions", "gpt-6-luna"))
+        self.assertNotIn("provider-key", repr(endpoint))
+
+    def test_provider_defaults_and_explicit_overrides(self):
+        env = {"OPENAI_API_KEY": "provider-key"}
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai", env=env)
+        self.assertEqual((endpoint.base_url, endpoint.api, endpoint.model, endpoint.api_key),
+                         ("https://api.openai.com/v1", "decisions", "gpt-6-luna", "provider-key"))
+        self.assertEqual(endpoint.sources["base_url"].source, "provider")
+        self.assertEqual(endpoint.sources["api_key"].detail, "OPENAI_API_KEY")
+
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
+                                    flag_base_url="https://override.test/v1", flag_api="chat-completions",
+                                    flag_model="override-model", flag_api_key="explicit-key", env=env)
+        self.assertEqual((endpoint.base_url, endpoint.api, endpoint.model, endpoint.api_key),
+                         ("https://override.test/v1", "chat-completions", "override-model", "explicit-key"))
+        self.assertEqual(endpoint.sources["api_key"].source, "flag")
+
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini", env={"GOOGLE_API_KEY": "google-key"})
+        self.assertEqual((endpoint.base_url, endpoint.api, endpoint.model),
+                         ("https://generativelanguage.googleapis.com/v1beta",
+                          "gemini-decisions", "gemini-decision-1"))
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="typesafe", env={"TYPESAFE_API_KEY": "ts-key"})
+        self.assertEqual((endpoint.base_url, endpoint.api, endpoint.model),
+                         ("https://api.typesafe.ai/v1", "systemone", "jev-latest"))
+        with self.assertRaisesRegex(ConfigError, "provider must be one of"):
+            resolve_endpoint("rubric-judge", flag_provider="nope", env=env)
+        with self.assertRaisesRegex(ConfigError, "HOA_RUBRIC_JUDGE_API_KEY"):
+            resolve_endpoint("rubric-judge", flag_provider="openai",
+                             flag_base_url="https://proxy.example/v1", flag_model="proxy-model", env=env)
+
+    def test_shared_decision_scope_and_skill_fallbacks(self):
+        shared = self.root / "hoa" / "decision.yaml"
+        shared.parent.mkdir(parents=True)
+        shared.write_text("base_url: http://127.0.0.1:9/v1\nmodel: shared-model\n", encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["model"].detail),
+                         ("http://127.0.0.1:9/v1", "shared-model", str(shared)))
+        endpoint = resolve_endpoint("rubric-judge",
+                                    env={"HOA_DECISION_BASE_URL": "http://127.0.0.1:6/v1",
+                                         "HOA_DECISION_MODEL": "shared-env-model"}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["model"].detail),
+                         ("http://127.0.0.1:6/v1", "shared-env-model", "HOA_DECISION_MODEL"))
+        endpoint = resolve_endpoint("rubric-tune",
+                                    env={"HOA_RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:8/v1",
+                                         "HOA_RUBRIC_JUDGE_MODEL": "judge-model"}, root=self.root,
+                                    fallback_prefixes=("HOA_RUBRIC_JUDGE",))
+        self.assertEqual((endpoint.base_url, endpoint.model), ("http://127.0.0.1:8/v1", "judge-model"))
+        endpoint = resolve_endpoint("hoa-practice-mine",
+                                    env={"HOA_PRACTICE_MINE_BASE_URL": "http://127.0.0.1:7/v1",
+                                         "HOA_PRACTICE_MINE_MODEL": "mine-model",
+                                         "HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
+                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root, shared=False)
+        self.assertEqual((endpoint.base_url, endpoint.model), ("http://127.0.0.1:7/v1", "mine-model"))
+        with self.assertRaises(EndpointNotConfigured):
+            resolve_endpoint("hoa-practice-mine", env={"HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
+                                                       "HOA_DECISION_MODEL": "shared-model"},
+                             root=self.root, shared=False)
+        self.assertEqual(config.env_name("hoa-practice-mine", "base_url"), "HOA_PRACTICE_MINE_BASE_URL")
+        self.assertEqual(config.env_name("evals", "base_url"), "HOA_EVALS_BASE_URL")
+
+    def test_if_configured_skips_only_an_unconfigured_endpoint(self):
+        skip = self.invoke("decide", "--if-configured", "--rubrics-file", self.rubrics,
+                           "--preset", "fixture", "--state", "text")
+        self.assertTrue(skip["skipped"])
+        self.invoke("decide", "--if-configured", "--rubrics-file", self.rubrics, "--preset", "fixture",
+                    "--state", "text", "--base-url", "https://example.test/v1", "--model", "fixture",
+                    status=2, raw=True)
+
+    def test_provider_shortcut_outranks_shared_defaults(self):
+        shared = self.root / "hoa" / "decision.yaml"
+        shared.parent.mkdir(parents=True)
+        shared.write_text("base_url: http://127.0.0.1:9/v1\nmodel: shared-model\n", encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
+                                    env={"GEMINI_API_KEY": "gemini-key",
+                                         "HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
+                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.api, endpoint.api_key),
+                         ("https://generativelanguage.googleapis.com/v1beta",
+                          "gemini-decision-1", "gemini-decisions", "gemini-key"))
+        self.assertEqual(endpoint.sources["base_url"].source, "provider")
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
+                                    flag_base_url="http://127.0.0.1:5/v1",
+                                    env={"GEMINI_API_KEY": "gemini-key"}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.api_key), ("http://127.0.0.1:5/v1", None))
+        self.assertEqual(endpoint.sources["base_url"].source, "flag")
+        self.assertEqual(endpoint.sources["api_key"].source, "none")
+        with self.assertRaisesRegex(ConfigError, "HOA_RUBRIC_JUDGE_API_KEY"):
+            resolve_endpoint("rubric-judge", flag_provider="gemini",
+                             flag_base_url="https://proxy.example/v1", flag_model="proxy-model",
+                             env={"GEMINI_API_KEY": "gemini-key"}, root=self.root)
+        with self.assertRaises(ConfigError):
+            resolve_endpoint("rubric-judge", flag_provider="gemini",
+                             env={"HOA_DECISION_API_KEY": "shared-key"}, root=self.root)
+        shared.write_text("provider: openai\nbase_url: http://127.0.0.1:4/v1\nmodel: file-model\n",
+                          encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["base_url"].source),
+                         ("http://127.0.0.1:4/v1", "file-model", "config"))
+        shared.write_text("provider: openai\napi_key: shared-file-key\n", encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.api_key), ("https://api.openai.com/v1", "shared-file-key"))
+        shared.write_text("provider: openai\napi_key: shared-file-key\nbase_url: https://gw.example/v1\n",
+                          encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.api_key, endpoint.sources["base_url"].source),
+                         ("https://gw.example/v1", "shared-file-key", "config"))
+        shared.write_text("base_url: http://127.0.0.1:9/v1\nmodel: shared-model\n", encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
+                                    env={"HOA_RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:1/v1",
+                                         "HOA_RUBRIC_JUDGE_MODEL": "skill-model",
+                                         "OPENAI_API_KEY": "provider-key"}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.api_key),
+                         ("http://127.0.0.1:1/v1", "skill-model", None))
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
+                                    env={"HOA_RUBRIC_JUDGE_API_KEY": "skill-key",
+                                         "GEMINI_API_KEY": "gemini-key"}, root=self.root)
+        self.assertEqual(endpoint.api_key, "skill-key")
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
+                                    env={"OPENAI_API_KEY": "provider-key",
+                                         "HOA_RUBRIC_JUDGE_WORKERS": "7",
+                                         "HOA_RUBRIC_JUDGE_EFFORT": "high"}, root=self.root)
+        self.assertEqual((endpoint.workers, endpoint.effort), (7, "high"))
+
+    def test_legacy_aliases_are_gone(self):
+        for skill, prefixes in (
+            ("rubric-judge", ("GHC_DECISIONS", "RUBRIC_JUDGE", "EVALS")),
+            ("rubric-tune", ("RUBRIC_HILLCLIMB", "RUBRIC_TUNE", "EVALS")),
+            ("hoa-practice-mine", ("SESSION_HISTORY_MINING",)),
+        ):
+            for prefix in prefixes:
+                with self.subTest(skill=skill, prefix=prefix), self.assertRaises(EndpointNotConfigured):
+                    resolve_endpoint(skill, env={f"{prefix}_BASE_URL": "http://127.0.0.1:1/v1",
+                                                 f"{prefix}_MODEL": "legacy"}, root=self.root,
+                                     shared=skill != "hoa-practice-mine",
+                                     fallback_prefixes=("HOA_RUBRIC_JUDGE",) if skill == "rubric-tune" else ())
+        with self.assertRaises(EndpointNotConfigured):
+            resolve_endpoint("rubric-judge", env={"RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:1/v1"},
+                             root=self.root)
+
+    def test_check_reports_provenance_without_secrets_and_can_probe(self):
+        env = {"HOA_RUBRIC_JUDGE_API_KEY": "secret-value"}
+        with patch.dict(os.environ, env):
+            stdout, _ = self.invoke("decide", "--check", "--provider", "openai",
+                                    "--base-url", f"http://127.0.0.1:{self.port}/v1",
+                                    "--model", "probe-model", raw=True)
+        report = json.loads(stdout)
+        self.assertTrue(report["ok"])
+        self.assertNotIn("secret-value", stdout)
+        provenance = report["provenance"]
+        self.assertEqual(provenance["provider"], {"source": "flag", "value": "openai"})
+        self.assertEqual(provenance["api"], {"source": "provider", "detail": "openai", "value": "decisions"})
+        self.assertEqual(provenance["api_key"], {"source": "env", "detail": "HOA_RUBRIC_JUDGE_API_KEY"})
+        self.assertEqual(self.server.requests, [])
+
+        with patch.dict(os.environ, env):
+            report = self.invoke("decide", "--check", "--probe", "--provider", "openai",
+                                 "--base-url", f"http://127.0.0.1:{self.port}/v1",
+                                 "--model", "probe-model")
+        self.assertEqual(self.server.requests[0]["path"], "/v1/decisions")
+        self.assertEqual(self.server.requests[0]["body"]["questions"][0]["type"], "predicate")
+        self.assertEqual(report["probe"]["answers"]["probe"]["value"], True)
+        self.assertIsInstance(report["probe"]["elapsed_ms"], (int, float))
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "vendor-only"}):
+            report = self.invoke("decide", "--check", "--provider", "openai",
+                                 "--base-url", f"http://127.0.0.1:{self.port}/v1",
+                                 "--model", "probe-model")
+        self.assertEqual(report["provenance"]["api_key"], {"source": "none"})
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "vendor-only"}):
+            self.invoke("decide", "--check", "--dry-run", "--provider", "openai",
+                        "--base-url", f"http://127.0.0.1:{self.port}/v1", "--model", "probe-model", status=0)
+        self.assertEqual(len(self.server.requests), 1)
+        _, err = self.invoke("decide", "--probe", status=2, raw=True)
+        self.assertIn("--probe", err)
+
+    def test_check_reports_an_actionable_configuration_error(self):
+        stdout = self.invoke("decide", "--check", "--provider", "openai", status=2, raw=True)[0]
+        report = json.loads(stdout)
+        self.assertFalse(report["ok"])
+        self.assertIn("OPENAI_API_KEY", report["error"])
+        self.assertNotIn("secret", stdout)

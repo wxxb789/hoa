@@ -14,7 +14,7 @@ def _endpoint(args: argparse.Namespace):
     return resolve_endpoint(
         "rubric-tune", flag_base_url=args.base_url, flag_model=args.model,
         flag_api=args.api, flag_effort=args.effort, flag_workers=args.workers,
-        fallback_prefixes=("RUBRIC_HILLCLIMB", "RUBRIC_JUDGE", "GHC_DECISIONS", "EVALS"),
+        flag_provider=args.provider, fallback_prefixes=("HOA_RUBRIC_JUDGE",),
     )
 
 
@@ -56,8 +56,9 @@ def _sample(args: argparse.Namespace) -> int:
 
 
 def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--base-url", help="OpenAI-compatible /v1 base URL")
+    parser.add_argument("--base-url", help="decision endpoint base URL")
     parser.add_argument("--model", help="endpoint model identifier")
+    parser.add_argument("--provider", help="provider shortcut: openai, gemini, or typesafe")
     parser.add_argument("--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)")
     parser.add_argument("--effort", help="chat-completions reasoning effort (default: low)")
     parser.add_argument("--workers", type=int, help="concurrent requests (default: 16)")

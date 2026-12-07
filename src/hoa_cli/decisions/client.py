@@ -6,13 +6,17 @@ import threading
 import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from .responses import ModelRefusal, is_refusal, parse_chat_response, parse_decisions_response
+from .responses import (
+    ModelRefusal, is_blocked_error, is_refusal, parse_chat_response, parse_decisions_response,
+    parse_named_answers,
+)
 
 DEFAULT_API = "decisions"
 DEFAULT_EFFORT = "low"
@@ -26,20 +30,28 @@ class RetryableEndpointError(RuntimeError):
         super().__init__(message)
         self.retry_after = retry_after
 
-def _endpoint_url(base_url: str, endpoint: str) -> str:
+def _endpoint_url(base_url: str, endpoint: str, default_path: str = "/v1") -> str:
     parsed = urlsplit(base_url)
     path = parsed.path.rstrip("/")
-    for suffix in ("/decisions", "/chat/completions"):
+    for suffix in ("/decisions", "/chat/completions", "/systemone"):
         path = path.removesuffix(suffix)
-    return parsed._replace(path=f"{path or '/v1'}/{endpoint}").geturl()
+    return parsed._replace(path=f"{path or default_path}/{endpoint}").geturl()
 
 
 def decisions_url(base_url: str) -> str:
     return _endpoint_url(base_url, "decisions")
 
 
+def gemini_decisions_url(base_url: str) -> str:
+    return _endpoint_url(base_url, "decisions", "/v1beta")
+
+
 def chat_completions_url(base_url: str) -> str:
     return _endpoint_url(base_url, "chat/completions")
+
+
+def systemone_url(base_url: str) -> str:
+    return _endpoint_url(base_url, "systemone")
 
 
 def _state_text(state: object) -> str:
@@ -48,6 +60,34 @@ def _state_text(state: object) -> str:
 
 def build_decisions_payload(model: str, state: object, questions: list[dict]) -> dict:
     return {"model": model, "input": _state_text(state), "questions": questions}
+
+
+def _named_questions(questions: list[dict]) -> dict[str, dict]:
+    converted = {}
+    for question in questions:
+        name, kind = question["name"], question["type"]
+        if kind == "predicate":
+            entry = {"type": "noul", "instructions": question["instructions"]}
+        elif kind == "choice":
+            entry = {"type": "choice", "instructions": question["instructions"],
+                     "criteria": {choice["value"]: choice.get("description", "")
+                                  for choice in question["choices"]}}
+        elif kind == "score":
+            entry = {"type": "score", "instructions": question["instructions"],
+                     "criteria": [f"{level['label']}: {level['description']}" if level.get("description")
+                                  else level["label"] for level in question["levels"]]}
+        else:
+            raise ValueError(f"unsupported question type {kind!r}")
+        converted[name] = entry
+    return converted
+
+
+def build_gemini_decisions_payload(model: str, state: object, questions: list[dict]) -> dict:
+    return {"model": model, "input": _state_text(state), "questions": _named_questions(questions)}
+
+
+def build_systemone_payload(model: str, state: object, questions: list[dict]) -> dict:
+    return {"model": model, "state": _state_text(state), "questions": _named_questions(questions)}
 
 
 def build_chat_prompt(state: object, questions: list[dict]) -> str:
@@ -94,7 +134,9 @@ def _post(request: Request, timeout: float) -> dict:
                 error = json.loads(exc.read().decode("utf-8"))
             except (UnicodeError, ValueError):
                 error = None
-        if is_refusal(error) or (isinstance(error, dict) and is_refusal(error.get("error"))):
+        if (is_refusal(error) or is_blocked_error(error)
+                or (isinstance(error, dict) and (is_refusal(error.get("error"))
+                                                 or is_blocked_error(error.get("error"))))):
             raise ModelRefusal("model_refusal") from exc
         message = f"HTTP endpoint returned status {exc.code}"
         if exc.code in _RETRYABLE_HTTP_CODES:
@@ -106,6 +148,26 @@ def _post(request: Request, timeout: float) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("endpoint response is not a JSON object")
     return payload
+
+
+def _auth_headers(api: str, api_key: str | None) -> dict[str, str]:
+    if not api_key:
+        return {}
+    if api == "gemini-decisions":
+        return {"x-goog-api-key": api_key}
+    return {"Authorization": f"Bearer {api_key}"}
+
+
+def _usage(payload: dict) -> dict[str, int]:
+    usage = payload.get("usage") or {}
+    if not isinstance(usage, dict):
+        raise ValueError("endpoint usage is not a JSON object")
+    return {
+        "input_tokens": usage.get("input_tokens") or usage.get("prompt_tokens")
+        or usage.get("total_input_tokens") or 0,
+        "output_tokens": usage.get("output_tokens") or usage.get("completion_tokens")
+        or usage.get("total_output_tokens") or 0,
+    }
 
 
 def _cache_key(
@@ -167,6 +229,14 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
         url = decisions_url(base_url)
         body = build_decisions_payload(model, state, questions)
         parse = parse_decisions_response
+    elif api == "gemini-decisions":
+        url = gemini_decisions_url(base_url)
+        body = build_gemini_decisions_payload(model, state, questions)
+        parse = partial(parse_named_answers, source="gemini-decisions")
+    elif api == "systemone":
+        url = systemone_url(base_url)
+        body = build_systemone_payload(model, state, questions)
+        parse = partial(parse_named_answers, source="systemone")
     elif api == "chat-completions":
         url = chat_completions_url(base_url)
         body = {"model": model, "messages": [{"role": "user", "content": build_chat_prompt(state, questions)}],
@@ -180,9 +250,7 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
         cached = _read_cache(cache_dir, key)
         if cached is not None:
             return {**cached, "cached": True}
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+    headers = {"Content-Type": "application/json", **_auth_headers(api, api_key)}
     request = Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
     started = time.perf_counter()
     payload = {}
@@ -191,13 +259,10 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
         answers = parse(payload, questions)
     except ModelRefusal:
         answers = {q["name"]: {"type": "refusal", "value": None} for q in questions}
-    usage = payload.get("usage") or {}
-    if not isinstance(usage, dict):
-        raise ValueError("endpoint usage is not a JSON object")
+    usage = _usage(payload)
     result = {"model": payload.get("model", model), "api": api,
               "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
-              "usage": {"input_tokens": usage.get("input_tokens") or usage.get("prompt_tokens") or 0,
-                        "output_tokens": usage.get("output_tokens") or usage.get("completion_tokens") or 0},
+              "usage": usage,
               "answers": answers}
     if cache_dir is not None and key is not None:
         _write_cache(cache_dir, key, result)

@@ -1,13 +1,21 @@
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import urlsplit
 
 CONFIG_NAME = "config.yaml"
-SUPPORTED_APIS = ("decisions", "chat-completions")
-_ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*\Z")
+SHARED_CONFIG_NAME = "decision.yaml"
+SHARED_PREFIX = "HOA_DECISION"
+SUPPORTED_APIS = ("decisions", "chat-completions", "gemini-decisions", "systemone")
+DEFAULT_API = "decisions"
+DEFAULT_EFFORT = "low"
+DEFAULT_WORKERS = "16"
+_RANK_FLAG, _RANK_SKILL_ENV, _RANK_SKILL_CONFIG, _RANK_FALLBACK_ENV, _RANK_SHARED_ENV, \
+    _RANK_SHARED_CONFIG, _RANK_DEFAULT, _RANK_NONE = range(8)
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 _SKILL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _ESCAPES = {"\\": "\\", '"': '"', "/": "/", "n": "\n", "t": "\t", "r": "\r"}
@@ -32,6 +40,32 @@ class Resolved:
     value: str | None
     source: str
     detail: str | None
+    rank: int = _RANK_NONE
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    base_url: str
+    api: str
+    model: str
+    api_key_env: tuple[str, ...]
+
+
+PROVIDERS = {
+    "openai": Provider("openai", "https://api.openai.com/v1", "decisions", "gpt-6-luna",
+                       ("OPENAI_API_KEY",)),
+    "gemini": Provider("gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-decisions",
+                       "gemini-decision-1", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
+    "typesafe": Provider("typesafe", "https://api.typesafe.ai/v1", "systemone", "jev-latest",
+                         ("TYPESAFE_API_KEY",)),
+}
+
+
+class RequestOptions(TypedDict):
+    api: str
+    effort: str
+    api_key: str | None
 
 
 @dataclass(frozen=True)
@@ -40,10 +74,11 @@ class Endpoint:
     model: str
     api: str
     effort: str
-    api_key: str
+    api_key: str | None = field(repr=False)
     workers: int
+    sources: Mapping[str, Resolved] = field(default_factory=dict, repr=False)
 
-    def request_options(self) -> dict:
+    def request_options(self) -> RequestOptions:
         return {"api": self.api, "effort": self.effort, "api_key": self.api_key}
 
 
@@ -56,20 +91,33 @@ def _big_snake(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", value).strip("_").upper()
 
 
+def _scope(skill: str) -> str:
+    return re.sub(r"^hoa[-_]", "", skill, flags=re.IGNORECASE)
+
+
 def env_name(skill: str, key: str) -> str:
+    """The HOA-owned environment variable for one config key: HOA_<SCOPE>_<KEY>."""
     _validate_skill(skill)
     if not isinstance(key, str) or not _KEY.fullmatch(key):
         raise ConfigError(f"invalid config key {key!r}")
-    return key if _ENV_KEY.fullmatch(key) else f"{_big_snake(skill)}_{_big_snake(key)}"
+    return f"HOA_{_big_snake(_scope(skill))}_{_big_snake(key)}"
+
+
+def _config_root(env: Mapping[str, str]) -> Path:
+    xdg = env.get("XDG_CONFIG_HOME")
+    return Path(xdg) if xdg else Path(env.get("HOME") or Path.home()) / ".config"
 
 
 def config_path(skill: str, *, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
     _validate_skill(skill)
-    if root is None:
-        environ = os.environ if env is None else env
-        xdg = environ.get("XDG_CONFIG_HOME")
-        root = Path(xdg) if xdg else Path(environ.get("HOME") or Path.home()) / ".config"
-    return Path(root) / skill / CONFIG_NAME
+    environ = os.environ if env is None else env
+    return Path(root) / skill / CONFIG_NAME if root is not None else _config_root(environ) / skill / CONFIG_NAME
+
+
+def shared_config_path(*, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
+    environ = os.environ if env is None else env
+    base = Path(root) if root is not None else _config_root(environ)
+    return base / "hoa" / SHARED_CONFIG_NAME
 
 
 def _line_error(path: Path, number: int, reason: str) -> ConfigError:
@@ -154,67 +202,153 @@ def _supplied(value: object) -> bool:
     return value is not None and value != ""
 
 
-def explain(skill: str, key: str, *, flag: object = None, env: Mapping[str, str] | None = None,
-            default: str | None = None, root: Path | None = None) -> Resolved:
-    name = env_name(skill, key)
+class _ConfigCache:
+    def __init__(self, root: Path | None, env: Mapping[str, str]) -> None:
+        self.root: Path | None = root
+        self.env: Mapping[str, str] = env
+        self._values: dict[Path, dict[str, str]] = {}
+
+    def read(self, path: Path) -> dict[str, str]:
+        if path not in self._values:
+            self._values[path] = read_config(path)
+        return self._values[path]
+
+
+def _resolve(skill: str, key: str, *, flag: object, configs: _ConfigCache,
+             fallback_prefixes: tuple[str, ...], shared: bool, default: str | None,
+             max_rank: int = _RANK_SHARED_CONFIG) -> Resolved:
     if _supplied(flag):
-        return Resolved(str(flag), "flag", None)
-    environ = os.environ if env is None else env
-    if value := environ.get(name):
-        return Resolved(value, "env", name)
-    path = config_path(skill, root=root, env=environ)
-    values = read_config(path)
-    if key in values:
-        return Resolved(values[key], "config", str(path))
-    return Resolved(default, "default", None)
+        return Resolved(str(flag), "flag", None, _RANK_FLAG)
+    if max_rank >= _RANK_SKILL_ENV:
+        name = env_name(skill, key)
+        if value := configs.env.get(name):
+            return Resolved(value, "env", name, _RANK_SKILL_ENV)
+    if max_rank >= _RANK_SKILL_CONFIG:
+        path = config_path(skill, root=configs.root, env=configs.env)
+        values = configs.read(path)
+        if key in values:
+            return Resolved(values[key], "config", str(path), _RANK_SKILL_CONFIG)
+    if max_rank >= _RANK_FALLBACK_ENV:
+        for prefix in fallback_prefixes:
+            alias = f"{prefix}_{key.upper()}"
+            if value := configs.env.get(alias):
+                return Resolved(value, "env", alias, _RANK_FALLBACK_ENV)
+    if shared and max_rank >= _RANK_SHARED_ENV:
+        alias = f"{SHARED_PREFIX}_{_big_snake(key)}"
+        if value := configs.env.get(alias):
+            return Resolved(value, "env", alias, _RANK_SHARED_ENV)
+    if shared and max_rank >= _RANK_SHARED_CONFIG:
+        path = shared_config_path(root=configs.root, env=configs.env)
+        values = configs.read(path)
+        if key in values:
+            return Resolved(values[key], "config", str(path), _RANK_SHARED_CONFIG)
+    if default is not None:
+        return Resolved(default, "default", None, _RANK_DEFAULT)
+    return Resolved(None, "none", None, _RANK_NONE)
 
 
-def resolve(skill: str, key: str, *, flag: object = None, env: Mapping[str, str] | None = None,
-            default: str | None = None, root: Path | None = None) -> str | None:
-    return explain(skill, key, flag=flag, env=env, default=default, root=root).value
+def is_loopback(base_url: str) -> bool:
+    host = urlsplit(base_url).hostname
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _provider(value: str) -> Provider:
+    try:
+        return PROVIDERS[value]
+    except KeyError:
+        raise ConfigError(f"provider must be one of {', '.join(PROVIDERS)}, got {value!r}") from None
 
 
 def resolve_endpoint(
     skill: str, flag_base_url: str | None = None, flag_model: str | None = None,
-    flag_api: str | None = None, flag_effort: str | None = None, flag_workers: int | str | None = None,
-    fallback_prefixes: tuple[str, ...] = ("RUBRIC_JUDGE", "GHC_DECISIONS", "EVALS"), *, flag_api_key: str | None = None,
+    flag_api: str | None = None, flag_effort: str | None = None, flag_workers: int | str | None = None, *,
+    flag_provider: str | None = None, flag_api_key: str | None = None,
+    fallback_prefixes: tuple[str, ...] = (), shared: bool = True,
+    default_api: str = DEFAULT_API,
     env: Mapping[str, str] | None = None, root: Path | None = None,
 ) -> Endpoint:
     environ = os.environ if env is None else env
-    values = None
+    configs = _ConfigCache(root, environ)
+    provider_res = _resolve(skill, "provider", flag=flag_provider, configs=configs,
+                            fallback_prefixes=fallback_prefixes, shared=shared, default=None)
+    provider = _provider(provider_res.value) if provider_res.value else None
 
-    def get(key: str, flag: object = None, default: str = "") -> str:
-        nonlocal values
-        if _supplied(flag):
-            return str(flag)
-        if value := environ.get(env_name(skill, key)):
-            return value
-        if values is None:
-            values = read_config(config_path(skill, root=root, env=environ))
-        if key in values:
-            return values[key]
-        for prefix in fallback_prefixes:
-            if value := environ.get(f"{prefix}_{key.upper()}"):
-                return value
-        return default
+    def get(key: str, flag: object = None, *, use_provider: bool = False) -> Resolved:
+        if provider is None or not use_provider:
+            return _resolve(skill, key, flag=flag, configs=configs, fallback_prefixes=fallback_prefixes,
+                            shared=shared, default=None)
+        resolved = _resolve(skill, key, flag=flag, configs=configs, fallback_prefixes=fallback_prefixes,
+                            shared=shared, default=None,
+                            max_rank=max(provider_res.rank, _RANK_FALLBACK_ENV))
+        if resolved.source != "none":
+            return resolved
+        return Resolved(getattr(provider, key), "provider", provider.name, provider_res.rank)
 
-    base_url, model = get("base_url", flag_base_url), get("model", flag_model)
+    base_url_res = get("base_url", flag_base_url, use_provider=True)
+    model_res = get("model", flag_model, use_provider=True)
+    api_res = get("api", flag_api, use_provider=True)
+    effort_res = get("effort", flag_effort)
+    workers_res = get("workers", flag_workers)
+    key_res = _resolve(skill, "api_key", flag=flag_api_key, configs=configs,
+                       fallback_prefixes=fallback_prefixes, shared=shared, default=None,
+                       max_rank=_RANK_FALLBACK_ENV if provider is not None else _RANK_SHARED_CONFIG)
+    if provider is not None and key_res.source == "none":
+        if provider_res.rank >= _RANK_SHARED_ENV:
+            key_res = _resolve(skill, "api_key", flag=None, configs=configs,
+                               fallback_prefixes=fallback_prefixes, shared=shared, default=None,
+                               max_rank=provider_res.rank)
+        if key_res.source == "none" and base_url_res.source == "provider":
+            for name in provider.api_key_env:
+                if value := environ.get(name):
+                    key_res = Resolved(value, "env", name, provider_res.rank)
+                    break
+
+    base_url, model = base_url_res.value, model_res.value
     if not base_url or not model:
         raise EndpointNotConfigured(
-            f"base_url and model are required (--base-url / {env_name(skill, 'base_url')}, "
-            f"--model / {env_name(skill, 'model')})"
+            f"base_url and model are required: set --base-url/--model, {env_name(skill, 'base_url')}/"
+            f"{env_name(skill, 'model')}, a skill config file, or a provider shortcut (--provider "
+            f"{'|'.join(PROVIDERS)})"
         )
-    api = get("api", flag_api, SUPPORTED_APIS[0])
+    api = api_res.value or default_api
     if api not in SUPPORTED_APIS:
         raise ConfigError(f"api must be one of {SUPPORTED_APIS}, got {api!r}")
     parts = urlsplit(base_url)
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment:
         raise ConfigError("base_url must be an HTTP(S) base URL without a query or fragment")
+    if parts.username or parts.password:
+        raise ConfigError("base_url must not embed credentials; supply api_key instead")
     try:
-        workers = int(get("workers", flag_workers, "16"))
+        workers = int(workers_res.value if workers_res.value is not None else DEFAULT_WORKERS)
     except ValueError as exc:
         raise ConfigError("workers must be a positive integer") from exc
     if workers < 1:
         raise ConfigError("workers must be a positive integer")
-    return Endpoint(base_url, model, api, get("effort", flag_effort, "low"),
-                    get("api_key", flag_api_key, "dummy"), workers)
+    api_key = key_res.value
+    if not api_key and not is_loopback(base_url):
+        expected = [env_name(skill, "api_key")]
+        if provider is not None and base_url_res.source == "provider":
+            expected.extend(provider.api_key_env)
+        raise ConfigError(
+            f"api_key is required for non-loopback base_url {base_url}: set {' or '.join(expected)} "
+            f"or add api_key to {config_path(skill, root=root, env=environ)}"
+        )
+    effort = effort_res.value or DEFAULT_EFFORT
+    sources: dict[str, Resolved] = {
+        "provider": provider_res,
+        "base_url": base_url_res,
+        "model": model_res,
+        "api": api_res if api_res.source != "none" else Resolved(api, "default", None, _RANK_DEFAULT),
+        "effort": effort_res if effort_res.source != "none" else Resolved(effort, "default", None, _RANK_DEFAULT),
+        "workers": workers_res if workers_res.source != "none" else Resolved(
+            DEFAULT_WORKERS, "default", None, _RANK_DEFAULT),
+        "api_key": key_res,
+    }
+    return Endpoint(base_url, model, api, effort, api_key, workers, sources)

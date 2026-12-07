@@ -7,7 +7,7 @@
 
 Validates evals/decision-cases.json against the bundled hoa-cli presets offline
 when invoked with --validate-only, or executes the live suite against a configured
-endpoint (`--api decisions` or `--api chat-completions`).
+endpoint (`--api decisions`, `gemini-decisions`, `systemone`, or `chat-completions`).
 """
 from __future__ import annotations
 
@@ -201,7 +201,8 @@ def main(argv=None) -> int:
     parser.add_argument("--validate-only", action="store_true", help="validate cases and rubrics offline without network")
     parser.add_argument("--preset", default=None, help="filter to a single preset")
     parser.add_argument("--json", action="store_true", help="emit JSON report")
-    parser.add_argument("--base-url", default=None, help="OpenAI-compatible base URL")
+    parser.add_argument("--provider", default=None, help="provider shortcut: openai, gemini, or typesafe")
+    parser.add_argument("--base-url", default=None, help="decision endpoint base URL")
     parser.add_argument("--model", default=None, help="judge model ID")
     parser.add_argument("--api", default=None, help=f"wire API: {', '.join(dj.SUPPORTED_APIS)} (default: {dj.DEFAULT_API})")
     parser.add_argument("--effort", default=None, help=f"reasoning effort for chat-completions (default: {dj.DEFAULT_EFFORT})")
@@ -224,24 +225,23 @@ def main(argv=None) -> int:
             print(f"decision_benchmark: no cases for preset {args.preset!r}", file=sys.stderr)
             return 2
 
-    base_url = sc.resolve(dj.SKILL, dj.KEY_BASE_URL, flag=args.base_url)
-    model = sc.resolve(dj.SKILL, dj.KEY_MODEL, flag=args.model)
-    api = sc.resolve(dj.SKILL, dj.KEY_API, flag=args.api, default=dj.DEFAULT_API)
-    effort = sc.resolve(dj.SKILL, dj.KEY_EFFORT, flag=args.effort, default=dj.DEFAULT_EFFORT)
-    api_key = sc.resolve(dj.SKILL, dj.KEY_API_KEY)
-
-    if not base_url or not model:
-        print("decision_benchmark: base_url and model are required", file=sys.stderr)
+    try:
+        endpoint = sc.resolve_endpoint(
+            dj.SKILL, flag_base_url=args.base_url, flag_model=args.model, flag_api=args.api,
+            flag_effort=args.effort, flag_provider=args.provider,
+        )
+    except sc.ConfigError as error:
+        print(f"decision_benchmark: {error}", file=sys.stderr)
         return 2
 
     summary = run_suite(
         cases,
         rubrics,
-        base_url=base_url,
-        model=model,
-        api=api,
-        effort=effort,
-        api_key=api_key,
+        base_url=endpoint.base_url,
+        model=endpoint.model,
+        api=endpoint.api,
+        effort=endpoint.effort,
+        api_key=endpoint.api_key,
     )
     if args.json:
         print(json.dumps(summary, indent=2, ensure_ascii=False))

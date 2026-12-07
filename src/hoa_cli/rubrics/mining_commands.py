@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from time import perf_counter
 
-from ..config import Endpoint, resolve_endpoint
+from ..config import Endpoint, SUPPORTED_APIS, resolve_endpoint
 from ..decisions.rubric import DEFAULT_MINING_RUBRICS, load_stage, stage_from_document
 from ..io import iter_jsonl, read_json, read_jsonl, write_json, write_jsonl
 from .mining import (
@@ -22,7 +22,7 @@ from .comparison import (
 def _endpoint(args: argparse.Namespace) -> Endpoint:
     return resolve_endpoint(
         "hoa-practice-mine", args.base_url, args.model, args.api, args.effort, args.workers,
-        fallback_prefixes=("SESSION_HISTORY_MINING",),
+        flag_provider=args.provider, shared=False,
     )
 
 def _report(value: dict) -> None:
@@ -205,9 +205,10 @@ def _rubric_flag(parser: argparse.ArgumentParser) -> None:
 
 
 def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--base-url", help="OpenAI-compatible /v1 base URL")
+    parser.add_argument("--base-url", help="decision endpoint base URL")
     parser.add_argument("--model", help="endpoint model identifier")
-    parser.add_argument("--api", help="decisions or chat-completions (default: decisions)")
+    parser.add_argument("--provider", help="provider shortcut: openai, gemini, or typesafe")
+    parser.add_argument("--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)")
     parser.add_argument("--effort", help="chat-completions reasoning effort (default: low)")
     parser.add_argument("--workers", type=int, help="concurrent requests (default: 16)")
     parser.add_argument("--cache-dir", type=Path, help="optional directory to cache structured decision answers")
