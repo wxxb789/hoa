@@ -127,9 +127,11 @@ skill-local pattern; `hoa hillclimb` resolves through `hoa_cli.config` with the
 `$XDG_CONFIG_HOME/rubric-tune/config.yaml`), each unset key falls back to
 `HOA_RUBRIC_JUDGE_*`, then `HOA_DECISION_*` and
 `$XDG_CONFIG_HOME/hoa/decision.yaml`. Other skills' config files are not read.
-A `provider` shortcut is inserted at its own precedence tier: same- or higher-tier
-values win, lower-tier values do not. Vendor credential variables are read only when
-the base URL comes from the provider default; an explicit custom base URL needs
+Skill-scoped `provider`, base URL, model, API, effort, and worker values always win
+over a provider default. The provider default outranks shared `HOA_DECISION_*` /
+`decision.yaml` values, except a shared value from the provider's own or a
+higher-precedence shared layer. Vendor credential variables are read only when the
+base URL comes from the provider default; an explicit custom base URL needs
 `HOA_RUBRIC_TUNE_API_KEY` (or `HOA_RUBRIC_JUDGE_API_KEY`).
 Use the same backend throughout the run. `--api chat-completions` selects the
 fallback explicitly if a native decision endpoint is unavailable; the fallback

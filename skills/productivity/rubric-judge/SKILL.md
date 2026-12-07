@@ -98,6 +98,9 @@ uvx --from git+https://github.com/wxxb789/hoa hoa decide --check --provider gemi
 Lookup order: flag → `HOA_RUBRIC_JUDGE_*` → `$XDG_CONFIG_HOME/rubric-judge/config.yaml`
 (`~/.config/rubric-judge/config.yaml`) → `HOA_DECISION_*` →
 `$XDG_CONFIG_HOME/hoa/decision.yaml` → provider default → documented default.
+A selected provider fills unset base URL, model, and API before the shared layer;
+a shared value from the provider's own or a higher-precedence shared layer still
+wins, and effort and workers always use the full chain.
 [references/configuration.md](references/configuration.md) describes the generic
 skill-local `skill_config.py` pattern; the decision commands resolve through
 `hoa_cli.config` with the `HOA_` names below.
@@ -114,14 +117,17 @@ skill-local `skill_config.py` pattern; the decision commands resolve through
 ### Provider shortcuts
 
 An explicit flag, environment value, or config value for `base_url`, `model`, `api`,
-or `api_key` always wins over the provider default. The provider default is inserted
-at the provider's own precedence tier: a value from the same or a higher tier wins,
-a lower-tier value does not, so a stale shared local endpoint cannot silently receive
-a vendor credential. Vendor credential variables (`OPENAI_API_KEY`,
+or `api_key` always wins over the provider default. Skill-scoped flags, environment
+values, and config values also win. The provider default outranks the shared
+`HOA_DECISION_*` / `decision.yaml` defaults; a shared value from the provider's own
+or a higher-precedence shared layer wins when the provider itself comes from that
+layer, so a stale lower-layer local endpoint cannot silently receive a vendor
+credential. Vendor credential variables (`OPENAI_API_KEY`,
 `GEMINI_API_KEY`/`GOOGLE_API_KEY`, `TYPESAFE_API_KEY`) are read only when the base URL
 comes from the provider default; with an explicit custom base URL, set
-`HOA_RUBRIC_JUDGE_API_KEY` or use a loopback gateway. Shared `HOA_DECISION_API_KEY`
-is not reused while a provider is selected.
+`HOA_RUBRIC_JUDGE_API_KEY` or use a loopback gateway. The skill-scoped API key
+wins even when a provider is selected, so use a separate skill config when switching
+vendors. Shared `HOA_DECISION_API_KEY` is not reused while a provider is selected.
 
 | `--provider` | `base_url` | `api` | `model` | Credential fallback when `api_key` is unset |
 |---|---|---|---|---|

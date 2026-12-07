@@ -281,16 +281,15 @@ def resolve_endpoint(
     provider = _provider(provider_res.value) if provider_res.value else None
 
     def get(key: str, flag: object = None, *, use_provider: bool = False) -> Resolved:
-        if provider is None:
+        if provider is None or not use_provider:
             return _resolve(skill, key, flag=flag, configs=configs, fallback_prefixes=fallback_prefixes,
                             shared=shared, default=None)
         resolved = _resolve(skill, key, flag=flag, configs=configs, fallback_prefixes=fallback_prefixes,
-                            shared=shared, default=None, max_rank=provider_res.rank)
+                            shared=shared, default=None,
+                            max_rank=max(provider_res.rank, _RANK_FALLBACK_ENV))
         if resolved.source != "none":
             return resolved
-        if use_provider:
-            return Resolved(getattr(provider, key), "provider", provider.name, provider_res.rank)
-        return resolved
+        return Resolved(getattr(provider, key), "provider", provider.name, provider_res.rank)
 
     base_url_res = get("base_url", flag_base_url, use_provider=True)
     model_res = get("model", flag_model, use_provider=True)
@@ -300,11 +299,16 @@ def resolve_endpoint(
     key_res = _resolve(skill, "api_key", flag=flag_api_key, configs=configs,
                        fallback_prefixes=fallback_prefixes, shared=shared, default=None,
                        max_rank=_RANK_FALLBACK_ENV if provider is not None else _RANK_SHARED_CONFIG)
-    if provider is not None and key_res.source == "none" and base_url_res.source == "provider":
-        for name in provider.api_key_env:
-            if value := environ.get(name):
-                key_res = Resolved(value, "env", name, provider_res.rank)
-                break
+    if provider is not None and key_res.source == "none":
+        if provider_res.rank >= _RANK_SHARED_ENV:
+            key_res = _resolve(skill, "api_key", flag=None, configs=configs,
+                               fallback_prefixes=fallback_prefixes, shared=shared, default=None,
+                               max_rank=provider_res.rank)
+        if key_res.source == "none" and base_url_res.source == "provider":
+            for name in provider.api_key_env:
+                if value := environ.get(name):
+                    key_res = Resolved(value, "env", name, provider_res.rank)
+                    break
 
     base_url, model = base_url_res.value, model_res.value
     if not base_url or not model:

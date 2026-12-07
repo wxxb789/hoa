@@ -299,6 +299,30 @@ class DecisionsBackendTests(unittest.TestCase):
         endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["base_url"].source),
                          ("http://127.0.0.1:4/v1", "file-model", "config"))
+        shared.write_text("provider: openai\napi_key: shared-file-key\n", encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.api_key), ("https://api.openai.com/v1", "shared-file-key"))
+        shared.write_text("provider: openai\napi_key: shared-file-key\nbase_url: https://gw.example/v1\n",
+                          encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.api_key, endpoint.sources["base_url"].source),
+                         ("https://gw.example/v1", "shared-file-key", "config"))
+        shared.write_text("base_url: http://127.0.0.1:9/v1\nmodel: shared-model\n", encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
+                                    env={"HOA_RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:1/v1",
+                                         "HOA_RUBRIC_JUDGE_MODEL": "skill-model",
+                                         "OPENAI_API_KEY": "provider-key"}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.api_key),
+                         ("http://127.0.0.1:1/v1", "skill-model", None))
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
+                                    env={"HOA_RUBRIC_JUDGE_API_KEY": "skill-key",
+                                         "GEMINI_API_KEY": "gemini-key"}, root=self.root)
+        self.assertEqual(endpoint.api_key, "skill-key")
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
+                                    env={"OPENAI_API_KEY": "provider-key",
+                                         "HOA_RUBRIC_JUDGE_WORKERS": "7",
+                                         "HOA_RUBRIC_JUDGE_EFFORT": "high"})
+        self.assertEqual((endpoint.workers, endpoint.effort), (7, "high"))
 
     def test_legacy_aliases_are_gone(self):
         for skill, prefixes in (

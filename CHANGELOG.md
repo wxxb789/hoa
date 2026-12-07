@@ -14,7 +14,8 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   safety blocks as per-question refusals.
 - `hoa` configuration: add `provider` shortcuts (`openai`, `gemini`, `typesafe`)
   that fill base URL, API, model, and the vendor credential variable while every
-  explicit flag, environment value, or config value still wins; require an API
+  explicit flag, environment value, or config value still wins; provider defaults
+  outrank stale shared defaults but not skill-scoped values; require an API
   key for non-loopback endpoints instead of sending `dummy`, keep loopback
   gateways unauthenticated, read a vendor credential variable only when the base
   URL is the provider default, and never reuse a shared `HOA_DECISION_API_KEY`
