@@ -384,7 +384,7 @@ def pi_target(provider=None, model=None):
     env_provider = (os.environ.get(PI_ENV_PROVIDER) or "").strip()
     env_model = (os.environ.get(PI_ENV_MODEL) or "").strip()
     model = flag_model or env_model
-    prefix, slash, _ = (part.strip() for part in model.partition("/"))
+    prefix, slash, remainder = (part.strip() for part in model.partition("/"))
     if flag_provider:
         provider = flag_provider
     elif flag_model and slash and prefix:
@@ -398,12 +398,13 @@ def pi_target(provider=None, model=None):
     if not provider:
         raise ValueError(f"a Pi run needs its provider: pass --pi-provider or set {PI_ENV_PROVIDER}, "
                          "or pass --model as <provider>/<model>")
-    model_id = model.removeprefix(f"{provider}/")
+    model_id = remainder if slash and prefix == provider else model.strip()
     if not model_id:
         raise ValueError(f"a Pi run needs its model: pass --model or set {PI_ENV_MODEL}")
     if ":" in provider or ":" in model_id:
         raise ValueError("Pi --model must not carry a thinking suffix; use --thinking")
-    if "/" in provider or model_id.startswith("/") or model_id.endswith("/") or "//" in model_id:
+    if ("/" in provider or "\\" in provider or "\\" in model_id
+            or model_id.startswith("/") or model_id.endswith("/") or "//" in model_id):
         raise ValueError("a Pi provider must not contain '/' and a model id must have no empty path segment")
     return provider, f"{provider}/{model_id}"
 

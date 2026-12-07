@@ -55,6 +55,8 @@ class WslPi:
         return json.loads(proc.stdout)
 
     def run(self, root, command, prompt, outputs, timeout):
+        if not self.generation:
+            raise OSError("Pi sandbox was not preflighted; run the provisioning check first")
         files = {path.relative_to(root).as_posix(): base64.b64encode(path.read_bytes()).decode("ascii")
                  for tree in (root / "work", root / "home/.pi/agent/skills")
                  for path in tree.rglob("*") if path.is_file()}

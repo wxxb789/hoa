@@ -97,7 +97,10 @@ Screening defaults to Pi (tested with 1.5.2) and `--thinking max`.
 A Pi run needs its provider and model: pass `--pi-provider <provider>` and
 `--model <model>`, set `HOA_EVAL_PI_PROVIDER` and `HOA_EVAL_PI_MODEL`, or pass
 `--model <provider>/<model>` so the provider comes from the model id. Only an
-explicit Pi `--thinking` changes the thinking level. A high thinking level spends
+explicit provider keeps `--model` as that provider's model id, so a namespaced
+id such as `org/model` stays intact; repeat the prefix for an id that starts
+with it (`--pi-provider p --model p/p/model`). Only an explicit Pi `--thinking`
+changes the thinking level. A high thinking level spends
 a multiple of the tokens and time of the other runtimes, so Pi trials default to
 `--timeout 3000` (ten times the other runtimes), and any `--max-total-tokens` cap
 for Pi should be about ten times the cap you would give Claude or Codex.

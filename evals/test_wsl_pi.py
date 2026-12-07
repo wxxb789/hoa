@@ -62,6 +62,13 @@ def test_provisioning_digest_binds_the_checked_configuration():
     assert digest != wsl_pi.provisioning({**config, "secrets": ["rotated-key"]})
 
 
+def test_trial_requires_a_provisioning_generation(tmp_path):
+    sandbox = wsl_pi.WslPi(lambda *_args, **_kwargs: pytest.fail("launched an unchecked trial"),
+                           "wsl.exe", "Ubuntu", tmp_path)
+    with pytest.raises(OSError, match="not preflighted"):
+        sandbox.run(tmp_path, [wsl_pi.PI], "prompt", set(), 10)
+
+
 def test_boundary_failure_prevents_all_trials(monkeypatch, tmp_path):
     calls = []
     payloads = []
