@@ -139,12 +139,16 @@ uv run --script evals/judge_trigger_evals.py --json \
   --base-url <openai-compatible-base> --model <judge-model> --effort low
 ```
 
-配置按 CLI flag、环境变量、`$XDG_CONFIG_HOME/evals/config.yaml`
-（回退到 `~/.config/evals/config.yaml`）、默认值的次序解析。键为 `base_url`、
-`model`、`effort` 和可选的 `api_key`，环境变量为 `EVALS_BASE_URL`、
-`EVALS_MODEL`、`EVALS_EFFORT` 和 `EVALS_API_KEY`。Endpoint 和 model 必填
-（缺失时退出码为 2）；effort 默认为 `low`，作为 OpenAI 兼容的
-`POST /chat/completions` 的 `reasoning_effort` 字段发送。
+配置按 CLI flag、`HOA_EVALS_*`、`$XDG_CONFIG_HOME/evals/config.yaml`
+（回退到 `~/.config/evals/config.yaml`）、`HOA_DECISION_*`、
+`$XDG_CONFIG_HOME/hoa/decision.yaml`、`--provider` 默认值的次序解析。键为
+`provider`、`base_url`、`model`、`api`、`effort` 和可选的 `api_key`；环境变量为对应的
+`HOA_EVALS_*` 名称（`HOA_EVALS_BASE_URL`、`HOA_EVALS_MODEL`、`HOA_EVALS_API`、
+`HOA_EVALS_EFFORT`、`HOA_EVALS_API_KEY`）。Endpoint 和 model 必填（缺失时退出码为 2），
+除非 provider shortcut 提供了它们。`--api` 可选 `chat-completions`（默认）、
+`decisions`、`gemini-decisions` 或 `systemone`；effort 默认为 `low`，作为 OpenAI 兼容的
+`POST /chat/completions` 的 `reasoning_effort` 字段发送。非 loopback endpoint
+必须提供 API key（skill 配置、`HOA_EVALS_API_KEY` 或 provider 凭证变量）。
 
 `--record` 只接受完整运行；替换 baseline 需要 `--force`。
 [Baseline](../evals/baseline.json)记录案例数量、model、effort、endpoint host、

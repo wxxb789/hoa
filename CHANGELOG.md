@@ -4,6 +4,34 @@ Entries are dated and optional; no CI gate requires one. There is no project ver
 counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
 `VERSION` numbers and historical per-skill versions.
 
+## 2026-12-08
+
+- `hoa` decisions: add native Google Gemini Decisions (`gemini-decisions`,
+  `POST /v1beta/decisions`, `x-goog-api-key`) and TypeSafe System One
+  (`systemone`, `POST /v1/systemone`, Bearer) wire protocols with the shared
+  `noul`/`choice`/`score` question and answer-map normalization, keep OpenAI
+  `decisions` and explicit `chat-completions`, and surface Gemini HTTP 400
+  safety blocks as per-question refusals.
+- `hoa` configuration: add `provider` shortcuts (`openai`, `gemini`, `typesafe`)
+  that fill base URL, API, model, and the vendor credential variable while every
+  explicit flag, environment value, or config value still wins; require an API
+  key for non-loopback endpoints instead of sending `dummy`, and keep loopback
+  gateways unauthenticated.
+- `hoa decide --check`: print endpoint provenance (`provider`, `base_url`,
+  `model`, `api`, auth source without the secret) and optionally run a
+  one-predicate live probe with measured latency (`--probe`; offline is the
+  default, `--dry-run` explicit).
+- Clean cutover to the `HOA_` environment convention: `HOA_RUBRIC_JUDGE_*`,
+  `HOA_RUBRIC_TUNE_*`, `HOA_PRACTICE_MINE_*`, `HOA_EVALS_*`, and shared
+  `HOA_DECISION_*` plus `$XDG_CONFIG_HOME/hoa/decision.yaml`. Remove the
+  `GHC_DECISIONS_*`, `RUBRIC_HILLCLIMB_*`, and `SESSION_HISTORY_MINING_*`
+  fallbacks and the unprefixed `RUBRIC_JUDGE_*` / `RUBRIC_TUNE_*` / `EVALS_*`
+  names. `hoa-practice-mine` keeps its strict isolation (no shared decision
+  fallback) while accepting provider shortcuts.
+- `rubric-judge` (rev 5 -> 6), `rubric-tune` (rev 3 -> 4), `hoa-practice-mine`
+  (rev 6 -> 7): document the native backends, provider shortcuts, `--check`,
+  credential requirement, and the `HOA_` lookup order.
+
 ## 2026-12-02
 
 - `gdd` (rev 39 -> 40) & `gdd-route-cc` (rev 1 -> 2): absorb observed model receipt tracking into `agent_run.py` / `gdd-route-cc` (`observed_provider`, `observed_model`, `observed_api`, `model_observed: true` in `state.json`), add `--exclude-model` reviewer-independence enforcement to `review-receipt.py` and `review-evidence.py`, and add a portable stdlib serial landing queue (`scripts/land-queue.py`) with catch-up own-diff verification, starvation hold, and bounded `BLOCKED` escalation.

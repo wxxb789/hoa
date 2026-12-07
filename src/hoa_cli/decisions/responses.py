@@ -6,10 +6,17 @@ class ModelRefusal(ValueError):
     pass
 
 
+_REFUSAL_VALUES = {
+    "refusal", "model_refusal", "content_filter",
+    # Gemini Decisions rejects blocked input with these HTTP 400 error codes.
+    "safety", "prohibited_content", "blocklist", "image_safety", "content_blocked",
+}
+
+
 def is_refusal(obj: object) -> bool:
     if isinstance(obj, dict):
-        return any(is_refusal(obj.get(key)) for key in ("type", "code", "reason"))
-    return obj in ("refusal", "model_refusal", "content_filter")
+        return any(is_refusal(obj.get(key)) for key in ("type", "code", "reason", "block_reason"))
+    return obj in _REFUSAL_VALUES
 
 
 def _check_payload(payload: dict, source: str) -> None:
@@ -94,6 +101,64 @@ def parse_decisions_response(payload: dict, questions: list[dict]) -> dict[str, 
         raw = [named[name] for name in names]
     return {name: _decision_answer(question, answer)
             for name, question, answer in zip(names, questions, raw, strict=True)}
+
+
+_NAMED_TYPES = {"predicate": "noul", "choice": "choice", "score": "score"}
+
+
+def _probability_entries(raw: object, allowed: list[str], name: str) -> dict[str, float]:
+    if not isinstance(raw, dict):
+        raise ValueError(f"probabilities for question {name!r} must be an object")
+    probabilities = {}
+    for label, value in raw.items():
+        if label not in allowed:
+            raise ValueError(f"probabilities for question {name!r} contain an invalid label")
+        probabilities[label] = _number(value, 1)
+    return probabilities
+
+
+def _named_answer(question: dict, answer: dict) -> dict:
+    if is_refusal(answer):
+        return {"type": "refusal", "value": None}
+    kind, name = question["type"], question["name"]
+    expected = _NAMED_TYPES.get(kind)
+    if expected is None:
+        raise ValueError(f"unsupported question type {kind!r}")
+    if answer.get("type", expected) != expected:
+        raise ValueError(f"answer type does not match question {name!r}")
+    if kind == "predicate":
+        probability = _number(answer.get("noul"), 1)
+        return {"type": kind, "value": probability >= 0.5, "probability": probability}
+    confidence = _number(answer.get("confidence", 0), 1)
+    if kind == "choice":
+        options = [choice["value"] for choice in question["choices"]]
+        value = answer.get("choice")
+        if not isinstance(value, str) or value not in options:
+            raise ValueError(f"invalid choice for question {name!r}")
+        return {"type": kind, "value": value, "confidence": confidence,
+                "probabilities": _probability_entries(answer.get("probabilities"), options, name)}
+    levels = question["levels"]
+    probabilities = _probability_entries(answer.get("probabilities"),
+                                         [str(index) for index in range(len(levels))], name)
+    labeled = {levels[int(index)]["label"]: probability for index, probability in probabilities.items()}
+    return {"type": kind, "value": _number(answer.get("score"), len(levels) - 1),
+            "top_label": max(labeled, key=labeled.get, default=None), "confidence": confidence,
+            "probabilities": labeled}
+
+
+def parse_named_answers(payload: dict, questions: list[dict], source: str) -> dict[str, dict]:
+    """Parse a Gemini Decisions or TypeSafe System One answer map into canonical answers."""
+    _check_payload(payload, source)
+    raw = payload.get("answers")
+    if not isinstance(raw, dict):
+        raise ValueError(f"{source} response answers must be an object keyed by question name")
+    names = {question["name"] for question in questions}
+    if set(raw) != names:
+        raise ValueError(f"{source} answer names do not match questions")
+    for answer in raw.values():
+        if not isinstance(answer, dict):
+            raise ValueError(f"each {source} answer must be an object")
+    return {question["name"]: _named_answer(question, raw[question["name"]]) for question in questions}
 
 
 def _chat_answer(question: dict, value: object) -> dict:

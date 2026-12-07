@@ -151,12 +151,18 @@ uv run --script evals/judge_trigger_evals.py --json \
   --base-url <openai-compatible-base> --model <judge-model> --effort low
 ```
 
-Settings resolve from CLI flag, environment, `$XDG_CONFIG_HOME/evals/config.yaml`
-(fallback `~/.config/evals/config.yaml`), then default. Keys are `base_url`,
-`model`, `effort`, and optional `api_key`; env vars are `EVALS_BASE_URL`,
-`EVALS_MODEL`, `EVALS_EFFORT`, and `EVALS_API_KEY`. The endpoint and model are
-required (exit 2 if missing); effort defaults to `low` and is sent as
-`reasoning_effort` in the OpenAI-compatible `POST /chat/completions`.
+Settings resolve from CLI flag, `HOA_EVALS_*`, `$XDG_CONFIG_HOME/evals/config.yaml`
+(fallback `~/.config/evals/config.yaml`), `HOA_DECISION_*`,
+`$XDG_CONFIG_HOME/hoa/decision.yaml`, then a `--provider` default. Keys are
+`provider`, `base_url`, `model`, `api`, `effort`, and optional `api_key`; env
+vars are the matching `HOA_EVALS_*` names (`HOA_EVALS_BASE_URL`,
+`HOA_EVALS_MODEL`, `HOA_EVALS_API`, `HOA_EVALS_EFFORT`, `HOA_EVALS_API_KEY`).
+The endpoint and model are required (exit 2 if missing) unless a provider
+shortcut supplies them. `--api` selects `chat-completions` (default), `decisions`,
+`gemini-decisions`, or `systemone`; effort defaults to `low` and is sent as
+`reasoning_effort` in the OpenAI-compatible `POST /chat/completions`. A
+non-loopback endpoint requires an API key from the skill config, the
+`HOA_EVALS_API_KEY` variable, or the provider credential variable.
 
 `--record` accepts only a full run; replacing the baseline requires `--force`.
 The [baseline](../evals/baseline.json) records case counts, model, effort, endpoint

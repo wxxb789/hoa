@@ -32,6 +32,7 @@ ARTIFACTS = ROOT / ".tmp-artifacts" / "eval-judge-tests"
 
 from evals import judge_trigger_evals as judge  # noqa: E402
 from evals import run_trigger_evals as gate  # noqa: E402
+from hoa_cli.decisions.responses import parse_named_answers  # noqa: E402
 
 
 def _cases() -> list[dict]:
@@ -46,6 +47,7 @@ class _StubHandler(BaseHTTPRequestHandler):
             "path": self.path,
             "body": body,
             "authorization": self.headers.get("authorization"),
+            "api_key": self.headers.get("x-goog-api-key"),
         })
         status, payload = self.server.stub.reply(self.path, body)
         raw = json.dumps(payload).encode()
@@ -85,7 +87,40 @@ class Stub:
         self.server.server_close()
         self.thread.join(timeout=5)
 
+    def case_for(self, text: str) -> dict:
+        return next(case for case in self.cases if f"User request: {case['request']}\n" in text)
+
+    def choice_for(self, case: dict, path: str, body: dict) -> tuple[int, dict] | str:
+        mode = self.mode
+        if mode == "garbage" and case["id"] == self.fail_case:
+            return "no-such-artifact"
+        if mode == "other_artifact" and case["id"] == self.fail_case:
+            return next(candidate["must_pick"][0] for candidate in self.cases
+                        if candidate["must_pick"][0] not in case["must_pick"])
+        if mode == "http500" and case["id"] == self.fail_case:
+            return 500, {"error": "stub failure"}
+        if mode == "refusal" and case["id"] == self.fail_case:
+            return 200, {"answers": {"route": {"type": "refusal"}}}
+        return case["must_pick"][0]
+
     def reply(self, path: str, body: dict) -> tuple[int, dict]:
+        if path.endswith("/systemone"):
+            case = self.case_for(body["state"])
+            picked = self.choice_for(case, path, body)
+            if isinstance(picked, tuple):
+                return picked
+            return 200, {"model": body["model"], "answers": {"route": {
+                "type": "choice", "choice": picked, "confidence": 1.0,
+                "probabilities": {picked: 1.0}}}, "usage": {"input_tokens": 10, "output_tokens": 0}}
+        if path.endswith("/decisions") and isinstance(body.get("questions"), dict):
+            case = self.case_for(body["input"])
+            picked = self.choice_for(case, path, body)
+            if isinstance(picked, tuple):
+                return picked
+            return 200, {"model": body["model"], "answers": {"route": {
+                "type": "choice", "choice": picked, "confidence": 1.0,
+                "probabilities": {picked: 1.0}}},
+                "usage": {"total_input_tokens": 10, "total_output_tokens": 0}}
         if path.endswith("/decisions"):
             prompt = body["input"]
             case = next(case for case in self.cases
@@ -220,8 +255,8 @@ class JudgeCliTests(unittest.TestCase):
         result = self.run_judge(
             "--limit", "1", "--base-url", flag.base_url,
             "--model", "flag-model", "--effort", "flag-effort",
-            env=self.env(EVALS_BASE_URL=env_stub.base_url,
-                         EVALS_MODEL="env-model", EVALS_EFFORT="env-effort"))
+            env=self.env(HOA_EVALS_BASE_URL=env_stub.base_url,
+                         HOA_EVALS_MODEL="env-model", HOA_EVALS_EFFORT="env-effort"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((len(flag.requests), len(env_stub.requests),
                           len(config.requests)), (1, 0, 0))
@@ -230,8 +265,8 @@ class JudgeCliTests(unittest.TestCase):
 
         result = self.run_judge(
             "--limit", "1",
-            env=self.env(EVALS_BASE_URL=env_stub.base_url,
-                         EVALS_MODEL="env-model", EVALS_EFFORT="env-effort"))
+            env=self.env(HOA_EVALS_BASE_URL=env_stub.base_url,
+                         HOA_EVALS_MODEL="env-model", HOA_EVALS_EFFORT="env-effort"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(env_stub.requests), 1)
         self.assertEqual(env_stub.requests[0]["body"]["model"], "env-model")
@@ -254,7 +289,7 @@ class JudgeCliTests(unittest.TestCase):
         self.write_config(
             f"base_url: {stub.base_url}\nmodel: config-model\napi_key: config-secret\n")
         result = self.run_judge(
-            "--limit", "1", env=self.env(EVALS_API_KEY="env-secret"))
+            "--limit", "1", env=self.env(HOA_EVALS_API_KEY="env-secret"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(stub.requests[0]["authorization"], "Bearer env-secret")
         result = self.run_judge("--limit", "1")
@@ -341,6 +376,53 @@ class JudgeCliTests(unittest.TestCase):
             "--model", "decision-model", "--api", "unknown-api")
         self.assertEqual(result_bad.returncode, 2)
         self.assertIn("api must be one of", result_bad.stderr)
+
+    def test_gemini_and_systemone_wire_apis(self) -> None:
+        stub = self.stub()
+        result = self.run_judge(
+            "--limit", "2", "--json", "--base-url", stub.base_url,
+            "--model", "gemini-decision-1", "--api", "gemini-decisions",
+            env=self.env(HOA_EVALS_API_KEY="gemini-secret"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["passed"], 2)
+        self.assertEqual(stub.requests[0]["path"], "/v1/decisions")
+        self.assertEqual(stub.requests[0]["api_key"], "gemini-secret")
+        self.assertIsNone(stub.requests[0]["authorization"])
+        self.assertEqual(stub.requests[0]["body"]["questions"]["route"]["type"], "choice")
+
+        result = self.run_judge(
+            "--limit", "2", "--json", "--base-url", stub.base_url,
+            "--model", "jev-latest", "--api", "systemone",
+            env=self.env(HOA_EVALS_API_KEY="typesafe-secret"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["passed"], 2)
+        self.assertEqual(stub.requests[2]["path"], "/v1/systemone")
+        self.assertEqual(stub.requests[2]["authorization"], "Bearer typesafe-secret")
+        self.assertEqual(stub.requests[2]["body"]["questions"]["route"]["criteria"]["none"], "")
+
+    def test_provider_shortcut_supplies_backend_and_credential(self) -> None:
+        stub = self.stub()
+        result = self.run_judge(
+            "--limit", "1", "--json", "--provider", "typesafe", "--base-url", stub.base_url,
+            env=self.env(TYPESAFE_API_KEY="provider-secret"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stub.requests[0]["path"], "/v1/systemone")
+        self.assertEqual(stub.requests[0]["body"]["model"], "jev-latest")
+        self.assertEqual(stub.requests[0]["authorization"], "Bearer provider-secret")
+
+    def test_shared_decision_environment_is_the_only_unprefixed_fallback(self) -> None:
+        stub = self.stub()
+        result = self.run_judge(
+            "--limit", "1",
+            env=self.env(HOA_DECISION_BASE_URL=stub.base_url, HOA_DECISION_MODEL="shared-model"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stub.requests[0]["body"]["model"], "shared-model")
+
+        result = self.run_judge("--limit", "1", env=self.env(EVALS_BASE_URL=stub.base_url,
+                                                             EVALS_MODEL="legacy-model"))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("HOA_EVALS_BASE_URL", result.stderr)
+        self.assertEqual(stub.requests and len(stub.requests), 1)
 
 
 class RecordTests(unittest.TestCase):
@@ -483,22 +565,29 @@ class JudgeUnitTests(unittest.TestCase):
         self.assertEqual(body["reasoning_effort"], "high")
         self.assertEqual(body["messages"], [{"role": "user", "content": "prompt"}])
 
-    def test_decisions_url_and_parser(self) -> None:
+    def test_native_urls_and_shared_choice_parser(self) -> None:
         self.assertEqual(judge.decisions_url("http://host:1/v1"),
                          "http://host:1/v1/decisions")
         self.assertEqual(judge.decisions_url("http://host:1/v1/decisions"),
                          "http://host:1/v1/decisions")
-        self.assertEqual(
-            judge.parse_decisions_answer(
-                {"answers": [{"type": "choice", "choice": " ghc-search "}]}
-            ),
-            "ghc-search",
-        )
-        for bad in ({}, {"answers": []}, {"answers": [{"type": "refusal"}]},
-                    {"answers": [{"type": "choice", "choice": ""}]}, {"error": "bad"}):
+        self.assertEqual(judge.systemone_url("http://host:1/v1"),
+                         "http://host:1/v1/systemone")
+        self.assertEqual(judge.systemone_url("http://host:1/v1/systemone"),
+                         "http://host:1/v1/systemone")
+        questions = judge.route_questions(["ghc-search", "none"])
+        answers = parse_named_answers(
+            {"answers": {"route": {"type": "choice", "choice": "ghc-search",
+                                   "confidence": 0.9,
+                                   "probabilities": {"ghc-search": 0.9, "none": 0.1}}}},
+            questions, "systemone")
+        self.assertEqual(answers["route"]["value"], "ghc-search")
+        refusal = parse_named_answers(
+            {"answers": {"route": {"type": "refusal"}}}, questions, "systemone")
+        self.assertEqual(refusal["route"], {"type": "refusal", "value": None})
+        for bad in ({"answers": {}}, {"answers": {"route": {"type": "choice"}}}, []):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
-                    judge.parse_decisions_answer(bad)
+                    parse_named_answers(bad, questions, "systemone")
 
 
 class BaselineGateTests(unittest.TestCase):

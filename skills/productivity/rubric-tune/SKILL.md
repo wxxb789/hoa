@@ -4,7 +4,7 @@ description: >-
   Tune a classification rubric or taxonomy when you have labeled examples and need bounded, semi-supervised refinement with a blind holdout gate. Explicit invocation only. Use rubric-judge for one-shot classification and hoa-practice-mine for session/memory mining.
 disable-model-invocation: true
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "refine rubrics with bounded training trials, a blind promotion gate, and human labeling"
@@ -121,20 +121,24 @@ hoa() { uvx --from git+https://github.com/wxxb789/hoa hoa "$@"; }
 
 ## Configuration
 
-Use [references/configuration.md](references/configuration.md) for lookup paths.
-After the skill-specific lookup, each unset key falls back to `RUBRIC_HILLCLIMB_*` (legacy alias), `RUBRIC_JUDGE_*`, `GHC_DECISIONS_*`,
-then `EVALS_*`, using the corresponding suffix; other skills' config files are
-not read. Use the same backend throughout the run. `--api chat-completions`
-selects the fallback explicitly if `/v1/decisions` is unavailable; the fallback
+Use [references/configuration.md](references/configuration.md) for the generic
+skill-local pattern; `hoa hillclimb` resolves through `hoa_cli.config` with the
+`HOA_` names below. After the skill-specific lookup (`HOA_RUBRIC_TUNE_*`, then
+`$XDG_CONFIG_HOME/rubric-tune/config.yaml`), each unset key falls back to
+`HOA_RUBRIC_JUDGE_*`, then `HOA_DECISION_*` and
+`$XDG_CONFIG_HOME/hoa/decision.yaml`. Other skills' config files are not read.
+Use the same backend throughout the run. `--api chat-completions` selects the
+fallback explicitly if a native decision endpoint is unavailable; the fallback
 supplies hard answers, not calibrated choice distributions.
 
 | Key | CLI flag | Environment variable | Default |
 |---|---|---|---|
-| `base_url` | `--base-url` | `RUBRIC_TUNE_BASE_URL` | None (required for model calls) |
-| `model` | `--model` | `RUBRIC_TUNE_MODEL` | None (required for model calls) |
-| `api` | `--api` | `RUBRIC_TUNE_API` | `decisions` (`decisions` or `chat-completions`) |
-| `workers` | `--workers` | `RUBRIC_TUNE_WORKERS` | `16` |
-| `api_key` | — | `RUBRIC_TUNE_API_KEY` | `dummy` |
+| `provider` | `--provider` | `HOA_RUBRIC_TUNE_PROVIDER` | none (`openai`, `gemini`, or `typesafe`) |
+| `base_url` | `--base-url` | `HOA_RUBRIC_TUNE_BASE_URL` | None without a provider (required for model calls) |
+| `model` | `--model` | `HOA_RUBRIC_TUNE_MODEL` | None without a provider (required for model calls) |
+| `api` | `--api` | `HOA_RUBRIC_TUNE_API` | `decisions`; also `gemini-decisions`, `systemone`, `chat-completions` |
+| `workers` | `--workers` | `HOA_RUBRIC_TUNE_WORKERS` | `16` |
+| `api_key` | — | `HOA_RUBRIC_TUNE_API_KEY` | none; required for a non-loopback base URL, optional for loopback |
 
 ## Additional resources
 

@@ -76,8 +76,9 @@ class HoaCliTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
-        prefixes = ("RUBRIC_JUDGE_", "RUBRIC_TUNE_", "HOA_PRACTICE_MINE_",
-                    "GHC_DECISIONS_", "SESSION_HISTORY_MINING_", "RUBRIC_HILLCLIMB_", "EVALS_")
+        prefixes = ("HOA_", "RUBRIC_JUDGE_", "RUBRIC_TUNE_", "EVALS_",
+                    "GHC_DECISIONS_", "SESSION_HISTORY_MINING_", "RUBRIC_HILLCLIMB_",
+                    "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "TYPESAFE_API_KEY")
         env = {key: value for key, value in os.environ.items() if not key.startswith(prefixes)}
         self.enterContext(patch.dict(os.environ, {**env, "XDG_CONFIG_HOME": str(self.root / "config")}, clear=True))
         self.server.requests.clear()
@@ -107,7 +108,7 @@ class HoaCliTests(unittest.TestCase):
         state = self.write("state.json", {"note": "positive café"})
         args = ("decide", "--rubrics-file", rubrics, "--preset", "evidence")
         self.assertTrue(self.invoke(*args, "--state-file", state, "--if-configured")["skipped"])
-        with patch.dict(os.environ, {"RUBRIC_JUDGE_API_KEY": "fixture-token"}):
+        with patch.dict(os.environ, {"HOA_RUBRIC_JUDGE_API_KEY": "fixture-token"}):
             result = self.invoke(*args, "--state-file", state, *self.endpoint)
         route, posted, token = self.server.requests[-1]
         self.assertEqual((route, json.loads(posted["input"]), token), ("/v1/decisions", {"note": "positive café"}, "Bearer fixture-token"))
@@ -130,10 +131,12 @@ class HoaCliTests(unittest.TestCase):
         config = self.root / "custom" / "config.yaml"
         config.parent.mkdir()
         config.write_text('base_url: "https://example.test/v1" # endpoint\nmodel: \'two\'\'words\'\nworkers: 7\n', encoding="utf-8")
-        env = {"CUSTOM_BASE_URL": "https://override.test/v1", "GHC_DECISIONS_MODEL": "fallback", "EVALS_EFFORT": "medium"}
+        env = {"HOA_CUSTOM_BASE_URL": "https://override.test/v1", "HOA_CUSTOM_API_KEY": "fixture",
+               "HOA_DECISION_EFFORT": "medium", "GHC_DECISIONS_MODEL": "legacy-ignored", "EVALS_EFFORT": "legacy-ignored"}
         endpoint = resolve_endpoint("custom", flag_workers=2, env=env, root=self.root)
-        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.workers, endpoint.effort),
-                         ("https://override.test/v1", "two'words", 2, "medium"))
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.workers, endpoint.effort, endpoint.api_key),
+                         ("https://override.test/v1", "two'words", 2, "medium", "fixture"))
+        self.assertEqual(endpoint.sources["effort"].source, "env")
         config.write_text("model: a\nmodel: b\n", encoding="utf-8")
         with self.assertRaisesRegex(ConfigError, "duplicate key"):
             resolve_endpoint("custom", env=env, root=self.root)
@@ -521,9 +524,11 @@ class HoaCliTests(unittest.TestCase):
         for anchor in bundled["anchors"]:
             self.assertNotIn("anchor:pos_", anchor["text"])
             self.assertNotIn("anchor:neg_", anchor["text"])
-        # 2. hoa mine must not silently inherit EVALS_* / RUBRIC_JUDGE_*.
+        # 2. hoa mine must not silently inherit HOA_EVALS_* / HOA_RUBRIC_JUDGE_* / HOA_DECISION_*.
         spans = self.write("s.jsonl", [{"id": "s1", "session_id": "s1", "has_pivot": True, "text": "routine"}], lines=True)
-        with patch.dict(os.environ, {"EVALS_BASE_URL": self.endpoint[1], "EVALS_MODEL": "fixture"}):
+        legacy = {"HOA_EVALS_BASE_URL": self.endpoint[1], "HOA_EVALS_MODEL": "fixture",
+                  "HOA_DECISION_BASE_URL": self.endpoint[1], "HOA_DECISION_MODEL": "fixture"}
+        with patch.dict(os.environ, legacy):
             _, err = self.invoke("mine", "judge", "--stage", "l0", "--input", spans, "--output", self.root / "o.jsonl", status=2, raw=True)
             self.assertIn("HOA_PRACTICE_MINE_BASE_URL", err)
         # 3. Manual --baseline-file is redacted before sending to endpoint.

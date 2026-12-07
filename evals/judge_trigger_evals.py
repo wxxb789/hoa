@@ -13,25 +13,29 @@ baseline.
 Configuration
 -------------
 No endpoint, model, effort, API mode or credential is compiled in. Every value
-is resolved through scripts/skill_config.py in the documented order:
+is resolved through hoa_cli.config in the documented order:
 
-    CLI flag -> environment variable -> $XDG_CONFIG_HOME/evals/config.yaml
-             (fallback ~/.config/evals/config.yaml) -> documented default
+    CLI flag -> HOA_EVALS_* environment -> $XDG_CONFIG_HOME/evals/config.yaml
+             (fallback ~/.config/evals/config.yaml) -> HOA_DECISION_* environment
+             -> $XDG_CONFIG_HOME/hoa/decision.yaml -> provider shortcut
+             -> documented default
 
     key       flag         environment       default
-    base_url  --base-url   EVALS_BASE_URL    none (required)
-    model     --model      EVALS_MODEL       none (required)
-    effort    --effort     EVALS_EFFORT      low
-    api       --api        EVALS_API         chat-completions
-    api_key   (none)       EVALS_API_KEY     none (unauthenticated request)
+    base_url  --base-url   HOA_EVALS_BASE_URL none (required)
+    model     --model      HOA_EVALS_MODEL    none (required)
+    effort    --effort     HOA_EVALS_EFFORT   low
+    api       --api        HOA_EVALS_API      chat-completions
+    api_key   (none)       HOA_EVALS_API_KEY  none (loopback only)
+    provider  --provider   HOA_EVALS_PROVIDER none
 
-`base_url` is the OpenAI-compatible base URL. By default (`api: chat-completions`),
+`base_url` is the decision endpoint base URL. By default (`api: chat-completions`),
 `/chat/completions` is appended unless the value already ends with it, and
 `effort` is sent as the request's `reasoning_effort` and recorded in the
-baseline. When `api` is set to `decisions` (opt-in for OpenAI Decisions API
-models such as `gpt-6-luna-decisions`), `/decisions` is appended unless the
-value already ends with it, and the judge sends a single `choice` question over
-the visible catalog artifact names plus `none`.
+baseline. `--api decisions` (OpenAI), `--api gemini-decisions`, and
+`--api systemone` (TypeSafe) append `/decisions`, `/decisions`, and
+`/systemone` respectively unless the value already ends with it, and the judge
+sends a single `choice` question over the visible catalog artifact names plus
+`none`.
 
 Without `base_url` and `model` the script exits 2, printing the keys it needs
 and the config-file path. A malformed config file or unsupported `api` value
@@ -73,17 +77,20 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "src"))
 
 import generate_index as gi  # noqa: E402
-import skill_config as sc  # noqa: E402
 import skill_metadata as sm  # noqa: E402
 import yaml  # noqa: E402
+from hoa_cli import config  # noqa: E402
 from hoa_cli.decisions.client import (  # noqa: E402
+    build_decisions_payload,
+    build_gemini_decisions_payload,
+    build_systemone_payload,
     chat_completions_url as _shared_chat_url,
     decisions_url as _shared_decisions_url,
+    systemone_url as _shared_systemone_url,
 )
 from hoa_cli.decisions.responses import (  # noqa: E402
-    ModelRefusal,
-    is_refusal,
     parse_decisions_response,
+    parse_named_answers,
 )
 try:  # `python evals/judge_trigger_evals.py` puts evals/ on sys.path
     import run_trigger_evals as gate  # noqa: E402
@@ -98,11 +105,14 @@ KEY_MODEL = "model"
 KEY_EFFORT = "effort"
 KEY_API = "api"
 KEY_API_KEY = "api_key"
+KEY_PROVIDER = "provider"
 DEFAULT_EFFORT = "low"
 API_CHAT_COMPLETIONS = "chat-completions"
 API_DECISIONS = "decisions"
+API_GEMINI_DECISIONS = "gemini-decisions"
+API_SYSTEMONE = "systemone"
 DEFAULT_API = API_CHAT_COMPLETIONS
-SUPPORTED_APIS = (API_CHAT_COMPLETIONS, API_DECISIONS)
+SUPPORTED_APIS = config.SUPPORTED_APIS
 MAX_WORKERS = 5
 MAX_TOKENS = 2048
 TIMEOUT = 120.0
@@ -166,6 +176,11 @@ def decisions_url(base_url: str) -> str:
     return _shared_decisions_url(base_url)
 
 
+def systemone_url(base_url: str) -> str:
+    """The System One URL for a TypeSafe-compatible base URL."""
+    return _shared_systemone_url(base_url)
+
+
 def endpoint_host(base_url: str) -> str:
     """The recordable endpoint identity: host plus port, never userinfo/credentials."""
     parts = urlsplit(base_url)
@@ -173,12 +188,6 @@ def endpoint_host(base_url: str) -> str:
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
     return f"{host}:{parts.port}" if parts.port is not None else host
-
-def _validate_base_url(base_url: str) -> str | None:
-    parts = urlsplit(base_url)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        return f"base_url must be an http(s) URL, got {base_url!r}"
-    return None
 
 
 def build_body(model: str, effort: str, prompt: str) -> dict:
@@ -190,24 +199,16 @@ def build_body(model: str, effort: str, prompt: str) -> dict:
     }
 
 
-def build_decisions_body(model: str, catalog: str, request: str,
-                         choices: list[str] | None = None) -> dict:
-    names = catalog_choices(catalog) if choices is None else choices
-    return {
-        "model": model,
-        "input": f"Catalog:\n{catalog}\n\nUser request: {request}\n",
-        "questions": [
-            {
-                "name": "route",
-                "type": "choice",
-                "instructions": (
-                    "Route the user request to the best-fitting artifact, if any, "
-                    f"or {gate.NO_MATCH} if no artifact applies."
-                ),
-                "choices": [{"value": name} for name in names],
-            }
-        ],
-    }
+def route_questions(names: list[str]) -> list[dict]:
+    return [{
+        "name": "route",
+        "type": "choice",
+        "instructions": (
+            "Route the user request to the best-fitting artifact, if any, "
+            f"or {gate.NO_MATCH} if no artifact applies."
+        ),
+        "choices": [{"value": name} for name in names],
+    }]
 
 
 def parse_answer(payload) -> str:
@@ -226,52 +227,42 @@ def parse_answer(payload) -> str:
     return content.strip()
 
 
-def parse_decisions_answer(payload, choices: list[str] | None = None) -> str:
-    """Pull the chosen artifact name out of one /decisions reply using the shared parser."""
-    if choices is not None:
-        questions = [{"name": "route", "type": "choice", "instructions": "",
-                      "choices": [{"value": name} for name in choices]}]
-        try:
-            answers = parse_decisions_response(payload, questions)
-        except ModelRefusal as exc:
-            raise ValueError("decision model refused to answer") from exc
-        route = answers["route"]
-        if route.get("type") == "refusal":
-            raise ValueError("decision model refused to answer")
-        return str(route["value"]).strip()
-    if not isinstance(payload, dict):
-        raise ValueError("response is not a JSON object")
-    if is_refusal(payload) or is_refusal(payload.get("error")):
-        raise ValueError("decision model refused to answer")
-    if payload.get("error"):
-        raise ValueError(f"endpoint error: {payload['error']}")
-    answers = payload.get("answers")
-    if not isinstance(answers, list) or not answers or not isinstance(answers[0], dict):
-        raise ValueError("response has no answers")
-    answer = answers[0]
-    if is_refusal(answer):
-        raise ValueError("decision model refused to answer")
-    choice = answer.get("choice")
-    if not isinstance(choice, str) or not choice.strip():
-        raise ValueError("response answer has no string choice")
-    return choice.strip()
-
-
 def judge_one(base_url: str, model: str, effort: str, api_key: str | None,
               catalog: str, request: str, *, api: str = DEFAULT_API) -> str:
-    if api == API_DECISIONS:
-        url = decisions_url(base_url)
-        names = catalog_choices(catalog)
-        body = build_decisions_body(model, catalog, request, choices=names)
-        parser = lambda payload: parse_decisions_answer(payload, choices=names)
-    elif api == API_CHAT_COMPLETIONS:
+    state = f"Catalog:\n{catalog}\n\nUser request: {request}\n"
+    questions = route_questions(catalog_choices(catalog))
+    if api == API_CHAT_COMPLETIONS:
         url = chat_completions_url(base_url)
         body = build_body(model, effort, build_prompt(catalog, request))
         parser = parse_answer
+    elif api in (API_DECISIONS, API_GEMINI_DECISIONS, API_SYSTEMONE):
+        if api == API_DECISIONS:
+            url = decisions_url(base_url)
+            body = build_decisions_payload(model, state, questions)
+        elif api == API_GEMINI_DECISIONS:
+            url = decisions_url(base_url)
+            body = build_gemini_decisions_payload(model, state, questions)
+        else:
+            url = systemone_url(base_url)
+            body = build_systemone_payload(model, state, questions)
+
+        def native_parser(payload, *, api=api, questions=questions):
+            if api == API_DECISIONS:
+                answers = parse_decisions_response(payload, questions)
+            else:
+                answers = parse_named_answers(payload, questions, api)
+            route = answers["route"]
+            if route.get("type") == "refusal":
+                raise ValueError("decision model refused to answer")
+            return str(route["value"]).strip()
+
+        parser = native_parser
     else:
         raise ValueError(f"unsupported api {api!r}")
     headers = {"content-type": "application/json"}
-    if api_key:
+    if api_key and api == API_GEMINI_DECISIONS:
+        headers["x-goog-api-key"] = api_key
+    elif api_key:
         headers["authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
         url,
@@ -291,38 +282,39 @@ def judge_one(base_url: str, model: str, effort: str, api_key: str | None,
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError(f"response is not JSON: {error}") from error
     return parser(payload)
+
+
 def resolve_settings(args, env=None):
-    """Resolve (base_url, model, effort, api_key, api) through the shared resolver."""
+    """Resolve the endpoint through the shared HOA_EVALS_*/HOA_DECISION_* chain."""
     environ = os.environ if env is None else env
-    base_url = sc.resolve(SKILL, KEY_BASE_URL, flag=args.base_url, env=environ)
-    model = sc.resolve(SKILL, KEY_MODEL, flag=args.model, env=environ)
-    effort = sc.resolve(SKILL, KEY_EFFORT, flag=args.effort, env=environ,
-                        default=DEFAULT_EFFORT)
-    api_key = sc.resolve(SKILL, KEY_API_KEY, env=environ)
-    api = sc.resolve(SKILL, KEY_API, flag=getattr(args, "api", None), env=environ,
-                     default=DEFAULT_API)
-    return base_url, model, effort, api_key, api
+    return config.resolve_endpoint(
+        SKILL, flag_base_url=getattr(args, "base_url", None),
+        flag_model=getattr(args, "model", None), flag_api=getattr(args, "api", None),
+        flag_effort=getattr(args, "effort", None), flag_provider=getattr(args, "provider", None),
+        default_api=DEFAULT_API, env=environ,
+    )
 
 
-def unconfigured_message(base_url, model, effort, env=None) -> str:
-    missing = [name for name, value in (("base_url", base_url), ("model", model))
-               if not value]
-    path = sc.config_path(SKILL, env=env)
+def unconfigured_message(env=None) -> str:
+    environ = os.environ if env is None else env
+    path = config.config_path(SKILL, env=environ)
     rows = [
-        ("base_url", "--base-url", sc.env_name(SKILL, KEY_BASE_URL), None),
-        ("model", "--model", sc.env_name(SKILL, KEY_MODEL), None),
-        ("effort", "--effort", sc.env_name(SKILL, KEY_EFFORT), DEFAULT_EFFORT),
-        ("api", "--api", sc.env_name(SKILL, KEY_API), DEFAULT_API),
+        ("base_url", "--base-url", config.env_name(SKILL, KEY_BASE_URL), None),
+        ("model", "--model", config.env_name(SKILL, KEY_MODEL), None),
+        ("effort", "--effort", config.env_name(SKILL, KEY_EFFORT), DEFAULT_EFFORT),
+        ("api", "--api", config.env_name(SKILL, KEY_API), DEFAULT_API),
+        ("provider", "--provider", config.env_name(SKILL, KEY_PROVIDER), ",".join(config.PROVIDERS)),
     ]
     lines = [
         "judge_trigger_evals: judge endpoint and model are not configured.",
         *(
             f"  {key:<9} {flag} / {variable}"
-            + ("  (missing)" if key in missing else
+            + ("  (missing)" if key in ("base_url", "model") else
                f"  default: {default}" if default is not None else "")
             for key, flag, variable, default in rows
         ),
         f"config file: {path}",
+        f"shared config: {config.shared_config_path(env=environ)} (HOA_DECISION_* environment)",
         "Set them in that file, in the environment, or with the flags.",
     ]
     return "\n".join(lines)
@@ -383,8 +375,10 @@ def main(argv=None) -> int:
                         help=f"write {BASELINE_PATH.relative_to(ROOT)} for the full run")
     parser.add_argument("--force", action="store_true",
                         help="with --record, replace an existing baseline record")
+    parser.add_argument("--provider", default=None,
+                        help="provider shortcut: openai, gemini, or typesafe")
     parser.add_argument("--base-url", default=None,
-                        help="OpenAI-compatible base URL (flag beats env and config)")
+                        help="decision endpoint base URL (flag beats env and config)")
     parser.add_argument("--model", default=None,
                         help="judge model name (flag beats env and config)")
     parser.add_argument("--effort", default=None,
@@ -400,20 +394,12 @@ def main(argv=None) -> int:
         parser.error("--record needs the full case set; drop --limit")
 
     try:
-        base_url, model, effort, api_key, api = resolve_settings(args)
-    except sc.ConfigError as error:
+        endpoint = resolve_settings(args)
+    except config.EndpointNotConfigured:
+        print(unconfigured_message(), file=sys.stderr)
+        return 2
+    except config.ConfigError as error:
         print(f"judge_trigger_evals: {error}", file=sys.stderr)
-        return 2
-    if not base_url or not model:
-        print(unconfigured_message(base_url, model, effort), file=sys.stderr)
-        return 2
-    if api not in SUPPORTED_APIS:
-        print(f"judge_trigger_evals: api must be one of {SUPPORTED_APIS}, got {api!r}",
-              file=sys.stderr)
-        return 2
-    problem = _validate_base_url(base_url)
-    if problem:
-        print(f"judge_trigger_evals: {problem}", file=sys.stderr)
         return 2
     target = Path(BASELINE_PATH)
     if args.record and target.exists() and not args.force:
@@ -436,8 +422,8 @@ def main(argv=None) -> int:
 
     def run_case(case: dict) -> dict:
         try:
-            pick = judge_one(base_url, model, effort, api_key, catalog,
-                             case["request"], api=api)
+            pick = judge_one(endpoint.base_url, endpoint.model, endpoint.effort, endpoint.api_key,
+                             catalog, case["request"], api=endpoint.api)
             passed = pick in case["must_pick"]
         except Exception as error:  # per-case failure, never aborts the batch
             pick, passed = f"error: {error}", False
@@ -458,7 +444,8 @@ def main(argv=None) -> int:
         print(f"\n{passed}/{len(results)} passed")
 
     if args.record:
-        record = baseline_record(cases, model, effort, base_url, results, api=api)
+        record = baseline_record(cases, endpoint.model, endpoint.effort, endpoint.base_url,
+                                 results, api=endpoint.api)
         rejected = gate.baseline_errors(cases, record)
         if rejected:
             print("judge_trigger_evals: the run's failures cannot be represented in "
