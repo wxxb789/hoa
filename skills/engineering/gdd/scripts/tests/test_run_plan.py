@@ -191,6 +191,29 @@ class PrecedenceTests(InProcessRunPlanCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.run_state("review")["max_time"], "7m")
 
+    def test_role_profile_precedence_and_non_omp_rejection(self):
+        self.setup({"roles": {
+            "implement": {"agent": "omp", "profile": "plan-prof"},
+            "review": {"agent": "claude", "profile": "bad-prof"},
+        }})
+        # Role profile beats GDD_PROFILE env and config.
+        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"), "GDD_PROFILE: cfg-prof\n")
+        done = self.stage("implement", "--wait", env={"GDD_PROFILE": "env-prof"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertEqual(argv[argv.index("--profile"):argv.index("--profile") + 2], ["--profile", "plan-prof"])
+
+        # Explicit --profile beats role profile.
+        done = self.stage("implement", "--wait", "--profile", "flag-prof", env={"GDD_PROFILE": "env-prof"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertEqual(argv[argv.index("--profile"):argv.index("--profile") + 2], ["--profile", "flag-prof"])
+
+        # Explicit role.profile on a non-omp route fails clearly rather than silently dropping it.
+        failed = self.stage("review", "--base", self.base, env={"STUB_FIXTURE": route_fixture("claude")})
+        self.assertEqual(failed.returncode, 3)
+        self.assertIn("OMP compatibility flags", failed.stderr)
+
 
 class NotesTests(RunPlanCase):
     def prompt_of(self, env=None):

@@ -238,6 +238,7 @@ class Route:
     marker: str  # diagnostic description of the exit-0 success marker
     succeeded: Callable[[object], bool]
     scrub_env: tuple[str, ...] = ()
+    sanitize_env: Callable[[dict[str, str]], None] | None = None
     prepare: Callable[[argparse.Namespace], None] | None = None  # pre-start validation
     legacy: tuple[Literal["backend", "profile", "session_id"], ...] = ()
     windows_native: bool = False  # never cross cmd.exe's batch shim boundary
@@ -306,6 +307,8 @@ def parse_route(name: str, path: Path, source: bytes) -> Route:
         ("succeeded", callable(route.succeeded), "expected a callable"),
         ("scrub_env", isinstance(route.scrub_env, tuple) and all(isinstance(key, str) and key for key in route.scrub_env),
          "expected a tuple of environment names"),
+        ("sanitize_env", route.sanitize_env is None or callable(route.sanitize_env),
+         "expected a callable or None"),
         ("prepare", route.prepare is None or callable(route.prepare), "expected a callable or None"),
         ("legacy", isinstance(route.legacy, tuple) and all(key in ("backend", "profile", "session_id")
                                                          for key in route.legacy),
@@ -382,8 +385,10 @@ def max_time_seconds(value):
     return float(match.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[match.group(2)]
 
 
-def child_env(scrub):
+def child_env(scrub, sanitize_env=None):
     env = {key: value for key, value in os.environ.items() if key not in scrub}
+    if sanitize_env is not None:
+        sanitize_env(env)
     # `uv run --script` activates its cached script venv; the agent and its gates need the caller's
     # python, not a stdlib-only interpreter shadowing the target repo's.
     venv = env.get("VIRTUAL_ENV")
@@ -706,7 +711,8 @@ def start_locked(args, spec, slug, cwd, run_dir, command, prompt, max_time, mode
         "spawn": {"creationflags": 0, "platform": sys.platform}}
     runner = [runner_interpreter(), "-B", os.path.abspath(__file__), "_run", "--run-dir", run_dir]
     try:
-        pid, _ = spawn_detached(runner, run_dir, cwd, child_env(spec.scrub_env), state, mode, launcher)
+        pid, _ = spawn_detached(runner, run_dir, cwd, child_env(spec.scrub_env, spec.sanitize_env),
+                                state, mode, launcher)
     except OSError as exc:
         finalize(run_dir, 127, note=f"could not spawn the runner: {exc}")
         die(f"start: could not spawn the runner: {exc}")
@@ -771,7 +777,7 @@ def run_agent(args):
             process = gdd_process.popen(
                 argv, cwd=plan["cwd"], stdout=subprocess.PIPE, stderr=stderr,
                 stdin=subprocess.PIPE if spec.prompt == "stdin" else subprocess.DEVNULL,
-                env=child_env(plan.get("scrub_env") or ()), start_new_session=not IS_WINDOWS)
+                env=child_env(plan.get("scrub_env") or (), spec.sanitize_env), start_new_session=not IS_WINDOWS)
         except OSError as exc:
             log.handle.close()
             finalize(run_dir, 127, acc, note=f"agent did not start: {exc}")
@@ -971,7 +977,7 @@ def normalize_argv(argv):
     tokens, normalized = list(argv), []
     while tokens:
         token = tokens.pop(0)
-        if token in ("--extra", "--model", "--thinking", "--resume") and tokens and tokens[0].startswith("-"):
+        if token in ("--extra", "--model", "--thinking", "--resume", "--profile") and tokens and tokens[0].startswith("-"):
             token = f"{token}={tokens.pop(0)}"
         normalized.append(token)
     return normalized

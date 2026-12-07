@@ -5,7 +5,7 @@ description: >-
   resume from a saved stage ledger. Hand a bounded patch or review to a CLI agent with a written brief and isolated
   checkout; compare independent coding assistants in separate worktrees and check changes before integration.
 metadata:
-  revision: "43"
+  revision: "44"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -102,7 +102,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_TASK_ROOT` | task/state root | `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks` |
 | `GDD_RUN_ROOT` | launcher run root | `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs` |
 | `GDD_SKILLS_ROOT` | override the headless runner's route discovery root | lexical sibling skills root |
-| `GDD_LAUNCHER`, `GDD_AGENT` | explicit launcher selection (custom launchers must accept `--schema`); install the selected headless route skill next to `gdd` | bundled `scripts/agent_run.py`, agent `omp` (`gdd-route-omp`); opt in to native Paseo with `scripts/adapters/paseo-run.py` |
+| `GDD_LAUNCHER`, `GDD_AGENT`, `GDD_PROFILE` | explicit launcher/agent/OMP-profile selection (`GDD_PROFILE` applies only to `omp` unless passed explicitly) | bundled `scripts/agent_run.py`, agent `omp` (`gdd-route-omp`), no profile; native Paseo via `scripts/adapters/paseo-run.py` |
 | `GDD_RUN_DETACH` | detach mode: `auto`, `systemd`, `launchd`, `setsid`, `windows`, or environment-only `tmux` / `herdr` | `auto` (Linux user unit, macOS LaunchAgent, POSIX double fork, or native Windows) |
 | `GDD_TEMPLATES` | stage-template root | the bundled `references/stage-templates` |
 | `GDD_GOAL_GLOB` | goal-contract glob | `docs/goals/*<goal>*.md` |

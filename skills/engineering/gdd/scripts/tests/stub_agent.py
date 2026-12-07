@@ -36,6 +36,7 @@ def main():
         publish_json(os.environ["STUB_RECORD"], {
             "argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(),
             "env": sorted(k for k in os.environ if k.startswith("DSH_")),
+            "pi_coding_agent_dir": os.environ.get("PI_CODING_AGENT_DIR"),
         })
     if os.environ.get("STUB_FIXTURE"):
         with open(os.environ["STUB_FIXTURE"], encoding="utf-8") as handle:

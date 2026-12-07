@@ -64,7 +64,7 @@ live run. Real agent CLI smoke is opt-in via `GDD_SMOKE_AGENTS`.
 ## Launcher contract
 
 ```text
-<launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L] [--max-time D] [--lint-paths]
+<launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L] [--max-time D] [--profile P] [--lint-paths]
 <launcher> list
 <launcher> status SLUG
 <launcher> result SLUG

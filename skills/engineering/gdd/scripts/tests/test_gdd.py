@@ -234,6 +234,40 @@ class LaunchTests(GddCase):
         self.assertEqual(json.loads(read(os.path.join(run_dir, "state.json")))["agent"], "dsh")
         self.assertEqual(json.loads(read(self.record))["stdin"].split("\n")[0], "# Stage template — implement")
 
+    def test_profile_resolves_from_config_env_and_flag_and_skips_non_omp_routes(self):
+        # Config file supplies GDD_PROFILE for omp (including default omitted agent).
+        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"), "GDD_PROFILE: personal\n")
+        done = self.stage("implement", "--wait")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertEqual(argv[argv.index("--profile"):argv.index("--profile") + 2], ["--profile", "personal"])
+
+        # Environment variable beats config file.
+        done = self.stage("review", "--base", self.base, "--wait", env={"GDD_PROFILE": "work"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertEqual(argv[argv.index("--profile"):argv.index("--profile") + 2], ["--profile", "work"])
+
+        # CLI flag beats environment variable and config file.
+        done = self.stage("simplify", "--base", self.base, "--wait", "--profile", "cli-prof",
+                          env={"GDD_PROFILE": "work"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertEqual(argv[argv.index("--profile"):argv.index("--profile") + 2], ["--profile", "cli-prof"])
+
+        # Ambient GDD_PROFILE from config/env must NOT crash non-omp routes.
+        done = self.stage("review", "--base", self.base, "--wait", "--agent", "claude",
+                          env={"GDD_PROFILE": "work", "STUB_FIXTURE": route_fixture("claude")})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertNotIn("--profile", argv)
+
+        # Explicit --profile passed to a non-omp route fails clearly at the launcher.
+        failed = self.stage("simplify", "--base", self.base, "--agent", "claude", "--profile", "work",
+                            env={"STUB_FIXTURE": route_fixture("claude")})
+        self.assertEqual(failed.returncode, 3)
+        self.assertIn("OMP compatibility flags", failed.stderr)
+
     def test_report_only_stage_keeps_the_supplied_head(self):
         write(os.path.join(self.repo, "b.txt"), "b\n")
         moved = self.commit("moved on")
