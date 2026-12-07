@@ -72,8 +72,9 @@ reads them.
 
 Roles fields per route: `agent` (the route selector) and `max_time` are accepted by every bundled route;
 `model` and `thinking` by claude, codex, copilot, omo, omp and pi; opencode takes `thinking` only together with
-`model`; dsh rejects both. Setup does not resolve the route, so a field the route cannot carry is refused by the
-launcher at dispatch.
+`model`; `profile` by omp (`GDD_PROFILE` from env/config applies only to omp, while explicit `--profile` or
+`roles.<stage>.profile` fails clearly on non-omp routes); dsh rejects `model`, `thinking`, and `profile`. Setup
+does not resolve the route, so a field the route cannot carry is refused by the launcher at dispatch.
 
 ## Dispatch tooling
 

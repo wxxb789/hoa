@@ -29,6 +29,7 @@ Environment or operator config file:
     GDD_LAUNCHER    launcher command (default <script dir>/agent_run.py)
     GDD_AGENT       agent CLI exported to the launcher when set
                     (agent_run.py: an installed route; default omp, claude uses gdd-route-cc)
+    GDD_PROFILE     OMP profile forwarded as --profile when agent is omp or omitted
     GDD_TEMPLATES   template root
                     (default <script dir>/../references/stage-templates)
     GDD_GOAL_GLOB   goal-contract glob (default docs/goals/*<goal>*.md)
@@ -398,7 +399,7 @@ def final_head_for(stage, head_supplied, head, post_head):
 
 
 STAGE_BUDGETS = {"implement": 2, "simplify": 2, "apply": 2, "review": 2, "fix": 2}
-RUN_PLAN_ROLE_FIELDS = ("agent", "model", "thinking", "max_time")
+RUN_PLAN_ROLE_FIELDS = ("agent", "model", "thinking", "max_time", "profile")
 LEDGER_COLUMNS = (
     "ts repo goal stage base_sha head_sha pr gates rounds_simplify rounds_review "
     "findings next_action note"
@@ -537,7 +538,7 @@ def plan_problem(plan):
             if field == "max_time" and duration_seconds(value) is None:
                 return (f"run plan: 'roles.{stage}.max_time' must be a positive duration "
                         "like 30m")
-            if field in ("agent", "model", "thinking") and (
+            if field in ("agent", "model", "thinking", "profile") and (
                     re.search(r"\s", value) or "=" in value):
                 return (f"run plan: 'roles.{stage}.{field}' must not contain whitespace "
                         "or '='")
@@ -949,7 +950,7 @@ def unused_plan_run_name(root, repo_name, goal, stage, attempt, new_id=None):
 
 
 def launch(launcher, prompt_path, repo, goal, stage, agent, model, thinking, max_time,
-           attempt=None):
+           attempt=None, profile=None):
     name = f"{os.path.basename(repo)}-{goal}-{stage}"
     if attempt is not None:
         # A plan-governed re-dispatch must not alias the previous attempt's run dir.
@@ -972,6 +973,7 @@ def launch(launcher, prompt_path, repo, goal, stage, agent, model, thinking, max
         ("--model", model),
         ("--thinking", thinking),
         ("--max-time", max_time),
+        ("--profile", profile),
     ):
         if value:
             cmd += [flag, str(value)]
@@ -1227,6 +1229,15 @@ def cmd_stage(args):
         role.get("max_time") or budgets.get("max_time"),
         os.environ.get("GDD_MAX_TIME") or None,
     )
+    profile_explicit = args.profile is not None or bool(role.get("profile"))
+    profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE"))
+    # Ambient GDD_PROFILE (env/config) applies only when using the bundled headless runner
+    # targeting omp (or omitted agent, which defaults to omp) — never for custom/Paseo
+    # launchers or non-omp routes. An explicit --profile flag or role.profile is always
+    # forwarded so an unsupported launcher or route fails clearly.
+    using_bundled_runner = os.path.realpath(launcher) == os.path.realpath(DEFAULT_LAUNCHER)
+    if profile and not profile_explicit and (not using_bundled_runner or (agent and agent != "omp")):
+        profile = None
     if isinstance(max_time, (int, float)) and not isinstance(max_time, bool):
         max_time = forwarded_duration(max_time)
     try:
@@ -1241,6 +1252,7 @@ def cmd_stage(args):
             thinking,
             max_time,
             attempt=rounds_seen + 1 if plan is not None else None,
+            profile=profile,
         )
     except (LaunchError, OSError) as exc:
         message = str(exc).strip() or exc.__class__.__name__
@@ -1714,6 +1726,7 @@ Environment or operator config file:
   GDD_LAUNCHER    launcher command (default <script dir>/agent_run.py)
   GDD_AGENT       agent CLI exported to the launcher when set
                   (agent_run.py: an installed route; default omp, claude uses gdd-route-cc)
+  GDD_PROFILE     OMP profile forwarded as --profile when agent is omp or omitted
   GDD_TEMPLATES   template root (default <script dir>/../references/stage-templates)
   GDD_GOAL_GLOB   goal-contract glob (default docs/goals/*<goal>*.md)
   GDD_BASE_BRANCH default base branch name (default: remote HEAD, else main)
@@ -1722,14 +1735,14 @@ Environment or operator config file:
   GDD_MODEL, GDD_THINKING, GDD_MAX_TIME
                   passed to the launcher only when set; never defaulted here
 
-The eight keys above GDD_MODEL also resolve from
+The keys above GDD_MODEL also resolve from
 $XDG_CONFIG_HOME/gdd/config.yaml (fallback ~/.config/...).
 Order: CLI flag, then environment variable, then that file, then the default.
 The shared rule is documented in hoa-skill-port.
 
 Launcher contract:
   <launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L]
-                   [--max-time D]
+                   [--max-time D] [--profile P]
   <launcher> list | status SLUG | result SLUG | answer SLUG | kill SLUG
 
 The launcher writes <run_root>/<date>/<SLUG>/state.json with at least
@@ -1770,6 +1783,11 @@ def build_parser():
     stage.add_argument("--model", default=None, help="passed through only when set")
     stage.add_argument("--thinking", default=None, help="passed through only when set")
     stage.add_argument("--max-time", default=None, help="passed through only when set")
+    stage.add_argument(
+        "--profile",
+        default=None,
+        help="OMP profile forwarded to the launcher (default: role, $GDD_PROFILE, or config file)",
+    )
     stage.add_argument("--templates", default=None, help="template directory")
     stage.add_argument("--dry-run", action="store_true", help="render only")
     stage.add_argument("--wait", action="store_true", help="poll until the run ends")

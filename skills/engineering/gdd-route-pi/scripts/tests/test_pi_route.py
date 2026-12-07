@@ -5,8 +5,40 @@ from argparse import Namespace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).absolute().parents[3] / "gdd" / "scripts" / "tests"))
-from runner_cases import fold_fixture
+from runner_cases import RunnerCase, fold_fixture
 from agent_run import load_route, new_acc
+
+
+def test_sanitize_pi_env_strips_omp_paths_only():
+    route = load_route("pi")
+    assert callable(route.sanitize_env)
+    for omp_path in (
+        "/home/operator/.omp/agent",
+        "/home/operator/.omp/profiles/work/agent",
+        r"C:\Users\ExampleUser\.omp\agent",
+        r"C:\Users\ExampleUser\.omp\profiles\work\agent",
+        r"C:/Users/ExampleUser/.OMP/profiles/personal/agent",
+        "~/.omp/agent",
+    ):
+        env = {"PI_CODING_AGENT_DIR": omp_path, "OTHER": "keep"}
+        route.sanitize_env(env)
+        assert "PI_CODING_AGENT_DIR" not in env, omp_path
+        assert env["OTHER"] == "keep"
+
+    for custom_path in (
+        "/custom/pi-agent",
+        "/home/operator/.pi/agent",
+        r"C:\custom\pi-agent",
+        "/home/operator/my.omp-backup/agent",
+    ):
+        env = {"PI_CODING_AGENT_DIR": custom_path, "OTHER": "keep"}
+        route.sanitize_env(env)
+        assert env["PI_CODING_AGENT_DIR"] == custom_path
+        assert env["OTHER"] == "keep"
+
+    empty = {"OTHER": "keep"}
+    route.sanitize_env(empty)
+    assert empty == {"OTHER": "keep"}
 
 
 def test_argv():
@@ -47,3 +79,22 @@ def test_aborted_after_assistant_stop_is_not_success():
     route.fold(acc, {"type": "agent_settled", "aborted": True})
     assert not route.succeeded(acc["success_marker"])
     assert "agent_settled.aborted" in acc["error"]
+
+
+class PiEnvIntegrationTests(RunnerCase):
+    def test_omp_pi_coding_agent_dir_is_stripped_for_pi_runs(self):
+        for label, leaked in (
+            ("posix", "/home/operator/.omp/agent"),
+            ("win-profile", r"C:\Users\ExampleUser\.omp\profiles\work\agent"),
+        ):
+            with self.subTest(label=label):
+                slug = f"pi-strip-{label}"
+                self.start(slug, "pi", "ok", env={"PI_CODING_AGENT_DIR": leaked})
+                self.assertIsNone(self.recorded()["pi_coding_agent_dir"])
+                self.finished(slug)
+
+    def test_custom_non_omp_pi_coding_agent_dir_is_preserved(self):
+        custom = "/custom/pi-agent"
+        self.start("pi-keep-custom", "pi", "ok", env={"PI_CODING_AGENT_DIR": custom})
+        self.assertEqual(self.recorded()["pi_coding_agent_dir"], custom)
+        self.finished("pi-keep-custom")

@@ -6,7 +6,7 @@ description: >-
   the overall delivery protocol.
 disable-model-invocation: true
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "Pi stdin and JSON event route with session resume"
@@ -27,6 +27,10 @@ skips unapproved project-local files and is not a sandbox.
 
 - `--model` and `--thinking` (or `GDD_MODEL` and `GDD_THINKING` on `gdd.py stage`)
   pass through only when set; `--resume ID` maps to `--session ID`.
+- When launched from an OMP session, the route strips an inherited
+  `PI_CODING_AGENT_DIR` whose path contains a `.omp` segment so Pi does not
+  read OMP's `models.yml` directory; explicit non-OMP `PI_CODING_AGENT_DIR`
+  values are preserved.
 - Exit 0 also requires a last assistant `message_end.stopReason` other than
   `error`, `aborted`, or `length`. An aborted settlement is a failure even
   after an assistant stop.

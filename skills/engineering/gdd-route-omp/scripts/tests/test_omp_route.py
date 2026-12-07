@@ -20,6 +20,8 @@ def test_argv():
     args.model, args.thinking = "m1", "high"
     extra = ["--no-tools", "-x"]
     assert route.argv(args, extra) == base + ["--model", "m1", "--thinking", "high", "--no-tools", "-x"]
+    args.profile = "personal"
+    assert route.argv(args, []) == base + ["--model", "m1", "--thinking", "high", "--profile", "personal"]
 
 
 def test_fold():
@@ -44,3 +46,12 @@ class OmpIntegrationTests(RunnerCase):
         self.start("omp-old-flags", "omp", "ok", "--backend", "tmux", "--profile", "with spaces")
         self.assertEqual(self.recorded()["argv"][-3:], ["--profile", "with spaces", PROMPT])
         self.finished("omp-old-flags")
+
+    def test_omp_route_preserves_pi_coding_agent_dir(self):
+        omp_dir = "/home/operator/.omp/profiles/personal/agent"
+        self.start("omp-keep-env", "omp", "ok", "--profile", "personal",
+                   env={"PI_CODING_AGENT_DIR": omp_dir})
+        recorded = self.recorded()
+        self.assertEqual(recorded["pi_coding_agent_dir"], omp_dir)
+        self.assertEqual(recorded["argv"][-3:], ["--profile", "personal", PROMPT])
+        self.finished("omp-keep-env")

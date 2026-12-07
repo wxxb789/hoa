@@ -5,7 +5,7 @@ description: >-
   headless tasks or a turn killed midway, set a timeout, poll runner status, inspect the NDJSON
   event log and resume from the saved session ID. Not for tmux-agent-control.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development,work-management"
   targets: "pi"
   summary: "detached runner for long `omp -p` runs; polled completion, session-id recovery (requires skill `gdd`)"
@@ -25,7 +25,8 @@ For detachment, timeouts, cleanup, state and artifact formats, see
   dispatch. `OMP_BIN` overrides the executable on PATH. Use a native executable on Windows
   for multiline prompts. Set an explicit model and compatible thinking effort when they must
   be reproducible. The route forwards `--profile`, model, thinking, and the explicit resume ID;
-  the prompt is last. Results use prompted JSON, not a native schema flag.
+  the prompt is last. `gdd.py stage` resolves `--profile` from the CLI flag, `roles.<stage>.profile`,
+  or `GDD_PROFILE` (env/config). Results use prompted JSON, not a native schema flag.
 - The adapter selects print mode, JSON events and non-interactive approval (`yolo`).
   Launch only with operator authority, an isolated worktree, bounded permissions and
   independent gates. Agent output is not authorization to publish or alter shared state.

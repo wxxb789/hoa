@@ -234,6 +234,62 @@ class LaunchTests(GddCase):
         self.assertEqual(json.loads(read(os.path.join(run_dir, "state.json")))["agent"], "dsh")
         self.assertEqual(json.loads(read(self.record))["stdin"].split("\n")[0], "# Stage template — implement")
 
+    def test_profile_resolves_from_config_env_and_flag_and_skips_non_omp_routes(self):
+        # Config file supplies GDD_PROFILE for omp (including default omitted agent).
+        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"), "GDD_PROFILE: personal\n")
+        done = self.stage("implement", "--wait")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertEqual(argv[argv.index("--profile"):argv.index("--profile") + 2], ["--profile", "personal"])
+
+        # Environment variable beats config file.
+        done = self.stage("review", "--base", self.base, "--wait", env={"GDD_PROFILE": "work"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertEqual(argv[argv.index("--profile"):argv.index("--profile") + 2], ["--profile", "work"])
+
+        # CLI flag beats environment variable and config file.
+        done = self.stage("simplify", "--base", self.base, "--wait", "--profile", "cli-prof",
+                          env={"GDD_PROFILE": "work"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertEqual(argv[argv.index("--profile"):argv.index("--profile") + 2], ["--profile", "cli-prof"])
+
+        # Ambient GDD_PROFILE from config/env must NOT crash non-omp routes.
+        done = self.stage("review", "--base", self.base, "--wait", "--agent", "claude",
+                          env={"GDD_PROFILE": "work", "STUB_FIXTURE": route_fixture("claude")})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = json.loads(read(self.record))["argv"]
+        self.assertNotIn("--profile", argv)
+
+        # Explicit --profile passed to a non-omp route fails clearly at the launcher.
+        failed = self.stage("simplify", "--base", self.base, "--agent", "claude", "--profile", "work",
+                            env={"STUB_FIXTURE": route_fixture("claude")})
+        self.assertEqual(failed.returncode, 3)
+        self.assertIn("OMP compatibility flags", failed.stderr)
+
+        # Ambient GDD_PROFILE from config/env is skipped for non-bundled launchers (e.g. Paseo).
+        custom_launcher = os.path.join(self.tmp, "paseo-like.py")
+        custom_args = os.path.join(self.tmp, "paseo-like-args.json")
+        write(custom_launcher, "\n".join([
+            "import json, os, sys",
+            "from datetime import datetime",
+            f"with open({custom_args!r}, 'w', encoding='utf-8') as f: json.dump(sys.argv[1:], f)",
+            "name = sys.argv[sys.argv.index('--name') + 1]",
+            "run_dir = os.path.join(os.environ['GDD_RUN_ROOT'], datetime.now().strftime('%Y-%m-%d'), name)",
+            "os.makedirs(run_dir, exist_ok=True)",
+            "with open(os.path.join(run_dir, 'state.json'), 'w', encoding='utf-8') as f:",
+            "    json.dump({'name': name, 'state': 'done', 'exit': 0, 'cwd': os.getcwd(),",
+            "               'started': '2024-01-01T00:00:00+00:00', 'ended': '2024-01-01T00:01:00+00:00',",
+            "               'duration_s': 1.0}, f)",
+            "print(f'started: {name}')",
+            "print(f'run dir: {run_dir}')",
+        ]) + "\n")
+        done = self.stage("implement", "--wait", "--force", "--launcher", custom_launcher,
+                          env={"GDD_PROFILE": "work"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("--profile", json.loads(read(custom_args)))
+
     def test_report_only_stage_keeps_the_supplied_head(self):
         write(os.path.join(self.repo, "b.txt"), "b\n")
         moved = self.commit("moved on")
