@@ -13,13 +13,15 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from run_necessity_eval import EVALS, PI_DEFAULT_MODEL, pi_provider, run_process, wsl_pi
+from run_necessity_eval import EVALS, PI_ENV_MODEL, PI_ENV_PROVIDER, pi_provider, pi_target, run_process, wsl_pi
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wsl-distro", default=wsl_pi.DISTRO)
     parser.add_argument("--pi-version", default="1.6.0")
+    parser.add_argument("--model", help=f"Pi model id or <provider>/<model> (env {PI_ENV_MODEL})")
+    parser.add_argument("--pi-provider", help=f"Pi provider in ~/.pi/agent/models.json (env {PI_ENV_PROVIDER})")
     args = parser.parse_args()
     if os.name != "nt":
         print("Pi WSL setup: skipped; Windows-only")
@@ -29,10 +31,14 @@ def main():
         parser.error("setup requires wsl.exe and a numeric Pi release version")
     wsl = Path(wsl).absolute()
     try:
-        files, keys, secrets = pi_provider(PI_DEFAULT_MODEL)
+        provider, model = pi_target(args.pi_provider, args.model)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
+        files, keys, secrets = pi_provider(provider, model)
         if missing := sorted(key for key in keys if key not in os.environ):
             parser.error(f"missing Pi credential environment variables: {', '.join(missing)}")
-        config = {"files": files, "env": {key: os.environ[key] for key in keys},
+        config = {"files": files, "model": model, "env": {key: os.environ[key] for key in keys},
                   "secrets": sorted({value for value in secrets if value})}
         source = run_process(wsl_pi.wsl_command(wsl, args.wsl_distro, "/usr/bin/wslpath", "-a", "-u",
                                                EVALS / "wsl_pi.py"), capture_output=True, check=True, timeout=30)
@@ -41,7 +47,11 @@ def main():
         run_process(command, input=json.dumps(config), cwd=EVALS, check=True, timeout=300)
         sandbox = wsl_pi.WslPi(run_process, wsl, args.wsl_distro, EVALS)
         print(json.dumps(sandbox.call("--probe")))
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except json.JSONDecodeError:
+        parser.exit(2, "Pi WSL setup failed: JSONDecodeError\n")
+    except ValueError as error:
+        parser.exit(2, f"Pi WSL setup failed: {error}\n")
+    except (OSError, subprocess.SubprocessError) as error:
         parser.exit(2, f"Pi WSL setup failed: {type(error).__name__}\n")
     return 0
 

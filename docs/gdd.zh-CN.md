@@ -10,12 +10,19 @@ ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的�
 [轻量委派](../skills/engineering/gdd/SKILL.md#lightweight-delegation)。
 在隔离的 worktree 中运行，再独立验收结果；无需阶段 ledger、PR、合并门禁或合并。
 
-## Headless route
+## 本地优先的 headless run
 
-默认 launcher 是随附的 `agent_run.py` headless runner；`GDD_AGENT`
-选择 CLI（默认 `omp`）。将选中的 route skill 单独装入同一个 skills 根目录。
-当前 route 设计中，共享 runner 负责进程、发现已安装的同级 route；选中的 route
-缺失时，会报错并列出已安装的 route。默认 agent 名称不会自动安装 route。
+默认 transport 为本地 headless：随附的
+[`agent_run.py`](../skills/engineering/gdd/scripts/agent_run.py) runner 在当前仓库中
+启动所选 CLI。它不需要 daemon、server 或编排器状态；退出状态与产物是
+`GDD_RUN_ROOT` 下的磁盘文件，ledger 由 `GDD_STATE_FILE` 指定。默认路径不读取任何
+编排器 transport 文档。
+
+`GDD_AGENT` 选择 CLI，每个 CLI 都有自己的 route skill，需单独装入同一个 skills 根目录。
+`gdd` 本身不安装任何 route，因此在第一次 stage 前先装一个。共享 runner 负责进程、
+发现已安装的同级 route；选中的 route 缺失时，会报错并列出已安装的 route。默认值为
+`omp`，因为 `gdd-route-omp` 是唯一对模型可见的 route；请把 `GDD_AGENT` 设为
+你所安装 CLI 对应行的值。
 
 | Agent | `GDD_AGENT` | Route skill | 可见性 |
 |---|---|---|---|
@@ -32,12 +39,34 @@ ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的�
 查看当前 checkout 可用的包。隐藏 route 不向模型公布以供路由；隐藏不授予权限。
 配置、答案读取、完成规则和平台证据见 [transport 契约](../skills/engineering/gdd/references/transport.md)。
 
-## 编排器适配器
+## 原生 Orca 适配器（可选启用）
 
-显式把 `GDD_LAUNCHER` 指向随附的 `orca-run.py` 或 `paseo-run.py`，以对应编排器的
-worker 运行各阶段。两者都要求 server 可达，且可达性从不自动改变所选 launcher。
-适配器是可选启用：默认 headless run 不记录任何编排器状态，也不读取它们的 transport 文档。
-Transport 契约分别记录原生与 headless 的平台证据。
+把 `GDD_LAUNCHER` 指向
+[`adapters/orca-run.py`](../skills/engineering/gdd/scripts/adapters/orca-run.py)，
+即可把每个 stage 作为 Orca worker 运行，而不是本地进程。适配器调用 `orca` CLI，
+因此需要可达的 Orca server 和该 CLI；可达性从不自动改变所选 launcher。
+
+| 配置项 | 含义 | 默认值 |
+|---|---|---|
+| `HOA_ORCA_BIN` | `orca` 可执行文件路径或 JSON argv 数组 | `PATH` 上的 `orca` |
+| `HOA_ORCA_AGENT` | stage 使用的 Orca agent；`GDD_AGENT` 优先 | `omp` |
+| `HOA_ORCA_ENVIRONMENT` | 传给 `worker-start` 的 Orca environment | `local` |
+| `HOA_ORCA_ITEM`、`HOA_ORCA_RUN` | 把 worker 挂到的 Orca item 或 run | 无 |
+| `HOA_ORCA_KEEP_OPEN` | 保持 worker terminal 打开（`1`、`true`、`yes`、`on`） | 关闭 |
+
+每个配置项按环境变量、`$XDG_CONFIG_HOME/gdd/config.yaml`（或
+`~/.config/gdd/config.yaml`）、默认值的顺序解析；`ORCA_BIN` 是 `HOA_ORCA_BIN`
+仅限环境变量的别名。适配器在 `GDD_RUN_ROOT` 下记录 `cli.ndjson` 和自身状态；
+提供时，`--model` 与 `--thinking`（默认取 `GDD_MODEL` 与 `GDD_THINKING`）会传给
+`worker-start`；因为没有 `--model` 时 Orca 拒绝 `--effort`，单独的 thinking level
+会被忽略并给出警告。
+
+## 原生 Paseo 适配器（可选启用）
+
+[`adapters/paseo-run.py`](../skills/engineering/gdd/scripts/adapters/paseo-run.py)
+把各 stage 作为 Paseo agent 运行。它需要可达的 Paseo daemon 和 `paseo` CLI；
+`PASEO_BIN` 可覆盖可执行文件。它与 Orca 适配器相互独立：用 `GDD_LAUNCHER`
+只选择其中一个。两者都是可选项，transport 契约分别记录原生与 headless 的平台证据。
 
 ## 可选 Paseo GDD Observer
 

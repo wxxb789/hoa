@@ -38,6 +38,7 @@ def test_trial_transfers_only_fixture_treatment_events_and_rubric_files(tmp_path
         wire = json.loads(kwargs["input"])
         assert (wire["args"], wire["prompt"], wire["timeout"]) == (["--offline"], "prompt", 23)
         assert wire["outputs"] == ["deleted.txt", "nested/report.txt"]
+        assert wire["generation"] == "generation-1"
         expected = {"work/deleted.txt": b"stale", "work/fixture.txt": b"fixture\x00"}
         if arm == "skill":
             expected["home/.pi/agent/skills/test/SKILL.md"] = b"instructions"
@@ -45,30 +46,49 @@ def test_trial_transfers_only_fixture_treatment_events_and_rubric_files(tmp_path
         result = {"events": event, "exit": 0, "timed_out": False, "outputs": {"nested/report.txt": "cmVwb3J0"}}
         return subprocess.CompletedProcess(command, 0, json.dumps(result))
 
-    sandbox = wsl_pi.WslPi(process, "C:/Windows/System32/wsl.exe", "Test Ubuntu", tmp_path)
+    sandbox = wsl_pi.WslPi(process, "C:/Windows/System32/wsl.exe", "Test Ubuntu", tmp_path,
+                           generation="generation-1")
     proc = sandbox.run(root, [wsl_pi.PI, "--offline"], "prompt", {"deleted.txt", "nested/report.txt"}, 23)
     assert proc.stdout == event and proc.returncode == 0
     assert (work / "nested/report.txt").read_bytes() == b"report"
     assert not (work / "deleted.txt").exists()
 
 
+def test_provisioning_digest_binds_the_checked_configuration():
+    config = {"files": {}, "env": {}, "model": "example-provider/example-model", "secrets": ["private-key"]}
+    digest = wsl_pi.provisioning(config)
+    assert digest == wsl_pi.provisioning(dict(reversed(list(config.items()))))
+    assert digest != wsl_pi.provisioning({**config, "model": "example-provider/other-model"})
+    assert digest != wsl_pi.provisioning({**config, "secrets": ["rotated-key"]})
+
+
+def test_trial_requires_a_provisioning_generation(tmp_path):
+    sandbox = wsl_pi.WslPi(lambda *_args, **_kwargs: pytest.fail("launched an unchecked trial"),
+                           "wsl.exe", "Ubuntu", tmp_path)
+    with pytest.raises(OSError, match="not preflighted"):
+        sandbox.run(tmp_path, [wsl_pi.PI], "prompt", set(), 10)
+
+
 def test_boundary_failure_prevents_all_trials(monkeypatch, tmp_path):
     calls = []
+    payloads = []
 
     def process(command, **_kwargs):
         calls.append(command[-1])
+        payloads.append(json.loads(_kwargs["input"]))
         return subprocess.CompletedProcess(command, 78, "", "must not echo private diagnostics")
 
     monkeypatch.setattr(runner, "run_process", process)
-    monkeypatch.setattr(runner, "pi_provider", lambda _model: ({}, (), ()))
+    monkeypatch.setattr(runner, "pi_provider", lambda *_args: ({}, (), ()))
     monkeypatch.setattr(runner, "trial", lambda *_args: pytest.fail("launched a trial after a boundary failure"))
     args = Namespace(task=runner.EVALS / "tasks/set-b/ghc-search.json", runtime="pi", mode="natural",
-                     model=runner.PI_DEFAULT_MODEL,
+                     pi_provider="example-provider", model="example-provider/example-model",
                      thresholds=runner.EVALS / "necessity-thresholds.json", results=tmp_path,
                      wsl_pi=wsl_pi.WslPi(process, "wsl.exe", "Ubuntu", tmp_path))
     with pytest.raises(OSError, match=wsl_pi.BOUNDARY):
         runner.run_eval(args)
     assert calls == ["--check"]
+    assert payloads == [{"secrets": [], "model": "example-provider/example-model"}]
     assert not list(tmp_path.iterdir())
 
 

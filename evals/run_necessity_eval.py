@@ -38,8 +38,9 @@ PI_TIMEOUT = 3000
 PI_THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
 # The CLI, WSL setup and trace tests share these entry points.
-PI_PROVIDER = necessity_traces.PI_PROVIDER
-PI_DEFAULT_MODEL = necessity_traces.PI_DEFAULT_MODEL
+PI_ENV_PROVIDER = necessity_traces.PI_ENV_PROVIDER
+PI_ENV_MODEL = necessity_traces.PI_ENV_MODEL
+pi_target = necessity_traces.pi_target
 pi_provider = necessity_traces.pi_provider
 codex_host_skill_rules = necessity_traces.codex_host_skill_rules
 trace_path = necessity_traces.trace_path
@@ -387,10 +388,10 @@ def run_eval(args):
     sandbox = getattr(args, "wsl_pi", None)
     if args.runtime == "pi":
         if sandbox:
-            _, _, secrets = pi_provider(args.model)
+            _, _, secrets = pi_provider(args.pi_provider, args.model)
             args.provider = ({}, (), sorted({value for value in secrets if value}))
         else:
-            args.provider = pi_provider()
+            args.provider = pi_provider(args.pi_provider, args.model)
         gdd = catalog_skill("gdd")
         sys.path.insert(0, str(gdd / "scripts"))
         from agent_run import load_route, new_acc
@@ -400,7 +401,8 @@ def run_eval(args):
         args.provider = necessity_traces.codex_provider() if args.runtime == "codex" else ("", (), ())
     args.host_skill_rules = codex_host_skill_rules() if args.runtime == "codex" else []
     if sandbox:
-        preflight = sandbox.call("--check", payload=args.provider[2])
+        preflight = sandbox.call("--check", payload={"secrets": args.provider[2], "model": args.model})
+        sandbox.generation = preflight["generation"]
         version, model = redact(EVALS, [preflight["version"], args.model], secrets=args.provider[2])
     else:
         with tempfile.TemporaryDirectory(prefix="hoa-eval-version-") as temp:
@@ -499,8 +501,10 @@ def main():
     parser.add_argument("--pi", default="pi", help="native Pi executable")
     parser.add_argument("--sandbox", choices=("wsl",), help="Windows-only filesystem sandbox for Pi")
     parser.add_argument("--wsl-distro", default=wsl_pi.DISTRO)
-    parser.add_argument("--model", help="required for Claude; defaults to gpt-6.2-sol for Codex "
-                        f"or {PI_DEFAULT_MODEL} for Pi")
+    parser.add_argument("--model", help="required for Claude; defaults to gpt-6.2-sol for Codex; for Pi, "
+                        f"a bare model id with --pi-provider, or <provider>/<model> (env {PI_ENV_MODEL})")
+    parser.add_argument("--pi-provider", help="Pi provider in ~/.pi/agent/models.json; optional when "
+                        f"--model is <provider>/<model> (env {PI_ENV_PROVIDER})")
     parser.add_argument("--thinking", choices=PI_THINKING, help="Pi only; defaults to max")
     parser.add_argument("--results", type=Path, default=EVALS / "results")
     parser.add_argument("--thresholds", type=Path, default=EVALS / "necessity-thresholds.json")
@@ -510,19 +514,26 @@ def main():
     parser.add_argument("--max-total-tokens", type=int, help="stop starting trials at this CLI-reported token total")
     parser.add_argument("--timeout", type=int, help="seconds per trial; default 300, or 3000 for Pi")
     args = parser.parse_args()
+    if args.sandbox:
+        if args.runtime != "pi" or args.pi != "pi":
+            parser.error("--sandbox wsl requires --runtime pi with Pi's installed executable")
+        if os.name != "nt":
+            print("necessity eval: skipped; --sandbox wsl is Windows-only", file=sys.stderr)
+            return 0
     if not args.model:
         if args.runtime == "claude":
             parser.error("--model is required for Claude")
-        args.model = PI_DEFAULT_MODEL if args.runtime == "pi" else "gpt-6.2-sol"
+        if args.runtime != "pi":
+            args.model = "gpt-6.2-sol"
     if args.runtime == "pi":
-        if "/" not in args.model:
-            args.model = f"{PI_PROVIDER}/{args.model}"
-        if args.model.partition("/")[0] != PI_PROVIDER or not args.model.partition("/")[2] or ":" in args.model:
-            parser.error(f"Pi --model must use {PI_PROVIDER} without a thinking suffix; use --thinking")
+        try:
+            args.pi_provider, args.model = pi_target(args.pi_provider, args.model)
+        except ValueError as error:
+            parser.error(str(error))
         args.thinking = args.thinking or "max"
     elif args.thinking is not None:
         parser.error("--thinking is only supported with --runtime pi")
-    # DeepSeek at max thinking spends about ten times the tokens and time of the other runtimes.
+    # A high Pi thinking level can spend about ten times the tokens and time of the other runtimes.
     if args.timeout is None:
         args.timeout = PI_TIMEOUT if args.runtime == "pi" else 300
     if (min(args.repeats, args.max_turns, args.max_budget_usd, args.timeout) <= 0
@@ -531,11 +542,6 @@ def main():
     if args.max_total_tokens is not None and args.max_total_tokens <= 0:
         parser.error("--max-total-tokens must be positive")
     if args.sandbox:
-        if args.runtime != "pi" or args.model != PI_DEFAULT_MODEL or args.pi != "pi":
-            parser.error(f"--sandbox wsl requires Pi's installed executable and model {PI_DEFAULT_MODEL}")
-        if os.name != "nt":
-            print("necessity eval: skipped; --sandbox wsl is Windows-only", file=sys.stderr)
-            return 0
         wsl = shutil.which("wsl.exe")
         if not wsl:
             parser.error("--sandbox wsl requires wsl.exe")

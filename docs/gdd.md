@@ -13,14 +13,21 @@ For a written, bounded task handed to one external coding CLI, use
 Run it in an isolated worktree and verify the result independently; it needs
 no stage ledger, PR, merge gate, or merge.
 
-## Headless routes
+## Local-first headless runs
 
-The default launcher is the bundled `agent_run.py` headless runner;
-`GDD_AGENT` picks the CLI (default `omp`). Install the selected route skill
-separately, into the same skills root. In the current route design the shared
-runner handles processes, discovers installed sibling routes, and reports
-which are installed if the selected route is missing. A default agent name
-does not install a route.
+The default transport is local headless: the bundled
+[`agent_run.py`](../skills/engineering/gdd/scripts/agent_run.py) runner starts the
+selected CLI in this repository. It needs no daemon, server, or orchestrator
+state; exit status and artifacts are files under `GDD_RUN_ROOT`, and the ledger
+is the `GDD_STATE_FILE` file. The default path reads none of the orchestration
+transport documentation.
+
+`GDD_AGENT` selects the CLI, and every CLI has its own route skill installed
+separately into the same skills root. `gdd` installs no route, so install one
+before the first stage. The shared runner handles processes, discovers installed
+sibling routes, and reports which are installed when the selected route is
+missing. The default is `omp` because `gdd-route-omp` is the only model-visible
+route; set `GDD_AGENT` to the row for the CLI you installed.
 
 | Agent | `GDD_AGENT` | Route skill | Visibility |
 |---|---|---|---|
@@ -40,14 +47,38 @@ model routing; hiding does not grant authorization. See the
 [transport contract](../skills/engineering/gdd/references/transport.md) for configuration,
 answer retrieval, completion rules, and platform evidence.
 
-## Orchestrator adapters
+## Native Orca adapter (opt-in)
 
-Explicitly point `GDD_LAUNCHER` at the bundled `orca-run.py` or `paseo-run.py`
-to run stages as workers of that orchestrator. Each option requires a
-reachable server, and reachability never changes the selected launcher
-automatically. The adapters are opt-in: a default headless run records no
-orchestrator state and reads none of their transport documentation. The
-transport contract documents native and headless platform evidence separately.
+Point `GDD_LAUNCHER` at
+[`adapters/orca-run.py`](../skills/engineering/gdd/scripts/adapters/orca-run.py)
+to run each stage as an Orca worker instead of a local process. The adapter
+shells out to the `orca` CLI, so it needs a reachable Orca server plus that CLI;
+reachability never changes the selected launcher automatically.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `HOA_ORCA_BIN` | `orca` executable path or JSON argv array | `orca` on `PATH` |
+| `HOA_ORCA_AGENT` | Orca agent for stages; `GDD_AGENT` wins | `omp` |
+| `HOA_ORCA_ENVIRONMENT` | Orca environment passed to `worker-start` | `local` |
+| `HOA_ORCA_ITEM`, `HOA_ORCA_RUN` | Orca item or run to attach the worker to | none |
+| `HOA_ORCA_KEEP_OPEN` | Keep the worker terminal open (`1`, `true`, `yes`, `on`) | off |
+
+Each key resolves from the environment, then `$XDG_CONFIG_HOME/gdd/config.yaml`
+(or `~/.config/gdd/config.yaml`), then the default; `ORCA_BIN` is an
+environment-only alias for `HOA_ORCA_BIN`. The adapter records `cli.ndjson` and
+its state under `GDD_RUN_ROOT`; `--model` and `--thinking` (whose defaults are
+`GDD_MODEL` and `GDD_THINKING`) reach `worker-start` when supplied, and a
+thinking level without a model is ignored with a warning because Orca rejects
+`--effort` without `--model`.
+
+## Native Paseo adapter (opt-in)
+
+[`adapters/paseo-run.py`](../skills/engineering/gdd/scripts/adapters/paseo-run.py)
+runs stages as Paseo agents. It needs a reachable Paseo daemon and the `paseo`
+CLI; `PASEO_BIN` overrides the executable. It is independent of the Orca
+adapter: select exactly one with `GDD_LAUNCHER`. Both adapters are optional, and
+the transport contract documents native and headless platform evidence
+separately.
 
 ## Optional Paseo GDD Observer
 

@@ -93,21 +93,26 @@ Model results can vary even at temperature zero.
 ## Run a necessity comparison
 
 Use uv with Python 3.13 or newer and a native executable, not a batch shim.
-Screening defaults to Pi (tested with 1.5.2),
-`tencent-litellm/deepseek-v4.1-flash-fast`, and `--thinking max`.
-`--model` can select another model in `tencent-litellm`; only an explicit
-Pi `--thinking` changes the thinking level. The provider is free to the owner, so
-time is the only cost: Pi trials default to `--timeout 3000` (ten times the other
-runtimes), and any `--max-total-tokens` cap for Pi should be about ten times the
-cap you would give Claude or Codex, because DeepSeek thinks at length.
+Screening defaults to Pi (tested with 1.5.2) and `--thinking max`.
+A Pi run needs its provider and model: pass `--pi-provider <provider>` and
+`--model <model>`, set `HOA_EVAL_PI_PROVIDER` and `HOA_EVAL_PI_MODEL`, or pass
+`--model <provider>/<model>` so the provider comes from the model id. Only an
+explicit provider keeps `--model` as that provider's model id, so a namespaced
+id such as `org/model` stays intact; repeat the prefix for an id that starts
+with it (`--pi-provider p --model p/p/model`). Only an explicit Pi `--thinking`
+changes the thinking level. A high thinking level spends
+a multiple of the tokens and time of the other runtimes, so Pi trials default to
+`--timeout 3000` (ten times the other runtimes), and any `--max-total-tokens` cap
+for Pi should be about ten times the cap you would give Claude or Codex.
 Claude Code needs `--restricted` (tested with 2.1.329) and
 `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, optionally
 `ANTHROPIC_BASE_URL`. Codex needs a configured model provider; the runner uses
 `gpt-6.2-sol` by default.
 
 ```sh
-uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime pi --mode forced
-uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime pi --mode natural
+provider=example-provider model=example-model  # replace with your Pi target
+uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime pi --pi-provider "$provider" --model "$model" --mode forced
+uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime pi --model "$provider/$model" --mode natural
 uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime claude --model claude-haiku-5.5 --mode forced
 uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime codex --model gpt-6.2-sol --mode forced
 uv run --script evals/run_necessity_eval.py evals/tasks/claim-audit.json --runtime claude --model claude-haiku-5.5 --mode natural
@@ -142,9 +147,9 @@ and disables the dispatch integrations, web search, subagents and bundled skills
 Pi uses the checkout's gdd Pi route for JSON mode and the success marker.
 Every Pi arm in both modes uses `<trial>/home/.pi/agent` as
 `PI_CODING_AGENT_DIR` and redirects `PI_CODING_AGENT_SESSION_DIR` to a separate
-directory under the same isolated home. The runner copies only the
-`tencent-litellm` entry from `~/.pi/agent/models.json` and the matching entry
-from `auth.json`, when present. Only environment variables referenced by that
+directory under the same isolated home. The runner copies only the selected
+provider and model entry from `~/.pi/agent/models.json` and the matching
+`auth.json` entry, when present. Only environment variables referenced by that
 provider's credentials or headers are forwarded as provider credentials.
 Credential commands are rejected. No other providers, sessions or extensions
 are copied. Pi disables session persistence, MCP, extensions, project trust and
@@ -163,19 +168,22 @@ PowerShell:
 
 ```powershell
 $repo = (Get-Location).Path
-uv run --script "$repo/evals/setup_pi_wsl.py"
-uv run --script "$repo/evals/run_necessity_eval.py" "$repo/evals/tasks/set-b/ghc-search.json" --runtime pi --sandbox wsl --mode natural --repeats 1 --results "$repo/.tmp-artifacts/pi-wsl-smoke"
+$provider = 'example-provider'; $model = 'example-model'  # replace with your Pi target
+uv run --script "$repo/evals/setup_pi_wsl.py" --pi-provider $provider --model $model
+uv run --script "$repo/evals/run_necessity_eval.py" "$repo/evals/tasks/set-b/ghc-search.json" --runtime pi --pi-provider $provider --model $model --sandbox wsl --mode natural --repeats 1 --results "$repo/.tmp-artifacts/pi-wsl-smoke"
 ```
 
 Setup uses root in the existing WSL2 `Ubuntu-24.04` distro to install Bubblewrap
 and a checksum-verified Pi release (default `1.6.0`, override with
 `--pi-version`). It creates the dedicated non-login `hoa-trial` account with no
 sudo or supplementary groups. It copies only
-`tencent-litellm/deepseek-v4.1-flash-fast` and its existing Windows Pi provider
-credentials to a root-only file in WSL. The runner checks them against the
-Windows Pi configuration so report redaction cannot use stale credentials.
+the selected `<provider>/<model>` and its existing Windows Pi provider
+credentials to a root-only file in WSL. The runner checks the credentials and
+the requested provider/model against the provisioned ones, so report redaction
+cannot use stale credentials and a run cannot target a model setup did not copy.
 Rerun setup to refresh credentials or repair the installation. Use the same
-`--wsl-distro` on setup and runs to select
+`--wsl-distro`, `--pi-provider`, and `--model` (or `HOA_EVAL_PI_*` on both
+commands) on setup and runs to select
 another Ubuntu 24.04 instance. Neither command changes global WSL settings.
 On non-Windows systems both commands skip without running Pi.
 

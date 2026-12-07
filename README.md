@@ -10,6 +10,28 @@ Claude Code skills or install them for Codex, OpenCode, Pi, and other runtimes
 with [`npx skills`](https://github.com/vercel-labs/skills), or use
 [gdd for goal-driven delivery](docs/gdd.md).
 
+## 60-second quick start
+
+1. **Pick the mode.** Semi-Auto keeps you in the loop for daily, incremental work;
+   Full-Auto (GDD) hands a written, machine-checkable increment to staged agent runs.
+   See the [development paradigm](docs/development-paradigm.md).
+2. **Install skills and the CLI.** `npx skills add wxxb789/hoa -g -s '*' -y` installs
+   every general skill (`-s <name>` installs one). `uv tool install
+   git+https://github.com/wxxb789/hoa` installs the `hoa` CLI
+   (`uvx --from git+https://github.com/wxxb789/hoa hoa` runs it without installing).
+3. **Configure one decision model.** Set `HOA_DECISION_PROVIDER=openai`, `gemini`, or
+   `typesafe` and the matching `OPENAI_API_KEY`, `GEMINI_API_KEY`, or
+   `TYPESAFE_API_KEY`; verify with `hoa decide --check` (or
+   `uvx --from git+https://github.com/wxxb789/hoa hoa decide --check`). It prints the
+   resolved endpoint or fails loudly. Skills that never judge with a model need nothing here.
+4. **Run GDD locally, or add an orchestrator.** GDD runs pure local headless by
+   default with zero orchestrator overhead: install `gdd` plus one route skill, then
+   pick the CLI with `GDD_AGENT=omp|codex|claude|pi|opencode|dsh|omo|copilot`. Orca
+   (native, [`adapters/orca-run.py`](skills/engineering/gdd/scripts/adapters/orca-run.py)
+   with `HOA_ORCA_*`) and Paseo
+   ([`paseo-run.py`](skills/engineering/gdd/scripts/adapters/paseo-run.py)) are
+   strictly opt-in adapters. See [gdd](docs/gdd.md).
+
 ## Install agent skills
 
 Pick a skill from the [catalog](index.md#catalog), then use its generated command
