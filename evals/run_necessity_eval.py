@@ -391,7 +391,7 @@ def run_eval(args):
             _, _, secrets = pi_provider(args.pi_provider, args.model)
             args.provider = ({}, (), sorted({value for value in secrets if value}))
         else:
-            args.provider = pi_provider(args.pi_provider)
+            args.provider = pi_provider(args.pi_provider, args.model)
         gdd = catalog_skill("gdd")
         sys.path.insert(0, str(gdd / "scripts"))
         from agent_run import load_route, new_acc
@@ -401,7 +401,7 @@ def run_eval(args):
         args.provider = necessity_traces.codex_provider() if args.runtime == "codex" else ("", (), ())
     args.host_skill_rules = codex_host_skill_rules() if args.runtime == "codex" else []
     if sandbox:
-        preflight = sandbox.call("--check", payload=args.provider[2])
+        preflight = sandbox.call("--check", payload={"secrets": args.provider[2], "model": args.model})
         version, model = redact(EVALS, [preflight["version"], args.model], secrets=args.provider[2])
     else:
         with tempfile.TemporaryDirectory(prefix="hoa-eval-version-") as temp:

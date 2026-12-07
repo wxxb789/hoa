@@ -32,10 +32,13 @@ def main():
     wsl = Path(wsl).absolute()
     try:
         provider, model = pi_target(args.pi_provider, args.model)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
         files, keys, secrets = pi_provider(provider, model)
         if missing := sorted(key for key in keys if key not in os.environ):
             parser.error(f"missing Pi credential environment variables: {', '.join(missing)}")
-        config = {"files": files, "env": {key: os.environ[key] for key in keys},
+        config = {"files": files, "model": model, "env": {key: os.environ[key] for key in keys},
                   "secrets": sorted({value for value in secrets if value})}
         source = run_process(wsl_pi.wsl_command(wsl, args.wsl_distro, "/usr/bin/wslpath", "-a", "-u",
                                                EVALS / "wsl_pi.py"), capture_output=True, check=True, timeout=30)
@@ -44,9 +47,7 @@ def main():
         run_process(command, input=json.dumps(config), cwd=EVALS, check=True, timeout=300)
         sandbox = wsl_pi.WslPi(run_process, wsl, args.wsl_distro, EVALS)
         print(json.dumps(sandbox.call("--probe")))
-    except ValueError as error:
-        parser.exit(2, f"Pi WSL setup failed: {error}\n")
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(2, f"Pi WSL setup failed: {type(error).__name__}\n")
     return 0
 

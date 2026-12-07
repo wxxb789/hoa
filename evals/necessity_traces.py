@@ -374,24 +374,32 @@ PI_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)")
 def pi_target(provider=None, model=None):
     """Resolve the Pi provider and full `<provider>/<model>` id from flags or environment.
 
-    A `--model` that carries a `/` names its own provider, so `--pi-provider` is
-    optional then. Without either source the error names the flag and variable.
+    A model that carries a `/` names its own provider, so `--pi-provider` is
+    optional then, and an explicit `--model` beats the environment default.
+    Without either source the error names the flag and variable.
     """
-    provider = (provider or os.environ.get(PI_ENV_PROVIDER) or "").strip()
-    model = (model or os.environ.get(PI_ENV_MODEL) or "").strip()
-    prefix, slash, model_id = model.partition("/")
+    flag_provider = (provider or "").strip()
+    flag_model = (model or "").strip()
+    env_provider = (os.environ.get(PI_ENV_PROVIDER) or "").strip()
+    model = flag_model or (os.environ.get(PI_ENV_MODEL) or "").strip()
+    prefix, slash, model_id = (part.strip() for part in model.partition("/"))
     if not slash:
         model_id = model
-    if provider and slash and prefix != provider:
-        raise ValueError(f"--model provider {prefix!r} disagrees with --pi-provider {provider!r}")
+    if slash and not prefix:
+        raise ValueError(f"a Pi --model must not start with '/': {model!r}")
+    if slash and prefix:
+        if flag_provider and prefix != flag_provider:
+            raise ValueError(f"--model provider {prefix!r} disagrees with --pi-provider {flag_provider!r}")
+        if not flag_model and env_provider and prefix != env_provider:
+            raise ValueError(f"model provider {prefix!r} disagrees with {PI_ENV_PROVIDER} {env_provider!r}")
+    flag_source = flag_provider or (prefix if slash else "")
+    provider = flag_source or env_provider
     if not provider:
-        if not slash:
-            raise ValueError(f"a Pi run needs its provider: pass --pi-provider or set {PI_ENV_PROVIDER}, "
-                             "or pass --model as <provider>/<model>")
-        provider = prefix
+        raise ValueError(f"a Pi run needs its provider: pass --pi-provider or set {PI_ENV_PROVIDER}, "
+                         "or pass --model as <provider>/<model>")
     if not model_id:
         raise ValueError(f"a Pi run needs its model: pass --model or set {PI_ENV_MODEL}")
-    if ":" in model_id:
+    if ":" in provider or ":" in model_id:
         raise ValueError("Pi --model must not carry a thinking suffix; use --thinking")
     return provider, f"{provider}/{model_id}"
 
@@ -408,7 +416,7 @@ def pi_provider(provider, model=None):
     if not entry:
         raise ValueError(f"{models.name}: missing providers.{provider}")
     if model is not None:
-        model_id = model.partition("/")[2] or model
+        model_id = model.removeprefix(f"{provider}/")
         selected = [candidate for candidate in entry.get("models", ()) if candidate["id"] == model_id]
         if len(selected) != 1:
             raise ValueError(f"{models.name}: expected one model entry for {provider}/{model_id}")

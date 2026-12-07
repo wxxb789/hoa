@@ -58,16 +58,18 @@ reachability never changes the selected launcher automatically.
 | Setting | Meaning | Default |
 |---|---|---|
 | `HOA_ORCA_BIN` | `orca` executable path or JSON argv array | `orca` on `PATH` |
-| `HOA_ORCA_AGENT` | Orca agent for stages; the dispatcher's `GDD_AGENT` wins | `omp` |
+| `HOA_ORCA_AGENT` | Orca agent for stages; `GDD_AGENT` wins | `omp` |
 | `HOA_ORCA_ENVIRONMENT` | Orca environment passed to `worker-start` | `local` |
 | `HOA_ORCA_ITEM`, `HOA_ORCA_RUN` | Orca item or run to attach the worker to | none |
 | `HOA_ORCA_KEEP_OPEN` | Keep the worker terminal open (`1`, `true`, `yes`, `on`) | off |
 
-Each key resolves from the environment, then `$XDG_CONFIG_HOME/gdd/config.yaml`,
-then the default. The adapter records `cli.ndjson` and its state under
-`GDD_RUN_ROOT`; `--model` and `--thinking` reach `worker-start` only when the
-dispatcher supplies them, and a thinking level without a model is ignored with
-a warning because Orca rejects `--effort` without `--model`.
+Each key resolves from the environment, then `$XDG_CONFIG_HOME/gdd/config.yaml`
+(or `~/.config/gdd/config.yaml`), then the default; `ORCA_BIN` is an
+environment-only alias for `HOA_ORCA_BIN`. The adapter records `cli.ndjson` and
+its state under `GDD_RUN_ROOT`; `--model` and `--thinking` (whose defaults are
+`GDD_MODEL` and `GDD_THINKING`) reach `worker-start` when supplied, and a
+thinking level without a model is ignored with a warning because Orca rejects
+`--effort` without `--model`.
 
 ## Native Paseo adapter (opt-in)
 

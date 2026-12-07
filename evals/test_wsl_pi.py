@@ -54,9 +54,11 @@ def test_trial_transfers_only_fixture_treatment_events_and_rubric_files(tmp_path
 
 def test_boundary_failure_prevents_all_trials(monkeypatch, tmp_path):
     calls = []
+    payloads = []
 
     def process(command, **_kwargs):
         calls.append(command[-1])
+        payloads.append(json.loads(_kwargs["input"]))
         return subprocess.CompletedProcess(command, 78, "", "must not echo private diagnostics")
 
     monkeypatch.setattr(runner, "run_process", process)
@@ -69,6 +71,7 @@ def test_boundary_failure_prevents_all_trials(monkeypatch, tmp_path):
     with pytest.raises(OSError, match=wsl_pi.BOUNDARY):
         runner.run_eval(args)
     assert calls == ["--check"]
+    assert payloads == [{"secrets": [], "model": "example-provider/example-model"}]
     assert not list(tmp_path.iterdir())
 
 

@@ -49,8 +49,9 @@ if RUNTIME == "pi":
     assert {p.name for p in (agent / "skills").iterdir()} == (
         {"report-claim-audit"} if HAS_SKILL else set()
     )
-    assert json.loads((agent / "models.json").read_text(encoding="utf-8")) == {
-        "providers": {"example-provider": PI_CONFIG}}
+    copied = json.loads((agent / "models.json").read_text(encoding="utf-8"))
+    assert copied == {"providers": {"example-provider": {
+        **PI_CONFIG, "models": [{"id": PI_MODEL.partition("/")[2]}]}}}
     assert json.loads((agent / "auth.json").read_text(encoding="utf-8")) == {
         "example-provider": PI_AUTH}
     assert os.environ["PI_STUB_HEADER"] == "private-pi-header"
@@ -460,6 +461,10 @@ def test_pi_rejects_credential_commands_before_launch(tmp_path, monkeypatch, cap
      ("example-provider", "example-provider/example-model")),
     (["--model", "example-model"], {"HOA_EVAL_PI_PROVIDER": "example-provider"},
      ("example-provider", "example-provider/example-model")),
+    ([], {"HOA_EVAL_PI_PROVIDER": "example-provider", "HOA_EVAL_PI_MODEL": "example-model"},
+     ("example-provider", "example-provider/example-model")),
+    (["--model", "example-provider/example-model"], {"HOA_EVAL_PI_PROVIDER": "other-provider"},
+     ("example-provider", "example-provider/example-model")),
 ])
 def test_pi_provider_and_model_resolve_from_flags_or_environment(
         tmp_path, monkeypatch, flags, env, expected):
@@ -475,27 +480,44 @@ def test_pi_provider_and_model_resolve_from_flags_or_environment(
     assert (seen["pi_provider"], seen["model"]) == expected
 
 
-def test_pi_without_provider_or_model_names_the_flag(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(("flags", "env", "message"), [
+    ([], {}, "--pi-provider"),
+    (["--pi-provider", "example-provider"], {}, "needs its model"),
+    (["--model", "/example-model"], {}, "start with '/'"),
+    (["--pi-provider", "example-provider", "--model", "example-model:high"], {}, "thinking suffix"),
+    (["--pi-provider", "example:high", "--model", "example-model"], {}, "thinking suffix"),
+    (["--pi-provider", "example-provider", "--model", "other/model"], {}, "disagrees"),
+    ([], {"HOA_EVAL_PI_PROVIDER": "other-provider", "HOA_EVAL_PI_MODEL": "example-provider/example-model"},
+     "disagrees"),
+])
+def test_pi_target_errors_are_actionable(tmp_path, monkeypatch, capsys, flags, env, message):
     for key in ("HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(runner, "run_eval", lambda _args: pytest.fail("launched without a provider"))
-    monkeypatch.setattr(sys, "argv", ["runner", str(tmp_path / "task.json"), "--runtime", "pi"])
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(runner, "run_eval", lambda _args: pytest.fail("launched with an invalid Pi target"))
+    monkeypatch.setattr(sys, "argv", ["runner", str(tmp_path / "task.json"), "--runtime", "pi", *flags])
     with pytest.raises(SystemExit) as exit_info:
         runner.main()
     assert exit_info.value.code == 2
-    error = capsys.readouterr().err
-    assert "--pi-provider" in error and "HOA_EVAL_PI_PROVIDER" in error
+    assert message in capsys.readouterr().err
 
 
-def test_pi_rejects_a_provider_that_disagrees_with_the_model(tmp_path, monkeypatch, capsys):
-    monkeypatch.delenv("HOA_EVAL_PI_PROVIDER", raising=False)
-    monkeypatch.setattr(runner, "run_eval", lambda _args: pytest.fail("launched with conflicting targets"))
-    monkeypatch.setattr(sys, "argv", ["runner", str(tmp_path / "task.json"), "--runtime", "pi",
-                                      "--pi-provider", "example-provider", "--model", "other/model"])
-    with pytest.raises(SystemExit) as exit_info:
-        runner.main()
-    assert exit_info.value.code == 2
-    assert "disagrees" in capsys.readouterr().err
+def test_pi_provider_keeps_slashes_in_a_bare_model_id(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    agent = home / ".pi" / "agent"
+    agent.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    entry = {"baseUrl": "https://pi.invalid/v1",
+             "models": [{"id": "org/example-model"}, {"id": "other-model"}],
+             "modelOverrides": {"org/example-model": {"context": 1}, "other-model": {"context": 2}}}
+    (agent / "models.json").write_text(json.dumps({"providers": {"example-provider": entry}}), encoding="utf-8")
+    for model in ("org/example-model", "example-provider/org/example-model"):
+        files, _, _ = runner.pi_provider("example-provider", model)
+        assert files["models.json"]["providers"]["example-provider"] == {
+            **entry, "models": [{"id": "org/example-model"}],
+            "modelOverrides": {"org/example-model": {"context": 1}}}
 
 
 def test_redact_windows_paths_and_credentials(monkeypatch):

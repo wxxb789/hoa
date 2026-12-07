@@ -144,8 +144,8 @@ Pi uses the checkout's gdd Pi route for JSON mode and the success marker.
 Every Pi arm in both modes uses `<trial>/home/.pi/agent` as
 `PI_CODING_AGENT_DIR` and redirects `PI_CODING_AGENT_SESSION_DIR` to a separate
 directory under the same isolated home. The runner copies only the selected
-provider entry from `~/.pi/agent/models.json` and the matching entry
-from `auth.json`, when present. Only environment variables referenced by that
+provider and model entry from `~/.pi/agent/models.json` and the matching
+`auth.json` entry, when present. Only environment variables referenced by that
 provider's credentials or headers are forwarded as provider credentials.
 Credential commands are rejected. No other providers, sessions or extensions
 are copied. Pi disables session persistence, MCP, extensions, project trust and
@@ -173,8 +173,9 @@ and a checksum-verified Pi release (default `1.6.0`, override with
 `--pi-version`). It creates the dedicated non-login `hoa-trial` account with no
 sudo or supplementary groups. It copies only
 the selected `<provider>/<model>` and its existing Windows Pi provider
-credentials to a root-only file in WSL. The runner checks them against the
-Windows Pi configuration so report redaction cannot use stale credentials.
+credentials to a root-only file in WSL. The runner checks the credentials and
+the requested provider/model against the provisioned ones, so report redaction
+cannot use stale credentials and a run cannot target a model setup did not copy.
 Rerun setup to refresh credentials or repair the installation. Use the same
 `--wsl-distro`, `--pi-provider`, and `--model` (or `HOA_EVAL_PI_*` on both
 commands) on setup and runs to select

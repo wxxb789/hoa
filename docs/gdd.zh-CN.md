@@ -48,15 +48,17 @@ ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的�
 | 配置项 | 含义 | 默认值 |
 |---|---|---|
 | `HOA_ORCA_BIN` | `orca` 可执行文件路径或 JSON argv 数组 | `PATH` 上的 `orca` |
-| `HOA_ORCA_AGENT` | stage 使用的 Orca agent；派发方的 `GDD_AGENT` 优先 | `omp` |
+| `HOA_ORCA_AGENT` | stage 使用的 Orca agent；`GDD_AGENT` 优先 | `omp` |
 | `HOA_ORCA_ENVIRONMENT` | 传给 `worker-start` 的 Orca environment | `local` |
 | `HOA_ORCA_ITEM`、`HOA_ORCA_RUN` | 把 worker 挂到的 Orca item 或 run | 无 |
 | `HOA_ORCA_KEEP_OPEN` | 保持 worker terminal 打开（`1`、`true`、`yes`、`on`） | 关闭 |
 
-每个配置项按环境变量、`$XDG_CONFIG_HOME/gdd/config.yaml`、默认值的顺序解析。
-适配器在 `GDD_RUN_ROOT` 下记录 `cli.ndjson` 和自身状态；只有派发方提供时，
-`--model` 与 `--thinking` 才会传给 `worker-start`；因为没有 `--model` 时 Orca 拒绝
-`--effort`，单独的 thinking level 会被忽略并给出警告。
+每个配置项按环境变量、`$XDG_CONFIG_HOME/gdd/config.yaml`（或
+`~/.config/gdd/config.yaml`）、默认值的顺序解析；`ORCA_BIN` 是 `HOA_ORCA_BIN`
+仅限环境变量的别名。适配器在 `GDD_RUN_ROOT` 下记录 `cli.ndjson` 和自身状态；
+提供时，`--model` 与 `--thinking`（默认取 `GDD_MODEL` 与 `GDD_THINKING`）会传给
+`worker-start`；因为没有 `--model` 时 Orca 拒绝 `--effort`，单独的 thinking level
+会被忽略并给出警告。
 
 ## 原生 Paseo 适配器（可选启用）
 

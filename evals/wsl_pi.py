@@ -41,7 +41,7 @@ class WslPi:
             if proc.returncode == 78:
                 raise OSError(BOUNDARY)
             if proc.returncode == 79:
-                raise OSError("Pi provider credentials changed; rerun setup_pi_wsl.py")
+                raise OSError("Pi provider credentials or model changed; rerun setup_pi_wsl.py")
             raise OSError(f"WSL Pi {operation} failed (exit {proc.returncode}); see evals/README.md")
         return json.loads(proc.stdout)
 
@@ -157,7 +157,7 @@ def supervise(operation):
     config = json.loads((install / "provider.json").read_text(encoding="utf-8"))
     request = json.load(sys.stdin)
     if operation == "--check":
-        if request != config["secrets"]:
+        if request != {"secrets": config["secrets"], "model": config.get("model")}:
             return None
         request = None
     with tempfile.TemporaryDirectory(prefix="trial-", dir=account.pw_dir) as temp:
