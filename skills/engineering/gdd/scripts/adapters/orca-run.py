@@ -346,16 +346,36 @@ def start(args):
     for arg in prefix[1:]:
         if Path(arg).suffix.lower() == ".exe":
             support.warn_wsl(arg, run_dir=None)
+    argv = ["orchestration", "worker-start", "--environment", environment,
+            "--spec-file", os.path.join(run_dir, "prompt.md"), "--worktree", f"path:{cwd}",
+            "--agent", agent]
+    argv += support.flags(("--model", args.model))
+    if args.thinking and args.model:
+        # Orca refuses --effort without --model instead of using its default.
+        argv += ["--effort", args.thinking]
+    elif args.thinking:
+        print("orca-run: warning: --thinking ignored without --model "
+              "(Orca needs a model to accept --effort)", file=sys.stderr)
+    argv += ["--task-title", slug]
+    if item:
+        argv += ["--item", item]
+    if run:
+        argv += ["--run", run]
+    if keep_open:
+        argv.append("--keep-open")
+    argv.append("--json")
+    # Refuse unsafe shim input before creating a run dir that would reserve the worktree.
+    resolved_argv = command_argv(prefix, argv)
     mode, launcher = support.select_detach(support.detach_config())
     with support.slug_start_lock(root, slug):
         result = start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launcher, agent,
-                              environment, item, run, keep_open)
+                              environment, item, run, keep_open, argv, resolved_argv)
     support.spawn_auto_gc(root)
     return result
 
 
 def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launcher, agent,
-                 environment, item, run, keep_open):
+                 environment, item, run, keep_open, argv, resolved_argv):
     try:
         support.make_run_directory(run_dir)
     except FileExistsError:
@@ -371,26 +391,6 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
         for file, text in (("prompt.md", prompt), ("stderr.log", ""), ("events.ndjson", "")):
             text_file(run_dir, file, text)
         publish(state)
-        argv = ["orchestration", "worker-start", "--environment", environment,
-                "--spec-file", os.path.join(run_dir, "prompt.md"), "--worktree", f"path:{cwd}",
-                "--agent", agent]
-        argv += support.flags(("--model", args.model))
-        if args.thinking and args.model:
-            # Orca refuses --effort without --model instead of using its default.
-            argv += ["--effort", args.thinking]
-        elif args.thinking:
-            print("orca-run: warning: --thinking ignored without --model "
-                  "(Orca needs a model to accept --effort)", file=sys.stderr)
-        argv += ["--task-title", slug]
-        if item:
-            argv += ["--item", item]
-        if run:
-            argv += ["--run", run]
-        if keep_open:
-            argv.append("--keep-open")
-        argv.append("--json")
-        # Refuse unsafe shim input before claiming a dispatch.
-        resolved_argv = command_argv(prefix, argv)
         support.write_json(os.path.join(run_dir, "run.json"),
                            {"argv": resolved_argv, "cwd": cwd, "backend": "orca", "launcher": ADAPTER})
         try:

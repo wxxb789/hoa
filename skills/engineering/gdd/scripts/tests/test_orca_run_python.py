@@ -513,6 +513,15 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("HOA_ORCA_BIN", result.stderr)
 
+    @unittest.skipUnless(os.name == "nt", "batch prompt hazards are Windows-specific")
+    def test_batch_hazard_refuses_before_reserving(self):
+        env = dict(self.env, HOA_ORCA_ITEM="(1)")
+        result = self.run_adapter("start", "--name", "unsafe", "--prompt", str(self.prompt),
+                                  "--cwd", str(self.home), env=env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("HOA_ORCA_BIN as a JSON argv array", result.stderr)
+        self.assertEqual(list(self.root.glob("*/unsafe")), [])
+
     def test_max_time_refused(self):
         result = self.run_adapter("start", "--name", "timed", "--prompt", str(self.prompt),
                                   "--cwd", str(self.home), "--max-time", "5m")
