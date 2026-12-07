@@ -25,11 +25,6 @@ from hoa_cli.decisions.client import DEFAULT_EFFORT as DEFAULT_EFFORT, evaluate_
 from hoa_cli.decisions.rubric import load_presets  # noqa: E402
 
 SKILL = "evals"
-KEY_BASE_URL = "base_url"
-KEY_MODEL = "model"
-KEY_API = "api"
-KEY_EFFORT = "effort"
-KEY_API_KEY = "api_key"
 API_DECISIONS = "decisions"
 API_CHAT_COMPLETIONS = "chat-completions"
 DEFAULT_API = API_DECISIONS
@@ -56,13 +51,13 @@ def main(argv=None) -> int:
     try:
         endpoint = config.resolve_endpoint(
             SKILL, flag_base_url=args.base_url, flag_model=args.model, flag_api=args.api,
-            flag_effort=args.effort, flag_provider=args.provider, default_api=DEFAULT_API,
+            flag_effort=args.effort, flag_provider=args.provider,
         )
         presets = load_rubrics(args.rubrics_file)
         if args.preset not in presets:
             raise ValueError(f"unknown preset {args.preset!r}; available: {sorted(presets)}")
         raw_state = args.state_file.read_text(encoding="utf-8") if args.state_file else args.state
-    except (OSError, config.ConfigError) as error:
+    except (OSError, ValueError) as error:
         print(f"decision_judge: {error}", file=sys.stderr)
         return 2
 

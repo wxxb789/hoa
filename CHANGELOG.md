@@ -15,8 +15,10 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 - `hoa` configuration: add `provider` shortcuts (`openai`, `gemini`, `typesafe`)
   that fill base URL, API, model, and the vendor credential variable while every
   explicit flag, environment value, or config value still wins; require an API
-  key for non-loopback endpoints instead of sending `dummy`, and keep loopback
-  gateways unauthenticated.
+  key for non-loopback endpoints instead of sending `dummy`, keep loopback
+  gateways unauthenticated, read a vendor credential variable only when the base
+  URL is the provider default, and never reuse a shared `HOA_DECISION_API_KEY`
+  across providers.
 - `hoa decide --check`: print endpoint provenance (`provider`, `base_url`,
   `model`, `api`, auth source without the secret) and optionally run a
   one-predicate live probe with measured latency (`--probe`; offline is the

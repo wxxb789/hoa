@@ -32,7 +32,6 @@ ARTIFACTS = ROOT / ".tmp-artifacts" / "eval-judge-tests"
 
 from evals import judge_trigger_evals as judge  # noqa: E402
 from evals import run_trigger_evals as gate  # noqa: E402
-from hoa_cli.decisions.responses import parse_named_answers  # noqa: E402
 
 
 def _cases() -> list[dict]:
@@ -99,6 +98,8 @@ class Stub:
                         if candidate["must_pick"][0] not in case["must_pick"])
         if mode == "http500" and case["id"] == self.fail_case:
             return 500, {"error": "stub failure"}
+        if mode == "safety" and case["id"] == self.fail_case:
+            return 400, {"error": {"code": "safety", "message": "Request blocked due to safety violations."}}
         if mode == "refusal" and case["id"] == self.fail_case:
             return 200, {"answers": {"route": {"type": "refusal"}}}
         return case["must_pick"][0]
@@ -400,15 +401,37 @@ class JudgeCliTests(unittest.TestCase):
         self.assertEqual(stub.requests[2]["authorization"], "Bearer typesafe-secret")
         self.assertEqual(stub.requests[2]["body"]["questions"]["route"]["criteria"]["none"], "")
 
+    def test_native_safety_block_is_a_refusal_per_case(self) -> None:
+        case = _cases()[0]["id"]
+        stub = self.stub(mode="safety", fail_case=case)
+        result = self.run_judge(
+            "--limit", "2", "--json", "--base-url", stub.base_url,
+            "--model", "gemini-decision-1", "--api", "gemini-decisions")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(result.stdout)
+        failed = [entry for entry in data["results"] if not entry["passed"]]
+        self.assertEqual([entry["id"] for entry in failed], [case])
+        self.assertEqual(failed[0]["pick"], "error: decision model refused to answer")
+        self.assertEqual(stub.requests[0]["path"], "/v1/decisions")
+
     def test_provider_shortcut_supplies_backend_and_credential(self) -> None:
         stub = self.stub()
         result = self.run_judge(
             "--limit", "1", "--json", "--provider", "typesafe", "--base-url", stub.base_url,
-            env=self.env(TYPESAFE_API_KEY="provider-secret"))
+            env=self.env(HOA_EVALS_API_KEY="provider-secret"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(stub.requests[0]["path"], "/v1/systemone")
         self.assertEqual(stub.requests[0]["body"]["model"], "jev-latest")
         self.assertEqual(stub.requests[0]["authorization"], "Bearer provider-secret")
+
+    def test_provider_vendor_key_is_not_sent_to_a_custom_host(self) -> None:
+        stub = self.stub()
+        result = self.run_judge(
+            "--limit", "1", "--json", "--provider", "typesafe", "--base-url", stub.base_url,
+            env=self.env(TYPESAFE_API_KEY="vendor-secret"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stub.requests[0]["path"], "/v1/systemone")
+        self.assertIsNone(stub.requests[0]["authorization"])
 
     def test_shared_decision_environment_is_the_only_unprefixed_fallback(self) -> None:
         stub = self.stub()
@@ -565,29 +588,15 @@ class JudgeUnitTests(unittest.TestCase):
         self.assertEqual(body["reasoning_effort"], "high")
         self.assertEqual(body["messages"], [{"role": "user", "content": "prompt"}])
 
-    def test_native_urls_and_shared_choice_parser(self) -> None:
-        self.assertEqual(judge.decisions_url("http://host:1/v1"),
-                         "http://host:1/v1/decisions")
-        self.assertEqual(judge.decisions_url("http://host:1/v1/decisions"),
-                         "http://host:1/v1/decisions")
-        self.assertEqual(judge.systemone_url("http://host:1/v1"),
-                         "http://host:1/v1/systemone")
-        self.assertEqual(judge.systemone_url("http://host:1/v1/systemone"),
-                         "http://host:1/v1/systemone")
-        questions = judge.route_questions(["ghc-search", "none"])
-        answers = parse_named_answers(
-            {"answers": {"route": {"type": "choice", "choice": "ghc-search",
-                                   "confidence": 0.9,
-                                   "probabilities": {"ghc-search": 0.9, "none": 0.1}}}},
-            questions, "systemone")
-        self.assertEqual(answers["route"]["value"], "ghc-search")
-        refusal = parse_named_answers(
-            {"answers": {"route": {"type": "refusal"}}}, questions, "systemone")
-        self.assertEqual(refusal["route"], {"type": "refusal", "value": None})
-        for bad in ({"answers": {}}, {"answers": {"route": {"type": "choice"}}}, []):
-            with self.subTest(bad=bad):
-                with self.assertRaises(ValueError):
-                    parse_named_answers(bad, questions, "systemone")
+    def test_route_questions_and_chat_url(self) -> None:
+        self.assertEqual(judge.chat_completions_url("http://host:1/v1"),
+                         "http://host:1/v1/chat/completions")
+        self.assertEqual(judge.chat_completions_url("http://host:1/v1/"),
+                         "http://host:1/v1/chat/completions")
+        question = judge.route_questions(["ghc-search", "none"])[0]
+        self.assertEqual((question["name"], question["type"]), ("route", "choice"))
+        self.assertEqual([choice["value"] for choice in question["choices"]],
+                         ["ghc-search", "none"])
 
 
 class BaselineGateTests(unittest.TestCase):

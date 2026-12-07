@@ -15,8 +15,8 @@ metadata:
   revision: "6"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
-  summary: "opt-in `/v1/decisions` and `/v1/chat/completions` rubric classifier with 10 bundled presets"
-  summary_zh: "按需启用（opt-in）的 `/v1/decisions` 与 `/v1/chat/completions` 结构化 Rubric 分类器，内置 10 大日常预设"
+  summary: "opt-in native decisions, Gemini Decisions, System One, and chat-completions rubric classifier with 10 bundled presets"
+  summary_zh: "按需启用（opt-in）的原生 decisions、Gemini Decisions、System One 与 chat-completions 结构化 Rubric 分类器，内置 10 大日常预设"
   kind: "mechanism"
 ---
 
@@ -114,7 +114,14 @@ skill-local `skill_config.py` pattern; the decision commands resolve through
 ### Provider shortcuts
 
 An explicit flag, environment value, or config value for `base_url`, `model`, `api`,
-or `api_key` always wins over the provider default.
+or `api_key` always wins over the provider default. The provider default is inserted
+at the provider's own precedence tier: a value from the same or a higher tier wins,
+a lower-tier value does not, so a stale shared local endpoint cannot silently receive
+a vendor credential. Vendor credential variables (`OPENAI_API_KEY`,
+`GEMINI_API_KEY`/`GOOGLE_API_KEY`, `TYPESAFE_API_KEY`) are read only when the base URL
+comes from the provider default; with an explicit custom base URL, set
+`HOA_RUBRIC_JUDGE_API_KEY` or use a loopback gateway. Shared `HOA_DECISION_API_KEY`
+is not reused while a provider is selected.
 
 | `--provider` | `base_url` | `api` | `model` | Credential fallback when `api_key` is unset |
 |---|---|---|---|---|

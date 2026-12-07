@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from ..config import ConfigError, Resolved, SUPPORTED_APIS, resolve_endpoint
+from ..config import ConfigError, EndpointNotConfigured, Resolved, SUPPORTED_APIS, resolve_endpoint
 from .client import evaluate_one
 from .rubric import load_presets
 
@@ -78,7 +78,7 @@ def _decide(args: argparse.Namespace) -> int:
     try:
         endpoint = resolve_endpoint("rubric-judge", args.base_url, args.model, args.api, args.effort, args.workers,
                                     flag_provider=args.provider)
-    except ConfigError:
+    except EndpointNotConfigured:
         if args.if_configured:
             return _skip("rubric-judge is not configured (set HOA_RUBRIC_JUDGE_BASE_URL and "
                          "HOA_RUBRIC_JUDGE_MODEL, HOA_DECISION_*, or a provider shortcut to opt in)")

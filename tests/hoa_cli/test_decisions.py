@@ -12,6 +12,7 @@ from unittest.mock import patch
 from hoa_cli import config
 from hoa_cli.cli import main
 from hoa_cli.config import ConfigError, EndpointNotConfigured, resolve_endpoint
+from hoa_cli.decisions.responses import is_blocked_error, is_refusal
 
 
 def questions():
@@ -140,7 +141,7 @@ class DecisionsBackendTests(unittest.TestCase):
             result = self.decide("--base-url", f"http://127.0.0.1:{self.port}/v1beta",
                                  "--model", "gemini-decision-1", "--api", "gemini-decisions",
                                  "--state", "positive marker")
-            refusal = self.decide("--base-url", f"http://127.0.0.1:{self.port}/v1beta",
+            refusal = self.decide("--base-url", f"http://127.0.0.1:{self.port}",
                                   "--model", "gemini-decision-1", "--api", "gemini-decisions",
                                   "--state", "blocked marker")
         route, posted, token = self.server.requests[0]["path"], self.server.requests[0]["body"], \
@@ -151,7 +152,7 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertEqual(posted["questions"]["flag"], {"type": "noul", "instructions": questions()[0]["instructions"]})
         self.assertEqual(posted["questions"]["kind"]["criteria"], {"routine": "Ordinary work",
                                                                    "workflow": "Process change"})
-        self.assertEqual(posted["questions"]["strength"]["criteria"], ["none", "Thin", "medium", "high"])
+        self.assertEqual(posted["questions"]["strength"]["criteria"], ["none", "low: Thin", "medium", "high"])
         self.assertEqual(result["answers"]["flag"], {"type": "predicate", "value": True, "probability": 0.9})
         self.assertEqual(result["answers"]["kind"]["value"], "workflow")
         self.assertEqual(result["answers"]["kind"]["probabilities"], {"routine": 0.2, "workflow": 0.8})
@@ -163,6 +164,10 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertEqual(result["usage"], {"input_tokens": 120, "output_tokens": 0})
         self.assertEqual(self.server.requests[1]["path"], "/v1beta/decisions")
         self.assertEqual({answer["type"] for answer in refusal["answers"].values()}, {"refusal"})
+        self.assertTrue(is_blocked_error({"code": "safety"}))
+        self.assertFalse(is_refusal({"reason": "safety"}))
+        self.assertFalse(is_refusal({"code": ["not", "hashable"]}))
+        self.assertTrue(is_refusal("refusal"))
 
     def test_systemone_payload_answers_and_bearer(self):
         env = {"HOA_RUBRIC_JUDGE_API_KEY": "typesafe-secret"}
@@ -222,6 +227,9 @@ class DecisionsBackendTests(unittest.TestCase):
                          ("https://api.typesafe.ai/v1", "systemone", "jev-latest"))
         with self.assertRaisesRegex(ConfigError, "provider must be one of"):
             resolve_endpoint("rubric-judge", flag_provider="nope", env=env)
+        with self.assertRaisesRegex(ConfigError, "HOA_RUBRIC_JUDGE_API_KEY"):
+            resolve_endpoint("rubric-judge", flag_provider="openai",
+                             flag_base_url="https://proxy.example/v1", flag_model="proxy-model", env=env)
 
     def test_shared_decision_scope_and_skill_fallbacks(self):
         shared = self.root / "hoa" / "decision.yaml"
@@ -244,7 +252,7 @@ class DecisionsBackendTests(unittest.TestCase):
                                     env={"HOA_PRACTICE_MINE_BASE_URL": "http://127.0.0.1:7/v1",
                                          "HOA_PRACTICE_MINE_MODEL": "mine-model",
                                          "HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
-                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root)
+                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root, shared=False)
         self.assertEqual((endpoint.base_url, endpoint.model), ("http://127.0.0.1:7/v1", "mine-model"))
         with self.assertRaises(EndpointNotConfigured):
             resolve_endpoint("hoa-practice-mine", env={"HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
@@ -252,6 +260,45 @@ class DecisionsBackendTests(unittest.TestCase):
                              root=self.root, shared=False)
         self.assertEqual(config.env_name("hoa-practice-mine", "base_url"), "HOA_PRACTICE_MINE_BASE_URL")
         self.assertEqual(config.env_name("evals", "base_url"), "HOA_EVALS_BASE_URL")
+
+    def test_if_configured_skips_only_an_unconfigured_endpoint(self):
+        skip = self.invoke("decide", "--if-configured", "--rubrics-file", self.rubrics,
+                           "--preset", "fixture", "--state", "text")
+        self.assertTrue(skip["skipped"])
+        self.invoke("decide", "--if-configured", "--rubrics-file", self.rubrics, "--preset", "fixture",
+                    "--state", "text", "--base-url", "https://example.test/v1", "--model", "fixture",
+                    status=2, raw=True)
+
+    def test_provider_shortcut_outranks_shared_defaults(self):
+        shared = self.root / "hoa" / "decision.yaml"
+        shared.parent.mkdir(parents=True)
+        shared.write_text("base_url: http://127.0.0.1:9/v1\nmodel: shared-model\n", encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
+                                    env={"GEMINI_API_KEY": "gemini-key",
+                                         "HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
+                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.api, endpoint.api_key),
+                         ("https://generativelanguage.googleapis.com/v1beta",
+                          "gemini-decision-1", "gemini-decisions", "gemini-key"))
+        self.assertEqual(endpoint.sources["base_url"].source, "provider")
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
+                                    flag_base_url="http://127.0.0.1:5/v1",
+                                    env={"GEMINI_API_KEY": "gemini-key"}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.api_key), ("http://127.0.0.1:5/v1", None))
+        self.assertEqual(endpoint.sources["base_url"].source, "flag")
+        self.assertEqual(endpoint.sources["api_key"].source, "none")
+        with self.assertRaisesRegex(ConfigError, "HOA_RUBRIC_JUDGE_API_KEY"):
+            resolve_endpoint("rubric-judge", flag_provider="gemini",
+                             flag_base_url="https://proxy.example/v1", flag_model="proxy-model",
+                             env={"GEMINI_API_KEY": "gemini-key"}, root=self.root)
+        with self.assertRaises(ConfigError):
+            resolve_endpoint("rubric-judge", flag_provider="gemini",
+                             env={"HOA_DECISION_API_KEY": "shared-key"}, root=self.root)
+        shared.write_text("provider: openai\nbase_url: http://127.0.0.1:4/v1\nmodel: file-model\n",
+                          encoding="utf-8")
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["base_url"].source),
+                         ("http://127.0.0.1:4/v1", "file-model", "config"))
 
     def test_legacy_aliases_are_gone(self):
         for skill, prefixes in (
@@ -262,12 +309,15 @@ class DecisionsBackendTests(unittest.TestCase):
             for prefix in prefixes:
                 with self.subTest(skill=skill, prefix=prefix), self.assertRaises(EndpointNotConfigured):
                     resolve_endpoint(skill, env={f"{prefix}_BASE_URL": "http://127.0.0.1:1/v1",
-                                                 f"{prefix}_MODEL": "legacy"}, root=self.root)
-        self.assertIsNone(config.resolve("rubric-judge", "base_url",
-                                         env={"RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:1/v1"}, root=self.root))
+                                                 f"{prefix}_MODEL": "legacy"}, root=self.root,
+                                     shared=skill != "hoa-practice-mine",
+                                     fallback_prefixes=("HOA_RUBRIC_JUDGE",) if skill == "rubric-tune" else ())
+        with self.assertRaises(EndpointNotConfigured):
+            resolve_endpoint("rubric-judge", env={"RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:1/v1"},
+                             root=self.root)
 
     def test_check_reports_provenance_without_secrets_and_can_probe(self):
-        env = {"OPENAI_API_KEY": "secret-value"}
+        env = {"HOA_RUBRIC_JUDGE_API_KEY": "secret-value"}
         with patch.dict(os.environ, env):
             stdout, _ = self.invoke("decide", "--check", "--provider", "openai",
                                     "--base-url", f"http://127.0.0.1:{self.port}/v1",
@@ -278,7 +328,7 @@ class DecisionsBackendTests(unittest.TestCase):
         provenance = report["provenance"]
         self.assertEqual(provenance["provider"], {"source": "flag", "value": "openai"})
         self.assertEqual(provenance["api"], {"source": "provider", "detail": "openai", "value": "decisions"})
-        self.assertEqual(provenance["api_key"], {"source": "env", "detail": "OPENAI_API_KEY"})
+        self.assertEqual(provenance["api_key"], {"source": "env", "detail": "HOA_RUBRIC_JUDGE_API_KEY"})
         self.assertEqual(self.server.requests, [])
 
         with patch.dict(os.environ, env):
@@ -290,8 +340,14 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertEqual(report["probe"]["answers"]["probe"]["value"], True)
         self.assertIsInstance(report["probe"]["elapsed_ms"], (int, float))
 
-        self.invoke("decide", "--check", "--dry-run", "--provider", "openai",
-                    "--base-url", f"http://127.0.0.1:{self.port}/v1", "--model", "probe-model", status=0)
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "vendor-only"}):
+            report = self.invoke("decide", "--check", "--provider", "openai",
+                                 "--base-url", f"http://127.0.0.1:{self.port}/v1",
+                                 "--model", "probe-model")
+        self.assertEqual(report["provenance"]["api_key"], {"source": "none"})
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "vendor-only"}):
+            self.invoke("decide", "--check", "--dry-run", "--provider", "openai",
+                        "--base-url", f"http://127.0.0.1:{self.port}/v1", "--model", "probe-model", status=0)
         self.assertEqual(len(self.server.requests), 1)
         _, err = self.invoke("decide", "--probe", status=2, raw=True)
         self.assertIn("--probe", err)

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from .responses import (
-    ModelRefusal, is_refusal, parse_chat_response, parse_decisions_response,
+    ModelRefusal, is_blocked_error, is_refusal, parse_chat_response, parse_decisions_response,
     parse_named_answers,
 )
 
@@ -30,16 +30,20 @@ class RetryableEndpointError(RuntimeError):
         super().__init__(message)
         self.retry_after = retry_after
 
-def _endpoint_url(base_url: str, endpoint: str) -> str:
+def _endpoint_url(base_url: str, endpoint: str, default_path: str = "/v1") -> str:
     parsed = urlsplit(base_url)
     path = parsed.path.rstrip("/")
     for suffix in ("/decisions", "/chat/completions", "/systemone"):
         path = path.removesuffix(suffix)
-    return parsed._replace(path=f"{path or '/v1'}/{endpoint}").geturl()
+    return parsed._replace(path=f"{path or default_path}/{endpoint}").geturl()
 
 
 def decisions_url(base_url: str) -> str:
     return _endpoint_url(base_url, "decisions")
+
+
+def gemini_decisions_url(base_url: str) -> str:
+    return _endpoint_url(base_url, "decisions", "/v1beta")
 
 
 def chat_completions_url(base_url: str) -> str:
@@ -70,8 +74,8 @@ def _named_questions(questions: list[dict]) -> dict[str, dict]:
                                   for choice in question["choices"]}}
         elif kind == "score":
             entry = {"type": "score", "instructions": question["instructions"],
-                     "criteria": [level.get("description") or level["label"]
-                                  for level in question["levels"]]}
+                     "criteria": [f"{level['label']}: {level['description']}" if level.get("description")
+                                  else level["label"] for level in question["levels"]]}
         else:
             raise ValueError(f"unsupported question type {kind!r}")
         converted[name] = entry
@@ -130,7 +134,9 @@ def _post(request: Request, timeout: float) -> dict:
                 error = json.loads(exc.read().decode("utf-8"))
             except (UnicodeError, ValueError):
                 error = None
-        if is_refusal(error) or (isinstance(error, dict) and is_refusal(error.get("error"))):
+        if (is_refusal(error) or is_blocked_error(error)
+                or (isinstance(error, dict) and (is_refusal(error.get("error"))
+                                                 or is_blocked_error(error.get("error"))))):
             raise ModelRefusal("model_refusal") from exc
         message = f"HTTP endpoint returned status {exc.code}"
         if exc.code in _RETRYABLE_HTTP_CODES:
@@ -224,7 +230,7 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
         body = build_decisions_payload(model, state, questions)
         parse = parse_decisions_response
     elif api == "gemini-decisions":
-        url = decisions_url(base_url)
+        url = gemini_decisions_url(base_url)
         body = build_gemini_decisions_payload(model, state, questions)
         parse = partial(parse_named_answers, source="gemini-decisions")
     elif api == "systemone":

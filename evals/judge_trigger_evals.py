@@ -81,16 +81,8 @@ import skill_metadata as sm  # noqa: E402
 import yaml  # noqa: E402
 from hoa_cli import config  # noqa: E402
 from hoa_cli.decisions.client import (  # noqa: E402
-    build_decisions_payload,
-    build_gemini_decisions_payload,
-    build_systemone_payload,
     chat_completions_url as _shared_chat_url,
-    decisions_url as _shared_decisions_url,
-    systemone_url as _shared_systemone_url,
-)
-from hoa_cli.decisions.responses import (  # noqa: E402
-    parse_decisions_response,
-    parse_named_answers,
+    evaluate_one,
 )
 try:  # `python evals/judge_trigger_evals.py` puts evals/ on sys.path
     import run_trigger_evals as gate  # noqa: E402
@@ -104,7 +96,6 @@ KEY_BASE_URL = "base_url"
 KEY_MODEL = "model"
 KEY_EFFORT = "effort"
 KEY_API = "api"
-KEY_API_KEY = "api_key"
 KEY_PROVIDER = "provider"
 DEFAULT_EFFORT = "low"
 API_CHAT_COMPLETIONS = "chat-completions"
@@ -171,16 +162,6 @@ def chat_completions_url(base_url: str) -> str:
     return _shared_chat_url(base_url)
 
 
-def decisions_url(base_url: str) -> str:
-    """The decisions URL for an OpenAI-compatible Decisions API base URL."""
-    return _shared_decisions_url(base_url)
-
-
-def systemone_url(base_url: str) -> str:
-    """The System One URL for a TypeSafe-compatible base URL."""
-    return _shared_systemone_url(base_url)
-
-
 def endpoint_host(base_url: str) -> str:
     """The recordable endpoint identity: host plus port, never userinfo/credentials."""
     parts = urlsplit(base_url)
@@ -229,44 +210,22 @@ def parse_answer(payload) -> str:
 
 def judge_one(base_url: str, model: str, effort: str, api_key: str | None,
               catalog: str, request: str, *, api: str = DEFAULT_API) -> str:
-    state = f"Catalog:\n{catalog}\n\nUser request: {request}\n"
-    questions = route_questions(catalog_choices(catalog))
-    if api == API_CHAT_COMPLETIONS:
-        url = chat_completions_url(base_url)
-        body = build_body(model, effort, build_prompt(catalog, request))
-        parser = parse_answer
-    elif api in (API_DECISIONS, API_GEMINI_DECISIONS, API_SYSTEMONE):
-        if api == API_DECISIONS:
-            url = decisions_url(base_url)
-            body = build_decisions_payload(model, state, questions)
-        elif api == API_GEMINI_DECISIONS:
-            url = decisions_url(base_url)
-            body = build_gemini_decisions_payload(model, state, questions)
-        else:
-            url = systemone_url(base_url)
-            body = build_systemone_payload(model, state, questions)
-
-        def native_parser(payload, *, api=api, questions=questions):
-            if api == API_DECISIONS:
-                answers = parse_decisions_response(payload, questions)
-            else:
-                answers = parse_named_answers(payload, questions, api)
-            route = answers["route"]
-            if route.get("type") == "refusal":
-                raise ValueError("decision model refused to answer")
-            return str(route["value"]).strip()
-
-        parser = native_parser
-    else:
+    if api in (API_DECISIONS, API_GEMINI_DECISIONS, API_SYSTEMONE):
+        state = f"Catalog:\n{catalog}\n\nUser request: {request}\n"
+        result = evaluate_one(base_url, model, route_questions(catalog_choices(catalog)), state,
+                              api=api, effort=effort, api_key=api_key, timeout=TIMEOUT)
+        route = result["answers"]["route"]
+        if route.get("type") == "refusal":
+            raise ValueError("decision model refused to answer")
+        return str(route["value"]).strip()
+    if api != API_CHAT_COMPLETIONS:
         raise ValueError(f"unsupported api {api!r}")
     headers = {"content-type": "application/json"}
-    if api_key and api == API_GEMINI_DECISIONS:
-        headers["x-goog-api-key"] = api_key
-    elif api_key:
+    if api_key:
         headers["authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode(),
+        chat_completions_url(base_url),
+        data=json.dumps(build_body(model, effort, build_prompt(catalog, request))).encode(),
         headers=headers,
         method="POST",
     )
@@ -281,7 +240,7 @@ def judge_one(base_url: str, model: str, effort: str, api_key: str | None,
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError(f"response is not JSON: {error}") from error
-    return parser(payload)
+    return parse_answer(payload)
 
 
 def resolve_settings(args, env=None):
@@ -309,8 +268,7 @@ def unconfigured_message(env=None) -> str:
         "judge_trigger_evals: judge endpoint and model are not configured.",
         *(
             f"  {key:<9} {flag} / {variable}"
-            + ("  (missing)" if key in ("base_url", "model") else
-               f"  default: {default}" if default is not None else "")
+            + (f"  default: {default}" if default is not None else "")
             for key, flag, variable, default in rows
         ),
         f"config file: {path}",

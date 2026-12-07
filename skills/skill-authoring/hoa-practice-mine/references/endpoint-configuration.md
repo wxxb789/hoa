@@ -5,7 +5,8 @@ Read before configuring or changing the decision endpoint for `judge` or `anchor
 See [configuration lookup](configuration.md) for the generic skill-local pattern;
 `hoa mine` resolves through `hoa_cli.config` with the `HOA_` names below. To prevent accidental data transfer
 of local session history to a generic eval endpoint, `hoa mine` resolves **only**
-`HOA_PRACTICE_MINE_*`, its `config.yaml`, and an explicit `--provider` shortcut.
+`HOA_PRACTICE_MINE_*`, its `config.yaml`, and a provider shortcut from
+`--provider`, `HOA_PRACTICE_MINE_PROVIDER`, or the config file's `provider` key.
 It does **not** fall back to `HOA_DECISION_*`, `HOA_RUBRIC_JUDGE_*`, or
 `HOA_EVALS_*` environment variables or to the shared
 `$XDG_CONFIG_HOME/hoa/decision.yaml` file. The config file is
@@ -19,4 +20,4 @@ It does **not** fall back to `HOA_DECISION_*`, `HOA_RUBRIC_JUDGE_*`, or
 | `model` | `--model` | `HOA_PRACTICE_MINE_MODEL` | none without a provider (required for `judge` / `anchor-check`) |
 | `api` | `--api` | `HOA_PRACTICE_MINE_API` | `decisions`; also `gemini-decisions`, `systemone`, `chat-completions` |
 | `workers` | `--workers` | `HOA_PRACTICE_MINE_WORKERS` | `16` |
-| `api_key` | — | `HOA_PRACTICE_MINE_API_KEY` | none; required for a non-loopback base URL, optional for loopback |
+| `api_key` | — | `HOA_PRACTICE_MINE_API_KEY` | none; required for a non-loopback base URL, optional for loopback. A provider's vendor variable is read only when the base URL is that provider's default. |

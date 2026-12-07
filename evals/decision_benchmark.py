@@ -7,7 +7,7 @@
 
 Validates evals/decision-cases.json against the bundled hoa-cli presets offline
 when invoked with --validate-only, or executes the live suite against a configured
-endpoint (`--api decisions` or `--api chat-completions`).
+endpoint (`--api decisions`, `gemini-decisions`, `systemone`, or `chat-completions`).
 """
 from __future__ import annotations
 
@@ -229,7 +229,6 @@ def main(argv=None) -> int:
         endpoint = sc.resolve_endpoint(
             dj.SKILL, flag_base_url=args.base_url, flag_model=args.model, flag_api=args.api,
             flag_effort=args.effort, flag_provider=args.provider,
-            default_api=dj.DEFAULT_API,
         )
     except sc.ConfigError as error:
         print(f"decision_benchmark: {error}", file=sys.stderr)

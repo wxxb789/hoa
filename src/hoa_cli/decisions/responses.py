@@ -6,17 +6,21 @@ class ModelRefusal(ValueError):
     pass
 
 
-_REFUSAL_VALUES = {
-    "refusal", "model_refusal", "content_filter",
-    # Gemini Decisions rejects blocked input with these HTTP 400 error codes.
-    "safety", "prohibited_content", "blocklist", "image_safety", "content_blocked",
-}
+_REFUSAL_VALUES = {"refusal", "model_refusal", "content_filter"}
+# Gemini Decisions rejects blocked input with these HTTP 400 error codes.
+_BLOCK_VALUES = {"safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"}
 
 
 def is_refusal(obj: object) -> bool:
     if isinstance(obj, dict):
         return any(is_refusal(obj.get(key)) for key in ("type", "code", "reason", "block_reason"))
-    return obj in _REFUSAL_VALUES
+    return isinstance(obj, str) and obj in _REFUSAL_VALUES
+
+
+def is_blocked_error(obj: object) -> bool:
+    if isinstance(obj, dict):
+        return any(is_blocked_error(obj.get(key)) for key in ("type", "code", "reason"))
+    return isinstance(obj, str) and obj in _BLOCK_VALUES
 
 
 def _check_payload(payload: dict, source: str) -> None:
@@ -121,9 +125,7 @@ def _named_answer(question: dict, answer: dict) -> dict:
     if is_refusal(answer):
         return {"type": "refusal", "value": None}
     kind, name = question["type"], question["name"]
-    expected = _NAMED_TYPES.get(kind)
-    if expected is None:
-        raise ValueError(f"unsupported question type {kind!r}")
+    expected = _NAMED_TYPES[kind]
     if answer.get("type", expected) != expected:
         raise ValueError(f"answer type does not match question {name!r}")
     if kind == "predicate":

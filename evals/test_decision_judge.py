@@ -119,6 +119,35 @@ class DecisionJudgeTests(unittest.TestCase):
         self.assertEqual(bench.validate_cases(cases, rubrics), [])
         self.assertGreaterEqual(len(cases), 16)
 
+    def test_unknown_preset_exits_two(self) -> None:
+        env = {
+            **os.environ,
+            "HOME": str(self.tmp),
+            "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        resolver = subprocess.run(
+            [
+                sys.executable,
+                str(JUDGE),
+                "--preset",
+                "not-a-preset",
+                "--state",
+                "{}",
+                "--base-url",
+                self.stub.base_url,
+                "--model",
+                "fixture",
+            ],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(resolver.returncode, 2)
+        self.assertIn("unknown preset", resolver.stderr)
+        self.assertEqual(self.stub.requests, [])
+
     def test_cli_decisions_and_chat_completions_modes(self) -> None:
         env = {
             **os.environ,

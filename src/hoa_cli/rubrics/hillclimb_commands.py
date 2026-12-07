@@ -56,7 +56,7 @@ def _sample(args: argparse.Namespace) -> int:
 
 
 def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--base-url", help="OpenAI-compatible /v1 base URL")
+    parser.add_argument("--base-url", help="decision endpoint base URL")
     parser.add_argument("--model", help="endpoint model identifier")
     parser.add_argument("--provider", help="provider shortcut: openai, gemini, or typesafe")
     parser.add_argument("--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)")
