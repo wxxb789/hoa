@@ -48,6 +48,9 @@
 - 产物与日志全落盘，别只留在终端 stdout——终端会被 gateway 重启或超时截断，队列在文件里才捡得回来。
 - **supervisor 的「剩余」口径必须和 lane 自己的过滤一致**：lane 会跳过 `in_other_lane` / `skip` / `attempts>=N` 的条目，supervisor 若按「`done=false` 计数」判剩余，就会把 lane 永远不会碰的条目算成待做 → 空转满 N 轮再退出（看着像「跑完了但什么都没做」）。两处共用同一个 todo 表达式。
 - **队列去重键是 `(thread_id, url)`，不是 `thread_id`**：同一个 thread 里后来才暴露问题的单条 URL（典型：账本行停在 `captured`），按 thread 去重会被「这条 thread 已在队列里」挡掉，永远补不到。重开一条已 `done` 的条目要同时重置 `done=false, attempts=0` 并写 `reason`（如 `ledger-captured`），日志才能说明它为什么又回来了。**改完队列要重启 supervisor**：lane 在启动时读一次队列，跑着的 supervisor 要到下一轮才看得见新条目。
+- **分类器必须容忍残缺 session 行**：孤儿 session（`msgs=0`、`last_activity_at IS NULL`）会让 lane 的年龄格式化（`f"{age:.0f}"`）抛 `TypeError`，整个 lane 在分类阶段就崩。症状取决于包装——直接跑看得到 traceback，但 cron 包装脚本吞掉输出，表现出来是「lane 启动了、立刻退出、零日志」，极易被误判成「队列为空、没活干」。见到「零日志退出」先按分类器崩溃查（给年龄兜底，如 `age = age or 0`），改 lane 正本前先备份。
+- **标题已是 `[档|域]`（`NAME_OK`）不等于这条已完成：收尾报告的投递没有确定性保证**。模型倾向**先改标题、后写报告**，撞轮次上限时报告就丢了；lane 见标题已规范即跳过 → 报告永久缺失且不会重试。两条规则：① 顺序上先把报告落盘并发出、再改标题；② 完成判据是「thread 里有 `THREAD <id> DONE` 报告」**且**「账本终态」**且**「笔记文件存在」，缺一都不算完，缺口按 §6 从耐久产物确定性补出，不重跑流水线。
+- **反方向的同类缺口：`classify()` 里 `if has_report(tid): continue` 会漏掉「有报告、但没改名」的 thread**。这一支的注释写「only the rename never happened」，但它并不补改名 —— 于是「报告已发、名字还是默认、笔记还停在 `captured`」的帖被每轮扫描永久跳过（典型：早期手工收尾、或上一轮把报告发完就撞上限）。盘点判据不能只信 `has_report` 或只信 `NAME_OK`，两者都不是完成证明；判据永远是上面那条三件套，任一缺失就按缺口处理（补改名 / 补账本终态 / 补蒸馏），而不是跳过。
 
 ## 5 网关重启后的续跑：先 `discard`，再 `resume`
 
@@ -66,3 +69,12 @@
 - **上报口径**：paused 的 thread，其最后一条可见消息停在 `⏳ 正在处理——N 分钟 — 第 M/90 轮迭代 …` 或中途旁白，**没有收尾报告** → 扫尾盘点的判据就是「最后一条之后没有 ≥350 字符的 bot 报告」（细碎的状态行/改名回显/`💾 自我改进回顾` 通知都不算报告）。
 
 - **并发闸别设得比网关本身低**：网关自己常驻 ~5 个并发 turn，`wait_for_slot(max_active=4)` 会永远等不到槽位（实测驱动空转 20 分钟、一条都没启动）。闸值取网关并发 + 余量（本次 8），或直接读同一时刻的活跃 turn 数。
+
+## 6 网关停摆后：找回停摆期丢掉的链接
+
+- **窗口靠账本与 cron catch-up 定界**：`ledger.jsonl` 最后一条的时间戳 ≈ 停摆起点，恢复时刻从 cron 补跑 / `systemctl` 日志取；两端夹出的区间才是「可能漏处理」的窗口，别凭印象说「大概两天」。
+- **停摆期的链接都在 owner 的 intake 频道里，用 snowflake 时间序筛**：Discord message id 单调且含时间戳，按 id 区间筛出窗口内的消息即可，不必拉全历史。用消息对象的 `thread` 字段区分「已有 thread」与「裸消息」，**只给裸消息建入口 thread**（分页遍历时把 `thread` 存在的记下来，避免重复建）。
+- **一裸消息一入口 thread：`POST /channels/<channel>/messages/<msg_id>/threads`**（`{name, auto_archive_duration}`，需 `MANAGE_THREADS`）。**Discord 会把 thread id 设为 starter message id** → thread↔素材的映射不用额外查询，落一份 `{message_id: thread_id}` 即可零成本重建。入口 thread 建好后，定时续跑 lane 会自动接手（扫未改名的 thread）；不必手工点火。
+- **批量建 thread 要自己退避**：串行建几十条照样吃 `429`（约两成被限速）；按 `retry_after` 逐条重试、失败进重试清单，别当失败丢掉。
+- **lane 有 flock**：同一时刻只允许一个实例，手动跑之前先看有没有在跑的（否则新进程静默退出）；cron 那条就是兜底——即使手动 lane 被会话结束带走，剩下的也会被下一轮 cron 接上。
+- **补齐优先「从产出重建」而不是「重跑流水线」**：已完成的部分只做账本终态对账；只缺报告的，用耐久产物（lane 的 `state/<sha16>.json` + 账本行 + 笔记的「素材性质」段与 Destinations）确定性拼出报告、独立发出后读回确认——滞留在 thread 的最后一条必须是可读结论，不是 `⏳` 或过程旁白。

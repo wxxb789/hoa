@@ -24,7 +24,7 @@ metadata:
 | 提炼 | vault `.agents/skills/process-clips`、`deep-reading` | draft → `sources/references` 或 `sources/research/<category>/`，`status: distilled` 或 `archived` |
 | 收敛 | cron `d26e66eba2c8`（周日 10:00，`no_agent`）+ `~/.hermes/scripts/read-later-nudge.py` | 积压 ≥7 天才发一条 ZH-CN 提醒，否则静默 |
 
-支持文件：`scripts/verify-quotes.py`（引文逐字核验）、`references/extraction-recipes.md`（capture 失败后按平台取正文的配方：小红书/xhslink、YouTube、X thread、图片型线程、厂商文档站正文丢结构时取官方 markdown 出口、站点按 Accept-Language 返回机器翻译版时的重抽）、`references/thread-sweep-and-resume.md`（批量 thread 盘点/改名与中断续跑：读回核对、archived 帖改名、channel 改名限速、`--resume` 续跑 prompt 四件事、报告回投去重、lane 队列生命周期）。
+支持文件：`scripts/verify-quotes.py`（引文逐字核验）、`references/extraction-recipes.md`（capture 失败后按平台取正文的配方：小红书/xhslink、YouTube、X thread、图片型线程、厂商文档站正文丢结构时取官方 markdown 出口、站点按 Accept-Language 返回机器翻译版时的重抽）、`references/thread-sweep-and-resume.md`（批量 thread 盘点/改名与中断续跑：读回核对、archived 帖改名、channel 改名限速、`--resume` 续跑 prompt 四件事、报告回投去重、lane 队列生命周期与分类器残缺行崩溃、网关停摆后按 snowflake 区间找回漏处理链接并重建入口 thread）。
 
 ## 命令
 
@@ -57,6 +57,7 @@ cd ~/claw/tools/read-later
 - **owner 在链接同一条消息里多写的话属于素材的一部分**：他把 URL 和「这个像我 Q3 要做的 X」写在一起时，把那句作为 `user_note` 落进笔记 frontmatter，并在回报里回显一句「当时为什么存」——丢了这句，几个月后的自己只看得见标题，看不见意图。
 - **入库前先保证能检索**：素材进了 vault 但对不上关键词等于不存在。给已捕获语料维护一份本地全文索引（重建走 CLI，不靠 LLM 逐条扫）；owner 发一句 `? <关键词>` 时**不建 thread**：宽召回 → 自己精排 Top3 → 每条给「标题 + 一句话结论 + 原文铁证一行 + 原链接 + vault 路径」。
 - **交付要能只看标题/首行就认出素材**：自动 thread 标题只看得到用户那条消息（URL），默认会产出 `Analyze <url>`、平台名、作者 handle 这类零信息标题；交付完成后标题（或首条回报首行）必须同时给出**主题 + 素材性质**，否则 owner 扫标题时根本不知道这条收藏讲的是什么。这是 owner 的目录，不是装饰。**交付完成后由 bot 自己改这个 thread 的名字**（thread 就是 channel：`PATCH /channels/<thread_id> {"name": …}`，需 `MANAGE_THREADS`）——自动标题只看得到那条 URL，光改首行不够，标题必须是下次扫一眼就能认出「这是什么 + 讲什么」的那句话；渠道与权限探针见 `hermes-gateway`。
+- **收尾顺序：先把回报发出（或落盘），再改 thread 标题**：改标题是不可逆的完成信号，续跑 lane 与盘点把「标题已规范」当完成——报告没发就改标题，报告会永久缺失且不会被重试。**完成 = 报告在 thread 里 + 账本终态 + 笔记文件在**，三者对齐才算完；只差报告的用耐久产物确定性补发（配方见 `references/thread-sweep-and-resume.md` §6），不重跑流水线。
 - **笔记本身也要带一句能被下游直接引用的话**：模板的首节固定 `## 一句话`（≤120 字、脱离上下文可读：是什么 + 为什么值得 / 或为什么只值一行卷宗），晨报摘要**引用这一节**，不从标题或正文首行现编。模板不给这一节，下游就只能在标题上脑补摘要——把「给下游引用的一句」写进模板，别指望每条素材都恰好有一句现成话。
 - **中断的素材帖靠「复用原 session」接上，不靠发消息催**：bot 往自己 thread 发消息唤醒不了它（只有 owner 的真人消息会）；用 `hermes -p <profile> chat --resume <session_id> --query-file <续跑 prompt> --oneshot -Q` 跑一条「只做剩余步骤」的 prompt。批量时串行 + 队列落盘 + 先单条验证，收尾与报告去重见 `references/thread-sweep-and-resume.md`。
 - **补救（停在 `captured` 的素材）也必须在素材自己负责的 thread 里做**（owner 规则：不在讨论/晨报 thread 里做）：按**负责 thread 分组**（一组可含多条，一组一次 `--resume`），报告由该 turn 的最终回复自动投进那个 thread。已落库、只差账本终态的，prompt 明确要求**只对账、不重写笔记**。盘点、分组与无归属清单见 `references/thread-sweep-and-resume.md`。

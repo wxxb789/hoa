@@ -84,11 +84,28 @@ numbers next to the verdict:
 ## Empty artifact, and other silent successes
 
 A headless model call can exit 0 having written **0 bytes** — the file exists, so every downstream step
-accepts it. Two mechanisms produce it: the model decided to call a tool it does not have (check the
-session log for a thinking-only assistant block), or the prompt file it was pointed at did not exist yet.
-Retry with a guard line ("you have no tools, never say you will look something up, write 'uncertain'
-when unsure, output only the body") and then a heterogeneous fallback model. Never let zero bytes flow on
-as content, and never diagnose it as an upstream outage before checking the session log.
+accepts it. Three mechanisms produce it: the model decided to call a tool it does not have (check the
+session log for a thinking-only assistant block); the prompt file it was pointed at did not exist yet; or
+a **throttled pool returned an empty body under a concurrent batch** (429). Retry with a guard line ("you
+have no tools, never say you will look something up, write 'uncertain' when unsure, output only the
+body") and then a heterogeneous fallback model. Never let zero bytes flow on as content, and never
+diagnose it as an upstream outage before checking the session log.
+
+**A batch harness must treat a short file as a failure, not as an answer.** Tell the three mechanisms
+apart by *shape*: a throttled batch's empties **cluster in the tail** (the concurrency that cleared the
+first half starved on the second), while a missing prompt file or a stray tool call is scattered or total.
+Discipline that keeps a batch honest:
+- Set a minimum acceptable byte count (`>= 20`); retry anything under it on the same model with
+  exponential backoff (3-5 attempts) and never write an empty cell.
+- Make the run idempotent on that same threshold — skip a cell only if the file *already clears* the
+  minimum — so a rerun refills only the missing cells instead of re-spending the whole batch or
+  overwriting a good one.
+- Lower the concurrency and space the calls: a batch at 4 workers produced 13/40 empties that all passed
+  once rerun at 2 with retry.
+- **Skip, never judge, any pair or item with a missing/under-minimum side** — a judge handed an empty
+  document grades the emptiness and returns a plausible verdict from it.
+- A first run's aggregate number is not a result until the emptiness count is zero: declare the run
+  invalid and rerun, rather than shipping the number.
 
 ## A long lane must outlive the orchestrator
 
@@ -254,6 +271,26 @@ contradiction — never edit the lane's own text; it is the provenance for what 
 
 Then hand the adjudicated spec to the run: route choice, start verification, the completion watcher and
 the scope-freezing prompt shape are in `references/dispatch-handoff.md`.
+
+## Pairwise blind A/B (does a new version beat the old one?)
+
+When the question is "replace artifact A with artifact B" the instrument is a *pairwise* judge, not a
+per-criterion write-up of one candidate: the judge sees both texts, scores each on the rubric, and picks a
+winner.
+
+- **Randomize the left/right order per item and un-flip before counting.** Store the flip flag with every
+  verdict; a judge has a position bias, and an unrecorded flip silently weights the count toward whichever
+  side you always show first.
+- **Use a strong, cross-family judge** and require it to quote the winning span. A weak judge returns
+  near-tied means (~3/5 on every criterion) and verdicts that track length; the same pairs discriminate
+  once the judge is a different family from the generator.
+- Count only judged-complete items in the denominator (batch rule above).
+- **An arbitrary win-rate gate (e.g. "B must win ≥ 70%") is a wish, not a measurement.** A clean run that
+  reports B ≈ A means the version change is *not proven to help* — do not merge on faith and do not rerun
+  until the number looks good; either weaken the claim to what the data supports or build a sharper
+  instrument.
+- Do the scoring, flip bookkeeping and invalid-cell count in one idempotent script, never by hand —
+  recipe, file layout and the `pi` invocation in `references/blind-ab-eval.md`.
 
 ## Cost and when it is worth it
 

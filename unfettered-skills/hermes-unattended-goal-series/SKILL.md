@@ -27,7 +27,7 @@ decide whether that machine is safe.
 ## When to Use
 
 - A repo already carries numbered goal contracts and the ask is the whole series, unattended.
-- A long delegated series is mid-flight and a later session has to resume, audit, or hand it over.
+- A long delegated series is mid-flight and a later session has to resume, audit, hand it over, or stand it down.
 - Not for a single increment (that is `gdd`) and not for a multi-card board of independent work (that is
   `kanban-workflows`).
 
@@ -819,7 +819,40 @@ that means the audit-findings stop becomes a *bounded self-continue*, not a lett
   duration-only infra rule cannot see (the same trap `code-review-gates` warns about when it says to
   attribute a red before spending a round) — read the job's `steps` count, not its elapsed time.
 
-## Handing the running series over
+## Stopping, handing over and transferring the series
+
+### Stopping a series — reconcile before you stand down
+
+- **Establish liveness from the supervisor's record, not the driver's state file.** A run that blocked or
+  exited hours ago leaves `BLOCKED.md` and a state file that still read as current, and a transient unit
+  (`systemd-run --unit=…`) leaves no unit file at all, so both `list-units` and `list-unit-files` answer
+  zero — the journal is then the only record of the last start and its exit code
+  (`journalctl --user -u <unit> -n 12`). Read that pair plus the process list before reporting any state;
+  "no unit listed" alone cannot tell *stopped forever* from *never scheduled*.
+- **A block record the owner already cleared by hand is the next reader's trap.** When he merges the blocked
+  goal's pull request himself, the block record keeps describing a block that no longer exists and reads as
+  current to a fresh session. Never hand-edit driver-written state files — the driver owns them and rewrites
+  them on its next launch: rewrite the human-facing resume document's *now* section, and say in the handoff
+  that those artifacts are superseded and dated. Reconcile the record that changes *behaviour* instead: the
+  acceptance ledger row, so the next launch skips the landed goal rather than re-implementing it (schema and
+  predicate probe under *Pitfalls*; append by anchoring on the file's last row — it is positional
+  tab-separated, and a full rewrite can shear a column) and prove it by running the driver's own predicate
+  and dry run, never by reading the row back.
+- **The stop checklist is three parts, and the artifacts a fresh session reads first come before any prose.**
+  (i) reconcile acceptance; (ii) rewrite the resume document's *now* section to the verified state, pointing
+  at a dated handoff record, with the previous text backed up — the old section is exactly what a stale reader
+  would have followed; (iii) list what you deliberately did not touch (driver state, block record, repo
+  content, remotes), so the next session can tell a stand-down from damage. The handoff record carries the
+  current head, which goals are landed, the next goals the chain will run, the bookkeeping the next increment
+  still owes, and the literal resume commands.
+- **An answer that arrives without its question is not an instruction.** When the owner replies in a terse
+  batch of pick-letters, search the thread, the DM surface, the task directory and session history for the
+  matching round before concluding — and even then **never infer the mapping**: a wrong guess executes a
+  decision he did not make, and afterwards nothing shows it was inferred. Record the raw text verbatim in the
+  handoff, execute nothing, and ask once for the questions. A stop message that says he is continuing from
+  another host is the expected explanation: the batch belongs to that host's round.
+
+### Handing a task card or thread over
 
 A task card, forum thread or kanban item you open **is a live session**, and whoever drives it may act
 before your handoff lands — including by dispatching a fix lane for the very PR you are still editing.

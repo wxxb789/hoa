@@ -436,6 +436,18 @@ Order matters — each step either names the failing stage or rules it out:
   means remove-then-copy: editing a hard-linked file in place writes through to the original. Pass the copy
   as the repo root the gate takes from its argument; a gate that reads a fixed live path instead cannot be
   probed this way, and a hand-rolled grep over the touched files is not the gate's verdict.
+- **A quarantine/exclusion stage that only handles files leaves a directory-shaped offender to wedge the
+  scope gate.** A pre-sync pass that moves *untracked files* outside the allowlist cannot move an untracked
+  *directory* — least of all a nested git clone a stray run parked under the tree — so the scope gate keeps
+  refusing the whole batch while the pass reports success and the vault silently stops publishing for days.
+  Fix it in the repo's own ignore file (gitignore the offending directory), never by widening the allowlist,
+  then re-run; and give the pass a directory branch so the next one cannot reappear.
+- **A whole-staged-set secret scan turns one false positive into a repo-wide freeze.** An entropy/signature
+  rule trips on ordinary content — a glossary term, an `import X` line — and the fail-closed scan resets the
+  entire staged set, blocking every unrelated pending change with it (and, behind a scope gate that runs
+  first, masking it so the real offender only surfaces once the scope gate is cleared). The content-level
+  remediation is an inline `gitleaks:allow` on the line; widening the scanner's allowlist is a gate change
+  and belongs to the repo's owner. Confirm by staging and running the exact scan command before the next tick.
 - **Scope a recursive grep to the script/unit trees, never the whole home.** Ledger/session JSON under
   `~/.hermes/checkpoints/store/ledgers/` (plus install and backup trees) holds single-file JSON of tens of
   MB, so `grep -r` from `~/.hermes` or `~/claw` walks it and hits the tool timeout after the answer was
