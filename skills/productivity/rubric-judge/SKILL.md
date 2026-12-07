@@ -97,8 +97,8 @@ uvx --from git+https://github.com/wxxb789/hoa hoa decide --check --provider gemi
 
 Lookup order: flag → `HOA_RUBRIC_JUDGE_*` → `$XDG_CONFIG_HOME/rubric-judge/config.yaml`
 (`~/.config/rubric-judge/config.yaml`) → `HOA_DECISION_*` →
-`$XDG_CONFIG_HOME/hoa/decision.yaml` → provider default → documented default.
-A selected provider fills unset base URL, model, and API before the shared layer;
+`$XDG_CONFIG_HOME/hoa/decision.yaml` → documented default. A provider default is
+inserted after the skill-scoped and fallback layers and before the shared layers;
 a shared value from the provider's own or a higher-precedence shared layer still
 wins, and effort and workers always use the full chain.
 [references/configuration.md](references/configuration.md) describes the generic
@@ -127,7 +127,8 @@ credential. Vendor credential variables (`OPENAI_API_KEY`,
 comes from the provider default; with an explicit custom base URL, set
 `HOA_RUBRIC_JUDGE_API_KEY` or use a loopback gateway. The skill-scoped API key
 wins even when a provider is selected, so use a separate skill config when switching
-vendors. Shared `HOA_DECISION_API_KEY` is not reused while a provider is selected.
+vendors. A shared `HOA_DECISION_API_KEY` is not reused when the provider comes from a
+skill-scoped layer; a provider declared in the shared layer may use the shared key.
 
 | `--provider` | `base_url` | `api` | `model` | Credential fallback when `api_key` is unset |
 |---|---|---|---|---|

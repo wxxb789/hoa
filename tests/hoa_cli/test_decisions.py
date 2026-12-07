@@ -321,7 +321,7 @@ class DecisionsBackendTests(unittest.TestCase):
         endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
                                     env={"OPENAI_API_KEY": "provider-key",
                                          "HOA_RUBRIC_JUDGE_WORKERS": "7",
-                                         "HOA_RUBRIC_JUDGE_EFFORT": "high"})
+                                         "HOA_RUBRIC_JUDGE_EFFORT": "high"}, root=self.root)
         self.assertEqual((endpoint.workers, endpoint.effort), (7, "high"))
 
     def test_legacy_aliases_are_gone(self):
