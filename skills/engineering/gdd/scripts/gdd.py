@@ -53,15 +53,17 @@ running|done|killed|failed|unknown) and answer.md holding the final assistant te
 --schema is references/stage-result.schema.json; a launcher that checks the answer against
 it records state.result (valid|invalid|missing) and writes result.json when valid.
 This tool polls that file and treats a missing file as unknown, never success; a
-`running` run whose recorded runner and agent pids are both gone reads as `stale`; a
-launcher that records neither `pid` nor `agent_pid` is trusted as recorded.
-Native Paseo runs reserve their worktree while running or unknown, regardless
-of local monitor liveness, until a terminal state or finalized marker is recorded.
+`running` run whose recorded runner and agent pids are both gone reads as `stale`
+unless the run is externally owned; a launcher that records neither `pid` nor
+`agent_pid` is trusted as recorded.
+A run that records `"execution_owner": "external"` belongs to an orchestrator
+adapter: it reserves its worktree while running or unknown, regardless of local
+monitor liveness, until a terminal state or finalized marker is recorded.
 
 Each successful launch also writes a best-effort lineage sidecar, `lineage.json`
-inside the run directory: the goal and stage of this dispatch plus, when the
-dispatcher inherited one, `parentAgentId` from `PASEO_AGENT_ID`. A sidecar failure
-warns on stderr and never affects the run or the ledger.
+inside the run directory, holding the goal and stage of this dispatch. A launcher
+that writes its own lineage fields first keeps them: the dispatcher merges. A
+sidecar failure warns on stderr and never affects the run or the ledger.
 """
 
 import argparse
@@ -313,8 +315,8 @@ def active_runs(repo_path):
     for state_path in glob.glob(os.path.join(run_root(), "*", "*", "state.json")):
         run_dir = os.path.dirname(state_path)
         state = agent_run.read_state(run_dir)
-        if state.get("backend") == "paseo":
-            # The daemon owns execution; a dead/offline monitor cannot release its worktree.
+        if agent_run.externally_owned(state):
+            # The orchestrator owns execution; a dead/offline monitor cannot release its worktree.
             if (state.get("state") not in ("running", "unknown") or
                     os.path.exists(os.path.join(run_dir, "finalized"))):
                 continue
@@ -770,6 +772,19 @@ def accounted_usage(state_path, repo_name, goal, stage=None, *, exact=True):
     return known, unknown
 
 
+def still_running(run_dir, state):
+    """True while `--wait` should keep polling this run.
+
+    A headless run is finished once its observed state leaves `running`. An external
+    adapter settles its own unconfirmed start, so its `unknown` state is polled while
+    the adapter's monitor is alive instead of reporting a live worker as ended.
+    """
+    if agent_run.observed_state(run_dir, state) == "running":
+        return True
+    return (agent_run.externally_owned(state) and state.get("state") == "unknown"
+            and agent_run.run_alive(run_dir, state))
+
+
 def ledger_append(repo, goal, stage, base, head, gates, next_stage=None, note=None, pr=None, rounds=None):
     cmd = [
         agent_run.interpreter(),
@@ -840,21 +855,16 @@ def _lineage_text(value, limit, label):
 
 
 def lineage_payload(goal, stage):
-    """The lineage object for one launched run: the dispatch's own goal and stage.
+    """The lineage fields this dispatcher owns: the dispatch's own goal and stage.
 
-    `parentAgentId` is read from the `PASEO_AGENT_ID` this process inherited — the
-    launcher's initiating environment, before any adapter strips it for its own
-    child. It is never derived from the run's own name, and a missing or malformed
-    value stays absent rather than being guessed.
+    Fields a launcher writes first are preserved by `write_lineage_sidecar`. Core
+    never probes an orchestrator's environment, so a headless run pays nothing for
+    an adapter it does not use.
     """
-    payload = {
+    return {
         "goal": _lineage_text(goal, 256, "goal"),
         "stage": _lineage_text(stage, 32, "stage"),
     }
-    parent = os.environ.get("PASEO_AGENT_ID", "").strip()
-    if re.fullmatch(r"[A-Za-z0-9._-]{1,128}", parent):
-        payload["parentAgentId"] = parent
-    return payload
 
 
 def resolve_lineage_dir(run_root, run_name, run_dir):
@@ -890,12 +900,17 @@ def write_lineage_sidecar(run_root, run_name, run_dir, goal, stage):
     The run has already started when this is called, so no failure here may fail
     the dispatch: an invalid value or unusable directory warns on stderr and
     leaves the launcher's state, the ledger and the reported launch success
-    untouched. The file is replaced atomically through a temporary file in the
-    same directory, so a reader never sees a partial object.
+    untouched. Fields a native launcher wrote before returning (such as its own
+    `parentAgentId`) are kept; only this dispatcher's goal and stage are replaced.
+    The file is replaced atomically through a temporary file in the same
+    directory, so a reader never sees a partial object.
     """
     try:
         payload = lineage_payload(goal, stage)
         target = resolve_lineage_dir(run_root, run_name, run_dir)
+        existing = agent_run.read_json(os.path.join(target, LINEAGE_FILE), None)
+        if isinstance(existing, dict):
+            payload = {**existing, **payload}
         fd, temp_path = tempfile.mkstemp(
             dir=str(target), prefix="." + LINEAGE_FILE + ".", suffix=".tmp"
         )
@@ -1232,7 +1247,7 @@ def cmd_stage(args):
     profile_explicit = args.profile is not None or bool(role.get("profile"))
     profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE"))
     # Ambient GDD_PROFILE (env/config) applies only when using the bundled headless runner
-    # targeting omp (or omitted agent, which defaults to omp) — never for custom/Paseo
+    # targeting omp (or omitted agent, which defaults to omp) — never for custom/external
     # launchers or non-omp routes. An explicit --profile flag or role.profile is always
     # forwarded so an unsupported launcher or route fails clearly.
     using_bundled_runner = os.path.realpath(launcher) == os.path.realpath(DEFAULT_LAUNCHER)
@@ -1288,7 +1303,7 @@ def cmd_stage(args):
         deadline, delay = time.time() + 6 * 3600, 1
         while True:
             state = agent_run.read_state(run_dir)
-            if state and agent_run.observed_state(run_dir, state) != "running":
+            if state and not still_running(run_dir, state):
                 break
             if time.time() > deadline:
                 fail(f"wait: run still not finished after 6h: {run_name}", 1)

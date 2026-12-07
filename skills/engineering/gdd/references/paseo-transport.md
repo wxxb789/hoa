@@ -2,6 +2,10 @@
 
 This reference applies only to `scripts/adapters/paseo-run.py`. The
 [launcher contract](transport.md#launcher-contract) still applies.
+The adapter records `"execution_owner": "external"` with `"backend": "paseo"`.
+It also writes the only `parentAgentId` lineage field in the skill, from the
+`PASEO_AGENT_ID` it inherited; `gdd.py stage` merges its goal and stage into
+that sidecar, so a headless dispatch never reads this variable.
 
 `PASEO_BIN` defaults to `paseo` on PATH. An executable path or JSON argv
 array overrides it; only the executable is resolved, not the remaining

@@ -32,10 +32,11 @@ ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的�
 查看当前 checkout 可用的包。隐藏 route 不向模型公布以供路由；隐藏不授予权限。
 配置、答案读取、完成规则和平台证据见 [transport 契约](../skills/engineering/gdd/references/transport.md)。
 
-## 原生 Paseo transport
+## 编排器适配器
 
-显式把 `GDD_LAUNCHER` 指向随附的 `paseo-run.py`，以原生 Paseo agent 运行
-各阶段。这要求 daemon 可达。可达性从不自动改变所选 launcher。
+显式把 `GDD_LAUNCHER` 指向随附的 `orca-run.py` 或 `paseo-run.py`，以对应编排器的
+worker 运行各阶段。两者都要求 server 可达，且可达性从不自动改变所选 launcher。
+适配器是可选启用：默认 headless run 不记录任何编排器状态，也不读取它们的 transport 文档。
 Transport 契约分别记录原生与 headless 的平台证据。
 
 ## 可选 Paseo GDD Observer

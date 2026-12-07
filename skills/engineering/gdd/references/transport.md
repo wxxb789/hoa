@@ -4,21 +4,29 @@
 
 `gdd.py` resolves the launcher from `--launcher`, then `GDD_LAUNCHER` in the
 environment or [configuration](configuration.md), then `scripts/agent_run.py`.
-Set it to `scripts/adapters/paseo-run.py` to opt into native Paseo. Paths here
-are relative to the installed gdd skill. Both launchers use uv and stdlib
-Python 3.13 or newer. A reachable daemon does not opt in; an unreachable
-daemon does not fall back to a headless CLI.
+Set it to `scripts/adapters/orca-run.py` or `scripts/adapters/paseo-run.py` to
+opt into that orchestrator. Paths here are relative to the installed gdd
+skill. Every launcher uses uv and stdlib Python 3.13 or newer. A reachable
+orchestrator does not opt in; an unreachable one does not fall back to a
+headless CLI.
 
-Read [paseo-transport.md](paseo-transport.md) only when using the native Paseo
-adapter, before dispatching or interpreting daemon state.
+Read [orca-transport.md](orca-transport.md) or
+[paseo-transport.md](paseo-transport.md) only for the selected adapter, before
+dispatching or interpreting its state. A run an adapter owns records
+`"execution_owner": "external"`: its worktree stays reserved while the
+recorded state is `running` or `unknown` and no `finalized` marker exists,
+whatever the local monitor reports, and the headless runner refuses to reuse
+that slug. `"backend"` stays descriptive metadata (`orca`, `paseo`). A Paseo
+record written before `execution_owner` existed is still treated as external.
 
 The optional [GDD run observer plugin](https://github.com/wxxb789/hoa/blob/main/paseo-plugins/gdd-observer/README.md)
 only reads artifacts; it runs trusted, unsandboxed daemon/client code when
 installed. See its [integration notes](https://github.com/wxxb789/hoa/blob/main/paseo-plugins/gdd-observer/HOA-INTEGRATION.md).
 After dispatch into the canonical run root, `gdd.py stage` adds a bounded
-`lineage.json` with `goal`, `stage`, and `parentAgentId` when `PASEO_AGENT_ID`
-is set. That is the initiating session, not the launched agent. A sidecar
-write failure does not alter the run or its ledger entry.
+`lineage.json` with `goal` and `stage`. A launcher that writes its own lineage
+fields before returning keeps them: the dispatcher merges instead of
+replacing, so core never reads an adapter's environment. A sidecar write
+failure does not alter the run or its ledger entry.
 
 ## Headless platform rules
 
@@ -134,7 +142,8 @@ Route documentation (configuration, input, and exit-0 success marker):
   unverifiable PID is never signalled. Zombie-only groups count as stopped.
 - **Recovery:** once startup grace expires, a reader finalizes abandoned
   running state as failed/-1 with `stale_recovered`, or killed if stop was
-  requested. Dispatcher and ledger liveness reads report stale without writing.
+  requested. Dispatcher and ledger liveness reads report stale without writing,
+  except that an externally owned run keeps its recorded state.
   New runs keep a private snapshot of the validated route for detached startup
   and event refolding even after uninstall. Keep `GDD_RUN_ROOT` in a trusted
   location: these artifacts include executable route code. For old runs
@@ -154,7 +163,7 @@ Route documentation (configuration, input, and exit-0 success marker):
 | Setting | Default / scope |
 |---|---|
 | `GDD_SKILLS_ROOT` | lexical sibling skills root; environment then gdd config |
-| `GDD_RUN_DETACH` | `auto`; env then gdd config; also applies to the Paseo monitor |
+| `GDD_RUN_DETACH` | `auto`; env then gdd config; also applies to an adapter's monitor |
 | `GDD_RUN_EVENTS_MAX_BYTES` | 8388608 |
 | `GDD_RUN_START_GRACE_SECONDS` | 60 |
 | `GDD_RUN_STOP_WAIT_SECONDS` | 20 |
@@ -164,13 +173,13 @@ Route documentation (configuration, input, and exit-0 success marker):
 | `GDD_RUN_GC_MIN_INTERVAL_SECONDS` | 60 seconds between scans; `0` disables cooldown |
 Retired runner environment keys warn.
 
-After a successful headless or native Paseo start, a detached worker checks the run root.
+After a successful headless or adapter start, a detached worker checks the run root.
 The cleanup settings resolve from the environment, then `gdd/config.yaml`, then the defaults above.
 Only when the total regular-file size exceeds the budget does it remove finalized runs, oldest first,
 until the root fits or no eligible runs remain. Both the `finalized` marker and the recorded `ended`
 time (or `started` when `ended` is unavailable) must be strictly older than retention. Unfinalized,
 live, and ledger-referenced runs are retained, and symlinks are not followed. The worker serializes
-scans with `.gc.lock` and skips busy `.start.lock` or Paseo `refresh` claims.
+scans with `.gc.lock` and skips busy `.start.lock` or an adapter's `refresh` claim.
 
 ## Rules that come from delivery, not transport
 

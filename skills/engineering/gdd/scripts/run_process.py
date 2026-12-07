@@ -22,6 +22,19 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SLUG_RE = re.compile(r"[^a-z0-9._-]+")
 STATES = ("running", "done", "failed", "killed")
 PID_KEYS = ("pid", "agent_pid")
+EXTERNAL_OWNER = "external"
+
+
+def externally_owned(state):
+    """True when an external orchestrator adapter owns this run's lifecycle.
+
+    Such a run's process tree belongs to the orchestrator, so a local reader never
+    settles it; only the adapter's recorded terminal state releases its worktree.
+    A Paseo record written before `execution_owner` existed keeps the daemon-owned
+    reservation it had; the marker is the contract for every newer run.
+    """
+    return (state.get("execution_owner") == EXTERNAL_OWNER
+            or (not state.get("execution_owner") and state.get("backend") == "paseo"))
 
 
 def knob(name, default):
@@ -309,6 +322,7 @@ class RunProcess:
         recorded = str(state.get("state") or "?")
         if (recorded != "running" or state.keys().isdisjoint(PID_KEYS)
                 or os.path.exists(os.path.join(run_dir, "finalized"))
+                or externally_owned(state)
                 or self.runtime.run_alive(run_dir, state) or is_starting(state)):
             return recorded
         return "stale"

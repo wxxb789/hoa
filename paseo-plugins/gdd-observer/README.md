@@ -49,7 +49,7 @@ Each run is `<root>/<YYYY-MM-DD>/<slug>/`:
 | `answer.md`          | Final assistant text, written when the run finalizes.                                                   |
 | `lock`               | Legacy `{pid, agent_pid, backend, started_at}` fallback for liveness.                                     |
 | `finalized`          | Present once the run ended; holds the exit code.                                                        |
-| `lineage.json`       | Optional GDD-dispatch metadata: `goal`, `stage`, and `parentAgentId` if the dispatch originated in a Paseo agent. Validated and included in both list and follow summaries (4 KiB maximum). |
+| `lineage.json`       | Optional GDD-dispatch metadata: `goal` and `stage` from the dispatcher, and `parentAgentId` when the native Paseo adapter inherited one. Validated and included in both list and follow summaries (4 KiB maximum). |
 
 The **Run lineage** section shows the recorded goal and stage, and the initiating Paseo agent ID
 when available, with a link back to that agent on the same host when Paseo supports it. Old runs and

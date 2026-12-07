@@ -10,6 +10,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,7 @@ STATES = {"initializing": "running", "running": "running", "idle": "done",
 EXITS = {"done": 0, "failed": 1, "killed": 143}
 CLI_TIMEOUT_SECONDS = 60
 CLAIM_WAIT_SECONDS = CLI_TIMEOUT_SECONDS / 2
+LINEAGE_FILE = "lineage.json"
 
 
 class ClaimTimeout(RuntimeError):
@@ -65,6 +67,17 @@ def command_argv(prefix, argv):
 
 def text_file(run_dir, name, text):
     Path(run_dir, name).write_text(text, encoding="utf-8", newline="")
+
+
+def inherited_parent():
+    """The initiating Paseo agent id, or "" when absent or malformed.
+
+    This adapter owns the only Paseo environment probe in the gdd skill: core
+    never reads `PASEO_AGENT_ID`. `gdd.py stage` merges its goal and stage into
+    the sidecar this writes, so a non-Paseo dispatch pays nothing for it.
+    """
+    parent = os.environ.get("PASEO_AGENT_ID", "").strip()
+    return parent if re.fullmatch(r"[A-Za-z0-9._-]{1,128}", parent) else ""
 
 
 @contextmanager
@@ -256,12 +269,14 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
     with claim(os.path.join(run_dir, "refresh")):
         state = {"name": slug, "state": "unknown", "exit": None, "cwd": cwd, "cwd_verified": False,
                  "started": support.now_iso(), "ended": None, "duration_s": None,
-                 "backend": "paseo", "launcher": ADAPTER, "agent": prefix[0],
+                 "execution_owner": "external", "backend": "paseo", "launcher": ADAPTER, "agent": prefix[0],
                  "paseo_argv": prefix, "run_dir": run_dir, "pid": None, "agent_id": None,
                  "session_id": "", "model": args.model, "thinking": args.thinking,
                  "result_schema": schema}
         for file, text in (("prompt.md", prompt), ("stderr.log", ""), ("events.ndjson", "")):
             text_file(run_dir, file, text)
+        if parent := inherited_parent():
+            text_file(run_dir, LINEAGE_FILE, json.dumps({"parentAgentId": parent}) + "\n")
         publish(state)
         argv = ["run", "--no-wait", "--title", slug, "--cwd", cwd,
                 *support.flags(("--provider", args.model), ("--thinking", args.thinking)), "--json", "--", prompt]

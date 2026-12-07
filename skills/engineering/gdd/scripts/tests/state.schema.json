@@ -32,6 +32,7 @@
     "agent_pid": {"type": ["integer", "null"]},
     "session_id": {"type": "string"},
     "backend": {"type": "string"},
+    "execution_owner": {"type": "string", "enum": ["external"]},
     "detach": {"type": "string", "enum": ["systemd", "launchd", "setsid", "windows", "tmux", "herdr"]},
     "detach_fallback": {"type": "string"},
     "supervisor": {"type": "object"},
