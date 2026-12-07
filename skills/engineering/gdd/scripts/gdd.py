@@ -772,6 +772,19 @@ def accounted_usage(state_path, repo_name, goal, stage=None, *, exact=True):
     return known, unknown
 
 
+def still_running(run_dir, state):
+    """True while `--wait` should keep polling this run.
+
+    A headless run is finished once its observed state leaves `running`. An external
+    adapter settles its own unconfirmed start, so its `unknown` state is polled while
+    the adapter's monitor is alive instead of reporting a live worker as ended.
+    """
+    if agent_run.observed_state(run_dir, state) == "running":
+        return True
+    return (agent_run.externally_owned(state) and state.get("state") == "unknown"
+            and agent_run.run_alive(run_dir, state))
+
+
 def ledger_append(repo, goal, stage, base, head, gates, next_stage=None, note=None, pr=None, rounds=None):
     cmd = [
         agent_run.interpreter(),
@@ -1290,7 +1303,7 @@ def cmd_stage(args):
         deadline, delay = time.time() + 6 * 3600, 1
         while True:
             state = agent_run.read_state(run_dir)
-            if state and agent_run.observed_state(run_dir, state) != "running":
+            if state and not still_running(run_dir, state):
                 break
             if time.time() > deadline:
                 fail(f"wait: run still not finished after 6h: {run_name}", 1)

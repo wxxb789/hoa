@@ -51,6 +51,10 @@ def fail(code, message):
 if verb == "worker-start":
     if config.get("start_refused"):
         fail("runtime_unavailable", "No Orca runtime is reachable.")
+    if config.get("start_refused_result"):
+        print(json.dumps({"ok": False, "error": {"code": "selector_not_found", "message": "no worktree"},
+                          "result": {}}))
+        sys.exit(1)
     if config.get("start_crash"):
         sys.exit(2)
     (root / "start-env.json").write_text(json.dumps({key: os.environ[key] for key in os.environ
@@ -244,7 +248,8 @@ class OrcaLauncherTests(unittest.TestCase):
 
     def test_environment_override_and_effort_requires_model(self):
         env = dict(self.env, HOA_ORCA_ENVIRONMENT="lab", GDD_THINKING="deliberate")
-        self.start(name="no-model", env=env)
+        warned = self.start(name="no-model", env=env)
+        self.assertIn("--thinking ignored without --model", warned.stderr)
         argv = self.dispatch_calls("worker-start")[0]
         self.assertEqual(argv[argv.index("--environment") + 1], "lab")
         self.assertFalse({"--model", "--effort"} & set(argv))
@@ -490,6 +495,14 @@ class OrcaLauncherTests(unittest.TestCase):
         state = self.state("unobserved")
         self.assertEqual(state["state"], "unknown")
         self.assertIn("do not resend", state["error"])
+
+    def test_refusal_with_an_empty_result_object_still_settles(self):
+        self.save_fixture(start_refused_result=True)
+        result = self.start(expect=1)
+        self.assertIn("no dispatchId", result.stderr)
+        state = self.state()
+        self.assertEqual((state["state"], state["exit"]), ("failed", 1))
+        self.assertTrue(finalized(self.run_dir(), state))
 
     def test_refused_start_settles_without_reserving_the_worktree(self):
         import importlib.util

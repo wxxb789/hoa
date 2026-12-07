@@ -474,6 +474,21 @@ class LineageTests(GddCase):
         self.assertFalse(os.path.exists(outside))
 
 
+class WaitTests(GddCase):
+    def test_external_unknown_waits_only_while_its_monitor_lives(self):
+        import gdd
+
+        run_dir = os.path.join(self.tmp, "runs", "2024-02-29", "workrepo-0001-implement")
+        os.makedirs(run_dir)
+        live = {"name": "stage", "execution_owner": "external", "state": "unknown",
+                "pid": os.getpid(), "pid_identity": agent_run.identity(os.getpid())}
+        self.assertTrue(gdd.still_running(run_dir, live))
+        self.assertFalse(gdd.still_running(run_dir, {**live, "pid": 999999999}))
+        self.assertTrue(gdd.still_running(run_dir, {"name": "stage", "execution_owner": "external",
+                                                    "state": "running"}))
+        self.assertFalse(gdd.still_running(run_dir, {"name": "stage", "state": "unknown"}))
+
+
 class LastRunAttributionTests(GddCase):
     """LIVE `last_run:` is attributed by exact goal lineage, cwd and start instant."""
 

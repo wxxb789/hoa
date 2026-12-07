@@ -374,6 +374,9 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
         if args.thinking and args.model:
             # Orca refuses --effort without --model instead of using its default.
             argv += ["--effort", args.thinking]
+        elif args.thinking:
+            print("orca-run: warning: --thinking ignored without --model "
+                  "(Orca needs a model to accept --effort)", file=sys.stderr)
         argv += ["--task-title", slug]
         if item:
             argv += ["--item", item]
@@ -389,11 +392,11 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
         try:
             code, stdout, stderr = invoke(state, argv)
             payload = receipt(stdout)
+            refusal = (isinstance(payload, dict) and payload.get("ok") is False
+                       and isinstance(payload.get("error"), dict))
             result = payload.get("result") if isinstance(payload, dict) else None
             if not isinstance(result, dict):
                 message = f"worker-start: exit {code}: {reason(payload, stderr)}"
-                refusal = (isinstance(payload, dict) and payload.get("ok") is False
-                           and isinstance(payload.get("error"), dict))
                 if refusal:
                     # A structured refusal carries no dispatch id: no worker exists.
                     state.update(state="failed", exit=1, error=message)
@@ -405,8 +408,15 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
                 raise RuntimeError(message)
             dispatch_id = result.get("dispatchId")
             if not isinstance(dispatch_id, str) or not dispatch_id.strip():
-                raise RuntimeError("worker-start returned no dispatchId; "
-                                   "dispatch is unknown (see cli.ndjson); do not retry blindly")
+                message = f"worker-start returned no dispatchId: exit {code}: {reason(payload, stderr)}"
+                if refusal:
+                    # A refused request has no handle to poll or stop.
+                    state.update(state="failed", exit=1, error=message)
+                    finalize(state)
+                else:
+                    state.update(state="unknown", error=f"{message}; do not retry blindly")
+                    publish(state)
+                raise RuntimeError(message)
             state.update(dispatch_id=dispatch_id, task_id=result.get("taskId"),
                          run_id=result.get("runId"), terminal=result.get("terminal"),
                          orca_state=result.get("state"))

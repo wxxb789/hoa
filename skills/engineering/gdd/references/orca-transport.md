@@ -34,7 +34,8 @@ the default. `ORCA_BIN` is an environment-only legacy alias for `HOA_ORCA_BIN`.
   confirm (`outcome_unknown`) is recorded as `unknown` and is never resent; a
   failed start records its dispatch identity and fails the launch, and a refusal
   that returns no dispatch identity is recorded as `failed` so it does not
-  reserve the worktree.
+  reserve the worktree. While its monitor lives, `gdd.py stage --wait` keeps
+  polling an unconfirmed start instead of reporting it ended.
 - **Lifecycle:** `status` and the detached monitor call
   `worker-show --dispatch ID --json`. `starting`/`ready`/`stopping` are
   `running`; `succeeded` is `done`; `failed` is `failed`; `stopped` and
