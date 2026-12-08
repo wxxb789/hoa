@@ -6,6 +6,18 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-08
 
+- `hoa decide`: add concurrent batch JSONL mode (`--input-jsonl`,
+  `--output-jsonl`, `--cache-dir`, `--concurrency`, `--text-field`,
+  `--id-field`, optional `--max-chars` with no default truncation) backed by
+  `decisions.client.evaluate_batch`, preserving pass-through metadata and
+  emitting `calibration_profile` summary diagnostics. `rubric-judge`
+  (rev 6 -> 7) documents batch JSONL scoring.
+- `hoa mine contrast`: add offline focal-vs-control relative-risk contrast over
+  two scored JSONL cohorts with explicit, manifest-derived, or unique-session
+  denominator normalization, per-100-session and optional per-1k-turn rates,
+  relative risk with 95% log-RR confidence intervals (handling zero-control
+  buckets cleanly), `enrichment_class` triage, and JSON/Markdown output.
+  `hoa-practice-mine` (rev 9 -> 10) documents cohort contrast.
 - `hoa history extract`: add repeatable `--strip-prefix-regex` for user prompt
   wrapper stripping, `brief_excerpt` extraction with `--attach-brief` and
   `--brief-chars` (default `2400`), silent-failure pivots (`settlement` on the

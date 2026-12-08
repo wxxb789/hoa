@@ -18,6 +18,10 @@ from .comparison import (
     DEFAULT_HEAD_CONFLICT_PREDICATE, DEFAULT_MIN_PRIORITY, DEFAULT_TAXONOMY_MIN_INCIDENT,
     compute_disagreements,
 )
+from .contrast import (
+    DEFAULT_AMPLIFIED_RR, DEFAULT_CONTROL_HIGHER_RR, DEFAULT_MIN_SUPPORT,
+    DEFAULT_POSITIVE_THRESHOLD, compute_contrast, format_contrast_markdown,
+)
 
 def _endpoint(args: argparse.Namespace) -> Endpoint:
     return resolve_endpoint(
@@ -26,7 +30,7 @@ def _endpoint(args: argparse.Namespace) -> Endpoint:
     )
 
 def _report(value: dict) -> None:
-    print(json.dumps(value, indent=2, ensure_ascii=False))
+    print(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False))
 
 
 def _load_baseline_arg(path: Path | None) -> tuple[str, dict | None]:
@@ -200,6 +204,51 @@ def _disagreements(args: argparse.Namespace) -> int:
     return 0
 
 
+def _contrast(args: argparse.Namespace) -> int:
+    stage_cfg = load_stage(args.rubrics, args.stage, require_axes=True) if args.stage else None
+    focal_manifest = read_json(args.focal_manifest) if args.focal_manifest else None
+    control_manifest = read_json(args.control_manifest) if args.control_manifest else None
+    report = compute_contrast(
+        read_jsonl(args.focal),
+        read_jsonl(args.control),
+        field=args.field,
+        positive_field=args.positive_field,
+        threshold=args.threshold,
+        stage_cfg=stage_cfg,
+        routine_labels=args.routine_label or (),
+        focal_label=args.focal_label or args.focal.stem,
+        control_label=args.control_label or args.control.stem,
+        focal_sessions=args.focal_sessions,
+        focal_turns=args.focal_turns,
+        control_sessions=args.control_sessions,
+        control_turns=args.control_turns,
+        focal_manifest=focal_manifest,
+        control_manifest=control_manifest,
+        min_support=args.min_support,
+        amplified_rr=args.amplified_rr,
+        control_higher_rr=args.control_higher_rr,
+    )
+    if args.format == "markdown":
+        rendered = format_contrast_markdown(report)
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8", newline="\n")
+        else:
+            print(rendered, end="")
+        return 0
+    if args.output:
+        write_json(args.output, report)
+        _report({
+            "labels": report["labels"],
+            "denominators": report["denominators"],
+            "enrichment_summary": report["enrichment_summary"],
+            "output": str(args.output),
+        })
+    else:
+        _report(report)
+    return 0
+
+
 def _rubric_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rubrics", type=Path, default=DEFAULT_MINING_RUBRICS, help="override the bundled mining rubrics")
 
@@ -285,6 +334,48 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     disagree.add_argument("--top-k", type=int, default=20, help="maximum items per disagreement pool")
     disagree.add_argument("--output", type=Path, required=True, help="output disagreement report JSON")
     disagree.set_defaults(func=_disagreements)
+
+    contrast = commands.add_parser(
+        "contrast",
+        help="compare normalized category incidence rates and relative risk between focal and control cohorts",
+    )
+    _rubric_flag(contrast)
+    contrast.add_argument("--stage", help="optional rubric stage for multi-head positive admission and default category/routine labels")
+    contrast.add_argument("--focal", type=Path, required=True, help="focal cohort scored JSONL")
+    contrast.add_argument("--control", type=Path, required=True, help="control cohort scored JSONL")
+    contrast.add_argument("--focal-label", help="display label for focal cohort (default: focal filename stem)")
+    contrast.add_argument("--control-label", help="display label for control cohort (default: control filename stem)")
+    contrast.add_argument("--field", help="choice category question name (auto-detected from stage or rows if omitted)")
+    contrast.add_argument(
+        "--positive-field",
+        help="predicate/score question or numeric row field used to filter actionable positives",
+    )
+    contrast.add_argument(
+        "--threshold", type=float, default=DEFAULT_POSITIVE_THRESHOLD,
+        help=f"minimum value on --positive-field to count a row as positive (default: {DEFAULT_POSITIVE_THRESHOLD})",
+    )
+    contrast.add_argument("--routine-label", action="append", help="routine/negative choice label to exclude (repeatable)")
+    contrast.add_argument("--focal-sessions", type=int, help="explicit focal session count denominator")
+    contrast.add_argument("--focal-turns", type=int, help="explicit focal turn count denominator")
+    contrast.add_argument("--control-sessions", type=int, help="explicit control session count denominator")
+    contrast.add_argument("--control-turns", type=int, help="explicit control turn count denominator")
+    contrast.add_argument("--focal-manifest", type=Path, help="focal hoa history extract-manifest.json for denominator counts")
+    contrast.add_argument("--control-manifest", type=Path, help="control hoa history extract-manifest.json for denominator counts")
+    contrast.add_argument(
+        "--min-support", type=int, default=DEFAULT_MIN_SUPPORT,
+        help=f"minimum combined positive count before non-low_support classification (default: {DEFAULT_MIN_SUPPORT})",
+    )
+    contrast.add_argument(
+        "--amplified-rr", type=float, default=DEFAULT_AMPLIFIED_RR,
+        help=f"minimum relative risk to classify as focal_amplified (default: {DEFAULT_AMPLIFIED_RR})",
+    )
+    contrast.add_argument(
+        "--control-higher-rr", type=float, default=DEFAULT_CONTROL_HIGHER_RR,
+        help="maximum relative risk to classify as control_higher (default: 2/3 ≈ 0.6667)",
+    )
+    contrast.add_argument("--format", choices=("json", "markdown"), default="json", help="output format (default: json)")
+    contrast.add_argument("--output", type=Path, help="optional output path (defaults to stdout)")
+    contrast.set_defaults(func=_contrast)
 
     anchors = commands.add_parser("anchor-check", help="check rubric monotonicity on locked anchors")
     _endpoint_flags(anchors)
