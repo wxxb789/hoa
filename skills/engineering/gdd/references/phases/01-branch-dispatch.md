@@ -89,6 +89,7 @@ prompt text — never keep prompt copies elsewhere.
 
 **Pre-dispatch hygiene and contract resolution:**
 - `implement` resolves its contract from `GDD_GOAL_GLOB` (ignoring `--findings`); only `fix`/`apply` consume `--findings` (executing items marked `FIX`). Confirm the resolved contract path with `--dry-run` before launching.
+- Optional worker guidance: set `GDD_WORKER_GUIDANCE_FILE` (env or `config.yaml`, relative paths resolve against the repo root) or pass `--guidance-file` on `gdd.py stage` (relative to cwd) to inject a validated `Read first` pointer into authoring prompts (`implement`, `apply`, `fix`); read-only stages ignore the env/config key and reject `--guidance-file`, unset leaves prompts byte-identical, and a missing/unreadable path fails closed.
 - Before dispatching an implementation or expensive CI acceptance run, have a read-only scout pre-walk the code path from entry to stop point (`file:line` + required fixtures) and probe any external binary/platform behavior live at the pinned version.
 - Verify the effective `provider/model` on the first run (or receipt) before fanning out a wave so silent config fallbacks do not route workers to an unintended model.
 - For write-capable workers that test push or external-write tools, strip credentials and `insteadOf` rewrites in the launch environment (`GIT_CONFIG_GLOBAL` minimal file, `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`); prose restrictions are not a sandbox.

@@ -18,6 +18,13 @@ ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的�
 `GDD_RUN_ROOT` 下的磁盘文件，ledger 由 `GDD_STATE_FILE` 指定。默认路径不读取任何
 编排器 transport 文档。
 
+如果操作者维护了一份精简的 worker 执行指南文件，可以通过
+`GDD_WORKER_GUIDANCE_FILE`（环境变量或 `gdd/config.yaml`，或 `gdd.py stage` 的
+`--guidance-file`）按需启用：配置后，`gdd.py stage` 会校验文件存在且可读，并向
+authoring stage（`implement`、`apply`、`fix`）prompt 注入一条 `Read first` 指向；
+只读阶段（`review`、`simplify`）会忽略环境变量/配置文件中的该键并拒绝显式
+`--guidance-file`；未配置时不打开指南文件、prompt 字节完全不变。
+
 `GDD_AGENT` 选择 CLI，每个 CLI 都有自己的 route skill，需单独装入同一个 skills 根目录。
 `gdd` 本身不安装任何 route，因此在第一次 stage 前先装一个。共享 runner 负责进程、
 发现已安装的同级 route；选中的 route 缺失时，会报错并列出已安装的 route。默认值为

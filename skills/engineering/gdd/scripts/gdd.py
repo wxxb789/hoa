@@ -33,12 +33,17 @@ Environment or operator config file:
     GDD_TEMPLATES   template root
                     (default <script dir>/../references/stage-templates)
     GDD_GOAL_GLOB   goal-contract glob (default docs/goals/*<goal>*.md)
+    GDD_BASE_BRANCH default base branch name (default: remote HEAD, else main)
+    GDD_WORKER_GUIDANCE_FILE
+                    optional operator-maintained worker guidance file; when set,
+                    must exist and is injected as a Read-first pointer into
+                    implement/apply/fix prompts (unset = zero overhead)
     GDD_RUN_PLAN_DEFAULTS
                     JSON defaults `setup` merges under --plan-file
     GDD_MODEL, GDD_THINKING, GDD_MAX_TIME
                     passed to the launcher only when set; never defaulted here
 
-The eight keys above GDD_MODEL resolve through the shared resolver: flag, then environment,
+The keys above GDD_MODEL resolve through the shared resolver: flag, then environment,
 then $XDG_CONFIG_HOME/gdd/config.yaml (fallback ~/.config/...),
 then the default. The rule is owned by hoa-skill-port.
 
@@ -133,12 +138,15 @@ from gdd_plan import (
     write_run_plan,
 )
 from gdd_stage import (
+    AUTHORING_STAGES,
     DIFF_STAGES,
     dispatch_problems,
     final_head_for,
     goal_state_header,
+    inject_worker_guidance,
     render_template,
     resolve_goal_file,
+    resolve_guidance_file,
     write_stage_prompt,
 )
 from repo_identity import normalize_repo as repo_key
@@ -305,10 +313,20 @@ def cmd_stage(args):
             f"--findings is only consumed by apply/fix stages, not {args.stage}; "
             "for implement, point GDD_GOAL_GLOB at the contract/brief file"
         )
+    if args.guidance_file is not None and args.stage not in AUTHORING_STAGES:
+        fail(
+            f"--guidance-file is only consumed by authoring stages "
+            f"({', '.join(AUTHORING_STAGES)}), not {args.stage}"
+        )
 
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
     repo = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel"))
+    guidance_file = (
+        resolve_guidance_file(flag=args.guidance_file, repo=repo)
+        if args.stage in AUTHORING_STAGES
+        else None
+    )
     repo_name = repo_key(args.repo)
     plan = read_run_plan(repo_name, args.goal)
     role = ((plan or {}).get("roles") or {}).get(args.stage) or {}
@@ -441,6 +459,7 @@ def cmd_stage(args):
         "RESULT_SCHEMA": stage_result.SCHEMA,
     }
     rendered = render_template(template_text, variables)
+    rendered = inject_worker_guidance(args.stage, rendered, guidance_file)
     notes = (plan or {}).get("notes") or []
     prompt_path = write_stage_prompt(
         task_root(), repo_name, args.goal, args.stage, rendered, notes
@@ -703,6 +722,9 @@ Environment or operator config file:
   GDD_TEMPLATES   template root (default <script dir>/../references/stage-templates)
   GDD_GOAL_GLOB   goal-contract glob (default docs/goals/*<goal>*.md)
   GDD_BASE_BRANCH default base branch name (default: remote HEAD, else main)
+  GDD_WORKER_GUIDANCE_FILE
+                  optional operator-maintained worker guidance file; when set,
+                  validated and injected into implement/apply/fix prompts
   GDD_RUN_PLAN_DEFAULTS
                   JSON defaults `setup` merges under --plan-file
   GDD_MODEL, GDD_THINKING, GDD_MAX_TIME
@@ -767,6 +789,12 @@ def build_parser():
         help="OMP profile forwarded to the launcher (default: role, $GDD_PROFILE, or config file)",
     )
     stage.add_argument("--templates", default=None, help="template directory")
+    stage.add_argument(
+        "--guidance-file",
+        default=None,
+        help="optional worker guidance file injected as a Read-first pointer into "
+        "implement/apply/fix prompts (default: $GDD_WORKER_GUIDANCE_FILE or config file; unset = off)",
+    )
     stage.add_argument("--dry-run", action="store_true", help="render only")
     stage.add_argument("--wait", action="store_true", help="poll until the run ends")
     stage.add_argument("--force", action="store_true", help="ignore active-run guard")

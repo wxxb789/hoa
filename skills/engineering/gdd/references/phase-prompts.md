@@ -32,6 +32,13 @@ last generation of prompts drifted from the transport it was written for.
 | `${FINDINGS_FILE}` | `--findings` (absolute path) |
 | `${DATE}` | local date of dispatch |
 
+When `GDD_WORKER_GUIDANCE_FILE` (or `--guidance-file`) is set, `gdd.py stage` validates that the
+file exists and is readable, and injects a `Read first` pointer to its canonical path into
+authoring prompts (`implement`, `apply`, `fix`). Relative paths in `GDD_WORKER_GUIDANCE_FILE`
+resolve against the repo root (`--guidance-file` resolves against the caller's cwd). Read-only
+stages (`review`, `simplify`) ignore ambient `GDD_WORKER_GUIDANCE_FILE` and reject explicit
+`--guidance-file`. When unset, rendered prompts are unchanged.
+
 `${GATES}` is free-form text substituted verbatim, not a command object: when the repo supports it,
 pass one runnable command with an explicit working directory through `--gates`; otherwise the worker
 runs each gate as given.
