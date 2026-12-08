@@ -317,6 +317,22 @@ class HistoryBriefPivotCursorTests(unittest.TestCase):
                 ])) + "\n",
                 encoding="utf-8",
             )
+            # An in-progress turn with assistant narration + pending toolCall (no toolResult yet, stopReason=toolUse)
+            # must NOT be labeled settlement.
+            (proj3 / "pending_tool.jsonl").write_text(
+                "\n".join(map(json.dumps, [
+                    {"type": "session", "id": "pending_tool"},
+                    {"type": "message", "message": {"role": "user", "content": "Inspect failure"}},
+                    {"type": "message", "message": {
+                        "role": "assistant", "stopReason": "toolUse",
+                        "content": [
+                            {"type": "text", "text": "I will inspect the failure now."},
+                            {"type": "toolCall", "id": "c2", "name": "bash", "arguments": {"command": "pytest -q"}},
+                        ],
+                    }},
+                ])) + "\n",
+                encoding="utf-8",
+            )
             out3 = tmp / "out3"
             self._run("history", "extract", "--omp-root", str(tmp / "omp3"), "--out-dir", str(out3))
             mid_spans = self._rows(out3 / "spans.jsonl")

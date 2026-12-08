@@ -188,7 +188,7 @@ def user_step(
 
 def assistant_step(
     line: int, text: str, extra_redact: RegexPatterns | None, *, pivot: bool = False, note: str = "",
-    max_chars: int = DEFAULT_ASST_STEP_CHARS,
+    max_chars: int = DEFAULT_ASST_STEP_CHARS, pending_tool: bool = False,
 ) -> dict:
     text = redact_text(text, extra_redact)
     if len(text) > max_chars:
@@ -198,7 +198,10 @@ def assistant_step(
     else:
         snippet = text
     label = f"[L{line} ASST] " + (f"[{note}] " if note else "")
-    return {"line": line, "pivot": pivot, "kind": "assistant", "text": label + snippet}
+    step = {"line": line, "pivot": pivot, "kind": "assistant", "text": label + snippet}
+    if pending_tool:
+        step["pending_tool"] = True
+    return step
 
 
 def assistant_stop_step(line: int, note: str) -> dict:

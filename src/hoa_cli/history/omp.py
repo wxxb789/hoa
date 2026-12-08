@@ -121,15 +121,19 @@ def parse_omp_steps(
                     pre_window_read_streak = 0
                 note = ""
                 anomalous = False
+            stop_reason_low = str(message.get("stopReason") or message.get("stop_reason") or "").strip().casefold()
             text_emitted = False
+            emitted_indices: list[int] = []
+            saw_tool_call = stop_reason_low in ("tooluse", "tool_use", "tool_calls")
             if isinstance(content, str):
                 if in_window and (text := content.strip()):
-                    steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
+                    steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note, pending_tool=saw_tool_call))
                     text_emitted = True
             elif isinstance(content, list):
                 for block in (block for block in content if isinstance(block, dict)):
                     kind = block.get("type")
                     if kind == "toolCall" and (call_id := str(block.get("id") or "")):
+                        saw_tool_call = True
                         name = str(block.get("name") or "tool")
                         args = block.get("arguments")
                         if isinstance(args, str):
@@ -144,8 +148,12 @@ def parse_omp_steps(
                             is_read_only_tool_call(name, raw_args),
                         )
                     elif in_window and kind == "text" and (text := str(block.get("text", "")).strip()):
+                        emitted_indices.append(len(steps))
                         steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
                         text_emitted = True
+                if saw_tool_call and emitted_indices:
+                    for idx in emitted_indices:
+                        steps[idx]["pending_tool"] = True
             if in_window and anomalous and not text_emitted:
                 steps.append(assistant_stop_step(line, note))
         elif role == "toolResult":

@@ -105,10 +105,16 @@ def parse_claude_steps(
                     pre_window_read_streak = 0
                 note = ""
                 anomalous = False
+            stop_reason_low = (
+                str(message.get("stop_reason") or message.get("stopReason") or "").strip().casefold()
+                if isinstance(message, dict)
+                else ""
+            )
+            saw_tool_use = stop_reason_low in ("tool_use", "tooluse", "tool_calls")
             if isinstance(content, str):
                 if in_window:
                     if text := content.strip():
-                        steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
+                        steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note, pending_tool=saw_tool_use))
                     elif anomalous:
                         steps.append(assistant_stop_step(line, note))
                 continue
@@ -117,9 +123,11 @@ def parse_claude_steps(
                     steps.append(assistant_stop_step(line, note))
                 continue
             text_emitted = False
+            emitted_indices: list[int] = []
             for block in (block for block in content if isinstance(block, dict)):
                 kind = block.get("type")
                 if kind == "tool_use" and (tool_id := block.get("id")):
+                    saw_tool_use = True
                     name = str(block.get("name", "tool"))
                     raw_input = block.get("input") or {}
                     tool_uses[str(tool_id)] = (
@@ -128,8 +136,12 @@ def parse_claude_steps(
                         is_read_only_tool_call(name, raw_input),
                     )
                 elif in_window and kind == "text" and (text := str(block.get("text", "")).strip()):
+                    emitted_indices.append(len(steps))
                     steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
                     text_emitted = True
+            if saw_tool_use and emitted_indices:
+                for idx in emitted_indices:
+                    steps[idx]["pending_tool"] = True
             if in_window and anomalous and not text_emitted:
                 steps.append(assistant_stop_step(line, note))
             continue

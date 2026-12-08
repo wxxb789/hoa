@@ -324,6 +324,8 @@ def _read_codex_rollout(
         rows, extra_redact, extra_high_signal, models=models, providers=providers,
         strip_prefixes=strip_prefixes, start_line=start_line,
     )
+    if calls and steps and steps[-1].get("kind") == "assistant":
+        steps[-1]["pending_tool"] = True
     source = session.get("thread_source")
     if not source and (session.get("source") == "subagent" or "subagent" in json_object(session.get("source"))):
         source = "subagent"

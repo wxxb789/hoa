@@ -32,7 +32,7 @@ def _annotate_silent_failure_pivots(
     for step in reversed(annotated):
         kind = step.get("kind")
         if kind == "assistant":
-            if not step.get("pivot"):
+            if not step.get("pivot") and not step.get("pending_tool"):
                 step["pivot"] = True
                 step["kind"] = "settlement"
                 step["pivot_kind"] = "settlement"
