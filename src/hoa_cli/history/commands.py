@@ -6,7 +6,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .trajectory import SpanNotFound, extract_all, show_evidence
+from .steps import DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK
+from .trajectory import DEFAULT_MAX_SPAN_CHARS, SpanNotFound, extract_all, show_evidence
 
 
 def _extract(args: argparse.Namespace) -> int:
@@ -27,6 +28,10 @@ def _extract(args: argparse.Namespace) -> int:
         provider_regex=args.provider_regex or (),
         redact_regexes=args.redact_regex or (),
         extra_high_signal=args.high_signal_regex or (),
+        strip_prefix_regexes=args.strip_prefix_regex or (),
+        attach_brief=args.attach_brief,
+        brief_chars=args.brief_chars,
+        long_read_streak=args.long_read_streak,
         since=args.since,
         max_span_chars=args.max_span_chars,
     )
@@ -64,7 +69,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     extract.add_argument("--min-lines", type=int, default=2,
                          help="skip JSONL sessions with at most this many raw lines (default: 2)")
     extract.add_argument("--cursor-file", type=Path,
-                         help="read/update an incremental ISO timestamp cursor when --since is omitted")
+                         help="read/update an incremental cursor (.json = v2 line-offset cursor, other = ISO timestamp)")
     extract.add_argument("--allow-regex", help="include matching project names or Codex working directories")
     extract.add_argument("--deny-regex", help="exclude matching project names or Codex working directories")
     extract.add_argument(
@@ -78,10 +83,26 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     extract.add_argument("--redact-regex", action="append", help="extra regex to redact before output")
     extract.add_argument("--high-signal-regex", action="append", help="keep output for additional matching tool commands")
     extract.add_argument(
+        "--strip-prefix-regex", action="append",
+        help="regex stripped from the start of user prompts before extracting the task brief or user steps (repeatable)",
+    )
+    extract.add_argument(
+        "--attach-brief", action="store_true",
+        help="prepend a [TASK_BRIEF] block from the first real user instruction onto every emitted span",
+    )
+    extract.add_argument(
+        "--brief-chars", type=int, default=DEFAULT_BRIEF_CHARS,
+        help=f"max chars for extracted brief_excerpt and [TASK_BRIEF] (default: {DEFAULT_BRIEF_CHARS}; 0 disables)",
+    )
+    extract.add_argument(
+        "--long-read-streak", type=int, default=DEFAULT_LONG_READ_STREAK,
+        help=f"consecutive read-only tool calls required to emit a long_read_streak pivot (default: {DEFAULT_LONG_READ_STREAK}; 0 disables)",
+    )
+    extract.add_argument(
         "--since", type=datetime.fromisoformat,
         help="ISO date or datetime (naive = local time); keep sessions last modified at or after it",
     )
-    extract.add_argument("--max-span-chars", type=int, default=4600, help="target max chars per L1 span")
+    extract.add_argument("--max-span-chars", type=int, default=DEFAULT_MAX_SPAN_CHARS, help="target max chars per L1 span")
     extract.add_argument("--out-dir", type=Path, required=True, help="scratch output directory")
     extract.set_defaults(func=_extract)
 

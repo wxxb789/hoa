@@ -9,9 +9,14 @@ from itertools import batched, groupby
 from operator import itemgetter
 from pathlib import Path
 
-from .codex_rollout import _codex_clean_thread, _codex_project, _codex_steps, _read_codex_rollout
+from .codex_rollout import (
+    _codex_clean_thread,
+    _codex_project,
+    _codex_steps,
+    _read_codex_rollout_with_cursor,
+)
 from .redact import redact_text
-from .sources import EmitSession, Scope
+from .sources import EmitSession, Scope, first_user_brief
 
 
 def _open_codex_db(stack: ExitStack, path: Path) -> sqlite3.Connection:
@@ -88,9 +93,18 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
             provider_expr = "model_provider" if "model_provider" in cols else "NULL"
             has_thread_turns = _has_thread_turns(history)
             pending: dict[str, tuple[str, bool, bool, str | None, str | None]] = {}
-            since_clause, params = ("WHERE updated_at >= ? ", (scope.since.timestamp(),)) if scope.since else ("", ())
-            for tid, cwd, rollout_path, source, role, row_model, row_provider in state.execute(
-                f"SELECT id, cwd, rollout_path, thread_source, agent_role, {model_expr}, {provider_expr} FROM threads "
+            effective_db_since = scope.db_since if scope.db_since is not None else scope.since
+            use_json_cursor = scope.cursor is not None and scope.cursor.is_json
+            if use_json_cursor and scope.since is None:
+                # Let JSON line-offset cursor inspect JSONL-backed rollouts directly; filter SQLite-only rows below.
+                since_clause, params = ("", ())
+            elif effective_db_since is not None:
+                since_clause, params = ("WHERE updated_at >= ? ", (effective_db_since.timestamp(),))
+            else:
+                since_clause, params = ("", ())
+            updated_expr = "updated_at" if "updated_at" in cols else "NULL"
+            for tid, cwd, rollout_path, source, role, row_model, row_provider, updated_at in state.execute(
+                f"SELECT id, cwd, rollout_path, thread_source, agent_role, {model_expr}, {provider_expr}, {updated_expr} FROM threads "
                 f"{since_clause}ORDER BY id", params,
             ):
                 project = _codex_project(cwd, scope)
@@ -100,16 +114,29 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
                 include_clean = _codex_clean_thread(source, role)
                 rollout = root / rollout_path if rollout_path else None
                 if rollout is not None and rollout.suffix.lower() == ".jsonl" and rollout.is_file():
-                    meta, steps = _read_codex_rollout(
+                    parsed = _read_codex_rollout_with_cursor(
                         rollout,
-                        scope.redact,
-                        scope.extra_high_signal,
+                        scope,
+                        check_mtime=False,
                         models=(row_model,) if row_model else (),
                         providers=(row_provider,) if row_provider else (),
                     )
+                    if parsed is None:
+                        coverage["skipped_threads"] += 1
+                        continue
+                    meta, steps = parsed
                     meta["is_subagent"] = source == "subagent"
                     emit_thread(tid, project, str(rollout), "jsonl_backed", include_clean, meta, steps)
                 else:
+                    if (
+                        use_json_cursor
+                        and scope.since is None
+                        and effective_db_since is not None
+                        and updated_at is not None
+                        and float(updated_at) < effective_db_since.timestamp()
+                    ):
+                        coverage["skipped_threads"] += 1
+                        continue
                     pending[tid] = (project, include_clean, source == "subagent", row_model, row_provider)
 
             # Batch across threads, including when an exported store has no index.
@@ -141,7 +168,10 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
                         scope.extra_high_signal,
                         models=(row_model,) if row_model else (),
                         providers=(row_provider,) if row_provider else (),
+                        strip_prefixes=scope.strip_prefixes,
+                        start_line=0,
                     )
+                    meta["brief_excerpt"] = first_user_brief(steps, max_chars=scope.brief_chars)
                     meta["is_subagent"] = is_subagent
                     emit_thread(tid, project, f"{history_path}#thread={tid}", "sqlite_backed", include_clean, meta, steps)
                 for tid, extra in turn_anomalies.items():
@@ -153,14 +183,30 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
                             scope.extra_high_signal,
                             models=(row_model,) if row_model else (),
                             providers=(row_provider,) if row_provider else (),
+                            strip_prefixes=scope.strip_prefixes,
+                            start_line=0,
                         )
+                        meta["brief_excerpt"] = first_user_brief(steps, max_chars=scope.brief_chars)
                         meta["is_subagent"] = is_subagent
                         emit_thread(tid, project, f"{history_path}#thread={tid}", "sqlite_backed", include_clean, meta, steps)
             coverage["skipped_threads"] += len(pending)
     else:
         for rollout in sorted(root.rglob("rollout-*.jsonl")):
-            if rollout.is_file() and scope.modified_since(rollout):
-                meta, steps = _read_codex_rollout(rollout, scope.redact, scope.extra_high_signal, scope=scope)
+            if rollout.is_file():
+                if scope.cursor is not None and scope.cursor.is_json:
+                    stat_now = rollout.stat()
+                    prev = scope.cursor.get(rollout)
+                    if prev is not None and stat_now.st_size == prev.size and stat_now.st_mtime_ns == prev.mtime_ns:
+                        continue
+                parsed = _read_codex_rollout_with_cursor(rollout, scope, check_project=True)
+                if parsed is None:
+                    if scope.cursor is None or not scope.cursor.is_json:
+                        if scope.modified_since(rollout):
+                            coverage["skipped_threads"] += 1
+                    else:
+                        coverage["skipped_threads"] += 1
+                    continue
+                meta, steps = parsed
                 emit_thread(meta["tid"], meta["project"], str(rollout), "jsonl_backed", meta["include_clean"], meta, steps)
     return coverage
 
@@ -176,7 +222,8 @@ def extract_codex_memories(root: Path, scope: Scope) -> tuple[dict, list[dict]]:
         mem_db = _open_codex_db(stack, mem_path)
         state_db = _open_codex_db(stack, state_path)
         cwds = dict(state_db.execute("SELECT id, cwd FROM threads").fetchall())
-        since_ts = scope.since.timestamp() if scope.since else None
+        effective_db_since = scope.db_since if scope.db_since is not None else scope.since
+        since_ts = effective_db_since.timestamp() if effective_db_since else None
         try:
             rows = mem_db.execute(
                 "SELECT thread_id, source_updated_at, rollout_summary, raw_memory FROM stage1_outputs ORDER BY thread_id"

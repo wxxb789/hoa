@@ -12,19 +12,98 @@ from pathlib import Path
 from ..io import iter_jsonl, write_json, write_jsonl
 from .claude import extract_claude_memories, extract_claude_root
 from .codex import extract_codex_memories, extract_codex_root, read_codex_evidence
+from .cursor import CursorState, load_cursor
 from .omp import extract_omp_root, extract_pi_root
 from .redact import OMP_REMINDER_RE, RegexPatterns, _text_blocks, redact_text
-from .sources import Scope, compile_patterns
-from .steps import ABNORMAL_STOP_REASONS
+from .sources import Scope, commit_cursor_update, compile_patterns, first_user_brief
+from .steps import ABNORMAL_STOP_REASONS, DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK, build_brief_excerpt
+
+DEFAULT_MAX_SPAN_CHARS = 4600
 
 
-def _compress_clean_streaks(steps: list[dict]) -> list[dict]:
+def _annotate_silent_failure_pivots(
+    steps: list[dict], *, long_read_streak: int = DEFAULT_LONG_READ_STREAK, pre_window_read_streak: int = 0,
+) -> list[dict]:
+    """Mark silent-failure pivots (settlement turn & long read-only streaks) on a shallow copy."""
+    annotated = [dict(step) for step in steps]
+    # 1. Mark the final non-anomalous substantive assistant turn as a settlement pivot
+    # only when it is the final step at the session's tail (not followed by tool calls,
+    # user turns, errors, or abnormal stops).
+    for step in reversed(annotated):
+        kind = step.get("kind")
+        if kind == "assistant":
+            if not step.get("pivot") and not step.get("pending_tool"):
+                step["pivot"] = True
+                step["kind"] = "settlement"
+                step["pivot_kind"] = "settlement"
+        break
+
+    # 2. Mark long consecutive read-only tool streaks (zero edits/writes/errors/user turns in between;
+    # brief assistant narration between read-only tool calls does not reset the read-only count).
+    if long_read_streak > 0:
+        read_indices: list[int] = []
+        span_indices: list[int] = []
+        streak_id = 0
+        carry = max(0, pre_window_read_streak)
+
+        def flush_streak() -> None:
+            nonlocal streak_id, carry
+            total_reads = carry + len(read_indices)
+            if read_indices and total_reads >= long_read_streak:
+                streak_id += 1
+                first_read, last_read = read_indices[0], read_indices[-1]
+                for idx in span_indices:
+                    if first_read <= idx <= last_read:
+                        annotated[idx]["long_read_streak_id"] = streak_id
+                        annotated[idx]["long_read_count"] = total_reads
+            read_indices.clear()
+            span_indices.clear()
+            carry = 0
+
+        for idx, step in enumerate(annotated):
+            kind = step.get("kind")
+            if kind in ("tool_ok", "tool_special") and step.get("read_only"):
+                read_indices.append(idx)
+                span_indices.append(idx)
+            elif kind == "assistant" and not step.get("pivot") and (read_indices or carry):
+                span_indices.append(idx)
+            else:
+                flush_streak()
+        flush_streak()
+    return annotated
+
+
+def _compress_clean_streaks(steps: list[dict], *, long_read_streak: int = DEFAULT_LONG_READ_STREAK) -> list[dict]:
     compressed = []
-    for clean, group in groupby(steps, key=lambda step: bool(step.get("compact_ok"))):
-        if not clean:
-            compressed.extend(group)
-            continue
+    def _group_key(step: dict) -> tuple[int, bool]:
+        sid = int(step.get("long_read_streak_id") or 0)
+        return (sid, False) if sid else (0, bool(step.get("compact_ok")))
+
+    for (long_read_id, clean), group in groupby(steps, key=_group_key):
         streak = list(group)
+        if long_read_id:
+            start, end = streak[0]["line"], streak[-1]["line"]
+            read_count = int(streak[0].get("long_read_count") or len(streak))
+            # Preserve high-signal tool_special evidence inside the streak chronologically
+            # ahead of the folded streak summary so l_start/l_end remain monotonic.
+            for item in streak:
+                if item.get("kind") == "tool_special":
+                    compressed.append(item)
+            compressed.append({
+                "line": start,
+                "line_end": end,
+                "pivot": True,
+                "kind": "long_read_streak",
+                "pivot_kind": "long_read_streak",
+                "text": (
+                    f"[L{start}-L{end} LONG_READ_STREAK: {read_count} consecutive read-only tool calls "
+                    f"(threshold={long_read_streak})]"
+                ),
+            })
+            continue
+        if not clean:
+            compressed.extend(streak)
+            continue
         if len(streak) <= 2:
             compressed.extend(streak)
         else:
@@ -44,15 +123,27 @@ def build_skeleton_and_spans(
     meta: dict,
     steps: list[dict],
     *,
-    max_span_chars: int = 4600,
+    max_span_chars: int = DEFAULT_MAX_SPAN_CHARS,
     extra_redact: RegexPatterns | None = None,
+    attach_brief: bool = False,
+    brief_chars: int = DEFAULT_BRIEF_CHARS,
+    long_read_streak: int = DEFAULT_LONG_READ_STREAK,
 ) -> tuple[dict, list[dict]]:
     models = sorted({redact_text(str(m), extra_redact) for m in (meta.get("models") or ()) if m})
     providers = sorted({redact_text(str(p), extra_redact) for p in (meta.get("providers") or ()) if p})
     stop_anomalies = int(meta.get("stop_anomalies") or 0)
     raw_parent = meta.get("parent_session")
     parent_session = redact_text(str(raw_parent), extra_redact) if raw_parent else None
-    compressed = _compress_clean_streaks(steps)
+    raw_brief = str(meta.get("brief_excerpt") or "").strip()
+    if not raw_brief and brief_chars > 0:
+        raw_brief = first_user_brief(steps, max_chars=brief_chars)
+    brief_excerpt = build_brief_excerpt(raw_brief, max_chars=brief_chars) if brief_chars > 0 and raw_brief else ""
+    annotated = _annotate_silent_failure_pivots(
+        steps,
+        long_read_streak=long_read_streak,
+        pre_window_read_streak=int(meta.get("pre_window_read_streak") or 0),
+    )
+    compressed = _compress_clean_streaks(annotated, long_read_streak=long_read_streak)
     skeleton_steps = compressed
     if len(compressed) > 50:
         keep = {0, len(compressed) - 1}
@@ -93,13 +184,19 @@ def build_skeleton_and_spans(
         "tool_errors": meta["tool_errors"],
         "hook_errors": meta["hook_errors"],
         **session_meta,
-        "text": header + "\n" + "\n".join(step["text"] for step in skeleton_steps),
     }
+    if brief_excerpt:
+        skeleton["brief_excerpt"] = brief_excerpt
+    skeleton["text"] = header + "\n" + "\n".join(step["text"] for step in skeleton_steps)
+
+    brief_block = f"[TASK_BRIEF]\n{brief_excerpt}\n[/TASK_BRIEF]\n" if attach_brief and brief_excerpt else ""
 
     def make_span(chunk: list[dict]) -> dict:
-        start, last = chunk[0]["line"], chunk[-1]
-        end = last.get("line_end", last["line"])
+        start = min(step["line"] for step in chunk)
+        end = max(step.get("line_end", step["line"]) for step in chunk)
         span_id = f"{session_id}@L{start}-{end}"
+        pivot_kinds = sorted({str(step["pivot_kind"]) for step in chunk if step.get("pivot_kind")})
+        body = "\n".join(step["text"] for step in chunk)
         return {
             "id": span_id,
             "session_id": session_id,
@@ -108,15 +205,17 @@ def build_skeleton_and_spans(
             "l_start": start,
             "l_end": end,
             "has_pivot": any(bool(step.get("pivot")) for step in chunk),
-            "text": f"SPAN {span_id}\n" + "\n".join(step["text"] for step in chunk),
+            **({"pivot_kinds": pivot_kinds} if pivot_kinds else {}),
+            "text": f"SPAN {span_id}\n{brief_block}{body}",
         }
 
     spans = []
     chunk = []
     chunk_len = 0
+    body_budget = max(400, max_span_chars - len(brief_block))
     for step in compressed:
         step_len = len(step["text"]) + 1
-        if len(chunk) >= 5 and chunk_len + step_len > max_span_chars:
+        if len(chunk) >= 5 and chunk_len + step_len > body_budget:
             spans.append(make_span(chunk))
             chunk = chunk[-2:]
             chunk_len = sum(len(item["text"]) + 1 for item in chunk)
@@ -147,18 +246,30 @@ def extract_all(
     provider_regex: str | Iterable[str] | None = None,
     redact_regexes: Iterable[str] = (),
     extra_high_signal: Iterable[str] = (),
+    strip_prefix_regexes: Iterable[str] = (),
+    attach_brief: bool = False,
+    brief_chars: int = DEFAULT_BRIEF_CHARS,
+    long_read_streak: int = DEFAULT_LONG_READ_STREAK,
     since: datetime | None = None,
-    max_span_chars: int = 4600,
+    max_span_chars: int = DEFAULT_MAX_SPAN_CHARS,
 ) -> dict:
+    if brief_chars < 0:
+        raise ValueError(f"--brief-chars must be >= 0, got {brief_chars}")
+    if long_read_streak < 0:
+        raise ValueError(f"--long-read-streak must be >= 0, got {long_read_streak}")
     run_started = datetime.now().astimezone().replace(microsecond=0)
+    if cursor_file is not None:
+        if since is not None and cursor_file.suffix.lower() != ".json":
+            # Preserve backward compat: --since bypasses reading a corrupt legacy plain-timestamp cursor.
+            cursor_state = CursorState(path=cursor_file, is_json=False)
+        else:
+            cursor_state = load_cursor(cursor_file)
+    else:
+        cursor_state = None
     effective_since = since
-    if effective_since is None and cursor_file is not None and cursor_file.is_file():
-        raw_cursor = cursor_file.read_text(encoding="utf-8").strip()
-        if raw_cursor:
-            try:
-                effective_since = datetime.fromisoformat(raw_cursor)
-            except ValueError as exc:
-                raise ValueError(f"invalid cursor timestamp in {cursor_file}: {raw_cursor!r}") from exc
+    if effective_since is None and cursor_state is not None and not cursor_state.is_json:
+        effective_since = cursor_state.last_run_at
+    codex_db_since = since if since is not None else (cursor_state.last_run_at if cursor_state is not None else None)
     try:
         scope = Scope(
             allow=re.compile(allow_regex) if allow_regex else None,
@@ -166,9 +277,13 @@ def extract_all(
             models=compile_patterns(model_regex),
             providers=compile_patterns(provider_regex),
             since=effective_since,
+            db_since=codex_db_since,
             redact=tuple(re.compile(pattern) for pattern in redact_regexes),
             extra_high_signal=tuple(re.compile(pattern) for pattern in extra_high_signal),
+            strip_prefixes=tuple(re.compile(pattern) for pattern in strip_prefix_regexes if pattern),
+            brief_chars=brief_chars,
             min_lines=min_lines,
+            cursor=cursor_state,
         )
     except re.PatternError as exc:
         raise ValueError(f"invalid history regex: {exc}") from exc
@@ -187,9 +302,14 @@ def extract_all(
             if not scope.agent_matches(meta):
                 filtered_session_count += 1
                 return False
+            commit_cursor_update(meta)
             skeleton, chunks = build_skeleton_and_spans(
                 session_id, runtime, project, path, meta, steps,
-                max_span_chars=max_span_chars, extra_redact=scope.redact,
+                max_span_chars=max_span_chars,
+                extra_redact=scope.redact,
+                attach_brief=attach_brief,
+                brief_chars=brief_chars,
+                long_read_streak=long_read_streak,
             )
             if session_id not in seen_skeletons:
                 seen_skeletons.add(session_id)
@@ -201,6 +321,8 @@ def extract_all(
                     continue
                 if dedup_spans and (is_branched or runtime in ("omp", "pi")):
                     body = chunk["text"].split("\n", 1)[1] if "\n" in chunk["text"] else chunk["text"]
+                    if body.startswith("[TASK_BRIEF]\n") and "\n[/TASK_BRIEF]\n" in body:
+                        body = body.split("\n[/TASK_BRIEF]\n", 1)[1]
                     key = hashlib.sha256(f"{runtime}|{project}|{body}".encode("utf-8")).hexdigest()
                     if key in seen_span_hashes:
                         deduped_span_count += 1
@@ -249,12 +371,13 @@ def extract_all(
 
     if include_memories:
         write_jsonl(out_dir / "memories.jsonl", memories)
-    if cursor_file is not None:
-        cursor_file.parent.mkdir(parents=True, exist_ok=True)
-        cursor_file.write_text(run_started.isoformat() + "\n", encoding="utf-8")
+    if cursor_state is not None:
+        cursor_state.save(run_started)
     summary = {
         "since": effective_since.isoformat() if effective_since else None,
         "cursor_written": run_started.isoformat() if cursor_file is not None else None,
+        **({"cursor_version": 2, "cursor_last_run_at": codex_db_since.isoformat() if codex_db_since else None}
+           if cursor_state is not None and cursor_state.is_json else {}),
         "skeleton_count": skeleton_count,
         "span_count": span_count,
         "pivot_span_count": pivot_span_count,

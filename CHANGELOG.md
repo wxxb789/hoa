@@ -6,6 +6,14 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-08
 
+- `hoa history extract`: add repeatable `--strip-prefix-regex` for user prompt
+  wrapper stripping, `brief_excerpt` extraction with `--attach-brief` and
+  `--brief-chars` (default `2400`), silent-failure pivots (`settlement` on the
+  final assistant turn and `long_read_streak` via `--long-read-streak`, default
+  `25`), and a JSON v2 line-offset incremental cursor (`--cursor-file *.json`)
+  that extracts resumed JSONL appends from `lines + 1`, reuses cached briefs,
+  resets on truncation/rotation, and preserves plain-timestamp cursor
+  compatibility. `hoa-practice-mine` (rev 8 -> 9) documents these options.
 - `hoa history extract`: add a native Pi adapter (`--pi-root`, shared JSONL
   parser), recursive OMP subagent discovery (nested `<session-dir>/*.jsonl`,
   `changes.jsonl` excluded, `is_subagent` and `parent_session` retained),

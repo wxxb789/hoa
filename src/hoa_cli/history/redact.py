@@ -52,6 +52,26 @@ def redact_text(text: str, extra_patterns: RegexPatterns | None = None) -> str:
     return out
 
 
+_MAX_PREFIX_STRIP_PASSES = 16
+
+
+def strip_user_prefixes(text: str, prefix_patterns: RegexPatterns = ()) -> str:
+    """Strip configured leading prefixes from user prompt text (bounded passes)."""
+    out = text.lstrip()
+    if not out or not prefix_patterns:
+        return out
+    for _ in range(_MAX_PREFIX_STRIP_PASSES):
+        changed = False
+        for pattern in prefix_patterns:
+            match = pattern.match(out)
+            if match and match.end() > 0:
+                out = out[match.end():].lstrip()
+                changed = True
+        if not changed or not out:
+            break
+    return out
+
+
 def matches_high_signal(command: str, extra_high_signal: RegexPatterns = ()) -> bool:
     return bool(HIGH_SIGNAL_CMD_RE.search(command)) or any(pattern.search(command) for pattern in extra_high_signal)
 

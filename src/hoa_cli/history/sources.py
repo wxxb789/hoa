@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .cursor import CursorState, bytes_head_sha256
 from .redact import RegexPatterns, _dir_allowed, _modified_since
+from .steps import DEFAULT_BRIEF_CHARS, build_brief_excerpt
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,9 +19,13 @@ class Scope:
     models: tuple[re.Pattern[str], ...] = ()
     providers: tuple[re.Pattern[str], ...] = ()
     since: datetime | None = None
+    db_since: datetime | None = None
     redact: RegexPatterns = ()
     extra_high_signal: RegexPatterns = ()
+    strip_prefixes: RegexPatterns = ()
+    brief_chars: int = DEFAULT_BRIEF_CHARS
     min_lines: int = 2
+    cursor: CursorState | None = None
 
     def allows(self, *names: str) -> bool:
         return _dir_allowed(names, self.allow, self.deny)
@@ -40,7 +46,7 @@ class Scope:
 
 
 type EmitSession = Callable[[str, str, str, str, dict, list[dict]], bool]
-type ParseSteps = Callable[[Path, RegexPatterns | None, RegexPatterns], tuple[dict, list[dict]]]
+type ParseSteps = Callable[..., tuple[dict, list[dict]]]
 
 
 def json_object(raw: object) -> dict:
@@ -52,10 +58,186 @@ def json_object(raw: object) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def numbered_records(path: Path) -> Iterator[tuple[int, dict]]:
-    with path.open(encoding="utf-8", errors="replace") as stream:
-        for line, raw in enumerate(stream, start=1):
-            yield line, json_object(raw)
+def _read_snapshot_lines(path: Path, max_bytes: int) -> tuple[list[bytes], int, str]:
+    """Read up to ``max_bytes`` bytes once and return ``(complete_lines, consumed_bytes, head_sha256)``.
+
+    An unterminated invalid-JSON trailing line is withheld so a live writer
+    flushing mid-line is revisited on the next run instead of being skipped.
+    """
+    with path.open("rb") as stream:
+        data = stream.read(max_bytes)
+    if not data:
+        return [], 0, ""
+    lines = data.splitlines(keepends=True)
+    consumed = len(data)
+    if lines and not lines[-1].endswith(b"\n"):
+        try:
+            json.loads(lines[-1].decode("utf-8", errors="replace"))
+        except ValueError:
+            partial = lines.pop()
+            consumed -= len(partial)
+    head_hash = bytes_head_sha256(lines[0]) if lines else ""
+    return lines, consumed, head_hash
+
+
+def numbered_records(
+    path: Path,
+    *,
+    max_bytes: int | None = None,
+    prefetched_lines: list[bytes] | None = None,
+) -> Iterator[tuple[int, dict]]:
+    """Yield ``(1-based line, decoded_dict)`` from ``path``."""
+    if prefetched_lines is not None:
+        for line, raw_bytes in enumerate(prefetched_lines, start=1):
+            yield line, json_object(raw_bytes.decode("utf-8", errors="replace"))
+        return
+    if max_bytes is None:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line, raw in enumerate(stream, start=1):
+                yield line, json_object(raw)
+        return
+    lines, _, _ = _read_snapshot_lines(path, max_bytes)
+    for line, raw_bytes in enumerate(lines, start=1):
+        yield line, json_object(raw_bytes.decode("utf-8", errors="replace"))
+
+
+def commit_cursor_update(meta: dict) -> None:
+    """Commit deferred JSON cursor state attached to ``meta`` once a session is accepted."""
+    commit = meta.pop("_commit_cursor", None)
+    if callable(commit):
+        commit()
+
+
+def first_user_brief(steps: list[dict], *, max_chars: int = DEFAULT_BRIEF_CHARS) -> str:
+    if max_chars <= 0:
+        return ""
+    parts: list[str] = []
+    first_line: int | None = None
+    for step in steps:
+        if step.get("kind") == "user":
+            line = step.get("line")
+            if first_line is not None and line != first_line:
+                break
+            raw = str(step.get("raw_user_text") or "").strip()
+            if raw:
+                if first_line is None:
+                    first_line = line
+                parts.append(raw)
+        elif first_line is not None:
+            break
+    if not parts:
+        return ""
+    return build_brief_excerpt("\n".join(parts), max_chars=max_chars)
+
+
+def parse_with_cursor(
+    path: Path,
+    scope: Scope,
+    parse: ParseSteps,
+    *,
+    check_min_lines: bool = True,
+    check_mtime: bool = True,
+) -> tuple[dict, list[dict]] | None:
+    cursor = scope.cursor
+    if cursor is not None and cursor.is_json:
+        stat_before = path.stat()
+        prev = cursor.get(path)
+        if prev is not None and stat_before.st_size == prev.size and stat_before.st_mtime_ns == prev.mtime_ns:
+            return None
+        if check_mtime and scope.since is not None and stat_before.st_mtime < scope.since.timestamp():
+            return None
+        # Read one consistent snapshot up to stat_before.st_size bytes and derive lines + head_sha256 from it.
+        snapshot_lines, consumed_bytes, head_hash = _read_snapshot_lines(path, stat_before.st_size)
+        if prev is None or stat_before.st_size < prev.size or prev.lines <= 0 or stat_before.st_size == prev.size:
+            action, start_line, cached_brief = "full", 1, ""
+        elif prev.head_sha256 and head_hash != prev.head_sha256:
+            action, start_line, cached_brief = "full", 1, ""
+        else:
+            action, start_line, cached_brief = "incremental", prev.lines + 1, prev.brief_excerpt
+        meta, steps = parse(
+            path,
+            scope.redact,
+            scope.extra_high_signal,
+            strip_prefixes=scope.strip_prefixes,
+            start_line=start_line if action == "incremental" else 1,
+            prefetched_lines=snapshot_lines,
+        )
+        total_lines = int(meta.get("raw_lines") or 0)
+        if action == "incremental" and total_lines < start_line - 1:
+            # File shrank in line count (e.g. rotated/rewritten); re-parse from line 1.
+            meta, steps = parse(
+                path,
+                scope.redact,
+                scope.extra_high_signal,
+                strip_prefixes=scope.strip_prefixes,
+                start_line=1,
+                prefetched_lines=snapshot_lines,
+            )
+            total_lines = int(meta.get("raw_lines") or 0)
+            action = "full"
+            cached_brief = ""
+        # If a partial trailing line was withheld (consumed_bytes < stat_before.st_size),
+        # store consumed_bytes so the next run sees size > prev.size and picks up that line once flushed.
+        recorded_size = consumed_bytes
+        recorded_mtime_ns = stat_before.st_mtime_ns if consumed_bytes == stat_before.st_size else 0
+        if action == "incremental" and total_lines == start_line - 1 and not steps:
+            # Trailing bytes/whitespace only, no new JSONL lines added; record stat and skip emitting.
+            cursor.record(
+                path,
+                size=recorded_size,
+                lines=total_lines,
+                mtime_ns=recorded_mtime_ns,
+                brief_excerpt=cached_brief,
+                head_sha256=head_hash,
+            )
+            return None
+        extracted_brief = first_user_brief(steps, max_chars=scope.brief_chars)
+        pre_window_brief = str(meta.get("brief_excerpt") or "").strip()
+        saw_pre_window_user = bool(meta.get("saw_pre_window_user"))
+        if scope.brief_chars <= 0:
+            brief = ""
+            # Preserve previously cached brief in cursor.json if this run disabled brief output.
+            stored_brief = cached_brief
+        elif action == "incremental":
+            if pre_window_brief:
+                brief = build_brief_excerpt(pre_window_brief, max_chars=scope.brief_chars)
+            elif saw_pre_window_user:
+                # Pre-window user prompt was re-parsed under current strip/redact rules and reduced to empty:
+                # do NOT resurrect stale cached_brief; fall back to any new in-window user instruction.
+                brief = extracted_brief
+            else:
+                brief = extracted_brief or (build_brief_excerpt(cached_brief, max_chars=scope.brief_chars) if cached_brief else "")
+            stored_brief = brief
+        else:
+            brief = extracted_brief or (build_brief_excerpt(pre_window_brief, max_chars=scope.brief_chars) if pre_window_brief else "")
+            stored_brief = brief
+        meta["brief_excerpt"] = brief
+        if (check_min_lines and total_lines <= scope.min_lines) or not steps:
+            # Do not advance cursor for still-growing short sessions (<= min_lines) or excluded/empty sessions.
+            return None
+        # Defer cursor commit until emit() confirms the session matched scope/model filters.
+        meta["_commit_cursor"] = lambda: cursor.record(
+            path,
+            size=recorded_size,
+            lines=total_lines,
+            mtime_ns=recorded_mtime_ns,
+            brief_excerpt=stored_brief,
+            head_sha256=head_hash,
+        )
+        return meta, steps
+
+    if check_mtime and not scope.modified_since(path):
+        return None
+    meta, steps = parse(
+        path,
+        scope.redact,
+        scope.extra_high_signal,
+        strip_prefixes=scope.strip_prefixes,
+    )
+    meta["brief_excerpt"] = first_user_brief(steps, max_chars=scope.brief_chars)
+    if (check_min_lines and meta["raw_lines"] <= scope.min_lines) or not steps:
+        return None
+    return meta, steps
 
 
 def project_dirs(root: Path, scope: Scope) -> tuple[dict, list[Path]]:
@@ -86,7 +268,7 @@ def project_logs(
     candidates = project.rglob("*.jsonl") if nested else project.glob("*.jsonl")
     paths = [path for path in candidates if path.is_file() and path.name not in exclude]
     for path in sorted(paths):
-        if scope.modified_since(path):
-            meta, steps = parse(path, scope.redact, scope.extra_high_signal)
-            if meta["raw_lines"] > scope.min_lines and steps:
-                yield path, meta, steps
+        parsed = parse_with_cursor(path, scope, parse, check_min_lines=True)
+        if parsed is not None:
+            meta, steps = parsed
+            yield path, meta, steps

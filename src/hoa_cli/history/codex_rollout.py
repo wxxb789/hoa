@@ -5,8 +5,16 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from .redact import CODEX_FRAME_RE, EXIT_ERR_RE, RegexPatterns, matches_high_signal, redact_text
-from .sources import Scope, json_object, numbered_records
-from .steps import assistant_stop_step, split_model_identity, stop_note
+from .sources import Scope, json_object, numbered_records, parse_with_cursor
+from .steps import (
+    assistant_step,
+    assistant_stop_step,
+    is_read_only_tool,
+    prepare_user_text,
+    split_model_identity,
+    stop_note,
+    user_step,
+)
 
 
 def _codex_project(cwd: str | None, scope: Scope) -> str | None:
@@ -41,6 +49,7 @@ def _codex_message(content: object, *, user: bool) -> str:
 def _codex_steps(
     rows: Iterable[tuple[int, str, object]], extra_redact: RegexPatterns | None,
     extra_high_signal: RegexPatterns = (), *, models: Iterable[str] = (), providers: Iterable[str] = (),
+    strip_prefixes: RegexPatterns = (), start_line: int = 1,
 ) -> tuple[dict, list[dict]]:
     meta = {"raw_lines": 0, "user_turns": 0, "tool_errors": 0, "hook_errors": 0, "stop_anomalies": 0}
     observed_models = {m for raw in models if (m := str(raw or "").strip())}
@@ -49,20 +58,28 @@ def _codex_steps(
     current_provider = next(iter(observed_providers), "") if len(observed_providers) == 1 else ""
     model_turns: list[tuple[str | None, str | None]] = []
     steps = []
+    pre_window_brief = ""
+    saw_pre_window_user = False
+    had_in_window_assistant = False
+    pre_window_read_streak = 0
 
     def record_turn(raw_provider: object = None, raw_model: object = None) -> None:
+        nonlocal current_provider, current_model
         msg_provider, msg_model = split_model_identity(str(raw_provider or ""), str(raw_model or ""))
         turn_provider = msg_provider or (current_provider if not msg_model or msg_model == current_model else "")
         turn_model = msg_model or (current_model if not msg_provider or msg_provider == current_provider else "")
         if turn_provider:
+            current_provider = turn_provider
             observed_providers.add(turn_provider)
         if turn_model:
+            current_model = turn_model
             observed_models.add(turn_model)
         if turn_provider or turn_model:
             model_turns.append((turn_provider or None, turn_model or None))
 
     for line, kind, raw in rows:
         meta["raw_lines"] += 1
+        in_window = line >= start_line
         item = json_object(raw)
         if not item or not isinstance(kind, str):
             continue
@@ -74,10 +91,12 @@ def _codex_steps(
             )
             if model:
                 current_model = model
-                observed_models.add(model)
+                if in_window:
+                    observed_models.add(model)
             if provider_s:
                 current_provider = provider_s
-                observed_providers.add(provider_s)
+                if in_window:
+                    observed_providers.add(provider_s)
             continue
         if kind in ("sessionmeta", "threadsettingsapplied"):
             settings = json_object(item.get("thread_settings"))
@@ -94,23 +113,57 @@ def _codex_steps(
             )
             if provider_s:
                 current_provider = provider_s
-                observed_providers.add(provider_s)
+                if in_window:
+                    observed_providers.add(provider_s)
             if model:
                 current_model = model
-                observed_models.add(model)
+                if in_window:
+                    observed_models.add(model)
+            continue
+        if not in_window:
+            if kind == "usermessage":
+                text = _codex_message(item.get("text") or item.get("content"), user=True)
+                if text:
+                    pre_window_read_streak = 0
+                    saw_pre_window_user = True
+                    if not pre_window_brief:
+                        pre_window_brief = prepare_user_text(text, extra_redact, strip_prefixes)
+            elif kind == "agentmessage":
+                msg_provider, msg_model = split_model_identity(
+                    str(item.get("model_provider") or item.get("provider") or ""),
+                    str(item.get("model") or ""),
+                )
+                if msg_provider:
+                    current_provider = msg_provider
+                if msg_model:
+                    current_model = msg_model
+            elif kind == "commandexecution":
+                command = item.get("command") or ""
+                command = " ".join(map(str, command)) if isinstance(command, list) else str(command)
+                output = str(item.get("aggregatedOutput", item.get("aggregated_output")) or "")
+                exit_code = item.get("exitCode", item.get("exit_code"))
+                is_error = exit_code not in (0, None) or bool(EXIT_ERR_RE.search(output))
+                if not is_error and is_read_only_tool(f"exec({command.replace(chr(10), ' ; ')})"):
+                    pre_window_read_streak += 1
+                else:
+                    pre_window_read_streak = 0
+            elif kind in ("mcptoolcall", "error", "turnaborted", "turnfailed"):
+                pre_window_read_streak = 0
             continue
         if kind in ("usermessage", "agentmessage"):
             user = kind == "usermessage"
             if not user:
+                had_in_window_assistant = True
                 record_turn(item.get("model_provider") or item.get("provider"), item.get("model"))
             text = _codex_message(item.get("text") or item.get("content"), user=user)
             if text:
-                meta["user_turns"] += int(user)
-                label = "USER" if user else "ASST"
-                steps.append({
-                    "line": line, "pivot": user, "kind": "user" if user else "assistant",
-                    "text": f"[L{line} {label}] " + redact_text(text, extra_redact)[:660],
-                })
+                if user:
+                    step = user_step(line, text, extra_redact, strip_prefixes=strip_prefixes)
+                    if step is not None:
+                        meta["user_turns"] += 1
+                        steps.append(step)
+                else:
+                    steps.append(assistant_step(line, text, extra_redact))
             continue
         if kind == "turnaborted":
             record_turn(item.get("model_provider") or item.get("provider"), item.get("model"))
@@ -132,6 +185,8 @@ def _codex_steps(
         if kind == "commandexecution":
             command = item.get("command") or ""
             command = " ".join(map(str, command)) if isinstance(command, list) else str(command)
+            raw_summary = f"exec({command.replace(chr(10), ' ; ')})"
+            read_only = is_read_only_tool(raw_summary)
             summary = "exec(" + redact_text(command, extra_redact).replace("\n", " ; ")[:130] + ")"
             output = str(item.get("aggregatedOutput", item.get("aggregated_output")) or "")
             exit_code = item.get("exitCode", item.get("exit_code"))
@@ -141,6 +196,7 @@ def _codex_steps(
             special = matches_high_signal(command, extra_high_signal)
         elif kind == "mcptoolcall":
             summary = redact_text(f"{item.get('server') or 'mcp'}.{item.get('tool') or 'tool'}", extra_redact)[:130]
+            read_only = is_read_only_tool(summary)
             result = item.get("result")
             status = item.get("status")
             fields = json_object(result)
@@ -156,7 +212,7 @@ def _codex_steps(
             special = False
         elif kind == "error":
             record_turn(item.get("model_provider") or item.get("provider"), item.get("model"))
-            summary, output, is_error, special = "codex", str(item.get("message") or ""), True, False
+            summary, output, is_error, special, read_only = "codex", str(item.get("message") or ""), True, False, False
             meta["stop_anomalies"] += 1
         else:
             continue
@@ -166,14 +222,26 @@ def _codex_steps(
         step = {"line": line, "pivot": is_error, "text": f"[L{line} {label} {summary}]"}
         if is_error or special:
             step["kind"] = "tool_error" if is_error else "tool_special"
+            if not is_error:
+                step["read_only"] = read_only
             if output:
                 step["text"] += " " + redact_text(output, extra_redact)[:500 if is_error else 200]
         else:
-            step.update(kind="tool_ok", compact_ok=True)
+            step.update(kind="tool_ok", compact_ok=True, read_only=read_only)
         steps.append(step)
+    if start_line > 1 and steps and not had_in_window_assistant and (current_provider or current_model):
+        if current_provider:
+            observed_providers.add(current_provider)
+        if current_model:
+            observed_models.add(current_model)
+        model_turns.append((current_provider or None, current_model or None))
     meta["models"] = observed_models
     meta["providers"] = observed_providers
     meta["model_turns"] = model_turns
+    meta["saw_pre_window_user"] = saw_pre_window_user
+    meta["pre_window_read_streak"] = pre_window_read_streak
+    if pre_window_brief:
+        meta["brief_excerpt"] = pre_window_brief
     return meta, steps
 
 
@@ -203,6 +271,8 @@ def _codex_response_item(payload: dict, calls: dict[str, tuple[str, dict]]) -> t
 def _read_codex_rollout(
     path: Path, extra_redact: RegexPatterns | None, extra_high_signal: RegexPatterns = (), *,
     scope: Scope | None = None, models: Iterable[str] = (), providers: Iterable[str] = (),
+    strip_prefixes: RegexPatterns = (), start_line: int = 1, max_bytes: int | None = None,
+    prefetched_lines: list[bytes] | None = None,
 ) -> tuple[dict, list[dict]]:
     session = {}
     project = None
@@ -210,7 +280,7 @@ def _read_codex_rollout(
     calls: dict[str, tuple[str, dict]] = {}
     has_completed = False
     raw_lines = 0
-    for raw_lines, row in numbered_records(path):
+    for raw_lines, row in numbered_records(path, max_bytes=max_bytes, prefetched_lines=prefetched_lines):
         record_type = row.get("type")
         payload = json_object(row.get("payload"))
         if record_type == "session_meta" and payload and not session:
@@ -250,7 +320,12 @@ def _read_codex_rollout(
     if failures:
         rows.extend(failures)
         rows.sort(key=lambda row: row[0])
-    meta, steps = _codex_steps(rows, extra_redact, extra_high_signal, models=models, providers=providers)
+    meta, steps = _codex_steps(
+        rows, extra_redact, extra_high_signal, models=models, providers=providers,
+        strip_prefixes=strip_prefixes, start_line=start_line,
+    )
+    if calls and steps and steps[-1].get("kind") == "assistant":
+        steps[-1]["pending_tool"] = True
     source = session.get("thread_source")
     if not source and (session.get("source") == "subagent" or "subagent" in json_object(session.get("source"))):
         source = "subagent"
@@ -260,3 +335,38 @@ def _read_codex_rollout(
         include_clean=_codex_clean_thread(source, session.get("agent_role")),
     )
     return meta, steps
+
+
+def _read_codex_rollout_with_cursor(
+    path: Path,
+    scope: Scope,
+    *,
+    check_project: bool = False,
+    check_mtime: bool = True,
+    models: Iterable[str] = (),
+    providers: Iterable[str] = (),
+) -> tuple[dict, list[dict]] | None:
+    def _parse(
+        file_path: Path,
+        extra_redact: RegexPatterns | None,
+        extra_high_signal: RegexPatterns,
+        *,
+        strip_prefixes: RegexPatterns = (),
+        start_line: int = 1,
+        max_bytes: int | None = None,
+        prefetched_lines: list[bytes] | None = None,
+    ) -> tuple[dict, list[dict]]:
+        return _read_codex_rollout(
+            file_path,
+            extra_redact,
+            extra_high_signal,
+            scope=scope if check_project else None,
+            models=models,
+            providers=providers,
+            strip_prefixes=strip_prefixes,
+            start_line=start_line,
+            max_bytes=max_bytes,
+            prefetched_lines=prefetched_lines,
+        )
+
+    return parse_with_cursor(path, scope, _parse, check_min_lines=False, check_mtime=check_mtime)
