@@ -738,4 +738,8 @@ class SessionHistoryMiningTests(unittest.TestCase):
             self.assertEqual(db_sk["id"], "codex:work-demo:sub-aborted")
             self.assertTrue(db_sk["is_subagent"])
             self.assertEqual((db_sk["models"], db_sk["providers"], db_sk["stop_anomalies"]), (["db-model"], ["db-provider"], 1))
+            db_span, = [json.loads(line) for line in (out_db / "spans.jsonl").read_text(encoding="utf-8").splitlines()]
+            shown_db, _ = self._run("history", "show", "--spans", str(out_db / "spans.jsonl"), db_span["id"])
+            self.assertIn("1\tturnAborted\t", shown_db)
+            self.assertIn("interrupted", shown_db)
 

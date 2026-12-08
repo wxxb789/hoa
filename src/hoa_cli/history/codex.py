@@ -1,5 +1,6 @@
 """Extract Codex sessions from rollouts or the local SQLite history stores."""
 
+import json
 import sqlite3
 import sys
 from collections.abc import Iterator
@@ -37,6 +38,23 @@ def _open_codex_db(stack: ExitStack, path: Path) -> sqlite3.Connection:
     return stack.enter_context(closing(sqlite3.connect(uri + "&immutable=1", uri=True)))
 
 
+def _has_thread_turns(db: sqlite3.Connection) -> bool:
+    return bool(
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_turns'"
+        ).fetchone()
+    )
+
+
+def _turn_anomaly_row(
+    ord_start: object, ord_end: object, status: object, err_json: object, *, as_json: bool = False,
+) -> tuple[int, str, object]:
+    ordinal = int(ord_end if ord_end is not None else (ord_start or 0))
+    kind = "turnAborted" if status in ("interrupted", "aborted") and not err_json else "turnFailed"
+    payload = {"reason": status or "aborted"} if kind == "turnAborted" else {"error": err_json or status or "failed"}
+    return ordinal, kind, (json.dumps(payload, ensure_ascii=False) if as_json else payload)
+
+
 def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_subagents: bool = False) -> dict:
     coverage = dict(root=str(root), status="available", included_threads=0, skipped_threads=0,
                     jsonl_backed=0, sqlite_backed=0)
@@ -68,11 +86,7 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
             cols = {row[1] for row in state.execute("PRAGMA table_info(threads)")}
             model_expr = "model" if "model" in cols else "NULL"
             provider_expr = "model_provider" if "model_provider" in cols else "NULL"
-            has_thread_turns = bool(
-                history.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_turns'"
-                ).fetchone()
-            )
+            has_thread_turns = _has_thread_turns(history)
             pending: dict[str, tuple[str, bool, bool, str | None, str | None]] = {}
             since_clause, params = ("WHERE updated_at >= ? ", (scope.since.timestamp(),)) if scope.since else ("", ())
             for tid, cwd, rollout_path, source, role, row_model, row_provider in state.execute(
@@ -109,10 +123,8 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
                         "ORDER BY thread_id, rollout_ordinal ASC",
                         batch,
                     ):
-                        ordinal = int(ord_end if ord_end is not None else (ord_start or 0))
-                        kind = "turnAborted" if status in ("interrupted", "aborted") and not err_json else "turnFailed"
-                        payload = {"reason": status or "aborted"} if kind == "turnAborted" else {"error": err_json or status or "failed"}
-                        turn_anomalies.setdefault(tid, []).append((ordinal, kind, payload))
+                        ordinal, kind, payload = _turn_anomaly_row(ord_start, ord_end, status, err_json)
+                        turn_anomalies.setdefault(tid, []).append((ordinal, kind, payload))  # type: ignore[arg-type]
                 rows = history.execute(
                     "SELECT thread_id, rollout_ordinal, item_type, item_json FROM thread_items "
                     f"WHERE thread_id IN ({placeholders}) ORDER BY thread_id, rollout_ordinal ASC", batch,
@@ -204,8 +216,21 @@ def extract_codex_memories(root: Path, scope: Scope) -> tuple[dict, list[dict]]:
 
 def read_codex_evidence(path: Path, thread_id: str, start: int, end: int) -> Iterator[tuple[int, str, str]]:
     with ExitStack() as stack:
-        yield from _open_codex_db(stack, path).execute(
+        db = _open_codex_db(stack, path)
+        rows = list(db.execute(
             "SELECT rollout_ordinal, item_type, item_json FROM thread_items "
             "WHERE thread_id = ? AND rollout_ordinal BETWEEN ? AND ? ORDER BY rollout_ordinal",
             (thread_id, start, end),
-        )
+        ))
+        if _has_thread_turns(db):
+            for ord_start, ord_end, status, err_json in db.execute(
+                "SELECT rollout_ordinal, rollout_end_ordinal, status, error_json FROM thread_turns "
+                "WHERE thread_id = ? AND COALESCE(rollout_end_ordinal, rollout_ordinal, 0) BETWEEN ? AND ? "
+                "AND (status IN ('failed', 'interrupted', 'aborted') OR error_json IS NOT NULL) "
+                "ORDER BY COALESCE(rollout_end_ordinal, rollout_ordinal, 0) ASC",
+                (thread_id, start, end),
+            ):
+                ordinal, kind, item_json = _turn_anomaly_row(ord_start, ord_end, status, err_json, as_json=True)
+                rows.append((ordinal, kind, str(item_json)))
+            rows.sort(key=itemgetter(0))
+        yield from rows
