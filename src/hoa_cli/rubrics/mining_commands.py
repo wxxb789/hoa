@@ -287,7 +287,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     filter_cmd.add_argument("--min-durability", type=float, default=0.225, help="minimum normalized durability score")
     filter_cmd.add_argument("--max-clean", type=float, default=0.80, help="retain when routine probability is below this")
     filter_cmd.add_argument("--strict", action="store_true",
-                            help="require (anomaly AND durability) OR correction OR hook_errors for stronger L0 pruning")
+                            help="require (anomaly AND durability) OR correction OR hook_errors OR negative external outcomes for stronger L0 pruning")
     filter_cmd.add_argument("--output", type=Path, required=True, help="filtered spans JSONL output")
     filter_cmd.set_defaults(func=_filter)
 

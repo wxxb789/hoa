@@ -129,12 +129,24 @@ def judge_records(
         rows.append(out_row)
     return rows
 
+
+def _has_negative_external_outcome(record: dict) -> bool:
+    outcomes = record.get("external_outcomes")
+    if not isinstance(outcomes, list):
+        return False
+    return any(isinstance(item, dict) and item.get("is_negative") is True for item in outcomes)
+
+
 def filter_spans(l0_rows: list[dict], spans: Iterable[dict], stage_cfg: dict, *, include_non_pivot: bool = False
                  , min_anomaly: float = 0.20, min_correction: float = 0.20,
                  min_durability: float = 0.225, max_clean: float = 0.80,
                  strict: bool = False) -> tuple[list[dict], dict]:
     score_name = stage_cfg["score_question"]
     question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
+    all_spans = list(spans)
+    external_negative_sessions = {
+        span["session_id"] for span in all_spans if _has_negative_external_outcome(span)
+    }
     surviving = set()
     refusals = set()
     failed = set()
@@ -143,6 +155,7 @@ def filter_spans(l0_rows: list[dict], spans: Iterable[dict], stage_cfg: dict, *,
     for row in l0_rows:
         sid, judgment = row["id"], row.get("judgment") or {}
         seen_l0.add(sid)
+        has_external_negative = sid in external_negative_sessions or _has_negative_external_outcome(row)
         status = _status(judgment)
         if status is not None:
             surviving.add(sid)
@@ -169,6 +182,7 @@ def filter_spans(l0_rows: list[dict], spans: Iterable[dict], stage_cfg: dict, *,
                 (anomaly >= min_anomaly and durability >= min_durability)
                 or correction >= min_correction
                 or row.get("hook_errors", 0) > 0
+                or has_external_negative
             )
         else:
             keep = (
@@ -178,12 +192,12 @@ def filter_spans(l0_rows: list[dict], spans: Iterable[dict], stage_cfg: dict, *,
                 or (has_clean_dist and clean < max_clean)
                 or (not has_clean_dist)
                 or row.get("hook_errors", 0) > 0
+                or has_external_negative
             )
         if keep:
             surviving.add(sid)
         else:
             pruned.append((round(max(anomaly, durability), 4), round(1.0 - clean, 4), sid))
-    all_spans = list(spans)
     missing_l0_sessions = {span["session_id"] for span in all_spans if span["session_id"] not in seen_l0}
     surviving.update(missing_l0_sessions)
     selected = [

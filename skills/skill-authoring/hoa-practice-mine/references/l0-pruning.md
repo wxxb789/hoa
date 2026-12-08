@@ -21,9 +21,11 @@ hoa mine filter-spans \
 Retain sessions with `anomaly_probe >= 0.20`, `user_correction_probe >= 0.20`,
 raw `durability >= 0.45` (`>= 0.225` normalized for the bundled L0 scale),
 `p_clean < 0.80` (`routine_clean` and `one_off_code_bug` probability mass),
-or non-zero `hook_errors`. On large backlogs where the loose OR retains too many
-sessions, pass `--strict` (requiring `(anomaly AND durability) OR correction OR
-hook_errors`) and tune `--min-anomaly` / `--min-durability` / `--min-correction`.
+non-zero `hook_errors`, or any attached negative `external_outcomes` entry (on
+either the L0 skeleton or a session span). On large backlogs where the loose OR
+retains too many sessions, pass `--strict` (requiring `(anomaly AND durability)
+OR correction OR hook_errors OR negative external_outcomes`) and tune
+`--min-anomaly` / `--min-durability` / `--min-correction`.
 `filter-spans` fails open for model refusals, request failures, sessions missing from the
 L0 ledger, and missing choice probability distributions: it keeps those sessions eligible
 for pivot selection and reports `l0_refusal_sessions`, `l0_failed_sessions`,

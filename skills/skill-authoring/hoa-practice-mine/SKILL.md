@@ -8,7 +8,7 @@ description: >-
   and rubric-tune for iterative rubric refinement.
 disable-model-invocation: true
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "mine local session history and memory stores for reusable guardrails and unknown unknowns using a decision model"
@@ -79,6 +79,7 @@ its invocation options are in the extraction runbook.
 | When to read | Reference |
 |---|---|
 | Before extracting, resuming from a history cursor, or setting up the CLI for any stage | [Extract](references/extract.md) |
+| When running a model-specific delegation audit (external outcome join, dual-judge contrast, breach tracking, playbook governance) | [Delegation audit](references/delegation-audit.md) |
 | When using a selected history source; skip adapters for sources not in scope | [Claude Code](references/sources/claude-code.md), [OMP](references/sources/omp.md), [Pi](references/sources/pi.md), [Codex](references/sources/codex.md) |
 | Before scoring skeletons, selecting pivots, or auditing pruned sessions | [L0 pruning](references/l0-pruning.md) |
 | Before scoring L1 spans, inspecting residuals, or checking a rubric revision | [L1 residuals](references/l1-residuals.md) |

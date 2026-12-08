@@ -6,6 +6,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from .enrich import enrich_history
 from .steps import DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK
 from .trajectory import DEFAULT_MAX_SPAN_CHARS, SpanNotFound, extract_all, show_evidence
 
@@ -49,6 +50,19 @@ def _show(args: argparse.Namespace) -> int:
     except SpanNotFound as exc:
         print(f"show: {exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _enrich(args: argparse.Namespace) -> int:
+    summary = enrich_history(
+        args.spans,
+        args.outcomes,
+        args.out,
+        skeletons_path=args.skeletons,
+        skeletons_out_path=args.skeletons_out,
+        redact_regexes=args.redact_regex or (),
+    )
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -114,3 +128,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                       help="raw JSONL lines or readable user/assistant/error text (default: raw)")
     show.add_argument("ids", nargs="+", help="span ids, as printed in residual pools and scored ledgers")
     show.set_defaults(func=_show)
+
+    enrich = history.add_parser("enrich", help="join external review/CI/orchestration outcomes onto extracted spans")
+    enrich.add_argument("--spans", type=Path, required=True, help="input spans JSONL (for example spans.jsonl)")
+    enrich.add_argument("--outcomes", type=Path, required=True, help="external outcomes JSONL")
+    enrich.add_argument("--out", type=Path, required=True, help="output enriched spans JSONL")
+    enrich.add_argument("--skeletons", type=Path, help="optional input skeletons JSONL to enrich alongside spans")
+    enrich.add_argument("--skeletons-out", type=Path, help="output enriched skeletons JSONL (requires --skeletons)")
+    enrich.add_argument("--redact-regex", action="append", help="extra regex to redact from outcome text before output")
+    enrich.set_defaults(func=_enrich)

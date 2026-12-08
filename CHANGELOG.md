@@ -6,6 +6,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-08
 
+- `hoa history enrich`: add external outcome enrichment (`--spans`,
+  `--outcomes`, `--out`, optional `--skeletons` / `--skeletons-out`, and
+  `--redact-regex`) joining platform-agnostic PR review, CI, and orchestration
+  verdicts by multi-field AND `join_key` (`session_id`, `branch`, `pr`,
+  `commit`, `task_id`, `repo`, `project`) onto each matched session's final
+  settlement span with redacted `[EXTERNAL_OUTCOME]` blocks, structured
+  `external_outcomes` metadata, and negative-outcome `has_pivot` promotion.
+  `hoa-practice-mine` (rev 10 -> 11) adds the end-to-end Model-Specific
+  Delegation Audit reference (`references/delegation-audit.md`).
 - `hoa decide`: add concurrent batch JSONL mode (`--input-jsonl`,
   `--output-jsonl`, `--cache-dir`, `--concurrency`, `--text-field`,
   `--id-field`, optional `--max-chars` with no default truncation) backed by
