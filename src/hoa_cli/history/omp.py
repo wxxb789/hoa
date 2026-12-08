@@ -1,11 +1,20 @@
-"""Extract OMP sessions, retaining parent links and tool failure evidence."""
+"""Extract OMP and Pi sessions, retaining parent links, models, and stop anomalies."""
 
 import json
 from pathlib import Path
 
 from .redact import OMP_REMINDER_RE, RegexPatterns, _summarize_tool, _text_blocks
 from .sources import EmitSession, Scope, numbered_records, project_dirs, project_logs
-from .steps import assistant_step, tool_result_step, user_step
+from .steps import assistant_step, assistant_stop_step, split_model_identity, stop_note, tool_result_step, user_step
+
+OMP_NON_SESSION_FILES = frozenset({"changes.jsonl"})
+
+
+def _model_change_identity(record: dict) -> tuple[str, str]:
+    """Read both harness shapes: Pi ``provider`` + ``modelId``, OMP ``model: "provider/id"``."""
+    provider = str(record.get("provider") or "")
+    model = str(record.get("modelId") or record.get("model") or "")
+    return split_model_identity(provider, model)
 
 
 def parse_omp_steps(
@@ -13,8 +22,13 @@ def parse_omp_steps(
 ) -> tuple[dict, list[dict]]:
     tool_calls: dict[str, tuple[int, str]] = {}
     steps: list[dict] = []
-    raw_lines = user_turns = tool_errors = 0
+    raw_lines = user_turns = tool_errors = stop_anomalies = 0
     parent_session = None
+    models: set[str] = set()
+    providers: set[str] = set()
+    thinking_levels: set[str] = set()
+    model_turns: list[tuple[str | None, str | None]] = []
+    changed_provider = changed_model = ""
 
     for raw_lines, record in numbered_records(path):
         line = raw_lines
@@ -22,6 +36,17 @@ def parse_omp_steps(
         if record_type == "session":
             if parent := record.get("parentSession"):
                 parent_session = str(parent)
+            continue
+        if record_type == "model_change":
+            changed_provider, changed_model = _model_change_identity(record)
+            if changed_provider:
+                providers.add(changed_provider)
+            if changed_model:
+                models.add(changed_model)
+            continue
+        if record_type == "thinking_level_change":
+            if level := str(record.get("thinkingLevel") or "").strip():
+                thinking_levels.add(level)
             continue
         if record_type != "message" or not isinstance(message := record.get("message"), dict):
             continue
@@ -34,20 +59,48 @@ def parse_omp_steps(
             if text:
                 steps.append(user_step(line, text, extra_redact))
                 user_turns += 1
-        elif role == "assistant" and isinstance(content, list):
-            for block in (block for block in content if isinstance(block, dict)):
-                kind = block.get("type")
-                if kind == "toolCall" and (call_id := str(block.get("id") or "")):
-                    name = str(block.get("name") or "tool")
-                    args = block.get("arguments")
-                    if isinstance(args, str):
-                        try:
-                            args = json.loads(args)
-                        except json.JSONDecodeError:
-                            args = {}
-                    tool_calls[call_id] = (line, _summarize_tool(name, args or {}))
-                elif kind == "text" and (text := str(block.get("text", "")).strip()):
-                    steps.append(assistant_step(line, text, extra_redact))
+        elif role == "assistant":
+            msg_provider, msg_model = split_model_identity(
+                str(message.get("provider") or ""),
+                str(message.get("model") or message.get("modelId") or ""),
+            )
+            provider = msg_provider or (changed_provider if not msg_model or msg_model == changed_model else "")
+            model = msg_model or (changed_model if not msg_provider or msg_provider == changed_provider else "")
+            if provider:
+                providers.add(provider)
+            if model:
+                models.add(model)
+            if level := str(message.get("thinkingLevel") or "").strip():
+                thinking_levels.add(level)
+            if provider or model:
+                model_turns.append((provider or None, model or None))
+            note = stop_note(
+                str(message.get("stopReason") or ""), str(message.get("errorMessage") or ""), extra_redact,
+            )
+            anomalous = bool(note)
+            stop_anomalies += int(anomalous)
+            text_emitted = False
+            if isinstance(content, str):
+                if text := content.strip():
+                    steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
+                    text_emitted = True
+            elif isinstance(content, list):
+                for block in (block for block in content if isinstance(block, dict)):
+                    kind = block.get("type")
+                    if kind == "toolCall" and (call_id := str(block.get("id") or "")):
+                        name = str(block.get("name") or "tool")
+                        args = block.get("arguments")
+                        if isinstance(args, str):
+                            try:
+                                args = json.loads(args)
+                            except json.JSONDecodeError:
+                                args = {}
+                        tool_calls[call_id] = (line, _summarize_tool(name, args or {}))
+                    elif kind == "text" and (text := str(block.get("text", "")).strip()):
+                        steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
+                        text_emitted = True
+            if anomalous and not text_emitted:
+                steps.append(assistant_stop_step(line, note))
         elif role == "toolResult":
             call_id = str(message.get("toolCallId") or "")
             name = str(message.get("toolName") or "tool")
@@ -59,13 +112,39 @@ def parse_omp_steps(
 
     return {
         "raw_lines": raw_lines, "user_turns": user_turns, "tool_errors": tool_errors,
-        "hook_errors": 0, "parent_session": parent_session,
+        "hook_errors": 0, "parent_session": parent_session, "models": models,
+        "providers": providers, "thinking_levels": thinking_levels,
+        "model_turns": model_turns, "stop_anomalies": stop_anomalies,
     }, steps
 
 
-def extract_omp_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
+def _extract_agent_root(
+    root: Path, scope: Scope, emit: EmitSession, *, runtime: str, prefix: str,
+    nested: bool, exclude: frozenset[str],
+) -> dict:
     coverage, projects = project_dirs(root, scope)
     for project in projects:
-        for path, meta, steps in project_logs(project, scope, parse_omp_steps):
-            emit(f"omp:{project.name}:{path.stem}", "omp", project.name, str(path), meta, steps)
+        for path, meta, steps in project_logs(
+            project, scope, parse_omp_steps, nested=nested, exclude=exclude,
+        ):
+            relative = path.relative_to(project).with_suffix("")
+            meta["is_subagent"] = len(relative.parts) > 1
+            if meta["is_subagent"] and not meta.get("parent_session"):
+                candidate_parent = path.parent.with_name(f"{path.parent.name}.jsonl")
+                if candidate_parent.is_file():
+                    meta["parent_session"] = str(candidate_parent)
+            session_id = ":".join((prefix, project.name, *relative.parts))
+            emit(session_id, runtime, project.name, str(path), meta, steps)
     return coverage
+
+
+def extract_omp_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
+    return _extract_agent_root(
+        root, scope, emit, runtime="omp", prefix="omp", nested=True, exclude=OMP_NON_SESSION_FILES,
+    )
+
+
+def extract_pi_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
+    return _extract_agent_root(
+        root, scope, emit, runtime="pi", prefix="pi", nested=False, exclude=frozenset(),
+    )

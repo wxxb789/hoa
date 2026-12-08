@@ -11,6 +11,7 @@ Read only the adapters for the sources you intend to mine:
 |---|---|
 | Claude Code projects, failed workflow subagents, or project memories | [Claude Code](sources/claude-code.md) |
 | OMP sessions or branched continuations | [OMP](sources/omp.md) |
+| Pi sessions | [Pi](sources/pi.md) |
 | Codex rollouts, SQLite history, subagents, or memories | [Codex](sources/codex.md) |
 
 Supply only the roots in scope. Use `--allow-regex '<pattern>'` and/or
@@ -31,6 +32,7 @@ OUT="<scratch-dir>"   # outside the worktree or confirmed gitignored
 hoa history extract \
   --claude-root "<claude-projects-root>" \
   --omp-root "<omp-sessions-root>" \
+  --pi-root "<pi-sessions-root>" \
   --codex-root "<codex-history-root>" \
   --include-memories \
   --cursor-file "$OUT/extract-cursor.txt" \
@@ -40,7 +42,15 @@ hoa history extract \
 
 Remove flags for any source you are not mining. Omit `--include-memories` when
 project memories are not in scope. `--min-lines 12` skips short Claude Code and
-OMP main JSONL sessions up front, including one-turn probes.
+OMP/Pi JSONL sessions up front, including one-turn probes.
+
+OMP discovery includes nested subagent sessions under
+`<project>/<session-dir>/*.jsonl` (except `changes.jsonl`) and marks them
+`is_subagent: true`. Every source records `models`, `providers`, and
+`stop_anomalies` per session and per span; abnormal assistant stops are pivots.
+Use repeatable `--model-regex` and `--provider-regex` to keep only sessions with
+at least one assistant turn matching those patterns; omitted filters change
+nothing.
 
 For a follow-up run, add `--since <ISO date>` to keep only sessions active since
 then (JSONL file modification time; `threads.updated_at` for database-backed

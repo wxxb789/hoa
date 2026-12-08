@@ -440,3 +440,306 @@ class SessionHistoryMiningTests(unittest.TestCase):
             _, stderr = self._run("history", "show", "--spans", str(out / "spans.jsonl"), "nope@L1-2", expected=1)
             self.assertIn("nope@L1-2", stderr)
 
+    def test_pi_adapter_omp_subagents_and_stop_anomalies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            pi_project = tmp / "pi" / "--C--repos-demo--"
+            pi_project.mkdir(parents=True)
+            (pi_project / "pi1.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session", "id": "pi1", "cwd": "/work/demo"}),
+                    json.dumps({"type": "model_change", "provider": "local", "modelId": "small-model"}),
+                    json.dumps({"type": "message", "message": {"role": "user", "content": "Fix the build"}}),
+                    json.dumps({"type": "message", "message": {
+                        "role": "assistant", "provider": "local", "model": "small-model",
+                        "stopReason": "length", "thinkingLevel": "high",
+                        "content": [{"type": "text", "text": "Partial plan"}],
+                    }}),
+                    json.dumps({"type": "message", "message": {
+                        "role": "assistant", "provider": "hosted", "model": "big-model",
+                        "stopReason": "stop", "content": [{"type": "text", "text": "Finished"}],
+                    }}),
+                    json.dumps({"type": "message", "message": {
+                        "role": "assistant", "provider": "hosted", "model": "/models/big-model",
+                        "stopReason": "aborted", "errorMessage": "interrupted by caller",
+                        "content": [{"type": "toolCall", "id": "tc1", "name": "bash", "arguments": {"command": "echo hi"}}],
+                    }}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+
+            omp_project = tmp / "omp" / "--C--repos-demo--"
+            session = omp_project / "2026-01-01T12-00-00.123Z_abc"
+            session.mkdir(parents=True)
+            main = omp_project / "2026-01-01T12-00-00.123Z_abc.jsonl"
+            main.write_text(
+                "\n".join([
+                    json.dumps({"type": "session", "id": "abc", "cwd": "/work/demo"}),
+                    json.dumps({"type": "model_change", "model": "acme/deep-model"}),
+                    json.dumps({"type": "message", "message": {"role": "user", "content": "Review it"}}),
+                    json.dumps({"type": "message", "message": {
+                        "role": "assistant", "provider": "acme", "model": "deep-model",
+                        "stopReason": "stop", "content": [{"type": "text", "text": "Reviewed"}],
+                    }}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (session / "Reviewer.Judge.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session", "parentSession": str(main)}),
+                    json.dumps({"type": "model_change", "model": "acme/deep-model"}),
+                    json.dumps({"type": "message", "message": {"role": "user", "content": "Subtask"}}),
+                    json.dumps({"type": "message", "message": {
+                        "role": "assistant", "provider": "acme", "model": "deep-model",
+                        "stopReason": "error", "errorMessage": "context window exceeded",
+                        "content": "Subtask failed",
+                    }}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            nested_child_dir = session / "Reviewer.Judge"
+            nested_child_dir.mkdir(parents=True)
+            (nested_child_dir / "Leaf.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session"}),
+                    json.dumps({"type": "model_change", "model": "acme/judge-model"}),
+                    json.dumps({"type": "message", "message": {"role": "user", "content": "Deep subtask"}}),
+                    json.dumps({"type": "message", "message": {
+                        "role": "assistant", "stopReason": "stop",
+                        "content": [{"type": "text", "text": "Judged"}],
+                    }}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (session / "changes.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session"}),
+                    json.dumps({"type": "message", "message": {"role": "user", "content": "CHANGES_NOISE"}}),
+                    json.dumps({"type": "message", "message": {"role": "assistant", "content": [
+                        {"type": "text", "text": "CHANGES_NOISE"},
+                    ]}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+
+            out = tmp / "out"
+            stdout, _ = self._run(
+                "history", "extract", "--pi-root", str(tmp / "pi"), "--omp-root", str(tmp / "omp"),
+                "--out-dir", str(out),
+            )
+            manifest = json.loads(stdout)
+            self.assertEqual(manifest["skeleton_count"], 4)
+            self.assertEqual(manifest["filtered_session_count"], 0)
+            skeletons = {
+                row["id"]: row
+                for row in map(json.loads, (out / "skeletons.jsonl").read_text(encoding="utf-8").splitlines())
+            }
+            spans = [json.loads(line) for line in (out / "spans.jsonl").read_text(encoding="utf-8").splitlines()]
+
+            pi = skeletons["pi:--C--repos-demo--:pi1"]
+            self.assertEqual(
+                (pi["models"], pi["providers"]),
+                (["/models/big-model", "big-model", "small-model"], ["hosted", "local"]),
+            )
+            self.assertEqual(pi["thinking_levels"], ["high"])
+            self.assertEqual(pi["stop_anomalies"], 2)
+            self.assertIn("stop=length", pi["text"])
+            self.assertIn("[L6 ASST_STOP stop=aborted: interrupted by caller]", pi["text"])
+            pi_span = next(span for span in spans if span["session_id"] == pi["id"])
+            self.assertTrue(pi_span["has_pivot"])
+            self.assertEqual(
+                (pi_span["models"], pi_span["stop_anomalies"]),
+                (["/models/big-model", "big-model", "small-model"], 2),
+            )
+
+            main_sk = skeletons["omp:--C--repos-demo--:2026-01-01T12-00-00.123Z_abc"]
+            self.assertFalse(main_sk["is_subagent"])
+            self.assertIsNone(main_sk["parent_session"])
+            self.assertEqual((main_sk["models"], main_sk["providers"]), (["deep-model"], ["acme"]))
+
+            sub_sk = skeletons["omp:--C--repos-demo--:2026-01-01T12-00-00.123Z_abc:Reviewer.Judge"]
+            self.assertTrue(sub_sk["is_subagent"])
+            self.assertEqual(sub_sk["parent_session"], str(main))
+            self.assertEqual(sub_sk["stop_anomalies"], 1)
+            self.assertIn("stop=error", sub_sk["text"])
+            self.assertIn("context window exceeded", sub_sk["text"])
+            self.assertIn("Subtask failed", sub_sk["text"])
+            sub_span = next(span for span in spans if span["session_id"] == sub_sk["id"])
+            self.assertTrue(sub_span["is_subagent"])
+            self.assertTrue(sub_span["has_pivot"])
+
+            deep_sk = skeletons["omp:--C--repos-demo--:2026-01-01T12-00-00.123Z_abc:Reviewer.Judge:Leaf"]
+            self.assertTrue(deep_sk["is_subagent"])
+            self.assertEqual(deep_sk["parent_session"], str(session / "Reviewer.Judge.jsonl"))
+            self.assertEqual((deep_sk["models"], deep_sk["providers"]), (["judge-model"], ["acme"]))
+            self.assertNotIn("CHANGES_NOISE", (out / "skeletons.jsonl").read_text(encoding="utf-8"))
+
+            readable, _ = self._run("history", "show", "--spans", str(out / "spans.jsonl"), "--format", "readable", pi_span["id"])
+            self.assertIn("[ASST_STOP stop=aborted] (interrupted by caller)", readable)
+
+    def test_model_and_provider_regex_filters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            project = tmp / "omp" / "proj"
+            project.mkdir(parents=True)
+            for name, provider, model in (("small", "acme", "small-model"), ("big", "hosted", "big-model")):
+                (project / f"{name}.jsonl").write_text(
+                    "\n".join([
+                        json.dumps({"type": "session", "id": name}),
+                        json.dumps({"type": "message", "message": {"role": "user", "content": f"Run {name}"}}),
+                        json.dumps({"type": "message", "message": {
+                            "role": "assistant", "provider": provider, "model": model,
+                            "stopReason": "stop", "content": [{"type": "text", "text": f"Done {name}"}],
+                        }}),
+                    ]) + "\n",
+                    encoding="utf-8",
+                )
+            # Mixed-turn session: model_change(acme/small-model) then assistant(model="other-model") without provider
+            (project / "mixed.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session", "id": "mixed"}),
+                    json.dumps({"type": "model_change", "model": "acme/small-model"}),
+                    json.dumps({"type": "message", "message": {"role": "user", "content": "Run mixed"}}),
+                    json.dumps({"type": "message", "message": {
+                        "role": "assistant", "model": "other-model",
+                        "stopReason": "stop", "content": [{"type": "text", "text": "Done mixed"}],
+                    }}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+
+            def extract(out_name: str, *filters: str) -> tuple[dict, list[str]]:
+                out = tmp / out_name
+                stdout, _ = self._run(
+                    "history", "extract", "--omp-root", str(tmp / "omp"), "--out-dir", str(out), *filters,
+                )
+                ids = [
+                    json.loads(line)["id"]
+                    for line in (out / "skeletons.jsonl").read_text(encoding="utf-8").splitlines()
+                ]
+                return json.loads(stdout), ids
+
+            manifest, ids = extract("all")
+            self.assertEqual((manifest["skeleton_count"], ids), (3, ["omp:proj:big", "omp:proj:mixed", "omp:proj:small"]))
+            self.assertEqual(manifest["filtered_session_count"], 0)
+
+            manifest, ids = extract("model", "--model-regex", "small")
+            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (1, 2, ["omp:proj:small"]))
+
+            manifest, ids = extract("provider", "--provider-regex", "hosted")
+            self.assertEqual((manifest["skeleton_count"], ids), (1, ["omp:proj:big"]))
+
+            manifest, ids = extract("both", "--model-regex", "small", "--provider-regex", "hosted")
+            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (0, 3, []))
+
+            # Stale provider from model_change must not cross-pair with a different model turn
+            manifest, ids = extract("no-stale-pair", "--model-regex", "other-model", "--provider-regex", "acme")
+            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (0, 3, []))
+
+            manifest, ids = extract("repeat", "--model-regex", "small", "--model-regex", "big")
+            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (2, 1, ["omp:proj:big", "omp:proj:small"]))
+
+            # Missing provider on a turn must not satisfy --provider-regex '.*'
+            manifest, ids = extract("require-present-provider", "--model-regex", "other-model", "--provider-regex", ".*")
+            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (0, 3, []))
+
+    def test_claude_and_codex_model_and_stop_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            claude = tmp / "claude" / "proj"
+            claude.mkdir(parents=True)
+            (claude / "c1.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "user", "message": {"role": "user", "content": "Run checks"}}),
+                    json.dumps({"type": "assistant", "message": {
+                        "role": "assistant", "model": "proxy/claude-x", "stop_reason": "max_tokens",
+                        "content": [{"type": "text", "text": "Truncated answer"}],
+                    }}),
+                    json.dumps({"type": "system", "subtype": "turn_aborted", "content": "user interrupted"}),
+                    json.dumps({"type": "assistant", "message": {
+                        "role": "assistant", "model": "claude-x", "stop_reason": "end_turn",
+                        "content": [{"type": "text", "text": "Done"}],
+                    }, "error": {"type": "rate_limit_error", "message": "429"}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            codex = tmp / "codex"
+            codex.mkdir()
+            (codex / "rollout-one.jsonl").write_text(
+                "\n".join([
+                    json.dumps({"type": "session_meta", "payload": {
+                        "id": "one", "cwd": "/work/demo", "model_provider": "gateway",
+                    }}),
+                    json.dumps({"type": "turn_context", "payload": {"model": "codex-model"}}),
+                    json.dumps({"type": "event_msg", "payload": {
+                        "type": "item_completed", "item": {"type": "UserMessage", "text": "Run checks"},
+                    }}),
+                    json.dumps({"type": "event_msg", "payload": {
+                        "type": "item_completed", "item": {"type": "AgentMessage", "text": "Done"},
+                    }}),
+                    json.dumps({"type": "event_msg", "payload": {"type": "error", "message": "stream failed"}}),
+                    json.dumps({"type": "event_msg", "payload": {"type": "turn_aborted", "reason": "interrupted"}}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+
+            out = tmp / "out"
+            self._run(
+                "history", "extract", "--claude-root", str(tmp / "claude"), "--codex-root", str(codex),
+                "--redact-regex", "gateway", "--out-dir", str(out),
+            )
+            skeletons = {
+                row["id"]: row
+                for row in map(json.loads, (out / "skeletons.jsonl").read_text(encoding="utf-8").splitlines())
+            }
+            spans = [json.loads(line) for line in (out / "spans.jsonl").read_text(encoding="utf-8").splitlines()]
+
+            claude_sk = skeletons["claude:proj:c1"]
+            self.assertEqual((claude_sk["models"], claude_sk["providers"], claude_sk["stop_anomalies"]), (["claude-x"], ["proxy"], 3))
+            self.assertIn("stop=max_tokens", claude_sk["text"])
+            self.assertIn("429", claude_sk["text"])
+            self.assertTrue(next(span for span in spans if span["session_id"] == claude_sk["id"])["has_pivot"])
+
+            codex_sk = skeletons["codex:work-demo:one"]
+            self.assertEqual((codex_sk["models"], codex_sk["providers"]), (["codex-model"], ["<REDACTED_SCOPE>"]))
+            self.assertNotIn("gateway", codex_sk["text"])
+            self.assertEqual(codex_sk["stop_anomalies"], 2)
+            self.assertIn("ASST_STOP stop=aborted: interrupted", codex_sk["text"])
+
+            # SQLite-backed Codex thread with model/model_provider columns and thread_turns abort on a subagent
+            codex_db = tmp / "codex_db"
+            codex_db.mkdir()
+            with closing(sqlite3.connect(codex_db / "state_5.sqlite")) as db, db:
+                db.execute(
+                    "CREATE TABLE threads (id TEXT, cwd TEXT, rollout_path TEXT, thread_source TEXT, agent_role TEXT, model TEXT, model_provider TEXT)"
+                )
+                db.execute(
+                    "INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    ("sub-aborted", "/work/demo", None, "subagent", "explorer", "db-model", "db-provider"),
+                )
+            with closing(sqlite3.connect(codex_db / "thread_history_1.sqlite")) as db, db:
+                db.execute("CREATE TABLE thread_items (thread_id TEXT, rollout_ordinal INTEGER, item_type TEXT, item_json TEXT)")
+                db.execute(
+                    "CREATE TABLE thread_turns (thread_id TEXT, turn_id TEXT, rollout_ordinal INTEGER, rollout_end_ordinal INTEGER, status TEXT, error_json TEXT)"
+                )
+                db.executemany("INSERT INTO thread_items VALUES (?, ?, ?, ?)", [
+                    ("sub-aborted", 0, "userMessage", json.dumps({"text": "Check"})),
+                ])
+                db.executemany("INSERT INTO thread_turns VALUES (?, ?, ?, ?, ?, ?)", [
+                    ("sub-aborted", "t1", 0, 1, "interrupted", None),
+                ])
+            out_db = tmp / "out_db"
+            self._run(
+                "history", "extract", "--codex-root", str(codex_db),
+                "--model-regex", "db-model", "--provider-regex", "db-provider",
+                "--out-dir", str(out_db),
+            )
+            db_sk, = [json.loads(line) for line in (out_db / "skeletons.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(db_sk["id"], "codex:work-demo:sub-aborted")
+            self.assertTrue(db_sk["is_subagent"])
+            self.assertEqual((db_sk["models"], db_sk["providers"], db_sk["stop_anomalies"]), (["db-model"], ["db-provider"], 1))
+            db_span, = [json.loads(line) for line in (out_db / "spans.jsonl").read_text(encoding="utf-8").splitlines()]
+            shown_db, _ = self._run("history", "show", "--spans", str(out_db / "spans.jsonl"), db_span["id"])
+            self.assertIn("1\tturnAborted\t", shown_db)
+            self.assertIn("interrupted", shown_db)
+

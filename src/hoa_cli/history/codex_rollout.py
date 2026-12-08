@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .redact import CODEX_FRAME_RE, EXIT_ERR_RE, RegexPatterns, matches_high_signal, redact_text
 from .sources import Scope, json_object, numbered_records
+from .steps import assistant_stop_step, split_model_identity, stop_note
 
 
 def _codex_project(cwd: str | None, scope: Scope) -> str | None:
@@ -39,18 +40,69 @@ def _codex_message(content: object, *, user: bool) -> str:
 
 def _codex_steps(
     rows: Iterable[tuple[int, str, object]], extra_redact: RegexPatterns | None,
-    extra_high_signal: RegexPatterns = (),
+    extra_high_signal: RegexPatterns = (), *, models: Iterable[str] = (), providers: Iterable[str] = (),
 ) -> tuple[dict, list[dict]]:
-    meta = {"raw_lines": 0, "user_turns": 0, "tool_errors": 0, "hook_errors": 0}
+    meta = {"raw_lines": 0, "user_turns": 0, "tool_errors": 0, "hook_errors": 0, "stop_anomalies": 0}
+    observed_models = {m for raw in models if (m := str(raw or "").strip())}
+    observed_providers = {p for raw in providers if (p := str(raw or "").strip())}
+    current_model = next(iter(observed_models), "") if len(observed_models) == 1 else ""
+    current_provider = next(iter(observed_providers), "") if len(observed_providers) == 1 else ""
+    model_turns: list[tuple[str | None, str | None]] = []
     steps = []
+
+    def record_turn(raw_provider: object = None, raw_model: object = None) -> None:
+        msg_provider, msg_model = split_model_identity(str(raw_provider or ""), str(raw_model or ""))
+        turn_provider = msg_provider or (current_provider if not msg_model or msg_model == current_model else "")
+        turn_model = msg_model or (current_model if not msg_provider or msg_provider == current_provider else "")
+        if turn_provider:
+            observed_providers.add(turn_provider)
+        if turn_model:
+            observed_models.add(turn_model)
+        if turn_provider or turn_model:
+            model_turns.append((turn_provider or None, turn_model or None))
+
     for line, kind, raw in rows:
         meta["raw_lines"] += 1
         item = json_object(raw)
         if not item or not isinstance(kind, str):
             continue
         kind = kind.casefold()
+        if kind in ("turncontext", "tokenusagerecord"):
+            provider_s, model = split_model_identity(
+                str(item.get("model_provider") or item.get("provider") or ""),
+                str(item.get("model") or ""),
+            )
+            if model:
+                current_model = model
+                observed_models.add(model)
+            if provider_s:
+                current_provider = provider_s
+                observed_providers.add(provider_s)
+            continue
+        if kind in ("sessionmeta", "threadsettingsapplied"):
+            settings = json_object(item.get("thread_settings"))
+            provider_s, model = split_model_identity(
+                str(
+                    item.get("model_provider")
+                    or item.get("model_provider_id")
+                    or item.get("provider")
+                    or settings.get("model_provider")
+                    or settings.get("model_provider_id")
+                    or ""
+                ),
+                str(item.get("model") or settings.get("model") or ""),
+            )
+            if provider_s:
+                current_provider = provider_s
+                observed_providers.add(provider_s)
+            if model:
+                current_model = model
+                observed_models.add(model)
+            continue
         if kind in ("usermessage", "agentmessage"):
             user = kind == "usermessage"
+            if not user:
+                record_turn(item.get("model_provider") or item.get("provider"), item.get("model"))
             text = _codex_message(item.get("text") or item.get("content"), user=user)
             if text:
                 meta["user_turns"] += int(user)
@@ -59,6 +111,22 @@ def _codex_steps(
                     "line": line, "pivot": user, "kind": "user" if user else "assistant",
                     "text": f"[L{line} {label}] " + redact_text(text, extra_redact)[:660],
                 })
+            continue
+        if kind == "turnaborted":
+            record_turn(item.get("model_provider") or item.get("provider"), item.get("model"))
+            err_obj = json_object(item.get("error"))
+            reason = str(item.get("reason") or err_obj.get("message") or item.get("message") or "")
+            note = stop_note("aborted", reason, extra_redact)
+            meta["stop_anomalies"] += 1
+            steps.append(assistant_stop_step(line, note))
+            continue
+        if kind == "turnfailed":
+            record_turn(item.get("model_provider") or item.get("provider"), item.get("model"))
+            err_obj = json_object(item.get("error"))
+            reason = str(err_obj.get("message") or item.get("message") or item.get("error") or "")
+            note = stop_note("error", reason, extra_redact)
+            meta["stop_anomalies"] += 1
+            steps.append(assistant_stop_step(line, note))
             continue
 
         if kind == "commandexecution":
@@ -87,7 +155,9 @@ def _codex_steps(
                 output = f"status={status} {output}"
             special = False
         elif kind == "error":
+            record_turn(item.get("model_provider") or item.get("provider"), item.get("model"))
             summary, output, is_error, special = "codex", str(item.get("message") or ""), True, False
+            meta["stop_anomalies"] += 1
         else:
             continue
 
@@ -101,6 +171,9 @@ def _codex_steps(
         else:
             step.update(kind="tool_ok", compact_ok=True)
         steps.append(step)
+    meta["models"] = observed_models
+    meta["providers"] = observed_providers
+    meta["model_turns"] = model_turns
     return meta, steps
 
 
@@ -128,7 +201,8 @@ def _codex_response_item(payload: dict, calls: dict[str, tuple[str, dict]]) -> t
 
 
 def _read_codex_rollout(
-    path: Path, extra_redact: RegexPatterns | None, extra_high_signal: RegexPatterns = (), *, scope: Scope | None = None,
+    path: Path, extra_redact: RegexPatterns | None, extra_high_signal: RegexPatterns = (), *,
+    scope: Scope | None = None, models: Iterable[str] = (), providers: Iterable[str] = (),
 ) -> tuple[dict, list[dict]]:
     session = {}
     project = None
@@ -141,6 +215,7 @@ def _read_codex_rollout(
         payload = json_object(row.get("payload"))
         if record_type == "session_meta" and payload and not session:
             session = payload
+            rows.append((raw_lines, "sessionMeta", payload))
             if scope is not None:
                 project = _codex_project(session.get("cwd"), scope)
                 if project is None:
@@ -148,16 +223,25 @@ def _read_codex_rollout(
             continue
         if scope is not None and not session:
             continue
+        if record_type in ("turn_context", "token_usage_record"):
+            rows.append((raw_lines, "turnContext", payload))
+            continue
         if record_type == "event_msg" and payload.get("type") == "item_completed":
             if not has_completed:
                 has_completed = True
-                rows.clear()
+                rows = [r for r in rows if r[1] in ("sessionMeta", "turnContext", "threadSettingsApplied")]
                 calls.clear()
             item = json_object(payload.get("item"))
             if isinstance(item.get("type"), str):
                 rows.append((raw_lines, item["type"], item))
+        elif record_type == "event_msg" and payload.get("type") == "thread_settings_applied":
+            rows.append((raw_lines, "threadSettingsApplied", payload))
         elif record_type == "event_msg" and payload.get("type") == "error":
             failures.append((raw_lines, "error", payload))
+        elif record_type == "event_msg" and payload.get("type") == "turn_aborted":
+            failures.append((raw_lines, "turnAborted", payload))
+        elif record_type == "event_msg" and payload.get("type") in ("task_complete", "turn_complete") and payload.get("error"):
+            failures.append((raw_lines, "turnFailed", payload))
         elif record_type == "response_item" and not has_completed:
             kind, item = _codex_response_item(payload, calls)
             if kind:
@@ -166,12 +250,13 @@ def _read_codex_rollout(
     if failures:
         rows.extend(failures)
         rows.sort(key=lambda row: row[0])
-    meta, steps = _codex_steps(rows, extra_redact, extra_high_signal)
+    meta, steps = _codex_steps(rows, extra_redact, extra_high_signal, models=models, providers=providers)
     source = session.get("thread_source")
     if not source and (session.get("source") == "subagent" or "subagent" in json_object(session.get("source"))):
         source = "subagent"
     meta.update(
         raw_lines=raw_lines, tid=session.get("id") or path.stem, project=project,
+        is_subagent=(source == "subagent"),
         include_clean=_codex_clean_thread(source, session.get("agent_role")),
     )
     return meta, steps
