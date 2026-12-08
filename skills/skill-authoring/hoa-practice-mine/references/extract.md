@@ -103,3 +103,31 @@ disk as it parses sessions.
   threads and counts backed by JSONL or SQLite. For JSONL spans, locators use
   `file:Lstart-Lend` with physical lines. SQLite locators use
   `thread_history_1.sqlite#thread=<id>` and `rollout_ordinal` values, not file lines.
+
+## Join external outcomes (optional)
+
+When PR reviews, CI checks, or orchestration ledgers record failures on sessions
+that looked error-free in the transcript, join a platform-agnostic JSONL ledger
+(`outcomes.jsonl`) onto the extracted spans (and optionally skeletons) before L0
+or L1 scoring:
+
+```bash
+hoa history enrich \
+  --spans "$OUT/spans.jsonl" \
+  --outcomes "$OUT/outcomes.jsonl" \
+  --out "$OUT/spans-enriched.jsonl" \
+  --skeletons "$OUT/skeletons.jsonl" \
+  --skeletons-out "$OUT/skeletons-enriched.jsonl"
+```
+
+Each outcome row supplies `join_key` (any non-empty subset of `session_id`,
+`branch`, `pr`, `commit`, `task_id`, `repo`, `project`; all provided keys must
+match — `hoa history extract` natively emits `session_id` and `project`, while
+`branch`/`pr`/`commit`/`task_id` match when present top-level or under
+`metadata`), `outcome`, redacted `summary`, and optional `severity`,
+`is_negative`, `source`, `url`, and `timestamp`. Matched outcomes attach to the
+session's final settlement span with an `[EXTERNAL_OUTCOME]` block and
+`external_outcomes` metadata; negative outcomes promote `has_pivot` to `true`
+and force-retain the session in `hoa mine filter-spans` so silent failures
+survive filtering. See [Delegation audit](delegation-audit.md) for the full
+end-to-end audit loop.
