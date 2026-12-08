@@ -8,7 +8,7 @@ description: >-
   and rubric-tune for iterative rubric refinement.
 disable-model-invocation: true
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "mine local session history and memory stores for reusable guardrails and unknown unknowns using a decision model"
@@ -61,7 +61,11 @@ rereads, closed-set Softmax blind spots, or prompt calibration drift.
    When a second authorized `/v1/decisions` backend is available for high-recall
    auditing, keep the smoother calibrated model as the primary funnel and run
    `hoa mine disagreements` offline over the two scored ledgers to surface top-K
-   semantic misses without flooding L3 with single-head false positives.
+   semantic misses without flooding L3 with single-head false positives. When
+   auditing one focal model or cohort against a baseline control cohort scored
+   with the same rubric, run `hoa mine contrast` to compute normalized incidence
+   rates, relative risk (RR), 95% confidence intervals, and enrichment classes
+   separating focal-specific weaknesses from shared environment noise.
 4. **Reconcile at L3.** Compare strong non-routine survivors (and included memories)
    against live rules. Separate `target_gap`, `route_to_sibling_repo`, and
    `already_covered`, then verify every surviving gap in its source and live repo.

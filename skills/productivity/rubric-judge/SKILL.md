@@ -12,7 +12,7 @@ description: >-
   rubric optimization.
 disable-model-invocation: true
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "opt-in native decisions, Gemini Decisions, System One, and chat-completions rubric classifier with 10 bundled presets"
@@ -76,7 +76,30 @@ uvx --from git+https://github.com/wxxb789/hoa hoa decide --preset pr-feedback-tr
 # Provider shortcut, resolved endpoint, and one live probe
 uvx --from git+https://github.com/wxxb789/hoa hoa decide --check --provider gemini
 uvx --from git+https://github.com/wxxb789/hoa hoa decide --check --provider gemini --probe
+
+# Concurrent batch JSONL scoring with SHA-256 disk caching (no default truncation)
+uvx --from git+https://github.com/wxxb789/hoa hoa decide --preset ci-triage \
+  --input-jsonl records.jsonl \
+  --output-jsonl scored.jsonl \
+  --cache-dir .cache/decide \
+  --concurrency 16
 ```
+
+### Batch JSONL mode
+
+Pass `--input-jsonl <path>` with `--output-jsonl <path>` instead of `--state` /
+`--state-file` to score a JSONL corpus concurrently using the shared batch
+client (exponential backoff + `Retry-After`, refusal classification, loopback
+support, and optional `--cache-dir` SHA-256 disk caching). Configure input
+columns with `--text-field` (default `text`) and `--id-field` (default `id`,
+normalized to unique strings). Full input payloads are preserved by default;
+pass `--max-chars <N>` only when an endpoint imposes a hard context ceiling.
+Each output row preserves non-reserved pass-through fields alongside `id`, `ok`,
+`refusal`, `answers` (or `error`), and the CLI prints a summary JSON with
+`calibration_profile` diagnostics to stdout (`summary.ok` counts non-refused
+succeeded rows while refused rows are counted in `summary.refused` and emitted
+with `ok: true, refusal: true`). With `--if-configured`, an unconfigured or
+completely unreachable endpoint returns `{"skipped": true}` and exits `0`.
 
 ## Bundled Presets
 

@@ -4,37 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from ..decisions.responses import is_refusal
-from ..decisions.rubric import choice_probabilities, has_refusal, summarize_distribution
+from ..decisions.rubric import choice_probabilities, extract_row_answers, summarize_distribution
 
 DEFAULT_MIN_PRIORITY = 0.25
 DEFAULT_HEAD_CONFLICT_PREDICATE = 0.80
 DEFAULT_TAXONOMY_MIN_INCIDENT = 0.50
-
-
-def _extract_answers(row: Mapping[str, object]) -> tuple[dict | None, str | None]:
-    """Return (answers_dict, failure_reason) supporting both mine-judge and flat-ledger rows."""
-    judgment = row.get("judgment")
-    if isinstance(judgment, Mapping):
-        if is_refusal(judgment) or is_refusal(judgment.get("error")):
-            return None, "model_refusal"
-        if not judgment.get("ok"):
-            return None, str(judgment.get("error") or "request_failed")
-        answers = judgment.get("answers")
-        if not isinstance(answers, Mapping):
-            return None, "missing_answers"
-        if has_refusal(answers):
-            return None, "model_refusal"
-        return dict(answers), None
-
-    answers = row.get("answers")
-    if isinstance(answers, Mapping):
-        if has_refusal(answers):
-            return None, "model_refusal"
-        return dict(answers), None
-    if row.get("ok") is False:
-        return None, str(row.get("error") or "request_failed")
-    return None, "missing_answers"
 
 
 def _index_ledger(rows: Iterable[dict], side: str) -> dict[str, dict]:
@@ -172,8 +146,8 @@ def compute_disagreements(
 
     for sid in shared_ids:
         l_row, r_row = left_by_id[sid], right_by_id[sid]
-        l_ans, l_err = _extract_answers(l_row)
-        r_ans, r_err = _extract_answers(r_row)
+        l_ans, l_err = extract_row_answers(l_row)
+        r_ans, r_err = extract_row_answers(r_row)
         if l_err is not None:
             if l_err == "model_refusal":
                 left_refusals += 1

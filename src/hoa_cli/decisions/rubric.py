@@ -115,6 +115,54 @@ def has_refusal(answers: Mapping[str, dict]) -> bool:
     return any(is_refusal(answer) for answer in answers.values())
 
 
+def extract_row_answers(row: Mapping[str, object]) -> tuple[dict | None, str | None]:
+    """Return ``(answers_dict, failure_reason)`` for both mine-judge and flat decide JSONL rows."""
+    # A flat hoa-decide envelope has top-level boolean "ok" together with flat result keys
+    # ("answers", "refusal", or "error"). Checking this specific signature prevents both:
+    # (1) pass-through "judgment" metadata on a decide row from shadowing fresh flat answers, and
+    # (2) pass-through "ok" metadata on a mine-judge row from shadowing its nested "judgment".
+    has_flat_envelope = isinstance(row.get("ok"), bool) and (
+        "answers" in row or isinstance(row.get("refusal"), bool) or "error" in row
+    )
+    if has_flat_envelope:
+        if row.get("refusal") is True:
+            return None, "model_refusal"
+        if row["ok"] is False:
+            if is_refusal(row.get("error")):
+                return None, "model_refusal"
+            return None, str(row.get("error") or "request_failed")
+        answers = row.get("answers")
+        if isinstance(answers, Mapping):
+            if has_refusal(answers):
+                return None, "model_refusal"
+            return dict(answers), None
+        return None, "missing_answers"
+
+    judgment = row.get("judgment")
+    if isinstance(judgment, Mapping):
+        if is_refusal(judgment) or is_refusal(judgment.get("error")):
+            return None, "model_refusal"
+        if not judgment.get("ok"):
+            return None, str(judgment.get("error") or "request_failed")
+        answers = judgment.get("answers")
+        if not isinstance(answers, Mapping):
+            return None, "missing_answers"
+        if has_refusal(answers):
+            return None, "model_refusal"
+        return dict(answers), None
+
+    if is_refusal(row) or is_refusal(row.get("error")) or row.get("refusal") is True:
+        return None, "model_refusal"
+    if row.get("ok") is False:
+        return None, str(row.get("error") or "request_failed")
+    answers = row.get("answers")
+    if isinstance(answers, Mapping):
+        if has_refusal(answers):
+            return None, "model_refusal"
+        return dict(answers), None
+    return None, "missing_answers"
+
+
 def _value(answer: dict, old_key: str) -> object:
     return answer["value"] if "value" in answer else answer[old_key]
 
@@ -234,12 +282,8 @@ def summarize_distribution(
     pred_low_strong = 0
 
     for row in rows:
-        answers = row.get("answers")
-        if not isinstance(answers, Mapping):
-            judgment = row.get("judgment")
-            if isinstance(judgment, Mapping) and judgment.get("ok") and not is_refusal(judgment):
-                answers = judgment.get("answers")
-        if not isinstance(answers, Mapping) or has_refusal(answers):
+        answers, err = extract_row_answers(row)
+        if err is not None or answers is None:
             continue
         valid_rows += 1
         for ans in answers.values():
