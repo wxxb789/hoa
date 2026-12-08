@@ -35,7 +35,8 @@ hoa history extract \
   --pi-root "<pi-sessions-root>" \
   --codex-root "<codex-history-root>" \
   --include-memories \
-  --cursor-file "$OUT/extract-cursor.txt" \
+  --cursor-file "$OUT/extract-cursor.json" \
+  --attach-brief \
   --min-lines 12 \
   --out-dir "$OUT"
 ```
@@ -52,12 +53,39 @@ Use repeatable `--model-regex` and `--provider-regex` to keep only sessions with
 at least one assistant turn matching those patterns; omitted filters change
 nothing.
 
+### Task briefs, prefix stripping, and silent-failure pivots
+
+- `--strip-prefix-regex <pattern>` (repeatable) strips leading wrapper headers
+  (for example, multi-agent dispatch preambles or static prompt-module headers)
+  from user prompts before extracting the task brief or rendering user steps,
+  with the surviving prompt text always passed through redaction.
+- Each skeleton stores `brief_excerpt` extracted from the first real non-empty
+  user instruction, bounded by `--brief-chars` (default `2400`; `0` disables).
+  Pass `--attach-brief` to prepend a `[TASK_BRIEF]` block onto every emitted
+  span of that session so downstream judges keep the original contract alongside
+  mid/late-session spans.
+- To prevent error-free silent failures from being dropped as `no_pivot`, the
+  extractor marks two additional pivots automatically:
+  - `settlement` — the final substantive assistant turn of each session.
+  - `long_read_streak` — runs of consecutive read/search/inspect tool calls at
+    or above `--long-read-streak` (default `25`; `0` disables) with no edits,
+    writes, errors, or user turns in between.
+
+### Incremental cursors
+
 For a follow-up run, add `--since <ISO date>` to keep only sessions active since
 then (JSONL file modification time; `threads.updated_at` for database-backed
 Codex discovery). Alternatively use `--cursor-file <path>` to read and update an
-incremental watermark automatically when `--since` is omitted. The manifest
-records the cutoff. The extractor streams skeletons and spans to disk as it
-parses sessions.
+incremental watermark automatically when `--since` is omitted:
+
+- `.json` cursor path (v2) — persists `last_run_at` plus per-file `{size, lines,
+  mtime_ns, brief_excerpt}`. Unchanged JSONL files are skipped, appended/resumed
+  sessions extract incrementally from `lines + 1` while reusing the cached
+  `brief_excerpt`, and truncated or rotated files reset to line 1 automatically.
+- Any other extension (for example `.txt`) — legacy single ISO timestamp cursor.
+
+The manifest records the cutoff. The extractor streams skeletons and spans to
+disk as it parses sessions.
 
 ## Confirm the outputs
 

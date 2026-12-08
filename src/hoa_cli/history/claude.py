@@ -4,24 +4,42 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .redact import RegexPatterns, _summarize_tool, redact_text
-from .sources import EmitSession, Scope, json_object, numbered_records, project_dirs, project_logs
-from .steps import assistant_step, assistant_stop_step, split_model_identity, stop_note, tool_result_step, user_step
+from .sources import EmitSession, Scope, json_object, numbered_records, parse_with_cursor, project_dirs, project_logs
+from .steps import (
+    assistant_step,
+    assistant_stop_step,
+    is_read_only_tool_call,
+    prepare_user_text,
+    split_model_identity,
+    stop_note,
+    tool_result_step,
+    user_step,
+)
 
 
 def parse_claude_steps(
     path: Path, extra_redact: RegexPatterns | None = None, extra_high_signal: RegexPatterns = (),
+    *, strip_prefixes: RegexPatterns = (), start_line: int = 1, max_bytes: int | None = None,
+    prefetched_lines: list[bytes] | None = None,
 ) -> tuple[dict, list[dict]]:
-    tool_uses: dict[str, tuple[int, str]] = {}
+    tool_uses: dict[str, tuple[int, str, bool]] = {}
     steps: list[dict] = []
     raw_lines = user_turns = tool_errors = hook_errors = stop_anomalies = 0
     models: set[str] = set()
     providers: set[str] = set()
     model_turns: list[tuple[str | None, str | None]] = []
+    last_provider = last_model = ""
+    pre_window_brief = ""
+    saw_pre_window_user = False
+    had_in_window_assistant = False
 
-    for raw_lines, record in numbered_records(path):
+    for raw_lines, record in numbered_records(path, max_bytes=max_bytes, prefetched_lines=prefetched_lines):
         line = raw_lines
+        in_window = line >= start_line
         record_type = record.get("type")
         if record_type == "system":
+            if not in_window:
+                continue
             errors = record.get("hookErrors") or []
             subtype = record.get("subtype")
             if errors:
@@ -40,37 +58,49 @@ def parse_claude_steps(
         message = record.get("message") or {}
         content = message.get("content") if isinstance(message, dict) else record.get("content")
         if record_type == "assistant":
-            provider, model = split_model_identity(
+            msg_provider, msg_model = split_model_identity(
                 str(message.get("provider") or "") if isinstance(message, dict) else "",
                 str(message.get("model") or "") if isinstance(message, dict) else "",
             )
-            if provider:
-                providers.add(provider)
-            if model:
-                models.add(model)
-            if provider or model:
-                model_turns.append((provider or None, model or None))
-            stop_reason = str(message.get("stop_reason") or message.get("stopReason") or "") if isinstance(message, dict) else ""
-            raw_error = record.get("error")
-            if isinstance(raw_error, str):
-                error = raw_error
-            elif isinstance(raw_error, dict):
-                error = str(raw_error.get("message") or raw_error.get("type") or raw_error)
-            elif isinstance(message, dict) and isinstance(message.get("errorMessage"), str):
-                error = message["errorMessage"]
+            provider = msg_provider or (last_provider if not msg_model or msg_model == last_model else "")
+            model = msg_model or (last_model if not msg_provider or msg_provider == last_provider else "")
+            if in_window:
+                had_in_window_assistant = True
+                if provider:
+                    providers.add(provider)
+                if model:
+                    models.add(model)
+                if provider or model:
+                    model_turns.append((provider or None, model or None))
+                stop_reason = str(message.get("stop_reason") or message.get("stopReason") or "") if isinstance(message, dict) else ""
+                raw_error = record.get("error")
+                if isinstance(raw_error, str):
+                    error = raw_error
+                elif isinstance(raw_error, dict):
+                    error = str(raw_error.get("message") or raw_error.get("type") or raw_error)
+                elif isinstance(message, dict) and isinstance(message.get("errorMessage"), str):
+                    error = message["errorMessage"]
+                else:
+                    error = ""
+                note = stop_note(stop_reason, error, extra_redact)
+                anomalous = bool(note)
+                stop_anomalies += int(anomalous)
             else:
-                error = ""
-            note = stop_note(stop_reason, error, extra_redact)
-            anomalous = bool(note)
-            stop_anomalies += int(anomalous)
+                if provider:
+                    last_provider = provider
+                if model:
+                    last_model = model
+                note = ""
+                anomalous = False
             if isinstance(content, str):
-                if text := content.strip():
-                    steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
-                elif anomalous:
-                    steps.append(assistant_stop_step(line, note))
+                if in_window:
+                    if text := content.strip():
+                        steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
+                    elif anomalous:
+                        steps.append(assistant_stop_step(line, note))
                 continue
             if not isinstance(content, list):
-                if anomalous:
+                if in_window and anomalous:
                     steps.append(assistant_stop_step(line, note))
                 continue
             text_emitted = False
@@ -78,14 +108,32 @@ def parse_claude_steps(
                 kind = block.get("type")
                 if kind == "tool_use" and (tool_id := block.get("id")):
                     name = str(block.get("name", "tool"))
-                    tool_uses[str(tool_id)] = (line, _summarize_tool(name, block.get("input") or {}))
-                elif kind == "text" and (text := str(block.get("text", "")).strip()):
+                    raw_input = block.get("input") or {}
+                    tool_uses[str(tool_id)] = (
+                        line,
+                        _summarize_tool(name, raw_input),
+                        is_read_only_tool_call(name, raw_input),
+                    )
+                elif in_window and kind == "text" and (text := str(block.get("text", "")).strip()):
                     steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
                     text_emitted = True
-            if anomalous and not text_emitted:
+            if in_window and anomalous and not text_emitted:
                 steps.append(assistant_stop_step(line, note))
             continue
 
+        if not in_window:
+            if not bool(record.get("isMeta")):
+                blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+                if isinstance(blocks, list):
+                    for block in (b for b in blocks if isinstance(b, dict)):
+                        if block.get("type") == "text":
+                            text = str(block.get("text", "")).strip()
+                            if text and not text.startswith("<local-command"):
+                                saw_pre_window_user = True
+                                if not pre_window_brief:
+                                    pre_window_brief = prepare_user_text(text, extra_redact, strip_prefixes)
+                                break
+            continue
         is_meta = bool(record.get("isMeta"))
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
         if not isinstance(blocks, list):
@@ -94,25 +142,37 @@ def parse_claude_steps(
             kind = block.get("type")
             if kind == "tool_result":
                 tool_id = str(block.get("tool_use_id") or "")
-                call_line, summary = tool_uses.get(tool_id, (line, "tool"))
+                call_line, summary, read_only = tool_uses.get(tool_id, (line, "tool", False))
                 step = tool_result_step(line, call_line, summary, block.get("content"), bool(block.get("is_error")),
-                                        extra_redact, extra_high_signal)
+                                        extra_redact, extra_high_signal, read_only=read_only)
                 tool_errors += int(step["pivot"])
                 steps.append(step)
             elif kind == "text" and not is_meta:
                 text = str(block.get("text", "")).strip()
                 if text and not text.startswith("<local-command"):
-                    steps.append(user_step(line, text, extra_redact))
-                    user_turns += 1
+                    step = user_step(line, text, extra_redact, strip_prefixes=strip_prefixes)
+                    if step is not None:
+                        steps.append(step)
+                        user_turns += 1
+
+    if start_line > 1 and steps and not had_in_window_assistant and (last_provider or last_model):
+        if last_provider:
+            providers.add(last_provider)
+        if last_model:
+            models.add(last_model)
+        model_turns.append((last_provider or None, last_model or None))
 
     return {
         "raw_lines": raw_lines, "user_turns": user_turns, "tool_errors": tool_errors,
         "hook_errors": hook_errors, "parent_session": None, "models": models, "providers": providers,
         "model_turns": model_turns, "stop_anomalies": stop_anomalies,
+        "saw_pre_window_user": saw_pre_window_user,
+        **({"brief_excerpt": pre_window_brief} if pre_window_brief else {}),
     }, steps
 
 
 def _failed_agents(project: Path, scope: Scope) -> Iterator[Path]:
+    use_json_cursor = scope.cursor is not None and scope.cursor.is_json
     for journal in sorted(project.rglob("journal.jsonl")):
         if not journal.is_file():
             continue
@@ -121,7 +181,7 @@ def _failed_agents(project: Path, scope: Scope) -> Iterator[Path]:
                 if any(token in raw for token in ('"failed"', '"error"', '"aborted"')):
                     if agent_id := json_object(raw).get("agentId"):
                         path = journal.parent / f"agent-{agent_id}.jsonl"
-                        if path.is_file() and scope.modified_since(path):
+                        if path.is_file() and (use_json_cursor or scope.modified_since(path)):
                             yield path
 
 
@@ -131,8 +191,9 @@ def extract_claude_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
         for path, meta, steps in project_logs(project, scope, parse_claude_steps):
             emit(f"claude:{project.name}:{path.stem}", "claude-code", project.name, str(path), meta, steps)
         for path in _failed_agents(project, scope):
-            meta, steps = parse_claude_steps(path, scope.redact, scope.extra_high_signal)
-            if steps:
+            parsed = parse_with_cursor(path, scope, parse_claude_steps, check_min_lines=False)
+            if parsed is not None:
+                meta, steps = parsed
                 meta["is_subagent"] = True
                 emit(f"claude-sub:{project.name}:{path.stem}", "claude-subagent", project.name, str(path), meta, steps)
     return coverage
@@ -141,12 +202,15 @@ def extract_claude_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
 def extract_claude_memories(root: Path, scope: Scope) -> tuple[dict, list[dict]]:
     coverage, projects = project_dirs(root, scope)
     memories: list[dict] = []
+    mem_since = scope.db_since if scope.db_since is not None else scope.since
     for project in projects:
         mem_dir = project / "memory"
         if not mem_dir.is_dir():
             continue
         for path in sorted(mem_dir.glob("*.md")):
-            if path.name.lower() == "memory.md" or not path.is_file() or not scope.modified_since(path):
+            if path.name.lower() == "memory.md" or not path.is_file():
+                continue
+            if mem_since is not None and path.stat().st_mtime < mem_since.timestamp():
                 continue
             raw = path.read_text(encoding="utf-8", errors="replace").strip()
             if not raw:
