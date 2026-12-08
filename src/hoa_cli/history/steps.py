@@ -17,7 +17,7 @@ READ_ONLY_TOOL_NAMES = frozenset({
 })
 READ_ONLY_BASH_RE = re.compile(
     r"^\s*(?:cat|head|tail|ls|dir|find|fd|rg|grep|git\s+(?:status|log|diff|show|rev-parse)|"
-    r"git\s+branch(?:\s+(?:--list|--show-current|-a|--all|-r|--remotes|-v|-vv))?(?:\s|$)|"
+    r"git\s+branch(?:\s+(?:--list(?:\s+\S+)?|--show-current|-a|--all|-r|--remotes|-v|-vv))*\s*$|"
     r"wc|stat|file|pwd|which|where|Get-ChildItem|Get-Content|Select-String)\b",
     re.IGNORECASE,
 )

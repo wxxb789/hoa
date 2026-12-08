@@ -228,6 +228,12 @@ class HistoryBriefPivotCursorTests(unittest.TestCase):
             self.assertIn("settlement", spans[-1].get("pivot_kinds", []))
             self.assertTrue(any("long_read_streak" in sp.get("pivot_kinds", []) and sp["has_pivot"] for sp in spans))
 
+            # Mutating `git branch new-feature` must NOT be classified as read-only (breaks read streak).
+            from hoa_cli.history.steps import is_read_only_tool_call
+            self.assertFalse(is_read_only_tool_call("bash", {"command": "git branch new-feature"}))
+            self.assertTrue(is_read_only_tool_call("bash", {"command": "git branch --show-current"}))
+            self.assertTrue(is_read_only_tool_call("bash", {"command": "git branch -a"}))
+
             # A session ending on a long_read_streak that contains an earlier tool_special call
             # must still cover up to the final read line in span l_end (not truncate at the special call's line).
             proj_tail = tmp / "omp_tail_streak" / "proj"
