@@ -14,6 +14,7 @@ def _extract(args: argparse.Namespace) -> int:
         args.out_dir,
         claude_roots=args.claude_root or (),
         omp_roots=args.omp_root or (),
+        pi_roots=args.pi_root or (),
         codex_roots=args.codex_root or (),
         include_codex_subagents=args.include_codex_subagents,
         include_memories=args.include_memories,
@@ -22,6 +23,8 @@ def _extract(args: argparse.Namespace) -> int:
         cursor_file=args.cursor_file,
         allow_regex=args.allow_regex,
         deny_regex=args.deny_regex,
+        model_regex=args.model_regex or (),
+        provider_regex=args.provider_regex or (),
         redact_regexes=args.redact_regex or (),
         extra_high_signal=args.high_signal_regex or (),
         since=args.since,
@@ -51,6 +54,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     extract = history.add_parser("extract", help="extract redacted L0 skeletons and L1 causal spans")
     extract.add_argument("--claude-root", type=Path, action="append", help="Claude Code projects root (repeatable)")
     extract.add_argument("--omp-root", type=Path, action="append", help="OMP sessions root (repeatable)")
+    extract.add_argument("--pi-root", type=Path, action="append", help="Pi sessions root (repeatable)")
     extract.add_argument("--codex-root", type=Path, action="append", help="Codex history root (repeatable)")
     extract.add_argument("--include-codex-subagents", action="store_true", help="include all Codex subagent roles")
     extract.add_argument("--include-memories", action="store_true",
@@ -63,6 +67,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                          help="read/update an incremental ISO timestamp cursor when --since is omitted")
     extract.add_argument("--allow-regex", help="include matching project names or Codex working directories")
     extract.add_argument("--deny-regex", help="exclude matching project names or Codex working directories")
+    extract.add_argument(
+        "--model-regex", action="append",
+        help="keep sessions with an assistant turn whose model matches (repeatable; any pattern matches)",
+    )
+    extract.add_argument(
+        "--provider-regex", action="append",
+        help="keep sessions with an assistant turn whose provider matches (repeatable; any pattern matches)",
+    )
     extract.add_argument("--redact-regex", action="append", help="extra regex to redact before output")
     extract.add_argument("--high-signal-regex", action="append", help="keep output for additional matching tool commands")
     extract.add_argument(

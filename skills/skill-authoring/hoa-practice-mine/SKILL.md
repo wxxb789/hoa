@@ -1,14 +1,14 @@
 ---
 name: hoa-practice-mine
 description: >-
-  Mine local Claude Code, OMP, and Codex session history and project memory stores
+  Mine local Claude Code, OMP, Pi, and Codex session history and project memory stores
   for reusable operational guardrails and unknown unknowns using two-level pruning,
   multi-head `/v1/decisions` probes, residual active learning, and raw-line verification.
   Explicit invocation only. Use hoa-practice-retro for periodic cross-repo retros
   and rubric-tune for iterative rubric refinement.
 disable-model-invocation: true
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "mine local session history and memory stores for reusable guardrails and unknown unknowns using a decision model"
@@ -19,7 +19,7 @@ metadata:
 # hoa-practice-mine
 
 Extract reusable operational guardrails, hidden failure modes, and workflow rules
-from local Claude Code, OMP, and Codex session history without linear full-text
+from local Claude Code, OMP, Pi, and Codex session history without linear full-text
 rereads, closed-set Softmax blind spots, or prompt calibration drift.
 
 ## Gates
@@ -75,7 +75,7 @@ its invocation options are in the extraction runbook.
 | When to read | Reference |
 |---|---|
 | Before extracting, resuming from a history cursor, or setting up the CLI for any stage | [Extract](references/extract.md) |
-| When using a selected history source; skip adapters for sources not in scope | [Claude Code](references/sources/claude-code.md), [OMP](references/sources/omp.md), [Codex](references/sources/codex.md) |
+| When using a selected history source; skip adapters for sources not in scope | [Claude Code](references/sources/claude-code.md), [OMP](references/sources/omp.md), [Pi](references/sources/pi.md), [Codex](references/sources/codex.md) |
 | Before scoring skeletons, selecting pivots, or auditing pruned sessions | [L0 pruning](references/l0-pruning.md) |
 | Before scoring L1 spans, inspecting residuals, or checking a rubric revision | [L1 residuals](references/l1-residuals.md) |
 | Before novelty scoring, verifying evidence, or producing the report | [L3 reconciliation](references/l3-reconciliation.md) |

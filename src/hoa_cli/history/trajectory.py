@@ -12,9 +12,10 @@ from pathlib import Path
 from ..io import iter_jsonl, write_json, write_jsonl
 from .claude import extract_claude_memories, extract_claude_root
 from .codex import extract_codex_memories, extract_codex_root, read_codex_evidence
-from .omp import extract_omp_root
-from .redact import OMP_REMINDER_RE, _text_blocks
-from .sources import Scope
+from .omp import extract_omp_root, extract_pi_root
+from .redact import OMP_REMINDER_RE, RegexPatterns, _text_blocks, redact_text
+from .sources import Scope, compile_patterns
+from .steps import ABNORMAL_STOP_REASONS
 
 
 def _compress_clean_streaks(steps: list[dict]) -> list[dict]:
@@ -44,7 +45,13 @@ def build_skeleton_and_spans(
     steps: list[dict],
     *,
     max_span_chars: int = 4600,
+    extra_redact: RegexPatterns | None = None,
 ) -> tuple[dict, list[dict]]:
+    models = sorted({redact_text(str(m), extra_redact) for m in (meta.get("models") or ()) if m})
+    providers = sorted({redact_text(str(p), extra_redact) for p in (meta.get("providers") or ()) if p})
+    stop_anomalies = int(meta.get("stop_anomalies") or 0)
+    raw_parent = meta.get("parent_session")
+    parent_session = redact_text(str(raw_parent), extra_redact) if raw_parent else None
     compressed = _compress_clean_streaks(steps)
     skeleton_steps = compressed
     if len(compressed) > 50:
@@ -64,8 +71,19 @@ def build_skeleton_and_spans(
     header = (
         f"SESSION {session_id} | runtime={runtime} | project={project} | "
         f"raw_lines={meta['raw_lines']} | user_turns={meta['user_turns']} | "
-        f"tool_errors={meta['tool_errors']} | hook_errors={meta['hook_errors']}"
+        f"tool_errors={meta['tool_errors']} | hook_errors={meta['hook_errors']} | "
+        f"models={','.join(models) or '-'} | providers={','.join(providers) or '-'} | "
+        f"stop_anomalies={stop_anomalies}"
     )
+    session_meta = {
+        "parent_session": parent_session,
+        "is_subagent": bool(meta.get("is_subagent")),
+        "models": models,
+        "providers": providers,
+        "stop_anomalies": stop_anomalies,
+    }
+    if thinking_levels := sorted({str(level) for level in (meta.get("thinking_levels") or ()) if level}):
+        session_meta["thinking_levels"] = thinking_levels
     location = {"runtime": runtime, "project": project, "path": locator_path}
     skeleton = {
         "id": session_id,
@@ -74,7 +92,7 @@ def build_skeleton_and_spans(
         "user_turns": meta["user_turns"],
         "tool_errors": meta["tool_errors"],
         "hook_errors": meta["hook_errors"],
-        "parent_session": meta.get("parent_session"),
+        **session_meta,
         "text": header + "\n" + "\n".join(step["text"] for step in skeleton_steps),
     }
 
@@ -86,6 +104,7 @@ def build_skeleton_and_spans(
             "id": span_id,
             "session_id": session_id,
             **location,
+            **session_meta,
             "l_start": start,
             "l_end": end,
             "has_pivot": any(bool(step.get("pivot")) for step in chunk),
@@ -115,6 +134,7 @@ def extract_all(
     *,
     claude_roots: Iterable[Path] = (),
     omp_roots: Iterable[Path] = (),
+    pi_roots: Iterable[Path] = (),
     codex_roots: Iterable[Path] = (),
     include_codex_subagents: bool = False,
     include_memories: bool = False,
@@ -123,6 +143,8 @@ def extract_all(
     cursor_file: Path | None = None,
     allow_regex: str | None = None,
     deny_regex: str | None = None,
+    model_regex: str | Iterable[str] | None = None,
+    provider_regex: str | Iterable[str] | None = None,
     redact_regexes: Iterable[str] = (),
     extra_high_signal: Iterable[str] = (),
     since: datetime | None = None,
@@ -141,6 +163,8 @@ def extract_all(
         scope = Scope(
             allow=re.compile(allow_regex) if allow_regex else None,
             deny=re.compile(deny_regex) if deny_regex else None,
+            models=compile_patterns(model_regex),
+            providers=compile_patterns(provider_regex),
             since=effective_since,
             redact=tuple(re.compile(pattern) for pattern in redact_regexes),
             extra_high_signal=tuple(re.compile(pattern) for pattern in extra_high_signal),
@@ -152,16 +176,20 @@ def extract_all(
     seen_skeletons: set[str] = set()
     seen_span_ids: set[str] = set()
     seen_span_hashes: dict[str, str] = {}
-    skeleton_count = span_count = pivot_span_count = deduped_span_count = 0
+    skeleton_count = span_count = pivot_span_count = deduped_span_count = filtered_session_count = 0
 
     with (
         (out_dir / "skeletons.jsonl").open("w", encoding="utf-8", newline="\n") as skel_out,
         (out_dir / "spans.jsonl").open("w", encoding="utf-8", newline="\n") as span_out,
     ):
-        def emit(session_id: str, runtime: str, project: str, path: str, meta: dict, steps: list[dict]) -> None:
-            nonlocal skeleton_count, span_count, pivot_span_count, deduped_span_count
+        def emit(session_id: str, runtime: str, project: str, path: str, meta: dict, steps: list[dict]) -> bool:
+            nonlocal skeleton_count, span_count, pivot_span_count, deduped_span_count, filtered_session_count
+            if not scope.agent_matches(meta):
+                filtered_session_count += 1
+                return False
             skeleton, chunks = build_skeleton_and_spans(
-                session_id, runtime, project, path, meta, steps, max_span_chars=max_span_chars,
+                session_id, runtime, project, path, meta, steps,
+                max_span_chars=max_span_chars, extra_redact=scope.redact,
             )
             if session_id not in seen_skeletons:
                 seen_skeletons.add(session_id)
@@ -171,7 +199,7 @@ def extract_all(
             for chunk in chunks:
                 if chunk["id"] in seen_span_ids:
                     continue
-                if dedup_spans and (is_branched or runtime == "omp"):
+                if dedup_spans and (is_branched or runtime in ("omp", "pi")):
                     body = chunk["text"].split("\n", 1)[1] if "\n" in chunk["text"] else chunk["text"]
                     key = hashlib.sha256(f"{runtime}|{project}|{body}".encode("utf-8")).hexdigest()
                     if key in seen_span_hashes:
@@ -185,10 +213,12 @@ def extract_all(
                     pivot_span_count += 1
             skel_out.flush()
             span_out.flush()
+            return True
 
         coverage: dict[str, list[dict]] = {
             "claude": [extract_claude_root(root.expanduser(), scope, emit) for root in claude_roots],
             "omp": [extract_omp_root(root.expanduser(), scope, emit) for root in omp_roots],
+            "pi": [extract_pi_root(root.expanduser(), scope, emit) for root in pi_roots],
             "codex": [],
         }
         memories: list[dict] = []
@@ -229,6 +259,7 @@ def extract_all(
         "span_count": span_count,
         "pivot_span_count": pivot_span_count,
         "deduped_span_count": deduped_span_count,
+        "filtered_session_count": filtered_session_count,
         "memory_count": len(memories),
         "coverage": coverage,
     }
@@ -259,6 +290,12 @@ def _format_readable_record(line: int, raw: str) -> list[str]:
                 text = OMP_REMINDER_RE.sub("", text).strip()
             if text and not text.startswith(("<paseo-system", "<system-")):
                 lines.append(f"L{line}\t[{role.upper()}] {text}")
+            if role == "assistant":
+                stop_reason = str(msg.get("stopReason") or msg.get("stop_reason") or "").strip()
+                err_msg = str(msg.get("errorMessage") or "").strip()
+                if err_msg or stop_reason.casefold() in ABNORMAL_STOP_REASONS:
+                    detail = f" ({err_msg})" if err_msg else ""
+                    lines.append(f"L{line}\t[ASST_STOP stop={stop_reason or 'error'}]{detail}")
         elif role == "toolResult" and msg.get("isError"):
             text = _text_blocks(content).strip()
             if text:
@@ -277,6 +314,28 @@ def _format_readable_record(line: int, raw: str) -> list[str]:
                     text = _text_blocks(block.get("content")).strip()
                     if text:
                         lines.append(f"L{line}\t[TOOL_ERR] {text}")
+        if rtype == "assistant":
+            stop_reason = str(msg.get("stop_reason") or msg.get("stopReason") or "").strip() if isinstance(msg, dict) else ""
+            raw_err = obj.get("error")
+            err_msg = (
+                raw_err if isinstance(raw_err, str)
+                else str(raw_err.get("message") or raw_err.get("type") or "") if isinstance(raw_err, dict)
+                else str(msg.get("errorMessage") or "") if isinstance(msg, dict)
+                else ""
+            ).strip()
+            if err_msg or stop_reason.casefold() in ABNORMAL_STOP_REASONS:
+                detail = f" ({err_msg})" if err_msg else ""
+                lines.append(f"L{line}\t[ASST_STOP stop={stop_reason or 'error'}]{detail}")
+    elif rtype == "event_msg" and isinstance(pl := obj.get("payload"), dict):
+        ptype = pl.get("type")
+        if ptype == "turn_aborted":
+            reason = str(pl.get("reason") or "").strip()
+            detail = f" ({reason})" if reason else ""
+            lines.append(f"L{line}\t[ASST_STOP stop=aborted]{detail}")
+        elif ptype == "error":
+            msg_text = str(pl.get("message") or "").strip()
+            if msg_text:
+                lines.append(f"L{line}\t[ASST_STOP stop=error] ({msg_text})")
     elif rtype == "system":
         errors = obj.get("hookErrors") or []
         if errors:

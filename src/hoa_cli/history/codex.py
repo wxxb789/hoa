@@ -47,10 +47,15 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
     def emit_thread(
         tid: str, project: str | None, path: str, backing: str, include_clean: bool, meta: dict, steps: list[dict],
     ) -> None:
-        if project is None or not steps or not (include_clean or include_subagents or meta["tool_errors"]):
+        if project is None or not steps or not (
+            include_clean or include_subagents or meta["tool_errors"] or meta.get("stop_anomalies")
+        ):
             coverage["skipped_threads"] += 1
             return
-        emit(f"codex:{project}:{tid}", "codex", project, path, meta, steps)
+        emitted = emit(f"codex:{project}:{tid}", "codex", project, path, meta, steps)
+        if emitted is False:
+            coverage["skipped_threads"] += 1
+            return
         coverage["included_threads"] += 1
         coverage[backing] += 1
 
@@ -60,10 +65,18 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
         with ExitStack() as stack:
             state = _open_codex_db(stack, state_path)
             history = _open_codex_db(stack, history_path)
-            pending: dict[str, tuple[str, bool]] = {}
+            cols = {row[1] for row in state.execute("PRAGMA table_info(threads)")}
+            model_expr = "model" if "model" in cols else "NULL"
+            provider_expr = "model_provider" if "model_provider" in cols else "NULL"
+            has_thread_turns = bool(
+                history.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_turns'"
+                ).fetchone()
+            )
+            pending: dict[str, tuple[str, bool, bool, str | None, str | None]] = {}
             since_clause, params = ("WHERE updated_at >= ? ", (scope.since.timestamp(),)) if scope.since else ("", ())
-            for tid, cwd, rollout_path, source, role in state.execute(
-                "SELECT id, cwd, rollout_path, thread_source, agent_role FROM threads "
+            for tid, cwd, rollout_path, source, role, row_model, row_provider in state.execute(
+                f"SELECT id, cwd, rollout_path, thread_source, agent_role, {model_expr}, {provider_expr} FROM threads "
                 f"{since_clause}ORDER BY id", params,
             ):
                 project = _codex_project(cwd, scope)
@@ -73,22 +86,64 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
                 include_clean = _codex_clean_thread(source, role)
                 rollout = root / rollout_path if rollout_path else None
                 if rollout is not None and rollout.suffix.lower() == ".jsonl" and rollout.is_file():
-                    meta, steps = _read_codex_rollout(rollout, scope.redact, scope.extra_high_signal)
+                    meta, steps = _read_codex_rollout(
+                        rollout,
+                        scope.redact,
+                        scope.extra_high_signal,
+                        models=(row_model,) if row_model else (),
+                        providers=(row_provider,) if row_provider else (),
+                    )
+                    meta["is_subagent"] = source == "subagent"
                     emit_thread(tid, project, str(rollout), "jsonl_backed", include_clean, meta, steps)
                 else:
-                    pending[tid] = (project, include_clean)
+                    pending[tid] = (project, include_clean, source == "subagent", row_model, row_provider)
 
             # Batch across threads, including when an exported store has no index.
             for batch in batched(tuple(pending), 500):
                 placeholders = ",".join("?" for _ in batch)
+                turn_anomalies: dict[str, list[tuple[int, str, dict]]] = {}
+                if has_thread_turns:
+                    for tid, ord_start, ord_end, status, err_json in history.execute(
+                        "SELECT thread_id, rollout_ordinal, rollout_end_ordinal, status, error_json FROM thread_turns "
+                        f"WHERE thread_id IN ({placeholders}) AND (status IN ('failed', 'interrupted', 'aborted') OR error_json IS NOT NULL) "
+                        "ORDER BY thread_id, rollout_ordinal ASC",
+                        batch,
+                    ):
+                        ordinal = int(ord_end if ord_end is not None else (ord_start or 0))
+                        kind = "turnAborted" if status in ("interrupted", "aborted") and not err_json else "turnFailed"
+                        payload = {"reason": status or "aborted"} if kind == "turnAborted" else {"error": err_json or status or "failed"}
+                        turn_anomalies.setdefault(tid, []).append((ordinal, kind, payload))
                 rows = history.execute(
                     "SELECT thread_id, rollout_ordinal, item_type, item_json FROM thread_items "
                     f"WHERE thread_id IN ({placeholders}) ORDER BY thread_id, rollout_ordinal ASC", batch,
                 )
                 for tid, items in groupby(rows, key=itemgetter(0)):
-                    project, include_clean = pending.pop(tid)
-                    meta, steps = _codex_steps((row[1:] for row in items), scope.redact, scope.extra_high_signal)
+                    project, include_clean, is_subagent, row_model, row_provider = pending.pop(tid)
+                    combined_rows = [row[1:] for row in items]
+                    if extra := turn_anomalies.pop(tid, None):
+                        combined_rows.extend(extra)
+                        combined_rows.sort(key=itemgetter(0))
+                    meta, steps = _codex_steps(
+                        combined_rows,
+                        scope.redact,
+                        scope.extra_high_signal,
+                        models=(row_model,) if row_model else (),
+                        providers=(row_provider,) if row_provider else (),
+                    )
+                    meta["is_subagent"] = is_subagent
                     emit_thread(tid, project, f"{history_path}#thread={tid}", "sqlite_backed", include_clean, meta, steps)
+                for tid, extra in turn_anomalies.items():
+                    if tid in pending:
+                        project, include_clean, is_subagent, row_model, row_provider = pending.pop(tid)
+                        meta, steps = _codex_steps(
+                            extra,
+                            scope.redact,
+                            scope.extra_high_signal,
+                            models=(row_model,) if row_model else (),
+                            providers=(row_provider,) if row_provider else (),
+                        )
+                        meta["is_subagent"] = is_subagent
+                        emit_thread(tid, project, f"{history_path}#thread={tid}", "sqlite_backed", include_clean, meta, steps)
             coverage["skipped_threads"] += len(pending)
     else:
         for rollout in sorted(root.rglob("rollout-*.jsonl")):

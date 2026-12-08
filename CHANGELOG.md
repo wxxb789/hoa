@@ -6,6 +6,13 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-08
 
+- `hoa history extract`: add a native Pi adapter (`--pi-root`, shared JSONL
+  parser), recursive OMP subagent discovery (nested `<session-dir>/*.jsonl`,
+  `changes.jsonl` excluded, `is_subagent` and `parent_session` retained),
+  structured `models` / `providers` / `stop_anomalies` metadata on skeletons and
+  spans with abnormal assistant stops marked as pivots, and `--model-regex` /
+  `--provider-regex` session filters. `hoa-practice-mine` (rev 7 -> 8) documents
+  the Pi adapter and the new filters.
 - Evaluations: `run_necessity_eval.py` and `setup_pi_wsl.py` take the Pi provider
   and model from `--pi-provider` / `--model` or `HOA_EVAL_PI_PROVIDER` /
   `HOA_EVAL_PI_MODEL`, inferring the provider from `<provider>/<model>`; the
