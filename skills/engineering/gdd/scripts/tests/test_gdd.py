@@ -17,6 +17,8 @@ SCRIPTS = os.path.dirname(HERE)
 sys.path.insert(0, SCRIPTS)
 import gdd_process
 import agent_run
+import gdd_stage
+import stage_result
 from gdd_test_support import (check_locks, cleanup_child, exited, finalized, ready, remove_tree, route_fixture,
                               stop_headless, wait_for_json)
 GDD = os.path.join(SCRIPTS, "gdd.py")
@@ -29,6 +31,11 @@ GIT_IDENTITY = dict(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
 
 def read(path):
     with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def read_bytes(path):
+    with open(path, "rb") as handle:
         return handle.read()
 
 
@@ -161,6 +168,289 @@ class LedgerAndRenderTests(GddCase):
                 self.assertIn("--findings is only consumed by apply/fix", rejected.stderr)
         self.assertEqual(self.run_dirs(), [])
 
+    def test_worker_guidance_unset_is_byte_identical_across_all_stages(self):
+        findings = os.path.join(self.tmp, "findings.md")
+        write(findings, "1 | FIX | a.txt:1 | sample | fix\n")
+        templates_dir = os.path.normpath(os.path.join(SCRIPTS, "..", "references", "stage-templates"))
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            goal_file = gdd_stage.resolve_goal_file(self.repo, "0001")
+        for stage_name, extra in (
+            ("implement", ()),
+            ("apply", ("--base", self.base, "--findings", findings)),
+            ("fix", ("--base", self.base, "--findings", findings)),
+            ("review", ("--base", self.base)),
+            ("simplify", ("--base", self.base)),
+        ):
+            with self.subTest(stage=stage_name):
+                date_before = datetime.now().strftime("%Y-%m-%d")
+                unset = self.stage(stage_name, *extra, "--dry-run")
+                self.assertEqual(unset.returncode, 0, unset.stderr)
+                unset_prompt = unset.stdout.splitlines()[0].removeprefix("prompt: ")
+                blank_env = self.stage(
+                    stage_name, *extra, "--dry-run", env={"GDD_WORKER_GUIDANCE_FILE": ""}
+                )
+                self.assertEqual(blank_env.returncode, 0, blank_env.stderr)
+                blank_prompt = blank_env.stdout.splitlines()[0].removeprefix("prompt: ")
+                date_after = datetime.now().strftime("%Y-%m-%d")
+                expected_bytes = {
+                    gdd_stage.render_template(
+                        read(os.path.join(templates_dir, f"{stage_name}.md")),
+                        {
+                            "REPO_PATH": self.repo,
+                            "REPO_NAME": os.path.basename(self.repo),
+                            "GOAL": "0001",
+                            "GOAL_FILE": goal_file,
+                            "BASE_SHA": self.base,
+                            "HEAD_SHA": self.head,
+                            "GATES": "-",
+                            "FINDINGS_FILE": os.path.abspath(findings) if stage_name in ("apply", "fix") else "-",
+                            "DATE": day,
+                            "RESULT_SCHEMA": stage_result.SCHEMA,
+                        },
+                    ).replace("\n", os.linesep).encode("utf-8")
+                    for day in (date_before, date_after)
+                }
+                self.assertIn(read_bytes(unset_prompt), expected_bytes)
+                self.assertEqual(
+                    read_bytes(unset_prompt),
+                    read_bytes(blank_prompt),
+                )
+                self.assertNotIn("Operator worker guidance", read(unset_prompt))
+                self.assertNotIn("operator worker guidance", read(unset_prompt))
+
+    def test_worker_guidance_resolves_from_config_env_and_cli_override(self):
+        cfg_guide = os.path.realpath(os.path.join(self.tmp, "cfg-guidance.md"))
+        env_guide = os.path.realpath(os.path.join(self.tmp, "env-guidance.md"))
+        cli_guide = os.path.realpath(os.path.join(self.tmp, "cli-guidance.md"))
+        write(cfg_guide, "# Config guidance\n")
+        write(env_guide, "# Env guidance\n")
+        write(cli_guide, "# CLI guidance\n")
+        write(
+            os.path.join(self.tmp, "config", "gdd", "config.yaml"),
+            f"GDD_WORKER_GUIDANCE_FILE: {json.dumps(cfg_guide)}\n",
+        )
+
+        # Config file supplies guidance for implement.
+        from_cfg = self.stage("implement", "--dry-run")
+        self.assertEqual(from_cfg.returncode, 0, from_cfg.stderr)
+        cfg_prompt = read(from_cfg.stdout.splitlines()[0].removeprefix("prompt: "))
+        self.assertIn(f"Read first: operator worker guidance at `{cfg_guide}`", cfg_prompt)
+        self.assertNotIn(env_guide, cfg_prompt)
+
+        # Environment variable beats config file.
+        from_env = self.stage(
+            "implement", "--dry-run", env={"GDD_WORKER_GUIDANCE_FILE": env_guide}
+        )
+        self.assertEqual(from_env.returncode, 0, from_env.stderr)
+        env_prompt = read(from_env.stdout.splitlines()[0].removeprefix("prompt: "))
+        self.assertIn(f"Read first: operator worker guidance at `{env_guide}`", env_prompt)
+        self.assertNotIn(cfg_guide, env_prompt)
+
+        # CLI flag beats environment variable and config file.
+        from_cli = self.stage(
+            "implement",
+            "--dry-run",
+            "--guidance-file",
+            cli_guide,
+            env={"GDD_WORKER_GUIDANCE_FILE": env_guide},
+        )
+        self.assertEqual(from_cli.returncode, 0, from_cli.stderr)
+        cli_prompt = read(from_cli.stdout.splitlines()[0].removeprefix("prompt: "))
+        self.assertIn(f"Read first: operator worker guidance at `{cli_guide}`", cli_prompt)
+        self.assertNotIn(env_guide, cli_prompt)
+        self.assertNotIn(cfg_guide, cli_prompt)
+
+        # Relative env/config path resolves against the repo root and canonicalizes.
+        repo_guide = os.path.join(self.repo, "docs", "worker-guide.md")
+        write(repo_guide, "# Repo guidance\n")
+        self.commit("add guidance fixture")
+        from_rel = self.stage(
+            "implement",
+            "--dry-run",
+            env={"GDD_WORKER_GUIDANCE_FILE": os.path.join("docs", "worker-guide.md")},
+        )
+        self.assertEqual(from_rel.returncode, 0, from_rel.stderr)
+        rel_prompt = read(from_rel.stdout.splitlines()[0].removeprefix("prompt: "))
+        self.assertIn(
+            f"Read first: operator worker guidance at `{os.path.realpath(repo_guide)}`",
+            rel_prompt,
+        )
+
+        # Symlink canonicalizes to its real target; dangling symlink fails closed.
+        link_path = os.path.join(self.tmp, "guide-link.md")
+        dangling_path = os.path.join(self.tmp, "dangling-link.md")
+        try:
+            os.symlink(cli_guide, link_path)
+            os.symlink(os.path.join(self.tmp, "missing-target.md"), dangling_path)
+        except OSError:
+            pass  # Windows without Developer Mode/symlink privilege
+        else:
+            from_link = self.stage("implement", "--dry-run", "--guidance-file", link_path)
+            self.assertEqual(from_link.returncode, 0, from_link.stderr)
+            link_prompt = read(from_link.stdout.splitlines()[0].removeprefix("prompt: "))
+            self.assertIn(
+                f"Read first: operator worker guidance at `{cli_guide}`",
+                link_prompt,
+            )
+            bad_link = self.stage("implement", "--dry-run", "--guidance-file", dangling_path)
+            self.assertEqual(bad_link.returncode, 2)
+            self.assertIn("does not exist", bad_link.stderr)
+
+    def test_worker_guidance_formatting_crlf_fences_and_backticks(self):
+        guide = "/tmp/my`guide.md"
+        crlf_tpl = "# Tpl\r\n\r\n```md\r\n## Read first (in this order)\r\n1. fake\r\n```\r\n\r\n## Instruction\r\nDo work.\r\n"
+        out = gdd_stage.inject_worker_guidance("apply", crlf_tpl, guide)
+        self.assertNotIn("\n", out.replace("\r\n", ""))
+        self.assertIn("``/tmp/my`guide.md``", out)
+        self.assertLess(out.index("```\r\n\r\n## Read first"), out.index("## Instruction"))
+        # Any fenced/unclosed/quoted blocks inside Read first stay intact below the injected pointer.
+        fenced_rf = (
+            "## Read first (in this order)\n\n"
+            "1. contract\n\n"
+            "```\n9. sample\n```\n\n"
+            "## Instruction\nWork.\n"
+        )
+        out_rf = gdd_stage.inject_worker_guidance("implement", fenced_rf, "/tmp/guide.md")
+        self.assertIn("\nRead first: operator worker guidance at `/tmp/guide.md`", out_rf)
+        self.assertLess(out_rf.index("Read first: operator worker guidance"), out_rf.index("1. contract"))
+        self.assertIn("1. contract\n\n```\n9. sample\n```", out_rf)
+        # HTML comment containing a fake Read first heading must be ignored.
+        commented_rf = (
+            "<!--\n## Read first (in this order)\n-->\n\n"
+            "## Read first (in this order)\n\n    sample\n"
+        )
+        out_comment = gdd_stage.inject_worker_guidance("implement", commented_rf, "/tmp/guide.md")
+        self.assertGreater(out_comment.index("Read first: operator worker guidance"), out_comment.index("-->"))
+        self.assertLess(out_comment.index("Read first: operator worker guidance"), out_comment.index("    sample"))
+        # Indented code example before real Read first must not hijack injection.
+        indented_rf = (
+            "# Tpl\n\n \t## Read first (in this order)\n    9. Example\n\n"
+            "## Read first (in this order)\n\n1. Contract\n\n## Instruction\nWork.\n"
+        )
+        out_ind = gdd_stage.inject_worker_guidance("implement", indented_rf, "/tmp/guide.md")
+        self.assertGreater(out_ind.index("Read first: operator worker guidance"), out_ind.index("    9. Example"))
+        self.assertLess(out_ind.index("Read first: operator worker guidance"), out_ind.index("1. Contract"))
+        # Fallback prepend when template has no "## " headings.
+        plain = "# Minimal\nDo work.\n"
+        out_plain = gdd_stage.inject_worker_guidance("fix", plain, "/tmp/guide.md")
+        self.assertTrue(out_plain.startswith("## Read first\n\nRead first: operator worker guidance at `/tmp/guide.md`"))
+
+    def test_worker_guidance_stage_filtering_authoring_vs_readonly(self):
+        guide = os.path.realpath(os.path.join(self.tmp, "worker-guidance.md"))
+        write(guide, "# Worker guidance\n")
+        findings = os.path.join(self.tmp, "findings.md")
+        write(findings, "1 | FIX | a.txt:1 | sample | fix\n")
+        env = {"GDD_WORKER_GUIDANCE_FILE": guide}
+
+        # Authoring stages inject the guidance pointer.
+        for stage_name, extra in (
+            ("implement", ()),
+            ("apply", ("--base", self.base, "--findings", findings)),
+            ("fix", ("--base", self.base, "--findings", findings)),
+        ):
+            with self.subTest(authoring=stage_name):
+                done = self.stage(stage_name, *extra, "--dry-run", env=env)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                prompt_text = read(done.stdout.splitlines()[0].removeprefix("prompt: "))
+                self.assertIn(guide, prompt_text)
+                self.assertIn("## Read first", prompt_text)
+                if stage_name in ("apply", "fix"):
+                    self.assertLess(
+                        prompt_text.index("## Read first"),
+                        prompt_text.index("## Instruction"),
+                    )
+
+        # Read-only stages stay byte-identical even when GDD_WORKER_GUIDANCE_FILE is set.
+        for stage_name in ("review", "simplify"):
+            with self.subTest(readonly=stage_name):
+                without = self.stage(stage_name, "--base", self.base, "--dry-run")
+                with_env = self.stage(
+                    stage_name, "--base", self.base, "--dry-run", env=env
+                )
+                self.assertEqual(without.returncode, 0, without.stderr)
+                self.assertEqual(with_env.returncode, 0, with_env.stderr)
+                without_path = without.stdout.splitlines()[0].removeprefix("prompt: ")
+                with_env_path = with_env.stdout.splitlines()[0].removeprefix("prompt: ")
+                self.assertEqual(
+                    read_bytes(without_path),
+                    read_bytes(with_env_path),
+                )
+                self.assertNotIn(guide, read(with_env_path))
+                # Explicit --guidance-file on a read-only stage fails clearly.
+                rejected = self.stage(
+                    stage_name,
+                    "--base",
+                    self.base,
+                    "--guidance-file",
+                    guide,
+                    "--dry-run",
+                )
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("--guidance-file is only consumed by authoring stages", rejected.stderr)
+
+    def test_worker_guidance_missing_or_invalid_path_fails_closed(self):
+        missing = os.path.join(self.tmp, "does-not-exist.md")
+        as_dir = os.path.join(self.tmp, "guidance-dir")
+        os.makedirs(as_dir)
+
+        # Missing file via env var fails closed on authoring stage.
+        bad_env = self.stage(
+            "implement", "--dry-run", env={"GDD_WORKER_GUIDANCE_FILE": missing}
+        )
+        self.assertEqual(bad_env.returncode, 2)
+        self.assertIn("GDD_WORKER_GUIDANCE_FILE", bad_env.stderr)
+        self.assertIn("does not exist", bad_env.stderr)
+
+        # Missing file via config.yaml fails closed on authoring stage.
+        write(
+            os.path.join(self.tmp, "config", "gdd", "config.yaml"),
+            f"GDD_WORKER_GUIDANCE_FILE: {json.dumps(missing)}\n",
+        )
+        bad_cfg = self.stage("implement", "--dry-run")
+        self.assertEqual(bad_cfg.returncode, 2)
+        self.assertIn("GDD_WORKER_GUIDANCE_FILE", bad_cfg.stderr)
+        self.assertIn("config.yaml", bad_cfg.stderr)
+
+        # Whitespace-only env var fails closed rather than silently disabling config.yaml.
+        ws_env = self.stage(
+            "implement", "--dry-run", env={"GDD_WORKER_GUIDANCE_FILE": "   "}
+        )
+        self.assertEqual(ws_env.returncode, 2)
+        self.assertIn("must not be whitespace-only", ws_env.stderr)
+
+        # Unreadable regular file fails closed.
+        existing = os.path.realpath(os.path.join(self.tmp, "unreadable.md"))
+        write(existing, "# Secret\n")
+        with mock.patch("builtins.open", side_effect=PermissionError("denied")):
+            with self.assertRaises(ValueError) as ctx:
+                gdd_stage.resolve_guidance_file(flag=existing)
+        self.assertIn("is not readable", str(ctx.exception))
+
+        # Newline-bearing path and Windows drive-relative path fail closed.
+        with self.assertRaises(ValueError) as ctx:
+            gdd_stage.resolve_guidance_file(flag="/tmp/bad\npath.md")
+        self.assertIn("newline", str(ctx.exception))
+        if os.name == "nt":
+            for bad_win in ("C:guide.md", r"\guide.md"):
+                with self.assertRaises(ValueError) as ctx:
+                    gdd_stage.resolve_guidance_file(flag=bad_win)
+                self.assertIn("drive-relative", str(ctx.exception))
+
+        # Directory path via CLI flag fails closed with clear message.
+        bad_dir = self.stage("implement", "--dry-run", "--guidance-file", as_dir)
+        self.assertEqual(bad_dir.returncode, 2)
+        self.assertIn("--guidance-file", bad_dir.stderr)
+        self.assertIn("points to a directory", bad_dir.stderr)
+
+        # Blank CLI flag fails closed instead of silently falling back to config.
+        blank_flag = self.stage("implement", "--dry-run", "--guidance-file", "   ")
+        self.assertEqual(blank_flag.returncode, 2)
+        self.assertIn("--guidance-file must not be blank", blank_flag.stderr)
+
+        # Read-only stages do not fail on ambient GDD_WORKER_GUIDANCE_FILE.
+        ro = self.stage("review", "--base", self.base, "--dry-run")
+        self.assertEqual(ro.returncode, 0, ro.stderr)
+
     def test_dispatch_guards(self):
         write(os.path.join(self.repo, "dirty.txt"), "x\n")
         cases = [
@@ -227,12 +517,19 @@ class LaunchTests(GddCase):
 
     def test_config_file_run_root_and_agent_reach_the_launcher(self):
         root = os.path.join(self.tmp, "configured-runs")
-        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"), f"GDD_RUN_ROOT: {json.dumps(root)}\nGDD_AGENT: dsh\n")
+        guide = os.path.realpath(os.path.join(self.tmp, "launched-guidance.md"))
+        write(guide, "# Guidance\n")
+        write(
+            os.path.join(self.tmp, "config", "gdd", "config.yaml"),
+            f"GDD_RUN_ROOT: {json.dumps(root)}\nGDD_AGENT: dsh\nGDD_WORKER_GUIDANCE_FILE: {json.dumps(guide)}\n",
+        )
         done = self.stage("implement", "--wait", env={"STUB_FIXTURE": route_fixture("dsh")})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         [run_dir] = self.run_dirs(root)
         self.assertEqual(json.loads(read(os.path.join(run_dir, "state.json")))["agent"], "dsh")
-        self.assertEqual(json.loads(read(self.record))["stdin"].split("\n")[0], "# Stage template — implement")
+        stdin_prompt = json.loads(read(self.record))["stdin"]
+        self.assertEqual(stdin_prompt.split("\n")[0], "# Stage template — implement")
+        self.assertIn(f"Read first: operator worker guidance at `{guide}`", stdin_prompt)
 
     def test_profile_resolves_from_config_env_and_flag_and_skips_non_omp_routes(self):
         # Config file supplies GDD_PROFILE for omp (including default omitted agent).

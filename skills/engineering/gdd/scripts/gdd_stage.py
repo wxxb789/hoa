@@ -7,12 +7,187 @@ import os
 import re
 from datetime import datetime
 
-from gdd_plan import config
+import skill_config
+from gdd_plan import SKILL, config
 
 DEFAULT_GOAL_GLOB = "docs/goals/*<goal>*.md"
 NOT_READY_STATES = ("provisional", "superseded", "completed", "draft")
 DIFF_STAGES = ("simplify", "apply", "review", "fix")
 AUTHORING_STAGES = ("implement", "apply", "fix")
+READ_FIRST_HEADING = "## Read first (in this order)"
+
+
+def _guidance_origin(resolved):
+    if resolved.source == "flag":
+        return "--guidance-file"
+    if resolved.source == "env":
+        return f"env {resolved.detail}"
+    if resolved.source == "config":
+        return f"GDD_WORKER_GUIDANCE_FILE (from {resolved.detail})"
+    return "GDD_WORKER_GUIDANCE_FILE"
+
+
+def _is_ambiguous_windows_path(path):
+    """True for Windows drive-relative (``C:foo``) or root-relative (``\\foo`` / ``/foo``) paths."""
+    drive, rest = os.path.splitdrive(path)
+    if drive and not rest.startswith(("\\", "/")):
+        return True
+    if os.name == "nt" and not drive and rest.startswith(("\\", "/")):
+        return True
+    return False
+
+
+def _markdown_code_span(text):
+    runs = re.findall(r"`+", text)
+    fence = "`" * (max((len(run) for run in runs), default=0) + 1)
+    if text.startswith("`") or text.endswith("`") or (
+        len(text) > 1 and text.startswith(" ") and text.endswith(" ") and text.strip()
+    ):
+        return f"{fence} {text} {fence}"
+    return f"{fence}{text}{fence}"
+
+
+def _next_fence_state(line, open_fence):
+    match = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+    if not match:
+        return open_fence
+    marker = match.group(1)
+    if open_fence is None:
+        if marker[0] == "`" and "`" in line[match.end() :]:
+            return None
+        return (marker[0], len(marker))
+    char, length = open_fence
+    if marker[0] == char and len(marker) >= length and not line[match.end() :].strip():
+        return None
+    return open_fence
+
+
+def _is_atx_h2(line, exact=None):
+    """True when line is an unindented top-level ATX level-2 heading."""
+    if not line.startswith("## "):
+        return False
+    return line.strip() == exact if exact is not None else True
+
+
+def _iter_top_level_lines(lines):
+    """Yield ``(index, line)`` for lines outside fenced code blocks and HTML comments."""
+    open_fence = None
+    in_html_comment = False
+    for index, line in enumerate(lines):
+        if in_html_comment:
+            if "-->" in line:
+                in_html_comment = False
+            continue
+        next_fence = _next_fence_state(line, open_fence)
+        if open_fence is None and next_fence is None:
+            if line.startswith("<!--"):
+                if "-->" not in line[4:]:
+                    in_html_comment = True
+                continue
+            yield index, line
+        open_fence = next_fence
+
+
+def resolve_guidance_file(flag=None, *, repo=None):
+    """Resolve and validate the optional worker guidance file for authoring stages.
+
+    Returns the canonical absolute path when configured, or None when unset.
+    Raises ValueError (fail closed) when configured to a blank, missing,
+    non-regular, or unreadable path.
+
+    Relative paths resolve against the current working directory for --guidance-file,
+    or against ``repo`` (when provided) for env/config values.
+    """
+    if flag is not None and not flag.strip():
+        raise ValueError(
+            "--guidance-file must not be blank (supply a file path or omit the flag)"
+        )
+    resolved_cfg = skill_config.explain(SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag)
+    if resolved_cfg.value is None:
+        return None
+    origin = _guidance_origin(resolved_cfg)
+    raw_value = resolved_cfg.value
+    if not raw_value.strip():
+        raise ValueError(
+            f"{origin} must not be whitespace-only (supply a file path or unset it)"
+        )
+    if "\n" in raw_value or "\r" in raw_value:
+        raise ValueError(
+            f"{origin} must not contain newline characters (supply a single-line file path)"
+        )
+    if _is_ambiguous_windows_path(raw_value):
+        raise ValueError(
+            f"{origin} must not be a drive-relative or root-relative Windows path: {raw_value!r} "
+            "(use a full absolute path with drive/UNC prefix or a relative path)"
+        )
+    expanded = os.path.expanduser(raw_value)
+    if not os.path.isabs(expanded) and resolved_cfg.source != "flag" and repo:
+        expanded = os.path.join(repo, expanded)
+    resolved_path = os.path.realpath(expanded)
+    if "\n" in resolved_path or "\r" in resolved_path:
+        raise ValueError(
+            f"{origin} resolves to a path containing newline characters: {resolved_path!r}"
+        )
+    if not os.path.isfile(resolved_path):
+        if os.path.isdir(resolved_path):
+            raise ValueError(
+                f"{origin} points to a directory, not a file: {resolved_path} "
+                "(supply a regular file path or unset it)"
+            )
+        raise ValueError(
+            f"{origin} does not exist or is not a regular file: {resolved_path} "
+            "(fix the path or unset it)"
+        )
+    try:
+        with open(resolved_path, "rb"):
+            pass
+    except OSError as exc:
+        raise ValueError(
+            f"{origin} is not readable: {resolved_path}: {exc} "
+            "(fix permissions or unset it)"
+        ) from exc
+    return resolved_path
+
+
+def inject_worker_guidance(stage, rendered, guidance_file):
+    """Inject a Read-first worker guidance pointer for authoring stages.
+
+    When guidance_file is None or stage is not an authoring stage, returns rendered
+    byte-for-byte unchanged.
+    """
+    if not guidance_file or stage not in AUTHORING_STAGES:
+        return rendered
+    nl = "\r\n" if "\r\n" in rendered else "\n"
+    code_path = _markdown_code_span(guidance_file)
+    pointer = (
+        f"Read first: operator worker guidance at {code_path} "
+        "(apply it alongside the goal contract and repo rules)."
+    )
+    lines = rendered.splitlines(keepends=True)
+    for index, line in _iter_top_level_lines(lines):
+        if _is_atx_h2(line, READ_FIRST_HEADING):
+            # Insert a standalone paragraph directly below the Read-first heading,
+            # ahead of any list or nested blocks so custom markdown cannot be split.
+            insert_at = index + 1
+            while insert_at < len(lines) and not lines[insert_at].strip():
+                insert_at += 1
+            prefix = "".join(lines[: index + 1])
+            if prefix and not prefix.endswith(("\n", "\r")):
+                prefix += nl
+            suffix = "".join(lines[insert_at:])
+            note = (
+                f"{nl}{pointer}{nl}"
+            )
+            if suffix:
+                note += nl
+            return prefix + note + suffix
+    # Templates without a "Read first" section (e.g. apply, fix): insert right before
+    # the first "## " heading (typically "## Instruction"), or prepend if none exists.
+    for index, line in _iter_top_level_lines(lines):
+        if _is_atx_h2(line):
+            block = f"## Read first{nl}{nl}{pointer}{nl}{nl}"
+            return "".join(lines[:index]) + block + "".join(lines[index:])
+    return f"## Read first{nl}{nl}{pointer}{nl}{nl}" + rendered
 
 
 def render_template(template_text, variables):

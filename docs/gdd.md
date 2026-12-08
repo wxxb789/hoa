@@ -22,6 +22,14 @@ state; exit status and artifacts are files under `GDD_RUN_ROOT`, and the ledger
 is the `GDD_STATE_FILE` file. The default path reads none of the orchestration
 transport documentation.
 
+Operators who maintain a concise worker guidance file may opt in via
+`GDD_WORKER_GUIDANCE_FILE` (in the environment or `gdd/config.yaml`, or
+`--guidance-file` on `gdd.py stage`): when set, `gdd.py stage` validates that
+the file exists and is readable, and injects a `Read first` pointer into
+authoring prompts (`implement`, `apply`, `fix`); read-only stages (`review`,
+`simplify`) ignore the env/config key and reject explicit `--guidance-file`,
+and leaving it unset keeps prompts byte-identical.
+
 `GDD_AGENT` selects the CLI, and every CLI has its own route skill installed
 separately into the same skills root. `gdd` installs no route, so install one
 before the first stage. The shared runner handles processes, discovers installed
