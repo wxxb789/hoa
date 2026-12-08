@@ -111,12 +111,23 @@ def commit_cursor_update(meta: dict) -> None:
 def first_user_brief(steps: list[dict], *, max_chars: int = DEFAULT_BRIEF_CHARS) -> str:
     if max_chars <= 0:
         return ""
+    parts: list[str] = []
+    first_line: int | None = None
     for step in steps:
         if step.get("kind") == "user":
+            line = step.get("line")
+            if first_line is not None and line != first_line:
+                break
             raw = str(step.get("raw_user_text") or "").strip()
             if raw:
-                return build_brief_excerpt(raw, max_chars=max_chars)
-    return ""
+                if first_line is None:
+                    first_line = line
+                parts.append(raw)
+        elif first_line is not None:
+            break
+    if not parts:
+        return ""
+    return build_brief_excerpt("\n".join(parts), max_chars=max_chars)
 
 
 def parse_with_cursor(

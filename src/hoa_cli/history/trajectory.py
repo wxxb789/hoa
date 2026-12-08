@@ -22,7 +22,7 @@ DEFAULT_MAX_SPAN_CHARS = 4600
 
 
 def _annotate_silent_failure_pivots(
-    steps: list[dict], *, long_read_streak: int = DEFAULT_LONG_READ_STREAK,
+    steps: list[dict], *, long_read_streak: int = DEFAULT_LONG_READ_STREAK, pre_window_read_streak: int = 0,
 ) -> list[dict]:
     """Mark silent-failure pivots (settlement turn & long read-only streaks) on a shallow copy."""
     annotated = [dict(step) for step in steps]
@@ -44,25 +44,28 @@ def _annotate_silent_failure_pivots(
         read_indices: list[int] = []
         span_indices: list[int] = []
         streak_id = 0
+        carry = max(0, pre_window_read_streak)
 
         def flush_streak() -> None:
-            nonlocal streak_id
-            if len(read_indices) >= long_read_streak:
+            nonlocal streak_id, carry
+            total_reads = carry + len(read_indices)
+            if read_indices and total_reads >= long_read_streak:
                 streak_id += 1
                 first_read, last_read = read_indices[0], read_indices[-1]
                 for idx in span_indices:
                     if first_read <= idx <= last_read:
                         annotated[idx]["long_read_streak_id"] = streak_id
-                        annotated[idx]["long_read_count"] = len(read_indices)
+                        annotated[idx]["long_read_count"] = total_reads
             read_indices.clear()
             span_indices.clear()
+            carry = 0
 
         for idx, step in enumerate(annotated):
             kind = step.get("kind")
             if kind in ("tool_ok", "tool_special") and step.get("read_only"):
                 read_indices.append(idx)
                 span_indices.append(idx)
-            elif kind == "assistant" and not step.get("pivot") and read_indices:
+            elif kind == "assistant" and not step.get("pivot") and (read_indices or carry):
                 span_indices.append(idx)
             else:
                 flush_streak()
@@ -135,7 +138,11 @@ def build_skeleton_and_spans(
     if not raw_brief and brief_chars > 0:
         raw_brief = first_user_brief(steps, max_chars=brief_chars)
     brief_excerpt = build_brief_excerpt(raw_brief, max_chars=brief_chars) if brief_chars > 0 and raw_brief else ""
-    annotated = _annotate_silent_failure_pivots(steps, long_read_streak=long_read_streak)
+    annotated = _annotate_silent_failure_pivots(
+        steps,
+        long_read_streak=long_read_streak,
+        pre_window_read_streak=int(meta.get("pre_window_read_streak") or 0),
+    )
     compressed = _compress_clean_streaks(annotated, long_read_streak=long_read_streak)
     skeleton_steps = compressed
     if len(compressed) > 50:

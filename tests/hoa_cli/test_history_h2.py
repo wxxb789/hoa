@@ -592,3 +592,84 @@ class HistoryBriefPivotCursorTests(unittest.TestCase):
                 "--out-dir", str(out_txt2),
             )[0])
             self.assertEqual(m_txt2["skeleton_count"], 0)
+
+    def test_cross_cursor_read_streak_and_claude_multiblock_brief(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            # 1. Read-only streak crossing a JSON cursor boundary (24 pre-window + 1 appended = 25).
+            proj = tmp / "omp" / "proj"
+            proj.mkdir(parents=True)
+            log = proj / "cross_streak.jsonl"
+            cursor_path = tmp / "cursor.json"
+            recs: list[dict] = [
+                {"type": "session", "id": "cross"},
+                {"type": "message", "message": {"role": "user", "content": "Inspect codebase"}},
+            ]
+            for i in range(1, 25):
+                cid = f"r{i}"
+                recs.append({"type": "message", "message": {
+                    "role": "assistant", "content": [{"type": "toolCall", "id": cid, "name": "read", "arguments": {"path": f"src/f{i}.py"}}],
+                }})
+                recs.append({"type": "message", "message": {
+                    "role": "toolResult", "toolCallId": cid, "toolName": "read", "isError": False,
+                    "content": [{"type": "text", "text": "ok"}],
+                }})
+            log.write_text("\n".join(map(json.dumps, recs)) + "\n", encoding="utf-8")
+            out1 = tmp / "out1"
+            self._run("history", "extract", "--omp-root", str(tmp / "omp"), "--cursor-file", str(cursor_path), "--out-dir", str(out1))
+            spans1 = self._rows(out1 / "spans.jsonl")
+            self.assertTrue(all("long_read_streak" not in sp.get("pivot_kinds", []) for sp in spans1))
+
+            # Append 25th read call -> resumed span MUST fire long_read_streak with total count 25.
+            with log.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps({"type": "message", "message": {
+                    "role": "assistant", "content": [{"type": "toolCall", "id": "r25", "name": "read", "arguments": {"path": "src/f25.py"}}],
+                }}) + "\n")
+                handle.write(json.dumps({"type": "message", "message": {
+                    "role": "toolResult", "toolCallId": "r25", "toolName": "read", "isError": False,
+                    "content": [{"type": "text", "text": "ok"}],
+                }}) + "\n")
+            out2 = tmp / "out2"
+            self._run("history", "extract", "--omp-root", str(tmp / "omp"), "--cursor-file", str(cursor_path), "--out-dir", str(out2))
+            sp2, = self._rows(out2 / "spans.jsonl")
+            self.assertTrue(sp2["has_pivot"])
+            self.assertIn("long_read_streak", sp2.get("pivot_kinds", []))
+            self.assertIn("LONG_READ_STREAK: 25 consecutive read-only tool calls", sp2["text"])
+
+            # 2. Claude multi-block first user message retains ALL text blocks in brief_excerpt (both full and incremental).
+            c_proj = tmp / "claude" / "proj"
+            c_proj.mkdir(parents=True)
+            c_log = c_proj / "multi.jsonl"
+            c_cursor = tmp / "claude-cursor.json"
+            c_log.write_text(
+                "\n".join(map(json.dumps, [
+                    {"type": "user", "message": {"role": "user", "content": [
+                        {"type": "text", "text": "Implement this feature:"},
+                        {"type": "text", "text": "Requirements: preserve deterministic output and run tests."},
+                    ]}},
+                    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Working on it."}]}},
+                    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Initial draft done."}]}},
+                ])) + "\n",
+                encoding="utf-8",
+            )
+            out_c1 = tmp / "out_c1"
+            self._run(
+                "history", "extract", "--claude-root", str(tmp / "claude"),
+                "--cursor-file", str(c_cursor), "--attach-brief", "--out-dir", str(out_c1),
+            )
+            sk_c1, = self._rows(out_c1 / "skeletons.jsonl")
+            self.assertIn("Implement this feature:", sk_c1["brief_excerpt"])
+            self.assertIn("Requirements: preserve deterministic output and run tests.", sk_c1["brief_excerpt"])
+
+            with c_log.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps({"type": "assistant", "message": {
+                    "role": "assistant", "content": [{"type": "text", "text": "Resumed completion."}],
+                }}) + "\n")
+            out_c2 = tmp / "out_c2"
+            self._run(
+                "history", "extract", "--claude-root", str(tmp / "claude"),
+                "--cursor-file", str(c_cursor), "--attach-brief", "--out-dir", str(out_c2),
+            )
+            sp_c2, = self._rows(out_c2 / "spans.jsonl")
+            self.assertIn("Implement this feature:", sp_c2["text"])
+            self.assertIn("Requirements: preserve deterministic output and run tests.", sp_c2["text"])

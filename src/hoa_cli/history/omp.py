@@ -44,6 +44,7 @@ def parse_omp_steps(
     pre_window_brief = ""
     saw_pre_window_user = False
     had_in_window_assistant = False
+    pre_window_read_streak = 0
 
     for raw_lines, record in numbered_records(path, max_bytes=max_bytes, prefetched_lines=prefetched_lines):
         line = raw_lines
@@ -76,6 +77,7 @@ def parse_omp_steps(
                 text = text.split("</chat-history-summary>", 1)[1].strip()
             if not in_window:
                 if text:
+                    pre_window_read_streak = 0
                     saw_pre_window_user = True
                     if not pre_window_brief:
                         pre_window_brief = prepare_user_text(text, extra_redact, strip_prefixes)
@@ -115,6 +117,8 @@ def parse_omp_steps(
                     changed_provider = provider
                 if model:
                     changed_model = model
+                if stop_note(str(message.get("stopReason") or ""), str(message.get("errorMessage") or ""), extra_redact):
+                    pre_window_read_streak = 0
                 note = ""
                 anomalous = False
             text_emitted = False
@@ -146,6 +150,15 @@ def parse_omp_steps(
                 steps.append(assistant_stop_step(line, note))
         elif role == "toolResult":
             if not in_window:
+                call_id = str(message.get("toolCallId") or "")
+                name = str(message.get("toolName") or "tool")
+                call_line, summary, read_only = tool_calls.get(call_id, (line, name, is_read_only_tool_call(name, {})))
+                step = tool_result_step(line, call_line, summary, content, bool(message.get("isError")),
+                                        extra_redact, extra_high_signal, read_only=read_only)
+                if step.get("kind") in ("tool_ok", "tool_special") and step.get("read_only"):
+                    pre_window_read_streak += 1
+                else:
+                    pre_window_read_streak = 0
                 continue
             call_id = str(message.get("toolCallId") or "")
             name = str(message.get("toolName") or "tool")
@@ -170,6 +183,7 @@ def parse_omp_steps(
         "providers": providers, "thinking_levels": thinking_levels,
         "model_turns": model_turns, "stop_anomalies": stop_anomalies,
         "saw_pre_window_user": saw_pre_window_user,
+        "pre_window_read_streak": pre_window_read_streak,
         **({"brief_excerpt": pre_window_brief} if pre_window_brief else {}),
     }, steps
 

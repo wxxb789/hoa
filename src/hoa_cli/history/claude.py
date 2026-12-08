@@ -32,6 +32,7 @@ def parse_claude_steps(
     pre_window_brief = ""
     saw_pre_window_user = False
     had_in_window_assistant = False
+    pre_window_read_streak = 0
 
     for raw_lines, record in numbered_records(path, max_bytes=max_bytes, prefetched_lines=prefetched_lines):
         line = raw_lines
@@ -39,6 +40,8 @@ def parse_claude_steps(
         record_type = record.get("type")
         if record_type == "system":
             if not in_window:
+                if record.get("hookErrors") or record.get("level") in ("error", "warning") or record.get("subtype") in ("api_error", "turn_aborted"):
+                    pre_window_read_streak = 0
                 continue
             errors = record.get("hookErrors") or []
             subtype = record.get("subtype")
@@ -90,6 +93,16 @@ def parse_claude_steps(
                     last_provider = provider
                 if model:
                     last_model = model
+                stop_reason = str(message.get("stop_reason") or message.get("stopReason") or "") if isinstance(message, dict) else ""
+                raw_error = record.get("error")
+                if stop_note(
+                    stop_reason,
+                    raw_error if isinstance(raw_error, str)
+                    else str(raw_error.get("message") or raw_error.get("type") or "") if isinstance(raw_error, dict)
+                    else str(message.get("errorMessage") or "") if isinstance(message, dict) else "",
+                    extra_redact,
+                ):
+                    pre_window_read_streak = 0
                 note = ""
                 anomalous = False
             if isinstance(content, str):
@@ -122,17 +135,31 @@ def parse_claude_steps(
             continue
 
         if not in_window:
-            if not bool(record.get("isMeta")):
-                blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
-                if isinstance(blocks, list):
-                    for block in (b for b in blocks if isinstance(b, dict)):
-                        if block.get("type") == "text":
-                            text = str(block.get("text", "")).strip()
-                            if text and not text.startswith("<local-command"):
-                                saw_pre_window_user = True
-                                if not pre_window_brief:
-                                    pre_window_brief = prepare_user_text(text, extra_redact, strip_prefixes)
-                                break
+            is_meta = bool(record.get("isMeta"))
+            blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+            if isinstance(blocks, list):
+                user_parts: list[str] = []
+                for block in (b for b in blocks if isinstance(b, dict)):
+                    kind = block.get("type")
+                    if kind == "tool_result":
+                        tool_id = str(block.get("tool_use_id") or "")
+                        _, summary, read_only = tool_uses.get(tool_id, (line, "tool", False))
+                        step = tool_result_step(line, line, summary, block.get("content"), bool(block.get("is_error")),
+                                                extra_redact, extra_high_signal, read_only=read_only)
+                        if step.get("kind") in ("tool_ok", "tool_special") and step.get("read_only"):
+                            pre_window_read_streak += 1
+                        else:
+                            pre_window_read_streak = 0
+                    elif kind == "text" and not is_meta:
+                        text = str(block.get("text", "")).strip()
+                        if text and not text.startswith("<local-command"):
+                            pre_window_read_streak = 0
+                            user_parts.append(text)
+                if user_parts:
+                    saw_pre_window_user = True
+                    if not pre_window_brief:
+                        combined = "\n".join(user_parts)
+                        pre_window_brief = prepare_user_text(combined, extra_redact, strip_prefixes)
             continue
         is_meta = bool(record.get("isMeta"))
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
@@ -167,6 +194,7 @@ def parse_claude_steps(
         "hook_errors": hook_errors, "parent_session": None, "models": models, "providers": providers,
         "model_turns": model_turns, "stop_anomalies": stop_anomalies,
         "saw_pre_window_user": saw_pre_window_user,
+        "pre_window_read_streak": pre_window_read_streak,
         **({"brief_excerpt": pre_window_brief} if pre_window_brief else {}),
     }, steps
 

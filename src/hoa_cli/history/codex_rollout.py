@@ -61,6 +61,7 @@ def _codex_steps(
     pre_window_brief = ""
     saw_pre_window_user = False
     had_in_window_assistant = False
+    pre_window_read_streak = 0
 
     def record_turn(raw_provider: object = None, raw_model: object = None) -> None:
         nonlocal current_provider, current_model
@@ -123,6 +124,7 @@ def _codex_steps(
             if kind == "usermessage":
                 text = _codex_message(item.get("text") or item.get("content"), user=True)
                 if text:
+                    pre_window_read_streak = 0
                     saw_pre_window_user = True
                     if not pre_window_brief:
                         pre_window_brief = prepare_user_text(text, extra_redact, strip_prefixes)
@@ -135,6 +137,18 @@ def _codex_steps(
                     current_provider = msg_provider
                 if msg_model:
                     current_model = msg_model
+            elif kind == "commandexecution":
+                command = item.get("command") or ""
+                command = " ".join(map(str, command)) if isinstance(command, list) else str(command)
+                output = str(item.get("aggregatedOutput", item.get("aggregated_output")) or "")
+                exit_code = item.get("exitCode", item.get("exit_code"))
+                is_error = exit_code not in (0, None) or bool(EXIT_ERR_RE.search(output))
+                if not is_error and is_read_only_tool(f"exec({command.replace(chr(10), ' ; ')})"):
+                    pre_window_read_streak += 1
+                else:
+                    pre_window_read_streak = 0
+            elif kind in ("mcptoolcall", "error", "turnaborted", "turnfailed"):
+                pre_window_read_streak = 0
             continue
         if kind in ("usermessage", "agentmessage"):
             user = kind == "usermessage"
@@ -225,6 +239,7 @@ def _codex_steps(
     meta["providers"] = observed_providers
     meta["model_turns"] = model_turns
     meta["saw_pre_window_user"] = saw_pre_window_user
+    meta["pre_window_read_streak"] = pre_window_read_streak
     if pre_window_brief:
         meta["brief_excerpt"] = pre_window_brief
     return meta, steps
