@@ -228,6 +228,31 @@ class HistoryBriefPivotCursorTests(unittest.TestCase):
             self.assertIn("settlement", spans[-1].get("pivot_kinds", []))
             self.assertTrue(any("long_read_streak" in sp.get("pivot_kinds", []) and sp["has_pivot"] for sp in spans))
 
+            # A session ending on a long_read_streak that contains an earlier tool_special call
+            # must still cover up to the final read line in span l_end (not truncate at the special call's line).
+            proj_tail = tmp / "omp_tail_streak" / "proj"
+            proj_tail.mkdir(parents=True)
+            tail_recs: list[dict] = [
+                {"type": "session", "id": "tail_streak"},
+                {"type": "message", "message": {"role": "user", "content": "Inspect all files"}},
+            ]
+            for i in range(1, 27):
+                cid = f"tr{i}"
+                targs = {"path": "AGENTS.md"} if i == 5 else {"path": f"src/m{i}.py"}
+                tail_recs.append({"type": "message", "message": {
+                    "role": "assistant", "content": [{"type": "toolCall", "id": cid, "name": "read", "arguments": targs}],
+                }})
+                tail_recs.append({"type": "message", "message": {
+                    "role": "toolResult", "toolCallId": cid, "toolName": "read", "isError": False,
+                    "content": [{"type": "text", "text": "ok"}],
+                }})
+            (proj_tail / "tail_streak.jsonl").write_text("\n".join(map(json.dumps, tail_recs)) + "\n", encoding="utf-8")
+            out_tail = tmp / "out_tail_streak"
+            self._run("history", "extract", "--omp-root", str(tmp / "omp_tail_streak"), "--out-dir", str(out_tail))
+            tail_spans = self._rows(out_tail / "spans.jsonl")
+            self.assertEqual(tail_spans[-1]["l_end"], len(tail_recs))
+            self.assertIn("TOOL_OK read(AGENTS.md)", tail_spans[-1]["text"])
+
             # --long-read-streak 0 disables long_read_streak detection.
             out_disabled = tmp / "out_disabled"
             self._run(

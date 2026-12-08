@@ -81,6 +81,11 @@ def _compress_clean_streaks(steps: list[dict], *, long_read_streak: int = DEFAUL
         if long_read_id:
             start, end = streak[0]["line"], streak[-1]["line"]
             read_count = int(streak[0].get("long_read_count") or len(streak))
+            # Preserve high-signal tool_special evidence inside the streak chronologically
+            # ahead of the folded streak summary so l_start/l_end remain monotonic.
+            for item in streak:
+                if item.get("kind") == "tool_special":
+                    compressed.append(item)
             compressed.append({
                 "line": start,
                 "line_end": end,
@@ -92,10 +97,6 @@ def _compress_clean_streaks(steps: list[dict], *, long_read_streak: int = DEFAUL
                     f"(threshold={long_read_streak})]"
                 ),
             })
-            # Preserve high-signal tool_special evidence inside the streak without dropping it.
-            for item in streak:
-                if item.get("kind") == "tool_special":
-                    compressed.append(item)
             continue
         if not clean:
             compressed.extend(streak)
@@ -184,8 +185,8 @@ def build_skeleton_and_spans(
     brief_block = f"[TASK_BRIEF]\n{brief_excerpt}\n[/TASK_BRIEF]\n" if attach_brief and brief_excerpt else ""
 
     def make_span(chunk: list[dict]) -> dict:
-        start, last = chunk[0]["line"], chunk[-1]
-        end = last.get("line_end", last["line"])
+        start = min(step["line"] for step in chunk)
+        end = max(step.get("line_end", step["line"]) for step in chunk)
         span_id = f"{session_id}@L{start}-{end}"
         pivot_kinds = sorted({str(step["pivot_kind"]) for step in chunk if step.get("pivot_kind")})
         body = "\n".join(step["text"] for step in chunk)
