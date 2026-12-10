@@ -716,6 +716,30 @@ class CheckSkillLinksTests(unittest.TestCase):
             hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
             self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
 
+    def test_r12_powershell_unary_operators_stay_in_expression_mode(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    r"$r = -not $x+<# note #>2; python scripts\run.py",
+                    r"$r = -bnot $x+<# note #>2; python scripts\run.py",
+                    r"$r = !$x+<# note #>2; python scripts\run.py",
+                    r"$r = +$x+<# note #>2; python scripts\run.py",
+                    r"$r = -$x+<# note #>2; python scripts\run.py",
+                    r"(-not $x+<# python scripts\run.py #>2); python scripts\run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        for ln in (5, 6, 7, 8, 9, 10):
+            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
+            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
+
 
 if __name__ == "__main__":
     unittest.main()
