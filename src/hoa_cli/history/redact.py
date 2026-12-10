@@ -399,12 +399,14 @@ class _FrameTagScanner(HTMLParser):
         if self.cdata_elem is not None:
             close_re = _HTML_RAWTEXT_CLOSE_RES.get(self.cdata_elem)
             if close_re and close_re.match(self.rawdata, i):
-                end_pos, _ = _scan_endtag_end(self.rawdata, i + 2 + len(self.cdata_elem))
+                end_pos, next_pos = _scan_endtag_end(self.rawdata, i + 2 + len(self.cdata_elem))
                 if end_pos != -1:
                     self.handle_endtag(self.cdata_elem)
                     self.clear_cdata_mode()
                     return end_pos
-                return i + 1
+                # Advance to `next_pos` (skipping quoted attributes of the rejected endtag,
+                # matching `_find_rawtext_close_end`) so quoted `</tag>` is never rescanned.
+                return max(i + 1, next_pos)
         # Malformed end tag like `</div class=oops\n<INSTRUCTIONS>` must not swallow the opener.
         gt = self.rawdata.find(">", i + 2)
         if gt < 0 or "<" in self.rawdata[i + 2 : gt]:

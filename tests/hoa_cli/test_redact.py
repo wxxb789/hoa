@@ -705,3 +705,32 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_INCOMPLETE_2K", got_inc)
         self.assertIn("KeepInc2K", got_inc)
         self.assertLess(elapsed, 5.0, f"2,000 repeated incomplete </script / took {elapsed:.3f}s")
+
+    def test_r15_rejected_endtag_quoted_closer_not_rescanned_and_true_eof_incomplete_endtag(self) -> None:
+        import time
+
+        # R15 P1 #1: after rejecting `</textarea a="</textarea>"\n<b>` (unquoted `<` before `>`),
+        # `_FrameTagScanner` MUST advance past the quoted attribute (`next_pos`) so the quoted
+        # `</textarea>` inside `a="..."` is NOT rescanned as a real closing tag!
+        rejected_quoted = (
+            "<INSTRUCTIONS>\n"
+            "<textarea>\n"
+            '</textarea a="</textarea>"\n'
+            "<b>\n"
+            "</INSTRUCTIONS>\n"
+            "</textarea>\n"
+            "SECRET_AFTER_REJECTED_QUOTED\n"
+            "</INSTRUCTIONS>\n"
+            "KeepRejectedQuoted"
+        )
+        got_rq = strip_codex_frames(rejected_quoted)
+        self.assertNotIn("SECRET_AFTER_REJECTED_QUOTED", got_rq, got_rq)
+        self.assertEqual(got_rq.strip(), "KeepRejectedQuoted")
+
+        # R15 P3 #4: true-EOF incomplete `</script /` with NO trailing `>` anywhere in the document.
+        true_eof_2k = "<script>\n" + ("</script /\n" * 2000) + "tail_without_gt"
+        t0 = time.perf_counter()
+        got_eof = strip_codex_frames(true_eof_2k)
+        elapsed = time.perf_counter() - t0
+        self.assertEqual(got_eof, true_eof_2k)
+        self.assertLess(elapsed, 5.0, f"2,000 true-EOF incomplete </script / took {elapsed:.3f}s")

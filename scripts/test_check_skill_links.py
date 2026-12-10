@@ -716,6 +716,43 @@ class CheckSkillLinksTests(unittest.TestCase):
             hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
             self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
 
+    def test_r15_powershell_smart_quote_herestrings_and_doubled_quotes(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    "@\u201c",
+                    "data \u201d inside",
+                    "python scripts/run.py",
+                    "\u201d@",
+                    "python scripts/run.py",
+                    "@\u2018",
+                    "data \u2019 inside",
+                    "python scripts/run.py",
+                    "\u2019@",
+                    "python scripts/run.py",
+                    "& \u2018py\u2019\u2018thon\u2019 scripts/run.py",
+                    "& 'py''thon' scripts/run.py",
+                    "& \u201cpy\u201d\u201cthon\u201d scripts/run.py",
+                    '& "py""thon" scripts/run.py',
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Lines 7 & 12 (inside smart-quote here-strings) and lines 15..18 (doubled quotes => py'thon / py"thon)
+        # MUST NOT false-flag!
+        for ln in (7, 12, 15, 16, 17, 18):
+            self.assertFalse(any(f"SKILL.md:{ln}:" in l for l in lines), f"false positive on line {ln}:\n{out}")
+        # Lines 9 & 14 (real `python scripts/run.py` right after closing smart-quote here-strings) MUST flag!
+        for ln in (9, 14):
+            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
+            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
+
     def test_r14_powershell_curly_quotes_after_unary_operators(self):
         self.skill(
             "tool",

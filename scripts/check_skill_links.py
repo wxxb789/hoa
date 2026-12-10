@@ -330,7 +330,7 @@ def _strip_powershell_block_comments(content: str) -> str:
     if "<#" not in content and "#" not in content and not any(q in content for q in POWERSHELL_QUOTES):
         return content
     n, i = len(content), 0
-    here_quote: str | None = None
+    here_closers: frozenset[str] | None = None
     in_line_comment = False
     at_tok_start = can_open_herestring = at_line_start = True
     in_expr_mode = _is_ps_expr_start(content, 0)
@@ -339,12 +339,12 @@ def _strip_powershell_block_comments(content: str) -> str:
 
     while i < n:
         ch = content[i]
-        if here_quote is not None:
-            if at_line_start and content.startswith(here_quote + "@", i):
-                # Column-0 `'@` / `"@` closes here-string even when followed by `#`, `;`, `|`, etc.
+        if here_closers is not None:
+            if at_line_start and i + 1 < n and ch in here_closers and content[i + 1] == "@":
+                # Column-0 quote-family + `@` closes here-string (even followed by `#`, `;`, `|`, etc.).
                 out.append("  ")
                 i += 2
-                here_quote = None
+                here_closers = None
                 at_line_start = False
                 at_tok_start = can_open_herestring = True
                 continue
@@ -371,8 +371,8 @@ def _strip_powershell_block_comments(content: str) -> str:
             i = end
             at_tok_start = can_open_herestring = False
             continue
-        if can_open_herestring and ch == "@" and i + 1 < n and content[i + 1] in ("'", '"'):
-            hq = content[i + 1]
+        if can_open_herestring and ch == "@" and i + 1 < n and content[i + 1] in POWERSHELL_QUOTES:
+            hq_closers = POWERSHELL_DQUOTES if content[i + 1] in POWERSHELL_DQUOTES else POWERSHELL_SQUOTES
             j = i + 2
             while j < n and content[j] in " \t":
                 j += 1
@@ -380,7 +380,7 @@ def _strip_powershell_block_comments(content: str) -> str:
                 nl_end = j + 2 if (content[j] == "\r" and j + 1 < n and content[j + 1] == "\n") else j + 1
                 out.append("''")
                 out.extend("\n" if content[k] == "\n" else " " for k in range(i + 2, nl_end))
-                i, here_quote = nl_end, hq
+                i, here_closers = nl_end, hq_closers
                 at_line_start = True
                 at_tok_start = can_open_herestring = False
                 continue
@@ -633,12 +633,14 @@ def _strip_shell_comment(code: str, mode: str) -> str:
                 escaped, i = _escape_ps_braced_var(code, i, in_dquote=True)
                 out.append(escaped)
                 continue
-            closing = (
-                ch in (POWERSHELL_DQUOTES if quote == '"' else POWERSHELL_SQUOTES)
-                if mode == "powershell"
-                else ch == quote
-            )
-            if closing:
+            q_closers = (POWERSHELL_DQUOTES if quote == '"' else POWERSHELL_SQUOTES) if mode == "powershell" else (quote,)
+            if ch in q_closers:
+                if mode == "powershell" and i + 1 < n and code[i + 1] in q_closers:
+                    # Doubled PowerShell quote (`''`/`‘’`/`""`/`“”`) emits one literal quote char.
+                    out.append('`"' if quote == '"' else "'\"'\"'")
+                    i += 2
+                    at_tok_start = at_cmd_start = False
+                    continue
                 out.append(quote)
                 quote = None
                 at_tok_start = (mode == "powershell") and (quote_started_at_tok or in_expr_mode)
@@ -729,12 +731,7 @@ def _strip_shell_comment(code: str, mode: str) -> str:
 
 
 def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
-    """Split a shell snippet into simple-command token lists using shlex per fence dialect.
-
-    - Handles Bash `#` comments strictly at unquoted token start (never mid-token like `foo#bar`).
-    - Handles PowerShell backtick (`` ` ``) escapes and preserves Windows path backslashes.
-    - Handles CMD caret (`^`) escapes and `REM` / `@REM` / `::` comments without `;` splitting.
-    """
+    """Split a shell snippet into simple-command token lists using shlex per fence dialect."""
     mode = _shell_mode(code, dialect)
     cleaned = _strip_shell_comment(code, mode)
     if not cleaned.strip():
@@ -744,12 +741,9 @@ def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
     lex.whitespace_split = True
     lex.commenters = ""
     if mode == "powershell":
-        lex.escape = "`"
-        lex.escapedquotes = '"'
+        lex.escape, lex.escapedquotes = "`", '"'
     elif mode == "cmd":
-        lex.escape = "^"
-        lex.escapedquotes = ""
-        lex.quotes = '"'
+        lex.escape, lex.escapedquotes, lex.quotes = "^", "", '"'
     elif mode == "windows":
         lex.escape = ""
 
