@@ -37,9 +37,13 @@ _SETEXT_UNDERLINE_RE = re.compile(r"^[ ]{0,3}(?:=+|-+)[ \t]*\r?$")
 _FENCE_LINE_RE = re.compile(r"^[ ]{0,3}(?:`{3,}|~{3,})")
 _TAG_SIMPLE_END_RE = re.compile(r"<([A-Za-z][A-Za-z0-9:-]*)(?:[\t\n\r\f ]*/?)?>")
 _HTML_RAWTEXT_TAGS = frozenset({"script", "style"})
+_HTML_RCDATA_TAGS = frozenset(getattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS", ())) | frozenset({"textarea", "title"})
+_HTML_SPECIAL_TEXT_TAGS = (
+    frozenset(getattr(HTMLParser, "CDATA_CONTENT_ELEMENTS", ())) | _HTML_RAWTEXT_TAGS | _HTML_RCDATA_TAGS
+)
 _HTML_RAWTEXT_CLOSE_RES: dict[str, re.Pattern[str]] = {
     tag: re.compile(rf"</{re.escape(tag)}[\t\n\r\f />]", re.IGNORECASE)
-    for tag in (frozenset(getattr(HTMLParser, "CDATA_CONTENT_ELEMENTS", ())) | _HTML_RAWTEXT_TAGS)
+    for tag in _HTML_SPECIAL_TEXT_TAGS
 }
 
 
@@ -219,9 +223,19 @@ def _make_code_mask_md() -> MarkdownIt:
     # cross-heading backtick pairing; disable only `html_block`, `inline`, `reference`, `table`.
     md = MarkdownIt("commonmark").disable(["html_block", "inline", "reference", "table"])
 
-    def _guard_outside_rawtext(rule_fn):
+    def _guard_fence_outside_rawtext(rule_fn):
         def _wrapped(state, start_line: int, end_line: int, silent: bool) -> bool:
             if state.env.get("has_rawtext", True):
+                pos = state.bMarks[start_line] + state.tShift[start_line]
+                if pos < state.eMarks[start_line] and state.src[pos] in ("`", "~"):
+                    if _advance_rawtext_cursor(state, pos):
+                        return False
+            return rule_fn(state, start_line, end_line, silent)
+        return _wrapped
+
+    def _guard_code_outside_rawtext(rule_fn):
+        def _wrapped(state, start_line: int, end_line: int, silent: bool) -> bool:
+            if state.env.get("has_rawtext", True) and state.sCount[start_line] - state.blkIndent >= 4:
                 pos = state.bMarks[start_line] + state.tShift[start_line]
                 if _advance_rawtext_cursor(state, pos):
                     return False
@@ -229,8 +243,10 @@ def _make_code_mask_md() -> MarkdownIt:
         return _wrapped
 
     for rule in md.block.ruler.__rules__:
-        if rule.name in ("fence", "code"):
-            rule.fn = _guard_outside_rawtext(rule.fn)
+        if rule.name == "fence":
+            rule.fn = _guard_fence_outside_rawtext(rule.fn)
+        elif rule.name == "code":
+            rule.fn = _guard_code_outside_rawtext(rule.fn)
     md.block.ruler.__cache__ = None
 
     def _closed_comment_block(state, start_line: int, end_line: int, silent: bool) -> bool:
@@ -361,15 +377,15 @@ class _FrameTagScanner(HTMLParser):
         return (i + 1) if k < 0 else k
 
     def parse_starttag(self, i: int) -> int:
-        # Fast path for attribute-free non-frame tags (`<span>`, `<br/>`, `<script>`) — avoids
-        # HTMLParser's heavy regex attr loop on tag-heavy single-line inputs.
+        # Fast path for ordinary attribute-free non-frame tags (`<span>`, `<br/>`) — always
+        # exclude CDATA (`script`, `style`, ...) AND RCDATA (`textarea`, `title`) elements.
         sm = _TAG_SIMPLE_END_RE.match(self.rawdata, i)
         if sm:
             raw_name = sm.group(1)
             endpos = sm.end()
             if raw_name not in self._targets_exact:
                 low = raw_name.lower()
-                if low in self.CDATA_CONTENT_ELEMENTS and self.rawdata[endpos - 2] != "/":
+                if low in _HTML_SPECIAL_TEXT_TAGS and self.rawdata[endpos - 2] != "/":
                     return super().parse_starttag(i)
                 return endpos
         endpos = self.check_for_whole_start_tag(i)
@@ -423,6 +439,11 @@ class _FrameTagScanner(HTMLParser):
         if m and m.group(1) in self._targets_exact:
             start = self._offset()
             self.events.append(("start", m.group(1).casefold(), start, start + len(raw)))
+            return
+        # Python 3.12 HTMLParser does not enter RCDATA mode for `<textarea>`/`<title>` automatically
+        # (Python 3.13+ does). Activate matching closed-tag rawtext mode uniformly across 3.12 & 3.13.
+        if tag.lower() in _HTML_RCDATA_TAGS and not getattr(self, "cdata_elem", None) and not raw.endswith("/>"):
+            self.set_cdata_mode(tag)
 
     def handle_endtag(self, tag: str) -> None:
         low = tag.casefold()
@@ -489,7 +510,7 @@ def _is_escaped_at(seg: str, idx: int) -> bool:
 
 
 def _match_inline_html_start_tag(
-    parser: HTMLParser,
+    parser: HTMLParser | None,
     seg: str,
     i: int,
 ) -> tuple[int, str, bool]:
@@ -505,6 +526,9 @@ def _match_inline_html_start_tag(
     if sm:
         endpos = sm.end()
         return endpos, sm.group(1).lower(), seg[endpos - 2] == "/"
+    if parser is None:
+        parser = HTMLParser(convert_charrefs=False)
+        parser.rawdata = seg
     endpos = parser.check_for_whole_start_tag(i)
     if endpos <= i:
         return -1, "", False
@@ -632,14 +656,18 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
     # `<style>` bodies spanning blank lines never let a `<!--` or `` ` `` inside them leak out,
     # while always stopping at the exact `>` of `</script>`/`</style>` so trailing inline code
     # on the closing line stays active.
+    # `rt_spans` from `_advance_rawtext_cursor` are emitted strictly left-to-right (already sorted).
     rawtext_spans: list[tuple[int, int]] = list(parse_env.get("rt_spans", ()))
-    if rawtext_spans:
-        rawtext_spans.sort()
     rt_idx = 0
+    # Active end offset of any closed inline-opened `<script>`/`<style>` that extends past the
+    # current inline block into subsequent blocks (O(1) tracking, zero list mutation/re-sorting).
+    active_rawtext_end = -1
 
     def _scan_inline_range(s: int, e: int) -> None:
-        nonlocal rt_idx
+        nonlocal rt_idx, active_rawtext_end
         if s >= e:
+            return
+        if active_rawtext_end >= e:
             return
         seg = "".join(chars[s:e]) if chars is not None else text[s:e]
         if "`" not in seg and "<!--" not in seg:
@@ -650,12 +678,11 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
                 return
         while rt_idx < len(rawtext_spans) and rawtext_spans[rt_idx][1] <= s:
             rt_idx += 1
-        inline_parser = HTMLParser(convert_charrefs=False)
-        inline_parser.rawdata = seg
+        inline_parser: HTMLParser | None = None
         no_rawtext_close: set[str] = set()
         unclosed_inline_ticks: set[int] = set()
         no_comment_close = False
-        i = 0
+        i = max(0, active_rawtext_end - s) if active_rawtext_end > s else 0
         seg_len = len(seg)
         while i < seg_len:
             abs_pos = s + i
@@ -716,7 +743,16 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
                             continue
                         no_comment_close = True
                 else:
-                    tag_end, tag_name, self_closing = _match_inline_html_start_tag(inline_parser, seg, i)
+                    sm = _TAG_SIMPLE_END_RE.match(seg, i)
+                    if sm:
+                        tag_end = sm.end()
+                        tag_name = sm.group(1).lower()
+                        self_closing = seg[tag_end - 2] == "/"
+                    else:
+                        if inline_parser is None:
+                            inline_parser = HTMLParser(convert_charrefs=False)
+                            inline_parser.rawdata = seg
+                        tag_end, tag_name, self_closing = _match_inline_html_start_tag(inline_parser, seg, i)
                     if tag_end != -1:
                         if not self_closing and tag_name in _HTML_RAWTEXT_TAGS and tag_name not in no_rawtext_close:
                             # Search `text` (full remaining doc) when rawtext crosses blank lines
@@ -725,12 +761,8 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
                             if close_m:
                                 gt = text.find(">", close_m.start())
                                 close_end = (gt + 1) if gt != -1 else close_m.end()
-                                span = (s + tag_end, close_end)
-                                if not rawtext_spans or span[0] >= rawtext_spans[-1][0]:
-                                    rawtext_spans.append(span)
-                                else:
-                                    rawtext_spans.append(span)
-                                    rawtext_spans.sort()
+                                if close_end > active_rawtext_end:
+                                    active_rawtext_end = close_end
                                 i = min(seg_len, close_end - s)
                                 continue
                             no_rawtext_close.add(tag_name)

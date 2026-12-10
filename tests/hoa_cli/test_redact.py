@@ -498,3 +498,32 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_32K", got_32k)
         self.assertIn("Keep32K", got_32k)
         self.assertLess(elapsed, 1.0, f"32k single-line spans took {elapsed:.3f}s (expected < 1.0s)")
+
+    def test_r11_rcdata_textarea_title_and_8k_script_inline_heading_linear_perf(self) -> None:
+        import time
+
+        # R11 P1 #1: `</INSTRUCTIONS>` inside closed `<textarea>` / `<title>` RCDATA elements
+        # MUST NOT prematurely close the enclosing frame on either Python 3.12 or Python 3.13.
+        for tag in ("textarea", "title"):
+            rcdata_case = (
+                "<INSTRUCTIONS>\n"
+                f"<{tag}>\n"
+                "</INSTRUCTIONS>\n"
+                f"</{tag}>\n"
+                f"SECRET_AFTER_{tag.upper()}\n"
+                "</INSTRUCTIONS>\n"
+                f"Keep_{tag}"
+            )
+            got = strip_codex_frames(rcdata_case)
+            self.assertNotIn(f"SECRET_AFTER_{tag.upper()}", got, got)
+            self.assertEqual(got.strip(), f"Keep_{tag}")
+
+        # R11 P2 #2: 8,000 repeated single-line `<script>` + inline code + ATX heading MUST scale
+        # linearly without re-sorting rawtext spans per block (< 1.0s; target < 650ms on 3.13).
+        repeated_8k = ("<script>x</script> `a`\n# H\n" * 8000) + "<INSTRUCTIONS>SECRET_R11</INSTRUCTIONS>\nKeepR11"
+        t0 = time.perf_counter()
+        got_8k = strip_codex_frames(repeated_8k)
+        elapsed = time.perf_counter() - t0
+        self.assertNotIn("SECRET_R11", got_8k)
+        self.assertIn("KeepR11", got_8k)
+        self.assertLess(elapsed, 1.0, f"8k <script>+inline+heading took {elapsed:.3f}s (expected < 1.0s)")

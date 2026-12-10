@@ -691,6 +691,31 @@ class CheckSkillLinksTests(unittest.TestCase):
             hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
             self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
 
+    def test_r11_powershell_assignment_command_rhs_and_paren_leading_block_comment(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    r"Write-Output x; $result = Write-Output value+#note; python scripts\run.py",
+                    r"Write-Output x; $result = Write-Output value+<#; python scripts\run.py",
+                    r"$result = <# lead #> Write-Output value+#note; python scripts\run.py",
+                    r"(<# lead #> 1+<# python scripts\run.py #>2); python scripts\run.py",
+                    r"(<# lead #> Write-Output value+#note); python scripts\run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Lines 5..9: all 5 trailing `python scripts\run.py` commands MUST flag exactly once
+        # (and line 8's inner `<# python scripts\run.py #>` comment must NOT false-flag).
+        for ln in (5, 6, 7, 8, 9):
+            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
+            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
+
 
 if __name__ == "__main__":
     unittest.main()

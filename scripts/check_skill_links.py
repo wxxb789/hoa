@@ -294,10 +294,18 @@ def _escape_ps_braced_var(text: str, start: int, *, in_dquote: bool) -> tuple[st
 
 
 def _is_ps_expr_start(text: str, pos: int) -> bool:
-    """True when a PowerShell statement/subexpression starting at `pos` begins in expression mode."""
+    """True when a PowerShell statement/subexpression/RHS at `pos` starts in expression mode."""
     n = len(text)
-    while pos < n and text[pos] in " \t":
-        pos += 1
+    while pos < n:
+        while pos < n and text[pos] in " \t":
+            pos += 1
+        if text.startswith("<#", pos):
+            close = text.find("#>", pos + 2)
+            if close == -1:
+                return False
+            pos = close + 2
+            continue
+        break
     return bool(POWERSHELL_EXPR_START_RE.match(text, pos))
 
 
@@ -422,6 +430,9 @@ def _strip_powershell_block_comments(content: str) -> str:
             at_line_start = False
             i += 1
             at_tok_start = can_open_herestring = True
+            if ch == "=":
+                # Assignment RHS may be a command (`$r = Write-Output value+#note`) or expression (`$r = 1+#...`).
+                in_expr_mode = _is_ps_expr_start(content, i)
             continue
         if ch == "`" and i + 1 < n:
             out.append(content[i : i + 2])
@@ -604,23 +615,13 @@ def _extract_subshells(token: str) -> list[str]:
 
 
 def _strip_shell_comment(code: str, mode: str) -> str:
-    """Strip unquoted shell comments prior to shlex lexing so apostrophes in comments
-    (e.g. `# don't` or `@REM don't & ...`) cannot abort lexing of preceding commands.
-
-    - POSIX / PowerShell / generic Windows: `#` starts a comment strictly when unquoted at token start.
-    - PowerShell: also strips unquoted `<# ... #>` block comments.
-    - CMD: `REM` / `@REM` (followed by EOL or a cmd.exe comment delimiter: whitespace, `&`, `|`,
-      `(`, `;`, `,`, `=`, `<`, `>`; never `)`, `"`, `.`, or `/`) or `::` at command start comments
-      out the rest of the line including `&`.
-    """
-    n = len(code)
-    i = 0
+    """Strip unquoted shell comments prior to shlex lexing (POSIX `#`, PowerShell `#`/`<#`, CMD `REM`/`::`)."""
+    n, i = len(code), 0
     quote: str | None = None
     esc_char = "`" if mode == "powershell" else ("^" if mode == "cmd" else ("\\" if mode == "posix" else ""))
     quote_chars = ('"',) if mode == "cmd" else ('"', "'")
     sep_chars = "|&()" if mode == "cmd" else ("|;&(){}" if mode == "powershell" else "|;&()")
-    at_cmd_start = True
-    at_tok_start = True
+    at_cmd_start = at_tok_start = True
     in_expr_mode = (mode == "powershell") and _is_ps_expr_start(code, 0)
     expr_paren_stack: list[bool] = []
     out: list[str] = []
@@ -642,8 +643,7 @@ def _strip_shell_comment(code: str, mode: str) -> str:
                 quote = None
             out.append(ch)
             i += 1
-            at_tok_start = False
-            at_cmd_start = False
+            at_tok_start = at_cmd_start = False
             continue
 
         # PowerShell `<# ... #>` block comment (unquoted).
@@ -661,8 +661,7 @@ def _strip_shell_comment(code: str, mode: str) -> str:
         if mode == "powershell" and ch == "$" and i + 1 < n and code[i + 1] == "{":
             escaped, i = _escape_ps_braced_var(code, i, in_dquote=False)
             out.append(escaped)
-            at_tok_start = False
-            at_cmd_start = False
+            at_tok_start = at_cmd_start = False
             continue
 
         if ch in " \t":
@@ -687,6 +686,8 @@ def _strip_shell_comment(code: str, mode: str) -> str:
             i += 1
             at_tok_start = True
             at_cmd_start = False
+            if ch == "=" and in_expr_mode:
+                in_expr_mode = _is_ps_expr_start(code, i)
             continue
 
         if mode != "cmd":
@@ -707,21 +708,18 @@ def _strip_shell_comment(code: str, mode: str) -> str:
         if esc_char and ch == esc_char and i + 1 < n:
             out.append(code[i : i + 2])
             i += 2
-            at_tok_start = False
-            at_cmd_start = False
+            at_tok_start = at_cmd_start = False
             continue
         if ch in quote_chars:
             quote = ch
             out.append(ch)
             i += 1
-            at_tok_start = False
-            at_cmd_start = False
+            at_tok_start = at_cmd_start = False
             continue
 
         out.append(ch)
         i += 1
-        at_tok_start = False
-        at_cmd_start = False
+        at_tok_start = at_cmd_start = False
 
     return "".join(out)
 
