@@ -375,3 +375,28 @@ class ReconcileIndexTests(unittest.TestCase):
         md_cycle = "---\nname: cyclic\nmetadata: &m\n  summary: ok\n  metadata: *m\n---\n# Cycle\n\nBody.\n"
         meta_c, _, _ = _parse_frontmatter(md_cycle)
         self.assertEqual(meta_c, {"name": "cyclic", "summary": "ok"})
+
+        # R2 P2 #4: schema hierarchy & strict scalar types:
+        # - metadata.name must NEVER overwrite top-level name (and must not populate name if absent)
+        # - list-typed values for scalar fields (name/description/summary) must be rejected
+        md_hierarchy = (
+            "---\n"
+            "name: top-level-name\n"
+            "description:\n"
+            "  - not\n"
+            "  - a scalar\n"
+            "metadata:\n"
+            "  name: nested-should-not-win\n"
+            "  summary: valid scalar summary\n"
+            "  summary_zh:\n"
+            "    - list\n"
+            "    - rejected\n"
+            "---\n"
+            "# Body\n"
+        )
+        meta_h, _, _ = _parse_frontmatter(md_hierarchy)
+        self.assertEqual(meta_h, {"name": "top-level-name", "summary": "valid scalar summary"})
+
+        md_nested_only_name = "---\nmetadata:\n  name: wrong-level\n---\n# Body\n"
+        meta_n, _, _ = _parse_frontmatter(md_nested_only_name)
+        self.assertNotIn("name", meta_n)

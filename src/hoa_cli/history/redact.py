@@ -7,6 +7,8 @@ from html.parser import HTMLParser
 from itertools import islice
 from pathlib import Path
 
+from markdown_it import MarkdownIt
+
 type RegexPatterns = Sequence[re.Pattern[str]]
 
 SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -28,6 +30,10 @@ HARNESS_FRAME_RE = re.compile(
 CODEX_FRAME_TAGS = frozenset({"INSTRUCTIONS", "environment_context"})
 OMP_REMINDER_TAGS = frozenset({"system-reminder", "system-notice"})
 _AGENTS_MD_HEADER_PREFIX = "# AGENTS.md instructions"
+_CODE_MASK_MD = MarkdownIt("commonmark").disable(["html_block", "html_inline"])
+_ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
+_GENERIC_HTML_TAG_RE = re.compile(r"</?([A-Za-z][A-Za-z0-9:._-]*)(?=[\s/>])")
+_HTML_RAWTEXT_TAGS = frozenset({"script", "style"})
 EXIT_ERR_RE = re.compile(r"(?:Exit code|exit status|exited with code)[:\s]+([1-9]\d*)")
 HIGH_SIGNAL_CMD_RE = re.compile(
     r"(?i)(memory|AGENTS\.md|CLAUDE\.md|gh\s+pr|git\s+worktree|git\s+branch|"
@@ -91,30 +97,43 @@ def _lf_line_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _strip_bq_prefixes(line: str) -> tuple[int, str]:
-    """Strip leading Markdown blockquote `>` markers; return (depth, remaining_line)."""
-    depth = 0
-    rest = line
-    while True:
-        stripped = rest.lstrip(" ")
-        indent = len(rest) - len(stripped)
-        if indent <= 3 and stripped.startswith(">"):
-            depth += 1
-            rest = stripped[1:]
-            if rest.startswith(" "):
-                rest = rest[1:]
-        else:
-            break
-    return depth, rest
+def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
+    """Replace CommonMark fenced blocks, indented code blocks, and inline code spans with spaces.
 
-
-def _mask_markdown_code(text: str) -> str:
-    """Replace Markdown fenced blocks (incl. blockquoted) and inline code spans with equal-length spaces.
-
-    Preserves every `\\n` so character offsets and LF line numbers stay identical to `text`.
+    Uses markdown-it-py (with HTML blocks disabled so frame tags do not swallow nested Markdown)
+    and preserves exact length and every `\\n` so character offsets and LF lines stay identical.
     """
-    if "`" not in text and "~" not in text:
+    if "`" not in text and "~" not in text and "    " not in text and "\t" not in text:
         return text
+    line_spans = _lf_line_spans(text)
+    if not line_spans:
+        return text
+
+    tag_alt = "|".join(re.escape(tag) for tag in sorted(target_tags, key=len, reverse=True))
+    # Standalone target opening tag line (0..3 spaces) at a block boundary acts as a block opener
+    # so an immediately following 4-space/tab indented code block is parsed as `code_block`, while
+    # mid-paragraph lines (such as a multiline inline code span containing `<TAG>`) stay intact.
+    start_frame_line_re = re.compile(rf"^ {{0,3}}<(?:{tag_alt})(?:\s[^>]*)?>[ \t]*\r?$")
+
+    parse_lines: list[str] = []
+    prev_starts_block = True
+    for start, end in line_spans:
+        raw_line = text[start:end]
+        has_nl = raw_line.endswith("\n")
+        body = raw_line[:-1] if has_nl else raw_line
+        if prev_starts_block and start_frame_line_re.match(body):
+            parse_lines.append("\n" if has_nl else "")
+            prev_starts_block = True
+            continue
+        # Keep CRLF line endings intact but neutralize bare CR so markdown-it-py line indices
+        # stay 1-to-1 with LF line offsets.
+        if body.endswith("\r"):
+            clean = body[:-1].replace("\r", " ") + "\r"
+        else:
+            clean = body.replace("\r", " ")
+        parse_lines.append(clean + ("\n" if has_nl else ""))
+        prev_starts_block = (not body.strip()) or bool(_ATX_HEADING_RE.match(body))
+    parse_src = "".join(parse_lines)
 
     chars = list(text)
 
@@ -123,115 +142,142 @@ def _mask_markdown_code(text: str) -> str:
             if chars[idx] != "\n":
                 chars[idx] = " "
 
-    fence_char: str | None = None
-    fence_len = 0
-    fence_bq_depth = 0
-    non_fenced: list[tuple[int, int]] = []
+    def _span_for_lines(l0: int, l1: int) -> tuple[int, int]:
+        l0 = max(0, min(l0, len(line_spans) - 1))
+        l1 = max(l0 + 1, min(l1, len(line_spans)))
+        return line_spans[l0][0], line_spans[l1 - 1][1]
 
-    for start, end in _lf_line_spans(text):
-        line = text[start:end]
-        bq_depth, rest = _strip_bq_prefixes(line)
-        stripped = rest.lstrip(" ")
-        indent = len(rest) - len(stripped)
-        if fence_char is None:
-            if indent <= 3 and stripped and stripped[0] in ("`", "~"):
-                ch = stripped[0]
-                run = len(stripped) - len(stripped.lstrip(ch))
-                info = stripped[run:].rstrip("\r\n")
-                if run >= 3 and (ch == "~" or "`" not in info):
-                    fence_char = ch
-                    fence_len = run
-                    fence_bq_depth = bq_depth
-                    _blank(start, end)
+    for tok in _CODE_MASK_MD.parse(parse_src):
+        if tok.type in ("fence", "code_block") and tok.map:
+            s, e = _span_for_lines(tok.map[0], tok.map[1])
+            _blank(s, e)
+        elif tok.type == "inline" and tok.map:
+            # CommonMark splits headings, lists, blockquotes, fences, and paragraphs into separate
+            # `inline` tokens, so backtick runs never pair across block or heading boundaries.
+            s, e = _span_for_lines(tok.map[0], tok.map[1])
+            seg = "".join(chars[s:e])
+            if "`" not in seg:
+                continue
+            i = 0
+            seg_len = len(seg)
+            while i < seg_len:
+                if seg[i] != "`":
+                    i += 1
                     continue
-            non_fenced.append((start, end))
-        else:
-            if bq_depth < fence_bq_depth:
-                fence_char = None
-                fence_len = 0
-                fence_bq_depth = 0
-                non_fenced.append((start, end))
-                continue
-            _blank(start, end)
-            if indent <= 3 and stripped.startswith(fence_char * fence_len):
-                after = stripped.lstrip(fence_char).rstrip("\r\n")
-                if not after.strip():
-                    fence_char = None
-                    fence_len = 0
-                    fence_bq_depth = 0
-
-    # Group contiguous non-fenced non-blank lines into paragraphs so multiline inline backtick
-    # spans (which CommonMark allows across lines within a paragraph) are fully masked.
-    paragraphs: list[tuple[int, int]] = []
-    p_start: int | None = None
-    p_end = 0
-    for start, end in non_fenced:
-        _, core = _strip_bq_prefixes(text[start:end])
-        if not core.strip():
-            if p_start is not None:
-                paragraphs.append((p_start, p_end))
-                p_start = None
-        else:
-            if p_start is None:
-                p_start = start
-            elif p_end != start:
-                paragraphs.append((p_start, p_end))
-                p_start = start
-            p_end = end
-    if p_start is not None:
-        paragraphs.append((p_start, p_end))
-
-    for p_start, p_end in paragraphs:
-        if "`" not in text[p_start:p_end]:
-            continue
-        i = p_start
-        while i < p_end:
-            if text[i] != "`":
-                i += 1
-                continue
-            j = i
-            while j < p_end and text[j] == "`":
-                j += 1
-            tick_len = j - i
-            k = j
-            closed = -1
-            while k < p_end:
-                if text[k] == "`":
-                    m = k
-                    while m < p_end and text[m] == "`":
-                        m += 1
-                    if m - k == tick_len:
-                        closed = m
-                        break
-                    k = m
+                j = i
+                while j < seg_len and seg[j] == "`":
+                    j += 1
+                tick_len = j - i
+                k = j
+                closed = -1
+                while k < seg_len:
+                    if seg[k] == "`":
+                        r = k
+                        while r < seg_len and seg[r] == "`":
+                            r += 1
+                        if r - k == tick_len:
+                            closed = r
+                            break
+                        k = r
+                    else:
+                        k += 1
+                if closed != -1:
+                    _blank(s + i, s + closed)
+                    i = closed
                 else:
-                    k += 1
-            if closed != -1:
-                _blank(i, closed)
-                i = closed
-            else:
-                i = j
+                    i = j
 
     return "".join(chars)
 
 
 def _isolate_frame_tags(text: str, target_tags: frozenset[str]) -> str:
-    """Neutralize every `<` that does not open an exact-case target frame start/end tag.
+    """Mask HTML comments, non-frame HTML tags (including quoted attributes), rawtext elements,
+    and bogus declarations so only real exact-case frame tags reach HTMLParser.
 
-    Prevents non-frame HTML (`<script>`, `<style>`, `<textarea>`, `<!--`, `<![lorem]>`) from
-    switching HTMLParser into raw-text mode or raising AssertionError, while keeping exact length.
+    Preserves exact string length and every `\\n` offset.
     """
     tag_alt = "|".join(re.escape(tag) for tag in sorted(target_tags, key=len, reverse=True))
-    allowed_re = re.compile(rf"<(?:/?(?:{tag_alt}))(?=[\s>/])")
+    target_start_re = re.compile(rf"<(?:{tag_alt})(?=[\s/>])")
+    target_end_re = re.compile(rf"</(?:{tag_alt})(?=[\s>])")
     chars = list(text)
+    n = len(text)
+
+    def _blank(start: int, end: int) -> None:
+        for idx in range(start, end):
+            if chars[idx] != "\n":
+                chars[idx] = " "
+
+    def _find_tag_end(start_after_name: int) -> int:
+        idx = start_after_name
+        quote: str | None = None
+        while idx < n:
+            ch = text[idx]
+            if quote is not None:
+                if ch == quote:
+                    quote = None
+            else:
+                if ch in ('"', "'"):
+                    quote = ch
+                elif ch == ">":
+                    return idx + 1
+            idx += 1
+        return -1
+
     pos = 0
-    while True:
+    while pos < n:
         idx = text.find("<", pos)
         if idx == -1:
             break
-        if not allowed_re.match(text, idx):
-            chars[idx] = " "
+        # 1. HTML comment `<!-- ... -->` (mask completely so tags inside comments are ignored).
+        if text.startswith("<!--", idx):
+            end = text.find("-->", idx + 4)
+            end = (end + 3) if end != -1 else n
+            _blank(idx, end)
+            pos = end
+            continue
+        # 2. Exact-case target start tag (keep intact; advance past its closing `>` respecting quotes).
+        m = target_start_re.match(text, idx)
+        if m:
+            end = _find_tag_end(m.end())
+            if end != -1:
+                pos = end
+                continue
+            _blank(idx, idx + 1)
+            pos = idx + 1
+            continue
+        # 3. Exact-case target end tag.
+        m = target_end_re.match(text, idx)
+        if m:
+            end = _find_tag_end(m.end())
+            if end != -1:
+                pos = end
+                continue
+            _blank(idx, idx + 1)
+            pos = idx + 1
+            continue
+        # 4. Non-frame HTML tag: mask the whole tag (including quoted attrs like `title="</INSTRUCTIONS>"`)
+        #    and any closed `<script>...</script>` / `<style>...</style>` element.
+        m = _GENERIC_HTML_TAG_RE.match(text, idx)
+        if m:
+            end = _find_tag_end(m.end())
+            if end != -1:
+                tag_name = m.group(1).casefold()
+                is_open = not text.startswith("</", idx)
+                is_self_close = text[end - 2 : end] == "/>"
+                if is_open and not is_self_close and tag_name in _HTML_RAWTEXT_TAGS:
+                    close_re = re.compile(rf"</{re.escape(tag_name)}\s*>", re.IGNORECASE)
+                    cm = close_re.search(text, end)
+                    if cm:
+                        _blank(idx, cm.end())
+                        pos = cm.end()
+                        continue
+                _blank(idx, end)
+                pos = end
+                continue
+        # 5. Any declaration/PI/bogus/math `<` (e.g. `<![lorem]>`, `a < b`).
+        _blank(idx, idx + 1)
         pos = idx + 1
+
     return "".join(chars)
 
 
@@ -245,7 +291,7 @@ def _find_tagged_frame_ranges(
     """Find exact (tag_lower, start, end) spans of target frames via masked HTMLParser depth tracking."""
     if not text or "<" not in text:
         return []
-    masked = _isolate_frame_tags(_mask_markdown_code(text), target_tags)
+    masked = _isolate_frame_tags(_mask_markdown_code(text, target_tags), target_tags)
     if "<" not in masked:
         return []
 

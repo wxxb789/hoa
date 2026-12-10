@@ -7,7 +7,7 @@ name = "hoa-cli"
 version = "0.1.0"
 description = "Decision rubrics, session history mining, and rubric evaluation"
 requires-python = ">=3.13"
-dependencies = ["pyyaml>=6"]
+dependencies = ["pyyaml>=6", "markdown-it-py>=3"]
 
 [project.scripts]
 hoa = "hoa_cli.cli:main"

@@ -29,7 +29,8 @@ _SKIP_DIR_NAMES = frozenset({
     "unfettered-skills", "archive", "plans", "specs",
 })
 _CORE_TOP_FILES = ("AGENTS.md", "CLAUDE.md")
-_FRONTMATTER_STR_KEYS = frozenset({"name", "description", "summary", "summary_zh"})
+_TOP_LEVEL_STR_KEYS = ("name", "description")
+_METADATA_STR_KEYS = ("summary", "summary_zh")
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
 _BACKTICK_RE = re.compile(r"`([^`\n]{2,80})`")
 _CLI_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_])--[a-z][a-z0-9-]{1,40}\b")
@@ -154,28 +155,33 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
 
     meta: dict[str, str] = {}
 
-    def _extract_allowed(mapping: dict[object, object], *, seen: set[int], depth: int) -> None:
-        obj_id = id(mapping)
-        if depth > 4 or obj_id in seen:
-            return
-        seen.add(obj_id)
-        for raw_key, val in mapping.items():
-            key = str(raw_key)
-            if key == "metadata" and isinstance(val, dict):
-                _extract_allowed(val, seen=seen, depth=depth + 1)
-                continue
-            if key not in _FRONTMATTER_STR_KEYS:
-                continue
-            if isinstance(val, str):
-                text_val = " ".join(val.split())
-                if text_val:
-                    meta[key] = text_val
-            elif isinstance(val, list) and all(isinstance(item, str) for item in val):
-                text_val = " ".join(" ".join(item.split()) for item in val if item.strip())
-                if text_val:
-                    meta[key] = text_val
+    def _read_scalar_str(mapping: dict[object, object], key: str) -> str | None:
+        val = mapping.get(key)
+        if not isinstance(val, str):
+            return None
+        normalized = " ".join(val.split())
+        return normalized or None
 
-    _extract_allowed(loaded, seen=set(), depth=0)
+    # Enforce exact schema hierarchy and scalar string types:
+    # - `name` and `description` are read strictly at top level (never overwritten by nested keys).
+    # - `summary` and `summary_zh` are read from `metadata` (with top-level fallback only if absent).
+    for key in _TOP_LEVEL_STR_KEYS:
+        val = _read_scalar_str(loaded, key)
+        if val is not None:
+            meta[key] = val
+
+    metadata = loaded.get("metadata")
+    if isinstance(metadata, dict):
+        for key in _METADATA_STR_KEYS:
+            val = _read_scalar_str(metadata, key)
+            if val is not None:
+                meta[key] = val
+    for key in _METADATA_STR_KEYS:
+        if key not in meta:
+            val = _read_scalar_str(loaded, key)
+            if val is not None:
+                meta[key] = val
+
     return meta, body, body_start_line
 
 

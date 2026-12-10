@@ -99,7 +99,9 @@ PYTHON_SHORT_VALUE_OPTIONS = frozenset({"X", "W"})
 PYTHON_SHORT_STOP_OPTIONS = frozenset({"c", "m"})
 PYTHON_LONG_VALUE_OPTIONS = frozenset({"--check-hash-based-pycs"})
 PYTHON_NAMES = frozenset({"python", "python3", "python.exe", "python3.exe"})
-WINDOWS_DIALECTS = frozenset({"pwsh", "powershell", "ps1", "cmd", "bat", "batch", "dos", "windows"})
+POWERSHELL_DIALECTS = frozenset({"pwsh", "powershell", "ps1"})
+CMD_DIALECTS = frozenset({"cmd", "bat", "batch", "dos"})
+WINDOWS_DIALECTS = POWERSHELL_DIALECTS | CMD_DIALECTS | frozenset({"windows"})
 POSIX_DIALECTS = frozenset({"sh", "bash", "zsh", "shell", "console", "fish"})
 SHELL_CMD_PREFIXES = frozenset({"env", "sudo", "command", "exec", "nohup", "time", "timeout",
                                 "if", "elif", "then", "else", "do", "while", "until", "!"})
@@ -325,13 +327,17 @@ def _python_target_tokens(tokens: list[str]) -> str | None:
     return None
 
 
-def _use_posix_escapes(code: str, dialect: str) -> bool:
-    """Preserve Windows backslashes in Windows fences and path-like inline snippets."""
+def _shell_mode(code: str, dialect: str) -> str:
+    """Return shell lexer mode: 'powershell', 'cmd', 'windows', or 'posix'."""
+    if dialect in POWERSHELL_DIALECTS:
+        return "powershell"
+    if dialect in CMD_DIALECTS:
+        return "cmd"
     if dialect in WINDOWS_DIALECTS:
-        return False
+        return "windows"
     if dialect in POSIX_DIALECTS:
-        return True
-    return not bool(WINDOWS_PATH_BACKSLASH.search(code))
+        return "posix"
+    return "windows" if WINDOWS_PATH_BACKSLASH.search(code) else "posix"
 
 
 def _extract_subshells(token: str) -> list[str]:
@@ -366,11 +372,25 @@ def _extract_subshells(token: str) -> list[str]:
 
 
 def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
-    """Split a shell snippet into simple-command token lists using shlex, preserving quote provenance."""
-    posix_escapes = _use_posix_escapes(code, dialect)
+    """Split a shell snippet into simple-command token lists using shlex per fence dialect.
+
+    - Handles Bash `#` comments strictly at unquoted token start (never mid-token like `foo#bar`).
+    - Handles PowerShell backtick (`` ` ``) escapes and preserves Windows path backslashes.
+    - Handles CMD caret (`^`) escapes and `REM` / `::` comment lines without treating `#` as comment.
+    """
+    mode = _shell_mode(code, dialect)
     lex = shlex.shlex(code, posix=True, punctuation_chars="|;&()")
     lex.whitespace_split = True
-    if not posix_escapes:
+    # Disable shlex's built-in mid-word `#` comment splitting; instead check unquoted token starts.
+    lex.commenters = ""
+    if mode == "powershell":
+        lex.escape = "`"
+        lex.escapedquotes = '"'
+    elif mode == "cmd":
+        lex.escape = "^"
+        lex.escapedquotes = ""
+        lex.quotes = '"'
+    elif mode == "windows":
         lex.escape = ""
 
     segments: list[list[str]] = []
@@ -384,9 +404,15 @@ def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
                 break
             end_pos = lex.instream.tell() - len(lex._pushback_chars)
             raw_slice = code[start_pos:end_pos].strip()
+            # In POSIX/PowerShell/generic shells, `#` starts a comment ONLY when unquoted at token start.
+            if mode != "cmd" and raw_slice.startswith("#"):
+                break
+            # In CMD, `REM` or `::` at the start of a command segment comments out the rest of the line.
+            if mode == "cmd" and not current and (raw_slice.casefold() == "rem" or raw_slice.startswith("::")):
+                break
             # An unquoted shell separator token contains only separator chars AND matches its
-            # raw source slice verbatim (so `"&&"` or `\;` stays a literal argument, while `);`
-            # or `&&` splits commands).
+            # raw source slice verbatim (so `"&&"`, `\;`, `` `; ``, or `^&^&` stays a literal
+            # argument, while `);` or `&&` splits commands).
             is_unquoted_sep = bool(tok) and all(ch in "|;&()" for ch in tok) and raw_slice == tok
             if is_unquoted_sep:
                 if current:
@@ -394,7 +420,7 @@ def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
                     current = []
             else:
                 current.append(tok)
-                if "$(" in tok:
+                if mode != "cmd" and "$(" in tok:
                     nested.extend(_extract_subshells(tok))
     except ValueError:
         return []

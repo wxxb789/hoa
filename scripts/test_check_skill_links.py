@@ -339,6 +339,48 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertIn("script commands OK", out)
 
+    def test_dialect_escapes_bash_midtoken_hash_powershell_backtick_and_cmd_caret(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```bash",
+                    "echo foo#bar ; python3 scripts/run.py",
+                    "echo ok # comment ; python3 scripts/run.py",
+                    "```",
+                    "",
+                    "```powershell",
+                    r'echo `; python scripts\run.py',
+                    r'echo "hello `"world`"" ; python scripts\run.py',
+                    "```",
+                    "",
+                    "```cmd",
+                    r"echo ^&^& python scripts\run.py",
+                    r"echo foo#bar && python scripts\run.py",
+                    r"REM python scripts\run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 5: bash mid-token `#` is NOT a comment, so `; python3 scripts/run.py` IS flagged
+        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 6: bash token-start `#` IS a comment, must NOT flag
+        self.assertFalse(any("SKILL.md:6:" in l for l in lines), out)
+        # Line 10: powershell backtick-escaped `;` is a literal argument to echo, must NOT flag
+        self.assertFalse(any("SKILL.md:10:" in l for l in lines), out)
+        # Line 11: powershell backtick-escaped quotes close cleanly before `; python scripts\run.py`, MUST flag
+        self.assertTrue(any("SKILL.md:11: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 15: cmd caret-escaped `^&^&` is literal, must NOT flag
+        self.assertFalse(any("SKILL.md:15:" in l for l in lines), out)
+        # Line 16: cmd does not treat `#` as comment, so `&& python scripts\run.py` MUST flag
+        self.assertTrue(any("SKILL.md:16: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 17: cmd `REM` comment must NOT flag
+        self.assertFalse(any("SKILL.md:17:" in l for l in lines), out)
+
 
 if __name__ == "__main__":
     unittest.main()

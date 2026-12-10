@@ -881,3 +881,57 @@ class SessionHistoryMiningTests(unittest.TestCase):
         unclosed_omp_decl = "<system-reminder><![lorem]>SECRET_BODY"
         self.assertEqual(strip_omp_reminders(unclosed_omp_decl).strip(), "")
 
+    def test_redact_frames_commonmark_indented_list_heading_and_html_comment_attribute_guards(self) -> None:
+        from hoa_cli.history.redact import strip_codex_frames, strip_omp_reminders
+
+        # R2 P1 #1a: indented code block (immediate & blank-line) and list-nested fence/indented code
+        list_and_indented = (
+            "<INSTRUCTIONS>\n"
+            "    </INSTRUCTIONS>\n"
+            "- item with fenced code:\n"
+            "  ```xml\n"
+            "  </INSTRUCTIONS>\n"
+            "  ```\n"
+            "- item with indented code:\n\n"
+            "      </INSTRUCTIONS>\n"
+            "SECRET_MUST_NOT_LEAK\n"
+            "</INSTRUCTIONS>\n"
+            "Clean prompt"
+        )
+        self.assertEqual(strip_codex_frames(list_and_indented).strip(), "Clean prompt")
+
+        # R2 P1 #1b: lone backtick before ATX heading must NOT pair across heading boundary and mask real frame
+        heading_boundary = (
+            "Intro with lone `\n"
+            "# Heading\n"
+            "<INSTRUCTIONS>SECRET_AFTER_HEADING</INSTRUCTIONS>\n"
+            "Trailing prose with lone `"
+        )
+        stripped = strip_codex_frames(heading_boundary)
+        self.assertNotIn("SECRET_AFTER_HEADING", stripped)
+        self.assertIn("Intro with lone `", stripped)
+        self.assertIn("Trailing prose with lone `", stripped)
+
+        # R2 P1 #2: closing tags inside HTML comments and quoted HTML attributes must NOT close frames
+        html_comment_and_attrs = (
+            "<INSTRUCTIONS>\n"
+            "<!-- </INSTRUCTIONS> -->\n"
+            '<div title="</INSTRUCTIONS>" data-x=\'</INSTRUCTIONS>\'>body</div>\n'
+            '<script>var close = "</INSTRUCTIONS>";</script>\n'
+            "SECRET_AFTER_COMMENT_AND_ATTR\n"
+            "</INSTRUCTIONS>\n"
+            '<div title="<INSTRUCTIONS>">Visible user HTML</div>'
+        )
+        self.assertEqual(
+            strip_codex_frames(html_comment_and_attrs).strip(),
+            '<div title="<INSTRUCTIONS>">Visible user HTML</div>',
+        )
+
+        # Same HTML comment/attribute protection for OMP <system-reminder>
+        omp_comment_attr = (
+            '<system-reminder><!-- </system-reminder> --><span title="</system-reminder>">'
+            "SECRET_OMP_TAIL</system-reminder>\n"
+            "Visible OMP user prompt"
+        )
+        self.assertEqual(strip_omp_reminders(omp_comment_attr).strip(), "Visible OMP user prompt")
+
