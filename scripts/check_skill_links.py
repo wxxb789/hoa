@@ -228,7 +228,8 @@ def _code_spans_with_dialect(path: Path) -> list[tuple[int, str, str]]:
 
     for token in _MD.parse(text):
         if token.type == "fence":
-            dialect = (token.info or "").strip().split(None, 1)[0].casefold() if token.info else ""
+            info_parts = (token.info or "").strip().split(None, 1)
+            dialect = info_parts[0].casefold() if info_parts else ""
             start_line = (token.map[0] + 2) if token.map else 1
             for offset, line in enumerate(token.content.splitlines()):
                 spans.append((start_line + offset, line, dialect))
@@ -371,17 +372,92 @@ def _extract_subshells(token: str) -> list[str]:
     return found
 
 
+def _strip_shell_comment(code: str, mode: str) -> str:
+    """Strip unquoted shell comments prior to shlex lexing so apostrophes in comments
+    (e.g. `# don't` or `@REM don't & ...`) cannot abort lexing of preceding commands.
+
+    - POSIX / PowerShell / generic Windows: `#` starts a comment strictly when unquoted at token start.
+    - CMD: `REM` / `@REM` (followed by whitespace, delimiter, or EOL) or `::` at command start
+      comments out the rest of the line including `&`.
+    """
+    n = len(code)
+    i = 0
+    quote: str | None = None
+    esc_char = "`" if mode == "powershell" else ("^" if mode == "cmd" else ("\\" if mode == "posix" else ""))
+    quote_chars = ('"',) if mode == "cmd" else ('"', "'")
+    sep_chars = "|&()" if mode == "cmd" else "|;&()"
+    at_cmd_start = True
+    at_tok_start = True
+
+    while i < n:
+        ch = code[i]
+        if quote is not None:
+            if esc_char and ch == esc_char and quote == '"' and mode in ("posix", "powershell") and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            at_tok_start = False
+            at_cmd_start = False
+            continue
+
+        if ch in " \t":
+            i += 1
+            at_tok_start = True
+            continue
+        if ch in sep_chars:
+            i += 1
+            at_tok_start = True
+            at_cmd_start = True
+            continue
+
+        if mode != "cmd":
+            if at_tok_start and ch == "#":
+                return code[:i]
+        elif at_cmd_start:
+            rest = code[i:]
+            if rest.startswith("::"):
+                return code[:i]
+            low = rest.casefold()
+            if low.startswith("@rem") and (len(rest) == 4 or rest[4] in " \t.,;/="):
+                return code[:i]
+            if low.startswith("rem") and (len(rest) == 3 or rest[3] in " \t.,;/="):
+                return code[:i]
+
+        if esc_char and ch == esc_char and i + 1 < n:
+            i += 2
+            at_tok_start = False
+            at_cmd_start = False
+            continue
+        if ch in quote_chars:
+            quote = ch
+            i += 1
+            at_tok_start = False
+            at_cmd_start = False
+            continue
+
+        i += 1
+        at_tok_start = False
+        at_cmd_start = False
+
+    return code
+
+
 def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
     """Split a shell snippet into simple-command token lists using shlex per fence dialect.
 
     - Handles Bash `#` comments strictly at unquoted token start (never mid-token like `foo#bar`).
     - Handles PowerShell backtick (`` ` ``) escapes and preserves Windows path backslashes.
-    - Handles CMD caret (`^`) escapes and `REM` / `::` comment lines without treating `#` as comment.
+    - Handles CMD caret (`^`) escapes and `REM` / `@REM` / `::` comments without `;` splitting.
     """
     mode = _shell_mode(code, dialect)
-    lex = shlex.shlex(code, posix=True, punctuation_chars="|;&()")
+    cleaned = _strip_shell_comment(code, mode)
+    if not cleaned.strip():
+        return []
+    punct = "|&()" if mode == "cmd" else "|;&()"
+    lex = shlex.shlex(cleaned, posix=True, punctuation_chars=punct)
     lex.whitespace_split = True
-    # Disable shlex's built-in mid-word `#` comment splitting; instead check unquoted token starts.
     lex.commenters = ""
     if mode == "powershell":
         lex.escape = "`"
@@ -403,17 +479,11 @@ def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
             if tok is lex.eof:
                 break
             end_pos = lex.instream.tell() - len(lex._pushback_chars)
-            raw_slice = code[start_pos:end_pos].strip()
-            # In POSIX/PowerShell/generic shells, `#` starts a comment ONLY when unquoted at token start.
-            if mode != "cmd" and raw_slice.startswith("#"):
-                break
-            # In CMD, `REM` or `::` at the start of a command segment comments out the rest of the line.
-            if mode == "cmd" and not current and (raw_slice.casefold() == "rem" or raw_slice.startswith("::")):
-                break
+            raw_slice = cleaned[start_pos:end_pos].strip()
             # An unquoted shell separator token contains only separator chars AND matches its
             # raw source slice verbatim (so `"&&"`, `\;`, `` `; ``, or `^&^&` stays a literal
             # argument, while `);` or `&&` splits commands).
-            is_unquoted_sep = bool(tok) and all(ch in "|;&()" for ch in tok) and raw_slice == tok
+            is_unquoted_sep = bool(tok) and all(ch in punct for ch in tok) and raw_slice == tok
             if is_unquoted_sep:
                 if current:
                     segments.append(current)

@@ -400,3 +400,19 @@ class ReconcileIndexTests(unittest.TestCase):
         md_nested_only_name = "---\nmetadata:\n  name: wrong-level\n---\n# Body\n"
         meta_n, _, _ = _parse_frontmatter(md_nested_only_name)
         self.assertNotIn("name", meta_n)
+
+        # R3 P2 #6: list-typed metadata.summary must NOT silently fall back to top-level summary
+        md_no_fallback = (
+            "---\n"
+            "name: strict-precedence\n"
+            "summary: top-level-fallback-must-not-leak\n"
+            "metadata:\n"
+            "  summary:\n"
+            "    - invalid\n"
+            "    - list\n"
+            "---\n"
+            "# Body\n"
+        )
+        meta_nf, _, _ = _parse_frontmatter(md_no_fallback)
+        self.assertEqual(meta_nf, {"name": "strict-precedence"})
+        self.assertNotIn("summary", meta_nf)

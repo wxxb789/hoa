@@ -935,3 +935,44 @@ class SessionHistoryMiningTests(unittest.TestCase):
         )
         self.assertEqual(strip_omp_reminders(omp_comment_attr).strip(), "Visible OMP user prompt")
 
+    def test_redact_frames_r3_escaped_backticks_quoted_gt_malformed_tags_and_comment_fences(self) -> None:
+        from hoa_cli.history.redact import strip_codex_frames, strip_omp_reminders
+
+        # R3 P1 #1a: escaped backtick (`\``) must NOT pair with a later backtick and mask a real frame
+        escaped_bt = (
+            r"Mention \` escaped tick" + "\n"
+            "<INSTRUCTIONS>SECRET_ESCAPED_BT</INSTRUCTIONS>\n"
+            "Later lone ` backtick"
+        )
+        got_bt = strip_codex_frames(escaped_bt)
+        self.assertNotIn("SECRET_ESCAPED_BT", got_bt)
+        self.assertIn(r"Mention \` escaped tick", got_bt)
+        self.assertIn("Later lone ` backtick", got_bt)
+
+        # R3 P1 #1b: opener with quoted `>` attribute followed immediately by indented pseudo-closer
+        quoted_gt = (
+            '<INSTRUCTIONS title="a>b">\n'
+            "    </INSTRUCTIONS>\n"
+            "SECRET_QUOTED_GT_TAIL\n"
+            "</INSTRUCTIONS>\n"
+            "Visible after quoted gt"
+        )
+        self.assertEqual(strip_codex_frames(quoted_gt).strip(), "Visible after quoted gt")
+
+        # R3 P1 #2a: malformed `<div` and unclosed `<!--` before real frame opener must NOT swallow it
+        malformed_div = "<div class=unclosed\n<INSTRUCTIONS>SECRET_AFTER_BAD_DIV</INSTRUCTIONS>\nKeep div"
+        self.assertNotIn("SECRET_AFTER_BAD_DIV", strip_codex_frames(malformed_div))
+        self.assertIn("Keep div", strip_codex_frames(malformed_div))
+
+        unclosed_comment = "<!-- unclosed comment\n<INSTRUCTIONS>SECRET_AFTER_UNCLOSED_COMMENT</INSTRUCTIONS>\nKeep cmt"
+        self.assertNotIn("SECRET_AFTER_UNCLOSED_COMMENT", strip_codex_frames(unclosed_comment))
+        self.assertIn("Keep cmt", strip_codex_frames(unclosed_comment))
+
+        # R3 P1 #2b: fence marker inside closed HTML comment must NOT start a fence masking a real frame
+        comment_fence_single = "<!-- ``` -->\n<INSTRUCTIONS>SECRET_AFTER_CMT_FENCE</INSTRUCTIONS>\nKeep single"
+        self.assertEqual(strip_codex_frames(comment_fence_single).strip(), "<!-- ``` -->\n\nKeep single")
+
+        comment_fence_multi = "<!--\n```\n-->\n<system-reminder>SECRET_OMP_CMT_FENCE</system-reminder>\nKeep multi"
+        self.assertNotIn("SECRET_OMP_CMT_FENCE", strip_omp_reminders(comment_fence_multi))
+        self.assertIn("Keep multi", strip_omp_reminders(comment_fence_multi))
+

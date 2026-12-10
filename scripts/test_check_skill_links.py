@@ -381,6 +381,48 @@ class CheckSkillLinksTests(unittest.TestCase):
         # Line 17: cmd `REM` comment must NOT flag
         self.assertFalse(any("SKILL.md:17:" in l for l in lines), out)
 
+    def test_r3_comment_apostrophes_cmd_at_rem_semicolon_and_whitespace_fence_info(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```bash",
+                    "python3 scripts/run.py # don't skip this command",
+                    "```",
+                    "",
+                    "```powershell",
+                    r"python scripts\run.py # can't skip powershell either",
+                    "```",
+                    "",
+                    "```cmd",
+                    r"@REM don't run & python scripts\run.py",
+                    r"echo a; python scripts\run.py",
+                    r"echo ok & @REM trailing & python scripts\run.py",
+                    "```",
+                    "",
+                    "```   ",
+                    "python3 scripts/run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 5: bash command before `# don't ...` comment MUST still be checked and flagged
+        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 9: powershell command before `# can't ...` comment MUST still be checked and flagged
+        self.assertTrue(any("SKILL.md:9: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 13: cmd `@REM ... & python` comments out rest of line including `&`, must NOT flag
+        self.assertFalse(any("SKILL.md:13:" in l for l in lines), out)
+        # Line 14: cmd `;` is NOT a command separator, so `echo a; python ...` is one echo cmd, must NOT flag
+        self.assertFalse(any("SKILL.md:14:" in l for l in lines), out)
+        # Line 15: cmd `@REM` after `&` comments out trailing `& python`, must NOT flag
+        self.assertFalse(any("SKILL.md:15:" in l for l in lines), out)
+        # Line 19: whitespace-only fence info (` ```   `) must NOT raise IndexError and still checks body
+        self.assertTrue(any("SKILL.md:19: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+
 
 if __name__ == "__main__":
     unittest.main()

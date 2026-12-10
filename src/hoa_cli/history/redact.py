@@ -30,10 +30,71 @@ HARNESS_FRAME_RE = re.compile(
 CODEX_FRAME_TAGS = frozenset({"INSTRUCTIONS", "environment_context"})
 OMP_REMINDER_TAGS = frozenset({"system-reminder", "system-notice"})
 _AGENTS_MD_HEADER_PREFIX = "# AGENTS.md instructions"
-_CODE_MASK_MD = MarkdownIt("commonmark").disable(["html_block", "html_inline"])
 _ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 _GENERIC_HTML_TAG_RE = re.compile(r"</?([A-Za-z][A-Za-z0-9:._-]*)(?=[\s/>])")
 _HTML_RAWTEXT_TAGS = frozenset({"script", "style"})
+
+
+def _make_code_mask_md() -> MarkdownIt:
+    """CommonMark parser for code-region masking with HTML blocks disabled except closed comments."""
+    md = MarkdownIt("commonmark").disable(["html_block", "html_inline"])
+
+    def _closed_comment_block(state, start_line: int, end_line: int, silent: bool) -> bool:
+        pos = state.bMarks[start_line] + state.tShift[start_line]
+        if state.sCount[start_line] - state.blkIndent >= 4:
+            return False
+        if not state.src.startswith("<!--", pos):
+            return False
+        search_from = pos + 4
+        close_line: int | None = None
+        close_end: int | None = None
+        for ln in range(start_line, end_line):
+            ls = max(search_from, state.bMarks[ln]) if ln == start_line else state.bMarks[ln]
+            le = state.eMarks[ln]
+            hit = state.src.find("-->", ls, le)
+            if hit != -1:
+                close_line = ln
+                close_end = hit + 3
+                break
+        if close_line is None or close_end is None:
+            return False
+        # Single-line comment with trailing content on the same line stays inline so a same-line
+        # frame opener after `-->` is not swallowed.
+        if close_line == start_line and state.src[close_end : state.eMarks[close_line]].strip():
+            return False
+        if silent:
+            return True
+        state.line = close_line + 1
+        tok = state.push("html_comment_block", "", 0)
+        tok.map = [start_line, close_line + 1]
+        tok.meta["comment_start_col"] = pos - state.bMarks[start_line]
+        tok.meta["comment_end_col"] = close_end - state.bMarks[close_line]
+        return True
+
+    def _closed_comment_inline(state, silent: bool) -> bool:
+        pos = state.pos
+        if not state.src.startswith("<!--", pos):
+            return False
+        end = state.src.find("-->", pos + 4, state.posMax)
+        if end == -1:
+            return False
+        if not silent:
+            tok = state.push("html_comment_inline", "", 0)
+            tok.content = state.src[pos : end + 3]
+        state.pos = end + 3
+        return True
+
+    md.block.ruler.before(
+        "fence",
+        "html_comment_block",
+        _closed_comment_block,
+        {"alt": ["paragraph", "reference", "blockquote"]},
+    )
+    md.inline.ruler.before("backticks", "html_comment_inline", _closed_comment_inline)
+    return md
+
+
+_CODE_MASK_MD = _make_code_mask_md()
 EXIT_ERR_RE = re.compile(r"(?:Exit code|exit status|exited with code)[:\s]+([1-9]\d*)")
 HIGH_SIGNAL_CMD_RE = re.compile(
     r"(?i)(memory|AGENTS\.md|CLAUDE\.md|gh\s+pr|git\s+worktree|git\s+branch|"
@@ -103,17 +164,53 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
     Uses markdown-it-py (with HTML blocks disabled so frame tags do not swallow nested Markdown)
     and preserves exact length and every `\\n` so character offsets and LF lines stay identical.
     """
-    if "`" not in text and "~" not in text and "    " not in text and "\t" not in text:
+    if (
+        "`" not in text
+        and "~" not in text
+        and "    " not in text
+        and "\t" not in text
+        and "<!--" not in text
+    ):
         return text
     line_spans = _lf_line_spans(text)
     if not line_spans:
         return text
 
     tag_alt = "|".join(re.escape(tag) for tag in sorted(target_tags, key=len, reverse=True))
-    # Standalone target opening tag line (0..3 spaces) at a block boundary acts as a block opener
-    # so an immediately following 4-space/tab indented code block is parsed as `code_block`, while
-    # mid-paragraph lines (such as a multiline inline code span containing `<TAG>`) stay intact.
-    start_frame_line_re = re.compile(rf"^ {{0,3}}<(?:{tag_alt})(?:\s[^>]*)?>[ \t]*\r?$")
+    start_tag_re = re.compile(rf"<(?:{tag_alt})(?=[\s/>])")
+
+    def _is_standalone_start_frame_line(body: str) -> bool:
+        """True iff `body` is 0..3 leading spaces + one complete target start tag (respecting
+        quoted attributes that may contain `>`) + optional trailing whitespace."""
+        stripped = body.lstrip(" ")
+        if len(body) - len(stripped) > 3:
+            return False
+        m = start_tag_re.match(stripped)
+        if not m:
+            return False
+        idx = m.end()
+        n = len(stripped)
+        quote: str | None = None
+        while idx < n:
+            ch = stripped[idx]
+            if quote is not None:
+                if ch == quote:
+                    quote = None
+            else:
+                if ch in ('"', "'"):
+                    quote = ch
+                elif ch == ">":
+                    return not stripped[idx + 1 :].strip(" \t\r")
+            idx += 1
+        return False
+
+    def _is_escaped_at(seg: str, idx: int) -> bool:
+        bs = 0
+        k = idx - 1
+        while k >= 0 and seg[k] == "\\":
+            bs += 1
+            k -= 1
+        return (bs % 2) == 1
 
     parse_lines: list[str] = []
     prev_starts_block = True
@@ -121,7 +218,7 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
         raw_line = text[start:end]
         has_nl = raw_line.endswith("\n")
         body = raw_line[:-1] if has_nl else raw_line
-        if prev_starts_block and start_frame_line_re.match(body):
+        if prev_starts_block and _is_standalone_start_frame_line(body):
             parse_lines.append("\n" if has_nl else "")
             prev_starts_block = True
             continue
@@ -151,17 +248,34 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
         if tok.type in ("fence", "code_block") and tok.map:
             s, e = _span_for_lines(tok.map[0], tok.map[1])
             _blank(s, e)
+        elif tok.type == "html_comment_block" and tok.map:
+            l0, l1 = tok.map[0], tok.map[1] - 1
+            c_start = line_spans[l0][0] + int(tok.meta["comment_start_col"])
+            c_end = line_spans[l1][0] + int(tok.meta["comment_end_col"])
+            _blank(c_start, c_end)
         elif tok.type == "inline" and tok.map:
             # CommonMark splits headings, lists, blockquotes, fences, and paragraphs into separate
             # `inline` tokens, so backtick runs never pair across block or heading boundaries.
             s, e = _span_for_lines(tok.map[0], tok.map[1])
             seg = "".join(chars[s:e])
-            if "`" not in seg:
+            if "`" not in seg and "<!--" not in seg:
                 continue
             i = 0
             seg_len = len(seg)
             while i < seg_len:
+                # Closed inline HTML comments must be masked before inline backticks so backticks
+                # or fence markers inside `<!-- ... -->` cannot open code spans.
+                if seg.startswith("<!--", i):
+                    end_c = seg.find("-->", i + 4)
+                    if end_c != -1:
+                        _blank(s + i, s + end_c + 3)
+                        i = end_c + 3
+                        continue
                 if seg[i] != "`":
+                    i += 1
+                    continue
+                # CommonMark: a backtick preceded by an odd run of backslashes is escaped literal text.
+                if _is_escaped_at(seg, i):
                     i += 1
                     continue
                 j = i
@@ -207,7 +321,7 @@ def _isolate_frame_tags(text: str, target_tags: frozenset[str]) -> str:
             if chars[idx] != "\n":
                 chars[idx] = " "
 
-    def _find_tag_end(start_after_name: int) -> int:
+    def _find_tag_end(start_after_name: int, *, stop_at_unquoted_lt: bool = False) -> int:
         idx = start_after_name
         quote: str | None = None
         while idx < n:
@@ -218,6 +332,8 @@ def _isolate_frame_tags(text: str, target_tags: frozenset[str]) -> str:
             else:
                 if ch in ('"', "'"):
                     quote = ch
+                elif ch == "<" and stop_at_unquoted_lt:
+                    return -1
                 elif ch == ">":
                     return idx + 1
             idx += 1
@@ -228,12 +344,16 @@ def _isolate_frame_tags(text: str, target_tags: frozenset[str]) -> str:
         idx = text.find("<", pos)
         if idx == -1:
             break
-        # 1. HTML comment `<!-- ... -->` (mask completely so tags inside comments are ignored).
+        # 1. Closed HTML comment `<!-- ... -->` only; an unclosed `<!--` neutralizes just its own
+        #    `<` so it never swallows subsequent real frame openers.
         if text.startswith("<!--", idx):
             end = text.find("-->", idx + 4)
-            end = (end + 3) if end != -1 else n
-            _blank(idx, end)
-            pos = end
+            if end != -1:
+                _blank(idx, end + 3)
+                pos = end + 3
+            else:
+                _blank(idx, idx + 1)
+                pos = idx + 1
             continue
         # 2. Exact-case target start tag (keep intact; advance past its closing `>` respecting quotes).
         m = target_start_re.match(text, idx)
@@ -248,18 +368,18 @@ def _isolate_frame_tags(text: str, target_tags: frozenset[str]) -> str:
         # 3. Exact-case target end tag.
         m = target_end_re.match(text, idx)
         if m:
-            end = _find_tag_end(m.end())
+            end = _find_tag_end(m.end(), stop_at_unquoted_lt=True)
             if end != -1:
                 pos = end
                 continue
             _blank(idx, idx + 1)
             pos = idx + 1
             continue
-        # 4. Non-frame HTML tag: mask the whole tag (including quoted attrs like `title="</INSTRUCTIONS>"`)
-        #    and any closed `<script>...</script>` / `<style>...</style>` element.
+        # 4. Non-frame HTML tag: stop if an unquoted `<` appears (malformed `<div\n<INSTRUCTIONS>`)
+        #    so malformed tags never swallow subsequent real frame openers.
         m = _GENERIC_HTML_TAG_RE.match(text, idx)
         if m:
-            end = _find_tag_end(m.end())
+            end = _find_tag_end(m.end(), stop_at_unquoted_lt=True)
             if end != -1:
                 tag_name = m.group(1).casefold()
                 is_open = not text.startswith("</", idx)

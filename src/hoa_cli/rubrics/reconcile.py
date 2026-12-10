@@ -164,23 +164,22 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
 
     # Enforce exact schema hierarchy and scalar string types:
     # - `name` and `description` are read strictly at top level (never overwritten by nested keys).
-    # - `summary` and `summary_zh` are read from `metadata` (with top-level fallback only if absent).
+    # - `summary` and `summary_zh` are read from `metadata` when present; if a key is declared in
+    #   `metadata` with an invalid/non-scalar type, never silently fall back to top-level.
     for key in _TOP_LEVEL_STR_KEYS:
         val = _read_scalar_str(loaded, key)
         if val is not None:
             meta[key] = val
 
     metadata = loaded.get("metadata")
-    if isinstance(metadata, dict):
-        for key in _METADATA_STR_KEYS:
-            val = _read_scalar_str(metadata, key)
-            if val is not None:
-                meta[key] = val
+    metadata_dict = metadata if isinstance(metadata, dict) else None
     for key in _METADATA_STR_KEYS:
-        if key not in meta:
+        if metadata_dict is not None and key in metadata_dict:
+            val = _read_scalar_str(metadata_dict, key)
+        else:
             val = _read_scalar_str(loaded, key)
-            if val is not None:
-                meta[key] = val
+        if val is not None:
+            meta[key] = val
 
     return meta, body, body_start_line
 
