@@ -230,7 +230,25 @@ def siblings(skill_dir: Path) -> set[str]:
     return {ref.name for ref in references(skill_dir) if ref.scope == "sibling"}
 
 
-POWERSHELL_COMMENT_PREFIXES = frozenset(" \t\r\n,;|&(){}]+-=@")
+# Verified against live pwsh Parser (`Write-Output foo<ch><# c #>bar` and `foo<ch>#c`):
+# only whitespace and these 8 PowerShell separators end an unquoted argument token and allow
+# `<#` or `#` to start a comment (`+`, `-`, `=`, `@`, `[`, `]` stay inside unquoted arguments).
+POWERSHELL_COMMENT_PREFIXES = frozenset(" \t\r\n,;|&(){}")
+
+
+def _scan_ps_braced_var_end(text: str, start: int) -> int:
+    """Given `text[start:start+2] == '${'`, return index right after closing `}` (handling `` `} `` escapes)."""
+    n = len(text)
+    i = start + 2
+    while i < n:
+        ch = text[i]
+        if ch == "`" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "}":
+            return i + 1
+        i += 1
+    return n
 
 
 def _strip_powershell_block_comments(content: str) -> str:
@@ -238,11 +256,11 @@ def _strip_powershell_block_comments(content: str) -> str:
     preserving every `\\n` so line numbers remain 100% exact.
 
     Skips single/double-quoted strings (including doubled quotes), here-strings (`@'...'@` /
-    `@"..."@`), line comments, and mid-token `<#` literals (e.g. `foo<#literal`), while allowing
-    `<#` after whitespace or PowerShell separators (`,`, `;`, `|`, `&`, `(`, `)`, `{`, `}`, `+`,
-    `-`, `=`, `@`, `]`). Replaces here-string bodies/delimiters with spaces (preserving `\\n`)
-    so per-line shlex tokenization never sees unmatched opener/closer quotes (`@'` / `'@`) on
-    separate lines.
+    `@"..."@`), braced variable names (`${...}`), line comments, and mid-token `<#` literals
+    (e.g. `foo<#literal`, `value+<#`), while allowing `<#` after whitespace or PowerShell
+    separators (`,`, `;`, `|`, `&`, `(`, `)`, `{`, `}`). Replaces here-string bodies/delimiters
+    with spaces (preserving `\\n`) so per-line shlex tokenization never sees unmatched
+    opener/closer quotes (`@'` / `'@`) on separate lines.
     """
     if "<#" not in content and "@'" not in content and '@"' not in content:
         return content
@@ -252,7 +270,9 @@ def _strip_powershell_block_comments(content: str) -> str:
     here_quote: str | None = None
     in_line_comment = False
     at_tok_start = True
+    can_open_herestring = True
     at_line_start = True
+    in_assignment_lhs = True
     out: list[str] = []
 
     while i < n:
@@ -267,6 +287,8 @@ def _strip_powershell_block_comments(content: str) -> str:
                 here_quote = None
                 at_line_start = False
                 at_tok_start = True
+                can_open_herestring = True
+                in_assignment_lhs = False
                 continue
             out.append("\n" if ch == "\n" else " ")
             at_line_start = ch == "\n"
@@ -277,7 +299,9 @@ def _strip_powershell_block_comments(content: str) -> str:
             if ch == "\n":
                 in_line_comment = False
                 at_tok_start = True
+                can_open_herestring = True
                 at_line_start = True
+                in_assignment_lhs = True
             else:
                 at_line_start = False
             i += 1
@@ -300,9 +324,22 @@ def _strip_powershell_block_comments(content: str) -> str:
             at_line_start = ch == "\n"
             i += 1
             at_tok_start = False
+            can_open_herestring = False
             continue
-        # PowerShell here-string opener: `@'` or `@"` followed by optional horizontal spaces + newline.
-        if ch == "@" and i + 1 < n and content[i + 1] in ("'", '"'):
+        # PowerShell braced variable `${...}` (e.g. `${my,<#dir}`, `${script:Working Dir}`):
+        # skip verbatim so `<#` / `#` / `@"` inside `${...}` never starts a comment or here-string.
+        if ch == "$" and i + 1 < n and content[i + 1] == "{":
+            end = _scan_ps_braced_var_end(content, i)
+            seg = content[i:end]
+            out.append(seg)
+            at_line_start = seg.endswith("\n")
+            i = end
+            at_tok_start = False
+            can_open_herestring = False
+            continue
+        # PowerShell here-string opener: `@'` or `@"` ONLY at token/assignment boundary,
+        # followed by optional horizontal spaces + newline (never `Write-Output x@"`).
+        if can_open_herestring and ch == "@" and i + 1 < n and content[i + 1] in ("'", '"'):
             hq = content[i + 1]
             j = i + 2
             while j < n and content[j] in " \t":
@@ -318,6 +355,7 @@ def _strip_powershell_block_comments(content: str) -> str:
                 here_quote = hq
                 at_line_start = True
                 at_tok_start = False
+                can_open_herestring = False
                 continue
         # Only start `<# ... #>` at line start or after whitespace/command separator (`;`, `|`, `&`, `(`, `{`).
         if at_tok_start and content.startswith("<#", i):
@@ -327,6 +365,7 @@ def _strip_powershell_block_comments(content: str) -> str:
                 out.append("\n" if content[k] == "\n" else " ")
             i = end
             at_tok_start = True
+            can_open_herestring = True
             at_line_start = False
             continue
         if ch in POWERSHELL_COMMENT_PREFIXES:
@@ -334,18 +373,32 @@ def _strip_powershell_block_comments(content: str) -> str:
             at_line_start = ch == "\n"
             i += 1
             at_tok_start = True
+            can_open_herestring = True
+            if ch in "\r\n;|&({}":
+                in_assignment_lhs = True
+            continue
+        if ch == "=":
+            out.append(ch)
+            at_line_start = False
+            i += 1
+            at_tok_start = False
+            # `$a=@"` / `($a=@")` opens a here-string in assignment mode, while `Write-Output foo=@"` does not.
+            can_open_herestring = in_assignment_lhs
+            in_assignment_lhs = False
             continue
         if at_tok_start and ch == "#":
             in_line_comment = True
             out.append(ch)
             at_line_start = False
             i += 1
+            can_open_herestring = False
             continue
         if ch == "`" and i + 1 < n:
             out.append(content[i : i + 2])
             at_line_start = content[i + 1] == "\n"
             i += 2
             at_tok_start = False
+            can_open_herestring = False
             continue
         if ch in ('"', "'"):
             quote = ch
@@ -353,11 +406,15 @@ def _strip_powershell_block_comments(content: str) -> str:
             at_line_start = False
             i += 1
             at_tok_start = False
+            can_open_herestring = False
             continue
         out.append(ch)
+        if at_tok_start and ch != "$":
+            in_assignment_lhs = False
         at_line_start = False
         i += 1
         at_tok_start = False
+        can_open_herestring = False
 
     return "".join(out)
 
@@ -547,7 +604,6 @@ def _strip_shell_comment(code: str, mode: str) -> str:
     sep_chars = "|&()" if mode == "cmd" else ("|;&(){}" if mode == "powershell" else "|;&()")
     at_cmd_start = True
     at_tok_start = True
-    in_ps_var_brace = False
     out: list[str] = []
 
     while i < n:
@@ -565,17 +621,6 @@ def _strip_shell_comment(code: str, mode: str) -> str:
             at_cmd_start = False
             continue
 
-        # Keep PowerShell `${...}` variable expressions (e.g. `${PSScriptRoot}/foo.py`) intact
-        # inside the current token rather than splitting on `{` / `}`.
-        if mode == "powershell" and in_ps_var_brace:
-            out.append(ch)
-            if ch == "}":
-                in_ps_var_brace = False
-            i += 1
-            at_tok_start = False
-            at_cmd_start = False
-            continue
-
         # PowerShell `<# ... #>` block comment (unquoted).
         if mode == "powershell" and at_tok_start and code.startswith("<#", i):
             close = code.find("#>", i + 2)
@@ -586,10 +631,27 @@ def _strip_shell_comment(code: str, mode: str) -> str:
             at_tok_start = True
             continue
 
+        # Keep PowerShell `${...}` variable expressions (including spaces, `;`, `,`, `<#`, `#`)
+        # intact as part of the current token by backtick-escaping shlex delimiters inside `${...}`.
         if mode == "powershell" and ch == "$" and i + 1 < n and code[i + 1] == "{":
-            out.append("${")
-            in_ps_var_brace = True
-            i += 2
+            end = _scan_ps_braced_var_end(code, i)
+            closed = end <= n and end > i + 2 and code[end - 1] == "}"
+            inner = code[i + 2 : end - 1] if closed else code[i + 2 : end]
+            escaped_inner: list[str] = []
+            k = 0
+            while k < len(inner):
+                ic = inner[k]
+                if ic == "`" and k + 1 < len(inner):
+                    escaped_inner.append(inner[k : k + 2])
+                    k += 2
+                    continue
+                if ic in ' \t|;&()"\'':
+                    escaped_inner.append("`" + ic)
+                else:
+                    escaped_inner.append(ic)
+                k += 1
+            out.append("${" + "".join(escaped_inner) + ("}" if closed else ""))
+            i = end
             at_tok_start = False
             at_cmd_start = False
             continue

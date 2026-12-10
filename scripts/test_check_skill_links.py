@@ -572,6 +572,46 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
         self.assertTrue(any("SKILL.md:14: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
 
+    def test_r8_powershell_plus_minus_comment_glued_herestring_and_complex_braced_vars(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    r"Write-Output value+<# ; python scripts\run.py",
+                    r"Write-Output value+#notcomment ; python scripts\run.py",
+                    r"Write-Output value-<# ; python scripts\run.py",
+                    r"Write-Output value-#notcomment ; python scripts\run.py",
+                    'Write-Output x@"',
+                    r"python scripts\run.py",
+                    '"@',
+                    r"python ${script:Working Dir}/scripts/run.py",
+                    r"python ${my;dir}/scripts/run.py",
+                    r"python ${my,<#dir}/scripts/run.py",
+                    r"python ${my#dir}/scripts/run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Lines 5..8: `+`/`-` inside unquoted args do NOT start a comment (`<#` or `#`); `; python` MUST flag on all 4
+        for ln in (5, 6, 7, 8):
+            self.assertTrue(
+                any(f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines),
+                f"missing line {ln} in:\n{out}",
+            )
+        # Line 10: `Write-Output x@"` is NOT a here-string opener, so line 10 `python scripts\run.py` MUST flag
+        self.assertTrue(any("SKILL.md:10: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Lines 12..15: `${script:Working Dir}`, `${my;dir}`, `${my,<#dir}`, `${my#dir}` stay intact; MUST flag all 4
+        for ln in (12, 13, 14, 15):
+            self.assertTrue(
+                any(f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines),
+                f"missing line {ln} in:\n{out}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

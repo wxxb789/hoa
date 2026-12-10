@@ -34,7 +34,6 @@ _HTML5_COMMENT_CLOSE_RE = re.compile(r"--!?>")
 _HTML5_COMMENT_ABRUPT_RE = re.compile(r"-?>")
 _INLINE_SCAN_STOP_RE = re.compile(r"[`<]")
 _HTML_RAWTEXT_TAGS = frozenset({"script", "style"})
-_HTML_RAWTEXT_OPEN_RE = re.compile(r"<(script|style)(?=[\t\n\r\f />])", re.IGNORECASE)
 _HTML_RAWTEXT_CLOSE_RES: dict[str, re.Pattern[str]] = {
     tag: re.compile(rf"</{re.escape(tag)}[\t\n\r\f />]", re.IGNORECASE)
     for tag in (frozenset(getattr(HTMLParser, "CDATA_CONTENT_ELEMENTS", ())) | _HTML_RAWTEXT_TAGS)
@@ -50,141 +49,9 @@ def _find_html5_comment_end(src: str, start: int, end: int) -> int:
     return match.end() if match else -1
 
 
-def _match_open_rawtext_tag(src: str, pos: int, limit: int) -> tuple[str, int] | None:
-    """If a non-self-closing `<script>`/`<style>` start tag begins at `src[pos]`, return `(tag, end)`."""
-    m = _HTML_RAWTEXT_OPEN_RE.match(src, pos, limit)
-    if not m:
-        return None
-    parser = HTMLParser(convert_charrefs=False)
-    parser.rawdata = src[:limit]
-    endpos = parser.check_for_whole_start_tag(pos)
-    if endpos <= pos or src[pos:endpos].endswith("/>"):
-        return None
-    return m.group(1).lower(), endpos
-
-
-def _in_open_rawtext_from_para(state, start_line: int, end_line: int) -> bool:
-    """Return True if an earlier line in the same paragraph opened `<script>`/`<style>` closed at/after `start_line`."""
-    para_start = start_line - 1
-    while para_start >= 0:
-        if state.bMarks[para_start] + state.tShift[para_start] >= state.eMarks[para_start]:
-            para_start += 1
-            break
-        para_start -= 1
-    para_start = max(0, para_start)
-    if para_start >= start_line:
-        return False
-    prefix = state.src[state.bMarks[para_start] : state.bMarks[start_line]]
-    low_prefix = prefix.lower()
-    if "<script" not in low_prefix and "<style" not in low_prefix:
-        return False
-    cur = 0
-    open_tag: str | None = None
-    while cur < len(prefix):
-        m = _HTML_RAWTEXT_OPEN_RE.search(prefix, cur)
-        if not m:
-            break
-        res = _match_open_rawtext_tag(prefix, m.start(), len(prefix))
-        if not res:
-            cur = m.end()
-            continue
-        tag, tag_end = res
-        cm = _HTML_RAWTEXT_CLOSE_RES[tag].search(prefix, tag_end)
-        if cm:
-            gt = prefix.find(">", cm.start())
-            cur = (gt + 1) if gt != -1 else cm.end()
-        else:
-            open_tag = tag
-            break
-    if open_tag is None:
-        return False
-    tail_end = state.eMarks[end_line - 1]
-    return bool(_HTML_RAWTEXT_CLOSE_RES[open_tag].search(state.src, state.bMarks[start_line], tail_end))
-
-
 def _make_code_mask_md() -> MarkdownIt:
     """Block-only CommonMark parser for code-region masking (skips unused inline tokenization)."""
-    md = MarkdownIt("commonmark").disable(["html_block", "inline"])
-
-    def _closed_rawtext_block(state, start_line: int, end_line: int, silent: bool) -> bool:
-        pos = state.bMarks[start_line] + state.tShift[start_line]
-        if state.sCount[start_line] - state.blkIndent >= 4:
-            return False
-        limit = state.eMarks[end_line - 1]
-        opened = _match_open_rawtext_tag(state.src, pos, limit)
-        if not opened:
-            return False
-        tag, tag_end = opened
-        close_m = _HTML_RAWTEXT_CLOSE_RES[tag].search(state.src, tag_end, limit)
-        if not close_m:
-            return False
-        gt = state.src.find(">", close_m.start(), limit)
-        close_end = (gt + 1) if gt != -1 else close_m.end()
-        close_line = start_line
-        while close_line + 1 < end_line and state.bMarks[close_line + 1] < close_end:
-            close_line += 1
-        # Single-line rawtext with trailing content stays inline so inline pass handles trailing tags.
-        if close_line == start_line and state.src[close_end : state.eMarks[close_line]].strip():
-            return False
-        if silent:
-            return True
-        state.line = close_line + 1
-        tok = state.push("html_rawtext_block", "", 0)
-        tok.map = [start_line, close_line + 1]
-        return True
-
-    def _closed_comment_block(state, start_line: int, end_line: int, silent: bool) -> bool:
-        pos = state.bMarks[start_line] + state.tShift[start_line]
-        if state.sCount[start_line] - state.blkIndent >= 4:
-            return False
-        if not state.src.startswith("<!--", pos):
-            return False
-        if _in_open_rawtext_from_para(state, start_line, end_line):
-            return False
-        close_line: int | None = None
-        close_end: int | None = None
-        abrupt = _HTML5_COMMENT_ABRUPT_RE.match(state.src, pos + 4, state.eMarks[start_line])
-        if abrupt:
-            close_line = start_line
-            close_end = abrupt.end()
-        else:
-            search_from = pos + 4
-            for ln in range(start_line, end_line):
-                ls = max(search_from, state.bMarks[ln]) if ln == start_line else state.bMarks[ln]
-                le = state.eMarks[ln]
-                match = _HTML5_COMMENT_CLOSE_RE.search(state.src, ls, le)
-                if match:
-                    close_line = ln
-                    close_end = match.end()
-                    break
-        if close_line is None or close_end is None:
-            return False
-        # Single-line comment with trailing content on the same line stays inline so a same-line
-        # frame opener after `-->` / `--!>` is not swallowed.
-        if close_line == start_line and state.src[close_end : state.eMarks[close_line]].strip():
-            return False
-        if silent:
-            return True
-        state.line = close_line + 1
-        tok = state.push("html_comment_block", "", 0)
-        tok.map = [start_line, close_line + 1]
-        tok.meta["comment_start_col"] = pos - state.bMarks[start_line]
-        tok.meta["comment_end_col"] = close_end - state.bMarks[close_line]
-        return True
-
-    md.block.ruler.before(
-        "fence",
-        "html_rawtext_block",
-        _closed_rawtext_block,
-        {"alt": ["paragraph", "reference", "blockquote"]},
-    )
-    md.block.ruler.before(
-        "fence",
-        "html_comment_block",
-        _closed_comment_block,
-        {"alt": ["paragraph", "reference", "blockquote"]},
-    )
-    return md
+    return MarkdownIt("commonmark").disable(["html_block", "inline"])
 
 
 _CODE_MASK_MD = _make_code_mask_md()
@@ -451,34 +318,264 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
         return clean + ("\n" if has_nl else "")
 
     base_lines = [_norm_line(text[s:e]) for s, e in line_spans]
+    raw_norm = "".join(base_lines)
+    chars = list(text)
+    # Single O(N) left-to-right pre-scan masks closed HTML5 comments (`<!-- ... -->` / `--!>`)
+    # and preserves closed `<script>`/`<style>` rawtext bodies (stopping at exact `>` of the
+    # closing tag so trailing text/backticks on the closing line stay active), while respecting
+    # fenced code blocks, inline backtick code spans (bounded by blank lines), and HTML start-tag
+    # attributes. Zero backward rescanning; strictly O(N).
+    comment_masked_lines: list[str] = list(base_lines)
+    n_norm = len(raw_norm)
+    if "<!--" in raw_norm or "<script" in raw_norm.lower() or "<style" in raw_norm.lower():
+        norm_chars = list(raw_norm)
+        raw_parser = HTMLParser(convert_charrefs=False)
+        raw_parser.rawdata = raw_norm
+        no_rawtext_close: set[str] = set()
+        no_comment_close = False
+        # Build line-start lookup once for O(1) fence detection at line starts.
+        line_starts = [0]
+        for ln_str in base_lines[:-1]:
+            line_starts.append(line_starts[-1] + len(ln_str))
+        # Walk line-by-line / char-by-char left to right without ever moving `i` backward.
+        in_fence_char = ""
+        in_fence_len = 0
+        in_fence_indent = 0
+        in_fence_bq = 0
+        i = 0
+        line_idx = 0
+        num_lines = len(base_lines)
+
+        def _advance_line_idx(pos: int) -> int:
+            nonlocal line_idx
+            while line_idx + 1 < num_lines and line_starts[line_idx + 1] <= pos:
+                line_idx += 1
+            return line_idx
+
+        def _blank_both(start: int, end: int) -> None:
+            for idx in range(start, end):
+                if norm_chars[idx] != "\n":
+                    norm_chars[idx] = " "
+                if chars[idx] != "\n":
+                    chars[idx] = " "
+
+        # Track whether previous line can start an indented code block so 4-space code blocks
+        # are skipped and cannot open fake comments or rawtext spans.
+        prev_can_start_indented = True
+        in_indented = False
+        cached_para_end = -1
+        unclosed_tick_lens: set[int] = set()
+
+        while i < n_norm:
+            # At line start, check CommonMark fenced code opener/closer (0..3 spaces + >=3 ` or ~).
+            if i == 0 or raw_norm[i - 1] == "\n":
+                _advance_line_idx(i)
+                line_end = line_starts[line_idx] + len(base_lines[line_idx])
+                p = i
+                bq_depth = 0
+                while True:
+                    sp = 0
+                    while p + sp < line_end and sp < 3 and raw_norm[p + sp] == " ":
+                        sp += 1
+                    if p + sp < line_end and raw_norm[p + sp] == ">":
+                        p += sp + 1
+                        if p < line_end and raw_norm[p] == " ":
+                            p += 1
+                        bq_depth += 1
+                        continue
+                    break
+                if in_fence_char and bq_depth < in_fence_bq:
+                    in_fence_char = ""
+                    in_fence_len = 0
+                    in_fence_indent = 0
+                    in_fence_bq = 0
+                lead_cols = 0
+                q_lead = p
+                while q_lead < line_end and raw_norm[q_lead] in (" ", "\t"):
+                    lead_cols += (4 - (lead_cols % 4)) if raw_norm[q_lead] == "\t" else 1
+                    q_lead += 1
+                line_body = raw_norm[q_lead:line_end].rstrip("\r\n")
+                if not line_body:
+                    if not in_fence_char:
+                        prev_can_start_indented = True
+                    i = line_end
+                    continue
+                if not in_fence_char and lead_cols >= 4 and (prev_can_start_indented or in_indented):
+                    in_indented = True
+                    prev_can_start_indented = False
+                    i = line_end
+                    continue
+                in_indented = False
+                if q_lead < line_end and raw_norm[q_lead] in ("`", "~"):
+                    fch = raw_norm[q_lead]
+                    q = q_lead
+                    while q < line_end and raw_norm[q] == fch:
+                        q += 1
+                    flen = q - q_lead
+                    rest = raw_norm[q:line_end].rstrip("\r\n")
+                    if in_fence_char:
+                        if (
+                            fch == in_fence_char
+                            and flen >= in_fence_len
+                            and lead_cols <= in_fence_indent + 3
+                            and not rest.strip(" \t")
+                        ):
+                            in_fence_char = ""
+                            in_fence_len = 0
+                            in_fence_indent = 0
+                            in_fence_bq = 0
+                            prev_can_start_indented = True
+                        i = line_end
+                        continue
+                    if flen >= 3 and (fch == "~" or "`" not in rest):
+                        in_fence_char = fch
+                        in_fence_len = flen
+                        in_fence_indent = lead_cols
+                        in_fence_bq = bq_depth
+                        prev_can_start_indented = False
+                        i = line_end
+                        continue
+                if in_fence_char:
+                    i = line_end
+                    continue
+                prev_can_start_indented = line_body.startswith("#")
+            if in_fence_char:
+                nl = raw_norm.find("\n", i)
+                i = (nl + 1) if nl != -1 else n_norm
+                continue
+
+            # Find next interesting token (` or < or \n) via regex/find.
+            jm = _INLINE_SCAN_STOP_RE.search(raw_norm, i)
+            if not jm:
+                break
+            next_pos = jm.start()
+            # Stop at next line boundary first if a newline precedes `next_pos` so fence state tracks every line.
+            nl = raw_norm.find("\n", i, next_pos)
+            if nl != -1:
+                i = nl + 1
+                continue
+            i = next_pos
+            ch = raw_norm[i]
+            if ch == "`":
+                if _is_escaped_at(raw_norm, i):
+                    i += 1
+                    continue
+                j = i
+                while j < n_norm and raw_norm[j] == "`":
+                    j += 1
+                tick_len = j - i
+                # CommonMark inline code spans never cross blank lines (`\n\n` or `\n[ \t]*\n`) or ATX headings.
+                # Bound search to the current paragraph (stop at blank line or heading line).
+                # Cache paragraph end so repeated unclosed backticks in the same paragraph stay O(N).
+                if j >= cached_para_end:
+                    para_end = j
+                    while para_end < n_norm:
+                        nl2 = raw_norm.find("\n", para_end)
+                        if nl2 == -1:
+                            para_end = n_norm
+                            break
+                        nxt = nl2 + 1
+                        if nxt >= n_norm:
+                            para_end = n_norm
+                            break
+                        nxt_nl = raw_norm.find("\n", nxt)
+                        nxt_line = raw_norm[nxt : (nxt_nl if nxt_nl != -1 else n_norm)]
+                        if not nxt_line.strip(" \t\r") or nxt_line.lstrip(" ").startswith("#"):
+                            para_end = nxt
+                            break
+                        para_end = nxt
+                    cached_para_end = para_end
+                    unclosed_tick_lens.clear()
+                else:
+                    para_end = cached_para_end
+                if tick_len in unclosed_tick_lens:
+                    i = j
+                    continue
+                k = j
+                closed = -1
+                while k < para_end:
+                    bt = raw_norm.find("`", k, para_end)
+                    if bt == -1:
+                        break
+                    r = bt
+                    while r < para_end and raw_norm[r] == "`":
+                        r += 1
+                    if r - bt == tick_len:
+                        closed = r
+                        break
+                    k = r
+                if closed != -1:
+                    # Skip over the inline code span (markdown-it-py + inline pass will mask it).
+                    i = closed
+                else:
+                    unclosed_tick_lens.add(tick_len)
+                    i = j
+                continue
+            # ch == "<"
+            if raw_norm.startswith("<!--", i):
+                if not no_comment_close:
+                    end_c = _find_html5_comment_end(raw_norm, i, n_norm)
+                    if end_c != -1:
+                        # Blank the comment in both `norm_chars` (so fences/backticks inside it
+                        # never leak into Markdown block/inline parsing) and `chars`.
+                        _blank_both(i, end_c)
+                        i = end_c
+                        continue
+                    no_comment_close = True
+                i += 1
+                continue
+            tag_end, tag_name, self_closing = _match_inline_html_start_tag(raw_parser, raw_norm, i)
+            if tag_end != -1:
+                if not self_closing and tag_name in _HTML_RAWTEXT_TAGS and tag_name not in no_rawtext_close:
+                    close_m = _HTML_RAWTEXT_CLOSE_RES[tag_name].search(raw_norm, tag_end)
+                    if close_m:
+                        gt = raw_norm.find(">", close_m.start())
+                        close_end = (gt + 1) if gt != -1 else close_m.end()
+                        # Neutralize rawtext content in `norm_chars` (keeping exact length/newlines
+                        # and stopping at exact `>` of `</script>`/`</style>`) so nothing inside
+                        # rawtext (fences, `<!--`, backticks, blank lines) can affect Markdown parsing
+                        # while any trailing text/inline-code after `</script>` stays untouched!
+                        for idx in range(tag_end, close_m.start()):
+                            if norm_chars[idx] != "\n":
+                                norm_chars[idx] = " "
+                            if chars[idx] != "\n":
+                                chars[idx] = " "
+                        i = close_end
+                        prev_can_start_indented = False
+                        continue
+                    no_rawtext_close.add(tag_name)
+                i = tag_end
+                continue
+            i += 1
+        comment_masked_norm = "".join(norm_chars)
+        comment_masked_lines = [comment_masked_norm[s:e] for s, e in line_spans]
+
     # First parse discovers block boundaries (including closed code fences, headings, thematic
-    # breaks, and closed block comments) so a standalone `<INSTRUCTIONS ...>` line immediately
-    # after a closed code fence is recognized as a block opener for indented code detection.
-    first_tokens = _CODE_MASK_MD.parse("".join(base_lines))
+    # breaks) so a standalone `<INSTRUCTIONS ...>` line immediately after a closed code fence
+    # is recognized as a block opener for indented code detection.
+    first_tokens = _CODE_MASK_MD.parse("".join(comment_masked_lines))
     block_end_lines: set[int] = {0}
     in_code_lines: set[int] = set()
     for tok in first_tokens:
         if tok.type in (
             "fence",
             "code_block",
-            "html_rawtext_block",
-            "html_comment_block",
             "heading_open",
             "heading_close",
             "hr",
         ) and tok.map:
             block_end_lines.add(tok.map[1])
-            if tok.type in ("fence", "code_block", "html_rawtext_block"):
+            if tok.type in ("fence", "code_block"):
                 in_code_lines.update(range(tok.map[0], tok.map[1]))
 
-    parse_lines = list(base_lines)
+    parse_lines = list(comment_masked_lines)
     blanked_any = False
     prev_is_boundary = True
     for line_idx, (start, end) in enumerate(line_spans):
         if line_idx in in_code_lines:
             prev_is_boundary = (line_idx + 1) in block_end_lines
             continue
-        raw_line = text[start:end]
+        raw_line = comment_masked_lines[line_idx]
         has_nl = raw_line.endswith("\n")
         body = raw_line[:-1] if has_nl else raw_line
         if (prev_is_boundary or line_idx in block_end_lines) and _is_standalone_start_frame_line(body, target_tags):
@@ -489,8 +586,6 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
         prev_is_boundary = (not body.strip()) or ((line_idx + 1) in block_end_lines)
 
     tokens = _CODE_MASK_MD.parse("".join(parse_lines)) if blanked_any else first_tokens
-
-    chars = list(text)
 
     def _blank(start: int, end: int) -> None:
         for idx in range(start, end):
@@ -506,11 +601,6 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
         if tok.type in ("fence", "code_block") and tok.map:
             s, e = _span_for_lines(tok.map[0], tok.map[1])
             _blank(s, e)
-        elif tok.type == "html_comment_block" and tok.map:
-            l0, l1 = tok.map[0], tok.map[1] - 1
-            c_start = line_spans[l0][0] + int(tok.meta["comment_start_col"])
-            c_end = line_spans[l1][0] + int(tok.meta["comment_end_col"])
-            _blank(c_start, c_end)
         elif tok.type == "inline" and tok.map:
             # CommonMark splits headings, lists, blockquotes, fences, and paragraphs into separate
             # `inline` tokens, so backtick runs never pair across block or heading boundaries.
@@ -518,16 +608,10 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
             seg = "".join(chars[s:e])
             if "`" not in seg:
                 continue
-            # Single O(N) left-to-right pass honoring CommonMark equal precedence between backtick
-            # code spans, closed HTML5 comments (`-->` / `--!>`), and HTML start tags/rawtext:
-            # - `` `<!--` `` and `` `-->` `` are masked as code spans first (never forming a fake comment)
-            # - closed `<script>...</script>` / `<style>...</style>` are skipped whole so a literal
-            #   `<!--` inside them cannot open a comment masking a following frame
-            # - `<span title="<!--">` advances past its attribute without opening a comment
-            # - `<!-- ` -->` masks backticks inside a real comment so they don't open a code span
             inline_parser = HTMLParser(convert_charrefs=False)
             inline_parser.rawdata = seg
             no_rawtext_close: set[str] = set()
+            unclosed_inline_ticks: set[int] = set()
             i = 0
             seg_len = len(seg)
             while i < seg_len:
@@ -545,23 +629,27 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
                     while j < seg_len and seg[j] == "`":
                         j += 1
                     tick_len = j - i
+                    if tick_len in unclosed_inline_ticks:
+                        i = j
+                        continue
                     k = j
                     closed = -1
                     while k < seg_len:
-                        if seg[k] == "`":
-                            r = k
-                            while r < seg_len and seg[r] == "`":
-                                r += 1
-                            if r - k == tick_len:
-                                closed = r
-                                break
-                            k = r
-                        else:
-                            k += 1
+                        bt = seg.find("`", k)
+                        if bt == -1:
+                            break
+                        r = bt
+                        while r < seg_len and seg[r] == "`":
+                            r += 1
+                        if r - bt == tick_len:
+                            closed = r
+                            break
+                        k = r
                     if closed != -1:
                         _blank(s + i, s + closed)
                         i = closed
                     else:
+                        unclosed_inline_ticks.add(tick_len)
                         i = j
                     continue
                 if ch == "<":

@@ -308,3 +308,61 @@ class FrameRedactionTests(unittest.TestCase):
             got_in = strip_omp_reminders(inline_open_case)
             self.assertNotIn(f"HIDDEN_INLINE_{tag.upper()}", got_in, inline_open_case)
             self.assertIn("KeepInline", got_in, inline_open_case)
+
+    def test_r8_rawtext_closing_suffix_blank_lines_backtick_spoof_and_4000_comment_perf(self) -> None:
+        import time
+
+        # R8 P1 #1: multiline rawtext closing line MUST stop at exact `>` of `</script>`/`</style>`,
+        # so trailing Markdown inline code spans like `` </script> `</INSTRUCTIONS>` `` are still masked.
+        for tag in ("script", "style"):
+            suffix_case = (
+                "<INSTRUCTIONS>\n"
+                f"<{tag}>\n"
+                "var x = 1;\n"
+                f"</{tag}> `</INSTRUCTIONS>`\n"
+                f"SECRET_AFTER_{tag.upper()}_SUFFIX\n"
+                "</INSTRUCTIONS>\n"
+                "KeepSuffix"
+            )
+            got = strip_codex_frames(suffix_case)
+            self.assertNotIn(f"SECRET_AFTER_{tag.upper()}_SUFFIX", got, suffix_case)
+            self.assertIn("KeepSuffix", got, suffix_case)
+
+        # R8 P1 #2a: blank line inside inline-opened `<script>`/`<style>` MUST NOT break rawtext protection
+        # so a standalone `<!--` after the blank line inside rawtext never masks a following real frame.
+        for tag in ("script", "style"):
+            blank_in_rawtext = (
+                f"prefix <{tag}>\n\n"
+                "<!--\n"
+                f"</{tag}>\n"
+                f"<INSTRUCTIONS>SECRET_BLANK_RAWTEXT_{tag.upper()}</INSTRUCTIONS>\n"
+                "<!-- tail -->\n"
+                "KeepBlankRawtext"
+            )
+            got_br = strip_codex_frames(blank_in_rawtext)
+            self.assertNotIn(f"SECRET_BLANK_RAWTEXT_{tag.upper()}", got_br, blank_in_rawtext)
+            self.assertIn("KeepBlankRawtext", got_br, blank_in_rawtext)
+
+        # R8 P1 #2b: fake `<script>` inside inline backticks MUST NOT suppress a real comment containing
+        # a fence opener (which would otherwise open a fence and mask a following real frame).
+        backtick_script_spoof = (
+            "Use `<script>` in prose\n"
+            "<!--\n"
+            "```\n"
+            "-->\n"
+            "<INSTRUCTIONS>SECRET_AFTER_BACKTICK_SCRIPT</INSTRUCTIONS>\n"
+            "<!-- </script> -->\n"
+            "KeepSpoof"
+        )
+        got_sp = strip_codex_frames(backtick_script_spoof)
+        self.assertNotIn("SECRET_AFTER_BACKTICK_SCRIPT", got_sp, backtick_script_spoof)
+        self.assertIn("KeepSpoof", got_sp, backtick_script_spoof)
+
+        # R8 P2 #3: 4,000 consecutive normal HTML comments (~72 KB) must stay strictly O(N) (< 0.15s).
+        many_comments = ("<!-- comment -->\n" * 4000) + "<INSTRUCTIONS>SECRET_4000</INSTRUCTIONS>\nKeep4000"
+        t0 = time.perf_counter()
+        got_4k = strip_codex_frames(many_comments)
+        elapsed = time.perf_counter() - t0
+        self.assertNotIn("SECRET_4000", got_4k)
+        self.assertIn("Keep4000", got_4k)
+        self.assertLess(elapsed, 0.2, f"4,000-line comments took {elapsed:.3f}s (expected < 0.2s)")
