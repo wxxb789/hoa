@@ -30,6 +30,17 @@ HARNESS_FRAME_RE = re.compile(
 CODEX_FRAME_TAGS = frozenset({"INSTRUCTIONS", "environment_context"})
 OMP_REMINDER_TAGS = frozenset({"system-reminder", "system-notice"})
 _AGENTS_MD_HEADER_PREFIX = "# AGENTS.md instructions"
+_HTML5_COMMENT_CLOSE_RE = re.compile(r"--!?>")
+_HTML5_COMMENT_ABRUPT_RE = re.compile(r"-?>")
+
+
+def _find_html5_comment_end(src: str, start: int, end: int) -> int:
+    """Return index right after closing `-->`, `--!>`, or abrupt `>`/`->` of `<!--` at `start`, or -1."""
+    abrupt = _HTML5_COMMENT_ABRUPT_RE.match(src, start + 4, end)
+    if abrupt:
+        return abrupt.end()
+    match = _HTML5_COMMENT_CLOSE_RE.search(src, start + 4, end)
+    return match.end() if match else -1
 
 
 def _make_code_mask_md() -> MarkdownIt:
@@ -42,21 +53,26 @@ def _make_code_mask_md() -> MarkdownIt:
             return False
         if not state.src.startswith("<!--", pos):
             return False
-        search_from = pos + 4
         close_line: int | None = None
         close_end: int | None = None
-        for ln in range(start_line, end_line):
-            ls = max(search_from, state.bMarks[ln]) if ln == start_line else state.bMarks[ln]
-            le = state.eMarks[ln]
-            hit = state.src.find("-->", ls, le)
-            if hit != -1:
-                close_line = ln
-                close_end = hit + 3
-                break
+        abrupt = _HTML5_COMMENT_ABRUPT_RE.match(state.src, pos + 4, state.eMarks[start_line])
+        if abrupt:
+            close_line = start_line
+            close_end = abrupt.end()
+        else:
+            search_from = pos + 4
+            for ln in range(start_line, end_line):
+                ls = max(search_from, state.bMarks[ln]) if ln == start_line else state.bMarks[ln]
+                le = state.eMarks[ln]
+                match = _HTML5_COMMENT_CLOSE_RE.search(state.src, ls, le)
+                if match:
+                    close_line = ln
+                    close_end = match.end()
+                    break
         if close_line is None or close_end is None:
             return False
         # Single-line comment with trailing content on the same line stays inline so a same-line
-        # frame opener after `-->` is not swallowed.
+        # frame opener after `-->` / `--!>` is not swallowed.
         if close_line == start_line and state.src[close_end : state.eMarks[close_line]].strip():
             return False
         if silent:
@@ -90,7 +106,7 @@ class _FrameTagScanner(HTMLParser):
 
     Relies on HTMLParser's own HTML5 tokenization for comments, quoted/unquoted attributes, and
     `<script>`/`<style>` CDATA regions while safely handling malformed `<![...]` marked sections,
-    unclosed comments, unclosed CDATA tags, and malformed non-frame tags before a frame opener.
+    unclosed comments/PIs/declarations/tags, unclosed CDATA tags, and malformed non-frame tags.
     """
 
     def __init__(self, target_tags: frozenset[str], text: str) -> None:
@@ -101,7 +117,6 @@ class _FrameTagScanner(HTMLParser):
         # HTMLParser.getpos() counts line breaks strictly by '\n' (LF).
         self._line_offsets = _lf_line_offsets(text)
         self.events: list[tuple[str, str, int, int]] = []
-        self.closed_comments: list[tuple[int, int]] = []
 
     def _offset(self) -> int:
         line, col = self.getpos()
@@ -109,22 +124,60 @@ class _FrameTagScanner(HTMLParser):
 
     def parse_marked_section(self, i: int, report: int = 1) -> int:
         try:
-            return super().parse_marked_section(i, report=report)
+            k = super().parse_marked_section(i, report=report)
         except AssertionError:
-            # Malformed `<![lorem]>` marked section: advance past `<!` without aborting parse.
-            return i + 2
+            return i + 1
+        return (i + 1) if k < 0 else k
 
     def parse_comment(self, i: int, report: bool = True) -> int:
         k = super().parse_comment(i, report=report)
-        if k < 0:
-            # Unclosed `<!--` must not swallow subsequent real frame openers.
-            return i + 4
-        if report:
-            self.closed_comments.append((i, k))
-        return k
+        # Unclosed `<!--` advances past only `<` so subsequent real frame openers are never swallowed.
+        return (i + 1) if k < 0 else k
+
+    def parse_bogus_comment(self, i: int, report: int = 1) -> int:
+        gt = self.rawdata.find(">", i + 2)
+        if gt < 0 or "<" in self.rawdata[i + 2 : gt]:
+            return i + 1
+        k = super().parse_bogus_comment(i, report=report)
+        return (i + 1) if k < 0 else k
+
+    def parse_pi(self, i: int) -> int:
+        gt = self.rawdata.find(">", i + 2)
+        if gt < 0 or "<" in self.rawdata[i + 2 : gt]:
+            return i + 1
+        k = super().parse_pi(i)
+        return (i + 1) if k < 0 else k
+
+    def parse_html_declaration(self, i: int) -> int:
+        rawdata = self.rawdata
+        if rawdata[i : i + 9].lower() == "<!doctype":
+            gt = rawdata.find(">", i + 9)
+            if gt < 0 or "<" in rawdata[i + 9 : gt]:
+                return i + 1
+        elif rawdata.startswith("<![CDATA[", i):
+            if rawdata.find("]]>", i + 9) < 0:
+                return i + 1
+        try:
+            k = super().parse_html_declaration(i)
+        except AssertionError:
+            return i + 1
+        return (i + 1) if k < 0 else k
+
+    def parse_endtag(self, i: int) -> int:
+        # Malformed end tag like `</div class=oops\n<INSTRUCTIONS>` must not swallow the opener.
+        gt = self.rawdata.find(">", i + 2)
+        if gt < 0 or "<" in self.rawdata[i + 2 : gt]:
+            return i + 1
+        k = super().parse_endtag(i)
+        return (i + 1) if k < 0 else k
 
     def parse_starttag(self, i: int) -> int:
         endpos = self.check_for_whole_start_tag(i)
+        if endpos < 0:
+            # Unclosed start tag or unclosed quoted attribute (e.g. `<div attr="unclosed\n<INSTRUCTIONS>`)
+            # advances past only `<` so scanning resumes at `i + 1`.
+            self.handle_data("<")
+            return i + 1
         if endpos > i:
             raw = self.rawdata[i:endpos]
             m = tagfind_tolerant.match(raw, 1)
@@ -145,15 +198,17 @@ class _FrameTagScanner(HTMLParser):
                         self.handle_data("<")
                         return i + 1
                     k = am.end()
-        return super().parse_starttag(i)
+        k = super().parse_starttag(i)
+        return (i + 1) if k < 0 else k
 
-    def set_cdata_mode(self, elem: str, *, escapable: bool = False) -> None:
+    def set_cdata_mode(self, elem: str, *args: object, **kwargs: object) -> None:
         # Only enter rawtext/CDATA mode when a matching closing tag actually exists ahead;
         # an unclosed `<script>` example inside a frame must not swallow `</INSTRUCTIONS>`.
+        # Forwarding `*args, **kwargs` stays compatible across CPython 3.12 / 3.13.0 / 3.13.x+.
         elem_low = elem.lower()
         close_re = re.compile(rf"</{re.escape(elem_low)}[\s>/]", re.IGNORECASE)
         if close_re.search(self._text, self._offset() + 1):
-            super().set_cdata_mode(elem, escapable=escapable)
+            super().set_cdata_mode(elem, *args, **kwargs)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         raw = self.get_starttag_text() or ""
@@ -220,6 +275,34 @@ def _is_escaped_at(seg: str, idx: int) -> bool:
         bs += 1
         k -= 1
     return (bs % 2) == 1
+
+
+def _match_inline_html_start_tag_end(seg: str, i: int) -> int:
+    """If a well-formed HTML start tag begins at `seg[i]`, return index right after its `>`, else -1."""
+    if i + 1 >= len(seg) or not seg[i + 1].isalpha():
+        return -1
+    parser = _FrameTagScanner(frozenset(), seg)
+    parser.rawdata = seg
+    endpos = parser.check_for_whole_start_tag(i)
+    if endpos <= i:
+        return -1
+    raw = seg[i:endpos]
+    m = tagfind_tolerant.match(raw, 1)
+    if not m:
+        return -1
+    k = m.end()
+    while k < len(raw):
+        am = attrfind_tolerant.match(raw, k)
+        if not am:
+            break
+        aname, aval = am.group(1), am.group(3)
+        aval_unquoted = aval is not None and not (
+            len(aval) >= 2 and aval[0] in ('"', "'") and aval[0] == aval[-1]
+        )
+        if "<" in aname or (aval_unquoted and "<" in aval):
+            return -1
+        k = am.end()
+    return endpos
 
 
 def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
@@ -311,47 +394,56 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
             seg = "".join(chars[s:e])
             if "`" not in seg:
                 continue
-            # Let stdlib HTMLParser find real closed inline comments (never matching `<!--` inside
-            # an HTML attribute like `<span title="<!--">`) so backticks in comments don't open code.
-            if "<!--" in seg:
-                inline_html = _FrameTagScanner(target_tags, seg)
-                inline_html.feed(seg)
-                inline_html.close()
-                for cs, ce in inline_html.closed_comments:
-                    _blank(s + cs, s + ce)
-                seg = "".join(chars[s:e])
+            # Single left-to-right pass honoring CommonMark equal precedence between backtick code
+            # spans, closed HTML5 comments (`-->` / `--!>`), and HTML start tags:
+            # - `` `<!--` `` and `` `-->` `` are masked as code spans first (never forming a fake comment)
+            # - `<span title="<!--">` advances past its attribute without opening a comment
+            # - `<!-- ` -->` masks backticks inside a real comment so they don't open a code span
             i = 0
             seg_len = len(seg)
             while i < seg_len:
-                if seg[i] != "`":
-                    i += 1
-                    continue
-                # CommonMark: a backtick preceded by an odd run of backslashes is escaped literal text.
-                if _is_escaped_at(seg, i):
-                    i += 1
-                    continue
-                j = i
-                while j < seg_len and seg[j] == "`":
-                    j += 1
-                tick_len = j - i
-                k = j
-                closed = -1
-                while k < seg_len:
-                    if seg[k] == "`":
-                        r = k
-                        while r < seg_len and seg[r] == "`":
-                            r += 1
-                        if r - k == tick_len:
-                            closed = r
-                            break
-                        k = r
+                ch = seg[i]
+                if ch == "`":
+                    # CommonMark: a backtick preceded by an odd run of backslashes is escaped literal text.
+                    if _is_escaped_at(seg, i):
+                        i += 1
+                        continue
+                    j = i
+                    while j < seg_len and seg[j] == "`":
+                        j += 1
+                    tick_len = j - i
+                    k = j
+                    closed = -1
+                    while k < seg_len:
+                        if seg[k] == "`":
+                            r = k
+                            while r < seg_len and seg[r] == "`":
+                                r += 1
+                            if r - k == tick_len:
+                                closed = r
+                                break
+                            k = r
+                        else:
+                            k += 1
+                    if closed != -1:
+                        _blank(s + i, s + closed)
+                        i = closed
                     else:
-                        k += 1
-                if closed != -1:
-                    _blank(s + i, s + closed)
-                    i = closed
-                else:
-                    i = j
+                        i = j
+                    continue
+                if ch == "<":
+                    if seg.startswith("<!--", i):
+                        end_c = _find_html5_comment_end(seg, i, seg_len)
+                        if end_c != -1:
+                            _blank(s + i, s + end_c)
+                            i = end_c
+                            continue
+                    else:
+                        tag_end = _match_inline_html_start_tag_end(seg, i)
+                        if tag_end != -1:
+                            i = tag_end
+                            continue
+                i += 1
 
     return "".join(chars)
 

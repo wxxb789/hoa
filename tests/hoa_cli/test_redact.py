@@ -198,3 +198,41 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_AFTER_UNQUOTED_APOS", got_ua)
         self.assertIn("<div data-author=O'Brien>hi</div>", got_ua)
         self.assertIn("User's text > Keep after O'Brien", got_ua)
+
+    def test_incomplete_html_constructs_html5_bang_comment_and_code_quoted_comment_tokens(self) -> None:
+        # R5 P1 #1: malformed end tag, unclosed PI, unclosed CDATA, unclosed quoted attribute
+        # must advance past only `<` so a subsequent real frame opener is never swallowed.
+        cases = [
+            ("</div class=oops\n<INSTRUCTIONS>HIDDEN_END</INSTRUCTIONS>\nKeep1", "HIDDEN_END", "Keep1"),
+            ("<?php echo 1\n<INSTRUCTIONS>HIDDEN_PI</INSTRUCTIONS>\nKeep2", "HIDDEN_PI", "Keep2"),
+            ("<![CDATA[unclosed\n<INSTRUCTIONS>HIDDEN_CDATA</INSTRUCTIONS>\nKeep3", "HIDDEN_CDATA", "Keep3"),
+            ('<div attr="unclosed\n<INSTRUCTIONS>HIDDEN_ATTR</INSTRUCTIONS>\nKeep4', "HIDDEN_ATTR", "Keep4"),
+            ("<!DOCTYPE html\n<INSTRUCTIONS>HIDDEN_DOC</INSTRUCTIONS>\nKeep5", "HIDDEN_DOC", "Keep5"),
+        ]
+        for sample, secret, visible in cases:
+            got = strip_codex_frames(sample)
+            self.assertNotIn(secret, got, sample)
+            self.assertIn(visible, got, sample)
+
+        # R5 P1 #2a: HTML5 comment closed with `--!>` containing a fence marker must NOT open a fence.
+        bang_comment_fence = "<!--\n```\n--!>\n<INSTRUCTIONS>HIDDEN_BANG_CMT</INSTRUCTIONS>\nKeep bang"
+        got_bang = strip_codex_frames(bang_comment_fence)
+        self.assertNotIn("HIDDEN_BANG_CMT", got_bang)
+        self.assertIn("Keep bang", got_bang)
+
+        # R5 P1 #2b: backtick-quoted `<!--` and `-->` around a real frame must NOT merge into a comment.
+        code_quoted_comment = (
+            "Use `<!--` to open\n"
+            "<INSTRUCTIONS>HIDDEN_BETWEEN_TICKS</INSTRUCTIONS>\n"
+            "and `-->` to close"
+        )
+        got_cqc = strip_codex_frames(code_quoted_comment)
+        self.assertNotIn("HIDDEN_BETWEEN_TICKS", got_cqc)
+        self.assertIn("Use `<!--` to open", got_cqc)
+        self.assertIn("and `-->` to close", got_cqc)
+
+        # Backtick inside real `--!>` HTML5 comment must NOT pair with a later backtick.
+        bt_in_bang_comment = "<!-- ` --!>\n<INSTRUCTIONS>HIDDEN_BT_BANG</INSTRUCTIONS>\nlater `"
+        got_bb = strip_codex_frames(bt_in_bang_comment)
+        self.assertNotIn("HIDDEN_BT_BANG", got_bb)
+        self.assertIn("later `", got_bb)

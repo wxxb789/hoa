@@ -462,6 +462,46 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.assertTrue(any("SKILL.md:16: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
         self.assertTrue(any("SKILL.md:17: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
 
+    def test_r5_cmd_rem_paren_quote_multiline_ps_block_comment_and_env_flags(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```cmd",
+                    r"REM) & python scripts\run.py",
+                    r'REM"x" & python scripts\run.py',
+                    "```",
+                    "",
+                    "```powershell",
+                    "<#",
+                    r"python scripts\run.py",
+                    r"don't flag inside multiline comment",
+                    r"#> python scripts\run.py",
+                    "```",
+                    "",
+                    "```bash",
+                    "env --block-signal python3 scripts/run.py",
+                    "env -iu FOO python3 scripts/run.py",
+                    "sudo -Eu nobody python3 scripts/run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 5 & 6: native cmd.exe runs `& python` after `REM)` and `REM"x"`, MUST flag both
+        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:6: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 11 (inside multiline `<# ... #>`) must NOT flag; line 13 (after `#>`) MUST flag with exact line 13
+        self.assertFalse(any("SKILL.md:11:" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 17, 18, 19: optional-arg `--block-signal` and clustered `-iu`/`-Eu` MUST flag all three
+        self.assertTrue(any("SKILL.md:17: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:18: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:19: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+
 
 if __name__ == "__main__":
     unittest.main()

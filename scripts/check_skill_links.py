@@ -108,7 +108,6 @@ SHELL_CMD_PREFIXES = frozenset({"env", "sudo", "command", "exec", "nohup", "time
 WRAPPER_VALUE_OPTIONS: dict[str, frozenset[str]] = {
     "env": frozenset({
         "-u", "--unset", "-C", "--chdir", "-S", "--split-string",
-        "--block-signal", "--default-signal", "--ignore-signal",
     }),
     "sudo": frozenset({
         "-u", "--user", "-g", "--group", "-C", "--close-from", "-h", "--host",
@@ -118,6 +117,13 @@ WRAPPER_VALUE_OPTIONS: dict[str, frozenset[str]] = {
     "timeout": frozenset({"-k", "--kill-after", "-s", "--signal"}),
     "exec": frozenset({"-a"}),
     "time": frozenset({"-f", "--format", "-o", "--output"}),
+}
+WRAPPER_SHORT_VALUE_OPTIONS: dict[str, frozenset[str]] = {
+    "env": frozenset({"u", "C", "S"}),
+    "sudo": frozenset({"u", "g", "C", "h", "p", "r", "t", "D", "R", "T", "U"}),
+    "timeout": frozenset({"k", "s"}),
+    "exec": frozenset({"a"}),
+    "time": frozenset({"f", "o"}),
 }
 SHELL_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SHELL_SUBSHELL_START = re.compile(r"\$\(")
@@ -224,6 +230,74 @@ def siblings(skill_dir: Path) -> set[str]:
     return {ref.name for ref in references(skill_dir) if ref.scope == "sibling"}
 
 
+def _strip_powershell_block_comments(content: str) -> str:
+    """Replace unquoted PowerShell `<# ... #>` block comments across full fence text with spaces,
+    preserving every `\\n` so line numbers remain 100% exact."""
+    if "<#" not in content:
+        return content
+    n = len(content)
+    i = 0
+    quote: str | None = None
+    in_line_comment = False
+    at_tok_start = True
+    out: list[str] = []
+
+    while i < n:
+        ch = content[i]
+        if in_line_comment:
+            out.append(ch)
+            if ch == "\n":
+                in_line_comment = False
+                at_tok_start = True
+            i += 1
+            continue
+        if quote is not None:
+            if quote == '"' and ch == "`" and i + 1 < n:
+                out.append(content[i : i + 2])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            out.append(ch)
+            i += 1
+            at_tok_start = False
+            continue
+        if content.startswith("<#", i):
+            close = content.find("#>", i + 2)
+            end = (close + 2) if close != -1 else n
+            for k in range(i, end):
+                out.append("\n" if content[k] == "\n" else " ")
+            i = end
+            at_tok_start = True
+            continue
+        if ch in " \t\r\n|;&()":
+            out.append(ch)
+            i += 1
+            at_tok_start = True
+            continue
+        if at_tok_start and ch == "#":
+            in_line_comment = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "`" and i + 1 < n:
+            out.append(content[i : i + 2])
+            i += 2
+            at_tok_start = False
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            at_tok_start = False
+            continue
+        out.append(ch)
+        i += 1
+        at_tok_start = False
+
+    return "".join(out)
+
+
 def _code_spans_with_dialect(path: Path) -> list[tuple[int, str, str]]:
     """Return sorted (1-based line, text, dialect) for fenced, indented, and inline code."""
     text = path.read_text(encoding="utf-8")
@@ -245,7 +319,12 @@ def _code_spans_with_dialect(path: Path) -> list[tuple[int, str, str]]:
             info_parts = (token.info or "").strip().split(None, 1)
             dialect = info_parts[0].casefold() if info_parts else ""
             start_line = (token.map[0] + 2) if token.map else 1
-            for offset, line in enumerate(token.content.splitlines()):
+            fence_body = (
+                _strip_powershell_block_comments(token.content)
+                if dialect in POWERSHELL_DIALECTS
+                else token.content
+            )
+            for offset, line in enumerate(fence_body.splitlines()):
                 spans.append((start_line + offset, line, dialect))
         elif token.type == "code_block":
             start_line = (token.map[0] + 1) if token.map else 1
@@ -392,8 +471,8 @@ def _strip_shell_comment(code: str, mode: str) -> str:
 
     - POSIX / PowerShell / generic Windows: `#` starts a comment strictly when unquoted at token start.
     - PowerShell: also strips unquoted `<# ... #>` block comments.
-    - CMD: `REM` / `@REM` (followed by EOL or a cmd.exe separator/delimiter: whitespace, `&`, `|`,
-      `(`, `)`, `;`, `,`, `=`, `"`, `<`, `>`; never `.` or `/`) or `::` at command start comments
+    - CMD: `REM` / `@REM` (followed by EOL or a cmd.exe comment delimiter: whitespace, `&`, `|`,
+      `(`, `;`, `,`, `=`, `<`, `>`; never `)`, `"`, `.`, or `/`) or `::` at command start comments
       out the rest of the line including `&`.
     """
     n = len(code)
@@ -452,10 +531,10 @@ def _strip_shell_comment(code: str, mode: str) -> str:
                 break
             low = rest.casefold()
             # Verified against native cmd.exe /d /c: REM/@REM comments out the rest of the line
-            # when followed by EOL or whitespace / `&|();,="<>` (NOT `.` or `/`, which execute `&`).
-            if low.startswith("@rem") and (len(rest) == 4 or rest[4] in ' \t&|();,="<>'):
+            # when followed by EOL or whitespace / `&|(;,=<>` (NOT `)`, `"`, `.`, `/`, which execute `&`).
+            if low.startswith("@rem") and (len(rest) == 4 or rest[4] in " \t&|(;,=<>"):
                 break
-            if low.startswith("rem") and (len(rest) == 3 or rest[3] in ' \t&|();,="<>'):
+            if low.startswith("rem") and (len(rest) == 3 or rest[3] in " \t&|(;,=<>"):
                 break
 
         if esc_char and ch == esc_char and i + 1 < n:
@@ -550,6 +629,7 @@ def _strip_command_prefixes(segment: list[str]) -> list[str]:
             wrapper = tok
             i += 1
             val_opts = WRAPPER_VALUE_OPTIONS.get(wrapper, frozenset())
+            short_val_opts = WRAPPER_SHORT_VALUE_OPTIONS.get(wrapper, frozenset())
             while i < n:
                 cur = segment[i]
                 if cur == "--":
@@ -559,10 +639,23 @@ def _strip_command_prefixes(segment: list[str]) -> list[str]:
                     i += 1
                     continue
                 if cur.startswith("-") and cur != "-":
-                    if "=" not in cur and cur in val_opts:
-                        i += 2
-                    else:
+                    if "=" in cur:
                         i += 1
+                        continue
+                    if cur in val_opts:
+                        i += 2
+                        continue
+                    if not cur.startswith("--") and len(cur) > 2 and short_val_opts:
+                        # Clustered short flags like `env -iu FOO` or `sudo -Eu nobody`.
+                        flags = cur[1:]
+                        takes_next = False
+                        for pos, ch in enumerate(flags):
+                            if ch in short_val_opts:
+                                takes_next = pos == len(flags) - 1
+                                break
+                        i += 2 if takes_next else 1
+                        continue
+                    i += 1
                     continue
                 break
             if wrapper == "timeout" and i < n and re.match(r"^\d+(?:\.\d+)?[smhd]?$", segment[i]):
