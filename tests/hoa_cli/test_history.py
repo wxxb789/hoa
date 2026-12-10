@@ -821,3 +821,63 @@ class SessionHistoryMiningTests(unittest.TestCase):
                 self.assertIn("Actual user prompt", artifact["text"])
                 self.assertNotIn("SECRET_TAIL_MUST_STAY_REDACTED", artifact["text"])
 
+    def test_redact_frames_edge_cases_multiline_code_blockquote_unicode_html_headers_unclosed(self) -> None:
+        from hoa_cli.history.redact import strip_codex_frames, strip_omp_reminders
+
+        # P1 #1a: multiline inline code and blockquote fenced code containing closing tag must not leak tail
+        multiline_and_bq = (
+            "<INSTRUCTIONS>\n"
+            "Inline span `first line\n</INSTRUCTIONS>\nsecond line`\n"
+            "> ```xml\n"
+            "> </INSTRUCTIONS>\n"
+            "> ```\n"
+            "SECRET_AFTER_BQ_AND_MULTILINE\n"
+            "</INSTRUCTIONS>\n"
+            "Prompt with literal `<INSTRUCTIONS>` opening tag kept intact."
+        )
+        self.assertEqual(
+            strip_codex_frames(multiline_and_bq).strip(),
+            "Prompt with literal `<INSTRUCTIONS>` opening tag kept intact.",
+        )
+
+        # P1 #1b: exact case sensitivity — lowercase <instructions> in user prose is not a Codex frame
+        lowercase_prose = "Explain <instructions>demo</instructions> to me."
+        self.assertEqual(strip_codex_frames(lowercase_prose), lowercase_prose)
+
+        # P1 #1c + P2 #5: non-frame HTML (<script>, <style>, <![lorem]>) cannot hijack HTMLParser or crash
+        tricky_html = (
+            "<![lorem]>\n"
+            "<INSTRUCTIONS>\n"
+            "<script>var s = 1;</script>\n"
+            "<script>unclosed_script\n"
+            "<style>body {}</style>\n"
+            "SECRET_INSIDE_SCRIPT\n"
+            "</INSTRUCTIONS>\n"
+            "Clean user text"
+        )
+        self.assertEqual(strip_codex_frames(tricky_html).strip(), "<![lorem]>\n\nClean user text")
+
+        # P1 #2: U+2028 line separator and bare CR must not shift HTMLParser LF offsets
+        unicode_ls = "<INSTRUCTIONS>SECRET_A\u2028SECRET_B\rSECRET_C</INSTRUCTIONS>\nKeep user text"
+        self.assertEqual(strip_codex_frames(unicode_ls).strip(), "Keep user text")
+
+        # P1 #3: repeated `# AGENTS.md instructions` headers + attributed `<INSTRUCTIONS ...>`
+        repeated_headers = (
+            "# AGENTS.md instructions\n\n"
+            '<INSTRUCTIONS source="repo">\n'
+            "SECRET_FRAMED\n"
+            "</INSTRUCTIONS>\n"
+            "Keep middle text\n"
+            "# AGENTS.md instructions\n"
+            "SECRET_LEGACY_TAIL"
+        )
+        self.assertEqual(strip_codex_frames(repeated_headers).strip(), "Keep middle text")
+
+        # P1 #4: unclosed OMP frame strips private body through EOF
+        unclosed_omp = "Prefix\n<system-reminder>PRIVATE_UNCLOSED_BODY\nMORE_SECRET"
+        self.assertEqual(strip_omp_reminders(unclosed_omp).strip(), "Prefix")
+
+        # Unclosed OMP <system-reminder> with embedded `<![lorem]>` does not crash and still strips
+        unclosed_omp_decl = "<system-reminder><![lorem]>SECRET_BODY"
+        self.assertEqual(strip_omp_reminders(unclosed_omp_decl).strip(), "")
+

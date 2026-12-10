@@ -283,6 +283,49 @@ class CheckDocHygieneTests(unittest.TestCase):
                 },
             )
 
+    def test_unused_duplicate_refs_multiline_title_lines_and_percent_encoded_literal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "refs.md").write_text(
+                "\n".join(
+                    [
+                        "# Refs and Line Accuracy",
+                        "",
+                        '![alt](guide.md',
+                        '"multiline',
+                        'title") [after-img](missing-after-img.md)',
+                        "",
+                        "<span",
+                        '  data-k="v">hi</span> [after-html](missing-after-html.md)',
+                        "",
+                        "Encoded literal [star](docs/%2A.md) and template [ph](docs/<topic>.md).",
+                        "",
+                        "[used][r1]",
+                        "",
+                        "[r1]: guide.md",
+                        "[r2]: unused-missing.md",
+                        "[r1]: dup-missing.md",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            got = {(f["target"], f["line"]) for f in data["findings"]}
+            self.assertEqual(
+                got,
+                {
+                    ("missing-after-img.md", 5),
+                    ("missing-after-html.md", 8),
+                    ("docs/%2A.md", 10),
+                    ("unused-missing.md", 15),
+                    ("dup-missing.md", 16),
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -281,6 +281,64 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertIn("script commands OK", out)
 
+    def test_shlex_separators_windows_paths_uv_arity_combined_python_flags_and_multiline_lines(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```bash",
+                    "(echo ok); python scripts/run.py",
+                    'echo "&&" python scripts/run.py',
+                    "uv run --script scripts/plain.py",
+                    "uv run --python-platform windows scripts/plain.py",
+                    "python3 -uX utf8 scripts/run.py",
+                    "```",
+                    "",
+                    "```powershell",
+                    r"python scripts\worktree-scope.py",
+                    "```",
+                    "",
+                    'Inline windows `python scripts\\worktree-scope.py` and',
+                    '[link](a.md "multi',
+                    'line title") `python3 -uX utf8 scripts/run.py`.',
+                ]
+            ),
+            files={
+                "scripts/run.py": self.PEP_723,
+                "scripts/plain.py": "print('plain')\n",
+                "scripts/worktree-scope.py": self.PEP_723,
+            },
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 5: (echo ok); python scripts/run.py (adj separator `);`)
+        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 6: echo "&&" python scripts/run.py must NOT trigger (quoted separator is an arg to echo)
+        self.assertFalse(any("SKILL.md:6:" in l for l in lines), out)
+        # Line 7: uv run --script scripts/plain.py (--script is a boolean flag, not a value option!)
+        self.assertTrue(any("SKILL.md:7: uv run target skills/engineering/tool/scripts/plain.py has no PEP 723" in l for l in lines), out)
+        # Line 8: uv run --python-platform windows scripts/plain.py (--python-platform consumes 'windows')
+        self.assertTrue(any("SKILL.md:8: uv run target skills/engineering/tool/scripts/plain.py has no PEP 723" in l for l in lines), out)
+        # Line 9: python3 -uX utf8 scripts/run.py (combined short flags)
+        self.assertTrue(any("SKILL.md:9: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 13: powershell fence Windows backslash path
+        self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/worktree-scope.py" in l for l in lines), out)
+        # Line 16: inline code Windows backslash path
+        self.assertTrue(any("SKILL.md:16: bare python runs skills/engineering/tool/scripts/worktree-scope.py" in l for l in lines), out)
+        # Line 18: inline code after multiline link title reports exact line 18 (not line 16/17)
+        self.assertTrue(any("SKILL.md:18: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+
+    def test_uv_run_script_flag_and_platform_option_pass_with_pep723(self):
+        self.skill(
+            "tool",
+            "```bash\nuv run --script scripts/run.py\nuv run --python-platform windows scripts/run.py\n```\n",
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("script commands OK", out)
+
 
 if __name__ == "__main__":
     unittest.main()

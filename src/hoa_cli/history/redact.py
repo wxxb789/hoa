@@ -25,7 +25,7 @@ HARNESS_FRAME_RE = re.compile(
     r"\[Workflow harness — computed task\].*?The computed task text follows:\s*",
     re.DOTALL,
 )
-CODEX_FRAME_TAGS = frozenset({"instructions", "environment_context"})
+CODEX_FRAME_TAGS = frozenset({"INSTRUCTIONS", "environment_context"})
 OMP_REMINDER_TAGS = frozenset({"system-reminder", "system-notice"})
 _AGENTS_MD_HEADER_PREFIX = "# AGENTS.md instructions"
 EXIT_ERR_RE = re.compile(r"(?:Exit code|exit status|exited with code)[:\s]+([1-9]\d*)")
@@ -38,13 +38,12 @@ HIGH_SIGNAL_CMD_RE = re.compile(
 class _FrameTagScanner(HTMLParser):
     """Collect exact character spans of named XML/HTML frame tags using stdlib HTMLParser."""
 
-    def __init__(self, target_tags: frozenset[str], text: str) -> None:
+    def __init__(self, target_tags: frozenset[str], masked_text: str) -> None:
         super().__init__(convert_charrefs=False)
-        self._targets = target_tags
-        self._text = text
-        self._line_offsets = [0]
-        for line in text.splitlines(keepends=True):
-            self._line_offsets.append(self._line_offsets[-1] + len(line))
+        self._targets_lower = frozenset(tag.casefold() for tag in target_tags)
+        self._text = masked_text
+        # HTMLParser.getpos() counts line breaks strictly by '\n' (LF).
+        self._line_offsets = _lf_line_offsets(masked_text)
         self.events: list[tuple[str, str, int, int]] = []
 
     def _offset(self) -> int:
@@ -53,88 +52,251 @@ class _FrameTagScanner(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         low = tag.casefold()
-        if low in self._targets:
+        if low in self._targets_lower:
             start = self._offset()
             raw = self.get_starttag_text() or f"<{tag}>"
             self.events.append(("start", low, start, start + len(raw)))
 
     def handle_endtag(self, tag: str) -> None:
         low = tag.casefold()
-        if low in self._targets:
+        if low in self._targets_lower:
             start = self._offset()
             gt = self._text.find(">", start)
             end = (gt + 1) if gt != -1 else start + len(f"</{tag}>")
             self.events.append(("end", low, start, end))
 
 
-def _code_span_ranges(text: str) -> list[tuple[int, int]]:
-    """Return (start, end) character spans of Markdown fenced and inline code regions."""
-    ranges: list[tuple[int, int]] = []
-    lines = text.splitlines(keepends=True)
-    offset = 0
+def _lf_line_offsets(text: str) -> list[int]:
+    """Return 0-based start offset of every LF-delimited line (matching HTMLParser.getpos)."""
+    offsets = [0]
+    pos = 0
+    while True:
+        nl = text.find("\n", pos)
+        if nl == -1:
+            break
+        offsets.append(nl + 1)
+        pos = nl + 1
+    return offsets
+
+
+def _lf_line_spans(text: str) -> list[tuple[int, int]]:
+    """Return (start, end) slices of LF-delimited lines covering `text`."""
+    offsets = _lf_line_offsets(text)
+    n = len(text)
+    spans: list[tuple[int, int]] = []
+    for idx, start in enumerate(offsets):
+        end = offsets[idx + 1] if idx + 1 < len(offsets) else n
+        if start < end:
+            spans.append((start, end))
+    return spans
+
+
+def _strip_bq_prefixes(line: str) -> tuple[int, str]:
+    """Strip leading Markdown blockquote `>` markers; return (depth, remaining_line)."""
+    depth = 0
+    rest = line
+    while True:
+        stripped = rest.lstrip(" ")
+        indent = len(rest) - len(stripped)
+        if indent <= 3 and stripped.startswith(">"):
+            depth += 1
+            rest = stripped[1:]
+            if rest.startswith(" "):
+                rest = rest[1:]
+        else:
+            break
+    return depth, rest
+
+
+def _mask_markdown_code(text: str) -> str:
+    """Replace Markdown fenced blocks (incl. blockquoted) and inline code spans with equal-length spaces.
+
+    Preserves every `\\n` so character offsets and LF line numbers stay identical to `text`.
+    """
+    if "`" not in text and "~" not in text:
+        return text
+
+    chars = list(text)
+
+    def _blank(start: int, end: int) -> None:
+        for idx in range(start, end):
+            if chars[idx] != "\n":
+                chars[idx] = " "
+
     fence_char: str | None = None
     fence_len = 0
-    fence_start = 0
+    fence_bq_depth = 0
+    non_fenced: list[tuple[int, int]] = []
 
-    for line in lines:
-        stripped = line.lstrip(" ")
-        indent = len(line) - len(stripped)
-        line_end = offset + len(line)
+    for start, end in _lf_line_spans(text):
+        line = text[start:end]
+        bq_depth, rest = _strip_bq_prefixes(line)
+        stripped = rest.lstrip(" ")
+        indent = len(rest) - len(stripped)
         if fence_char is None:
             if indent <= 3 and stripped and stripped[0] in ("`", "~"):
                 ch = stripped[0]
                 run = len(stripped) - len(stripped.lstrip(ch))
-                if run >= 3 and (ch == "~" or "`" not in stripped[run:]):
+                info = stripped[run:].rstrip("\r\n")
+                if run >= 3 and (ch == "~" or "`" not in info):
                     fence_char = ch
                     fence_len = run
-                    fence_start = offset
-                    offset = line_end
+                    fence_bq_depth = bq_depth
+                    _blank(start, end)
                     continue
-            # Scan inline backtick code spans on non-fenced lines.
-            i = 0
-            n = len(line)
-            while i < n:
-                if line[i] != "`":
-                    i += 1
-                    continue
-                j = i
-                while j < n and line[j] == "`":
-                    j += 1
-                tick_len = j - i
-                k = j
-                closed = -1
-                while k < n:
-                    if line[k] == "`":
-                        m = k
-                        while m < n and line[m] == "`":
-                            m += 1
-                        if m - k == tick_len:
-                            closed = m
-                            break
-                        k = m
-                    else:
-                        k += 1
-                if closed != -1:
-                    ranges.append((offset + i, offset + closed))
-                    i = closed
-                else:
-                    i = j
+            non_fenced.append((start, end))
         else:
+            if bq_depth < fence_bq_depth:
+                fence_char = None
+                fence_len = 0
+                fence_bq_depth = 0
+                non_fenced.append((start, end))
+                continue
+            _blank(start, end)
             if indent <= 3 and stripped.startswith(fence_char * fence_len):
-                rest = stripped.lstrip(fence_char).strip()
-                if not rest:
-                    ranges.append((fence_start, line_end))
+                after = stripped.lstrip(fence_char).rstrip("\r\n")
+                if not after.strip():
                     fence_char = None
                     fence_len = 0
-        offset = line_end
+                    fence_bq_depth = 0
 
-    if fence_char is not None:
-        ranges.append((fence_start, len(text)))
-    return ranges
+    # Group contiguous non-fenced non-blank lines into paragraphs so multiline inline backtick
+    # spans (which CommonMark allows across lines within a paragraph) are fully masked.
+    paragraphs: list[tuple[int, int]] = []
+    p_start: int | None = None
+    p_end = 0
+    for start, end in non_fenced:
+        _, core = _strip_bq_prefixes(text[start:end])
+        if not core.strip():
+            if p_start is not None:
+                paragraphs.append((p_start, p_end))
+                p_start = None
+        else:
+            if p_start is None:
+                p_start = start
+            elif p_end != start:
+                paragraphs.append((p_start, p_end))
+                p_start = start
+            p_end = end
+    if p_start is not None:
+        paragraphs.append((p_start, p_end))
+
+    for p_start, p_end in paragraphs:
+        if "`" not in text[p_start:p_end]:
+            continue
+        i = p_start
+        while i < p_end:
+            if text[i] != "`":
+                i += 1
+                continue
+            j = i
+            while j < p_end and text[j] == "`":
+                j += 1
+            tick_len = j - i
+            k = j
+            closed = -1
+            while k < p_end:
+                if text[k] == "`":
+                    m = k
+                    while m < p_end and text[m] == "`":
+                        m += 1
+                    if m - k == tick_len:
+                        closed = m
+                        break
+                    k = m
+                else:
+                    k += 1
+            if closed != -1:
+                _blank(i, closed)
+                i = closed
+            else:
+                i = j
+
+    return "".join(chars)
 
 
-def _offset_in_ranges(pos: int, ranges: list[tuple[int, int]]) -> bool:
-    return any(start <= pos < end for start, end in ranges)
+def _isolate_frame_tags(text: str, target_tags: frozenset[str]) -> str:
+    """Neutralize every `<` that does not open an exact-case target frame start/end tag.
+
+    Prevents non-frame HTML (`<script>`, `<style>`, `<textarea>`, `<!--`, `<![lorem]>`) from
+    switching HTMLParser into raw-text mode or raising AssertionError, while keeping exact length.
+    """
+    tag_alt = "|".join(re.escape(tag) for tag in sorted(target_tags, key=len, reverse=True))
+    allowed_re = re.compile(rf"<(?:/?(?:{tag_alt}))(?=[\s>/])")
+    chars = list(text)
+    pos = 0
+    while True:
+        idx = text.find("<", pos)
+        if idx == -1:
+            break
+        if not allowed_re.match(text, idx):
+            chars[idx] = " "
+        pos = idx + 1
+    return "".join(chars)
+
+
+def _find_tagged_frame_ranges(
+    text: str,
+    target_tags: frozenset[str],
+    *,
+    strip_unclosed: bool,
+    strip_trailing_ws: bool = False,
+) -> list[tuple[str, int, int]]:
+    """Find exact (tag_lower, start, end) spans of target frames via masked HTMLParser depth tracking."""
+    if not text or "<" not in text:
+        return []
+    masked = _isolate_frame_tags(_mask_markdown_code(text), target_tags)
+    if "<" not in masked:
+        return []
+
+    scanner = _FrameTagScanner(target_tags, masked)
+    scanner.feed(masked)
+    scanner.close()
+    if not scanner.events:
+        return []
+
+    remove_ranges: list[tuple[str, int, int]] = []
+    stack: list[tuple[str, int]] = []
+
+    for kind, tag, start, end in scanner.events:
+        if kind == "start":
+            stack.append((tag, start))
+        elif kind == "end" and stack:
+            for idx in range(len(stack) - 1, -1, -1):
+                if stack[idx][0] == tag:
+                    frame_tag, frame_start = stack[idx]
+                    del stack[idx:]
+                    if not stack:
+                        frame_end = end
+                        if strip_trailing_ws:
+                            while frame_end < len(text) and text[frame_end].isspace():
+                                frame_end += 1
+                        remove_ranges.append((frame_tag, frame_start, frame_end))
+                    break
+
+    if strip_unclosed and stack:
+        remove_ranges.append((stack[0][0], stack[0][1], len(text)))
+    return remove_ranges
+
+
+def _remove_spans(text: str, remove_ranges: list[tuple[int, int]]) -> str:
+    if not remove_ranges:
+        return text
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(remove_ranges):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    out: list[str] = []
+    cursor = 0
+    for start, end in merged:
+        if start > cursor:
+            out.append(text[cursor:start])
+        cursor = end
+    if cursor < len(text):
+        out.append(text[cursor:])
+    return "".join(out)
 
 
 def _strip_tagged_frames(
@@ -145,100 +307,52 @@ def _strip_tagged_frames(
     strip_trailing_ws: bool = False,
 ) -> str:
     """Strip balanced (and optionally unclosed) tagged frame blocks using HTMLParser depth tracking."""
-    if not text or "<" not in text:
-        return text
-    scanner = _FrameTagScanner(target_tags, text)
-    scanner.feed(text)
-    scanner.close()
-    if not scanner.events:
-        return text
-
-    code_ranges = _code_span_ranges(text)
-    # Filter out tag tokens embedded inside fenced/inline code spans once a frame is open,
-    # and track matching tag nesting depth so inner `<TAG>...</TAG>` cannot prematurely close outer.
-    remove_ranges: list[tuple[int, int]] = []
-    stack: list[tuple[str, int]] = []
-
-    for kind, tag, start, end in scanner.events:
-        if stack and _offset_in_ranges(start, code_ranges):
-            continue
-        if kind == "start":
-            stack.append((tag, start))
-        elif kind == "end" and stack:
-            for idx in range(len(stack) - 1, -1, -1):
-                if stack[idx][0] == tag:
-                    _, frame_start = stack[idx]
-                    del stack[idx:]
-                    if not stack:
-                        frame_end = end
-                        if strip_trailing_ws:
-                            while frame_end < len(text) and text[frame_end].isspace():
-                                frame_end += 1
-                        remove_ranges.append((frame_start, frame_end))
-                    break
-
-    if strip_unclosed and stack:
-        remove_ranges.append((stack[0][1], len(text)))
-
-    if not remove_ranges:
-        return text
-
-    out: list[str] = []
-    cursor = 0
-    for start, end in remove_ranges:
-        if start > cursor:
-            out.append(text[cursor:start])
-        cursor = max(cursor, end)
-    if cursor < len(text):
-        out.append(text[cursor:])
-    return "".join(out)
+    ranges = _find_tagged_frame_ranges(
+        text,
+        target_tags,
+        strip_unclosed=strip_unclosed,
+        strip_trailing_ws=strip_trailing_ws,
+    )
+    return _remove_spans(text, [(start, end) for _, start, end in ranges])
 
 
 def strip_omp_reminders(text: str) -> str:
     """Strip `<system-reminder>` / `<system-notice>` frames (handling nested/embedded tags)."""
-    return _strip_tagged_frames(text, OMP_REMINDER_TAGS, strip_unclosed=False, strip_trailing_ws=True)
+    return _strip_tagged_frames(text, OMP_REMINDER_TAGS, strip_unclosed=True, strip_trailing_ws=True)
 
 
 def strip_codex_frames(text: str) -> str:
     """Strip Codex `<INSTRUCTIONS>` / `<environment_context>` frames and `# AGENTS.md instructions` preambles."""
     if not text:
         return ""
-    # First handle `# AGENTS.md instructions` headers as plain string checks:
-    # - if followed by `<INSTRUCTIONS>` (possibly after blank lines), drop only the header + whitespace;
-    # - otherwise, drop from the header line through end-of-text (legacy unframed instructions block).
-    # Strip tagged frames first so `# AGENTS.md instructions` headers embedded inside an
-    # `<INSTRUCTIONS>` / `<environment_context>` block do not prematurely truncate text after it.
-    unframed = _strip_tagged_frames(text, CODEX_FRAME_TAGS, strip_unclosed=True)
-    lines = unframed.splitlines(keepends=True)
-    raw_lines = text.splitlines(keepends=True)
-    kept_lines: list[str] = []
-    i = 0
-    n = len(lines)
-    while i < n:
-        if lines[i].lstrip(" \t").startswith(_AGENTS_MD_HEADER_PREFIX):
-            # If the original text had `<INSTRUCTIONS>` right after this header (already stripped),
-            # drop just the header line and blank lines after it; otherwise drop through end-of-text.
-            if _header_preceded_instructions(raw_lines, lines[i]):
-                i += 1
-                while i < n and not lines[i].strip():
-                    i += 1
-                continue
+    frame_ranges = _find_tagged_frame_ranges(text, CODEX_FRAME_TAGS, strip_unclosed=True)
+    remove_ranges: list[tuple[int, int]] = [(start, end) for _, start, end in frame_ranges]
+    instr_starts = {start for tag, start, _ in frame_ranges if tag == "instructions"}
+
+    def _inside_frame(pos: int) -> bool:
+        return any(start <= pos < end for _, start, end in frame_ranges)
+
+    # Associate `# AGENTS.md instructions` headers directly with parsed `<INSTRUCTIONS>` spans
+    # on the original string:
+    # - if only whitespace separates the header line from a parsed `<INSTRUCTIONS>` frame start,
+    #   remove `[header_start, frame_start)` alongside the frame;
+    # - otherwise, this is a legacy unframed AGENTS.md block: drop `[header_start, len(text))`.
+    n = len(text)
+    for line_start, line_end in _lf_line_spans(text):
+        if _inside_frame(line_start):
+            continue
+        if not text[line_start:line_end].lstrip(" \t").startswith(_AGENTS_MD_HEADER_PREFIX):
+            continue
+        ws_end = line_end
+        while ws_end < n and text[ws_end].isspace():
+            ws_end += 1
+        if ws_end in instr_starts:
+            remove_ranges.append((line_start, ws_end))
+        else:
+            remove_ranges.append((line_start, n))
             break
-        kept_lines.append(lines[i])
-        i += 1
 
-    return "".join(kept_lines)
-
-
-def _header_preceded_instructions(raw_lines: list[str], header_line: str) -> bool:
-    for idx, line in enumerate(raw_lines):
-        if line == header_line:
-            j = idx + 1
-            while j < len(raw_lines) and not raw_lines[j].strip():
-                j += 1
-            if j < len(raw_lines) and raw_lines[j].lstrip(" \t").casefold().startswith("<instructions>"):
-                return True
-    return False
+    return _remove_spans(text, remove_ranges)
 
 
 def redact_text(text: str, extra_patterns: RegexPatterns | None = None) -> str:

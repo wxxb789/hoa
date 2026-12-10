@@ -328,3 +328,50 @@ class ReconcileIndexTests(unittest.TestCase):
         self.assertEqual(bad_summary["name"], "")
         self.assertEqual(len(bad_chunks), 1)
         self.assertIn("Still indexed.", bad_chunks[0]["text"])
+
+    def test_frontmatter_bom_empty_ellipsis_invalid_date_cycle_and_typed_fields(self) -> None:
+        from hoa_cli.rubrics.reconcile import _parse_frontmatter, chunk_markdown
+
+        # UTF-8 BOM + YAML `...` closer + `---Heading` inside body not mistaken for closer
+        md_bom = (
+            "\ufeff---\r\n"
+            "name: bom-skill\r\n"
+            "metadata:\r\n"
+            "  summary: uses ellipsis closer\r\n"
+            "  flag: true\r\n"
+            "...\r\n"
+            "---Heading\r\n\r\nBody after BOM.\r\n"
+        )
+        meta, body, start_line = _parse_frontmatter(md_bom)
+        self.assertEqual(meta, {"name": "bom-skill", "summary": "uses ellipsis closer"})
+        self.assertNotIn("flag", meta)
+        self.assertEqual(start_line, 7)
+        self.assertTrue(body.startswith("---Heading"))
+
+        # `---Heading` immediately after opening `---` must not close frontmatter prematurely
+        md_dash_heading = "---\nname: real\n---Heading\n---\n# Title\n"
+        meta_dh, _, start_dh = _parse_frontmatter(md_dash_heading)
+        # Invalid YAML due to `---Heading` inside block falls back cleanly while preserving body line
+        self.assertEqual(meta_dh, {})
+        self.assertEqual(start_dh, 5)
+
+        # Empty frontmatter block
+        md_empty = "---\n---\n# Empty FM\n\nBody.\n"
+        meta_e, body_e, start_e = _parse_frontmatter(md_empty)
+        self.assertEqual(meta_e, {})
+        self.assertEqual(start_e, 3)
+        self.assertTrue(body_e.startswith("# Empty FM"))
+
+        # Invalid YAML date raises ValueError inside PyYAML constructor — must be caught cleanly
+        md_bad_date = "---\nname: bad-date\ndate: 2026-02-30\n---\n# After Date\n\nStill indexed.\n"
+        chunks_d, summary_d = chunk_markdown(
+            md_bad_date, role="target", repo="demo", rel_path="skills/d/SKILL.md", tier=2,
+        )
+        self.assertEqual(summary_d["name"], "")
+        self.assertEqual(len(chunks_d), 1)
+        self.assertIn("Still indexed.", chunks_d[0]["text"])
+
+        # Circular YAML alias must not cause RecursionError
+        md_cycle = "---\nname: cyclic\nmetadata: &m\n  summary: ok\n  metadata: *m\n---\n# Cycle\n\nBody.\n"
+        meta_c, _, _ = _parse_frontmatter(md_cycle)
+        self.assertEqual(meta_c, {"name": "cyclic", "summary": "ok"})

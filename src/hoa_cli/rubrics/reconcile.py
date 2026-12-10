@@ -29,7 +29,7 @@ _SKIP_DIR_NAMES = frozenset({
     "unfettered-skills", "archive", "plans", "specs",
 })
 _CORE_TOP_FILES = ("AGENTS.md", "CLAUDE.md")
-_FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
+_FRONTMATTER_STR_KEYS = frozenset({"name", "description", "summary", "summary_zh"})
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
 _BACKTICK_RE = re.compile(r"`([^`\n]{2,80})`")
 _CLI_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_])--[a-z][a-z0-9-]{1,40}\b")
@@ -122,31 +122,60 @@ def tokenize_weighted(text: str) -> dict[str, float]:
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
-    """Parse YAML frontmatter scalar fields from Markdown via yaml.safe_load."""
-    match = _FRONTMATTER_RE.match(text)
-    if not match:
+    """Parse YAML frontmatter string fields from Markdown via yaml.safe_load.
+
+    Supports optional UTF-8 BOM, CRLF/LF line endings, empty frontmatter blocks, and full-line
+    `---` or `...` closing delimiters without treating `---Heading` as a delimiter.
+    """
+    raw = text.removeprefix("\ufeff")
+    lines = raw.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
         return {}, text, 1
-    body = text[match.end():]
-    body_start_line = text[: match.end()].count("\n") + 1
+    close_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].rstrip("\r\n") in ("---", "..."):
+            close_idx = idx
+            break
+    if close_idx is None:
+        return {}, text, 1
+
+    fm_text = "".join(lines[1:close_idx])
+    body = "".join(lines[close_idx + 1 :])
+    body_start_line = close_idx + 2
+    if not fm_text.strip():
+        return {}, body, body_start_line
+
     try:
-        loaded = yaml.safe_load(match.group(1))
-    except yaml.YAMLError:
+        loaded = yaml.safe_load(fm_text)
+    except (yaml.YAMLError, ValueError):
         return {}, body, body_start_line
     if not isinstance(loaded, dict):
         return {}, body, body_start_line
 
     meta: dict[str, str] = {}
-    def _flatten(mapping: dict[object, object]) -> None:
+
+    def _extract_allowed(mapping: dict[object, object], *, seen: set[int], depth: int) -> None:
+        obj_id = id(mapping)
+        if depth > 4 or obj_id in seen:
+            return
+        seen.add(obj_id)
         for raw_key, val in mapping.items():
             key = str(raw_key)
-            if isinstance(val, dict):
-                _flatten(val)
-            elif val is not None and not isinstance(val, list):
-                text_val = " ".join(str(val).split())
+            if key == "metadata" and isinstance(val, dict):
+                _extract_allowed(val, seen=seen, depth=depth + 1)
+                continue
+            if key not in _FRONTMATTER_STR_KEYS:
+                continue
+            if isinstance(val, str):
+                text_val = " ".join(val.split())
+                if text_val:
+                    meta[key] = text_val
+            elif isinstance(val, list) and all(isinstance(item, str) for item in val):
+                text_val = " ".join(" ".join(item.split()) for item in val if item.strip())
                 if text_val:
                     meta[key] = text_val
 
-    _flatten(loaded)
+    _extract_allowed(loaded, seen=set(), depth=0)
     return meta, body, body_start_line
 
 

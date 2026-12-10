@@ -74,19 +74,38 @@ REFERENCE = re.compile(
     r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)")
 PLACEHOLDER = re.compile(r"[<>*]|\.\.\.")
 TEST_FILE = re.compile(r"test[_-]")
-UV_VALUE_OPTIONS = {"--with", "--with-requirements", "--with-editable", "--project", "--directory",
-                    "--python", "-p", "--env-file", "--extra", "--group", "--index", "--package",
-                    "--script", "--gui-script", "--from", "--index-url", "--extra-index-url",
-                    "--find-links", "-f", "--exclude-newer", "--python-preference", "--cache-dir",
-                    "--config-file", "--color"}
-PYTHON_VALUE_OPTIONS = {"-X", "-W", "--check-hash-based-pycs"}
-PYTHON_STOP_OPTIONS = {"-c", "-m"}
+# Verified against `uv run --help`: options that consume a following argument token.
+# Note: `-s`/`--script`, `--gui-script`, `-m`/`--module` are boolean flags (take no option value).
+UV_VALUE_OPTIONS = frozenset({
+    "--extra", "--no-extra", "--group", "--no-group", "--only-group",
+    "--no-editable-package", "--env-file",
+    "-w", "--with", "--with-editable", "--with-requirements",
+    "--package", "--python-platform",
+    "--index", "--default-index", "-i", "--index-url", "--extra-index-url",
+    "-f", "--find-links", "--index-strategy", "--keyring-provider",
+    "-P", "--upgrade-package", "--upgrade-group", "--resolution",
+    "--prerelease", "--prerelease-package", "--fork-strategy",
+    "--exclude-newer", "--exclude-newer-package", "--no-sources-package",
+    "--reinstall-package", "--link-mode",
+    "-C", "--config-setting", "--config-settings-package",
+    "--no-build-isolation-package", "--no-build-package", "--no-binary-package",
+    "--cache-dir", "--refresh-package",
+    "-p", "--python", "--python-preference",
+    "--color", "--allow-insecure-host", "--directory", "--project", "--config-file",
+})
+UV_SHORT_VALUE_OPTIONS = frozenset({"w", "i", "f", "P", "C", "p"})
+UV_SHORT_BOOL_OPTIONS = frozenset({"m", "s", "U", "n", "q", "v", "h"})
+PYTHON_SHORT_VALUE_OPTIONS = frozenset({"X", "W"})
+PYTHON_SHORT_STOP_OPTIONS = frozenset({"c", "m"})
+PYTHON_LONG_VALUE_OPTIONS = frozenset({"--check-hash-based-pycs"})
 PYTHON_NAMES = frozenset({"python", "python3", "python.exe", "python3.exe"})
-SHELL_SEPARATORS = frozenset({"|", "||", "&", "&&", ";", ";;", "(", ")", "\n"})
+WINDOWS_DIALECTS = frozenset({"pwsh", "powershell", "ps1", "cmd", "bat", "batch", "dos", "windows"})
+POSIX_DIALECTS = frozenset({"sh", "bash", "zsh", "shell", "console", "fish"})
 SHELL_CMD_PREFIXES = frozenset({"env", "sudo", "command", "exec", "nohup", "time", "timeout",
                                 "if", "elif", "then", "else", "do", "while", "until", "!"})
 SHELL_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SHELL_SUBSHELL_START = re.compile(r"\$\(")
+WINDOWS_PATH_BACKSLASH = re.compile(r"[A-Za-z0-9_.-]\\[A-Za-z0-9_.-]")
 LEADING_VARIABLE = re.compile(r"^(?:\$\{[^}]*\}|\$\w+|<[^>]*>|~)/")
 UV_SHEBANG = "#!/usr/bin/env -S uv run --script"
 SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".ps1"}
@@ -94,7 +113,32 @@ SHELL_PYTHON = re.compile(r"(?<![\w./$<'\"-])python3?(?:\.exe)?(?=\s|$)")
 UV_PREFIX = re.compile(r"(?<![\w-])uv\s+run\b[^|;&]*$")
 SCRIPT_REF_LINK = re.compile(r"(?<![\w./-])(references/[A-Za-z0-9][A-Za-z0-9._/-]+\.md)(?![\w./-])")
 PEP_723 = re.compile(r"^# /// script\s*$", re.M)
-_MD = MarkdownIt("commonmark").enable("table")
+
+
+def _make_markdown_parser() -> MarkdownIt:
+    """Build a CommonMark+table parser that records exact source offsets on inline tokens."""
+    md = MarkdownIt("commonmark").enable("table")
+
+    def _wrap_rule(rule_fn):
+        def _wrapped(state, silent):
+            start_pos = state.pos
+            before = len(state.tokens)
+            ok = rule_fn(state, silent)
+            if ok and not silent and len(state.tokens) > before:
+                for tok in state.tokens[before:]:
+                    if "src_pos" not in tok.meta:
+                        tok.meta["src_pos"] = start_pos
+            return ok
+        return _wrapped
+
+    for rule in md.inline.ruler.__rules__:
+        if rule.name in ("backticks", "link", "image"):
+            rule.fn = _wrap_rule(rule.fn)
+    md.inline.ruler.__cache__ = None
+    return md
+
+
+_MD = _make_markdown_parser()
 
 
 @dataclass(frozen=True)
@@ -164,19 +208,37 @@ def siblings(skill_dir: Path) -> set[str]:
     return {ref.name for ref in references(skill_dir) if ref.scope == "sibling"}
 
 
-def _find_exact_backtick_run(raw: str, markup: str, start: int) -> int:
-    """Find the next exact run of `markup` backticks (not adjacent to another backtick)."""
-    run_len = len(markup)
-    pos = start
-    while True:
-        idx = raw.find(markup, pos)
-        if idx == -1:
-            return -1
-        before_ok = idx == 0 or raw[idx - 1] != "`"
-        after_ok = idx + run_len == len(raw) or raw[idx + run_len] != "`"
-        if before_ok and after_ok:
-            return idx
-        pos = idx + 1
+def _code_spans_with_dialect(path: Path) -> list[tuple[int, str, str]]:
+    """Return sorted (1-based line, text, dialect) for fenced, indented, and inline code."""
+    text = path.read_text(encoding="utf-8")
+    spans: list[tuple[int, str, str]] = []
+
+    def _walk_inline(children: list, base_line: int, raw: str) -> None:
+        for child in children:
+            if child.type == "code_inline":
+                pos = child.meta.get("src_pos")
+                span_line = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
+                spans.append((span_line, child.content.replace("\n", " "), ""))
+            elif child.children:
+                pos = child.meta.get("src_pos")
+                nested_base = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
+                _walk_inline(child.children, nested_base, child.content or "")
+
+    for token in _MD.parse(text):
+        if token.type == "fence":
+            dialect = (token.info or "").strip().split(None, 1)[0].casefold() if token.info else ""
+            start_line = (token.map[0] + 2) if token.map else 1
+            for offset, line in enumerate(token.content.splitlines()):
+                spans.append((start_line + offset, line, dialect))
+        elif token.type == "code_block":
+            start_line = (token.map[0] + 1) if token.map else 1
+            for offset, line in enumerate(token.content.splitlines()):
+                spans.append((start_line + offset, line, ""))
+        elif token.type == "inline" and token.children:
+            base_line = (token.map[0] + 1) if token.map else 1
+            _walk_inline(token.children, base_line, token.content or "")
+
+    return sorted(spans, key=lambda item: (item[0], item[1]))
 
 
 def code_spans(path: Path) -> list[tuple[int, str]]:
@@ -184,52 +246,12 @@ def code_spans(path: Path) -> list[tuple[int, str]]:
 
     An inline span may wrap inside its paragraph; it is reported at its first line.
     """
-    text = path.read_text(encoding="utf-8")
-    spans: list[tuple[int, str]] = []
-
-    def _walk_inline(children: list, base_line: int, raw: str) -> None:
-        cursor = 0
-        line_offset = 0
-        for child in children:
-            ctype = child.type
-            if ctype in ("softbreak", "hardbreak"):
-                line_offset += 1
-                nl = raw.find("\n", cursor)
-                if nl != -1:
-                    cursor = nl + 1
-            elif ctype == "code_inline":
-                markup = child.markup or "`"
-                open_idx = _find_exact_backtick_run(raw, markup, cursor)
-                if open_idx != -1:
-                    span_line = base_line + raw.count("\n", 0, open_idx)
-                    close_idx = _find_exact_backtick_run(raw, markup, open_idx + len(markup))
-                    cursor = (close_idx + len(markup)) if close_idx != -1 else len(raw)
-                    line_offset = raw.count("\n", 0, cursor)
-                else:
-                    span_line = base_line + line_offset
-                spans.append((span_line, child.content.replace("\n", " ")))
-            elif child.children:
-                _walk_inline(child.children, base_line + line_offset, child.content or "")
-
-    for token in _MD.parse(text):
-        if token.type == "fence":
-            start_line = (token.map[0] + 2) if token.map else 1
-            for offset, line in enumerate(token.content.splitlines()):
-                spans.append((start_line + offset, line))
-        elif token.type == "code_block":
-            start_line = (token.map[0] + 1) if token.map else 1
-            for offset, line in enumerate(token.content.splitlines()):
-                spans.append((start_line + offset, line))
-        elif token.type == "inline" and token.children:
-            base_line = (token.map[0] + 1) if token.map else 1
-            _walk_inline(token.children, base_line, token.content or "")
-
-    return sorted(spans)
+    return [(line, text) for line, text, _ in _code_spans_with_dialect(path)]
 
 
 def resolve_script(token: str, source: Path, skill_dir: Path, skills_root: Path) -> Path | None:
     """The file under curated skill roots a command's script token names, or None."""
-    rest = token.strip("\"'")
+    rest = token.strip("\"'").replace("\\", "/")
     while LEADING_VARIABLE.match(rest):
         rest = LEADING_VARIABLE.sub("", rest, count=1)
     if not rest or "$" in rest or "<" in rest:
@@ -242,15 +264,6 @@ def resolve_script(token: str, source: Path, skill_dir: Path, skills_root: Path)
     return None
 
 
-def uv_run_target(command: str) -> tuple[str | None, list[str]]:
-    """The first positional argument of `uv run` and the uv options before it."""
-    try:
-        tokens = shlex.split(command, comments=True)
-    except ValueError:
-        return None, []
-    return _uv_run_target_tokens(tokens)
-
-
 def _uv_run_target_tokens(tokens: list[str]) -> tuple[str | None, list[str]]:
     """Return (target, options) from argv tokens after `uv run`."""
     index = 0
@@ -259,17 +272,33 @@ def _uv_run_target_tokens(tokens: list[str]) -> tuple[str | None, list[str]]:
         if token == "--":
             next_tok = tokens[index + 1] if index + 1 < len(tokens) else None
             return next_tok, tokens[:index]
-        if not token.startswith("-"):
+        if token == "-" or not token.startswith("-"):
             return token, tokens[:index]
         if "=" in token:
             index += 1
-        else:
-            index += 2 if token in UV_VALUE_OPTIONS else 1
+            continue
+        if token in UV_VALUE_OPTIONS:
+            index += 2
+            continue
+        if token.startswith("-") and not token.startswith("--") and len(token) > 2:
+            # Combined short flags (e.g. `-sp 3.13` or `-wpyyaml`): check if a value short flag
+            # sits at the end (consumes next token) vs has an attached value.
+            flags = token[1:]
+            takes_next = False
+            for pos, ch in enumerate(flags):
+                if ch in UV_SHORT_VALUE_OPTIONS:
+                    takes_next = (pos == len(flags) - 1)
+                    break
+                if ch not in UV_SHORT_BOOL_OPTIONS:
+                    break
+            index += 2 if takes_next else 1
+            continue
+        index += 1
     return None, tokens
 
 
 def _python_target_tokens(tokens: list[str]) -> str | None:
-    """Return the script target passed to python/python3, or None for -c/-m/stdin."""
+    """Return the script target passed to python/python3, handling combined flags like `-uX utf8`."""
     index = 0
     while index < len(tokens):
         token = tokens[index]
@@ -277,18 +306,32 @@ def _python_target_tokens(tokens: list[str]) -> str | None:
             return tokens[index + 1] if index + 1 < len(tokens) else None
         if token == "-" or not token.startswith("-"):
             return None if token == "-" else token
-        if token in PYTHON_STOP_OPTIONS or any(
-            token.startswith(opt) and len(token) > len(opt) for opt in PYTHON_STOP_OPTIONS
-        ):
-            return None
-        if token in PYTHON_VALUE_OPTIONS:
-            index += 2
+        if token.startswith("--"):
+            if token in PYTHON_LONG_VALUE_OPTIONS:
+                index += 2
+            else:
+                index += 1
             continue
-        if "=" in token or token.startswith(("-X", "-W")):
-            index += 1
-            continue
-        index += 1
+        # Short option or combined short option cluster (e.g. `-uB`, `-uX utf8`, `-uXutf8`, `-uc`).
+        flags = token[1:]
+        takes_next = False
+        for pos, ch in enumerate(flags):
+            if ch in PYTHON_SHORT_STOP_OPTIONS:
+                return None
+            if ch in PYTHON_SHORT_VALUE_OPTIONS:
+                takes_next = (pos == len(flags) - 1)
+                break
+        index += 2 if takes_next else 1
     return None
+
+
+def _use_posix_escapes(code: str, dialect: str) -> bool:
+    """Preserve Windows backslashes in Windows fences and path-like inline snippets."""
+    if dialect in WINDOWS_DIALECTS:
+        return False
+    if dialect in POSIX_DIALECTS:
+        return True
+    return not bool(WINDOWS_PATH_BACKSLASH.search(code))
 
 
 def _extract_subshells(token: str) -> list[str]:
@@ -322,31 +365,43 @@ def _extract_subshells(token: str) -> list[str]:
     return found
 
 
-def _iter_shell_segments(code: str) -> list[list[str]]:
-    """Split a shell snippet into simple-command token lists using shlex, recursing into $(...)."""
+def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
+    """Split a shell snippet into simple-command token lists using shlex, preserving quote provenance."""
+    posix_escapes = _use_posix_escapes(code, dialect)
     lex = shlex.shlex(code, posix=True, punctuation_chars="|;&()")
     lex.whitespace_split = True
-    try:
-        tokens = list(lex)
-    except ValueError:
-        return []
+    if not posix_escapes:
+        lex.escape = ""
 
     segments: list[list[str]] = []
     current: list[str] = []
     nested: list[str] = []
-    for tok in tokens:
-        if tok in SHELL_SEPARATORS:
-            if current:
-                segments.append(current)
-                current = []
-        else:
-            current.append(tok)
-            if "$(" in tok:
-                nested.extend(_extract_subshells(tok))
+    try:
+        while True:
+            start_pos = lex.instream.tell() - len(lex._pushback_chars)
+            tok = lex.get_token()
+            if tok is lex.eof:
+                break
+            end_pos = lex.instream.tell() - len(lex._pushback_chars)
+            raw_slice = code[start_pos:end_pos].strip()
+            # An unquoted shell separator token contains only separator chars AND matches its
+            # raw source slice verbatim (so `"&&"` or `\;` stays a literal argument, while `);`
+            # or `&&` splits commands).
+            is_unquoted_sep = bool(tok) and all(ch in "|;&()" for ch in tok) and raw_slice == tok
+            if is_unquoted_sep:
+                if current:
+                    segments.append(current)
+                    current = []
+            else:
+                current.append(tok)
+                if "$(" in tok:
+                    nested.extend(_extract_subshells(tok))
+    except ValueError:
+        return []
     if current:
         segments.append(current)
     for sub in nested:
-        segments.extend(_iter_shell_segments(sub))
+        segments.extend(_iter_shell_segments(sub, dialect=dialect))
     return segments
 
 
@@ -378,9 +433,9 @@ def script_errors(skill_dir: Path, skills_root: Path) -> list[str]:
     repo = skills_root.resolve().parent
     for path in skill_files(skill_dir):
         where_file = path.relative_to(skills_root.parent).as_posix()
-        for number, code in code_spans(path):
+        for number, code, dialect in _code_spans_with_dialect(path):
             where = f"{where_file}:{number}"
-            for raw_segment in _iter_shell_segments(code):
+            for raw_segment in _iter_shell_segments(code, dialect=dialect):
                 segment = _strip_command_prefixes(raw_segment)
                 if not segment:
                     continue

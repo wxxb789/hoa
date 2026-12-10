@@ -46,7 +46,35 @@ CODE_PATH_RE = re.compile(
     r"^(?:\./|\.\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|ts|tsx|js|jsx|sh|ps1|yaml|yml|toml|json|rs|go|rb|txt)$"
 )
 PLACEHOLDER_RE = re.compile(r"[<>*{}]|\.\.\.")
-_MD = MarkdownIt("commonmark").enable("table")
+
+
+def _make_markdown_parser() -> MarkdownIt:
+    """Build a CommonMark+table parser that preserves raw targets and exact inline source offsets."""
+    md = MarkdownIt("commonmark").enable("table")
+    # Keep raw link destinations un-percent-encoded so template placeholders (`<topic>`, `{x}`)
+    # remain distinguishable from percent-encoded literal filenames (`%2A`).
+    md.normalizeLink = lambda url: url
+
+    def _wrap_rule(rule_fn):
+        def _wrapped(state, silent):
+            start_pos = state.pos
+            before = len(state.tokens)
+            ok = rule_fn(state, silent)
+            if ok and not silent and len(state.tokens) > before:
+                for tok in state.tokens[before:]:
+                    if "src_pos" not in tok.meta:
+                        tok.meta["src_pos"] = start_pos
+            return ok
+        return _wrapped
+
+    for rule in md.inline.ruler.__rules__:
+        if rule.name in ("backticks", "link", "image", "autolink"):
+            rule.fn = _wrap_rule(rule.fn)
+    md.inline.ruler.__cache__ = None
+    return md
+
+
+_MD = _make_markdown_parser()
 
 
 @dataclass(frozen=True)
@@ -233,66 +261,67 @@ def _discover_scan_files(repo: Path, scan_paths: list[str]) -> list[Path]:
     return _dedupe_paths(found)
 
 
-def _find_exact_backtick_run(raw: str, markup: str, start: int) -> int:
-    """Find the next exact run of `markup` backticks (not adjacent to another backtick)."""
-    run_len = len(markup)
-    pos = start
-    while True:
-        idx = raw.find(markup, pos)
-        if idx == -1:
-            return -1
-        before_ok = idx == 0 or raw[idx - 1] != "`"
-        after_ok = idx + run_len == len(raw) or raw[idx + run_len] != "`"
-        if before_ok and after_ok:
-            return idx
-        pos = idx + 1
-
-
 def _iter_markdown_citations(
     text: str,
 ) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
     """Parse Markdown via markdown-it-py and return (links, code_spans) as (1-based line, value)."""
     links: list[tuple[int, str]] = []
     code_spans: list[tuple[int, str]] = []
+    seen_ref_defs: set[tuple[int, str]] = set()
+
+    def _token_line(tok, base_line: int, raw: str) -> int:
+        pos = tok.meta.get("src_pos")
+        return base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
 
     def _walk_inline(children: list, base_line: int, raw: str) -> None:
-        cursor = 0
-        line_offset = 0
         for child in children:
             ctype = child.type
-            if ctype in ("softbreak", "hardbreak"):
-                line_offset += 1
-                nl = raw.find("\n", cursor)
-                if nl != -1:
-                    cursor = nl + 1
-            elif ctype == "code_inline":
-                markup = child.markup or "`"
-                open_idx = _find_exact_backtick_run(raw, markup, cursor)
-                if open_idx != -1:
-                    span_line = base_line + raw.count("\n", 0, open_idx)
-                    close_idx = _find_exact_backtick_run(raw, markup, open_idx + len(markup))
-                    cursor = (close_idx + len(markup)) if close_idx != -1 else len(raw)
-                    line_offset = raw.count("\n", 0, cursor)
-                else:
-                    span_line = base_line + line_offset
-                code_spans.append((span_line, child.content))
+            if ctype == "code_inline":
+                code_spans.append((_token_line(child, base_line, raw), child.content))
             elif ctype == "link_open":
                 href = str(child.attrGet("href") or "").strip()
                 if href:
-                    links.append((base_line + line_offset, href))
+                    links.append((_token_line(child, base_line, raw), href))
             elif ctype == "image":
+                img_line = _token_line(child, base_line, raw)
                 src = str(child.attrGet("src") or "").strip()
                 if src:
-                    links.append((base_line + line_offset, src))
+                    links.append((img_line, src))
                 if child.children:
-                    _walk_inline(child.children, base_line + line_offset, child.content or "")
+                    _walk_inline(child.children, img_line, child.content or "")
 
-    for token in _MD.parse(text):
+    env: dict[str, object] = {}
+    for token in _MD.parse(text, env):
         if token.type != "inline" or not token.children:
             continue
         base_line = (token.map[0] + 1) if token.map else 1
         _walk_inline(token.children, base_line, token.content or "")
 
+    # Also inspect link reference definitions (including unused and duplicate definitions).
+    refs = env.get("references")
+    if isinstance(refs, dict):
+        for ref in refs.values():
+            if not isinstance(ref, dict):
+                continue
+            href = str(ref.get("href") or "").strip()
+            ref_map = ref.get("map")
+            lineno = (ref_map[0] + 1) if isinstance(ref_map, list) and ref_map else 1
+            if href and (lineno, href) not in seen_ref_defs:
+                seen_ref_defs.add((lineno, href))
+                links.append((lineno, href))
+    dup_refs = env.get("duplicate_refs")
+    if isinstance(dup_refs, list):
+        for ref in dup_refs:
+            if not isinstance(ref, dict):
+                continue
+            href = str(ref.get("href") or "").strip()
+            ref_map = ref.get("map")
+            lineno = (ref_map[0] + 1) if isinstance(ref_map, list) and ref_map else 1
+            if href and (lineno, href) not in seen_ref_defs:
+                seen_ref_defs.add((lineno, href))
+                links.append((lineno, href))
+
+    links.sort(key=lambda item: (item[0], item[1]))
     return links, code_spans
 
 
@@ -370,7 +399,9 @@ def _check_doc_citations(
         for lineno, target in links:
             if _is_external_or_anchor(target):
                 continue
-            if PLACEHOLDER_RE.search(unquote(target)):
+            # Inspect the raw Markdown destination before percent-decoding so percent-encoded
+            # literal filenames (e.g. `%2A`) are verified while template placeholders (`<x>`, `*`) skip.
+            if PLACEHOLDER_RE.search(target):
                 continue
             candidate, target_rel = _resolve_relative_target(repo_resolved, path, target)
             if candidate is None:
