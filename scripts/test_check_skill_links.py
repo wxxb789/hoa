@@ -585,6 +585,7 @@ class CheckSkillLinksTests(unittest.TestCase):
                     'Write-Output x@"',
                     r"python scripts\run.py",
                     '"@',
+                    r"python scripts\run.py",
                     r"python ${script:Working Dir}/scripts/run.py",
                     r"python ${my;dir}/scripts/run.py",
                     r"python ${my,<#dir}/scripts/run.py",
@@ -603,13 +604,57 @@ class CheckSkillLinksTests(unittest.TestCase):
                 any(f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines),
                 f"missing line {ln} in:\n{out}",
             )
-        # Line 10: `Write-Output x@"` is NOT a here-string opener, so line 10 `python scripts\run.py` MUST flag
-        self.assertTrue(any("SKILL.md:10: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
-        # Lines 12..15: `${script:Working Dir}`, `${my;dir}`, `${my,<#dir}`, `${my#dir}` stay intact; MUST flag all 4
-        for ln in (12, 13, 14, 15):
+        # Line 10 is inside the multiline generic argument `x@"\n...\n"@` (verified with pwsh), so line 10 must NOT flag;
+        # line 12 (immediately after `"@`) MUST flag!
+        self.assertFalse(any("SKILL.md:10:" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:12: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Lines 13..16: `${script:Working Dir}`, `${my;dir}`, `${my,<#dir}`, `${my#dir}` stay intact; MUST flag all 4
+        for ln in (13, 14, 15, 16):
             self.assertTrue(
                 any(f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines),
                 f"missing line {ln} in:\n{out}",
+            )
+
+    def test_r9_powershell_expr_comments_typed_herestring_multiline_generic_and_escaped_braced_vars(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    r"$n=1+<# python scripts\run.py #>2",
+                    r"$n=<# python scripts\run.py #>2",
+                    r"$n=1+# python scripts\run.py",
+                    '[string]$text=@"',
+                    r"python scripts\run.py",
+                    '"@',
+                    '$text="prefix"+@"',
+                    r"python scripts\run.py",
+                    '"@',
+                    'Write-Output x@"',
+                    r"python scripts\run.py",
+                    '"@',
+                    r'python "${my"dir}/scripts/run.py"',
+                    r"python ${my`}/dir}/scripts/run.py",
+                    r'python "${my`}/dir}/scripts/run.py"',
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Lines 5..16 are comments / here-string bodies / multiline generic arg body — NONE may false-flag!
+        for ln in range(5, 17):
+            self.assertFalse(
+                any(f"SKILL.md:{ln}:" in l for l in lines),
+                f"unexpected false-positive on line {ln} in:\n{out}",
+            )
+        # Lines 17..19: double-quoted `${my"dir}` and backtick-escaped `${my`}/dir}` MUST ALL flag!
+        for ln in (17, 18, 19):
+            self.assertTrue(
+                any(f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines),
+                f"missing expected bare-python finding on line {ln} in:\n{out}",
             )
 
 

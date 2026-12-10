@@ -366,3 +366,65 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_4000", got_4k)
         self.assertIn("Keep4000", got_4k)
         self.assertLess(elapsed, 0.2, f"4,000-line comments took {elapsed:.3f}s (expected < 0.2s)")
+
+    def test_r9_leading_comment_no_synthetic_indent_list_fence_escaped_comment_and_8k_perf(self) -> None:
+        import time
+
+        # R9 P1 #1: `<!-- x -->` at line start MUST NOT be replaced with spaces that fabricate a
+        # 4+ space indented code block masking `<INSTRUCTIONS>FRAME_MARKER</INSTRUCTIONS>` on the same line.
+        same_line_comment = "<!-- x --> <INSTRUCTIONS>FRAME_MARKER</INSTRUCTIONS>\nKeepSameLine"
+        got_sl = strip_codex_frames(same_line_comment)
+        self.assertNotIn("FRAME_MARKER", got_sl, got_sl)
+        self.assertIn("KeepSameLine", got_sl, got_sl)
+
+        # R9 P1 #2a: unpaired backtick in prose MUST NOT preempt a legal fence on the next line
+        # containing `<!--` (which would otherwise open a comment and swallow a following frame).
+        unpaired_bt_then_fence = (
+            "Prose with unpaired `\n"
+            "```\n"
+            "<!--\n"
+            "```\n"
+            "<INSTRUCTIONS>SECRET_AFTER_UNPAIRED_BT_FENCE</INSTRUCTIONS>\n"
+            "<!-- tail -->\n"
+            "KeepFence"
+        )
+        got_ub = strip_codex_frames(unpaired_bt_then_fence)
+        self.assertNotIn("SECRET_AFTER_UNPAIRED_BT_FENCE", got_ub, got_ub)
+        self.assertIn("KeepFence", got_ub, got_ub)
+
+        # R9 P1 #2b: list-item `- ~~~` fence containing `<!--` MUST be recognized by markdown-it-py
+        # so `<!--` inside the list fence cannot swallow a following frame.
+        list_tilde_fence = (
+            "- ~~~\n"
+            "  <!--\n"
+            "  ~~~\n"
+            "<INSTRUCTIONS>SECRET_AFTER_LIST_TILDE</INSTRUCTIONS>\n"
+            "<!-- tail -->\n"
+            "KeepListTilde"
+        )
+        got_lt = strip_codex_frames(list_tilde_fence)
+        self.assertNotIn("SECRET_AFTER_LIST_TILDE", got_lt, got_lt)
+        self.assertIn("KeepListTilde", got_lt, got_lt)
+
+        # R9 P1 #3: Markdown backslash-escaped `\<!--` is literal text, NOT an HTML comment opener,
+        # so a real frame between `\<!--` and a later `<!-- tail -->` MUST still be stripped.
+        escaped_comment = (
+            r"\<!-- token" + "\n"
+            "<INSTRUCTIONS>SECRET_AFTER_ESCAPED_COMMENT</INSTRUCTIONS>\n"
+            "<!-- tail -->\n"
+            "KeepEscaped"
+        )
+        got_ec = strip_codex_frames(escaped_comment)
+        self.assertNotIn("SECRET_AFTER_ESCAPED_COMMENT", got_ec, got_ec)
+        self.assertIn("KeepEscaped", got_ec, got_ec)
+
+        # R9 P2 #4: 8,000 plain-text lines followed by 1 comment must stay strictly O(N) (< 0.2s).
+        plain_8k = ("plain text line without specials\n" * 8000) + (
+            "<!-- end -->\n<INSTRUCTIONS>SECRET_8K</INSTRUCTIONS>\nKeep8K"
+        )
+        t0 = time.perf_counter()
+        got_8k = strip_codex_frames(plain_8k)
+        elapsed = time.perf_counter() - t0
+        self.assertNotIn("SECRET_8K", got_8k)
+        self.assertIn("Keep8K", got_8k)
+        self.assertLess(elapsed, 0.2, f"8,000 plain lines + 1 comment took {elapsed:.3f}s (expected < 0.2s)")
