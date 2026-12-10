@@ -657,6 +657,40 @@ class CheckSkillLinksTests(unittest.TestCase):
                 f"missing expected bare-python finding on line {ln} in:\n{out}",
             )
 
+    def test_r10_powershell_indented_expr_herestring_and_paren_command_mode(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    r"  $n=1+<#",
+                    r"python scripts\run.py",
+                    r"  #>2",
+                    '  $text=@"',
+                    '"',
+                    '"@',
+                    r"python scripts\run.py",
+                    r"(Write-Output value+#note); python scripts\run.py",
+                    r"(Write-Output value+<#); python scripts\run.py",
+                    r"(1+<# python scripts\run.py #>2); python scripts\run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 6 is inside indented `$n=1+<# ... #>2` multiline comment — must NOT flag.
+        self.assertFalse(any("SKILL.md:6:" in l for l in lines), out)
+        # Line 11: real `python` right after indented `$text=@"\n"\n"@` MUST flag.
+        self.assertTrue(any("SKILL.md:11: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Lines 12..14: `(Write-Output value+#note); python`, `(Write-Output value+<#); python`,
+        # and `(1+<# python ... #>2); python` MUST flag the trailing `python` (and only once on line 14).
+        for ln in (12, 13, 14):
+            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
+            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
+
 
 if __name__ == "__main__":
     unittest.main()

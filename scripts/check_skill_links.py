@@ -231,15 +231,13 @@ def siblings(skill_dir: Path) -> set[str]:
     return {ref.name for ref in references(skill_dir) if ref.scope == "sibling"}
 
 
-# Verified against live pwsh Parser (`Write-Output foo<ch><# c #>bar` and `foo<ch>#c`):
-# in command-argument mode, only whitespace and these 8 separators end an unquoted argument token
-# and allow `<#` or `#` to start a comment (`value+<#` and `value+#note` stay literal arguments).
-# In PowerShell expression mode (e.g. `$n=1+<# ... #>2`, `[string]$text=@"`, `(1+<# ... #>2)`),
-# `=`, `+`, `-` also terminate tokens and allow comments or here-strings.
+# Verified against pwsh Parser: argument mode ends tokens on whitespace/8 separators (`value+<#` stays literal);
+# expression mode (`$n=1+<#...#>2`, `[string]$text=@"`, `(1+<#...#>2)`) also splits on `=`, `+`, `-`.
 POWERSHELL_COMMENT_PREFIXES = frozenset(" \t\r\n,;|&(){}")
 POWERSHELL_EXPR_OPERATORS = frozenset("=+-")
+# No `^`: `.match(text, pos)` already anchors at `pos` (works after indentation or `;`).
 POWERSHELL_EXPR_START_RE = re.compile(
-    r"^(?:\$\{?|[0-9]|\[[A-Za-z_]|['\"]|\(|@\(|@\{|@['\"]|[+-][0-9$])"
+    r"(?:\$\{?|[0-9]|\[[A-Za-z_]|['\"]|\(|@\(|@\{|@['\"]|[+-][0-9$])"
 )
 
 
@@ -320,7 +318,8 @@ def _scan_ps_squote_end(text: str, start: int) -> int:
 def _update_ps_expr_mode(text: str, ch: str, next_pos: int, in_expr: bool, stack: list[bool]) -> bool:
     if ch == "(":
         stack.append(in_expr)
-        return True
+        # `(` may start either expression `(1+<#...#>2)` or command `(Write-Output value+#note)`.
+        return _is_ps_expr_start(text, next_pos)
     if ch == ")":
         return stack.pop() if stack else in_expr
     return _is_ps_expr_start(text, next_pos) if ch in "\r\n;|&{}" else in_expr

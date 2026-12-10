@@ -428,3 +428,73 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_8K", got_8k)
         self.assertIn("Keep8K", got_8k)
         self.assertLess(elapsed, 0.2, f"8,000 plain lines + 1 comment took {elapsed:.3f}s (expected < 0.2s)")
+
+    def test_r10_setext_heading_rawtext_tilde_fence_comment_closing_suffix_and_32k_single_line(self) -> None:
+        import time
+
+        # R10 P1 #1: setext heading (`===` / `---`) MUST split paragraphs so a lone backtick before
+        # `===` cannot pair with a later backtick across a real frame and retain the frame.
+        setext_case = (
+            "Title with lone `\n"
+            "===\n"
+            "<INSTRUCTIONS>SECRET_AFTER_SETEXT</INSTRUCTIONS>\n"
+            "Trailing lone `"
+        )
+        got_st = strip_codex_frames(setext_case)
+        self.assertNotIn("SECRET_AFTER_SETEXT", got_st, got_st)
+        self.assertIn("Trailing lone `", got_st, got_st)
+
+        # R10 P1 #2: standalone `~~~` inside a closed `<script>` / `<style>` template literal MUST NOT
+        # open a Markdown fence to EOF that retains a following real frame.
+        for tag in ("script", "style"):
+            rawtext_fence = (
+                f"<{tag}>\n"
+                "const s = `\n"
+                "~~~\n"
+                "`;\n"
+                f"</{tag}>\n"
+                f"<INSTRUCTIONS>SECRET_AFTER_{tag.upper()}_TILDE</INSTRUCTIONS>\n"
+                "KeepRawtextTilde"
+            )
+            got_rf = strip_codex_frames(rawtext_fence)
+            self.assertNotIn(f"SECRET_AFTER_{tag.upper()}_TILDE", got_rf, got_rf)
+            self.assertIn("KeepRawtextTilde", got_rf, got_rf)
+
+        # R10 P1 #3a: `<!-- open\n--> ` followed by inline code `` `</INSTRUCTIONS>` `` MUST mask the
+        # inline code span so the enclosing frame is NOT closed early.
+        comment_close_code = (
+            "<INSTRUCTIONS>\n"
+            "<!-- open\n"
+            "--> `</INSTRUCTIONS>`\n"
+            "SECRET_AFTER_CMT_CLOSE_CODE\n"
+            "</INSTRUCTIONS>\n"
+            "KeepAfterCmtCloseCode"
+        )
+        got_cc = strip_codex_frames(comment_close_code)
+        self.assertNotIn("SECRET_AFTER_CMT_CLOSE_CODE", got_cc, got_cc)
+        self.assertIn("KeepAfterCmtCloseCode", got_cc, got_cc)
+
+        # R10 P1 #3b: escaped `\<!--` on the comment-closing line followed by a later `-->` MUST NOT
+        # open a comment that swallows a real frame between them.
+        comment_close_escaped = (
+            "<!-- open\n"
+            r"--> \<!-- not a comment" + "\n"
+            "<INSTRUCTIONS>SECRET_AFTER_CMT_CLOSE_ESC</INSTRUCTIONS>\n"
+            "later -->\n"
+            "KeepAfterCmtCloseEsc"
+        )
+        got_ce = strip_codex_frames(comment_close_escaped)
+        self.assertNotIn("SECRET_AFTER_CMT_CLOSE_ESC", got_ce, got_ce)
+        self.assertIn("KeepAfterCmtCloseEsc", got_ce, got_ce)
+
+        # R10 P2 #4: 32k repeated spans on a SINGLE line + `<script>` + `<!--` must stay strictly O(N) (< 1.0s).
+        one_line_32k = (
+            ("<span>x</span>" * 32000)
+            + "<script></script>\n<!-- end -->\n<INSTRUCTIONS>SECRET_32K</INSTRUCTIONS>\nKeep32K"
+        )
+        t0 = time.perf_counter()
+        got_32k = strip_codex_frames(one_line_32k)
+        elapsed = time.perf_counter() - t0
+        self.assertNotIn("SECRET_32K", got_32k)
+        self.assertIn("Keep32K", got_32k)
+        self.assertLess(elapsed, 1.0, f"32k single-line spans took {elapsed:.3f}s (expected < 1.0s)")
