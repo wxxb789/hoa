@@ -297,3 +297,122 @@ class ReconcileIndexTests(unittest.TestCase):
             bounded, _ = retriever.retrieve({"id": "q2", "text": "ALPHA_RULE"}, max_chars=700)
             self.assertEqual(len(bounded), 1)
             self.assertLessEqual(len(bounded[0]["text"]), 500)
+
+    def test_frontmatter_uses_yaml_safe_load_for_quoted_multiline_and_malformed_yaml(self) -> None:
+        from hoa_cli.rubrics.reconcile import chunk_markdown
+
+        md_complex = (
+            "---\n"
+            'name: "quoted: with colon"\n'
+            "description: >-\n"
+            "  Folded summary with\n"
+            "  nested details.\n"
+            "metadata:\n"
+            "  summary: 'single ''escaped'' quote'\n"
+            '  summary_zh: "中文：带冒号和\\"引号\\""\n'
+            "---\n"
+            "# Heading\n\nBody text.\n"
+        )
+        chunks, summary = chunk_markdown(
+            md_complex, role="target", repo="demo", rel_path="skills/a/SKILL.md", tier=2,
+        )
+        self.assertEqual(summary["name"], "quoted: with colon")
+        self.assertEqual(summary["summary"], "single 'escaped' quote")
+        self.assertEqual(summary["summary_zh"], '中文：带冒号和"引号"')
+        self.assertEqual(chunks[0]["l_start"], 10)
+
+        md_bad = "---\nname: [unclosed: yaml\n---\n# Fallback\n\nStill indexed.\n"
+        bad_chunks, bad_summary = chunk_markdown(
+            md_bad, role="target", repo="demo", rel_path="skills/bad/SKILL.md", tier=2,
+        )
+        self.assertEqual(bad_summary["name"], "")
+        self.assertEqual(len(bad_chunks), 1)
+        self.assertIn("Still indexed.", bad_chunks[0]["text"])
+
+    def test_frontmatter_bom_empty_ellipsis_invalid_date_cycle_and_typed_fields(self) -> None:
+        from hoa_cli.rubrics.reconcile import _parse_frontmatter, chunk_markdown
+
+        # UTF-8 BOM + YAML `...` closer + `---Heading` inside body not mistaken for closer
+        md_bom = (
+            "\ufeff---\r\n"
+            "name: bom-skill\r\n"
+            "metadata:\r\n"
+            "  summary: uses ellipsis closer\r\n"
+            "  flag: true\r\n"
+            "...\r\n"
+            "---Heading\r\n\r\nBody after BOM.\r\n"
+        )
+        meta, body, start_line = _parse_frontmatter(md_bom)
+        self.assertEqual(meta, {"name": "bom-skill", "summary": "uses ellipsis closer"})
+        self.assertNotIn("flag", meta)
+        self.assertEqual(start_line, 7)
+        self.assertTrue(body.startswith("---Heading"))
+
+        # `---Heading` immediately after opening `---` must not close frontmatter prematurely
+        md_dash_heading = "---\nname: real\n---Heading\n---\n# Title\n"
+        meta_dh, _, start_dh = _parse_frontmatter(md_dash_heading)
+        # Invalid YAML due to `---Heading` inside block falls back cleanly while preserving body line
+        self.assertEqual(meta_dh, {})
+        self.assertEqual(start_dh, 5)
+
+        # Empty frontmatter block
+        md_empty = "---\n---\n# Empty FM\n\nBody.\n"
+        meta_e, body_e, start_e = _parse_frontmatter(md_empty)
+        self.assertEqual(meta_e, {})
+        self.assertEqual(start_e, 3)
+        self.assertTrue(body_e.startswith("# Empty FM"))
+
+        # Invalid YAML date raises ValueError inside PyYAML constructor — must be caught cleanly
+        md_bad_date = "---\nname: bad-date\ndate: 2026-02-30\n---\n# After Date\n\nStill indexed.\n"
+        chunks_d, summary_d = chunk_markdown(
+            md_bad_date, role="target", repo="demo", rel_path="skills/d/SKILL.md", tier=2,
+        )
+        self.assertEqual(summary_d["name"], "")
+        self.assertEqual(len(chunks_d), 1)
+        self.assertIn("Still indexed.", chunks_d[0]["text"])
+
+        # Circular YAML alias must not cause RecursionError
+        md_cycle = "---\nname: cyclic\nmetadata: &m\n  summary: ok\n  metadata: *m\n---\n# Cycle\n\nBody.\n"
+        meta_c, _, _ = _parse_frontmatter(md_cycle)
+        self.assertEqual(meta_c, {"name": "cyclic", "summary": "ok"})
+
+        # R2 P2 #4: schema hierarchy & strict scalar types:
+        # - metadata.name must NEVER overwrite top-level name (and must not populate name if absent)
+        # - list-typed values for scalar fields (name/description/summary) must be rejected
+        md_hierarchy = (
+            "---\n"
+            "name: top-level-name\n"
+            "description:\n"
+            "  - not\n"
+            "  - a scalar\n"
+            "metadata:\n"
+            "  name: nested-should-not-win\n"
+            "  summary: valid scalar summary\n"
+            "  summary_zh:\n"
+            "    - list\n"
+            "    - rejected\n"
+            "---\n"
+            "# Body\n"
+        )
+        meta_h, _, _ = _parse_frontmatter(md_hierarchy)
+        self.assertEqual(meta_h, {"name": "top-level-name", "summary": "valid scalar summary"})
+
+        md_nested_only_name = "---\nmetadata:\n  name: wrong-level\n---\n# Body\n"
+        meta_n, _, _ = _parse_frontmatter(md_nested_only_name)
+        self.assertNotIn("name", meta_n)
+
+        # R3 P2 #6: list-typed metadata.summary must NOT silently fall back to top-level summary
+        md_no_fallback = (
+            "---\n"
+            "name: strict-precedence\n"
+            "summary: top-level-fallback-must-not-leak\n"
+            "metadata:\n"
+            "  summary:\n"
+            "    - invalid\n"
+            "    - list\n"
+            "---\n"
+            "# Body\n"
+        )
+        meta_nf, _, _ = _parse_frontmatter(md_no_fallback)
+        self.assertEqual(meta_nf, {"name": "strict-precedence"})
+        self.assertNotIn("summary", meta_nf)

@@ -224,6 +224,108 @@ class CheckDocHygieneTests(unittest.TestCase):
             ok = self.run_cli("--repo", str(root), "--max-agent-lines", "20")
             self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
 
+    def test_nested_fences_and_odd_backtick_runs_parsed_via_commonmark(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "edge.md").write_text(
+                "\n".join(
+                    [
+                        "# Edge Cases",
+                        "",
+                        "````markdown",
+                        "```",
+                        "[still inside outer 4-backtick fence](docs/missing-nested.md)",
+                        "```",
+                        "````",
+                        "",
+                        "Odd backtick run ``contains ` [not-a-link](docs/missing-inline.md) `` then [real](guide.md).",
+                        "Unmatched ```triple ticks with [real broken](docs/truly-missing.md).",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            targets = [(f["target"], f["line"]) for f in data["findings"]]
+            self.assertEqual(targets, [("docs/truly-missing.md", 10)])
+
+    def test_indented_code_block_and_multiline_code_span_line_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "multiline.md").write_text(
+                "\n".join(
+                    [
+                        "# Multiline",
+                        "",
+                        "    [indented code block](docs/missing-indented.md)",
+                        "",
+                        "Span `scripts/missing_one.py` and",
+                        "`multi",
+                        "line` then [broken after](docs/missing-after.md).",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--check-code-citations", "--json")
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            got = {(f["kind"], f["target"], f["line"]) for f in data["findings"]}
+            self.assertEqual(
+                got,
+                {
+                    ("broken-code-citation", "scripts/missing_one.py", 5),
+                    ("broken-link", "docs/missing-after.md", 7),
+                },
+            )
+
+    def test_unused_duplicate_refs_multiline_title_lines_and_percent_encoded_literal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "refs.md").write_text(
+                "\n".join(
+                    [
+                        "# Refs and Line Accuracy",
+                        "",
+                        '![alt](guide.md',
+                        '"multiline',
+                        'title") [after-img](missing-after-img.md)',
+                        "",
+                        "<span",
+                        '  data-k="v">hi</span> [after-html](missing-after-html.md)',
+                        "",
+                        "Encoded literal [star](docs/%2A.md) and template [ph](docs/<topic>.md).",
+                        "",
+                        "[used][r1]",
+                        "",
+                        "[r1]: guide.md",
+                        "[r2]: unused-missing.md",
+                        "[r1]: dup-missing.md",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            got = {(f["target"], f["line"]) for f in data["findings"]}
+            self.assertEqual(
+                got,
+                {
+                    ("missing-after-img.md", 5),
+                    ("missing-after-html.md", 8),
+                    ("docs/%2A.md", 10),
+                    ("unused-missing.md", 15),
+                    ("dup-missing.md", 16),
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

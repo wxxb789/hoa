@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.13"
-# dependencies = ["pyyaml>=6"]
+# dependencies = ["pyyaml>=6", "markdown-it-py>=3"]
 # ///
 """Check every custom skill's SKILL.md frontmatter.
 

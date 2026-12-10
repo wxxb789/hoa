@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.13"
-# dependencies = []
+# dependencies = ["markdown-it-py>=3"]
 # ///
 """Universal document budget and relative citation existence guard.
 
@@ -30,6 +30,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
+from markdown_it import MarkdownIt
+
 DEFAULT_MAX_AGENT_LINES = 180
 DEFAULT_MAX_AGENT_BYTES = 12288
 DEFAULT_AGENT_FILES = ("AGENTS.md", "CLAUDE.md")
@@ -38,17 +40,41 @@ CONFIG_FILENAME = ".doc-hygiene.json"
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
-FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
-# Matches the start of a Markdown link or image `[label](` / `![label](`.
-# Destinations are parsed with balanced/escaped parenthesis scanning in `_iter_markdown_links`.
-MD_LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 # Explicit repo-relative file citation inside inline code (only when --check-code-citations is enabled).
 CODE_PATH_RE = re.compile(
     r"^(?:\./|\.\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|ts|tsx|js|jsx|sh|ps1|yaml|yml|toml|json|rs|go|rb|txt)$"
 )
 PLACEHOLDER_RE = re.compile(r"[<>*{}]|\.\.\.")
+
+
+def _make_markdown_parser() -> MarkdownIt:
+    """Build a CommonMark+table parser that preserves raw targets and exact inline source offsets."""
+    md = MarkdownIt("commonmark").enable("table")
+    # Keep raw link destinations un-percent-encoded so template placeholders (`<topic>`, `{x}`)
+    # remain distinguishable from percent-encoded literal filenames (`%2A`).
+    md.normalizeLink = lambda url: url
+
+    def _wrap_rule(rule_fn):
+        def _wrapped(state, silent):
+            start_pos = state.pos
+            before = len(state.tokens)
+            ok = rule_fn(state, silent)
+            if ok and not silent and len(state.tokens) > before:
+                for tok in state.tokens[before:]:
+                    if "src_pos" not in tok.meta:
+                        tok.meta["src_pos"] = start_pos
+            return ok
+        return _wrapped
+
+    for rule in md.inline.ruler.__rules__:
+        if rule.name in ("backticks", "link", "image", "autolink"):
+            rule.fn = _wrap_rule(rule.fn)
+    md.inline.ruler.__cache__ = None
+    return md
+
+
+_MD = _make_markdown_parser()
 
 
 @dataclass(frozen=True)
@@ -235,69 +261,68 @@ def _discover_scan_files(repo: Path, scan_paths: list[str]) -> list[Path]:
     return _dedupe_paths(found)
 
 
-def _strip_link_target(raw_target: str) -> str:
-    """Extract the URL/path portion from a Markdown link destination."""
-    s = raw_target.strip()
-    if not s:
-        return ""
-    if s.startswith("<"):
-        end = s.find(">")
-        if end != -1:
-            return s[1:end].strip()
-    # Strip optional title: `path/to/file.md "title"` or `path/to/file.md 'title'`
-    parts = s.split()
-    if not parts:
-        return ""
-    # Unescape backslash-escaped parentheses (`\(`, `\)`) inside Markdown destinations.
-    return parts[0].replace(r"\(", "(").replace(r"\)", ")")
+def _iter_markdown_citations(
+    text: str,
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """Parse Markdown via markdown-it-py and return (links, code_spans) as (1-based line, value)."""
+    links: list[tuple[int, str]] = []
+    code_spans: list[tuple[int, str]] = []
+    seen_ref_defs: set[tuple[int, str]] = set()
 
+    def _token_line(tok, base_line: int, raw: str) -> int:
+        pos = tok.meta.get("src_pos")
+        return base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
 
-def _iter_markdown_links(line: str) -> list[str]:
-    """Extract raw Markdown link destinations from a line, honoring balanced/escaped parentheses."""
-    targets: list[str] = []
-    pos = 0
-    n = len(line)
-    while pos < n:
-        match = MD_LINK_START_RE.search(line, pos)
-        if not match:
-            break
-        i = match.end()
-        if i >= n:
-            break
-        # Angle-bracket destination: `<path with (parens) or spaces>`
-        if line[i] == "<":
-            close_angle = line.find(">", i + 1)
-            if close_angle == -1:
-                pos = i
-                continue
-            close_paren = line.find(")", close_angle + 1)
-            if close_paren == -1:
-                pos = close_angle + 1
-                continue
-            targets.append(line[i:close_paren])
-            pos = close_paren + 1
+    def _walk_inline(children: list, base_line: int, raw: str) -> None:
+        for child in children:
+            ctype = child.type
+            if ctype == "code_inline":
+                code_spans.append((_token_line(child, base_line, raw), child.content))
+            elif ctype == "link_open":
+                href = str(child.attrGet("href") or "").strip()
+                if href:
+                    links.append((_token_line(child, base_line, raw), href))
+            elif ctype == "image":
+                img_line = _token_line(child, base_line, raw)
+                src = str(child.attrGet("src") or "").strip()
+                if src:
+                    links.append((img_line, src))
+                if child.children:
+                    _walk_inline(child.children, img_line, child.content or "")
+
+    env: dict[str, object] = {}
+    for token in _MD.parse(text, env):
+        if token.type != "inline" or not token.children:
             continue
+        base_line = (token.map[0] + 1) if token.map else 1
+        _walk_inline(token.children, base_line, token.content or "")
 
-        depth = 1
-        start = i
-        while i < n and depth > 0:
-            ch = line[i]
-            if ch == "\\" and i + 1 < n:
-                i += 2
+    # Also inspect link reference definitions (including unused and duplicate definitions).
+    refs = env.get("references")
+    if isinstance(refs, dict):
+        for ref in refs.values():
+            if not isinstance(ref, dict):
                 continue
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        if depth == 0:
-            targets.append(line[start:i])
-            pos = i + 1
-        else:
-            pos = start
-    return targets
+            href = str(ref.get("href") or "").strip()
+            ref_map = ref.get("map")
+            lineno = (ref_map[0] + 1) if isinstance(ref_map, list) and ref_map else 1
+            if href and (lineno, href) not in seen_ref_defs:
+                seen_ref_defs.add((lineno, href))
+                links.append((lineno, href))
+    dup_refs = env.get("duplicate_refs")
+    if isinstance(dup_refs, list):
+        for ref in dup_refs:
+            if not isinstance(ref, dict):
+                continue
+            href = str(ref.get("href") or "").strip()
+            ref_map = ref.get("map")
+            lineno = (ref_map[0] + 1) if isinstance(ref_map, list) and ref_map else 1
+            if href and (lineno, href) not in seen_ref_defs:
+                seen_ref_defs.add((lineno, href))
+                links.append((lineno, href))
+
+    links.sort(key=lambda item: (item[0], item[1]))
+    return links, code_spans
 
 
 def _is_external_or_anchor(target: str) -> bool:
@@ -355,36 +380,6 @@ def _resolve_relative_target(
     return candidate, rel
 
 
-def _iter_non_fenced_lines(text: str) -> list[tuple[int, str]]:
-    """Return (1-based line_number, line_text) for all lines outside fenced code blocks."""
-    out: list[tuple[int, str]] = []
-    fence_char: str | None = None
-    fence_len = 0
-
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        m = FENCE_RE.match(line)
-        if m:
-            marker = m.group(1)
-            ch = marker[0]
-            length = len(marker)
-            if fence_char is None:
-                fence_char = ch
-                fence_len = length
-                continue
-            if ch == fence_char and length >= fence_len and line.strip() == ch * len(line.strip()):
-                fence_char = None
-                fence_len = 0
-                continue
-        if fence_char is None:
-            out.append((lineno, line))
-    return out
-
-
-def _mask_inline_code(line: str) -> str:
-    """Replace inline code spans with spaces of equal length so Markdown links inside code are skipped."""
-    return INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
-
-
 def _check_doc_citations(
     repo: Path,
     scan_files: list[Path],
@@ -400,35 +395,35 @@ def _check_doc_citations(
     for path in scan_files:
         source_rel = _rel_posix(path, repo)
         text = path.read_text(encoding="utf-8", errors="replace")
-        for lineno, line in _iter_non_fenced_lines(text):
-            masked = _mask_inline_code(line)
-            for raw_dest in _iter_markdown_links(masked):
-                target = _strip_link_target(raw_dest)
-                if _is_external_or_anchor(target):
-                    continue
-                if PLACEHOLDER_RE.search(target):
-                    continue
-                candidate, target_rel = _resolve_relative_target(repo_resolved, path, target)
-                if candidate is None:
-                    continue
-                if target_rel is None:
-                    missing.append(("broken-link", source_rel, lineno, target, None))
-                elif not candidate.exists():
-                    missing.append(("broken-link", source_rel, lineno, target, target_rel))
+        links, code_spans = _iter_markdown_citations(text)
+        for lineno, target in links:
+            if _is_external_or_anchor(target):
+                continue
+            # Inspect the raw Markdown destination before percent-decoding so percent-encoded
+            # literal filenames (e.g. `%2A`) are verified while template placeholders (`<x>`, `*`) skip.
+            if PLACEHOLDER_RE.search(target):
+                continue
+            candidate, target_rel = _resolve_relative_target(repo_resolved, path, target)
+            if candidate is None:
+                continue
+            if target_rel is None:
+                missing.append(("broken-link", source_rel, lineno, target, None))
+            elif not candidate.exists():
+                missing.append(("broken-link", source_rel, lineno, target, target_rel))
 
-            if check_code_citations:
-                for cm in INLINE_CODE_RE.finditer(line):
-                    token = cm.group(2).strip()
-                    if not CODE_PATH_RE.match(token) or PLACEHOLDER_RE.search(token):
-                        continue
-                    candidate, target_rel = _resolve_relative_target(repo_resolved, path, token)
-                    if candidate is None or target_rel is None:
-                        continue
-                    # Also accept repo-root-relative citations (e.g. `scripts/foo.py` inside `docs/bar.md`).
-                    root_candidate = (repo_resolved / token.lstrip("./")).resolve()
-                    if candidate.exists() or root_candidate.exists():
-                        continue
-                    missing.append(("broken-code-citation", source_rel, lineno, token, target_rel))
+        if check_code_citations:
+            for lineno, raw_code in code_spans:
+                token = raw_code.strip()
+                if not CODE_PATH_RE.match(token) or PLACEHOLDER_RE.search(token):
+                    continue
+                candidate, target_rel = _resolve_relative_target(repo_resolved, path, token)
+                if candidate is None or target_rel is None:
+                    continue
+                # Also accept repo-root-relative citations (e.g. `scripts/foo.py` inside `docs/bar.md`).
+                root_candidate = (repo_resolved / token.lstrip("./")).resolve()
+                if candidate.exists() or root_candidate.exists():
+                    continue
+                missing.append(("broken-code-citation", source_rel, lineno, token, target_rel))
 
     ignored_rels: set[str] = set()
     if allow_gitignored and missing:

@@ -9,6 +9,8 @@ from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
+import yaml
+
 from ..history.redact import redact_text
 
 BASELINE_INDEX_VERSION = 1
@@ -27,7 +29,8 @@ _SKIP_DIR_NAMES = frozenset({
     "unfettered-skills", "archive", "plans", "specs",
 })
 _CORE_TOP_FILES = ("AGENTS.md", "CLAUDE.md")
-_FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
+_TOP_LEVEL_STR_KEYS = ("name", "description")
+_METADATA_STR_KEYS = ("summary", "summary_zh")
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
 _BACKTICK_RE = re.compile(r"`([^`\n]{2,80})`")
 _CLI_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_])--[a-z][a-z0-9-]{1,40}\b")
@@ -119,36 +122,65 @@ def tokenize_weighted(text: str) -> dict[str, float]:
     return weights
 
 
-def _parse_simple_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
-    """Parse flat/nested YAML scalar fields needed from SKILL.md without PyYAML dependency."""
-    match = _FRONTMATTER_RE.match(text)
-    if not match:
+def _parse_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
+    """Parse YAML frontmatter string fields from Markdown via yaml.safe_load.
+
+    Supports optional UTF-8 BOM, CRLF/LF line endings, empty frontmatter blocks, and full-line
+    `---` or `...` closing delimiters without treating `---Heading` as a delimiter.
+    """
+    raw = text.removeprefix("\ufeff")
+    lines = raw.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
         return {}, text, 1
+    close_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].rstrip("\r\n") in ("---", "..."):
+            close_idx = idx
+            break
+    if close_idx is None:
+        return {}, text, 1
+
+    fm_text = "".join(lines[1:close_idx])
+    body = "".join(lines[close_idx + 1 :])
+    body_start_line = close_idx + 2
+    if not fm_text.strip():
+        return {}, body, body_start_line
+
+    try:
+        loaded = yaml.safe_load(fm_text)
+    except (yaml.YAMLError, ValueError):
+        return {}, body, body_start_line
+    if not isinstance(loaded, dict):
+        return {}, body, body_start_line
+
     meta: dict[str, str] = {}
-    fm_block = match.group(1)
-    lines = fm_block.splitlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        m = re.match(r"^\s*([a-zA-Z0-9_-]+):\s*(.*)$", line)
-        if m:
-            key, val = m.group(1), m.group(2).strip()
-            if val in (">", ">-", "|", "|-"):
-                buf = []
-                i += 1
-                while i < len(lines) and (lines[i].startswith("  ") or not lines[i].strip()):
-                    if lines[i].strip():
-                        buf.append(lines[i].strip())
-                    i += 1
-                meta[key] = " ".join(buf)
-                continue
-            if val and not val.startswith(("#",)):
-                if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
-                    val = val[1:-1]
-                meta[key] = val
-        i += 1
-    body = text[match.end():]
-    body_start_line = text[: match.end()].count("\n") + 1
+
+    def _read_scalar_str(mapping: dict[object, object], key: str) -> str | None:
+        val = mapping.get(key)
+        if not isinstance(val, str):
+            return None
+        normalized = " ".join(val.split())
+        return normalized or None
+
+    # Enforce exact schema hierarchy and scalar string types:
+    # - `name` and `description` are read strictly at top level (never overwritten by nested keys).
+    # - `summary` and `summary_zh` are read from `metadata` when present; if a key is declared in
+    #   `metadata` with an invalid/non-scalar type, never silently fall back to top-level.
+    for key in _TOP_LEVEL_STR_KEYS:
+        val = _read_scalar_str(loaded, key)
+        if val is not None:
+            meta[key] = val
+
+    metadata = loaded.get("metadata")
+    metadata_dict = metadata if isinstance(metadata, dict) else None
+    for key in _METADATA_STR_KEYS:
+        if metadata_dict is not None and key in metadata_dict:
+            val = _read_scalar_str(metadata_dict, key)
+        else:
+            val = _read_scalar_str(loaded, key)
+        if val is not None:
+            meta[key] = val
+
     return meta, body, body_start_line
 
 
@@ -296,7 +328,7 @@ def chunk_markdown(
     max_chars: int = DEFAULT_CHUNK_MAX_CHARS,
 ) -> tuple[list[dict], dict]:
     """Chunk Markdown by headings without ever truncating tails; return (chunks, file_summary)."""
-    meta, body, body_start_line = _parse_simple_frontmatter(text)
+    meta, body, body_start_line = _parse_frontmatter(text)
     lines = body.splitlines()
     h1 = meta.get("name", "")
     h2 = ""

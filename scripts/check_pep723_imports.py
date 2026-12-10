@@ -37,6 +37,7 @@ DIST_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+")
 # Map normalized PyPI distribution names -> top-level import package names when they differ.
 DIST_TO_MODULES: dict[str, set[str]] = {
     "pyyaml": {"yaml"},
+    "markdown-it-py": {"markdown_it"},
     "pillow": {"PIL"},
     "beautifulsoup4": {"bs4"},
     "python-dateutil": {"dateutil"},

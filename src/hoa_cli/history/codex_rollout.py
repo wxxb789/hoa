@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from .redact import CODEX_FRAME_RE, EXIT_ERR_RE, RegexPatterns, matches_high_signal, redact_text
+from .redact import EXIT_ERR_RE, RegexPatterns, matches_high_signal, redact_text, strip_codex_frames
 from .sources import Scope, json_object, numbered_records, parse_with_cursor
 from .steps import (
     assistant_step,
@@ -42,7 +42,7 @@ def _codex_message(content: object, *, user: bool) -> str:
     else:
         return ""
     if user:
-        parts = [CODEX_FRAME_RE.sub("", part).strip() for part in parts]
+        parts = [strip_codex_frames(part).strip() for part in parts]
     return "\n".join(part for part in parts if part).strip()
 
 
