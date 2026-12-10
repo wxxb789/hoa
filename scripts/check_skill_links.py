@@ -105,6 +105,20 @@ WINDOWS_DIALECTS = POWERSHELL_DIALECTS | CMD_DIALECTS | frozenset({"windows"})
 POSIX_DIALECTS = frozenset({"sh", "bash", "zsh", "shell", "console", "fish"})
 SHELL_CMD_PREFIXES = frozenset({"env", "sudo", "command", "exec", "nohup", "time", "timeout",
                                 "if", "elif", "then", "else", "do", "while", "until", "!"})
+WRAPPER_VALUE_OPTIONS: dict[str, frozenset[str]] = {
+    "env": frozenset({
+        "-u", "--unset", "-C", "--chdir", "-S", "--split-string",
+        "--block-signal", "--default-signal", "--ignore-signal",
+    }),
+    "sudo": frozenset({
+        "-u", "--user", "-g", "--group", "-C", "--close-from", "-h", "--host",
+        "-p", "--prompt", "-r", "--role", "-t", "--type", "-D", "--chdir",
+        "-R", "--chroot", "-T", "--command-timeout", "-U", "--other-user",
+    }),
+    "timeout": frozenset({"-k", "--kill-after", "-s", "--signal"}),
+    "exec": frozenset({"-a"}),
+    "time": frozenset({"-f", "--format", "-o", "--output"}),
+}
 SHELL_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SHELL_SUBSHELL_START = re.compile(r"\$\(")
 WINDOWS_PATH_BACKSLASH = re.compile(r"[A-Za-z0-9_.-]\\[A-Za-z0-9_.-]")
@@ -377,8 +391,10 @@ def _strip_shell_comment(code: str, mode: str) -> str:
     (e.g. `# don't` or `@REM don't & ...`) cannot abort lexing of preceding commands.
 
     - POSIX / PowerShell / generic Windows: `#` starts a comment strictly when unquoted at token start.
-    - CMD: `REM` / `@REM` (followed by whitespace, delimiter, or EOL) or `::` at command start
-      comments out the rest of the line including `&`.
+    - PowerShell: also strips unquoted `<# ... #>` block comments.
+    - CMD: `REM` / `@REM` (followed by EOL or a cmd.exe separator/delimiter: whitespace, `&`, `|`,
+      `(`, `)`, `;`, `,`, `=`, `"`, `<`, `>`; never `.` or `/`) or `::` at command start comments
+      out the rest of the line including `&`.
     """
     n = len(code)
     i = 0
@@ -388,25 +404,40 @@ def _strip_shell_comment(code: str, mode: str) -> str:
     sep_chars = "|&()" if mode == "cmd" else "|;&()"
     at_cmd_start = True
     at_tok_start = True
+    out: list[str] = []
 
     while i < n:
         ch = code[i]
         if quote is not None:
             if esc_char and ch == esc_char and quote == '"' and mode in ("posix", "powershell") and i + 1 < n:
+                out.append(code[i : i + 2])
                 i += 2
                 continue
             if ch == quote:
                 quote = None
+            out.append(ch)
             i += 1
             at_tok_start = False
             at_cmd_start = False
             continue
 
+        # PowerShell `<# ... #>` block comment (unquoted).
+        if mode == "powershell" and code.startswith("<#", i):
+            close = code.find("#>", i + 2)
+            if close == -1:
+                break
+            out.append(" ")
+            i = close + 2
+            at_tok_start = True
+            continue
+
         if ch in " \t":
+            out.append(ch)
             i += 1
             at_tok_start = True
             continue
         if ch in sep_chars:
+            out.append(ch)
             i += 1
             at_tok_start = True
             at_cmd_start = True
@@ -414,34 +445,39 @@ def _strip_shell_comment(code: str, mode: str) -> str:
 
         if mode != "cmd":
             if at_tok_start and ch == "#":
-                return code[:i]
+                break
         elif at_cmd_start:
             rest = code[i:]
             if rest.startswith("::"):
-                return code[:i]
+                break
             low = rest.casefold()
-            if low.startswith("@rem") and (len(rest) == 4 or rest[4] in " \t.,;/="):
-                return code[:i]
-            if low.startswith("rem") and (len(rest) == 3 or rest[3] in " \t.,;/="):
-                return code[:i]
+            # Verified against native cmd.exe /d /c: REM/@REM comments out the rest of the line
+            # when followed by EOL or whitespace / `&|();,="<>` (NOT `.` or `/`, which execute `&`).
+            if low.startswith("@rem") and (len(rest) == 4 or rest[4] in ' \t&|();,="<>'):
+                break
+            if low.startswith("rem") and (len(rest) == 3 or rest[3] in ' \t&|();,="<>'):
+                break
 
         if esc_char and ch == esc_char and i + 1 < n:
+            out.append(code[i : i + 2])
             i += 2
             at_tok_start = False
             at_cmd_start = False
             continue
         if ch in quote_chars:
             quote = ch
+            out.append(ch)
             i += 1
             at_tok_start = False
             at_cmd_start = False
             continue
 
+        out.append(ch)
         i += 1
         at_tok_start = False
         at_cmd_start = False
 
-    return code
+    return "".join(out)
 
 
 def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
@@ -511,13 +547,26 @@ def _strip_command_prefixes(segment: list[str]) -> list[str]:
             i += 1
             continue
         if tok in SHELL_CMD_PREFIXES:
+            wrapper = tok
             i += 1
-            # Skip simple wrapper flags (e.g. `env -u FOO`, `timeout 10`).
-            if tok in ("env", "sudo", "timeout"):
-                while i < n and (segment[i].startswith("-") or SHELL_ASSIGN.match(segment[i])):
+            val_opts = WRAPPER_VALUE_OPTIONS.get(wrapper, frozenset())
+            while i < n:
+                cur = segment[i]
+                if cur == "--":
                     i += 1
-                if tok == "timeout" and i < n and re.match(r"^\d+(?:\.\d+)?[smhd]?$", segment[i]):
+                    break
+                if wrapper in ("env", "sudo") and SHELL_ASSIGN.match(cur):
                     i += 1
+                    continue
+                if cur.startswith("-") and cur != "-":
+                    if "=" not in cur and cur in val_opts:
+                        i += 2
+                    else:
+                        i += 1
+                    continue
+                break
+            if wrapper == "timeout" and i < n and re.match(r"^\d+(?:\.\d+)?[smhd]?$", segment[i]):
+                i += 1
             continue
         break
     return segment[i:]

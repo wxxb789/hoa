@@ -3,7 +3,7 @@
 import re
 from collections.abc import Sequence
 from datetime import datetime
-from html.parser import HTMLParser
+from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 from itertools import islice
 from pathlib import Path
 
@@ -30,9 +30,6 @@ HARNESS_FRAME_RE = re.compile(
 CODEX_FRAME_TAGS = frozenset({"INSTRUCTIONS", "environment_context"})
 OMP_REMINDER_TAGS = frozenset({"system-reminder", "system-notice"})
 _AGENTS_MD_HEADER_PREFIX = "# AGENTS.md instructions"
-_ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
-_GENERIC_HTML_TAG_RE = re.compile(r"</?([A-Za-z][A-Za-z0-9:._-]*)(?=[\s/>])")
-_HTML_RAWTEXT_TAGS = frozenset({"script", "style"})
 
 
 def _make_code_mask_md() -> MarkdownIt:
@@ -71,26 +68,12 @@ def _make_code_mask_md() -> MarkdownIt:
         tok.meta["comment_end_col"] = close_end - state.bMarks[close_line]
         return True
 
-    def _closed_comment_inline(state, silent: bool) -> bool:
-        pos = state.pos
-        if not state.src.startswith("<!--", pos):
-            return False
-        end = state.src.find("-->", pos + 4, state.posMax)
-        if end == -1:
-            return False
-        if not silent:
-            tok = state.push("html_comment_inline", "", 0)
-            tok.content = state.src[pos : end + 3]
-        state.pos = end + 3
-        return True
-
     md.block.ruler.before(
         "fence",
         "html_comment_block",
         _closed_comment_block,
         {"alt": ["paragraph", "reference", "blockquote"]},
     )
-    md.inline.ruler.before("backticks", "html_comment_inline", _closed_comment_inline)
     return md
 
 
@@ -103,26 +86,81 @@ HIGH_SIGNAL_CMD_RE = re.compile(
 
 
 class _FrameTagScanner(HTMLParser):
-    """Collect exact character spans of named XML/HTML frame tags using stdlib HTMLParser."""
+    """Collect exact-case frame tag spans and closed HTML comments using stdlib HTMLParser.
 
-    def __init__(self, target_tags: frozenset[str], masked_text: str) -> None:
+    Relies on HTMLParser's own HTML5 tokenization for comments, quoted/unquoted attributes, and
+    `<script>`/`<style>` CDATA regions while safely handling malformed `<![...]` marked sections,
+    unclosed comments, unclosed CDATA tags, and malformed non-frame tags before a frame opener.
+    """
+
+    def __init__(self, target_tags: frozenset[str], text: str) -> None:
         super().__init__(convert_charrefs=False)
+        self._targets_exact = target_tags
         self._targets_lower = frozenset(tag.casefold() for tag in target_tags)
-        self._text = masked_text
+        self._text = text
         # HTMLParser.getpos() counts line breaks strictly by '\n' (LF).
-        self._line_offsets = _lf_line_offsets(masked_text)
+        self._line_offsets = _lf_line_offsets(text)
         self.events: list[tuple[str, str, int, int]] = []
+        self.closed_comments: list[tuple[int, int]] = []
 
     def _offset(self) -> int:
         line, col = self.getpos()
         return self._line_offsets[line - 1] + col
 
+    def parse_marked_section(self, i: int, report: int = 1) -> int:
+        try:
+            return super().parse_marked_section(i, report=report)
+        except AssertionError:
+            # Malformed `<![lorem]>` marked section: advance past `<!` without aborting parse.
+            return i + 2
+
+    def parse_comment(self, i: int, report: bool = True) -> int:
+        k = super().parse_comment(i, report=report)
+        if k < 0:
+            # Unclosed `<!--` must not swallow subsequent real frame openers.
+            return i + 4
+        if report:
+            self.closed_comments.append((i, k))
+        return k
+
+    def parse_starttag(self, i: int) -> int:
+        endpos = self.check_for_whole_start_tag(i)
+        if endpos > i:
+            raw = self.rawdata[i:endpos]
+            m = tagfind_tolerant.match(raw, 1)
+            if m and m.group(1) not in self._targets_exact:
+                # Use HTMLParser's own attribute tokenizer: if an unclosed non-frame start tag
+                # (e.g. `<div class=unclosed\n<INSTRUCTIONS>`) swallowed an unquoted `<`, skip
+                # past just `<` so HTMLParser still parses the real frame tag after it.
+                k = m.end()
+                while k < len(raw):
+                    am = attrfind_tolerant.match(raw, k)
+                    if not am:
+                        break
+                    aname, aval = am.group(1), am.group(3)
+                    aval_unquoted = aval is not None and not (
+                        len(aval) >= 2 and aval[0] in ('"', "'") and aval[0] == aval[-1]
+                    )
+                    if "<" in aname or (aval_unquoted and "<" in aval):
+                        self.handle_data("<")
+                        return i + 1
+                    k = am.end()
+        return super().parse_starttag(i)
+
+    def set_cdata_mode(self, elem: str, *, escapable: bool = False) -> None:
+        # Only enter rawtext/CDATA mode when a matching closing tag actually exists ahead;
+        # an unclosed `<script>` example inside a frame must not swallow `</INSTRUCTIONS>`.
+        elem_low = elem.lower()
+        close_re = re.compile(rf"</{re.escape(elem_low)}[\s>/]", re.IGNORECASE)
+        if close_re.search(self._text, self._offset() + 1):
+            super().set_cdata_mode(elem, escapable=escapable)
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        low = tag.casefold()
-        if low in self._targets_lower:
+        raw = self.get_starttag_text() or ""
+        m = tagfind_tolerant.match(raw, 1)
+        if m and m.group(1) in self._targets_exact:
             start = self._offset()
-            raw = self.get_starttag_text() or f"<{tag}>"
-            self.events.append(("start", low, start, start + len(raw)))
+            self.events.append(("start", m.group(1).casefold(), start, start + len(raw)))
 
     def handle_endtag(self, tag: str) -> None:
         low = tag.casefold()
@@ -130,7 +168,10 @@ class _FrameTagScanner(HTMLParser):
             start = self._offset()
             gt = self._text.find(">", start)
             end = (gt + 1) if gt != -1 else start + len(f"</{tag}>")
-            self.events.append(("end", low, start, end))
+            raw = self._text[start:end]
+            m = tagfind_tolerant.match(raw, 2)
+            if m and m.group(1) in self._targets_exact:
+                self.events.append(("end", m.group(1).casefold(), start, end))
 
 
 def _lf_line_offsets(text: str) -> list[int]:
@@ -158,6 +199,29 @@ def _lf_line_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _is_standalone_start_frame_line(body: str, target_tags: frozenset[str]) -> bool:
+    """True iff `body` is 0..3 leading spaces + one complete target start tag parsed by HTMLParser."""
+    stripped = body.lstrip(" ")
+    if len(body) - len(stripped) > 3 or not stripped.startswith("<"):
+        return False
+    scanner = _FrameTagScanner(target_tags, stripped)
+    scanner.feed(stripped)
+    scanner.close()
+    if len(scanner.events) != 1:
+        return False
+    kind, _, start, end = scanner.events[0]
+    return kind == "start" and start == 0 and not stripped[end:].strip(" \t\r")
+
+
+def _is_escaped_at(seg: str, idx: int) -> bool:
+    bs = 0
+    k = idx - 1
+    while k >= 0 and seg[k] == "\\":
+        bs += 1
+        k -= 1
+    return (bs % 2) == 1
+
+
 def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
     """Replace CommonMark fenced blocks, indented code blocks, and inline code spans with spaces.
 
@@ -176,61 +240,48 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
     if not line_spans:
         return text
 
-    tag_alt = "|".join(re.escape(tag) for tag in sorted(target_tags, key=len, reverse=True))
-    start_tag_re = re.compile(rf"<(?:{tag_alt})(?=[\s/>])")
-
-    def _is_standalone_start_frame_line(body: str) -> bool:
-        """True iff `body` is 0..3 leading spaces + one complete target start tag (respecting
-        quoted attributes that may contain `>`) + optional trailing whitespace."""
-        stripped = body.lstrip(" ")
-        if len(body) - len(stripped) > 3:
-            return False
-        m = start_tag_re.match(stripped)
-        if not m:
-            return False
-        idx = m.end()
-        n = len(stripped)
-        quote: str | None = None
-        while idx < n:
-            ch = stripped[idx]
-            if quote is not None:
-                if ch == quote:
-                    quote = None
-            else:
-                if ch in ('"', "'"):
-                    quote = ch
-                elif ch == ">":
-                    return not stripped[idx + 1 :].strip(" \t\r")
-            idx += 1
-        return False
-
-    def _is_escaped_at(seg: str, idx: int) -> bool:
-        bs = 0
-        k = idx - 1
-        while k >= 0 and seg[k] == "\\":
-            bs += 1
-            k -= 1
-        return (bs % 2) == 1
-
-    parse_lines: list[str] = []
-    prev_starts_block = True
-    for start, end in line_spans:
-        raw_line = text[start:end]
+    def _norm_line(raw_line: str) -> str:
         has_nl = raw_line.endswith("\n")
         body = raw_line[:-1] if has_nl else raw_line
-        if prev_starts_block and _is_standalone_start_frame_line(body):
-            parse_lines.append("\n" if has_nl else "")
-            prev_starts_block = True
-            continue
         # Keep CRLF line endings intact but neutralize bare CR so markdown-it-py line indices
         # stay 1-to-1 with LF line offsets.
         if body.endswith("\r"):
             clean = body[:-1].replace("\r", " ") + "\r"
         else:
             clean = body.replace("\r", " ")
-        parse_lines.append(clean + ("\n" if has_nl else ""))
-        prev_starts_block = (not body.strip()) or bool(_ATX_HEADING_RE.match(body))
-    parse_src = "".join(parse_lines)
+        return clean + ("\n" if has_nl else "")
+
+    base_lines = [_norm_line(text[s:e]) for s, e in line_spans]
+    # First parse discovers block boundaries (including closed code fences, headings, thematic
+    # breaks, and closed block comments) so a standalone `<INSTRUCTIONS ...>` line immediately
+    # after a closed code fence is recognized as a block opener for indented code detection.
+    first_tokens = _CODE_MASK_MD.parse("".join(base_lines))
+    block_end_lines: set[int] = {0}
+    in_code_lines: set[int] = set()
+    for tok in first_tokens:
+        if tok.type in ("fence", "code_block", "html_comment_block", "heading_open", "heading_close", "hr") and tok.map:
+            block_end_lines.add(tok.map[1])
+            if tok.type in ("fence", "code_block"):
+                in_code_lines.update(range(tok.map[0], tok.map[1]))
+
+    parse_lines = list(base_lines)
+    blanked_any = False
+    prev_is_boundary = True
+    for line_idx, (start, end) in enumerate(line_spans):
+        if line_idx in in_code_lines:
+            prev_is_boundary = (line_idx + 1) in block_end_lines
+            continue
+        raw_line = text[start:end]
+        has_nl = raw_line.endswith("\n")
+        body = raw_line[:-1] if has_nl else raw_line
+        if (prev_is_boundary or line_idx in block_end_lines) and _is_standalone_start_frame_line(body, target_tags):
+            parse_lines[line_idx] = "\n" if has_nl else ""
+            blanked_any = True
+            prev_is_boundary = True
+            continue
+        prev_is_boundary = (not body.strip()) or ((line_idx + 1) in block_end_lines)
+
+    tokens = _CODE_MASK_MD.parse("".join(parse_lines)) if blanked_any else first_tokens
 
     chars = list(text)
 
@@ -244,7 +295,7 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
         l1 = max(l0 + 1, min(l1, len(line_spans)))
         return line_spans[l0][0], line_spans[l1 - 1][1]
 
-    for tok in _CODE_MASK_MD.parse(parse_src):
+    for tok in tokens:
         if tok.type in ("fence", "code_block") and tok.map:
             s, e = _span_for_lines(tok.map[0], tok.map[1])
             _blank(s, e)
@@ -258,19 +309,20 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
             # `inline` tokens, so backtick runs never pair across block or heading boundaries.
             s, e = _span_for_lines(tok.map[0], tok.map[1])
             seg = "".join(chars[s:e])
-            if "`" not in seg and "<!--" not in seg:
+            if "`" not in seg:
                 continue
+            # Let stdlib HTMLParser find real closed inline comments (never matching `<!--` inside
+            # an HTML attribute like `<span title="<!--">`) so backticks in comments don't open code.
+            if "<!--" in seg:
+                inline_html = _FrameTagScanner(target_tags, seg)
+                inline_html.feed(seg)
+                inline_html.close()
+                for cs, ce in inline_html.closed_comments:
+                    _blank(s + cs, s + ce)
+                seg = "".join(chars[s:e])
             i = 0
             seg_len = len(seg)
             while i < seg_len:
-                # Closed inline HTML comments must be masked before inline backticks so backticks
-                # or fence markers inside `<!-- ... -->` cannot open code spans.
-                if seg.startswith("<!--", i):
-                    end_c = seg.find("-->", i + 4)
-                    if end_c != -1:
-                        _blank(s + i, s + end_c + 3)
-                        i = end_c + 3
-                        continue
                 if seg[i] != "`":
                     i += 1
                     continue
@@ -304,103 +356,6 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
     return "".join(chars)
 
 
-def _isolate_frame_tags(text: str, target_tags: frozenset[str]) -> str:
-    """Mask HTML comments, non-frame HTML tags (including quoted attributes), rawtext elements,
-    and bogus declarations so only real exact-case frame tags reach HTMLParser.
-
-    Preserves exact string length and every `\\n` offset.
-    """
-    tag_alt = "|".join(re.escape(tag) for tag in sorted(target_tags, key=len, reverse=True))
-    target_start_re = re.compile(rf"<(?:{tag_alt})(?=[\s/>])")
-    target_end_re = re.compile(rf"</(?:{tag_alt})(?=[\s>])")
-    chars = list(text)
-    n = len(text)
-
-    def _blank(start: int, end: int) -> None:
-        for idx in range(start, end):
-            if chars[idx] != "\n":
-                chars[idx] = " "
-
-    def _find_tag_end(start_after_name: int, *, stop_at_unquoted_lt: bool = False) -> int:
-        idx = start_after_name
-        quote: str | None = None
-        while idx < n:
-            ch = text[idx]
-            if quote is not None:
-                if ch == quote:
-                    quote = None
-            else:
-                if ch in ('"', "'"):
-                    quote = ch
-                elif ch == "<" and stop_at_unquoted_lt:
-                    return -1
-                elif ch == ">":
-                    return idx + 1
-            idx += 1
-        return -1
-
-    pos = 0
-    while pos < n:
-        idx = text.find("<", pos)
-        if idx == -1:
-            break
-        # 1. Closed HTML comment `<!-- ... -->` only; an unclosed `<!--` neutralizes just its own
-        #    `<` so it never swallows subsequent real frame openers.
-        if text.startswith("<!--", idx):
-            end = text.find("-->", idx + 4)
-            if end != -1:
-                _blank(idx, end + 3)
-                pos = end + 3
-            else:
-                _blank(idx, idx + 1)
-                pos = idx + 1
-            continue
-        # 2. Exact-case target start tag (keep intact; advance past its closing `>` respecting quotes).
-        m = target_start_re.match(text, idx)
-        if m:
-            end = _find_tag_end(m.end())
-            if end != -1:
-                pos = end
-                continue
-            _blank(idx, idx + 1)
-            pos = idx + 1
-            continue
-        # 3. Exact-case target end tag.
-        m = target_end_re.match(text, idx)
-        if m:
-            end = _find_tag_end(m.end(), stop_at_unquoted_lt=True)
-            if end != -1:
-                pos = end
-                continue
-            _blank(idx, idx + 1)
-            pos = idx + 1
-            continue
-        # 4. Non-frame HTML tag: stop if an unquoted `<` appears (malformed `<div\n<INSTRUCTIONS>`)
-        #    so malformed tags never swallow subsequent real frame openers.
-        m = _GENERIC_HTML_TAG_RE.match(text, idx)
-        if m:
-            end = _find_tag_end(m.end(), stop_at_unquoted_lt=True)
-            if end != -1:
-                tag_name = m.group(1).casefold()
-                is_open = not text.startswith("</", idx)
-                is_self_close = text[end - 2 : end] == "/>"
-                if is_open and not is_self_close and tag_name in _HTML_RAWTEXT_TAGS:
-                    close_re = re.compile(rf"</{re.escape(tag_name)}\s*>", re.IGNORECASE)
-                    cm = close_re.search(text, end)
-                    if cm:
-                        _blank(idx, cm.end())
-                        pos = cm.end()
-                        continue
-                _blank(idx, end)
-                pos = end
-                continue
-        # 5. Any declaration/PI/bogus/math `<` (e.g. `<![lorem]>`, `a < b`).
-        _blank(idx, idx + 1)
-        pos = idx + 1
-
-    return "".join(chars)
-
-
 def _find_tagged_frame_ranges(
     text: str,
     target_tags: frozenset[str],
@@ -411,7 +366,7 @@ def _find_tagged_frame_ranges(
     """Find exact (tag_lower, start, end) spans of target frames via masked HTMLParser depth tracking."""
     if not text or "<" not in text:
         return []
-    masked = _isolate_frame_tags(_mask_markdown_code(text, target_tags), target_tags)
+    masked = _mask_markdown_code(text, target_tags)
     if "<" not in masked:
         return []
 

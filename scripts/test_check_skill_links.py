@@ -423,6 +423,45 @@ class CheckSkillLinksTests(unittest.TestCase):
         # Line 19: whitespace-only fence info (` ```   `) must NOT raise IndexError and still checks body
         self.assertTrue(any("SKILL.md:19: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
 
+    def test_r4_cmd_rem_rules_powershell_block_comments_and_wrapper_value_flags(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```cmd",
+                    r"@REM&python scripts\run.py",
+                    r"REM. & python scripts\run.py",
+                    "```",
+                    "",
+                    "```powershell",
+                    r"python scripts\run.py <# don't skip this #>",
+                    r"<# can't break #> python scripts\run.py",
+                    "```",
+                    "",
+                    "```bash",
+                    "env -u FOO python3 scripts/run.py",
+                    "sudo -u nobody python3 scripts/run.py",
+                    "timeout -s TERM 10s python3 scripts/run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 5: `@REM&python ...` is a comment in native cmd.exe, must NOT flag
+        self.assertFalse(any("SKILL.md:5:" in l for l in lines), out)
+        # Line 6: `REM. & python ...` runs `python` in native cmd.exe, MUST flag
+        self.assertTrue(any("SKILL.md:6: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 10 & 11: PowerShell `<# don't ... #>` block comments stripped before lexing, MUST flag both
+        self.assertTrue(any("SKILL.md:10: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:11: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 15, 16, 17: wrapper value-taking options skipped cleanly, MUST flag all three
+        self.assertTrue(any("SKILL.md:15: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:16: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:17: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+
 
 if __name__ == "__main__":
     unittest.main()

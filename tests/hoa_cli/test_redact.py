@@ -1,0 +1,200 @@
+"""Targeted regression tests for transcript frame redaction in hoa_cli.history.redact."""
+from __future__ import annotations
+
+import unittest
+
+from hoa_cli.history.redact import strip_codex_frames, strip_omp_reminders
+
+
+class FrameRedactionTests(unittest.TestCase):
+    def test_edge_cases_multiline_code_blockquote_unicode_html_headers_unclosed(self) -> None:
+        # Multiline inline code and blockquote fenced code containing closing tag must not leak tail
+        multiline_and_bq = (
+            "<INSTRUCTIONS>\n"
+            "Inline span `first line\n</INSTRUCTIONS>\nsecond line`\n"
+            "> ```xml\n"
+            "> </INSTRUCTIONS>\n"
+            "> ```\n"
+            "SECRET_AFTER_BQ_AND_MULTILINE\n"
+            "</INSTRUCTIONS>\n"
+            "Prompt with literal `<INSTRUCTIONS>` opening tag kept intact."
+        )
+        self.assertEqual(
+            strip_codex_frames(multiline_and_bq).strip(),
+            "Prompt with literal `<INSTRUCTIONS>` opening tag kept intact.",
+        )
+
+        # Exact case sensitivity: lowercase <instructions> in user prose is not a Codex frame
+        lowercase_prose = "Explain <instructions>demo</instructions> to me."
+        self.assertEqual(strip_codex_frames(lowercase_prose), lowercase_prose)
+
+        # Non-frame HTML (<script>, <style>, <![lorem]>) cannot hijack HTMLParser or crash
+        tricky_html = (
+            "<![lorem]>\n"
+            "<INSTRUCTIONS>\n"
+            "<script>var s = 1;</script>\n"
+            "<script>unclosed_script\n"
+            "<style>body {}</style>\n"
+            "SECRET_INSIDE_SCRIPT\n"
+            "</INSTRUCTIONS>\n"
+            "Clean user text"
+        )
+        self.assertEqual(strip_codex_frames(tricky_html).strip(), "<![lorem]>\n\nClean user text")
+
+        # U+2028 line separator and bare CR must not shift HTMLParser LF offsets
+        unicode_ls = "<INSTRUCTIONS>SECRET_A\u2028SECRET_B\rSECRET_C</INSTRUCTIONS>\nKeep user text"
+        self.assertEqual(strip_codex_frames(unicode_ls).strip(), "Keep user text")
+
+        # Repeated `# AGENTS.md instructions` headers + attributed `<INSTRUCTIONS ...>`
+        repeated_headers = (
+            "# AGENTS.md instructions\n\n"
+            '<INSTRUCTIONS source="repo">\n'
+            "SECRET_FRAMED\n"
+            "</INSTRUCTIONS>\n"
+            "Keep middle text\n"
+            "# AGENTS.md instructions\n"
+            "SECRET_LEGACY_TAIL"
+        )
+        self.assertEqual(strip_codex_frames(repeated_headers).strip(), "Keep middle text")
+
+        # Unclosed OMP frame strips private body through EOF
+        unclosed_omp = "Prefix\n<system-reminder>PRIVATE_UNCLOSED_BODY\nMORE_SECRET"
+        self.assertEqual(strip_omp_reminders(unclosed_omp).strip(), "Prefix")
+
+        # Unclosed OMP <system-reminder> with embedded `<![lorem]>` does not crash and still strips
+        unclosed_omp_decl = "<system-reminder><![lorem]>SECRET_BODY"
+        self.assertEqual(strip_omp_reminders(unclosed_omp_decl).strip(), "")
+
+    def test_commonmark_indented_list_heading_and_html_comment_attribute_guards(self) -> None:
+        # Indented code block (immediate & blank-line) and list-nested fence/indented code
+        list_and_indented = (
+            "<INSTRUCTIONS>\n"
+            "    </INSTRUCTIONS>\n"
+            "- item with fenced code:\n"
+            "  ```xml\n"
+            "  </INSTRUCTIONS>\n"
+            "  ```\n"
+            "- item with indented code:\n\n"
+            "      </INSTRUCTIONS>\n"
+            "SECRET_MUST_NOT_LEAK\n"
+            "</INSTRUCTIONS>\n"
+            "Clean prompt"
+        )
+        self.assertEqual(strip_codex_frames(list_and_indented).strip(), "Clean prompt")
+
+        # Lone backtick before ATX heading must NOT pair across heading boundary and mask real frame
+        heading_boundary = (
+            "Intro with lone `\n"
+            "# Heading\n"
+            "<INSTRUCTIONS>SECRET_AFTER_HEADING</INSTRUCTIONS>\n"
+            "Trailing prose with lone `"
+        )
+        stripped = strip_codex_frames(heading_boundary)
+        self.assertNotIn("SECRET_AFTER_HEADING", stripped)
+        self.assertIn("Intro with lone `", stripped)
+        self.assertIn("Trailing prose with lone `", stripped)
+
+        # Closing tags inside HTML comments and quoted HTML attributes must NOT close frames
+        html_comment_and_attrs = (
+            "<INSTRUCTIONS>\n"
+            "<!-- </INSTRUCTIONS> -->\n"
+            '<div title="</INSTRUCTIONS>" data-x=\'</INSTRUCTIONS>\'>body</div>\n'
+            '<script>var close = "</INSTRUCTIONS>";</script>\n'
+            "SECRET_AFTER_COMMENT_AND_ATTR\n"
+            "</INSTRUCTIONS>\n"
+            '<div title="<INSTRUCTIONS>">Visible user HTML</div>'
+        )
+        self.assertEqual(
+            strip_codex_frames(html_comment_and_attrs).strip(),
+            '<div title="<INSTRUCTIONS>">Visible user HTML</div>',
+        )
+
+        # Same HTML comment/attribute protection for OMP <system-reminder>
+        omp_comment_attr = (
+            '<system-reminder><!-- </system-reminder> --><span title="</system-reminder>">'
+            "SECRET_OMP_TAIL</system-reminder>\n"
+            "Visible OMP user prompt"
+        )
+        self.assertEqual(strip_omp_reminders(omp_comment_attr).strip(), "Visible OMP user prompt")
+
+    def test_escaped_backticks_quoted_gt_malformed_tags_and_comment_fences(self) -> None:
+        # Escaped backtick (`\``) must NOT pair with a later backtick and mask a real frame
+        escaped_bt = (
+            r"Mention \` escaped tick" + "\n"
+            "<INSTRUCTIONS>SECRET_ESCAPED_BT</INSTRUCTIONS>\n"
+            "Later lone ` backtick"
+        )
+        got_bt = strip_codex_frames(escaped_bt)
+        self.assertNotIn("SECRET_ESCAPED_BT", got_bt)
+        self.assertIn(r"Mention \` escaped tick", got_bt)
+        self.assertIn("Later lone ` backtick", got_bt)
+
+        # Opener with quoted `>` attribute followed immediately by indented pseudo-closer
+        quoted_gt = (
+            '<INSTRUCTIONS title="a>b">\n'
+            "    </INSTRUCTIONS>\n"
+            "SECRET_QUOTED_GT_TAIL\n"
+            "</INSTRUCTIONS>\n"
+            "Visible after quoted gt"
+        )
+        self.assertEqual(strip_codex_frames(quoted_gt).strip(), "Visible after quoted gt")
+
+        # Malformed `<div` and unclosed `<!--` before real frame opener must NOT swallow it
+        malformed_div = "<div class=unclosed\n<INSTRUCTIONS>SECRET_AFTER_BAD_DIV</INSTRUCTIONS>\nKeep div"
+        self.assertNotIn("SECRET_AFTER_BAD_DIV", strip_codex_frames(malformed_div))
+        self.assertIn("Keep div", strip_codex_frames(malformed_div))
+
+        unclosed_comment = "<!-- unclosed comment\n<INSTRUCTIONS>SECRET_AFTER_UNCLOSED_COMMENT</INSTRUCTIONS>\nKeep cmt"
+        self.assertNotIn("SECRET_AFTER_UNCLOSED_COMMENT", strip_codex_frames(unclosed_comment))
+        self.assertIn("Keep cmt", strip_codex_frames(unclosed_comment))
+
+        # Fence marker inside closed HTML comment must NOT start a fence masking a real frame
+        comment_fence_single = "<!-- ``` -->\n<INSTRUCTIONS>SECRET_AFTER_CMT_FENCE</INSTRUCTIONS>\nKeep single"
+        self.assertEqual(strip_codex_frames(comment_fence_single).strip(), "<!-- ``` -->\n\nKeep single")
+
+        comment_fence_multi = "<!--\n```\n-->\n<system-reminder>SECRET_OMP_CMT_FENCE</system-reminder>\nKeep multi"
+        self.assertNotIn("SECRET_OMP_CMT_FENCE", strip_omp_reminders(comment_fence_multi))
+        self.assertIn("Keep multi", strip_omp_reminders(comment_fence_multi))
+
+    def test_post_fence_opener_attr_comment_and_unquoted_apostrophe(self) -> None:
+        # Standalone <INSTRUCTIONS title="a>b"> immediately after a closed code fence
+        # must be recognized as a block opener so an indented pseudo-closer does not leak the tail.
+        post_fence = (
+            "```txt\n"
+            "prior fenced block\n"
+            "```\n"
+            '<INSTRUCTIONS title="a>b">\n'
+            "    </INSTRUCTIONS>\n"
+            "SECRET_AFTER_FENCE_AND_INDENT\n"
+            "</INSTRUCTIONS>\n"
+            "Visible post-fence prompt"
+        )
+        got_pf = strip_codex_frames(post_fence)
+        self.assertNotIn("SECRET_AFTER_FENCE_AND_INDENT", got_pf)
+        self.assertIn("Visible post-fence prompt", got_pf)
+        self.assertIn("prior fenced block", got_pf)
+
+        # `<!--` inside `<span title="<!--">` is an attribute value, NOT a comment opener,
+        # so a real frame between it and a later `-->` must still be redacted.
+        attr_comment = (
+            '<span title="<!--">hello</span>\n'
+            "<INSTRUCTIONS>SECRET_BETWEEN_ATTR_AND_END</INSTRUCTIONS>\n"
+            "<!-- trailing comment -->\n"
+            "Keep after attr comment"
+        )
+        got_ac = strip_codex_frames(attr_comment)
+        self.assertNotIn("SECRET_BETWEEN_ATTR_AND_END", got_ac)
+        self.assertIn('<span title="<!--">hello</span>', got_ac)
+        self.assertIn("Keep after attr comment", got_ac)
+
+        # Apostrophe in unquoted attribute value `O'Brien` must NOT open a string quote
+        # and swallow a real frame up to a later `User's text >`.
+        unquoted_apos = (
+            "<div data-author=O'Brien>hi</div>\n"
+            "<INSTRUCTIONS>SECRET_AFTER_UNQUOTED_APOS</INSTRUCTIONS>\n"
+            "User's text > Keep after O'Brien"
+        )
+        got_ua = strip_codex_frames(unquoted_apos)
+        self.assertNotIn("SECRET_AFTER_UNQUOTED_APOS", got_ua)
+        self.assertIn("<div data-author=O'Brien>hi</div>", got_ua)
+        self.assertIn("User's text > Keep after O'Brien", got_ua)
