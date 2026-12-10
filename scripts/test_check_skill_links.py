@@ -716,6 +716,29 @@ class CheckSkillLinksTests(unittest.TestCase):
             hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
             self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
 
+    def test_r14_powershell_curly_quotes_after_unary_operators(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    "$r = !\u201cstr\u201d<# python scripts\\run.py #>; python scripts\\run.py",
+                    "$r = !\u201cstr\u201d+<# python scripts\\run.py #>2; python scripts\\run.py",
+                    "$r = !\u2018str\u2019+<# python scripts\\run.py #>2; python scripts\\run.py",
+                    "$r = +\u201c1\u201d+<# python scripts\\run.py #>2; python scripts\\run.py",
+                    "$r = -\u20181\u2019+<# python scripts\\run.py #>2; python scripts\\run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        for ln in (5, 6, 7, 8, 9):
+            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
+            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
+
     def test_r12_powershell_unary_operators_stay_in_expression_mode(self):
         self.skill(
             "tool",

@@ -657,3 +657,51 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_CACHE", got_cache)
         self.assertIn("KeepCache", got_cache)
         self.assertLessEqual(spy.call_count, 3, f"expected O(1) cached closer probes, got {spy.call_count}")
+
+    def test_r14_malformed_endtag_unquoted_lt_and_repeated_incomplete_script_endtag_linear(self) -> None:
+        import time
+
+        # R14 P1 #1: unquoted `<` inside malformed `</textarea class=oops\n<b>` MUST NOT close RCDATA
+        # prematurely and let a following `</INSTRUCTIONS>` inside `<textarea>` end the enclosing frame.
+        malformed_endtag = (
+            "<INSTRUCTIONS>\n"
+            "<textarea>\n"
+            "</textarea class=oops\n"
+            "<b>\n"
+            "</INSTRUCTIONS>\n"
+            "</textarea>\n"
+            "SECRET_AFTER_MALFORMED_ENDTAG\n"
+            "</INSTRUCTIONS>\n"
+            "KeepMalformedEndtag"
+        )
+        got_me = strip_codex_frames(malformed_endtag)
+        self.assertNotIn("SECRET_AFTER_MALFORMED_ENDTAG", got_me, got_me)
+        self.assertEqual(got_me.strip(), "KeepMalformedEndtag")
+
+        # Also check unquoted `<` glued directly inside attribute name/value (`</textarea a<b=">">`).
+        glued_lt = (
+            "<INSTRUCTIONS>\n"
+            "<textarea>\n"
+            '</textarea a<b=">">\n'
+            "</INSTRUCTIONS>\n"
+            "</textarea>\n"
+            "SECRET_AFTER_GLUED_LT\n"
+            "</INSTRUCTIONS>\n"
+            "KeepGluedLt"
+        )
+        got_gl = strip_codex_frames(glued_lt)
+        self.assertNotIn("SECRET_AFTER_GLUED_LT", got_gl, got_gl)
+        self.assertEqual(got_gl.strip(), "KeepGluedLt")
+
+        # R14 P2 #2: 2,000 repeated incomplete `</script /` must NOT rescan quadratically.
+        repeated_incomplete = (
+            "<script>\n"
+            + ("</script /\n" * 2000)
+            + "<INSTRUCTIONS>SECRET_INCOMPLETE_2K</INSTRUCTIONS>\nKeepInc2K"
+        )
+        t0 = time.perf_counter()
+        got_inc = strip_codex_frames(repeated_incomplete)
+        elapsed = time.perf_counter() - t0
+        self.assertNotIn("SECRET_INCOMPLETE_2K", got_inc)
+        self.assertIn("KeepInc2K", got_inc)
+        self.assertLess(elapsed, 5.0, f"2,000 repeated incomplete </script / took {elapsed:.3f}s")

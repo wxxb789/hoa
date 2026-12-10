@@ -66,18 +66,26 @@ def _find_backtick_close(src: str, j: int, tick_len: int, limit: int) -> int:
     return -1
 
 
-def _find_endtag_end(src: str, name_end: int) -> int:
-    """Return index after closing `>` of `</tagname...>` skipping quoted attribute values, or -1."""
+def _scan_endtag_end(src: str, name_end: int) -> tuple[int, int]:
+    """Scan `</tagname...>` from `name_end`, skipping quoted attributes and rejecting unquoted `<`.
+
+    Returns `(end_pos, next_pos)`: on success `end_pos > 0`; on unquoted `<` at `i`, `(-1, i)`;
+    on EOF (unclosed quote or missing `>`), `(-1, len(src))`.
+    """
     n, i = len(src), name_end
     while i < n:
         ch = src[i]
         if ch == ">":
-            return i + 1
+            return i + 1, i + 1
+        if ch == "<":
+            return -1, i
         if ch in "\t\n\r\f /":
             i += 1
             continue
-        while i < n and src[i] not in "\t\n\r\f /=>":
+        while i < n and src[i] not in "\t\n\r\f /=><":
             i += 1
+        if i < n and src[i] == "<":
+            return -1, i
         while i < n and src[i] in "\t\n\r\f ":
             i += 1
         if i < n and src[i] == "=":
@@ -87,26 +95,31 @@ def _find_endtag_end(src: str, name_end: int) -> int:
             if i < n and src[i] in ('"', "'"):
                 end_q = src.find(src[i], i + 1)
                 if end_q == -1:
-                    return -1
+                    return -1, n
                 i = end_q + 1
             else:
-                while i < n and src[i] not in "\t\n\r\f >":
+                while i < n and src[i] not in "\t\n\r\f ><":
                     i += 1
-    return -1
+                if i < n and src[i] == "<":
+                    return -1, i
+    return -1, n
 
 
 def _find_rawtext_close_end(src: str, tag: str, start: int) -> int:
     """Return index right after closing `>` of `</tag...>` at/after `start`, or -1 if unclosed."""
     close_re = _HTML_RAWTEXT_CLOSE_RES.get(tag) or re.compile(rf"</{re.escape(tag)}[\t\n\r\f />]", re.IGNORECASE)
-    pos = start
-    while True:
+    n, pos = len(src), start
+    while pos < n:
         m = close_re.search(src, pos)
         if not m:
             return -1
-        end = _find_endtag_end(src, m.start() + 2 + len(tag))
+        end, next_pos = _scan_endtag_end(src, m.start() + 2 + len(tag))
         if end != -1:
             return end
-        pos = m.end()
+        if next_pos >= n:
+            return -1
+        pos = max(m.end(), next_pos)
+    return -1
 
 
 def _find_html5_comment_end(src: str, start: int, end: int) -> int:
@@ -326,19 +339,13 @@ HIGH_SIGNAL_CMD_RE = re.compile(
 
 
 class _FrameTagScanner(HTMLParser):
-    """Collect exact-case frame tag spans and closed HTML comments using stdlib HTMLParser.
-
-    Relies on HTMLParser's own HTML5 tokenization for comments, quoted/unquoted attributes, and
-    `<script>`/`<style>` CDATA regions while safely handling malformed `<![...]` marked sections,
-    unclosed comments/PIs/declarations/tags, unclosed CDATA tags, and malformed non-frame tags.
-    """
+    """Collect exact-case frame tag spans via stdlib HTMLParser with malformed-tag/RCDATA guards."""
 
     def __init__(self, target_tags: frozenset[str], text: str) -> None:
         super().__init__(convert_charrefs=False)
         self._targets_exact = target_tags
         self._targets_lower = frozenset(tag.casefold() for tag in target_tags)
         self._text = text
-        # HTMLParser.getpos() counts line breaks strictly by '\n' (LF).
         self._line_offsets = _lf_line_offsets(text)
         self._no_cdata_close: set[str] = set()
         self.events: list[tuple[str, str, int, int]] = []
@@ -364,29 +371,22 @@ class _FrameTagScanner(HTMLParser):
             self.handle_comment(self.rawdata[i + 4 : end])
         return end
 
+    def _has_malformed_angle(self, start: int) -> bool:
+        gt = self.rawdata.find(">", start)
+        return gt < 0 or "<" in self.rawdata[start:gt]
+
     def parse_bogus_comment(self, i: int, report: int = 1) -> int:
-        gt = self.rawdata.find(">", i + 2)
-        if gt < 0 or "<" in self.rawdata[i + 2 : gt]:
-            return i + 1
-        k = super().parse_bogus_comment(i, report=report)
-        return (i + 1) if k < 0 else k
+        return (i + 1) if self._has_malformed_angle(i + 2) else max(i + 1, super().parse_bogus_comment(i, report=report))
 
     def parse_pi(self, i: int) -> int:
-        gt = self.rawdata.find(">", i + 2)
-        if gt < 0 or "<" in self.rawdata[i + 2 : gt]:
-            return i + 1
-        k = super().parse_pi(i)
-        return (i + 1) if k < 0 else k
+        return (i + 1) if self._has_malformed_angle(i + 2) else max(i + 1, super().parse_pi(i))
 
     def parse_html_declaration(self, i: int) -> int:
         rawdata = self.rawdata
-        if rawdata[i : i + 9].lower() == "<!doctype":
-            gt = rawdata.find(">", i + 9)
-            if gt < 0 or "<" in rawdata[i + 9 : gt]:
-                return i + 1
-        elif rawdata.startswith("<![CDATA[", i):
-            if rawdata.find("]]>", i + 9) < 0:
-                return i + 1
+        if (rawdata[i : i + 9].lower() == "<!doctype" and self._has_malformed_angle(i + 9)) or (
+            rawdata.startswith("<![CDATA[", i) and rawdata.find("]]>", i + 9) < 0
+        ):
+            return i + 1
         try:
             k = super().parse_html_declaration(i)
         except AssertionError:
@@ -399,7 +399,7 @@ class _FrameTagScanner(HTMLParser):
         if self.cdata_elem is not None:
             close_re = _HTML_RAWTEXT_CLOSE_RES.get(self.cdata_elem)
             if close_re and close_re.match(self.rawdata, i):
-                end_pos = _find_endtag_end(self.rawdata, i + 2 + len(self.cdata_elem))
+                end_pos, _ = _scan_endtag_end(self.rawdata, i + 2 + len(self.cdata_elem))
                 if end_pos != -1:
                     self.handle_endtag(self.cdata_elem)
                     self.clear_cdata_mode()

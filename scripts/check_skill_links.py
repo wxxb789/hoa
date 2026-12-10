@@ -235,11 +235,14 @@ def siblings(skill_dir: Path) -> set[str]:
 # expression mode (`$n=1+<#...#>2`, `[string]$text=@"`, `(1+<#...#>2)`) also splits on `=`, `+`, `-`.
 POWERSHELL_COMMENT_PREFIXES = frozenset(" \t\r\n,;|&(){}")
 POWERSHELL_EXPR_OPERATORS = frozenset("=+-")
+POWERSHELL_DQUOTES = frozenset('"\u201c\u201d\u201e')
+POWERSHELL_SQUOTES = frozenset("'\u2018\u2019\u201a\u201b")
+POWERSHELL_QUOTES = POWERSHELL_DQUOTES | POWERSHELL_SQUOTES
 # No `^`: `.match(text, pos)` already anchors at `pos` (works after indentation or `;`).
 POWERSHELL_EXPR_START_RE = re.compile(
-    r"(?i:\$\{?|[0-9]|\[[A-Za-z_]|['\"]|\(|@\(|@\{|@['\"]"
-    r"|-(?:not|bnot)(?=[\s($!+\-'\"@\[0-9]|<#)"
-    r"|[!+-](?=[\s($!+\-'\"@\[0-9]|<#))"
+    r"(?i:\$\{?|[0-9]|\[[A-Za-z_]|['\"\u2018\u2019\u201a\u201b\u201c\u201d\u201e]|\(|@\(|@\{|@['\"\u2018\u2019\u201a\u201b\u201c\u201d\u201e]"
+    r"|-(?:not|bnot)(?=[\s($!+\-'\"\u2018\u2019\u201a\u201b\u201c\u201d\u201e@\[0-9]|<#)"
+    r"|[!+-](?=[\s($!+\-'\"\u2018\u2019\u201a\u201b\u201c\u201d\u201e@\[0-9]|<#))"
 )
 
 
@@ -256,17 +259,18 @@ def _scan_ps_braced_var_end(text: str, start: int) -> int:
     return n
 
 
-def _scan_ps_dquote_end(text: str, start: int) -> int:
-    """Given `text[start] == '"'`, return index after closing `"` (handling `` ` ``, `""`, `${...}`)."""
+def _scan_ps_quoted_end(text: str, start: int, *, double: bool) -> int:
+    """Given `text[start]` in PowerShell quotes, return index after matching closing quote."""
     n, i = len(text), start + 1
+    closers = POWERSHELL_DQUOTES if double else POWERSHELL_SQUOTES
     while i < n:
         ch = text[i]
-        if ch == "`" and i + 1 < n:
+        if double and ch == "`" and i + 1 < n:
             i += 2
-        elif ch == "$" and i + 1 < n and text[i + 1] == "{":
+        elif double and ch == "$" and i + 1 < n and text[i + 1] == "{":
             i = _scan_ps_braced_var_end(text, i)
-        elif ch == '"':
-            if i + 1 < n and text[i + 1] == '"':
+        elif ch in closers:
+            if i + 1 < n and text[i + 1] in closers:
                 i += 2
             else:
                 return i + 1
@@ -311,20 +315,6 @@ def _is_ps_expr_start(text: str, pos: int) -> bool:
     return bool(POWERSHELL_EXPR_START_RE.match(text, pos))
 
 
-def _scan_ps_squote_end(text: str, start: int) -> int:
-    """Given `text[start] == "'"`, return index after closing `'` (handling doubled `''`)."""
-    n, i = len(text), start + 1
-    while i < n:
-        if text[i] == "'":
-            if i + 1 < n and text[i + 1] == "'":
-                i += 2
-            else:
-                return i + 1
-        else:
-            i += 1
-    return n
-
-
 def _update_ps_expr_mode(text: str, ch: str, next_pos: int, in_expr: bool, stack: list[bool]) -> bool:
     if ch == "(":
         stack.append(in_expr)
@@ -337,7 +327,7 @@ def _update_ps_expr_mode(text: str, ch: str, next_pos: int, in_expr: bool, stack
 
 def _strip_powershell_block_comments(content: str) -> str:
     """Normalize PowerShell comments, here-strings, multiline strings, and `${...}` while preserving `\\n`."""
-    if "<#" not in content and "'" not in content and '"' not in content and "#" not in content:
+    if "<#" not in content and "#" not in content and not any(q in content for q in POWERSHELL_QUOTES):
         return content
     n, i = len(content), 0
     here_quote: str | None = None
@@ -394,8 +384,8 @@ def _strip_powershell_block_comments(content: str) -> str:
                 at_line_start = True
                 at_tok_start = can_open_herestring = False
                 continue
-        if ch in ('"', "'"):
-            end = _scan_ps_dquote_end(content, i) if ch == '"' else _scan_ps_squote_end(content, i)
+        if ch in POWERSHELL_QUOTES:
+            end = _scan_ps_quoted_end(content, i, double=(ch in POWERSHELL_DQUOTES))
             seg = content[i:end]
             if "\n" in seg:
                 out.append("''")
@@ -404,7 +394,10 @@ def _strip_powershell_block_comments(content: str) -> str:
                 out.append(seg)
             at_line_start = seg.endswith("\n")
             i = end
-            at_tok_start = can_open_herestring = False
+            # Verified against pwsh: a standalone quoted literal (or expression-mode string like `!"str"<#...#>`)
+            # ends the token so an adjacent `<# ... #>` starts a block comment.
+            at_tok_start = at_tok_start or in_expr_mode
+            can_open_herestring = False
             continue
         if at_tok_start and content.startswith("<#", i):
             close = content.find("#>", i + 2)
@@ -574,14 +567,12 @@ def _python_target_tokens(tokens: list[str]) -> str | None:
 
 def _shell_mode(code: str, dialect: str) -> str:
     """Return shell lexer mode: 'powershell', 'cmd', 'windows', or 'posix'."""
-    if dialect in POWERSHELL_DIALECTS:
-        return "powershell"
-    if dialect in CMD_DIALECTS:
-        return "cmd"
-    if dialect in WINDOWS_DIALECTS:
-        return "windows"
-    if dialect in POSIX_DIALECTS:
-        return "posix"
+    for names, mode in (
+        (POWERSHELL_DIALECTS, "powershell"), (CMD_DIALECTS, "cmd"),
+        (WINDOWS_DIALECTS, "windows"), (POSIX_DIALECTS, "posix"),
+    ):
+        if dialect in names:
+            return mode
     return "windows" if WINDOWS_PATH_BACKSLASH.search(code) else "posix"
 
 
@@ -621,9 +612,10 @@ def _strip_shell_comment(code: str, mode: str) -> str:
     n, i = len(code), 0
     quote: str | None = None
     esc_char = "`" if mode == "powershell" else ("^" if mode == "cmd" else ("\\" if mode == "posix" else ""))
-    quote_chars = ('"',) if mode == "cmd" else ('"', "'")
+    quote_chars = ('"',) if mode == "cmd" else (POWERSHELL_QUOTES if mode == "powershell" else ('"', "'"))
     sep_chars = "|&()" if mode == "cmd" else ("|;&(){}" if mode == "powershell" else "|;&()")
     at_cmd_start = at_tok_start = True
+    quote_started_at_tok = False
     in_expr_mode = (mode == "powershell") and _is_ps_expr_start(code, 0)
     expr_paren_stack: list[bool] = []
     out: list[str] = []
@@ -641,11 +633,20 @@ def _strip_shell_comment(code: str, mode: str) -> str:
                 escaped, i = _escape_ps_braced_var(code, i, in_dquote=True)
                 out.append(escaped)
                 continue
-            if ch == quote:
+            closing = (
+                ch in (POWERSHELL_DQUOTES if quote == '"' else POWERSHELL_SQUOTES)
+                if mode == "powershell"
+                else ch == quote
+            )
+            if closing:
+                out.append(quote)
                 quote = None
-            out.append(ch)
+                at_tok_start = (mode == "powershell") and (quote_started_at_tok or in_expr_mode)
+            else:
+                out.append(ch)
+                at_tok_start = False
             i += 1
-            at_tok_start = at_cmd_start = False
+            at_cmd_start = False
             continue
 
         # PowerShell `<# ... #>` block comment (unquoted).
@@ -713,8 +714,9 @@ def _strip_shell_comment(code: str, mode: str) -> str:
             at_tok_start = at_cmd_start = False
             continue
         if ch in quote_chars:
-            quote = ch
-            out.append(ch)
+            quote_started_at_tok = at_tok_start
+            quote = ('"' if ch in POWERSHELL_DQUOTES else "'") if mode == "powershell" else ch
+            out.append(quote)
             i += 1
             at_tok_start = at_cmd_start = False
             continue
