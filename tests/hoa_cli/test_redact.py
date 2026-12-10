@@ -280,3 +280,31 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_BIG", got_big)
         self.assertIn("KeepBig", got_big)
         self.assertLess(elapsed, 2.0, f"52KB tag-heavy paragraph took {elapsed:.3f}s")
+
+    def test_r7_standalone_comment_line_inside_script_and_style_blocks(self) -> None:
+        # R7 P1 #1: standalone-line `<!--` inside a closed `<script>` / `<style>` block must NOT
+        # open a Markdown block HTML comment that masks a following real Codex/OMP frame.
+        for tag in ("script", "style"):
+            block_case = (
+                f"<{tag}>\n"
+                "<!--\n"
+                f"</{tag}>\n"
+                f"<INSTRUCTIONS>HIDDEN_BLOCK_{tag.upper()}</INSTRUCTIONS>\n"
+                "<!-- tail -->\n"
+                "KeepBlock"
+            )
+            got = strip_codex_frames(block_case)
+            self.assertNotIn(f"HIDDEN_BLOCK_{tag.upper()}", got, block_case)
+            self.assertIn("KeepBlock", got, block_case)
+
+            inline_open_case = (
+                f"prefix <{tag}>\n"
+                "<!--\n"
+                f"</{tag}>\n"
+                f"<system-reminder>HIDDEN_INLINE_{tag.upper()}</system-reminder>\n"
+                "<!-- tail -->\n"
+                "KeepInline"
+            )
+            got_in = strip_omp_reminders(inline_open_case)
+            self.assertNotIn(f"HIDDEN_INLINE_{tag.upper()}", got_in, inline_open_case)
+            self.assertIn("KeepInline", got_in, inline_open_case)

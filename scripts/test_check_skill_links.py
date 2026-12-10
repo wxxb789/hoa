@@ -538,6 +538,40 @@ class CheckSkillLinksTests(unittest.TestCase):
         # Line 15: `<# ... #>` right after `{` IS a real block comment; following `python` MUST flag
         self.assertTrue(any("SKILL.md:15: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
 
+    def test_r7_powershell_comma_comment_herestring_comment_closer_and_braced_variable(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    r"echo foo,<# don't break #>bar ; python scripts\run.py",
+                    "$s = @'",
+                    "<# inside here-string",
+                    "'@# note after closer",
+                    r"python scripts\run.py",
+                    '$d = @"',
+                    "<# inside double here-string",
+                    r'"@; python scripts\run.py',
+                    r"python ${PSScriptRoot}/scripts/run.py",
+                    r"python ${PSScriptRoot}\scripts\run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 5: `,` before `<# don't break #>` is a valid PowerShell comment start; `; python` MUST flag
+        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 9: `'@# note` closes the here-string cleanly; following `python` MUST flag
+        self.assertTrue(any("SKILL.md:9: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 12: `"@; python` closes the here-string and runs `python` on the same line; MUST flag
+        self.assertTrue(any("SKILL.md:12: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 13 & 14: `${PSScriptRoot}/scripts/run.py` and `${PSScriptRoot}\scripts\run.py` stay intact; MUST flag both
+        self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        self.assertTrue(any("SKILL.md:14: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+
 
 if __name__ == "__main__":
     unittest.main()

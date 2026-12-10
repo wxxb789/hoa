@@ -34,6 +34,7 @@ _HTML5_COMMENT_CLOSE_RE = re.compile(r"--!?>")
 _HTML5_COMMENT_ABRUPT_RE = re.compile(r"-?>")
 _INLINE_SCAN_STOP_RE = re.compile(r"[`<]")
 _HTML_RAWTEXT_TAGS = frozenset({"script", "style"})
+_HTML_RAWTEXT_OPEN_RE = re.compile(r"<(script|style)(?=[\t\n\r\f />])", re.IGNORECASE)
 _HTML_RAWTEXT_CLOSE_RES: dict[str, re.Pattern[str]] = {
     tag: re.compile(rf"</{re.escape(tag)}[\t\n\r\f />]", re.IGNORECASE)
     for tag in (frozenset(getattr(HTMLParser, "CDATA_CONTENT_ELEMENTS", ())) | _HTML_RAWTEXT_TAGS)
@@ -49,15 +50,96 @@ def _find_html5_comment_end(src: str, start: int, end: int) -> int:
     return match.end() if match else -1
 
 
+def _match_open_rawtext_tag(src: str, pos: int, limit: int) -> tuple[str, int] | None:
+    """If a non-self-closing `<script>`/`<style>` start tag begins at `src[pos]`, return `(tag, end)`."""
+    m = _HTML_RAWTEXT_OPEN_RE.match(src, pos, limit)
+    if not m:
+        return None
+    parser = HTMLParser(convert_charrefs=False)
+    parser.rawdata = src[:limit]
+    endpos = parser.check_for_whole_start_tag(pos)
+    if endpos <= pos or src[pos:endpos].endswith("/>"):
+        return None
+    return m.group(1).lower(), endpos
+
+
+def _in_open_rawtext_from_para(state, start_line: int, end_line: int) -> bool:
+    """Return True if an earlier line in the same paragraph opened `<script>`/`<style>` closed at/after `start_line`."""
+    para_start = start_line - 1
+    while para_start >= 0:
+        if state.bMarks[para_start] + state.tShift[para_start] >= state.eMarks[para_start]:
+            para_start += 1
+            break
+        para_start -= 1
+    para_start = max(0, para_start)
+    if para_start >= start_line:
+        return False
+    prefix = state.src[state.bMarks[para_start] : state.bMarks[start_line]]
+    low_prefix = prefix.lower()
+    if "<script" not in low_prefix and "<style" not in low_prefix:
+        return False
+    cur = 0
+    open_tag: str | None = None
+    while cur < len(prefix):
+        m = _HTML_RAWTEXT_OPEN_RE.search(prefix, cur)
+        if not m:
+            break
+        res = _match_open_rawtext_tag(prefix, m.start(), len(prefix))
+        if not res:
+            cur = m.end()
+            continue
+        tag, tag_end = res
+        cm = _HTML_RAWTEXT_CLOSE_RES[tag].search(prefix, tag_end)
+        if cm:
+            gt = prefix.find(">", cm.start())
+            cur = (gt + 1) if gt != -1 else cm.end()
+        else:
+            open_tag = tag
+            break
+    if open_tag is None:
+        return False
+    tail_end = state.eMarks[end_line - 1]
+    return bool(_HTML_RAWTEXT_CLOSE_RES[open_tag].search(state.src, state.bMarks[start_line], tail_end))
+
+
 def _make_code_mask_md() -> MarkdownIt:
     """Block-only CommonMark parser for code-region masking (skips unused inline tokenization)."""
     md = MarkdownIt("commonmark").disable(["html_block", "inline"])
+
+    def _closed_rawtext_block(state, start_line: int, end_line: int, silent: bool) -> bool:
+        pos = state.bMarks[start_line] + state.tShift[start_line]
+        if state.sCount[start_line] - state.blkIndent >= 4:
+            return False
+        limit = state.eMarks[end_line - 1]
+        opened = _match_open_rawtext_tag(state.src, pos, limit)
+        if not opened:
+            return False
+        tag, tag_end = opened
+        close_m = _HTML_RAWTEXT_CLOSE_RES[tag].search(state.src, tag_end, limit)
+        if not close_m:
+            return False
+        gt = state.src.find(">", close_m.start(), limit)
+        close_end = (gt + 1) if gt != -1 else close_m.end()
+        close_line = start_line
+        while close_line + 1 < end_line and state.bMarks[close_line + 1] < close_end:
+            close_line += 1
+        # Single-line rawtext with trailing content stays inline so inline pass handles trailing tags.
+        if close_line == start_line and state.src[close_end : state.eMarks[close_line]].strip():
+            return False
+        if silent:
+            return True
+        state.line = close_line + 1
+        tok = state.push("html_rawtext_block", "", 0)
+        tok.map = [start_line, close_line + 1]
+        return True
 
     def _closed_comment_block(state, start_line: int, end_line: int, silent: bool) -> bool:
         pos = state.bMarks[start_line] + state.tShift[start_line]
         if state.sCount[start_line] - state.blkIndent >= 4:
             return False
         if not state.src.startswith("<!--", pos):
+            return False
+        if _in_open_rawtext_from_para(state, start_line, end_line):
             return False
         close_line: int | None = None
         close_end: int | None = None
@@ -90,6 +172,12 @@ def _make_code_mask_md() -> MarkdownIt:
         tok.meta["comment_end_col"] = close_end - state.bMarks[close_line]
         return True
 
+    md.block.ruler.before(
+        "fence",
+        "html_rawtext_block",
+        _closed_rawtext_block,
+        {"alt": ["paragraph", "reference", "blockquote"]},
+    )
     md.block.ruler.before(
         "fence",
         "html_comment_block",
@@ -370,9 +458,17 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
     block_end_lines: set[int] = {0}
     in_code_lines: set[int] = set()
     for tok in first_tokens:
-        if tok.type in ("fence", "code_block", "html_comment_block", "heading_open", "heading_close", "hr") and tok.map:
+        if tok.type in (
+            "fence",
+            "code_block",
+            "html_rawtext_block",
+            "html_comment_block",
+            "heading_open",
+            "heading_close",
+            "hr",
+        ) and tok.map:
             block_end_lines.add(tok.map[1])
-            if tok.type in ("fence", "code_block"):
+            if tok.type in ("fence", "code_block", "html_rawtext_block"):
                 in_code_lines.update(range(tok.map[0], tok.map[1]))
 
     parse_lines = list(base_lines)
