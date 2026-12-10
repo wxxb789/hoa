@@ -753,6 +753,36 @@ class CheckSkillLinksTests(unittest.TestCase):
             hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
             self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
 
+    def test_r16_powershell_doubled_smart_quote_preserves_second_codepoint(self):
+        # Verified against pwsh 7.7.1: doubled smart quotes inside PowerShell quoted strings
+        # preserve the second quote code point verbatim (e.g. U+2019 / U+201D, NOT ASCII `'` / `"`).
+        smart_s = "scripts/a\u2019b.py"
+        smart_d = "scripts/c\u201dd.py"
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    "python \u2018scripts/a\u2019\u2019b.py\u2019",
+                    "python \u201cscripts/c\u201d\u201dd.py\u201d",
+                    "python 'scripts/a''b.py'",
+                    "```",
+                ]
+            ),
+            files={
+                smart_s: self.PEP_723,
+                smart_d: self.PEP_723,
+            },
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 5 (`scripts/a’b.py` via `’’`) and line 6 (`scripts/c”d.py` via `””`) MUST resolve & flag;
+        # line 7 (`scripts/a'b.py` via ASCII `''`) has no matching ASCII file and MUST NOT false-flag!
+        self.assertTrue(any(f"SKILL.md:5: bare python runs skills/engineering/tool/{smart_s}" in l for l in lines), out)
+        self.assertTrue(any(f"SKILL.md:6: bare python runs skills/engineering/tool/{smart_d}" in l for l in lines), out)
+        self.assertFalse(any("SKILL.md:7:" in l for l in lines), out)
+
     def test_r14_powershell_curly_quotes_after_unary_operators(self):
         self.skill(
             "tool",

@@ -348,6 +348,7 @@ class _FrameTagScanner(HTMLParser):
         self._text = text
         self._line_offsets = _lf_line_offsets(text)
         self._no_cdata_close: set[str] = set()
+        self._no_gt = False
         self.events: list[tuple[str, str, int, int]] = []
 
     def _offset(self) -> int:
@@ -372,8 +373,15 @@ class _FrameTagScanner(HTMLParser):
         return end
 
     def _has_malformed_angle(self, start: int) -> bool:
-        gt = self.rawdata.find(">", start)
-        return gt < 0 or "<" in self.rawdata[start:gt]
+        if self._no_gt:
+            return True
+        lt = self.rawdata.find("<", start)
+        gt = self.rawdata.find(">", start, lt if lt != -1 else len(self.rawdata))
+        if gt < 0:
+            if lt == -1:
+                self._no_gt = True
+            return True
+        return False
 
     def parse_bogus_comment(self, i: int, report: int = 1) -> int:
         return (i + 1) if self._has_malformed_angle(i + 2) else max(i + 1, super().parse_bogus_comment(i, report=report))
@@ -407,51 +415,31 @@ class _FrameTagScanner(HTMLParser):
                 # Advance to `next_pos` (skipping quoted attributes of the rejected endtag,
                 # matching `_find_rawtext_close_end`) so quoted `</tag>` is never rescanned.
                 return max(i + 1, next_pos)
-        # Malformed end tag like `</div class=oops\n<INSTRUCTIONS>` must not swallow the opener.
-        gt = self.rawdata.find(">", i + 2)
-        if gt < 0 or "<" in self.rawdata[i + 2 : gt]:
+        # Malformed end tag like `</div class=oops\n<INSTRUCTIONS>` must not swallow the opener;
+        # bounding at the next `<` keeps repeated incomplete closers strictly O(N).
+        if self._has_malformed_angle(i + 2):
             return i + 1
         k = super().parse_endtag(i)
         return (i + 1) if k < 0 else k
 
     def parse_starttag(self, i: int) -> int:
-        # Fast path for ordinary attribute-free non-frame tags (`<span>`, `<br/>`) — always
-        # exclude CDATA (`script`, `style`, ...) AND RCDATA (`textarea`, `title`) elements.
         sm = _TAG_SIMPLE_END_RE.match(self.rawdata, i)
         if sm:
-            raw_name = sm.group(1)
-            endpos = sm.end()
+            raw_name, endpos = sm.group(1), sm.end()
             if raw_name not in self._targets_exact:
-                low = raw_name.lower()
-                if low in _HTML_SPECIAL_TEXT_TAGS and self.rawdata[endpos - 2] != "/":
+                if raw_name.lower() in _HTML_SPECIAL_TEXT_TAGS and self.rawdata[endpos - 2] != "/":
                     return super().parse_starttag(i)
                 return endpos
         endpos = self.check_for_whole_start_tag(i)
         if endpos < 0:
-            # Unclosed start tag or unclosed quoted attribute (e.g. `<div attr="unclosed\n<INSTRUCTIONS>`)
-            # advances past only `<` so scanning resumes at `i + 1`.
             self.handle_data("<")
             return i + 1
         if endpos > i:
             raw = self.rawdata[i:endpos]
             m = tagfind_tolerant.match(raw, 1)
-            if m and m.group(1) not in self._targets_exact:
-                # Use HTMLParser's own attribute tokenizer: if an unclosed non-frame start tag
-                # (e.g. `<div class=unclosed\n<INSTRUCTIONS>`) swallowed an unquoted `<`, skip
-                # past just `<` so HTMLParser still parses the real frame tag after it.
-                k = m.end()
-                while k < len(raw):
-                    am = attrfind_tolerant.match(raw, k)
-                    if not am:
-                        break
-                    aname, aval = am.group(1), am.group(3)
-                    aval_unquoted = aval is not None and not (
-                        len(aval) >= 2 and aval[0] in ('"', "'") and aval[0] == aval[-1]
-                    )
-                    if "<" in aname or (aval_unquoted and "<" in aval):
-                        self.handle_data("<")
-                        return i + 1
-                    k = am.end()
+            if m and m.group(1) not in self._targets_exact and _has_unquoted_lt_in_tag(raw, m.end()):
+                self.handle_data("<")
+                return i + 1
         k = super().parse_starttag(i)
         return (i + 1) if k < 0 else k
 
@@ -475,6 +463,9 @@ class _FrameTagScanner(HTMLParser):
         raw = self.get_starttag_text() or ""
         m = tagfind_tolerant.match(raw, 1)
         if m and m.group(1) in self._targets_exact:
+            # Empty self-closing frame tags (`<INSTRUCTIONS/>`, `<system-reminder/>`) do not open a frame.
+            if raw.rstrip().endswith("/>"):
+                return
             start = self._offset()
             self.events.append(("start", m.group(1).casefold(), start, start + len(raw)))
             return
@@ -482,6 +473,11 @@ class _FrameTagScanner(HTMLParser):
         # (Python 3.13+ does). Activate matching closed-tag rawtext mode uniformly across 3.12 & 3.13.
         if tag.lower() in _HTML_RCDATA_TAGS and not getattr(self, "cdata_elem", None) and not raw.endswith("/>"):
             self.set_cdata_mode(tag)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # Self-closing `<INSTRUCTIONS/>` / `<system-reminder/>` (and `<script/>` / `<textarea/>`)
+        # never open a frame or rawtext region; ignore without pushing onto the open frame stack.
+        return
 
     def handle_endtag(self, tag: str) -> None:
         low = tag.casefold()
@@ -547,6 +543,21 @@ def _is_escaped_at(seg: str, idx: int) -> bool:
     return (bs % 2) == 1
 
 
+def _has_unquoted_lt_in_tag(raw: str, start: int) -> bool:
+    """True if any attribute name or unquoted attribute value in `raw[start:]` contains `<`."""
+    k, n = start, len(raw)
+    while k < n:
+        am = attrfind_tolerant.match(raw, k)
+        if not am:
+            break
+        aname, aval = am.group(1), am.group(3)
+        aval_unquoted = aval is not None and not (len(aval) >= 2 and aval[0] in ('"', "'") and aval[0] == aval[-1])
+        if "<" in aname or (aval_unquoted and "<" in aval):
+            return True
+        k = am.end()
+    return False
+
+
 def _match_inline_html_start_tag(parser: HTMLParser | None, seg: str, i: int) -> tuple[int, str, bool]:
     """If a well-formed HTML start tag begins at `seg[i]`, return (endpos, tag_lower, self_closing)."""
     if i + 1 >= len(seg) or not seg[i + 1].isalpha():
@@ -562,20 +573,8 @@ def _match_inline_html_start_tag(parser: HTMLParser | None, seg: str, i: int) ->
         return -1, "", False
     raw = seg[i:endpos]
     m = tagfind_tolerant.match(raw, 1)
-    if not m:
+    if not m or _has_unquoted_lt_in_tag(raw, m.end()):
         return -1, "", False
-    k = m.end()
-    while k < len(raw):
-        am = attrfind_tolerant.match(raw, k)
-        if not am:
-            break
-        aname, aval = am.group(1), am.group(3)
-        aval_unquoted = aval is not None and not (
-            len(aval) >= 2 and aval[0] in ('"', "'") and aval[0] == aval[-1]
-        )
-        if "<" in aname or (aval_unquoted and "<" in aval):
-            return -1, "", False
-        k = am.end()
     return endpos, m.group(1).lower(), raw.endswith("/>")
 
 
@@ -892,17 +891,18 @@ def strip_codex_frames(text: str) -> str:
     remove_ranges: list[tuple[int, int]] = [(start, end) for _, start, end in frame_ranges]
     instr_starts = {start for tag, start, _ in frame_ranges if tag == "instructions"}
 
-    def _inside_frame(pos: int) -> bool:
-        return any(start <= pos < end for _, start, end in frame_ranges)
-
     # Associate `# AGENTS.md instructions` headers directly with parsed `<INSTRUCTIONS>` spans
     # on the original string:
     # - if only whitespace separates the header line from a parsed `<INSTRUCTIONS>` frame start,
     #   remove `[header_start, frame_start)` alongside the frame;
     # - otherwise, this is a legacy unframed AGENTS.md block: drop `[header_start, len(text))`.
     n = len(text)
+    frame_idx = 0
+    num_frames = len(frame_ranges)
     for line_start, line_end in _lf_line_spans(text):
-        if _inside_frame(line_start):
+        while frame_idx < num_frames and frame_ranges[frame_idx][2] <= line_start:
+            frame_idx += 1
+        if frame_idx < num_frames and frame_ranges[frame_idx][1] <= line_start < frame_ranges[frame_idx][2]:
             continue
         if not text[line_start:line_end].lstrip(" \t").startswith(_AGENTS_MD_HEADER_PREFIX):
             continue

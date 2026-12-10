@@ -636,8 +636,13 @@ def _strip_shell_comment(code: str, mode: str) -> str:
             q_closers = (POWERSHELL_DQUOTES if quote == '"' else POWERSHELL_SQUOTES) if mode == "powershell" else (quote,)
             if ch in q_closers:
                 if mode == "powershell" and i + 1 < n and code[i + 1] in q_closers:
-                    # Doubled PowerShell quote (`''`/`‘’`/`""`/`“”`) emits one literal quote char.
-                    out.append('`"' if quote == '"' else "'\"'\"'")
+                    # Verified against pwsh: doubled quotes (`''`/`‘’`/`""`/`“”`) emit the second
+                    # code point verbatim (e.g. U+2019 stays U+2019, ASCII `'`/`"` stays ASCII).
+                    lit = code[i + 1]
+                    if quote == '"':
+                        out.append('`"' if lit == '"' else lit)
+                    else:
+                        out.append("'\"'\"'" if lit == "'" else lit)
                     i += 2
                     at_tok_start = at_cmd_start = False
                     continue

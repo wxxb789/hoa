@@ -727,10 +727,70 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_AFTER_REJECTED_QUOTED", got_rq, got_rq)
         self.assertEqual(got_rq.strip(), "KeepRejectedQuoted")
 
-        # R15 P3 #4: true-EOF incomplete `</script /` with NO trailing `>` anywhere in the document.
-        true_eof_2k = "<script>\n" + ("</script /\n" * 2000) + "tail_without_gt"
+        # R15 P3 #4 + R16 P2 #3: true-EOF incomplete `</script /` with NO trailing `>` anywhere
+        # must NOT rescan the remaining suffix per incomplete closer (deterministic spy + fast timing).
+        from unittest import mock
+        import hoa_cli.history.redact as redact_mod
+
+        # Test both no-GT-at-all and trailing-frame-after-200k-pad: neither may rescan the suffix
+        # quadratically inside `_FrameTagScanner.parse_endtag` or `_find_rawtext_close_end`.
+        for suffix, expect_stripped in (("tail_without_gt", False), ("<INSTRUCTIONS>S</INSTRUCTIONS>Keep", True)):
+            payload = "<script>\n" + ("</script /\n" * 2000) + ("x" * 20000) + suffix
+            orig_angle = redact_mod._FrameTagScanner._has_malformed_angle
+            angle_calls = 0
+
+            def _counted_angle(self_s, start: int) -> bool:
+                nonlocal angle_calls
+                angle_calls += 1
+                return orig_angle(self_s, start)
+
+            with mock.patch.object(
+                redact_mod, "_find_rawtext_close_end", wraps=redact_mod._find_rawtext_close_end
+            ) as spy_close, mock.patch.object(
+                redact_mod._FrameTagScanner, "_has_malformed_angle", _counted_angle
+            ):
+                t0 = time.perf_counter()
+                got_eof = strip_codex_frames(payload)
+                elapsed = time.perf_counter() - t0
+            if expect_stripped:
+                self.assertNotIn("S</INSTRUCTIONS>", got_eof)
+                self.assertTrue(got_eof.endswith("Keep"))
+                self.assertEqual(angle_calls, 2001)
+            else:
+                self.assertEqual(got_eof, payload)
+                self.assertEqual(angle_calls, 2000)
+            self.assertLessEqual(spy_close.call_count, 2, f"expected cached close probe, got {spy_close.call_count}")
+            self.assertLess(elapsed, 5.0, f"2,000 incomplete </script / took {elapsed:.3f}s")
+
+    def test_r16_self_closing_empty_frames_and_many_short_frames_linear_header_scan(self) -> None:
+        import time
+
+        # R16 P2 #2: self-closing `<INSTRUCTIONS/>`, `<INSTRUCTIONS />`, `<INSTRUCTIONS attr="x"/>`,
+        # and `<system-reminder/>` MUST NOT push onto the open frame stack or delete following user text.
+        for sample in (
+            "<INSTRUCTIONS/>Keep after self-closing",
+            "<INSTRUCTIONS />Keep after spaced self-closing",
+            '<INSTRUCTIONS source="x"/>Keep after attr self-closing',
+        ):
+            self.assertEqual(strip_codex_frames(sample), sample, sample)
+        for sample in (
+            "<system-reminder/>Keep after omp self-closing",
+            "<system-reminder />Keep after omp spaced self-closing",
+            '<system-notice id="1"/>Keep after notice self-closing',
+        ):
+            self.assertEqual(strip_omp_reminders(sample), sample, sample)
+
+        # Real open/close frame following a self-closing tag is still stripped cleanly.
+        mixed = "<INSTRUCTIONS/>Prefix\n<INSTRUCTIONS>SECRET_REAL</INSTRUCTIONS>\nKeepTail"
+        got_mixed = strip_codex_frames(mixed)
+        self.assertNotIn("SECRET_REAL", got_mixed)
+        self.assertIn("<INSTRUCTIONS/>Prefix", got_mixed)
+        self.assertIn("KeepTail", got_mixed)
+
+        # R16 P3 #4: 2,048 short frames + header lines stay O(L + F) via monotone frame pointer.
+        many_frames = ("<INSTRUCTIONS>x</INSTRUCTIONS>\n" * 2048) + "Keep2048"
         t0 = time.perf_counter()
-        got_eof = strip_codex_frames(true_eof_2k)
+        got_many = strip_codex_frames(many_frames)
         elapsed = time.perf_counter() - t0
-        self.assertEqual(got_eof, true_eof_2k)
-        self.assertLess(elapsed, 5.0, f"2,000 true-EOF incomplete </script / took {elapsed:.3f}s")
+        self.assertEqual(got_many.strip(), "Keep2048")
+        self.assertLess(elapsed, 5.0, f"2,048 short frames took {elapsed:.3f}s")
