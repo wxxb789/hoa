@@ -236,3 +236,47 @@ class FrameRedactionTests(unittest.TestCase):
         got_bb = strip_codex_frames(bt_in_bang_comment)
         self.assertNotIn("HIDDEN_BT_BANG", got_bb)
         self.assertIn("later `", got_bb)
+
+    def test_r6_rawtext_comment_literal_html5_bang_comment_and_linear_perf(self) -> None:
+        import time
+
+        # R6 P1 #1: literal `<!--` inside closed `<script>` / `<style>` must NOT open a comment
+        # that masks a following real frame up to a later `-->`.
+        for tag in ("script", "style"):
+            same_para = (
+                f"<{tag}>var x = '<!--';</{tag}> "
+                f"<INSTRUCTIONS>HIDDEN_{tag.upper()}</INSTRUCTIONS> "
+                "`code` <!-- tail --> Keep"
+            )
+            got = strip_codex_frames(same_para)
+            self.assertNotIn(f"HIDDEN_{tag.upper()}", got, same_para)
+            self.assertIn("Keep", got, same_para)
+
+            multi_line = (
+                f"<{tag}>var x = '<!--';</{tag}>\n"
+                f"<INSTRUCTIONS>HIDDEN_ML_{tag.upper()}</INSTRUCTIONS>\n"
+                "`code` <!-- tail -->\nKeepML"
+            )
+            got_ml = strip_codex_frames(multi_line)
+            self.assertNotIn(f"HIDDEN_ML_{tag.upper()}", got_ml, multi_line)
+            self.assertIn("KeepML", got_ml, multi_line)
+
+        # R6 P1 #2: HTML5 `--!>` comment closer must close the comment before a real frame on both
+        # Python 3.12 and Python 3.13 (not scan forward to a later `-->`).
+        bang_then_later = (
+            "<!-- first --!>\n"
+            "<INSTRUCTIONS>HIDDEN_AFTER_BANG</INSTRUCTIONS>\n"
+            "<!-- later --> KeepBang"
+        )
+        got_bang = strip_codex_frames(bang_then_later)
+        self.assertNotIn("HIDDEN_AFTER_BANG", got_bang)
+        self.assertIn("KeepBang", got_bang)
+
+        # R6 P2 #3: linear O(N) sanity check on a 52 KB tag-heavy paragraph with inline backtick.
+        big_para = ("<span>ok</span> " * 3200) + "`x` <INSTRUCTIONS>SECRET_BIG</INSTRUCTIONS> KeepBig"
+        t0 = time.perf_counter()
+        got_big = strip_codex_frames(big_para)
+        elapsed = time.perf_counter() - t0
+        self.assertNotIn("SECRET_BIG", got_big)
+        self.assertIn("KeepBig", got_big)
+        self.assertLess(elapsed, 2.0, f"52KB tag-heavy paragraph took {elapsed:.3f}s")

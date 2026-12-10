@@ -232,66 +232,118 @@ def siblings(skill_dir: Path) -> set[str]:
 
 def _strip_powershell_block_comments(content: str) -> str:
     """Replace unquoted PowerShell `<# ... #>` block comments across full fence text with spaces,
-    preserving every `\\n` so line numbers remain 100% exact."""
+    preserving every `\\n` so line numbers remain 100% exact.
+
+    Skips single/double-quoted strings (including doubled quotes), here-strings (`@'...'@` /
+    `@"..."@`), line comments, and mid-token `<#` literals (e.g. `foo<#literal`).
+    """
     if "<#" not in content:
         return content
     n = len(content)
     i = 0
     quote: str | None = None
+    here_quote: str | None = None
     in_line_comment = False
     at_tok_start = True
+    at_line_start = True
     out: list[str] = []
 
     while i < n:
         ch = content[i]
+        if here_quote is not None:
+            if at_line_start and content.startswith(here_quote + "@", i):
+                end = i + 2
+                if end == n or content[end] in " \t\r\n|;&)}":
+                    out.append(content[i:end])
+                    i = end
+                    here_quote = None
+                    at_line_start = False
+                    at_tok_start = False
+                    continue
+            out.append(ch)
+            at_line_start = ch == "\n"
+            i += 1
+            continue
         if in_line_comment:
             out.append(ch)
             if ch == "\n":
                 in_line_comment = False
                 at_tok_start = True
+                at_line_start = True
+            else:
+                at_line_start = False
             i += 1
             continue
         if quote is not None:
             if quote == '"' and ch == "`" and i + 1 < n:
                 out.append(content[i : i + 2])
+                at_line_start = content[i + 1] == "\n"
                 i += 2
                 continue
             if ch == quote:
+                # PowerShell doubled-quote escape (`''` or `""`) inside a quoted string.
+                if i + 1 < n and content[i + 1] == quote:
+                    out.append(content[i : i + 2])
+                    i += 2
+                    at_line_start = False
+                    continue
                 quote = None
             out.append(ch)
+            at_line_start = ch == "\n"
             i += 1
             at_tok_start = False
             continue
-        if content.startswith("<#", i):
+        # PowerShell here-string opener: `@'` or `@"` followed by optional horizontal spaces + newline.
+        if ch == "@" and i + 1 < n and content[i + 1] in ("'", '"'):
+            hq = content[i + 1]
+            j = i + 2
+            while j < n and content[j] in " \t":
+                j += 1
+            if j < n and content[j] in ("\r", "\n"):
+                nl_end = j + 2 if (content[j] == "\r" and j + 1 < n and content[j + 1] == "\n") else j + 1
+                out.append(content[i:nl_end])
+                i = nl_end
+                here_quote = hq
+                at_line_start = True
+                at_tok_start = False
+                continue
+        # Only start `<# ... #>` at line start or after whitespace/command separator (`;`, `|`, `&`, `(`, `{`).
+        if at_tok_start and content.startswith("<#", i):
             close = content.find("#>", i + 2)
             end = (close + 2) if close != -1 else n
             for k in range(i, end):
                 out.append("\n" if content[k] == "\n" else " ")
             i = end
             at_tok_start = True
+            at_line_start = False
             continue
-        if ch in " \t\r\n|;&()":
+        if ch in " \t\r\n|;&(){}":
             out.append(ch)
+            at_line_start = ch == "\n"
             i += 1
             at_tok_start = True
             continue
         if at_tok_start and ch == "#":
             in_line_comment = True
             out.append(ch)
+            at_line_start = False
             i += 1
             continue
         if ch == "`" and i + 1 < n:
             out.append(content[i : i + 2])
+            at_line_start = content[i + 1] == "\n"
             i += 2
             at_tok_start = False
             continue
         if ch in ('"', "'"):
             quote = ch
             out.append(ch)
+            at_line_start = False
             i += 1
             at_tok_start = False
             continue
         out.append(ch)
+        at_line_start = False
         i += 1
         at_tok_start = False
 
@@ -480,7 +532,7 @@ def _strip_shell_comment(code: str, mode: str) -> str:
     quote: str | None = None
     esc_char = "`" if mode == "powershell" else ("^" if mode == "cmd" else ("\\" if mode == "posix" else ""))
     quote_chars = ('"',) if mode == "cmd" else ('"', "'")
-    sep_chars = "|&()" if mode == "cmd" else "|;&()"
+    sep_chars = "|&()" if mode == "cmd" else ("|;&(){}" if mode == "powershell" else "|;&()")
     at_cmd_start = True
     at_tok_start = True
     out: list[str] = []
@@ -501,7 +553,7 @@ def _strip_shell_comment(code: str, mode: str) -> str:
             continue
 
         # PowerShell `<# ... #>` block comment (unquoted).
-        if mode == "powershell" and code.startswith("<#", i):
+        if mode == "powershell" and at_tok_start and code.startswith("<#", i):
             close = code.find("#>", i + 2)
             if close == -1:
                 break
@@ -570,7 +622,7 @@ def _iter_shell_segments(code: str, *, dialect: str = "") -> list[list[str]]:
     cleaned = _strip_shell_comment(code, mode)
     if not cleaned.strip():
         return []
-    punct = "|&()" if mode == "cmd" else "|;&()"
+    punct = "|&()" if mode == "cmd" else ("|;&(){}" if mode == "powershell" else "|;&()")
     lex = shlex.shlex(cleaned, posix=True, punctuation_chars=punct)
     lex.whitespace_split = True
     lex.commenters = ""

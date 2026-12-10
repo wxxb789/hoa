@@ -502,6 +502,42 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.assertTrue(any("SKILL.md:18: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
         self.assertTrue(any("SKILL.md:19: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
 
+    def test_r6_powershell_midtoken_and_herestring_block_comment_literals(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    r"echo foo<#literal ; python scripts\run.py",
+                    "$s = @'",
+                    "<# not a block comment",
+                    "'@",
+                    r"python scripts\run.py",
+                    '$d = @"',
+                    "<# also not a block comment",
+                    '"@',
+                    r"python scripts\run.py",
+                    r'echo "<# quoted" ; python scripts\run.py',
+                    r"{<# real block comment don't skip #> python scripts\run.py }",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Line 5: `foo<#literal` is mid-token (not a comment), so `; python scripts\run.py` MUST flag
+        self.assertTrue(any("SKILL.md:5: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 9: after single-quoted here-string containing `<#`, `python scripts\run.py` MUST flag
+        self.assertTrue(any("SKILL.md:9: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 13: after double-quoted here-string containing `<#`, `python scripts\run.py` MUST flag
+        self.assertTrue(any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 14: `<#` inside double-quoted string does not open comment, `; python` MUST flag
+        self.assertTrue(any("SKILL.md:14: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+        # Line 15: `<# ... #>` right after `{` IS a real block comment; following `python` MUST flag
+        self.assertTrue(any("SKILL.md:15: bare python runs skills/engineering/tool/scripts/run.py" in l for l in lines), out)
+
 
 if __name__ == "__main__":
     unittest.main()

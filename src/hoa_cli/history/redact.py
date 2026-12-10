@@ -32,6 +32,12 @@ OMP_REMINDER_TAGS = frozenset({"system-reminder", "system-notice"})
 _AGENTS_MD_HEADER_PREFIX = "# AGENTS.md instructions"
 _HTML5_COMMENT_CLOSE_RE = re.compile(r"--!?>")
 _HTML5_COMMENT_ABRUPT_RE = re.compile(r"-?>")
+_INLINE_SCAN_STOP_RE = re.compile(r"[`<]")
+_HTML_RAWTEXT_TAGS = frozenset({"script", "style"})
+_HTML_RAWTEXT_CLOSE_RES: dict[str, re.Pattern[str]] = {
+    tag: re.compile(rf"</{re.escape(tag)}[\t\n\r\f />]", re.IGNORECASE)
+    for tag in (frozenset(getattr(HTMLParser, "CDATA_CONTENT_ELEMENTS", ())) | _HTML_RAWTEXT_TAGS)
+}
 
 
 def _find_html5_comment_end(src: str, start: int, end: int) -> int:
@@ -44,8 +50,8 @@ def _find_html5_comment_end(src: str, start: int, end: int) -> int:
 
 
 def _make_code_mask_md() -> MarkdownIt:
-    """CommonMark parser for code-region masking with HTML blocks disabled except closed comments."""
-    md = MarkdownIt("commonmark").disable(["html_block", "html_inline"])
+    """Block-only CommonMark parser for code-region masking (skips unused inline tokenization)."""
+    md = MarkdownIt("commonmark").disable(["html_block", "inline"])
 
     def _closed_comment_block(state, start_line: int, end_line: int, silent: bool) -> bool:
         pos = state.bMarks[start_line] + state.tShift[start_line]
@@ -116,6 +122,7 @@ class _FrameTagScanner(HTMLParser):
         self._text = text
         # HTMLParser.getpos() counts line breaks strictly by '\n' (LF).
         self._line_offsets = _lf_line_offsets(text)
+        self._no_cdata_close: set[str] = set()
         self.events: list[tuple[str, str, int, int]] = []
 
     def _offset(self) -> int:
@@ -130,9 +137,14 @@ class _FrameTagScanner(HTMLParser):
         return (i + 1) if k < 0 else k
 
     def parse_comment(self, i: int, report: bool = True) -> int:
-        k = super().parse_comment(i, report=report)
-        # Unclosed `<!--` advances past only `<` so subsequent real frame openers are never swallowed.
-        return (i + 1) if k < 0 else k
+        # Handle HTML5 `--!>` and abrupt (`>`/`->`) closers explicitly so Python 3.12 and 3.13.0
+        # match Python 3.13.x+; unclosed `<!--` advances past only `<` (i + 1).
+        end = _find_html5_comment_end(self.rawdata, i, len(self.rawdata))
+        if end < 0:
+            return i + 1
+        if report:
+            self.handle_comment(self.rawdata[i + 4 : end])
+        return end
 
     def parse_bogus_comment(self, i: int, report: int = 1) -> int:
         gt = self.rawdata.find(">", i + 2)
@@ -206,9 +218,16 @@ class _FrameTagScanner(HTMLParser):
         # an unclosed `<script>` example inside a frame must not swallow `</INSTRUCTIONS>`.
         # Forwarding `*args, **kwargs` stays compatible across CPython 3.12 / 3.13.0 / 3.13.x+.
         elem_low = elem.lower()
-        close_re = re.compile(rf"</{re.escape(elem_low)}[\s>/]", re.IGNORECASE)
+        if elem_low in self._no_cdata_close:
+            return
+        close_re = _HTML_RAWTEXT_CLOSE_RES.get(elem_low) or re.compile(
+            rf"</{re.escape(elem_low)}[\t\n\r\f />]",
+            re.IGNORECASE,
+        )
         if close_re.search(self._text, self._offset() + 1):
             super().set_cdata_mode(elem, *args, **kwargs)
+        else:
+            self._no_cdata_close.add(elem_low)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         raw = self.get_starttag_text() or ""
@@ -259,6 +278,10 @@ def _is_standalone_start_frame_line(body: str, target_tags: frozenset[str]) -> b
     stripped = body.lstrip(" ")
     if len(body) - len(stripped) > 3 or not stripped.startswith("<"):
         return False
+    # Fast reject: avoid instantiating HTMLParser on ordinary HTML lines like `<span>...</span>`.
+    m = tagfind_tolerant.match(stripped, 1)
+    if not m or m.group(1) not in target_tags:
+        return False
     scanner = _FrameTagScanner(target_tags, stripped)
     scanner.feed(stripped)
     scanner.close()
@@ -277,19 +300,24 @@ def _is_escaped_at(seg: str, idx: int) -> bool:
     return (bs % 2) == 1
 
 
-def _match_inline_html_start_tag_end(seg: str, i: int) -> int:
-    """If a well-formed HTML start tag begins at `seg[i]`, return index right after its `>`, else -1."""
+def _match_inline_html_start_tag(
+    parser: HTMLParser,
+    seg: str,
+    i: int,
+) -> tuple[int, str, bool]:
+    """If a well-formed HTML start tag begins at `seg[i]`, return (endpos, tag_lower, self_closing).
+
+    Reuses a single HTMLParser instance pre-bound to `seg` to keep scanning O(N).
+    """
     if i + 1 >= len(seg) or not seg[i + 1].isalpha():
-        return -1
-    parser = _FrameTagScanner(frozenset(), seg)
-    parser.rawdata = seg
+        return -1, "", False
     endpos = parser.check_for_whole_start_tag(i)
     if endpos <= i:
-        return -1
+        return -1, "", False
     raw = seg[i:endpos]
     m = tagfind_tolerant.match(raw, 1)
     if not m:
-        return -1
+        return -1, "", False
     k = m.end()
     while k < len(raw):
         am = attrfind_tolerant.match(raw, k)
@@ -300,9 +328,9 @@ def _match_inline_html_start_tag_end(seg: str, i: int) -> int:
             len(aval) >= 2 and aval[0] in ('"', "'") and aval[0] == aval[-1]
         )
         if "<" in aname or (aval_unquoted and "<" in aval):
-            return -1
+            return -1, "", False
         k = am.end()
-    return endpos
+    return endpos, m.group(1).lower(), raw.endswith("/>")
 
 
 def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
@@ -394,14 +422,23 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
             seg = "".join(chars[s:e])
             if "`" not in seg:
                 continue
-            # Single left-to-right pass honoring CommonMark equal precedence between backtick code
-            # spans, closed HTML5 comments (`-->` / `--!>`), and HTML start tags:
+            # Single O(N) left-to-right pass honoring CommonMark equal precedence between backtick
+            # code spans, closed HTML5 comments (`-->` / `--!>`), and HTML start tags/rawtext:
             # - `` `<!--` `` and `` `-->` `` are masked as code spans first (never forming a fake comment)
+            # - closed `<script>...</script>` / `<style>...</style>` are skipped whole so a literal
+            #   `<!--` inside them cannot open a comment masking a following frame
             # - `<span title="<!--">` advances past its attribute without opening a comment
             # - `<!-- ` -->` masks backticks inside a real comment so they don't open a code span
+            inline_parser = HTMLParser(convert_charrefs=False)
+            inline_parser.rawdata = seg
+            no_rawtext_close: set[str] = set()
             i = 0
             seg_len = len(seg)
             while i < seg_len:
+                jm = _INLINE_SCAN_STOP_RE.search(seg, i)
+                if not jm:
+                    break
+                i = jm.start()
                 ch = seg[i]
                 if ch == "`":
                     # CommonMark: a backtick preceded by an odd run of backslashes is escaped literal text.
@@ -439,8 +476,15 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
                             i = end_c
                             continue
                     else:
-                        tag_end = _match_inline_html_start_tag_end(seg, i)
+                        tag_end, tag_name, self_closing = _match_inline_html_start_tag(inline_parser, seg, i)
                         if tag_end != -1:
+                            if not self_closing and tag_name in _HTML_RAWTEXT_TAGS and tag_name not in no_rawtext_close:
+                                close_m = _HTML_RAWTEXT_CLOSE_RES[tag_name].search(seg, tag_end)
+                                if close_m:
+                                    gt = seg.find(">", close_m.start())
+                                    i = (gt + 1) if gt != -1 else close_m.end()
+                                    continue
+                                no_rawtext_close.add(tag_name)
                             i = tag_end
                             continue
                 i += 1
