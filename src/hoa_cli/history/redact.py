@@ -463,15 +463,12 @@ class _FrameTagScanner(HTMLParser):
         raw = self.get_starttag_text() or ""
         m = tagfind_tolerant.match(raw, 1)
         if m and m.group(1) in self._targets_exact:
-            # Empty self-closing frame tags (`<INSTRUCTIONS/>`, `<system-reminder/>`) do not open a frame.
-            if raw.rstrip().endswith("/>"):
-                return
             start = self._offset()
             self.events.append(("start", m.group(1).casefold(), start, start + len(raw)))
             return
         # Python 3.12 HTMLParser does not enter RCDATA mode for `<textarea>`/`<title>` automatically
         # (Python 3.13+ does). Activate matching closed-tag rawtext mode uniformly across 3.12 & 3.13.
-        if tag.lower() in _HTML_RCDATA_TAGS and not getattr(self, "cdata_elem", None) and not raw.endswith("/>"):
+        if tag.lower() in _HTML_RCDATA_TAGS and not getattr(self, "cdata_elem", None):
             self.set_cdata_mode(tag)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:

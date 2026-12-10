@@ -732,22 +732,31 @@ class FrameRedactionTests(unittest.TestCase):
         from unittest import mock
         import hoa_cli.history.redact as redact_mod
 
-        # Test both no-GT-at-all and trailing-frame-after-200k-pad: neither may rescan the suffix
-        # quadratically inside `_FrameTagScanner.parse_endtag` or `_find_rawtext_close_end`.
+        # Test both no-GT-at-all and trailing-frame-after-pad: assert bounded total characters
+        # scanned inside `parse_endtag` (reverting to unbounded `find(">", ...)` scans >40M chars!).
         for suffix, expect_stripped in (("tail_without_gt", False), ("<INSTRUCTIONS>S</INSTRUCTIONS>Keep", True)):
             payload = "<script>\n" + ("</script /\n" * 2000) + ("x" * 20000) + suffix
-            orig_angle = redact_mod._FrameTagScanner._has_malformed_angle
-            angle_calls = 0
+            scanned_chars = 0
 
-            def _counted_angle(self_s, start: int) -> bool:
-                nonlocal angle_calls
-                angle_calls += 1
-                return orig_angle(self_s, start)
+            class _TrackedStr(str):
+                def find(self, sub: str, start: int = 0, end: int | None = None) -> int:
+                    nonlocal scanned_chars
+                    idx = super().find(sub, start, end)
+                    limit = len(self) if end is None else min(len(self), end)
+                    scanned_chars += (idx - start + len(sub)) if idx != -1 else max(0, limit - start)
+                    return idx
+
+            orig_parse_endtag = redact_mod._FrameTagScanner.parse_endtag
+
+            def _tracked_parse_endtag(self_s, i: int) -> int:
+                if not isinstance(self_s.rawdata, _TrackedStr):
+                    self_s.rawdata = _TrackedStr(self_s.rawdata)
+                return orig_parse_endtag(self_s, i)
 
             with mock.patch.object(
                 redact_mod, "_find_rawtext_close_end", wraps=redact_mod._find_rawtext_close_end
             ) as spy_close, mock.patch.object(
-                redact_mod._FrameTagScanner, "_has_malformed_angle", _counted_angle
+                redact_mod._FrameTagScanner, "parse_endtag", _tracked_parse_endtag
             ):
                 t0 = time.perf_counter()
                 got_eof = strip_codex_frames(payload)
@@ -755,11 +764,14 @@ class FrameRedactionTests(unittest.TestCase):
             if expect_stripped:
                 self.assertNotIn("S</INSTRUCTIONS>", got_eof)
                 self.assertTrue(got_eof.endswith("Keep"))
-                self.assertEqual(angle_calls, 2001)
             else:
                 self.assertEqual(got_eof, payload)
-                self.assertEqual(angle_calls, 2000)
             self.assertLessEqual(spy_close.call_count, 2, f"expected cached close probe, got {spy_close.call_count}")
+            self.assertLess(
+                scanned_chars,
+                len(payload) * 4,
+                f"parse_endtag scanned {scanned_chars} chars on {len(payload)}-char input (expected O(N))",
+            )
             self.assertLess(elapsed, 5.0, f"2,000 incomplete </script / took {elapsed:.3f}s")
 
     def test_r16_self_closing_empty_frames_and_many_short_frames_linear_header_scan(self) -> None:
@@ -786,6 +798,23 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_REAL", got_mixed)
         self.assertIn("<INSTRUCTIONS/>Prefix", got_mixed)
         self.assertIn("KeepTail", got_mixed)
+
+        # R17 P2 #1: unquoted attribute value ending in `/` (`source=dir/`) is NOT a self-closing
+        # tag (HTMLParser calls `handle_starttag`, not `handle_startendtag`), so the frame MUST strip!
+        self.assertEqual(
+            strip_codex_frames("<INSTRUCTIONS source=dir/>FRAME_BODY</INSTRUCTIONS>Keep"),
+            "Keep",
+        )
+        self.assertEqual(
+            strip_omp_reminders("<system-reminder source=dir/>OMP_BODY</system-reminder>Keep"),
+            "Keep",
+        )
+        self.assertEqual(
+            strip_codex_frames(
+                "<INSTRUCTIONS>\n<textarea source=dir/></INSTRUCTIONS></textarea>\nSECRET\n</INSTRUCTIONS>\nKeepTA"
+            ).strip(),
+            "KeepTA",
+        )
 
         # R16 P3 #4: 2,048 short frames + header lines stay O(L + F) via monotone frame pointer.
         many_frames = ("<INSTRUCTIONS>x</INSTRUCTIONS>\n" * 2048) + "Keep2048"
