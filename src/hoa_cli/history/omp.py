@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from .redact import OMP_REMINDER_RE, RegexPatterns, _summarize_tool, _text_blocks
+from .redact import RegexPatterns, _summarize_tool, _text_blocks, strip_omp_reminders
 from .sources import EmitSession, Scope, numbered_records, project_dirs, project_logs
 from .steps import (
     assistant_step,
@@ -72,7 +72,7 @@ def parse_omp_steps(
         role = message.get("role")
         content = message.get("content")
         if role == "user":
-            text = OMP_REMINDER_RE.sub("", _text_blocks(content)).strip()
+            text = strip_omp_reminders(_text_blocks(content)).strip()
             if text.startswith("<chat-history-summary>") and "</chat-history-summary>" in text:
                 text = text.split("</chat-history-summary>", 1)[1].strip()
             if not in_window:

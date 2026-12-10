@@ -743,3 +743,81 @@ class SessionHistoryMiningTests(unittest.TestCase):
             self.assertIn("1\tturnAborted\t", shown_db)
             self.assertIn("interrupted", shown_db)
 
+    def test_redact_frames_handle_nested_and_embedded_closing_tags(self) -> None:
+        from hoa_cli.history.redact import strip_codex_frames, strip_omp_reminders
+
+        codex_inline_code = (
+            "# AGENTS.md instructions for /repo\n\n"
+            "<INSTRUCTIONS>\n"
+            "Never close early when citing `</INSTRUCTIONS>` in docs.\n"
+            "SECRET_TAIL_MUST_STAY_REDACTED\n"
+            "</INSTRUCTIONS>\n"
+            "Actual user prompt"
+        )
+        self.assertEqual(strip_codex_frames(codex_inline_code).strip(), "Actual user prompt")
+
+        codex_fenced_code = (
+            "<INSTRUCTIONS>\n"
+            "Example:\n"
+            "```xml\n"
+            "</INSTRUCTIONS>\n"
+            "```\n"
+            "SECRET_AFTER_FENCE\n"
+            "</INSTRUCTIONS>\n"
+            "Keep this prompt"
+        )
+        self.assertEqual(strip_codex_frames(codex_fenced_code).strip(), "Keep this prompt")
+
+        codex_nested = (
+            "<INSTRUCTIONS>outer "
+            "<INSTRUCTIONS>inner</INSTRUCTIONS>"
+            " SECRET_OUTER_TAIL</INSTRUCTIONS>\n"
+            "Visible user text"
+        )
+        self.assertEqual(strip_codex_frames(codex_nested).strip(), "Visible user text")
+
+        legacy_unframed = "Before\n# AGENTS.md instructions\nSECRET_LEGACY\nMore secret"
+        self.assertEqual(strip_codex_frames(legacy_unframed).strip(), "Before")
+
+        omp_nested = (
+            "<system-reminder>Outer "
+            "<system-reminder>Inner</system-reminder> "
+            "and `</system-reminder>` LEAK_CHECK"
+            "</system-reminder>\n"
+            "Real user message"
+        )
+        self.assertEqual(strip_omp_reminders(omp_nested).strip(), "Real user message")
+
+        with tempfile.TemporaryDirectory() as tmp_s:
+            root = Path(tmp_s)
+            rollout = root / "sessions" / "rollout-nested.jsonl"
+            rollout.parent.mkdir(parents=True)
+            records = [
+                {"type": "session_meta", "payload": {"id": "nested1", "cwd": "/src/demo"}},
+                {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "item_completed",
+                        "item": {
+                            "type": "UserMessage",
+                            "content": [{"type": "text", "text": codex_inline_code}],
+                        },
+                    },
+                },
+                {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "item_completed",
+                        "item": {
+                            "type": "AgentMessage",
+                            "content": [{"type": "Text", "text": "Handled."}],
+                        },
+                    },
+                },
+            ]
+            rollout.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+            _, (sk,), (span,) = self._extract_codex(root / "out", "--codex-root", str(root))
+            for artifact in (sk, span):
+                self.assertIn("Actual user prompt", artifact["text"])
+                self.assertNotIn("SECRET_TAIL_MUST_STAY_REDACTED", artifact["text"])
+

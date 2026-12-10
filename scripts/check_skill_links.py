@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.13"
-# dependencies = []
+# dependencies = ["markdown-it-py>=3"]
 # ///
 """Check every `../<name>/` reference that leaves a skill directory.
 
@@ -56,9 +56,12 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+from markdown_it import MarkdownIt
 
 import skill_paths
 
@@ -70,22 +73,28 @@ SKILLS = ROOT / "skills"
 REFERENCE = re.compile(
     r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)")
 PLACEHOLDER = re.compile(r"[<>*]|\.\.\.")
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
-INLINE = re.compile(r"(`+)(.+?)\1", re.S)
-# Every `uv run`, including one nested in `$(...)` or chained after `&&`; its arguments stop at
-# the next shell separator.
-UV_RUN = re.compile(r"(?<![\w-])uv\s+run\s+(?=([^|;&)`]*))")
-PYTHON = re.compile(r"(?<![\w./$<-])python3?(?:\.exe)?((?:\s+-[A-Za-z]+)*)\s+([^\s;|&)`]+)")
-UV_PREFIX = re.compile(r"(?<![\w-])uv\s+run\b[^|;&]*$")
 TEST_FILE = re.compile(r"test[_-]")
 UV_VALUE_OPTIONS = {"--with", "--with-requirements", "--with-editable", "--project", "--directory",
-                    "--python", "-p", "--env-file", "--extra", "--group", "--index", "--package"}
+                    "--python", "-p", "--env-file", "--extra", "--group", "--index", "--package",
+                    "--script", "--gui-script", "--from", "--index-url", "--extra-index-url",
+                    "--find-links", "-f", "--exclude-newer", "--python-preference", "--cache-dir",
+                    "--config-file", "--color"}
+PYTHON_VALUE_OPTIONS = {"-X", "-W", "--check-hash-based-pycs"}
+PYTHON_STOP_OPTIONS = {"-c", "-m"}
+PYTHON_NAMES = frozenset({"python", "python3", "python.exe", "python3.exe"})
+SHELL_SEPARATORS = frozenset({"|", "||", "&", "&&", ";", ";;", "(", ")", "\n"})
+SHELL_CMD_PREFIXES = frozenset({"env", "sudo", "command", "exec", "nohup", "time", "timeout",
+                                "if", "elif", "then", "else", "do", "while", "until", "!"})
+SHELL_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+SHELL_SUBSHELL_START = re.compile(r"\$\(")
 LEADING_VARIABLE = re.compile(r"^(?:\$\{[^}]*\}|\$\w+|<[^>]*>|~)/")
 UV_SHEBANG = "#!/usr/bin/env -S uv run --script"
 SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".ps1"}
 SHELL_PYTHON = re.compile(r"(?<![\w./$<'\"-])python3?(?:\.exe)?(?=\s|$)")
+UV_PREFIX = re.compile(r"(?<![\w-])uv\s+run\b[^|;&]*$")
 SCRIPT_REF_LINK = re.compile(r"(?<![\w./-])(references/[A-Za-z0-9][A-Za-z0-9._/-]+\.md)(?![\w./-])")
 PEP_723 = re.compile(r"^# /// script\s*$", re.M)
+_MD = MarkdownIt("commonmark").enable("table")
 
 
 @dataclass(frozen=True)
@@ -155,33 +164,66 @@ def siblings(skill_dir: Path) -> set[str]:
     return {ref.name for ref in references(skill_dir) if ref.scope == "sibling"}
 
 
+def _find_exact_backtick_run(raw: str, markup: str, start: int) -> int:
+    """Find the next exact run of `markup` backticks (not adjacent to another backtick)."""
+    run_len = len(markup)
+    pos = start
+    while True:
+        idx = raw.find(markup, pos)
+        if idx == -1:
+            return -1
+        before_ok = idx == 0 or raw[idx - 1] != "`"
+        after_ok = idx + run_len == len(raw) or raw[idx + run_len] != "`"
+        if before_ok and after_ok:
+            return idx
+        pos = idx + 1
+
+
 def code_spans(path: Path) -> list[tuple[int, str]]:
     """(line, text) of every fenced-code line and inline code span in a Markdown file.
 
     An inline span may wrap inside its paragraph; it is reported at its first line.
     """
-    spans, fence, paragraph = [], None, []
+    text = path.read_text(encoding="utf-8")
+    spans: list[tuple[int, str]] = []
 
-    def inline(paragraph):
-        text = "\n".join(line for _, line in paragraph)
-        for match in INLINE.finditer(text):
-            number = paragraph[0][0] + text.count("\n", 0, match.start())
-            spans.append((number, match.group(2).replace("\n", " ")))
+    def _walk_inline(children: list, base_line: int, raw: str) -> None:
+        cursor = 0
+        line_offset = 0
+        for child in children:
+            ctype = child.type
+            if ctype in ("softbreak", "hardbreak"):
+                line_offset += 1
+                nl = raw.find("\n", cursor)
+                if nl != -1:
+                    cursor = nl + 1
+            elif ctype == "code_inline":
+                markup = child.markup or "`"
+                open_idx = _find_exact_backtick_run(raw, markup, cursor)
+                if open_idx != -1:
+                    span_line = base_line + raw.count("\n", 0, open_idx)
+                    close_idx = _find_exact_backtick_run(raw, markup, open_idx + len(markup))
+                    cursor = (close_idx + len(markup)) if close_idx != -1 else len(raw)
+                    line_offset = raw.count("\n", 0, cursor)
+                else:
+                    span_line = base_line + line_offset
+                spans.append((span_line, child.content.replace("\n", " ")))
+            elif child.children:
+                _walk_inline(child.children, base_line + line_offset, child.content or "")
 
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        marker = FENCE.match(line)
-        if fence:
-            if marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence):
-                fence = None
-            else:
-                spans.append((number, line))
-        elif marker or not line.strip():
-            inline(paragraph)
-            paragraph = []
-            fence = marker.group(1) if marker else None
-        else:
-            paragraph.append((number, line))
-    inline(paragraph)
+    for token in _MD.parse(text):
+        if token.type == "fence":
+            start_line = (token.map[0] + 2) if token.map else 1
+            for offset, line in enumerate(token.content.splitlines()):
+                spans.append((start_line + offset, line))
+        elif token.type == "code_block":
+            start_line = (token.map[0] + 1) if token.map else 1
+            for offset, line in enumerate(token.content.splitlines()):
+                spans.append((start_line + offset, line))
+        elif token.type == "inline" and token.children:
+            base_line = (token.map[0] + 1) if token.map else 1
+            _walk_inline(token.children, base_line, token.content or "")
+
     return sorted(spans)
 
 
@@ -202,14 +244,132 @@ def resolve_script(token: str, source: Path, skill_dir: Path, skills_root: Path)
 
 def uv_run_target(command: str) -> tuple[str | None, list[str]]:
     """The first positional argument of `uv run` and the uv options before it."""
-    tokens = command.split()
+    try:
+        tokens = shlex.split(command, comments=True)
+    except ValueError:
+        return None, []
+    return _uv_run_target_tokens(tokens)
+
+
+def _uv_run_target_tokens(tokens: list[str]) -> tuple[str | None, list[str]]:
+    """Return (target, options) from argv tokens after `uv run`."""
     index = 0
     while index < len(tokens):
         token = tokens[index]
+        if token == "--":
+            next_tok = tokens[index + 1] if index + 1 < len(tokens) else None
+            return next_tok, tokens[:index]
         if not token.startswith("-"):
             return token, tokens[:index]
-        index += 2 if token in UV_VALUE_OPTIONS else 1
+        if "=" in token:
+            index += 1
+        else:
+            index += 2 if token in UV_VALUE_OPTIONS else 1
     return None, tokens
+
+
+def _python_target_tokens(tokens: list[str]) -> str | None:
+    """Return the script target passed to python/python3, or None for -c/-m/stdin."""
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            return tokens[index + 1] if index + 1 < len(tokens) else None
+        if token == "-" or not token.startswith("-"):
+            return None if token == "-" else token
+        if token in PYTHON_STOP_OPTIONS or any(
+            token.startswith(opt) and len(token) > len(opt) for opt in PYTHON_STOP_OPTIONS
+        ):
+            return None
+        if token in PYTHON_VALUE_OPTIONS:
+            index += 2
+            continue
+        if "=" in token or token.startswith(("-X", "-W")):
+            index += 1
+            continue
+        index += 1
+    return None
+
+
+def _extract_subshells(token: str) -> list[str]:
+    """Extract balanced `$(...)` command substitution bodies embedded in a shell token."""
+    found: list[str] = []
+    pos = 0
+    n = len(token)
+    while pos < n:
+        m = SHELL_SUBSHELL_START.search(token, pos)
+        if not m:
+            break
+        depth = 1
+        i = m.end()
+        while i < n and depth > 0:
+            ch = token[i]
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        if depth == 0:
+            found.append(token[m.end():i])
+            pos = i + 1
+        else:
+            break
+    return found
+
+
+def _iter_shell_segments(code: str) -> list[list[str]]:
+    """Split a shell snippet into simple-command token lists using shlex, recursing into $(...)."""
+    lex = shlex.shlex(code, posix=True, punctuation_chars="|;&()")
+    lex.whitespace_split = True
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return []
+
+    segments: list[list[str]] = []
+    current: list[str] = []
+    nested: list[str] = []
+    for tok in tokens:
+        if tok in SHELL_SEPARATORS:
+            if current:
+                segments.append(current)
+                current = []
+        else:
+            current.append(tok)
+            if "$(" in tok:
+                nested.extend(_extract_subshells(tok))
+    if current:
+        segments.append(current)
+    for sub in nested:
+        segments.extend(_iter_shell_segments(sub))
+    return segments
+
+
+def _strip_command_prefixes(segment: list[str]) -> list[str]:
+    """Drop leading env assignments and shell keywords/wrappers before the executable."""
+    i = 0
+    n = len(segment)
+    while i < n:
+        tok = segment[i]
+        if SHELL_ASSIGN.match(tok):
+            i += 1
+            continue
+        if tok in SHELL_CMD_PREFIXES:
+            i += 1
+            # Skip simple wrapper flags (e.g. `env -u FOO`, `timeout 10`).
+            if tok in ("env", "sudo", "timeout"):
+                while i < n and (segment[i].startswith("-") or SHELL_ASSIGN.match(segment[i])):
+                    i += 1
+                if tok == "timeout" and i < n and re.match(r"^\d+(?:\.\d+)?[smhd]?$", segment[i]):
+                    i += 1
+            continue
+        break
+    return segment[i:]
 
 
 def script_errors(skill_dir: Path, skills_root: Path) -> list[str]:
@@ -220,31 +380,43 @@ def script_errors(skill_dir: Path, skills_root: Path) -> list[str]:
         where_file = path.relative_to(skills_root.parent).as_posix()
         for number, code in code_spans(path):
             where = f"{where_file}:{number}"
-            for match in UV_RUN.finditer(code):
-                target, options = uv_run_target(match.group(1))
-                if (target in ("python", "python3")
-                        and not {"--no-project", "--project"}.intersection(options)):
-                    errors.append(f"{where}: uv run {target} without --no-project syncs the user's "
-                                  f"project; write uv run --no-project {target}")
+            for raw_segment in _iter_shell_segments(code):
+                segment = _strip_command_prefixes(raw_segment)
+                if not segment:
                     continue
-                if target is None or not target.strip("\"'").endswith(".py"):
+                exe = segment[0]
+                if exe == "uv" and len(segment) >= 2 and segment[1] == "run":
+                    target, options = _uv_run_target_tokens(segment[2:])
+                    has_project_flag = any(
+                        opt in ("--no-project", "--project") or opt.startswith("--project=")
+                        for opt in options
+                    )
+                    if target in PYTHON_NAMES and not has_project_flag:
+                        errors.append(
+                            f"{where}: uv run {target} without --no-project syncs the user's "
+                            f"project; write uv run --no-project {target}"
+                        )
+                        continue
+                    if target is None or not target.endswith(".py"):
+                        continue
+                    if "$(" in target:
+                        continue
+                    script = resolve_script(target, path, skill_dir, skills_root)
+                    if script is None:
+                        errors.append(f"{where}: uv run target {target} does not resolve to a file "
+                                      f"under skills/")
+                    elif not PEP_723.search(script.read_text(encoding="utf-8")):
+                        errors.append(f"{where}: uv run target {script.relative_to(repo).as_posix()} "
+                                      f"has no PEP 723 '# /// script' block")
                     continue
-                script = resolve_script(target, path, skill_dir, skills_root)
-                if script is None:
-                    errors.append(f"{where}: uv run target {target} does not resolve to a file "
-                                  f"under skills/")
-                elif not PEP_723.search(script.read_text(encoding="utf-8")):
-                    errors.append(f"{where}: uv run target {script.relative_to(repo).as_posix()} "
-                                  f"has no PEP 723 '# /// script' block")
-            for match in PYTHON.finditer(code):
-                target = match.group(2)
-                if (not target.strip("\"'").endswith(".py")
-                        or UV_PREFIX.search(code, 0, match.start())):
-                    continue
-                script = resolve_script(target, path, skill_dir, skills_root)
-                if script is not None and not TEST_FILE.match(script.name):
-                    errors.append(f"{where}: bare python runs {script.relative_to(repo).as_posix()}; "
-                                  f"write uv run {target}")
+                if exe in PYTHON_NAMES:
+                    target = _python_target_tokens(segment[1:])
+                    if target is None or not target.endswith(".py"):
+                        continue
+                    script = resolve_script(target, path, skill_dir, skills_root)
+                    if script is not None and not TEST_FILE.match(script.name):
+                        errors.append(f"{where}: bare python runs {script.relative_to(repo).as_posix()}; "
+                                      f"write uv run {target}")
     return errors
 
 

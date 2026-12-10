@@ -212,6 +212,75 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.assertIn("scripts/probe.sh:2: script references missing references/missing.md", out)
         self.assertNotIn("references/real.md", out)
 
+    def test_nested_fences_odd_backticks_and_shlex_command_bypasses(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "````markdown",
+                    "```bash",
+                    "python3 -X utf8 scripts/run.py",
+                    "```",
+                    "````",
+                    "",
+                    "Odd backtick ``python3 -X utf8 scripts/run.py # `tick` `` and `unclosed \"quote`.",
+                    "",
+                    "```bash",
+                    "python3 -X utf8 scripts/run.py",
+                    'uv run "scripts/my check.py"',
+                    'uv run "scripts/missing space.py"',
+                    "echo 'unclosed quote should not crash",
+                    "```",
+                ]
+            ),
+            files={
+                "scripts/run.py": self.PEP_723,
+                "scripts/my check.py": "print('no pep 723')\n",
+            },
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        self.assertTrue(
+            any("SKILL.md:13: bare python runs skills/engineering/tool/scripts/run.py" in line for line in lines),
+            out,
+        )
+        self.assertTrue(
+            any(
+                "SKILL.md:14: uv run target skills/engineering/tool/scripts/my check.py has no PEP 723"
+                in line
+                for line in lines
+            ),
+            out,
+        )
+        self.assertTrue(
+            any(
+                "SKILL.md:15: uv run target scripts/missing space.py does not resolve to a file under skills/"
+                in line
+                for line in lines
+            ),
+            out,
+        )
+        self.assertTrue(
+            any("SKILL.md:10: bare python runs skills/engineering/tool/scripts/run.py" in line for line in lines),
+            out,
+        )
+        self.assertTrue(
+            any("SKILL.md:6: bare python runs skills/engineering/tool/scripts/run.py" in line for line in lines),
+            out,
+        )
+
+    def test_uv_run_quoted_script_with_spaces_passes_when_pep723_present(self):
+        self.skill(
+            "tool",
+            '```bash\nuv run "scripts/my check.py" --flag\n'
+            'uv run "$(dirname "$S")/scripts/my check.py"\n```\n',
+            files={"scripts/my check.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("script commands OK", out)
+
 
 if __name__ == "__main__":
     unittest.main()

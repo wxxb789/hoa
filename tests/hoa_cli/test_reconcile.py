@@ -297,3 +297,34 @@ class ReconcileIndexTests(unittest.TestCase):
             bounded, _ = retriever.retrieve({"id": "q2", "text": "ALPHA_RULE"}, max_chars=700)
             self.assertEqual(len(bounded), 1)
             self.assertLessEqual(len(bounded[0]["text"]), 500)
+
+    def test_frontmatter_uses_yaml_safe_load_for_quoted_multiline_and_malformed_yaml(self) -> None:
+        from hoa_cli.rubrics.reconcile import chunk_markdown
+
+        md_complex = (
+            "---\n"
+            'name: "quoted: with colon"\n'
+            "description: >-\n"
+            "  Folded summary with\n"
+            "  nested details.\n"
+            "metadata:\n"
+            "  summary: 'single ''escaped'' quote'\n"
+            '  summary_zh: "中文：带冒号和\\"引号\\""\n'
+            "---\n"
+            "# Heading\n\nBody text.\n"
+        )
+        chunks, summary = chunk_markdown(
+            md_complex, role="target", repo="demo", rel_path="skills/a/SKILL.md", tier=2,
+        )
+        self.assertEqual(summary["name"], "quoted: with colon")
+        self.assertEqual(summary["summary"], "single 'escaped' quote")
+        self.assertEqual(summary["summary_zh"], '中文：带冒号和"引号"')
+        self.assertEqual(chunks[0]["l_start"], 10)
+
+        md_bad = "---\nname: [unclosed: yaml\n---\n# Fallback\n\nStill indexed.\n"
+        bad_chunks, bad_summary = chunk_markdown(
+            md_bad, role="target", repo="demo", rel_path="skills/bad/SKILL.md", tier=2,
+        )
+        self.assertEqual(bad_summary["name"], "")
+        self.assertEqual(len(bad_chunks), 1)
+        self.assertIn("Still indexed.", bad_chunks[0]["text"])

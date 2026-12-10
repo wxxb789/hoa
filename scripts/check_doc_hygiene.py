@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.13"
-# dependencies = []
+# dependencies = ["markdown-it-py>=3"]
 # ///
 """Universal document budget and relative citation existence guard.
 
@@ -30,6 +30,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
+from markdown_it import MarkdownIt
+
 DEFAULT_MAX_AGENT_LINES = 180
 DEFAULT_MAX_AGENT_BYTES = 12288
 DEFAULT_AGENT_FILES = ("AGENTS.md", "CLAUDE.md")
@@ -38,17 +40,13 @@ CONFIG_FILENAME = ".doc-hygiene.json"
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
-FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
-# Matches the start of a Markdown link or image `[label](` / `![label](`.
-# Destinations are parsed with balanced/escaped parenthesis scanning in `_iter_markdown_links`.
-MD_LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 # Explicit repo-relative file citation inside inline code (only when --check-code-citations is enabled).
 CODE_PATH_RE = re.compile(
     r"^(?:\./|\.\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|ts|tsx|js|jsx|sh|ps1|yaml|yml|toml|json|rs|go|rb|txt)$"
 )
 PLACEHOLDER_RE = re.compile(r"[<>*{}]|\.\.\.")
+_MD = MarkdownIt("commonmark").enable("table")
 
 
 @dataclass(frozen=True)
@@ -235,69 +233,67 @@ def _discover_scan_files(repo: Path, scan_paths: list[str]) -> list[Path]:
     return _dedupe_paths(found)
 
 
-def _strip_link_target(raw_target: str) -> str:
-    """Extract the URL/path portion from a Markdown link destination."""
-    s = raw_target.strip()
-    if not s:
-        return ""
-    if s.startswith("<"):
-        end = s.find(">")
-        if end != -1:
-            return s[1:end].strip()
-    # Strip optional title: `path/to/file.md "title"` or `path/to/file.md 'title'`
-    parts = s.split()
-    if not parts:
-        return ""
-    # Unescape backslash-escaped parentheses (`\(`, `\)`) inside Markdown destinations.
-    return parts[0].replace(r"\(", "(").replace(r"\)", ")")
+def _find_exact_backtick_run(raw: str, markup: str, start: int) -> int:
+    """Find the next exact run of `markup` backticks (not adjacent to another backtick)."""
+    run_len = len(markup)
+    pos = start
+    while True:
+        idx = raw.find(markup, pos)
+        if idx == -1:
+            return -1
+        before_ok = idx == 0 or raw[idx - 1] != "`"
+        after_ok = idx + run_len == len(raw) or raw[idx + run_len] != "`"
+        if before_ok and after_ok:
+            return idx
+        pos = idx + 1
 
 
-def _iter_markdown_links(line: str) -> list[str]:
-    """Extract raw Markdown link destinations from a line, honoring balanced/escaped parentheses."""
-    targets: list[str] = []
-    pos = 0
-    n = len(line)
-    while pos < n:
-        match = MD_LINK_START_RE.search(line, pos)
-        if not match:
-            break
-        i = match.end()
-        if i >= n:
-            break
-        # Angle-bracket destination: `<path with (parens) or spaces>`
-        if line[i] == "<":
-            close_angle = line.find(">", i + 1)
-            if close_angle == -1:
-                pos = i
-                continue
-            close_paren = line.find(")", close_angle + 1)
-            if close_paren == -1:
-                pos = close_angle + 1
-                continue
-            targets.append(line[i:close_paren])
-            pos = close_paren + 1
+def _iter_markdown_citations(
+    text: str,
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """Parse Markdown via markdown-it-py and return (links, code_spans) as (1-based line, value)."""
+    links: list[tuple[int, str]] = []
+    code_spans: list[tuple[int, str]] = []
+
+    def _walk_inline(children: list, base_line: int, raw: str) -> None:
+        cursor = 0
+        line_offset = 0
+        for child in children:
+            ctype = child.type
+            if ctype in ("softbreak", "hardbreak"):
+                line_offset += 1
+                nl = raw.find("\n", cursor)
+                if nl != -1:
+                    cursor = nl + 1
+            elif ctype == "code_inline":
+                markup = child.markup or "`"
+                open_idx = _find_exact_backtick_run(raw, markup, cursor)
+                if open_idx != -1:
+                    span_line = base_line + raw.count("\n", 0, open_idx)
+                    close_idx = _find_exact_backtick_run(raw, markup, open_idx + len(markup))
+                    cursor = (close_idx + len(markup)) if close_idx != -1 else len(raw)
+                    line_offset = raw.count("\n", 0, cursor)
+                else:
+                    span_line = base_line + line_offset
+                code_spans.append((span_line, child.content))
+            elif ctype == "link_open":
+                href = str(child.attrGet("href") or "").strip()
+                if href:
+                    links.append((base_line + line_offset, href))
+            elif ctype == "image":
+                src = str(child.attrGet("src") or "").strip()
+                if src:
+                    links.append((base_line + line_offset, src))
+                if child.children:
+                    _walk_inline(child.children, base_line + line_offset, child.content or "")
+
+    for token in _MD.parse(text):
+        if token.type != "inline" or not token.children:
             continue
+        base_line = (token.map[0] + 1) if token.map else 1
+        _walk_inline(token.children, base_line, token.content or "")
 
-        depth = 1
-        start = i
-        while i < n and depth > 0:
-            ch = line[i]
-            if ch == "\\" and i + 1 < n:
-                i += 2
-                continue
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        if depth == 0:
-            targets.append(line[start:i])
-            pos = i + 1
-        else:
-            pos = start
-    return targets
+    return links, code_spans
 
 
 def _is_external_or_anchor(target: str) -> bool:
@@ -355,36 +351,6 @@ def _resolve_relative_target(
     return candidate, rel
 
 
-def _iter_non_fenced_lines(text: str) -> list[tuple[int, str]]:
-    """Return (1-based line_number, line_text) for all lines outside fenced code blocks."""
-    out: list[tuple[int, str]] = []
-    fence_char: str | None = None
-    fence_len = 0
-
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        m = FENCE_RE.match(line)
-        if m:
-            marker = m.group(1)
-            ch = marker[0]
-            length = len(marker)
-            if fence_char is None:
-                fence_char = ch
-                fence_len = length
-                continue
-            if ch == fence_char and length >= fence_len and line.strip() == ch * len(line.strip()):
-                fence_char = None
-                fence_len = 0
-                continue
-        if fence_char is None:
-            out.append((lineno, line))
-    return out
-
-
-def _mask_inline_code(line: str) -> str:
-    """Replace inline code spans with spaces of equal length so Markdown links inside code are skipped."""
-    return INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
-
-
 def _check_doc_citations(
     repo: Path,
     scan_files: list[Path],
@@ -400,35 +366,33 @@ def _check_doc_citations(
     for path in scan_files:
         source_rel = _rel_posix(path, repo)
         text = path.read_text(encoding="utf-8", errors="replace")
-        for lineno, line in _iter_non_fenced_lines(text):
-            masked = _mask_inline_code(line)
-            for raw_dest in _iter_markdown_links(masked):
-                target = _strip_link_target(raw_dest)
-                if _is_external_or_anchor(target):
-                    continue
-                if PLACEHOLDER_RE.search(target):
-                    continue
-                candidate, target_rel = _resolve_relative_target(repo_resolved, path, target)
-                if candidate is None:
-                    continue
-                if target_rel is None:
-                    missing.append(("broken-link", source_rel, lineno, target, None))
-                elif not candidate.exists():
-                    missing.append(("broken-link", source_rel, lineno, target, target_rel))
+        links, code_spans = _iter_markdown_citations(text)
+        for lineno, target in links:
+            if _is_external_or_anchor(target):
+                continue
+            if PLACEHOLDER_RE.search(unquote(target)):
+                continue
+            candidate, target_rel = _resolve_relative_target(repo_resolved, path, target)
+            if candidate is None:
+                continue
+            if target_rel is None:
+                missing.append(("broken-link", source_rel, lineno, target, None))
+            elif not candidate.exists():
+                missing.append(("broken-link", source_rel, lineno, target, target_rel))
 
-            if check_code_citations:
-                for cm in INLINE_CODE_RE.finditer(line):
-                    token = cm.group(2).strip()
-                    if not CODE_PATH_RE.match(token) or PLACEHOLDER_RE.search(token):
-                        continue
-                    candidate, target_rel = _resolve_relative_target(repo_resolved, path, token)
-                    if candidate is None or target_rel is None:
-                        continue
-                    # Also accept repo-root-relative citations (e.g. `scripts/foo.py` inside `docs/bar.md`).
-                    root_candidate = (repo_resolved / token.lstrip("./")).resolve()
-                    if candidate.exists() or root_candidate.exists():
-                        continue
-                    missing.append(("broken-code-citation", source_rel, lineno, token, target_rel))
+        if check_code_citations:
+            for lineno, raw_code in code_spans:
+                token = raw_code.strip()
+                if not CODE_PATH_RE.match(token) or PLACEHOLDER_RE.search(token):
+                    continue
+                candidate, target_rel = _resolve_relative_target(repo_resolved, path, token)
+                if candidate is None or target_rel is None:
+                    continue
+                # Also accept repo-root-relative citations (e.g. `scripts/foo.py` inside `docs/bar.md`).
+                root_candidate = (repo_resolved / token.lstrip("./")).resolve()
+                if candidate.exists() or root_candidate.exists():
+                    continue
+                missing.append(("broken-code-citation", source_rel, lineno, token, target_rel))
 
     ignored_rels: set[str] = set()
     if allow_gitignored and missing:

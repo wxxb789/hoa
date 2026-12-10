@@ -9,6 +9,8 @@ from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
+import yaml
+
 from ..history.redact import redact_text
 
 BASELINE_INDEX_VERSION = 1
@@ -119,36 +121,32 @@ def tokenize_weighted(text: str) -> dict[str, float]:
     return weights
 
 
-def _parse_simple_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
-    """Parse flat/nested YAML scalar fields needed from SKILL.md without PyYAML dependency."""
+def _parse_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
+    """Parse YAML frontmatter scalar fields from Markdown via yaml.safe_load."""
     match = _FRONTMATTER_RE.match(text)
     if not match:
         return {}, text, 1
-    meta: dict[str, str] = {}
-    fm_block = match.group(1)
-    lines = fm_block.splitlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        m = re.match(r"^\s*([a-zA-Z0-9_-]+):\s*(.*)$", line)
-        if m:
-            key, val = m.group(1), m.group(2).strip()
-            if val in (">", ">-", "|", "|-"):
-                buf = []
-                i += 1
-                while i < len(lines) and (lines[i].startswith("  ") or not lines[i].strip()):
-                    if lines[i].strip():
-                        buf.append(lines[i].strip())
-                    i += 1
-                meta[key] = " ".join(buf)
-                continue
-            if val and not val.startswith(("#",)):
-                if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
-                    val = val[1:-1]
-                meta[key] = val
-        i += 1
     body = text[match.end():]
     body_start_line = text[: match.end()].count("\n") + 1
+    try:
+        loaded = yaml.safe_load(match.group(1))
+    except yaml.YAMLError:
+        return {}, body, body_start_line
+    if not isinstance(loaded, dict):
+        return {}, body, body_start_line
+
+    meta: dict[str, str] = {}
+    def _flatten(mapping: dict[object, object]) -> None:
+        for raw_key, val in mapping.items():
+            key = str(raw_key)
+            if isinstance(val, dict):
+                _flatten(val)
+            elif val is not None and not isinstance(val, list):
+                text_val = " ".join(str(val).split())
+                if text_val:
+                    meta[key] = text_val
+
+    _flatten(loaded)
     return meta, body, body_start_line
 
 
@@ -296,7 +294,7 @@ def chunk_markdown(
     max_chars: int = DEFAULT_CHUNK_MAX_CHARS,
 ) -> tuple[list[dict], dict]:
     """Chunk Markdown by headings without ever truncating tails; return (chunks, file_summary)."""
-    meta, body, body_start_line = _parse_simple_frontmatter(text)
+    meta, body, body_start_line = _parse_frontmatter(text)
     lines = body.splitlines()
     h1 = meta.get("name", "")
     h2 = ""

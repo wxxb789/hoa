@@ -14,7 +14,7 @@ from .claude import extract_claude_memories, extract_claude_root
 from .codex import extract_codex_memories, extract_codex_root, read_codex_evidence
 from .cursor import CursorState, load_cursor
 from .omp import extract_omp_root, extract_pi_root
-from .redact import OMP_REMINDER_RE, RegexPatterns, _text_blocks, redact_text
+from .redact import RegexPatterns, _text_blocks, redact_text, strip_omp_reminders
 from .sources import Scope, commit_cursor_update, compile_patterns, first_user_brief
 from .steps import ABNORMAL_STOP_REASONS, DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK, build_brief_excerpt
 
@@ -410,7 +410,7 @@ def _format_readable_record(line: int, raw: str) -> list[str]:
         if role in ("user", "assistant"):
             text = _text_blocks(content)
             if role == "user":
-                text = OMP_REMINDER_RE.sub("", text).strip()
+                text = strip_omp_reminders(text).strip()
             if text and not text.startswith(("<paseo-system", "<system-")):
                 lines.append(f"L{line}\t[{role.upper()}] {text}")
             if role == "assistant":
