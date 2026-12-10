@@ -103,14 +103,17 @@ jobs:
         working-directory: paseo-plugins/gdd-observer
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.28.0
       - uses: actions/setup-node@v7
         with:
           node-version: "20.19.4"  # plugin README minimum
-          cache: npm
-          cache-dependency-path: paseo-plugins/gdd-observer/package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+          cache: pnpm
+          cache-dependency-path: paseo-plugins/gdd-observer/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm test
 
   # Shared gdd runner: Linux and Windows run on every PR/push;
   # macOS verification is manual-only in macos-manual.yml.

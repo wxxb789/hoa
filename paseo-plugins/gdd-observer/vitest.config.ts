@@ -4,8 +4,12 @@ export default defineConfig({
   test: {
     maxWorkers: 2,
     projects: [
-      { test: { name: "server", include: ["server/tests/**/*.test.ts"], environment: "node" } },
       {
+        tsconfig: "./tsconfig.server.json",
+        test: { name: "server", include: ["server/tests/**/*.test.ts"], environment: "node" },
+      },
+      {
+        tsconfig: "./tsconfig.json",
         test: {
           name: "client",
           include: ["client/tests/**/*.test.{ts,tsx}"],
