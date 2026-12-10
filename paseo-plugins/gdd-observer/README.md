@@ -197,17 +197,17 @@ paseo plugin remove gdd-observer
 
 ## Development
 
-Use npm with Node.js 20.19.4 or newer, as required by the locked React Native dependency. From a
-clean checkout, install from the committed lockfile and keep npm's cache inside the repository's
-ignored artifact directory; do not copy `node_modules` or caches from another installation.
+Use pnpm with Node.js 20.19.4 or newer, as required by the locked React Native dependency. From a
+clean checkout, install from the committed lockfile; do not copy `node_modules` or caches from
+another installation.
 
 ```bash
 cd paseo-plugins/gdd-observer
-npm ci --cache ../../.tmp-artifacts/gdd-observer/npm-cache
-npm run typecheck   # tsconfig.json (client + shared, no Node types) and tsconfig.server.json
-npm test            # offline client surfaces and server suites against synthetic data
-npm test -- --project client   # client behavior only; no Paseo host, window or network
-GDD_LIVE_ROOT=<run root> npx vitest run server/tests/live-check.test.ts   # opt-in live check
+pnpm install --frozen-lockfile
+pnpm run typecheck   # tsconfig.json (client + shared, no Node types) and tsconfig.server.json
+pnpm test            # offline client surfaces and server suites against synthetic data
+pnpm test -- --project client   # client behavior only; no Paseo host, window or network
+GDD_LIVE_ROOT=<run root> pnpm exec vitest run server/tests/live-check.test.ts   # opt-in live check
 ```
 
 Layout: `shared/` holds the Zod RPC and settings contracts, `server/` the filesystem and liveness
