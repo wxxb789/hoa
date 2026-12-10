@@ -596,3 +596,64 @@ class FrameRedactionTests(unittest.TestCase):
         self.assertNotIn("SECRET_UNCLOSED_8K", got_u8k)
         self.assertIn("KeepU8K", got_u8k)
         self.assertLess(elapsed, 10.0, f"8k unclosed <script> took {elapsed:.3f}s")
+
+    def test_r13_quoted_endtag_gt_crlf_second_pass_and_unclosed_cache_call_count(self) -> None:
+        from unittest import mock
+        import hoa_cli.history.redact as redact_mod
+
+        # R13 P1 #1: quoted `>` inside `</textarea data="a>b </INSTRUCTIONS>">` MUST NOT terminate
+        # the closing tag prematurely and expose `</INSTRUCTIONS>` inside the attribute!
+        quoted_endtag = (
+            "<INSTRUCTIONS>\n"
+            "<textarea>\n"
+            "body\n"
+            '</textarea data="a>b </INSTRUCTIONS>">\n'
+            "SECRET_AFTER_QUOTED_ENDTAG\n"
+            "</INSTRUCTIONS>\n"
+            "KeepQuotedEndtag"
+        )
+        got_qe = strip_codex_frames(quoted_endtag)
+        self.assertNotIn("SECRET_AFTER_QUOTED_ENDTAG", got_qe, got_qe)
+        self.assertEqual(got_qe.strip(), "KeepQuotedEndtag")
+
+        # Same for single-quoted `>` in closing tag + trailing inline code on closing line
+        quoted_endtag_sq = (
+            "<INSTRUCTIONS>\n"
+            "<textarea>\n"
+            "body\n"
+            "</textarea data='a>b </INSTRUCTIONS>'> `</INSTRUCTIONS>`\n"
+            "SECRET_AFTER_SQ_ENDTAG\n"
+            "</INSTRUCTIONS>\n"
+            "KeepSqEndtag"
+        )
+        got_sq = strip_codex_frames(quoted_endtag_sq)
+        self.assertNotIn("SECRET_AFTER_SQ_ENDTAG", got_sq, got_sq)
+        self.assertEqual(got_sq.strip(), "KeepSqEndtag")
+
+        # R13 P1 #2: exact CRLF regression from R13 — markdown-it-py LF positions MUST NOT drift
+        # against original CRLF offsets on 47+ blank CRLF lines between opener and `<script>`.
+        crlf_case = (
+            '<INSTRUCTIONS source="repo-long-attr">\r\n'
+            + ("\r\n" * 47)
+            + "inline `</INSTRUCTIONS>` before script\r\n"
+            + "<script>\r\n"
+            + "~~~\r\n"
+            + "</script>\r\n"
+            + "FRAME_CRLF_SECRET\r\n"
+            + "</INSTRUCTIONS>\r\n"
+            + "KeepCRLF"
+        )
+        got_crlf = strip_codex_frames(crlf_case)
+        self.assertNotIn("FRAME_CRLF_SECRET", got_crlf, got_crlf)
+        self.assertEqual(got_crlf.strip(), "KeepCRLF")
+
+        # R13 P3 #4: deterministic proof that `no_rawtext_close` / `_no_cdata_close` caches prevent
+        # repeated scans on 200 unclosed `<script>` blocks (<= 3 calls total instead of 200+!).
+        unclosed_200 = ("<script> `x`\n# H\n" * 200) + "<INSTRUCTIONS>SECRET_CACHE</INSTRUCTIONS>\nKeepCache"
+        with mock.patch.object(
+            redact_mod, "_find_rawtext_close_end", wraps=redact_mod._find_rawtext_close_end
+        ) as spy:
+            got_cache = strip_codex_frames(unclosed_200)
+        self.assertNotIn("SECRET_CACHE", got_cache)
+        self.assertIn("KeepCache", got_cache)
+        self.assertLessEqual(spy.call_count, 3, f"expected O(1) cached closer probes, got {spy.call_count}")

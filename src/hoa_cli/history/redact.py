@@ -50,14 +50,63 @@ _HTML_RAWTEXT_CLOSE_RES: dict[str, re.Pattern[str]] = {
 _HTML_RAWTEXT_OPEN_HINTS = ("<script", "<style", "<textarea", "<title")
 
 
+def _find_backtick_close(src: str, j: int, tick_len: int, limit: int) -> int:
+    """Return index right after matching `tick_len`-backtick closer before `limit`, or -1."""
+    k = j
+    while k < limit:
+        bt = src.find("`", k, limit)
+        if bt == -1:
+            return -1
+        r = bt
+        while r < limit and src[r] == "`":
+            r += 1
+        if r - bt == tick_len:
+            return r
+        k = r
+    return -1
+
+
+def _find_endtag_end(src: str, name_end: int) -> int:
+    """Return index after closing `>` of `</tagname...>` skipping quoted attribute values, or -1."""
+    n, i = len(src), name_end
+    while i < n:
+        ch = src[i]
+        if ch == ">":
+            return i + 1
+        if ch in "\t\n\r\f /":
+            i += 1
+            continue
+        while i < n and src[i] not in "\t\n\r\f /=>":
+            i += 1
+        while i < n and src[i] in "\t\n\r\f ":
+            i += 1
+        if i < n and src[i] == "=":
+            i += 1
+            while i < n and src[i] in "\t\n\r\f ":
+                i += 1
+            if i < n and src[i] in ('"', "'"):
+                end_q = src.find(src[i], i + 1)
+                if end_q == -1:
+                    return -1
+                i = end_q + 1
+            else:
+                while i < n and src[i] not in "\t\n\r\f >":
+                    i += 1
+    return -1
+
+
 def _find_rawtext_close_end(src: str, tag: str, start: int) -> int:
     """Return index right after closing `>` of `</tag...>` at/after `start`, or -1 if unclosed."""
     close_re = _HTML_RAWTEXT_CLOSE_RES.get(tag) or re.compile(rf"</{re.escape(tag)}[\t\n\r\f />]", re.IGNORECASE)
-    m = close_re.search(src, start)
-    if not m:
-        return -1
-    gt = src.find(">", m.start())
-    return (gt + 1) if gt != -1 else -1
+    pos = start
+    while True:
+        m = close_re.search(src, pos)
+        if not m:
+            return -1
+        end = _find_endtag_end(src, m.start() + 2 + len(tag))
+        if end != -1:
+            return end
+        pos = m.end()
 
 
 def _find_html5_comment_end(src: str, start: int, end: int) -> int:
@@ -70,22 +119,14 @@ def _find_html5_comment_end(src: str, start: int, end: int) -> int:
 
 
 def _advance_rawtext_cursor(state, target_pos: int) -> bool:
-    """Advance per-parse forward-only O(N) cursor to `target_pos`; return True if inside closed rawtext.
-
-    Skips already-emitted `fence`/`code_block` tokens, honors Markdown backslash escapes (`\\<`, `` \\` ``),
-    inline backtick spans (bounded per paragraph), HTML start-tag attributes, and closed HTML5 comments
-    (`-->` / `--!>`) in one left-to-right pass without ever rescanning backward.
-    """
-    env = state.env
-    src = state.src
-    n = len(src)
+    """Advance forward-only O(N) cursor to `target_pos`; return True if inside closed rawtext/RCDATA."""
+    env, src, n = state.env, state.src, len(state.src)
     if "rawtext_init" not in env:
         low = src.lower()
         env["rawtext_init"] = True
         env["has_rawtext"] = any(hint in low for hint in _HTML_RAWTEXT_OPEN_HINTS)
-        env["rt_pos"] = 0
-        env["rt_tok_idx"] = 0
-        env["rt_spans"] = []  # list[tuple[int, int]] of (tag_end, close_end)
+        env["rt_pos"] = env["rt_tok_idx"] = 0
+        env["rt_spans"] = []
         env["rt_no_close"] = set()
         env["rt_no_comment"] = False
         env["rt_para_end"] = -1
@@ -180,19 +221,7 @@ def _advance_rawtext_cursor(state, target_pos: int) -> bool:
             if tick_len in unclosed_ticks:
                 i = j
                 continue
-            k = j
-            closed = -1
-            while k < para_end:
-                bt = src.find("`", k, para_end)
-                if bt == -1:
-                    break
-                r = bt
-                while r < para_end and src[r] == "`":
-                    r += 1
-                if r - bt == tick_len:
-                    closed = r
-                    break
-                k = r
+            closed = _find_backtick_close(src, j, tick_len, para_end)
             if closed != -1:
                 i = closed
             else:
@@ -260,13 +289,9 @@ def _make_code_mask_md() -> MarkdownIt:
 
     def _closed_comment_block(state, start_line: int, end_line: int, silent: bool) -> bool:
         pos = state.bMarks[start_line] + state.tShift[start_line]
-        if state.sCount[start_line] - state.blkIndent >= 4:
+        if state.sCount[start_line] - state.blkIndent >= 4 or not state.src.startswith("<!--", pos):
             return False
-        if not state.src.startswith("<!--", pos):
-            return False
-        if _advance_rawtext_cursor(state, pos):
-            return False
-        if state.env.get("no_block_comment_close"):
+        if _advance_rawtext_cursor(state, pos) or state.env.get("no_block_comment_close"):
             return False
         close_end = _find_html5_comment_end(state.src, pos, state.eMarks[end_line - 1])
         if close_end < 0:
@@ -275,8 +300,6 @@ def _make_code_mask_md() -> MarkdownIt:
         close_line = start_line
         while close_line + 1 < end_line and state.bMarks[close_line + 1] < close_end:
             close_line += 1
-        # Single-line comment with trailing content on the same line stays inline so a same-line
-        # frame opener after `-->` / `--!>` is not swallowed or turned into an indented code block.
         if close_line == start_line and state.src[close_end : state.eMarks[close_line]].strip():
             return False
         if silent:
@@ -286,18 +309,11 @@ def _make_code_mask_md() -> MarkdownIt:
         tok.map = [start_line, close_line + 1]
         tok.meta["comment_start_col"] = pos - state.bMarks[start_line]
         tok.meta["comment_end_col"] = close_end - state.bMarks[close_line]
-        # Record exact comment end so `_advance_rawtext_cursor` only skips `[pos, close_end)`
-        # and still scans any suffix on the closing line (e.g. `--> <script>`).
         tok.meta["comment_abs_start"] = pos
         tok.meta["comment_abs_end"] = close_end
         return True
 
-    md.block.ruler.before(
-        "fence",
-        "html_comment_block",
-        _closed_comment_block,
-        {"alt": ["paragraph", "reference", "blockquote"]},
-    )
+    md.block.ruler.before("fence", "html_comment_block", _closed_comment_block, {"alt": ["paragraph", "reference", "blockquote"]})
     return md
 
 
@@ -378,18 +394,21 @@ class _FrameTagScanner(HTMLParser):
         return (i + 1) if k < 0 else k
 
     def parse_endtag(self, i: int) -> int:
+        # Normalize closing of active CDATA/RCDATA tags identically across Python 3.12 & 3.13,
+        # skipping quoted attribute values (e.g. `</textarea data="a>b </INSTRUCTIONS>">`).
+        if self.cdata_elem is not None:
+            close_re = _HTML_RAWTEXT_CLOSE_RES.get(self.cdata_elem)
+            if close_re and close_re.match(self.rawdata, i):
+                end_pos = _find_endtag_end(self.rawdata, i + 2 + len(self.cdata_elem))
+                if end_pos != -1:
+                    self.handle_endtag(self.cdata_elem)
+                    self.clear_cdata_mode()
+                    return end_pos
+                return i + 1
         # Malformed end tag like `</div class=oops\n<INSTRUCTIONS>` must not swallow the opener.
         gt = self.rawdata.find(">", i + 2)
         if gt < 0 or "<" in self.rawdata[i + 2 : gt]:
             return i + 1
-        # Python 3.12 HTMLParser requires `</tag>` with no attributes in cdata mode, whereas
-        # Python 3.13+ matches HTML5 `</tag[\t\n\r\f />]...>` (e.g. `</textarea foo>`).
-        if self.cdata_elem is not None:
-            close_re = _HTML_RAWTEXT_CLOSE_RES.get(self.cdata_elem)
-            if close_re and close_re.match(self.rawdata, i):
-                self.handle_endtag(self.cdata_elem)
-                self.clear_cdata_mode()
-                return gt + 1
         k = super().parse_endtag(i)
         return (i + 1) if k < 0 else k
 
@@ -526,26 +545,16 @@ def _is_escaped_at(seg: str, idx: int) -> bool:
     return (bs % 2) == 1
 
 
-def _match_inline_html_start_tag(
-    parser: HTMLParser | None,
-    seg: str,
-    i: int,
-) -> tuple[int, str, bool]:
-    """If a well-formed HTML start tag begins at `seg[i]`, return (endpos, tag_lower, self_closing).
-
-    Reuses a single HTMLParser instance pre-bound to `seg` to keep scanning O(N).
-    """
+def _match_inline_html_start_tag(parser: HTMLParser | None, seg: str, i: int) -> tuple[int, str, bool]:
+    """If a well-formed HTML start tag begins at `seg[i]`, return (endpos, tag_lower, self_closing)."""
     if i + 1 >= len(seg) or not seg[i + 1].isalpha():
         return -1, "", False
-    # Fast path for attribute-free tags (e.g. `<span>`, `<br/>`, `<script>`): avoids
-    # HTMLParser.check_for_whole_start_tag overhead on tag-heavy single lines.
     sm = _TAG_SIMPLE_END_RE.match(seg, i)
     if sm:
         endpos = sm.end()
         return endpos, sm.group(1).lower(), seg[endpos - 2] == "/"
     if parser is None:
-        parser = HTMLParser(convert_charrefs=False)
-        parser.rawdata = seg
+        return -1, "", False
     endpos = parser.check_for_whole_start_tag(i)
     if endpos <= i:
         return -1, "", False
@@ -569,53 +578,41 @@ def _match_inline_html_start_tag(
 
 
 def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
-    """Replace CommonMark fenced blocks, indented code blocks, and inline code spans with spaces.
-
-    Uses markdown-it-py (with HTML blocks disabled so frame tags do not swallow nested Markdown)
-    and preserves exact length and every `\\n` so character offsets and LF lines stay identical.
-    """
+    """Replace CommonMark fenced/indented/inline code and comments with `_`, preserving length & `\\n`."""
     # Fast path: when there are NO Markdown code constructs (backtick, tilde, 4-space/tab indent)
     # and no backslash-escaped `\<!--`, HTMLParser itself already handles `<!-- ... -->` / `--!>`
     # and `<script>`/`<style>` in O(N) — skip markdown-it-py block parsing completely.
     if "`" not in text and "~" not in text and "    " not in text and "\t" not in text and r"\<!--" not in text:
         return text
-    line_spans = _lf_line_spans(text)
+    # Run masking in LF coordinates (`\r\n`->`\n`, bare `\r`->`" "`), then map back to original offsets.
+    has_cr = "\r" in text
+    if has_cr:
+        orig_spans = _lf_line_spans(text)
+        work = "".join(
+            (text[s0 : e0 - 2].replace("\r", " ") + "\n")
+            if text[s0:e0].endswith("\r\n")
+            else (text[s0 : e0 - 1].replace("\r", " ") + "\n")
+            if text[s0:e0].endswith("\n")
+            else text[s0:e0].replace("\r", " ")
+            for s0, e0 in orig_spans
+        )
+    else:
+        orig_spans = []
+        work = text
+    line_spans = _lf_line_spans(work)
     if not line_spans:
         return text
 
-    def _norm_line(raw_line: str) -> str:
-        has_nl = raw_line.endswith("\n")
-        body = raw_line[:-1] if has_nl else raw_line
-        # Keep CRLF line endings intact but neutralize bare CR so markdown-it-py line indices
-        # stay 1-to-1 with LF line offsets.
-        if body.endswith("\r"):
-            clean = body[:-1].replace("\r", " ") + "\r"
-        else:
-            clean = body.replace("\r", " ")
-        return clean + ("\n" if has_nl else "")
-
-    if "\r" in text:
-        base_lines = [_norm_line(text[s:e]) for s, e in line_spans]
-        base_src = "".join(base_lines)
-    else:
-        base_lines = [text[s:e] for s, e in line_spans]
-        base_src = text
+    base_lines = [work[s:e] for s, e in line_spans]
     # First parse delegates ALL CommonMark block detection (fences including `- ~~~` and
     # blockquotes, indented code blocks, headings, thematic breaks, and closed block comments
     # outside rawtext) directly to markdown-it-py.
     first_env: dict[str, object] = {}
-    first_tokens = _CODE_MASK_MD.parse(base_src, first_env)
+    first_tokens = _CODE_MASK_MD.parse(work, first_env)
     block_end_lines: set[int] = {0}
     in_code_lines: set[int] = set()
     for tok in first_tokens:
-        if tok.type in (
-            "fence",
-            "code_block",
-            "html_comment_block",
-            "heading_open",
-            "heading_close",
-            "hr",
-        ) and tok.map:
+        if tok.type in ("fence", "code_block", "html_comment_block", "heading_open", "heading_close", "hr") and tok.map:
             block_end_lines.add(tok.map[1])
             if tok.type in ("fence", "code_block"):
                 in_code_lines.update(range(tok.map[0], tok.map[1]))
@@ -624,7 +621,7 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
             # block boundary for a frame opener on that same line.
             l1 = tok.map[1] - 1
             c_end_abs = line_spans[l1][0] + int(tok.meta["comment_end_col"])
-            if text[c_end_abs : line_spans[l1][1]].strip():
+            if work[c_end_abs : line_spans[l1][1]].strip():
                 block_end_lines.discard(tok.map[1])
 
     parse_lines = list(base_lines)
@@ -639,7 +636,7 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
         body = raw_line[:-1] if has_nl else raw_line
         if (prev_is_boundary or line_idx in block_end_lines) and _is_standalone_start_frame_line(body, target_tags):
             # Replace body with exact same length of spaces so every character offset in the
-            # second parse stays 1-to-1 with `text` (preserving blank-line semantics for CommonMark).
+            # second parse stays 1-to-1 with `work` (preserving blank-line semantics for CommonMark).
             parse_lines[line_idx] = (" " * len(body)) + ("\n" if has_nl else "")
             blanked_any = True
             prev_is_boundary = True
@@ -660,7 +657,7 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
     def _mask(start: int, end: int) -> None:
         nonlocal chars
         if chars is None:
-            chars = list(text)
+            chars = list(work)
         for idx in range(start, end):
             if chars[idx] != "\n":
                 chars[idx] = "_"
@@ -680,7 +677,7 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
         nonlocal rt_idx, active_rawtext_end
         if s >= e or active_rawtext_end >= e:
             return
-        seg = "".join(chars[s:e]) if chars is not None else text[s:e]
+        seg = "".join(chars[s:e]) if chars is not None else work[s:e]
         if "`" not in seg and "<!--" not in seg:
             if "<" not in seg:
                 return
@@ -723,19 +720,7 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
                 if tick_len in unclosed_inline_ticks:
                     i = j
                     continue
-                k = j
-                closed = -1
-                while k < seg_len:
-                    bt = seg.find("`", k)
-                    if bt == -1:
-                        break
-                    r = bt
-                    while r < seg_len and seg[r] == "`":
-                        r += 1
-                    if r - bt == tick_len:
-                        closed = r
-                        break
-                    k = r
+                closed = _find_backtick_close(seg, j, tick_len, seg_len)
                 if closed != -1:
                     _mask(s + i, s + closed)
                     i = closed
@@ -753,19 +738,14 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
                             continue
                         no_comment_close = True
                 else:
-                    sm = _TAG_SIMPLE_END_RE.match(seg, i)
-                    if sm:
-                        tag_end = sm.end()
-                        tag_name = sm.group(1).lower()
-                        self_closing = seg[tag_end - 2] == "/"
-                    else:
-                        if inline_parser is None:
-                            inline_parser = HTMLParser(convert_charrefs=False)
-                            inline_parser.rawdata = seg
+                    tag_end, tag_name, self_closing = _match_inline_html_start_tag(inline_parser, seg, i)
+                    if tag_end == -1 and i + 1 < seg_len and seg[i + 1].isalpha() and inline_parser is None:
+                        inline_parser = HTMLParser(convert_charrefs=False)
+                        inline_parser.rawdata = seg
                         tag_end, tag_name, self_closing = _match_inline_html_start_tag(inline_parser, seg, i)
                     if tag_end != -1:
                         if not self_closing and tag_name in _HTML_RAWTEXT_TAGS and tag_name not in no_rawtext_close:
-                            close_end = _find_rawtext_close_end(text, tag_name, s + tag_end)
+                            close_end = _find_rawtext_close_end(work, tag_name, s + tag_end)
                             if close_end != -1:
                                 if close_end > active_rawtext_end:
                                     active_rawtext_end = close_end
@@ -796,7 +776,24 @@ def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
             s, e = _span_for_lines(tok.map[0], tok.map[1])
             _scan_inline_range(s, e)
 
-    return "".join(chars) if chars is not None else text
+    if chars is None:
+        return text
+    lf_masked = "".join(chars)
+    if not has_cr:
+        return lf_masked
+    restored: list[str] = []
+    for (os0, oe0), (ls0, le0) in zip(orig_spans, line_spans, strict=True):
+        orig_line, lf_orig, lf_mask = text[os0:oe0], work[ls0:le0], lf_masked[ls0:le0]
+        if lf_mask == lf_orig:
+            restored.append(orig_line)
+            continue
+        suffix = "\r\n" if orig_line.endswith("\r\n") else ("\n" if orig_line.endswith("\n") else "")
+        body_len = len(orig_line) - len(suffix)
+        restored.append(
+            "".join("_" if (lf_mask[k] == "_" and lf_orig[k] != "_") else orig_line[k] for k in range(body_len))
+            + suffix
+        )
+    return "".join(restored)
 
 
 def _find_tagged_frame_ranges(

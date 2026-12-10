@@ -237,7 +237,9 @@ POWERSHELL_COMMENT_PREFIXES = frozenset(" \t\r\n,;|&(){}")
 POWERSHELL_EXPR_OPERATORS = frozenset("=+-")
 # No `^`: `.match(text, pos)` already anchors at `pos` (works after indentation or `;`).
 POWERSHELL_EXPR_START_RE = re.compile(
-    r"(?i:\$\{?|[0-9]|\[[A-Za-z_]|['\"]|\(|@\(|@\{|@['\"]|!|-(?:not|bnot)(?=[\s($!+-])|[+-](?=[0-9$(!+-]))"
+    r"(?i:\$\{?|[0-9]|\[[A-Za-z_]|['\"]|\(|@\(|@\{|@['\"]"
+    r"|-(?:not|bnot)(?=[\s($!+\-'\"@\[0-9]|<#)"
+    r"|[!+-](?=[\s($!+\-'\"@\[0-9]|<#))"
 )
 
 

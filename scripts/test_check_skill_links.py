@@ -740,6 +740,31 @@ class CheckSkillLinksTests(unittest.TestCase):
             hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
             self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
 
+    def test_r13_powershell_spaced_unary_plus_vs_bang_command(self):
+        self.skill(
+            "tool",
+            "\n".join(
+                [
+                    "```powershell",
+                    r"$r = + $x+<# note #>2; python scripts\run.py",
+                    r"$r = - $x+<# note #>2; python scripts\run.py",
+                    r"$r = ! $x+<# note #>2; python scripts\run.py",
+                    r"$r = !cmd+#note; python scripts\run.py",
+                    r"$r = !cmd+<# ; python scripts\run.py",
+                    "```",
+                ]
+            ),
+            files={"scripts/run.py": self.PEP_723},
+        )
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        lines = out.splitlines()
+        # Lines 5..7: spaced unary `+ $x`, `- $x`, `! $x` stay in expression mode so `<# note #>` is comment;
+        # Lines 8..9: `!cmd+#note` and `!cmd+<#` are bare command invocations (argument mode), so trailing `; python` MUST flag!
+        for ln in (5, 6, 7, 8, 9):
+            hits = [l for l in lines if f"SKILL.md:{ln}: bare python runs skills/engineering/tool/scripts/run.py" in l]
+            self.assertEqual(len(hits), 1, f"expected 1 hit on line {ln}, got {hits} in:\n{out}")
+
 
 if __name__ == "__main__":
     unittest.main()
