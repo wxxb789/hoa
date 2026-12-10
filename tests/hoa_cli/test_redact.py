@@ -815,6 +815,21 @@ class FrameRedactionTests(unittest.TestCase):
             ).strip(),
             "KeepTA",
         )
+        # R18 P2: Markdown preprocessing MUST also treat `<textarea source=dir/>` as non-self-closing
+        # (matching HTMLParser), so neither a `~~~` fence nor an inline backtick inside `<textarea>`
+        # leaks or corrupts enclosing/following frames; while true self-closing `<textarea/>` stays empty.
+        self.assertEqual(
+            strip_codex_frames("<INSTRUCTIONS>\n<textarea source=dir/>\n~~~\n</textarea>\n</INSTRUCTIONS>\nKeep").strip(),
+            "Keep",
+        )
+        self.assertEqual(
+            strip_omp_reminders("<textarea source=dir/>`</textarea><system-reminder>FRAME_BODY</system-reminder>`Keep"),
+            "<textarea source=dir/>`</textarea>`Keep",
+        )
+        self.assertEqual(
+            strip_codex_frames("<textarea/>`<INSTRUCTIONS>KEEP_CODE</INSTRUCTIONS>`\n<INSTRUCTIONS>DROP</INSTRUCTIONS>\nEnd").strip(),
+            "<textarea/>`<INSTRUCTIONS>KEEP_CODE</INSTRUCTIONS>`\n\nEnd",
+        )
 
         # R16 P3 #4: 2,048 short frames + header lines stay O(L + F) via monotone frame pointer.
         many_frames = ("<INSTRUCTIONS>x</INSTRUCTIONS>\n" * 2048) + "Keep2048"

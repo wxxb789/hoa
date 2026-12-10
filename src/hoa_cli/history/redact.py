@@ -437,7 +437,7 @@ class _FrameTagScanner(HTMLParser):
         if endpos > i:
             raw = self.rawdata[i:endpos]
             m = tagfind_tolerant.match(raw, 1)
-            if m and m.group(1) not in self._targets_exact and _has_unquoted_lt_in_tag(raw, m.end()):
+            if m and m.group(1) not in self._targets_exact and _scan_starttag_attrs(raw, m.end())[0]:
                 self.handle_data("<")
                 return i + 1
         k = super().parse_starttag(i)
@@ -540,8 +540,8 @@ def _is_escaped_at(seg: str, idx: int) -> bool:
     return (bs % 2) == 1
 
 
-def _has_unquoted_lt_in_tag(raw: str, start: int) -> bool:
-    """True if any attribute name or unquoted attribute value in `raw[start:]` contains `<`."""
+def _scan_starttag_attrs(raw: str, start: int) -> tuple[bool, int]:
+    """Scan attributes in `raw[start:]`; return `(has_unquoted_lt, attr_end)` matching HTMLParser."""
     k, n = start, len(raw)
     while k < n:
         am = attrfind_tolerant.match(raw, k)
@@ -550,9 +550,9 @@ def _has_unquoted_lt_in_tag(raw: str, start: int) -> bool:
         aname, aval = am.group(1), am.group(3)
         aval_unquoted = aval is not None and not (len(aval) >= 2 and aval[0] in ('"', "'") and aval[0] == aval[-1])
         if "<" in aname or (aval_unquoted and "<" in aval):
-            return True
+            return True, k
         k = am.end()
-    return False
+    return False, k
 
 
 def _match_inline_html_start_tag(parser: HTMLParser | None, seg: str, i: int) -> tuple[int, str, bool]:
@@ -570,9 +570,17 @@ def _match_inline_html_start_tag(parser: HTMLParser | None, seg: str, i: int) ->
         return -1, "", False
     raw = seg[i:endpos]
     m = tagfind_tolerant.match(raw, 1)
-    if not m or _has_unquoted_lt_in_tag(raw, m.end()):
+    if not m:
         return -1, "", False
-    return endpos, m.group(1).lower(), raw.endswith("/>")
+    has_lt, k = _scan_starttag_attrs(raw, m.end())
+    if has_lt:
+        return -1, "", False
+    # Match HTMLParser.parse_starttag exactly: only an unconsumed `/>` tail (never an unquoted
+    # attribute value ending in `/` like `<textarea source=dir/>`) is self-closing.
+    end = raw[k:].strip()
+    if end not in (">", "/>"):
+        return -1, "", False
+    return endpos, m.group(1).lower(), end == "/>"
 
 
 def _mask_markdown_code(text: str, target_tags: frozenset[str]) -> str:
