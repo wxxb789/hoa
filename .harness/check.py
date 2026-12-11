@@ -37,6 +37,7 @@ RUFF_TARGETS: tuple[str, ...] = (
 RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     ".harness/check.py",
     ".harness/tests/test_check_runner.py",
+    ".harness/tests/test_ci_parity.py",
 )
 
 
@@ -672,6 +673,15 @@ def _usage() -> str:
     return "usage: check.py [--group <name>] [--list] [--json]"
 
 
+def _is_required(spec: CheckSpec) -> bool:
+    if spec.required:
+        return True
+    return (
+        spec.id == "skill-revisions"
+        and os.environ.get("GITHUB_EVENT_NAME", "").strip() == "pull_request"
+    )
+
+
 def execute_checks(
     checks: Sequence[CheckSpec], root: Path
 ) -> tuple[bool, bool, list[str], list[ExecutedCheck]]:
@@ -692,13 +702,7 @@ def execute_checks(
         if raw.setup_error:
             setup_error = True
             status = "FAIL"
-        elif (
-            spec.required
-            or (
-                spec.id == "skill-revisions"
-                and os.environ.get("GITHUB_EVENT_NAME", "").strip() == "pull_request"
-            )
-        ) and status != "PASS":
+        elif _is_required(spec) and status != "PASS":
             if status in ("SKIP", "BOUNDARY"):
                 detail = f"required check returned {status}: {detail}"
             status = "FAIL"
@@ -799,7 +803,7 @@ def main(
                         "id": c.id,
                         "group": c.group,
                         "title": c.title,
-                        "required": c.required,
+                        "required": _is_required(c),
                     }
                     for c in selected
                 ],
@@ -807,7 +811,7 @@ def main(
             print(json.dumps(payload, indent=2))
         else:
             for c in selected:
-                req = "required" if c.required else "optional"
+                req = "required" if _is_required(c) else "optional"
                 print(f"{c.id}\t{c.group}\t{req}\t{c.title}")
         return 0
 
