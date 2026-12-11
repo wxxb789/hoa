@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import itertools
 import os
+import re
 import shlex
 import sys
 import unittest
@@ -20,6 +21,13 @@ if str(HARNESS_DIR) not in sys.path:
 import check as check_runner  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 
 EXPECTED_GATE_PREFIX = ["uv", "run", "--locked", "python", ".harness/check.py"]
+EXPECTED_GITLEAKS_INSTALL_CMD = [
+    "uv",
+    "run",
+    "--locked",
+    "python",
+    ".harness/lib/install_gitleaks.py",
+]
 EXPECTED_MATRIX_OSES = ["ubuntu-latest", "windows-latest"]
 EXPECTED_OBSERVER_RUNS = [
     ["pnpm", "install", "--frozen-lockfile"],
@@ -31,6 +39,7 @@ ALLOWED_GDD_RUNNER_PYTEST_FLAGS = frozenset({"-q", "--quiet"})
 EXPECTED_GDD_RUNNER_SUITES = frozenset(
     {
         "skills/engineering/gdd/scripts/tests/test_agent_run.py",
+        "skills/engineering/gdd/scripts/tests/test_agent_run_mechanics.py",
         "skills/engineering/gdd/scripts/tests/test_detach_supervisors.py",
         "skills/engineering/gdd/scripts/tests/test_gdd.py",
         "skills/engineering/gdd/scripts/tests/test_no_window.py",
@@ -53,6 +62,7 @@ EXPECTED_LINUX_TMUX_LINES = [
     ["sudo", "apt-get", "install", "-y", "tmux"],
     ["tmux", "-V"],
 ]
+SHA_PIN_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 
 
 def _is_continue_on_error_enabled(value: object) -> bool:
@@ -254,6 +264,7 @@ def _validate_test_job(
 
     covered_groups: set[str] = set()
     seen_invocations: list[tuple[str, ...]] = []
+    gitleaks_install_steps = 0
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
             continue
@@ -275,6 +286,9 @@ def _validate_test_job(
         if _is_continue_on_error_enabled(step.get("continue-on-error")):
             continue
         tokens = shlex.split(cleaned)
+        if tokens == EXPECTED_GITLEAKS_INSTALL_CMD:
+            gitleaks_install_steps += 1
+            continue
         if tokens[: len(EXPECTED_GATE_PREFIX)] != EXPECTED_GATE_PREFIX:
             problems.append(f"test.steps[{idx}] runs non-gate command: {cleaned!r}")
             continue
@@ -317,6 +331,10 @@ def _validate_test_job(
     missing_groups = [g for g in registry_groups if g not in covered_groups]
     if missing_groups:
         problems.append(f"registry groups missing from CI: {missing_groups}")
+    if gitleaks_install_steps != 1:
+        problems.append(
+            f"test job must have exactly 1 pinned gitleaks install step, got {gitleaks_install_steps}"
+        )
     return problems
 
 
@@ -533,6 +551,29 @@ class CiParityTests(unittest.TestCase):
     def test_real_ci_workflow_matches_contract(self) -> None:
         real_wf, groups = self._load_real_ci()
         self.assertEqual(_validate_ci_workflow(real_wf, groups), [])
+
+    def test_all_github_workflow_actions_are_sha_pinned(self) -> None:
+        workflows_dir = REPO_ROOT / ".github" / "workflows"
+        workflow_files = sorted(workflows_dir.glob("*.yml"))
+        self.assertTrue(workflow_files, "expected GitHub Actions workflow files")
+        unpinned: list[str] = []
+        for wf_path in workflow_files:
+            data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+            self.assertIsInstance(data, dict)
+            jobs = data.get("jobs") or {}
+            for job_name, job in jobs.items():
+                if not isinstance(job, dict):
+                    continue
+                for idx, step in enumerate(job.get("steps") or []):
+                    if not isinstance(step, dict):
+                        continue
+                    uses = step.get("uses")
+                    if isinstance(uses, str) and not uses.startswith("./"):
+                        if not SHA_PIN_RE.match(uses.strip()):
+                            unpinned.append(
+                                f"{wf_path.name}:{job_name}.steps[{idx}]: {uses}"
+                            )
+        self.assertEqual(unpinned, [], f"unpinned GitHub Actions: {unpinned}")
 
     def test_test_job_negative_mutations(self) -> None:
         real_wf, groups = self._load_real_ci()

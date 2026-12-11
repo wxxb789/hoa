@@ -18,6 +18,7 @@ Exit codes: 0 clean, 1 findings or git error.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -30,6 +31,7 @@ for _p in (CHECKS_DIR, HARNESS_DIR / "lib", HARNESS_DIR):
         sys.path.insert(0, str(_p))
 
 from check_unfettered import CheckError, git, scan_line  # noqa: E402
+from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ROOT_DEFAULT = HARNESS_DIR.parent
 
@@ -81,9 +83,12 @@ def _scan_bytes(rel: str, data: bytes) -> list[str]:
     return findings
 
 
-def scan_worktree(root: Path) -> list[str]:
-    out = git(root, "ls-files", "-z").stdout
-    rels = [p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p]
+def scan_worktree(root: Path, *, tracked_files: tuple[str, ...] | None = None) -> list[str]:
+    if tracked_files is None:
+        out = git(root, "ls-files", "-z").stdout
+        rels = [p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p]
+    else:
+        rels = list(tracked_files)
     findings: list[str] = []
     for rel in sorted(rels):
         if _is_exempt_path(rel):
@@ -115,6 +120,24 @@ def scan_introduced_blobs(root: Path, base: str, head: str = "HEAD") -> list[str
         data = git(root, "cat-file", "blob", oid).stdout
         findings.extend(_scan_bytes(f"{rel}@{oid[:8]}", data))
     return findings
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip()
+    pr_base = os.environ.get("PR_BASE_SHA", "").strip()
+    try:
+        findings = scan_worktree(ctx.root, tracked_files=ctx.tracked_files())
+        if event_name == "pull_request" and pr_base:
+            findings.extend(scan_introduced_blobs(ctx.root, pr_base))
+    except (CheckError, RuntimeError) as error:
+        return CheckResult("FAIL", f"check_public_privacy: error: {error}")
+    if findings:
+        return CheckResult(
+            "FAIL",
+            f"check_public_privacy: {len(findings)} finding(s)",
+            tuple(findings),
+        )
+    return CheckResult("PASS", "check_public_privacy: OK")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -239,6 +239,26 @@ class CheckFrontmatterTests(unittest.TestCase):
         self.assertNotIn("visible-at-cap", out)
         self.assertNotIn("hidden-at-cap", out)
 
+    def test_run_uses_check_context_parsed_frontmatter_cache(self):
+        from lib.result import CheckContext
+
+        skill_md = self.skill("cached-skill")
+        ctx = CheckContext(self.tmp)
+        # Prime the cache before running check_frontmatter.run(ctx).
+        ctx.parsed_frontmatter()
+        with patch.object(
+            Path,
+            "read_bytes",
+            side_effect=AssertionError("check_frontmatter bypassed parsed_frontmatter cache"),
+        ), patch.object(
+            Path,
+            "read_text",
+            side_effect=AssertionError("check_frontmatter bypassed parsed_frontmatter cache"),
+        ):
+            res = frontmatter.run(ctx)
+        self.assertEqual(res.status, "PASS", f"{res.detail}: {res.lines}")
+        self.assertIn(skill_md.resolve(), {p.resolve() for p in ctx.parsed_frontmatter()})
+
 
 if __name__ == "__main__":
     unittest.main()

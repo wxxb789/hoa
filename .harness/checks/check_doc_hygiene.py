@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -27,13 +26,19 @@ from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
+HARNESS_DIR = Path(__file__).resolve().parents[1]
+for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from lib.proc import NO_WINDOW  # noqa: E402
+from lib.result import CheckContext, CheckResult  # noqa: E402
+
 DEFAULT_MAX_AGENT_LINES = 180
 DEFAULT_MAX_AGENT_BYTES = 12288
 DEFAULT_AGENT_FILES = ("AGENTS.md", "CLAUDE.md")
 DEFAULT_SCAN_PATHS = ("AGENTS.md", "CLAUDE.md", "README.md", "docs")
 CONFIG_FILENAME = ".doc-hygiene.json"
-
-NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 # Explicit repo-relative file citation inside inline code (only when --check-code-citations is enabled).
@@ -613,6 +618,30 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     return 0 if report.ok else 1
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    try:
+        report = check_doc_hygiene(ctx.root)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return CheckResult("FAIL", f"error: {exc}", setup_error=True)
+    if report.findings:
+        lines = tuple(
+            f"doc hygiene violation [{f.kind}]: {f.message} (fix: {f.fix})"
+            for f in report.findings
+        )
+        return CheckResult(
+            "FAIL",
+            f"doc hygiene: {len(report.findings)} violation(s)",
+            lines,
+        )
+    agent_summary = ", ".join(
+        f"{s.path}={s.lines}L/{s.bytes}B" for s in report.agent_stats
+    ) or "none"
+    return CheckResult(
+        "PASS",
+        f"doc hygiene OK ({len(report.scanned_files)} doc(s) scanned; agent files: {agent_summary})",
+    )
 
 
 if __name__ == "__main__":

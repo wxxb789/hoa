@@ -40,6 +40,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
         sys.path.insert(0, str(_p))
 import generate_index as gi
 import skill_paths
+from lib.result import CheckContext, CheckResult, ParsedFrontmatter
 
 ROOT = HARNESS_DIR.parent
 SKILLS = ROOT / "skills"
@@ -94,20 +95,29 @@ def _visibility(skill_md: Path, data: dict) -> list[str]:
     return findings
 
 
-def check_skill(skill_md: Path) -> list[str]:
+def check_skill(
+    skill_md: Path, *, parsed: ParsedFrontmatter | None = None
+) -> list[str]:
     name = skill_md.parent.name
-    try:
-        text = skill_md.read_text(encoding="utf-8")
-    except OSError as error:
-        return [f"{skill_md}: cannot read ({error})"]
-    try:
-        frontmatter = _frontmatter(text)
-    except ValueError as error:
-        return [f"{skill_md}: {error}"]
-    try:
-        data = yaml.safe_load(frontmatter)
-    except yaml.YAMLError as error:
-        return [f"{skill_md}: invalid YAML frontmatter ({error})"]
+    if parsed is not None:
+        if parsed.frontmatter_error is not None:
+            return [f"{skill_md}: {parsed.frontmatter_error}"]
+        if parsed.yaml_error is not None:
+            return [f"{skill_md}: invalid YAML frontmatter ({parsed.yaml_error})"]
+        data = parsed.data
+    else:
+        try:
+            text = skill_md.read_text(encoding="utf-8")
+        except OSError as error:
+            return [f"{skill_md}: cannot read ({error})"]
+        try:
+            frontmatter = _frontmatter(text)
+        except ValueError as error:
+            return [f"{skill_md}: {error}"]
+        try:
+            data = yaml.safe_load(frontmatter)
+        except yaml.YAMLError as error:
+            return [f"{skill_md}: invalid YAML frontmatter ({error})"]
     if not isinstance(data, dict):
         return [f"{skill_md}: frontmatter must be a YAML mapping"]
     findings = []
@@ -125,7 +135,10 @@ def check_skill(skill_md: Path) -> list[str]:
                         f"cap for a {kind} skill is {cap}")
     findings.extend(_visibility(skill_md, data))
     try:
-        gi.parse_skill_metadata(skill_md)
+        gi.parse_skill_metadata(
+            skill_md,
+            text=parsed.text if parsed is not None else None,
+        )
     except ValueError as error:
         findings.append(str(error))
     return findings
@@ -139,14 +152,17 @@ def _alias(path: Path) -> bool:
     return bool(is_junction is not None and is_junction())
 
 
-def layout_findings() -> tuple[list[str], list[Path]]:
+def layout_findings(
+    skills_root: Path | None = None, *, packages: list[Path] | None = None
+) -> tuple[list[str], list[Path]]:
     """Curated-layout diagnostics plus the package directories to inspect."""
+    root = SKILLS if skills_root is None else skills_root
     findings: list[str] = []
-    if not SKILLS.is_dir():
-        return [f"{SKILLS}: missing skills directory"], []
-    if _alias(SKILLS):
-        return [f"{SKILLS}: skills directory must be a real directory, not a symlink"], []
-    for entry in sorted(SKILLS.iterdir()):
+    if not root.is_dir():
+        return [f"{root}: missing skills directory"], []
+    if _alias(root):
+        return [f"{root}: skills directory must be a real directory, not a symlink"], []
+    for entry in sorted(root.iterdir()):
         if _alias(entry):
             if entry.name in CATEGORIES:
                 findings.append(f"{entry}: category directory must be a real directory, "
@@ -165,7 +181,7 @@ def layout_findings() -> tuple[list[str], list[Path]]:
             if _alias(package):
                 findings.append(f"{package}: skill package must be a real directory, "
                                 f"not a symlink")
-    hermes = skill_paths.hermes_root(SKILLS)
+    hermes = skill_paths.hermes_root(root)
     if hermes.exists():
         if _alias(hermes):
             findings.append(f"{hermes}: hermes-skills directory must be a real directory, not a symlink")
@@ -181,9 +197,10 @@ def layout_findings() -> tuple[list[str], list[Path]]:
                     continue
                 findings.append(f"{skill_md}: misplaced SKILL.md; a Hermes skill lives at "
                                 f"hermes-skills/<name>/SKILL.md")
-    packages = skill_paths.skill_dirs(SKILLS)
+    if packages is None:
+        packages = skill_paths.skill_dirs(root)
     if not packages:
-        findings.append(f"{SKILLS}: no skill packages found")
+        findings.append(f"{root}: no skill packages found")
     names: dict[str, list[Path]] = {}
     for package in packages:
         names.setdefault(package.name, []).append(package)
@@ -191,13 +208,38 @@ def layout_findings() -> tuple[list[str], list[Path]]:
         if len(names[name]) > 1:
             paths = ", ".join(path.as_posix() for path in names[name])
             findings.append(f"duplicate skill directory name {name!r}: {paths}")
-    for skill_md in sorted(SKILLS.rglob("SKILL.md")):
-        parts = skill_md.relative_to(SKILLS).parts
+    for skill_md in sorted(root.rglob("SKILL.md")):
+        parts = skill_md.relative_to(root).parts
         if len(parts) == 3 and parts[0] in CATEGORIES:
             continue
         findings.append(f"{skill_md}: misplaced SKILL.md; a skill lives at "
                         f"skills/<category>/<name>/SKILL.md")
     return findings, packages
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    skills_root = ctx.root / "skills"
+    if not skills_root.is_dir():
+        return CheckResult("FAIL", f"check_frontmatter: no skills directory at {skills_root}")
+    findings, packages = layout_findings(skills_root, packages=list(ctx.skill_dirs()))
+    skills = 0
+    for package in packages:
+        skill_md = package / "SKILL.md"
+        if _alias(skill_md):
+            findings.append(f"{skill_md}: must be a regular file")
+            continue
+        if not skill_md.is_file():
+            findings.append(f"{skill_md}: missing")
+            continue
+        skills += 1
+        findings.extend(check_skill(skill_md, parsed=ctx.get_frontmatter(skill_md)))
+    if findings:
+        return CheckResult(
+            "FAIL",
+            f"check_frontmatter: {len(findings)} finding(s)",
+            tuple(findings),
+        )
+    return CheckResult("PASS", f"check_frontmatter: {skills} skills OK")
 
 def main(argv=None) -> int:
     if not SKILLS.is_dir():

@@ -1,0 +1,25 @@
+# Secret scan for the HOA source tree (gitleaks 8.x, embedded default rules).
+#
+# Allowlist is strictly limited to synthetic test suites, eval fixtures, and
+# documented placeholder examples. Real secrets in curated skills, harness code,
+# src/, or docs must fail the gate.
+
+title = "hoa"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test suites, eval fixtures, and documented placeholder tokens"
+paths = [
+  '''(^|/)tests?/''',
+  '''(^|/)test_[^/]+\.py$''',
+  '''\.test\.[tj]sx?$''',
+  '''^evals/tasks/''',
+  '''^evals/results/''',
+  '''^ref/''',
+  '''^unfettered-skills/''',
+]
+regexes = [
+  '''AKIA[A-Z0-9]{12}EXAMPLE''',
+]

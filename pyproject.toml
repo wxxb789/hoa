@@ -22,3 +22,8 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hoa_cli"]
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true

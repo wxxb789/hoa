@@ -39,10 +39,13 @@ import yaml
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-if str(HARNESS_DIR / "lib") not in sys.path:
-    sys.path.insert(0, str(HARNESS_DIR / "lib"))
+for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 from feed_host import FEED_HOST  # noqa: E402
+from lib.proc import NO_WINDOW  # noqa: E402
+from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ROOT_DEFAULT = HARNESS_DIR.parent
 INSIDE = "unfettered-skills"
@@ -55,22 +58,55 @@ RETIRED = ".harness/retired_skills.toml"
 class CheckError(Exception):
     """A Git or input operation failed; the check cannot report clean."""
 
-
-def _creation_flags() -> int:
-    return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-
-
 def git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     result = subprocess.run(
         ["git", "-C", str(root), *args],
         capture_output=True,
-        creationflags=_creation_flags(),
+        creationflags=NO_WINDOW,
     )
     if check and result.returncode != 0:
         # Never forward Git stderr: it can echo a repository path that carries
         # sensitive content.
         raise CheckError(f"git {args[0]} failed with exit code {result.returncode}")
     return result
+
+
+def _batch_read_blobs(root: Path, object_ids: list[str]) -> dict[str, bytes]:
+    """Read many git blobs in a single `git cat-file --batch` invocation."""
+    unique_ids = list(dict.fromkeys(object_ids))
+    if not unique_ids:
+        return {}
+    payload = ("\n".join(unique_ids) + "\n").encode("ascii")
+    result = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "--batch"],
+        input=payload,
+        capture_output=True,
+        creationflags=NO_WINDOW,
+    )
+    if result.returncode != 0:
+        raise CheckError(f"git cat-file failed with exit code {result.returncode}")
+    raw = result.stdout
+    blobs: dict[str, bytes] = {}
+    pos = 0
+    n = len(raw)
+    for expected_id in unique_ids:
+        nl = raw.find(b"\n", pos)
+        if nl == -1:
+            raise CheckError("truncated git cat-file --batch header")
+        header = raw[pos:nl].decode("ascii", "replace")
+        pos = nl + 1
+        parts = header.split()
+        if len(parts) < 2 or parts[1] == "missing":
+            raise CheckError(f"missing git object: {expected_id}")
+        if len(parts) < 3 or parts[1] != "blob":
+            raise CheckError(f"unexpected git cat-file header for {expected_id}")
+        size = int(parts[2])
+        end = pos + size
+        if end > n:
+            raise CheckError("truncated git cat-file --batch body")
+        blobs[expected_id] = raw[pos:end]
+        pos = end + 1  # trailing LF after blob payload
+    return blobs
 
 
 def _display(path: str) -> str:
@@ -396,15 +432,25 @@ def _scan_path(relative: str) -> list[str]:
 
 def _scan_findings(root: Path, inside: list[Entry]) -> list[str]:
     findings: list[str] = []
+    blob_oids = [entry.object for entry in inside if entry.kind == "blob"]
+    blobs: dict[str, bytes] | None = None
+    if blob_oids:
+        try:
+            blobs = _batch_read_blobs(root, blob_oids)
+        except CheckError:
+            blobs = None
     for entry in inside:
         findings.extend(_scan_path(entry.path))
         if entry.kind != "blob":
             continue  # a gitlink has no blob to read and is not traversed
-        try:
-            data = git(root, "cat-file", "blob", entry.object).stdout
-        except CheckError as error:
-            findings.append(f"{_safe_path(entry.path)}: {error}")
-            continue
+        if blobs is not None and entry.object in blobs:
+            data = blobs[entry.object]
+        else:
+            try:
+                data = git(root, "cat-file", "blob", entry.object).stdout
+            except CheckError as error:
+                findings.append(f"{_safe_path(entry.path)}: {error}")
+                continue
         findings.extend(_scan_blob(entry.path, data))
     return findings
 
@@ -423,12 +469,13 @@ def _frontmatter(text: str) -> str:
 
 
 def _frontmatter_findings(root: Path, path: str, object_id: str,
-                          directory: str) -> list[str]:
+                          directory: str, *, data: bytes | None = None) -> list[str]:
     display = _safe_path(path)
-    try:
-        data = git(root, "cat-file", "blob", object_id).stdout
-    except CheckError as error:
-        return [f"{display}: {error}"]
+    if data is None:
+        try:
+            data = git(root, "cat-file", "blob", object_id).stdout
+        except CheckError as error:
+            return [f"{display}: {error}"]
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -474,17 +521,29 @@ def _shape_findings(root: Path, inside: list[Entry]) -> list[str]:
                 f"{_safe_path(entry.path)}: only README.md may sit in the landing root")
         elif not _regular(entry):
             findings.append(f"{_safe_path(entry.path)}: README.md must be a regular file")
+    by_path = {entry.path: entry for entry in inside}
+    skill_oids = [
+        by_path[f"{INSIDE}/{tree.path[len(INSIDE) + 1:]}/SKILL.md"].object
+        for tree in candidates
+        if f"{INSIDE}/{tree.path[len(INSIDE) + 1:]}/SKILL.md" in by_path
+        and _regular(by_path[f"{INSIDE}/{tree.path[len(INSIDE) + 1:]}/SKILL.md"])
+    ]
+    try:
+        skill_blobs = _batch_read_blobs(root, skill_oids)
+    except CheckError:
+        skill_blobs = None
     for tree in sorted(candidates, key=lambda entry: entry.path):
         name = tree.path[len(INSIDE) + 1:]
         skill_path = f"{INSIDE}/{name}/SKILL.md"
-        skill_md = next((entry for entry in inside if entry.path == skill_path), None)
+        skill_md = by_path.get(skill_path)
         if skill_md is None:
             findings.append(f"{_safe_path(f'{INSIDE}/{name}')}: missing SKILL.md")
         elif not _regular(skill_md):
             findings.append(f"{_safe_path(skill_path)}: SKILL.md must be a regular file")
         if skill_md is not None and _regular(skill_md):
+            prefetched = skill_blobs.get(skill_md.object) if skill_blobs is not None else None
             findings.extend(_frontmatter_findings(root, skill_path,
-                                                 skill_md.object, name))
+                                                 skill_md.object, name, data=prefetched))
     for entry in inside:
         if not entry.path.startswith(INSIDE + "/"):
             continue
@@ -584,6 +643,21 @@ def event_findings(root: Path) -> list[str]:
         return snapshot_findings(root, "HEAD")
     raise CheckError(f"unsupported event {event!r}; expected pull_request, push "
                      "or workflow_dispatch")
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip()
+    try:
+        findings = event_findings(ctx.root) if event_name else local_findings(ctx.root, None)
+    except CheckError as error:
+        return CheckResult("FAIL", f"check_unfettered: error: {error}")
+    if findings:
+        return CheckResult(
+            "FAIL",
+            f"check_unfettered: {len(findings)} finding(s)",
+            tuple(findings),
+        )
+    return CheckResult("PASS", "check_unfettered: OK")
 
 
 def main(argv: list[str] | None = None) -> int:
