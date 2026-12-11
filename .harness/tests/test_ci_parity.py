@@ -88,6 +88,26 @@ def _has_custom_shell(mapping: Mapping[str, object]) -> bool:
     return False
 
 
+def _check_disallowed_pytest_env(
+    scope: str,
+    *env_sources: object,
+) -> list[str]:
+    problems: list[str] = []
+    for raw_env in env_sources:
+        if raw_env is None:
+            continue
+        if not isinstance(raw_env, dict):
+            problems.append(f"{scope} has non-mapping env: {raw_env!r}")
+            continue
+        for key in raw_env:
+            key_str = str(key)
+            if key_str.upper().startswith("PYTEST_"):
+                problems.append(
+                    f"{scope} sets disallowed pytest env override: {key_str!r}"
+                )
+    return problems
+
+
 def _effective_matrix_oses(job: Mapping[str, object]) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     strategy = job.get("strategy")
@@ -117,7 +137,7 @@ def _effective_matrix_oses(job: Mapping[str, object]) -> tuple[list[str], list[s
         axis_keys.append(str(key))
         axis_values.append(list(val))
 
-    effective: list[dict[str, object]] = [
+    base_rows: list[dict[str, object]] = [
         dict(zip(axis_keys, combo, strict=True))
         for combo in itertools.product(*axis_values)
     ]
@@ -131,12 +151,15 @@ def _effective_matrix_oses(job: Mapping[str, object]) -> tuple[list[str], list[s
                 if not isinstance(rule, dict):
                     errors.append(f"matrix exclude entry is not a mapping: {rule!r}")
                     continue
-                effective = [
+                base_rows = [
                     row
-                    for row in effective
+                    for row in base_rows
                     if not all(row.get(k) == v for k, v in rule.items())
                 ]
 
+    # Per GitHub Actions semantics, `include` entries match ONLY original base matrix
+    # rows (not rows appended by earlier `include` entries).
+    included_rows: list[dict[str, object]] = []
     includes = matrix.get("include")
     if includes is not None:
         if not isinstance(includes, list):
@@ -147,17 +170,30 @@ def _effective_matrix_oses(job: Mapping[str, object]) -> tuple[list[str], list[s
                     errors.append(f"matrix include entry is not a mapping: {rule!r}")
                     continue
                 matched = False
-                for row in effective:
-                    if all(row.get(k) == v for k, v in rule.items() if k in axis_keys):
+                has_shared_key = False
+                for row in base_rows:
+                    shared_keys = [k for k in rule if k in row]
+                    if shared_keys:
+                        has_shared_key = True
+                        if all(row.get(k) == rule[k] for k in shared_keys):
+                            row.update(rule)
+                            matched = True
+                if not has_shared_key:
+                    # Entry only adds new keys to every existing base row.
+                    for row in base_rows:
                         row.update(rule)
-                        matched = True
+                    matched = bool(base_rows)
                 if not matched:
-                    effective.append(dict(rule))
+                    included_rows.append(dict(rule))
 
+    effective = [*base_rows, *included_rows]
     oses: list[str] = []
     for row in effective:
         os_val = row.get("os")
-        if isinstance(os_val, str) and os_val not in oses:
+        if not isinstance(os_val, str) or not os_val.strip():
+            errors.append(f"effective matrix row missing valid 'os': {row!r}")
+            continue
+        if os_val not in oses:
             oses.append(os_val)
     return oses, errors
 
@@ -201,10 +237,12 @@ def _validate_test_job(
     job: Mapping[str, object],
     steps: list[object],
     registry_groups: tuple[str, ...],
+    workflow_env: object = None,
 ) -> list[str]:
     problems = _check_required_setup_steps(
         "test", steps, ("actions/checkout@", "astral-sh/setup-uv@")
     )
+    problems.extend(_check_disallowed_pytest_env("test", workflow_env, job.get("env")))
     job_uncovered = _is_continue_on_error_enabled(job.get("continue-on-error"))
     if _has_custom_shell(job):
         problems.append("job 'test' sets custom shell override")
@@ -227,6 +265,9 @@ def _validate_test_job(
                 f"test.steps[{idx}] sets custom shell: {step.get('shell')!r}"
             )
             continue
+        problems.extend(
+            _check_disallowed_pytest_env(f"test.steps[{idx}]", step.get("env"))
+        )
         if step.get("if") is not None:
             problems.append(f"test.steps[{idx}] has conditional if: {step.get('if')!r}")
             continue
@@ -337,10 +378,15 @@ def _validate_observer_job(job: Mapping[str, object], steps: list[object]) -> li
 
 
 def _validate_gdd_runner_job(
-    job: Mapping[str, object], steps: list[object]
+    job: Mapping[str, object],
+    steps: list[object],
+    workflow_env: object = None,
 ) -> list[str]:
     problems = _check_required_setup_steps(
         "gdd-runner", steps, ("actions/checkout@", "astral-sh/setup-uv@")
+    )
+    problems.extend(
+        _check_disallowed_pytest_env("gdd-runner", workflow_env, job.get("env"))
     )
     if _has_custom_shell(job):
         problems.append("job 'gdd-runner' sets custom shell override")
@@ -374,6 +420,9 @@ def _validate_gdd_runner_job(
                 f"gdd-runner.steps[{idx}] sets custom shell: {step.get('shell')!r}"
             )
             continue
+        problems.extend(
+            _check_disallowed_pytest_env(f"gdd-runner.steps[{idx}]", step.get("env"))
+        )
         step_if = step.get("if")
         if step_if == "runner.os == 'Linux'":
             cmd_lines = [
@@ -439,6 +488,7 @@ def _validate_ci_workflow(
     problems: list[str] = []
     if _has_custom_shell(workflow):
         problems.append("workflow sets top-level custom shell override")
+    workflow_env = workflow.get("env")
     jobs = workflow.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         return ["workflow defines no jobs"]
@@ -459,11 +509,13 @@ def _validate_ci_workflow(
             problems.append(f"job {job_name!r} has no steps list")
             continue
         if job_name == "test":
-            problems.extend(_validate_test_job(job, steps, registry_groups))
+            problems.extend(
+                _validate_test_job(job, steps, registry_groups, workflow_env)
+            )
         elif job_name == "gdd-observer":
             problems.extend(_validate_observer_job(job, steps))
         elif job_name == "gdd-runner":
-            problems.extend(_validate_gdd_runner_job(job, steps))
+            problems.extend(_validate_gdd_runner_job(job, steps, workflow_env))
         else:
             problems.append(f"unexpected CI job {job_name!r}")
     return problems
@@ -651,6 +703,52 @@ class CiParityTests(unittest.TestCase):
         ]
         self.assertTrue(
             any("effective matrix os" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        # PYTEST_ADDOPTS env override at workflow, job, and step levels must fail.
+        wf = copy.deepcopy(real_wf)
+        wf["env"] = {"PYTEST_ADDOPTS": "--collect-only"}
+        self.assertTrue(
+            any("disallowed pytest env" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        wf = copy.deepcopy(real_wf)
+        wf["jobs"]["gdd-runner"]["env"] = {"PYTEST_ADDOPTS": "--collect-only"}
+        self.assertTrue(
+            any("disallowed pytest env" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        wf = copy.deepcopy(real_wf)
+        wf["jobs"]["gdd-runner"]["steps"][-1]["env"]["PYTEST_ADDOPTS"] = (
+            "--collect-only"
+        )
+        self.assertTrue(
+            any("disallowed pytest env" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        wf = copy.deepcopy(real_wf)
+        wf["jobs"]["test"]["steps"][-1]["env"]["PYTEST_ADDOPTS"] = "--collect-only"
+        self.assertTrue(
+            any("disallowed pytest env" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        # Matrix `include` adding a row missing `os` must fail.
+        wf = copy.deepcopy(real_wf)
+        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["label"] = ["a"]
+        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["include"] = [{"label": "b"}]
+        self.assertTrue(
+            any("missing valid 'os'" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        # Subsequent `include` must NOT merge into a previously appended `include` row.
+        wf = copy.deepcopy(real_wf)
+        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["label"] = ["a"]
+        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["include"] = [
+            {"label": "b"},
+            {"label": "b", "os": "ubuntu-latest"},
+        ]
+        self.assertTrue(
+            any("missing valid 'os'" in p for p in _validate_ci_workflow(wf, groups))
         )
 
 
