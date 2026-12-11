@@ -157,8 +157,9 @@ def _effective_matrix_oses(job: Mapping[str, object]) -> tuple[list[str], list[s
                     if not all(row.get(k) == v for k, v in rule.items())
                 ]
 
-    # Per GitHub Actions semantics, `include` entries match ONLY original base matrix
-    # rows (not rows appended by earlier `include` entries).
+    # Per GitHub Actions semantics, `include` entries match ONLY immutable original
+    # base-axis rows (never mutated keys or rows appended by earlier `include` entries).
+    base_axis_rows: list[dict[str, object]] = [dict(row) for row in base_rows]
     included_rows: list[dict[str, object]] = []
     includes = matrix.get("include")
     if includes is not None:
@@ -170,18 +171,18 @@ def _effective_matrix_oses(job: Mapping[str, object]) -> tuple[list[str], list[s
                     errors.append(f"matrix include entry is not a mapping: {rule!r}")
                     continue
                 matched = False
-                has_shared_key = False
-                for row in base_rows:
-                    shared_keys = [k for k in rule if k in row]
-                    if shared_keys:
-                        has_shared_key = True
-                        if all(row.get(k) == rule[k] for k in shared_keys):
-                            row.update(rule)
+                shared_axis_keys = [k for k in rule if k in axis_keys]
+                if shared_axis_keys:
+                    for orig_row, mut_row in zip(
+                        base_axis_rows, base_rows, strict=True
+                    ):
+                        if all(orig_row.get(k) == rule[k] for k in shared_axis_keys):
+                            mut_row.update(rule)
                             matched = True
-                if not has_shared_key:
+                else:
                     # Entry only adds new keys to every existing base row.
-                    for row in base_rows:
-                        row.update(rule)
+                    for mut_row in base_rows:
+                        mut_row.update(rule)
                     matched = bool(base_rows)
                 if not matched:
                     included_rows.append(dict(rule))
@@ -750,6 +751,14 @@ class CiParityTests(unittest.TestCase):
         self.assertTrue(
             any("missing valid 'os'" in p for p in _validate_ci_workflow(wf, groups))
         )
+
+        # Sequential non-axis `include` overrides match immutable base rows and pass.
+        wf = copy.deepcopy(real_wf)
+        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["include"] = [
+            {"color": "green"},
+            {"color": "pink"},
+        ]
+        self.assertEqual(_validate_ci_workflow(wf, groups), [])
 
 
 if __name__ == "__main__":
