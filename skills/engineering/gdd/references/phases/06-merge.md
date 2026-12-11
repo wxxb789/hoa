@@ -57,7 +57,7 @@ A version claim is only true for the main it was measured against. **After** any
 
 ```text
 git fetch origin main
-uv run --no-project --with-requirements scripts/requirements.txt python scripts/version.py check-revisions
+uv run --project . --locked python .harness/version.py check-revisions
 ```
 
 A repo whose profile declares no merge-time version gate skips this step. It is not part of the

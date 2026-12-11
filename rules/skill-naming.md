@@ -59,7 +59,7 @@ A standing constraint for naming a new skill and for renaming one. Visibility an
    `orchestration`, `management`, `engineering`, `discipline` only after a concrete object.
 7. **Reserved and taken names.** Never use `anthropic` or `claude` in a name, a Claude Code built-in
    command (`code-review`, `simplify`, `run`, `init`, `loop`; a user skill shadows it), the exact name
-   of a skill the owner has installed from elsewhere, or a name in `scripts/retired_skills.toml`.
+   of a skill the owner has installed from elsewhere, or a name in `.harness/retired_skills.toml`.
 8. **Hidden children** are named `<parent family prefix>-<role>`, with no `-internal` or `-child`
    marker; a child shared by two or more parents takes the family prefix and its own verb. Never
    choose an obscure name to suppress invocation — hide the skill instead.
@@ -80,12 +80,12 @@ prefix. A clash with an upstream skill the owner has not installed is not a reas
    descriptions that name it, `evals/trigger-cases.json`, `evals/baseline.json` picks, config paths
    named after the skill, and the generated indexes. Preserve historical names in dated records,
    but repair any live links the rename breaks.
-2. Add `[retired.<old>]` to `scripts/retired_skills.toml` with `replacement` and `reason`, and
+2. Add `[retired.<old>]` to `.harness/retired_skills.toml` with `replacement` and `reason`, and
    regenerate the indexes: the entry joins the generated `npx skills remove -g …` line. A name that
    was never released gets no entry. Omit a name that the owner's selection still installs from an
    upstream source (as with mattpocock's `improve-codebase-architecture`): the remove command matches
    by name, not source.
-3. The renamed directory restarts at `metadata.revision: "1"` (`scripts/version.py check-revisions`
+3. The renamed directory restarts at `metadata.revision: "1"` (`.harness/version.py check-revisions`
    treats it as a new skill); bump the revision of every other skill whose directory the rename
    touched.
 4. On each device, users run the generated remove line and then re-run the install-all command or

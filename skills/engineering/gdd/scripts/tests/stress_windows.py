@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.13"
-# dependencies = []  # pytest pins come from scripts/requirements.txt: pass --with-requirements
+# dependencies = []  # run via `uv run --locked python skills/engineering/gdd/scripts/tests/stress_windows.py`
 # ///
 """Repeat a focused lifecycle suite in fresh guarded Windows interpreters."""
 

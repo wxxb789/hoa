@@ -35,7 +35,7 @@ the host root is the parent's category directory, so the closure shares the pare
 
 - `npx skills` has no dependency concept and installs only the names it is given. The closure is
   delivered by the generated commands in `index.md` (`-s '*'`, or a skill's row naming its whole
-  closure); `scripts/generate_index.py --check` keeps them current. One `npx skills add` puts every
+  closure); `.harness/generate_index.py --check` keeps them current. One `npx skills add` puts every
   named skill in the same layout (one canonical copy per skill, linked into each agent's root, or
   copied with `--copy`), so a closure installed together satisfies both sides.
 - Other copy installers (Codex's skill-installer `copytree`) copy one directory; the chain breaks
@@ -59,7 +59,7 @@ them, as Markdown links do; in SKILL.md that is the skill directory. A sibling l
 "Read `../<child>/SKILL.md` (relative to this skill's directory)" belongs in SKILL.md only, where
 both bases agree. In the hoa checkout the physical sibling is
 `<repo>/skills/<category>/<sibling>/`, so a chained sibling must live in the same category as its
-parent; the installed lexical sibling is `<host-root>/<sibling>/`. `scripts/check_skill_links.py` and
+parent; the installed lexical sibling is `<host-root>/<sibling>/`. `.harness/checks/check_skill_links.py` and
 hoa-skill-set-audit's `inventory.py` both resolve this way. No drive letters, no backslashes, no `~` or
 `$HOME` expansion assumptions. `../` appears only in a sibling-skill link.
 
@@ -94,7 +94,7 @@ goes through `uv run --script` too, and a child a script starts uses that script
 (`sys.executable`).
 
 uv is a prerequisite for skills with scripts. A missing uv is handled on demand, not in SKILL.md:
-`scripts/shared/troubleshooting.md` is vendored by `scripts/vendor_shared.py` to
+`.harness/shared/troubleshooting.md` is vendored by `.harness/vendor_shared.py` to
 `references/troubleshooting.md` in every skill whose docs run its own scripts with `uv run`, and
 SKILL.md carries one line: "Only if a script command fails (for example `uv` is not found), read
 `[references/troubleshooting.md](references/troubleshooting.md)`." The reference asks the user before
@@ -113,12 +113,12 @@ project-scoped skill is:
 | `uv run --no-project …` | none |
 
 A script outside the project was not affected. The block is therefore what keeps `uv run` from
-mutating a user's environment, and `scripts/check_skill_links.py` fails on a `uv run <path>.py`
+mutating a user's environment, and `.harness/checks/check_skill_links.py` fails on a `uv run <path>.py`
 target without one, on `uv run python` without `--no-project`, and on a bare `python`/`python3`
 command that runs a script under `skills/`.
 `uv run` also ends the interpreter-name split: Linux distributions ship `python3` and leave `python`
 to an optional package ([`python-is-python3`](https://packages.ubuntu.com/noble/python-is-python3));
 macOS has had no `python` since 12.3 ([release notes](https://developer.apple.com/documentation/macos-release-notes/macos-12_3-release-notes));
 on Windows `python3.exe` may be only the App Execution Alias that opens the Store. Repo tooling
-(`scripts/`, `evals/`) carries the same shebang and block, so `uv run <script>` works there too; CI
-installs `scripts/requirements.txt` and calls `python` directly.
+(`.harness/`, `evals/`) uses the root `pyproject.toml` + `uv.lock` environment via
+`uv run --locked python .harness/check.py` locally and in CI.

@@ -90,7 +90,7 @@ Codex、Claude Code、Pi、OpenCode、Omo 和 GitHub Copilot route 均隐藏。
 
 ### 仓库工具与 CI gate
 
-面向维护 hoa 的贡献者：[`scripts/`](scripts/) 生成索引，检查 vendored 文件，
+面向维护 hoa 的贡献者：[`.harness/`](.harness/README.md) 提供统一验证入口（`uv run --locked python .harness/check.py`），生成索引，检查 vendored 文件，
 并验证 metadata、链接、组合和 revision。[`rules/`](rules/) 定义仓库的常驻约束。
 这些是仓库内部的工具和规则，不是已安装的 runtime。
 

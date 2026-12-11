@@ -83,12 +83,12 @@ CI (`.github/workflows/ci.yml`) fails on:
 
 | Behavior | Check | Enforces |
 |---|---|---|
-| A model-visible description over 350 characters; a hidden one over 1024 (agentskills spec, Codex) | `scripts/check_frontmatter.py` | listing budget; hosts truncate long descriptions |
-| `disable-model-invocation` not a kebab-case YAML boolean, or `true` without `agents/openai.yaml` `policy.allow_implicit_invocation: false`, or the reverse | `scripts/check_frontmatter.py` | Visibility 1–2 |
-| A `../<sibling>/` reference in `SKILL.md` or `references/**/*.md` that names no sibling skill, no existing path, a sibling in another category, or a checkout-only path that climbs above the category | `scripts/check_skill_links.py` | Chaining 1–2 |
-| A hidden skill in `must_pick` (`R10`) | `scripts/check_contract_graph.py` | Visibility 5 |
-| A visible mechanism that no other skill names or links in its `SKILL.md` or `references/**/*.md` (`R11`) | `scripts/check_contract_graph.py` | visible mechanisms have a caller |
-| A generated `npx skills add` row that does not name a skill's whole `../` closure, or an `npx skills remove` line that does not match `scripts/retired_skills.toml` (a registry entry that is a current skill or lacks `replacement`/`reason` fails too) | `scripts/generate_index.py --check` | install-closure invariant ([cross-platform-skills.md](cross-platform-skills.md)); stale names after a rename or split |
+| A model-visible description over 350 characters; a hidden one over 1024 (agentskills spec, Codex) | `.harness/checks/check_frontmatter.py` | listing budget; hosts truncate long descriptions |
+| `disable-model-invocation` not a kebab-case YAML boolean, or `true` without `agents/openai.yaml` `policy.allow_implicit_invocation: false`, or the reverse | `.harness/checks/check_frontmatter.py` | Visibility 1–2 |
+| A `../<sibling>/` reference in `SKILL.md` or `references/**/*.md` that names no sibling skill, no existing path, a sibling in another category, or a checkout-only path that climbs above the category | `.harness/checks/check_skill_links.py` | Chaining 1–2 |
+| A hidden skill in `must_pick` (`R10`) | `.harness/checks/check_contract_graph.py` | Visibility 5 |
+| A visible mechanism that no other skill names or links in its `SKILL.md` or `references/**/*.md` (`R11`) | `.harness/checks/check_contract_graph.py` | visible mechanisms have a caller |
+| A generated `npx skills add` row that does not name a skill's whole `../` closure, or an `npx skills remove` line that does not match `.harness/retired_skills.toml` (a registry entry that is a current skill or lacks `replacement`/`reason` fails too) | `.harness/generate_index.py --check` | install-closure invariant ([cross-platform-skills.md](cross-platform-skills.md)); stale names after a rename or split |
 
 On a machine, the user-run hoa-skill-set-audit diagnoses an installed set: a parent's `../` closure
 missing from the host root, or its lexical and physical siblings disagreeing, and duplicate names.

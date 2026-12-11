@@ -24,7 +24,7 @@ sequence.
    a skill, `summary` / `summary_zh` in the comment for a library artifact, or
    a frontmatter `description:` (preferred over a readable first body line)
    when no curated bilingual note is needed. Regenerate the index
-   (`python scripts/generate_index.py`), and run the repo's checks.
+   (`uv run --locked python .harness/generate_index.py`), and run the repo's checks (`uv run --locked python .harness/check.py`).
 6. **Mark the steal in the map**: change the row's *what-to-steal* cell to
    note where it landed (e.g. "→ landed as `rules/generated-means-generated`").
 

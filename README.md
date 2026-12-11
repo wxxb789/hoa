@@ -101,7 +101,7 @@ Start with the [evaluation runner guide](evals/README.md).
 
 ### Repository tooling and CI gates
 
-For contributors maintaining hoa: [`scripts/`](scripts/) generates the indexes,
+For contributors maintaining hoa: [`.harness/`](.harness/README.md) runs the unified repo gate (`uv run --locked python .harness/check.py`), generates the indexes,
 checks vendored files, and validates metadata, links, composition, and revisions.
 [`rules/`](rules/) defines the repository's standing constraints. These are
 repo-only tools and rules, not an installed runtime.

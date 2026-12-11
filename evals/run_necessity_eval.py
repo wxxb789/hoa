@@ -1,8 +1,3 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.13"
-# dependencies = []
-# ///
 """Compare no skill, frozen terse guidance, and a full skill on an outcome rubric."""
 
 import argparse
@@ -27,7 +22,7 @@ else:
 
 EVALS = Path(__file__).resolve().parent
 SKILLS = necessity_traces.SKILLS
-sys.path.insert(0, str(EVALS.parent / "scripts"))
+sys.path.insert(0, str(EVALS.parent / ".harness" / "lib"))
 
 import skill_paths  # noqa: E402
 

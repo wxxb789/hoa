@@ -101,13 +101,13 @@ In addition, ad-hoc sibling directories at `{repo_parent}` matching `wt-*`, `scr
 ### Configuration & Resolution Order
 
 Every path is 100% configurable with zero hardcoded personal paths. Resolution order follows HOA's
-standard [`scripts/skill_config.py`](../scripts/skill_config.py) chain:
+standard [`.harness/shared/skill_config.py`](../.harness/shared/skill_config.py) chain:
 
 ```
 CLI flag  →  environment variable  →  $XDG_CONFIG_HOME/hoa/workspace.yaml (fallback ~/.config/hoa/workspace.yaml)  →  portable OS/XDG default
 ```
 
-Supported keys (also resolvable via `uv run scripts/workspace_paths.py`):
+Supported keys (also resolvable via `uv run --locked python .harness/shared/workspace_paths.py`):
 
 | Key | Env Var | Template Variables | Default |
 |---|---|---|---|
@@ -130,16 +130,16 @@ artifacts_dir: "{scratch}/artifacts"
 
 ```sh
 # Resolve all workspace paths for the current repo and task slug
-uv run scripts/workspace_paths.py --repo . --slug my-task
+uv run --locked python .harness/shared/workspace_paths.py --repo . --slug my-task
 
 # Show exact provenance (flag / env / config / default) for every key
-uv run scripts/workspace_paths.py --repo . --slug my-task --explain
+uv run --locked python .harness/shared/workspace_paths.py --repo . --slug my-task --explain
 
 # Audit the current repo (and optionally its parent directory) for hygiene violations
-uv run scripts/check_workspace_hygiene.py --repo . --check-parent
+uv run --locked python .harness/shared/check_workspace_hygiene.py --repo . --check-parent
 
 # Audit root AGENTS.md/CLAUDE.md line/byte budgets and relative Markdown doc citations
-uv run scripts/check_doc_hygiene.py --repo .
+uv run --locked python .harness/checks/check_doc_hygiene.py --repo .
 ```
 
 Every hygiene violation names both the offending path and the exact legal replacement resolved by
@@ -155,13 +155,13 @@ explicitly classified as either `include` or `exclude` with a crisp reason.
 
 ```sh
 # Validate manifest schema, disjointness, and render-install determinism
-uv run scripts/check_external_skills.py
+uv run --locked python .harness/checks/check_external_skills.py
 
 # Diff against checked-out ref/<name> submodules (or live GitHub API with --github)
-uv run scripts/check_external_skills.py --check-upstream
+uv run --locked python .harness/checks/check_external_skills.py --check-upstream
 
 # Print exact install commands for all included external skills
-uv run scripts/check_external_skills.py render-install
+uv run --locked python .harness/checks/check_external_skills.py render-install
 ```
 
 See also: [Generated Artifacts Output](generated-artifacts.md) · [Repository Architecture](architecture.md) · [GDD Guide](gdd.md)

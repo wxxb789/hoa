@@ -1,0 +1,481 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HARNESS_DIR = Path(os.path.realpath(__file__)).parents[1]
+REPO_ROOT = HARNESS_DIR.parent
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+
+import check as check_runner  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
+
+
+def _capture_main(
+    argv: list[str],
+    *,
+    checks: tuple[check_runner.CheckSpec, ...] | None = None,
+    root: Path = REPO_ROOT,
+) -> tuple[int, str, str]:
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        if checks is None:
+            rc = check_runner.main(argv, root=root)
+        else:
+            rc = check_runner.main(argv, checks=checks, root=root)
+    return rc, stdout.getvalue(), stderr.getvalue()
+
+
+class CheckRunnerTests(unittest.TestCase):
+    def test_cwd_independence_from_temp_directory_runs_real_check(self) -> None:
+        script = REPO_ROOT / ".harness" / "check.py"
+        creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        list_run = subprocess.run(
+            [sys.executable, str(script), "--list", "--json"],
+            cwd=tempfile.gettempdir(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            creationflags=creationflags,
+        )
+        self.assertEqual(list_run.returncode, 0, list_run.stderr)
+        payload = json.loads(list_run.stdout)
+        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(payload["groups"], ["core", "evals"])
+        ids = [entry["id"] for entry in payload["checks"]]
+        self.assertIn("eol", ids)
+        self.assertIn("vendor-shared", ids)
+        self.assertIn("trigger-evals", ids)
+
+        # Exercise an actual check execution from $TEMP to verify __file__ root resolution.
+        real_run = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; sys.path.insert(0, sys.argv[1]); import check; "
+                    "eol = next(c for c in check.DEFAULT_CHECKS if c.id == 'eol'); "
+                    "raise SystemExit(check.main(['--json'], checks=(eol,)))"
+                ),
+                str(HARNESS_DIR),
+            ],
+            cwd=tempfile.gettempdir(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            creationflags=creationflags,
+        )
+        self.assertEqual(real_run.returncode, 0, real_run.stderr)
+        real_payload = json.loads(real_run.stdout)
+        self.assertTrue(real_payload["ok"])
+        self.assertEqual(real_payload["checks"][0]["id"], "eol")
+        self.assertEqual(real_payload["checks"][0]["status"], "PASS")
+        self.assertIn("LF-clean", real_payload["checks"][0]["detail"])
+
+    def test_resolve_executable_preserves_symlinked_venv_python(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="hoa-venv-symlink-") as tmp:
+            venv_dir = Path(tmp) / "fake-venv"
+            bin_dir = venv_dir / ("Scripts" if sys.platform == "win32" else "bin")
+            bin_dir.mkdir(parents=True)
+            (venv_dir / "pyvenv.cfg").write_text(
+                f"home = {Path(sys.base_prefix)}\n"
+                "include-system-site-packages = false\n",
+                encoding="utf-8",
+            )
+            link_path = bin_dir / Path(sys.executable).name
+            try:
+                os.symlink(sys.executable, link_path)
+            except OSError:
+                # On Windows without symlink privileges, verify _resolve_executable
+                # directly does not dereference an absolute path via realpath.
+                with mock.patch.object(
+                    check_runner.os.path, "realpath"
+                ) as realpath_mock:
+                    resolved = check_runner._resolve_executable(sys.executable)
+                self.assertEqual(resolved, sys.executable)
+                realpath_mock.assert_not_called()
+                return
+
+            self.assertEqual(
+                check_runner._resolve_executable(str(link_path)), str(link_path)
+            )
+            outcome = check_runner._run_cmd(
+                [str(link_path), "-c", "import sys; print(sys.prefix)"],
+                cwd=REPO_ROOT,
+            )
+            self.assertEqual(outcome.returncode, 0, outcome.stderr)
+            self.assertEqual(
+                os.path.realpath(outcome.stdout.strip()),
+                os.path.realpath(venv_dir),
+            )
+
+    def test_list_human_and_group_filter(self) -> None:
+        rc, out, err = _capture_main(["--list", "--group", "evals"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(err, "")
+        lines = [line for line in out.strip().splitlines() if line]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("trigger-evals\tevals\trequired\t"))
+        self.assertTrue(lines[1].startswith("pytest-evals\tevals\trequired\t"))
+
+    def test_bad_args_duplicate_group_and_help_combinations_exit_2(self) -> None:
+        ran = False
+
+        def boom(_root: Path) -> check_runner.CheckResult:
+            nonlocal ran
+            ran = True
+            return check_runner.CheckResult("PASS", "should not run")
+
+        specs = (
+            check_runner.CheckSpec("a", "A", "core", boom),
+            check_runner.CheckSpec("b", "B", "evals", boom),
+        )
+        for bad_argv, expected_err in (
+            (["--group", "missing"], "unknown group"),
+            (["--bogus"], "unknown argument"),
+            (["--group"], "missing value"),
+            (["--group", "core", "--group", "evals"], "duplicate --group"),
+            (["--group=core", "--group", "evals"], "duplicate --group"),
+            (["--group", "core", "--group=core"], "duplicate --group"),
+            (["--help", "--bogus"], "unknown argument"),
+            (["--help", "--list"], "--help cannot be combined"),
+            (["--json", "--help"], "--help cannot be combined"),
+            (["--group", "core", "-h"], "--help cannot be combined"),
+        ):
+            rc, out, err = _capture_main(bad_argv, checks=specs)
+            self.assertEqual(rc, 2, (bad_argv, out, err))
+            self.assertEqual(out, "")
+            self.assertIn(expected_err, err, (bad_argv, err))
+            self.assertFalse(ran)
+
+        rc_help, out_help, err_help = _capture_main(["--help"], checks=specs)
+        self.assertEqual(rc_help, 0)
+        self.assertIn("usage: check.py", out_help)
+        self.assertEqual(err_help, "")
+        self.assertFalse(ran)
+
+        rc_lj, out_lj, err_lj = _capture_main(["--list", "--json"], checks=specs)
+        self.assertEqual(rc_lj, 0)
+        self.assertEqual(err_lj, "")
+        self.assertEqual(json.loads(out_lj)["groups"], ["core", "evals"])
+
+    def test_json_schema_and_slowest_first_human_output(self) -> None:
+        specs = (
+            check_runner.CheckSpec(
+                "fast",
+                "Fast check",
+                "core",
+                lambda _r: check_runner.CheckResult("PASS", "ok"),
+            ),
+            check_runner.CheckSpec(
+                "opt-skip",
+                "Optional skipped",
+                "core",
+                lambda _r: check_runner.CheckResult("SKIP", "tool absent"),
+                required=False,
+            ),
+        )
+        rc, out, err = _capture_main(["--json"], checks=specs)
+        self.assertEqual(rc, 0)
+        self.assertEqual(err, "")
+        data = json.loads(out)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["partial"], ["opt-skip"])
+        self.assertEqual(len(data["checks"]), 2)
+        for entry in data["checks"]:
+            self.assertEqual(set(entry.keys()), {"id", "status", "detail", "ms"})
+            self.assertIsInstance(entry["ms"], int)
+
+        rc_human, human, _ = _capture_main([], checks=specs)
+        self.assertEqual(rc_human, 0)
+        self.assertIn("GATE: PASS (partial: opt-skip)", human)
+        self.assertIn("Timing (slowest first):", human)
+
+    def test_skill_revisions_list_and_verdict_share_event_requiredness(self) -> None:
+        rev_spec = next(
+            c for c in check_runner.DEFAULT_CHECKS if c.id == "skill-revisions"
+        )
+        ok_spec = check_runner.CheckSpec(
+            "ok",
+            "OK",
+            "core",
+            lambda _r: check_runner.CheckResult("PASS", "ok"),
+        )
+        clean_env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            rc_l, out_l, _ = _capture_main(["--list"], checks=(ok_spec, rev_spec))
+            self.assertEqual(rc_l, 0)
+            self.assertIn("skill-revisions\tcore\toptional\t", out_l)
+
+            rc_lj, out_lj, _ = _capture_main(
+                ["--list", "--json"], checks=(ok_spec, rev_spec)
+            )
+            self.assertEqual(rc_lj, 0)
+            self.assertFalse(json.loads(out_lj)["checks"][1]["required"])
+
+            rc, out, _ = _capture_main(["--json"], checks=(ok_spec, rev_spec))
+        self.assertEqual(rc, 0)
+        data = json.loads(out)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["partial"], ["skill-revisions"])
+        self.assertEqual(data["checks"][1]["status"], "SKIP")
+
+        # On a pull_request event, --list reports required and a SKIP rewrites to FAIL.
+        forced_skip = check_runner.CheckSpec(
+            "skill-revisions",
+            rev_spec.title,
+            "core",
+            lambda _r: check_runner.CheckResult("SKIP", "unexpected skip"),
+            required=rev_spec.required,
+        )
+        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}):
+            rc_pl, out_pl, _ = _capture_main(["--list"], checks=(ok_spec, rev_spec))
+            self.assertEqual(rc_pl, 0)
+            self.assertIn("skill-revisions\tcore\trequired\t", out_pl)
+
+            rc_plj, out_plj, _ = _capture_main(
+                ["--list", "--json"], checks=(ok_spec, rev_spec)
+            )
+            self.assertEqual(rc_plj, 0)
+            self.assertTrue(json.loads(out_plj)["checks"][1]["required"])
+
+            rc_pr, out_pr, _ = _capture_main(["--json"], checks=(ok_spec, forced_skip))
+        self.assertEqual(rc_pr, 1)
+        pr_data = json.loads(out_pr)
+        self.assertFalse(pr_data["ok"])
+        self.assertEqual(pr_data["checks"][1]["status"], "FAIL")
+        self.assertIn("required check returned SKIP", pr_data["checks"][1]["detail"])
+
+    def test_required_skip_and_boundary_rewrite_to_fail_before_counts(self) -> None:
+        specs = (
+            check_runner.CheckSpec(
+                "req-skip",
+                "Required skipped check",
+                "core",
+                lambda _r: check_runner.CheckResult("SKIP", "missing binary"),
+                required=True,
+            ),
+            check_runner.CheckSpec(
+                "req-boundary",
+                "Required boundary check",
+                "core",
+                lambda _r: check_runner.CheckResult("BOUNDARY", "wrong platform"),
+                required=True,
+            ),
+        )
+        rc, out, _ = _capture_main(["--json"], checks=specs)
+        self.assertEqual(rc, 1)
+        data = json.loads(out)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["partial"], [])
+        self.assertEqual(data["checks"][0]["status"], "FAIL")
+        self.assertIn("required check returned SKIP", data["checks"][0]["detail"])
+        self.assertEqual(data["checks"][1]["status"], "FAIL")
+        self.assertIn("required check returned BOUNDARY", data["checks"][1]["detail"])
+
+        rc_h, human, _ = _capture_main([], checks=specs)
+        self.assertEqual(rc_h, 1)
+        self.assertIn("0 passed, 2 failed, 0 skipped", human)
+        self.assertIn("GATE: FAIL", human)
+
+    def test_empty_check_registry_fails_closed(self) -> None:
+        rc, out, _ = _capture_main([], checks=())
+        self.assertEqual(rc, 1)
+        self.assertIn("GATE: FAIL (no checks executed)", out)
+
+        rc_json, out_json, _ = _capture_main(["--json"], checks=())
+        self.assertEqual(rc_json, 1)
+        data = json.loads(out_json)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["checks"], [])
+
+    def test_all_optional_skipped_or_boundary_fails_empty_instrument(self) -> None:
+        specs = (
+            check_runner.CheckSpec(
+                "opt-a",
+                "Optional skip",
+                "core",
+                lambda _r: check_runner.CheckResult("SKIP", "missing tool"),
+                required=False,
+            ),
+            check_runner.CheckSpec(
+                "opt-b",
+                "Optional boundary",
+                "core",
+                lambda _r: check_runner.CheckResult("BOUNDARY", "wrong OS"),
+                required=False,
+            ),
+        )
+        rc, human, _ = _capture_main([], checks=specs)
+        self.assertEqual(rc, 1)
+        self.assertIn("GATE: FAIL (no checks executed)", human)
+
+        rc_json, out_json, _ = _capture_main(["--json"], checks=specs)
+        self.assertEqual(rc_json, 1)
+        data = json.loads(out_json)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["partial"], ["opt-a", "opt-b"])
+
+    def test_must_fail_negative_fixture_propagates_bounded_failure(self) -> None:
+        def failing_fixture(root: Path) -> check_runner.CheckResult:
+            outcome = check_runner._run_cmd(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys; print('\\n'.join(f'err-{i}' for i in range(40))); sys.exit(1)",
+                ],
+                cwd=root,
+            )
+            return check_runner._outcome_to_result(outcome, ok_fallback="never")
+
+        specs = (
+            check_runner.CheckSpec(
+                "neg-fixture", "Negative fixture", "core", failing_fixture
+            ),
+        )
+        rc, human, _ = _capture_main([], checks=specs)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL  Negative fixture (exit 1)", human)
+        self.assertIn("err-0", human)
+        self.assertNotIn("err-39", human)
+        self.assertIn("GATE: FAIL", human)
+
+    def test_subprocess_timeout_preserves_reason_even_with_stdout(self) -> None:
+        outcome = check_runner._run_cmd(
+            [
+                sys.executable,
+                "-c",
+                "import sys, time; print('child stdout noise', flush=True); time.sleep(30)",
+            ],
+            cwd=REPO_ROOT,
+            timeout=0.3,
+        )
+        self.assertFalse(outcome.setup_error)
+        self.assertTrue(outcome.timed_out)
+        self.assertEqual(outcome.returncode, -1)
+        self.assertIn("command timed out", outcome.timeout_detail)
+        self.assertIn("child stdout noise", outcome.stdout)
+        lines = check_runner._failure_lines(outcome, tail=True)
+        self.assertEqual(lines[0], outcome.timeout_detail)
+        self.assertIn("child stdout noise", lines)
+
+    def test_capture_read_failure_after_timeout_fails_closed_exit_2(self) -> None:
+        def timed_out_unreadable(root: Path) -> check_runner.CheckResult:
+            with mock.patch.object(
+                check_runner,
+                "_read_temp_output",
+                side_effect=OSError("temp capture unreadable"),
+            ):
+                outcome = check_runner._run_cmd(
+                    [sys.executable, "-c", "import time; time.sleep(30)"],
+                    cwd=root,
+                    timeout=0.2,
+                )
+            self.assertTrue(outcome.setup_error)
+            self.assertTrue(outcome.timed_out)
+            self.assertIn("command timed out", outcome.stderr)
+            self.assertIn("failed to read captured output", outcome.stderr)
+            return check_runner._outcome_to_result(outcome, ok_fallback="never")
+
+        specs = (
+            check_runner.CheckSpec(
+                "timeout-read-fail",
+                "Timeout capture failure",
+                "core",
+                timed_out_unreadable,
+            ),
+        )
+        rc, out, _ = _capture_main(["--json"], checks=specs)
+        self.assertEqual(rc, 2)
+        data = json.loads(out)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["checks"][0]["status"], "FAIL")
+        self.assertIn("command timed out", data["checks"][0]["detail"])
+        self.assertIn("failed to read captured output", data["checks"][0]["detail"])
+
+    def test_wait_polls_in_bounded_slices_and_kills_tree_on_keyboard_interrupt(
+        self,
+    ) -> None:
+        fake_proc = mock.MagicMock()
+        seen_slices: list[float] = []
+
+        def wait_side_effect(*, timeout: float) -> int:
+            seen_slices.append(timeout)
+            if len(seen_slices) == 1:
+                raise subprocess.TimeoutExpired(["python"], timeout)
+            raise KeyboardInterrupt()
+
+        fake_proc.wait.side_effect = wait_side_effect
+        with (
+            mock.patch.object(check_runner.subprocess, "Popen", return_value=fake_proc),
+            mock.patch.object(check_runner, "_terminate_process_tree") as kill_tree,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                check_runner._run_cmd(
+                    [sys.executable, "-V"], cwd=REPO_ROOT, timeout=300.0
+                )
+        self.assertEqual(len(seen_slices), 2)
+        self.assertTrue(
+            all(0 < s <= check_runner.WAIT_POLL_INTERVAL_SECS for s in seen_slices),
+            f"wait slices must be bounded for Ctrl-C delivery: {seen_slices}",
+        )
+        kill_tree.assert_called_once_with(fake_proc)
+
+    def test_unreadable_capture_fails_closed_with_exit_2(self) -> None:
+        with mock.patch.object(
+            check_runner,
+            "_read_temp_output",
+            side_effect=OSError("capture file unreadable"),
+        ):
+            outcome = check_runner._run_cmd([sys.executable, "-V"], cwd=REPO_ROOT)
+        self.assertTrue(outcome.setup_error)
+        self.assertIsNone(outcome.returncode)
+        self.assertIn("failed to read captured output", outcome.stderr)
+
+    def test_windows_batch_shim_is_refused_with_setup_error(self) -> None:
+        with (
+            mock.patch.object(check_runner.sys, "platform", "win32"),
+            mock.patch.object(
+                check_runner,
+                "_resolve_executable",
+                return_value=r"C:\Program Files\Tool\shim.cmd",
+            ),
+        ):
+            outcome = check_runner._run_cmd(["shim", "--version"], cwd=REPO_ROOT)
+        self.assertTrue(outcome.setup_error)
+        self.assertIsNone(outcome.returncode)
+        self.assertIn("refusing Windows batch shim", outcome.stderr)
+
+    def test_eol_parser_flags_crlf_and_mixed_and_ignores_lf(self) -> None:
+        sample = (
+            "i/lf    w/lf    attr/text=auto eol=lf\tAGENTS.md\n"
+            "i/crlf  w/crlf  attr/\tbad/crlf.py\n"
+            "i/mixed w/mixed attr/\tbad/mixed.md\n"
+            "i/-text w/-text attr/\tassets/logo.png\n"
+        )
+        self.assertEqual(
+            check_runner._parse_non_lf_paths(sample),
+            [("bad/crlf.py", "i/crlf"), ("bad/mixed.md", "i/mixed")],
+        )
+
+    def test_eol_check_fails_closed_on_zero_tracked_files(self) -> None:
+        empty_outcome = check_runner.CmdOutcome(0, "", "")
+        with mock.patch.object(check_runner, "_run_cmd", return_value=empty_outcome):
+            result = check_runner._check_eol(REPO_ROOT)
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("0 tracked files", result.detail)
+
+
+if __name__ == "__main__":
+    unittest.main()

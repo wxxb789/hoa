@@ -12,10 +12,10 @@ never an install source or a manifest search path.
   Humans and regular agents only promote or delete them. A change set that adds or modifies
   anything there may touch no other path; a deletion there may ship beside an outside change,
   because promotion moves a skill out.
-- **CI stays loose.** `scripts/check_unfettered.py` checks sensitive content (keys, tokens, e-mail
+- **CI stays loose.** `.harness/checks/check_unfettered.py` checks sensitive content (keys, tokens, e-mail
   addresses, home paths, private-range IPs), the candidate shape (`SKILL.md` under its own
   directory; non-empty `name` equal to that directory, and `description`), and name collisions with
-  `skills/`, `hermes-skills/`, or `scripts/retired_skills.toml` — nothing else, no line caps,
+  `skills/`, `hermes-skills/`, or `.harness/retired_skills.toml` — nothing else, no line caps,
   links, revisions, index or tests.
 - **Promote through the port review.** One PR moves a high-quality candidate out of
   `unfettered-skills/<name>/` and lands the normalized package to the full bar (every rule in

@@ -6,7 +6,7 @@
 `areas` 和 `targets` 打标签——因为一个 artifact 常同时服务多个 area 或 runtime，
 而目录表达不了这一点。
 
-> 由 `uv run scripts/generate_index.py` 生成——目录表不要手改。skill 请修改 YAML
+> 由 `uv run python .harness/generate_index.py` 生成——目录表不要手改。skill 请修改 YAML
 > frontmatter 中的 `metadata.areas`、`metadata.targets`；库文件仍修改
 > `<!-- index: ... -->` 注释。
 
@@ -122,7 +122,7 @@ Hermes 专用 skill 位于 `hermes-skills/`，因此 `npx skills add wxxb789/hoa
 npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y
 ```
 
-某次发布改名或退役了 skill 时：移除本仓库已不再提供的名称（由 `scripts/retired_skills.toml`
+某次发布改名或退役了 skill 时：移除本仓库已不再提供的名称（由 `.harness/retired_skills.toml`
 生成，其中写明每个名称的替代者），再重新运行整库安装命令或上表中该 skill 的当前行（之前保存的命令可能仍含旧名称）——
 `npx skills update` 从不安装新名称。
 移除从未安装的名称不会有任何影响；但移除按名称匹配所有来源，所以先看 `npx skills ls -g`，

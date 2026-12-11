@@ -21,7 +21,7 @@
 | [`evals/`](../evals/README.md) | 可重复评分的案例、fixture 和 rubric | 对结果的文章式分析 |
 | [`reflections/`](../reflections/) | 观察、决策、对比及复盘 | Runtime 使用的 fixture、配置或数据集 |
 | [`ref/`](../ref/README.zh-CN.md) | 供研究的外部子模块 | Runtime 代码或安装依赖 |
-| [`scripts/`](../scripts/) | 目录生成、vendoring、验证及配置解析等共享工具 | 机器专属的设置和 hook |
+| [`.harness/`](../.harness/README.md) | 统一验证入口、目录生成、vendoring、验证及共享工具 | 机器专属的设置和 hook |
 | [`docs/goals/`](goals/README.md)、[`docs/plans/`](plans/) | 交付契约及规划记录 | Runtime 输入 |
 
 Runtime 专用的 stop hook 属于 runtime 设置；通用的继续或终止模式归入 `orchestration/`。
@@ -44,8 +44,8 @@ Read 链接，见[组合规则](../rules/skill-composition.md)。
 
 ## 契约图
 
-`uv run --script scripts/check_contract_graph.py --list` 打印基于 `kind`、
-`consumes` 和 `produces` 构建的图。[注册表](../scripts/contract_graph_registry.yaml)
+`uv run --locked python .harness/checks/check_contract_graph.py --list` 打印基于 `kind`、
+`consumes` 和 `produces` 构建的图。[注册表](../.harness/contract_graph_registry.yaml)
 定义 `external:` 输入（如 `request`、`ci-result`）、可有多个生产者的
 `shared:` 输出（目前没有），以及无需消费者的 `terminal:` 输出
 （如 `chain-plan`、`spec`）。检查器拒绝：
@@ -91,7 +91,7 @@ artifact 在 `<name>.md` 或 `<name>/README.md` 中使用 `<!-- index: ... -->` 
 每个目录条目名称必须唯一，每个参考库目录必须有 artifact。说明取自 `summary` 和
 `summary_zh`；英文 skill 说明缺失时使用 description 首句，中文说明缺失时使用英文。
 
-编辑 metadata 后，运行 `uv run --script scripts/generate_index.py` 重新生成
+编辑 metadata 后，运行 `uv run --locked python .harness/generate_index.py` 重新生成
 [两个索引](../index.zh-CN.md)。不要手改索引或其他[生成文件](../rules/generated-means-generated.md)。
 
 ## CI 跑什么
@@ -103,24 +103,17 @@ artifact 在 `<name>.md` 或 `<name>/README.md` 中使用 `<!-- index: ... -->` 
 [每晚及手动运行的 Windows 生命周期压测](../.github/workflows/gdd-windows-stress.yml)
 不是必需检查。没有 release job。
 
-本地运行的 Python 最低版本为 3.13，脚本入口使用 uv 和 PEP 723 metadata。
-CI 固定用 3.13，安装测试依赖与 uv，并在 job 内直接调用 Python。下表给出本地等效方式。
+Python 3.13 与所有 harness 依赖统一锁定在根目录 `pyproject.toml` + `uv.lock`。
+本地运行完整门禁（与 CI `test` 一致）：
+`uv run --locked python .harness/check.py`（支持 `--group core` / `--group evals`，详见 [`.harness/README.md`](../.harness/README.md)）。
 
-| Job 或 step | 本地命令或范围 | 检查内容 |
+| Job | 命令 / 范围 | 检查内容 |
 |---|---|---|
-| Frontmatter | `uv run --script scripts/check_frontmatter.py` | Skill metadata 与布局（分类白名单、名称唯一）；可见 description 最长 350 字符，隐藏的最长 1024；可见性标记与 Codex sidecar 一致 |
-| Contract graph | `uv run --script scripts/check_contract_graph.py` | R1 至 R11 |
-| Skill links | `uv run --script scripts/check_skill_links.py` | 同级引用解析且不跨分类；skill 脚本命令使用 uv 和 PEP 723，内联 Python 使用 `--no-project` |
-| Catalog drift | `uv run --script scripts/generate_index.py --check` | 两份索引与源 metadata 一致 |
-| Vendoring drift | `uv run --script scripts/vendor_shared.py --check` | Vendored 文件与权威来源一致 |
-| Revisions（PR） | `uv run --script scripts/version.py check-revisions` | 发生变更的 skill 目录提高各自的 revision；仅分类平移不计变更 |
-| Ruff | `uvx ruff@0.17.5 check --config ruff.toml --force-exclude scripts evals skills` | `scripts/`、`evals/`、`skills/` 下的 Python 正确性与清理发现；Windows 上在现有终端直接运行 |
-| pytest | `uv run --no-project --python 3.13 --with-requirements scripts/requirements.txt python -m pytest -n auto --dist load` | 收集 `scripts/`、`evals/` 和 `skills/` 中的 `test_*.py`；单项超时 120 秒 |
-| 独立检查 | 分别用 `uv run --script` 运行：触发案例、define-goal fixture、Hermes 路由清单与 provider metadata、GDD verdict matrix 与 merge-gate mutation harness | 每个命名步骤以退出码为契约；具体路径见 workflow |
-| `gdd-runner` | Runner、detach supervisor、dispatch、no-window、Paseo adapter 和 PR watcher 测试 | 跨平台原生行为，按平台跳过不适用案例；Linux 有私有 tmux 集成测试 |
-| `gdd-observer` | 在 `paseo-plugins/gdd-observer` 中运行 `npm ci`、`npm run typecheck`、`npm test` | 三个平台上的插件 typecheck 和 Vitest |
+| `test` | `uv run --locked python .harness/check.py`（`core` + `evals`） | 全部静态门禁（unfettered、privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、Hermes 与 GDD 独立检查及路由 eval |
+| `gdd-runner` | Linux + Windows 上运行 `uv run --locked python -m pytest -q ...` | 跨平台原生 GDD runner/route 契约测试（Linux 含私有 tmux 集成测试） |
+| `gdd-observer` | 在 `paseo-plugins/gdd-observer` 中运行 `pnpm install --frozen-lockfile`、`pnpm run typecheck`、`pnpm test` | Linux + Windows 上的插件 typecheck 和 Vitest |
 
-收集范围内的新 `test_*.py` 文件无需注册。pytest 之外的独立检查需要单独的命名 CI 步骤。
+收集范围内的新 `test_*.py` 文件无需注册。pytest 之外的独立检查统一注册在 `.harness/check.py` 中。
 
 ## 路由 eval 的评分与局限
 

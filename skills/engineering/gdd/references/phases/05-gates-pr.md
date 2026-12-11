@@ -31,7 +31,7 @@
    Keep local scope and leftover checks here, not in `pr-merge-check.py`, which only judges the
    remote PR. A push does not freeze the version claim: if a sibling PR merges, fetch again and
    re-run the profile's merge-time version gate before asking for a merge (in `hoa`:
-   `uv run --no-project --with-requirements scripts/requirements.txt python scripts/version.py check-revisions`).
+   `uv run --project . --locked python .harness/version.py check-revisions`).
    Skip this only when the profile declares no such gate.
 2. **Check every number on the final tree:** every count, duration or table value in the PR body and
    the evidence record is re-derived on the final tree — never carried over from an earlier stage.
