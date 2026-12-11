@@ -1,8 +1,3 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.13"
-# dependencies = []
-# ///
 """Run the multi-domain decision benchmark across claim-audit, ci-triage, tool-risk, and skill-review.
 
 Validates evals/decision-cases.json against the bundled hoa-cli presets offline

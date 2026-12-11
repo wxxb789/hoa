@@ -54,7 +54,7 @@ npx skills update -g -y
   generated removal line, omitting same-name skills installed from other
   sources. Removal is by name and a no-op for names not installed. Reinstall
   using the current generated commands, not saved ones. Replacements are
-  recorded in the [retired skill registry](../scripts/retired_skills.toml).
+  recorded in the [retired skill registry](../.harness/retired_skills.toml).
 - Use [hoa-skill-set-audit](../skills/skill-authoring/hoa-skill-set-audit/SKILL.md) to diagnose
   missing or split sibling closures, duplicates, and shadowing. See the
   [cross-platform rules](../rules/cross-platform-skills.md) for root and link details.
@@ -96,10 +96,10 @@ There is no project version or release bundle: `npx skills` installs directly
 from the GitHub default branch. Each skill tracks its own integer-string
 `metadata.revision`. Raise it by one for each skill directory the PR changes.
 New skill names, including renames, start at `"1"`; register a rename in the
-[retired skill registry](../scripts/retired_skills.toml). A pure category move
+[retired skill registry](../.harness/retired_skills.toml). A pure category move
 is not a change: it keeps the old revision and needs no retired entry, while a
 move plus any package edit must bump that skill.
-Run `uv run --script scripts/version.py check-revisions`. The
+Run `uv run --locked python .harness/version.py check-revisions`. The
 [changelog](../CHANGELOG.md) is dated and optional; earlier entries preserve
 historical project and per-skill versions.
 

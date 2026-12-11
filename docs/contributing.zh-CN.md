@@ -46,7 +46,7 @@ npx skills update -g -y
 - 改名或移除后，`update` 会警告，但会保留旧名且不安装新名。先检查
   `npx skills ls -g`，再使用生成的移除命令，去掉从其他来源安装的同名 skill。
   移除按名称匹配，未安装的名称不受影响。复装时使用当前生成的命令，不用旧副本。
-  替代项记录在[退役 skill 注册表](../scripts/retired_skills.toml)。
+  替代项记录在[退役 skill 注册表](../.harness/retired_skills.toml)。
 - 用 [hoa-skill-set-audit](../skills/skill-authoring/hoa-skill-set-audit/SKILL.md) 诊断同级依赖闭包
   缺失或分裂、重复和遮蔽。根目录与链接细节见[跨平台规则](../rules/cross-platform-skills.md)。
 
@@ -83,9 +83,9 @@ Claude Code 原生的 `plugin eval` 测试 plugin 形态的包；Anthropic 的 `
 没有项目版本或发布包：`npx skills` 直接从 GitHub 默认分支安装。每个 skill 用
 整数字符串 `metadata.revision` 记录自己的迭代；PR 改了哪个 skill 目录，就将其加一。
 新名称（包括改名）从 `"1"` 开始，改名须登记到
-[退役 skill 注册表](../scripts/retired_skills.toml)。纯分类平移不算变更：保留原 revision，
+[退役 skill 注册表](../.harness/retired_skills.toml)。纯分类平移不算变更：保留原 revision，
 也不需要退役登记；平移并改动包内任何文件则必须加一。
-运行 `uv run --script scripts/version.py check-revisions`。
+运行 `uv run --locked python .harness/version.py check-revisions`。
 [变更日志](../CHANGELOG.md)按日期编排，可选；早期条目保留历史项目和单 skill 版本。
 
 对于双语文档，英文是权威版本；简体中文镜像在同一次 commit 更新，保持章节顺序、事实和

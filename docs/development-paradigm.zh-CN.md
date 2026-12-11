@@ -82,13 +82,13 @@ contract → implement → verify → [simplify → apply] → review → fix �
 ### 配置与解析优先级
 
 所有路径 100% 可配置，零硬编码个人路径。解析顺序遵循 HOA 标准的
-[`scripts/skill_config.py`](../scripts/skill_config.py) 链条：
+[`.harness/shared/skill_config.py`](../.harness/shared/skill_config.py) 链条：
 
 ```
 CLI 参数  →  环境变量  →  $XDG_CONFIG_HOME/hoa/workspace.yaml（回退 ~/.config/hoa/workspace.yaml）  →  可移植 OS/XDG 默认值
 ```
 
-支持的配置键（可通过 `uv run scripts/workspace_paths.py` 解析）：
+支持的配置键（可通过 `uv run --locked python .harness/shared/workspace_paths.py` 解析）：
 
 | 键 | 环境变量 | 模板变量 | 默认值 |
 |---|---|---|---|
@@ -103,16 +103,16 @@ CLI 参数  →  环境变量  →  $XDG_CONFIG_HOME/hoa/workspace.yaml（回退
 
 ```sh
 # 解析当前仓库与任务 slug 的所有工作区路径
-uv run scripts/workspace_paths.py --repo . --slug my-task
+uv run --locked python .harness/shared/workspace_paths.py --repo . --slug my-task
 
 # 显示每个键的确切来源（flag / env / config / default）
-uv run scripts/workspace_paths.py --repo . --slug my-task --explain
+uv run --locked python .harness/shared/workspace_paths.py --repo . --slug my-task --explain
 
 # 审计当前仓库（及可选父目录）是否存在卫生违规
-uv run scripts/check_workspace_hygiene.py --repo . --check-parent
+uv run --locked python .harness/shared/check_workspace_hygiene.py --repo . --check-parent
 
 # 审计根目录 AGENTS.md/CLAUDE.md 行数/字节预算与 Markdown 相对文档引用
-uv run scripts/check_doc_hygiene.py --repo .
+uv run --locked python .harness/checks/check_doc_hygiene.py --repo .
 ```
 
 每条工作区卫生违规诊断都会同时指出违规路径与 `workspace_paths.py` 解析出的合法替代路径；
@@ -126,13 +126,13 @@ HOA 在 [`catalog/external-skills.yaml`](../catalog/external-skills.yaml) 中统
 
 ```sh
 # 校验清单 schema、include/exclude 互斥与 render-install 确定性
-uv run scripts/check_external_skills.py
+uv run --locked python .harness/checks/check_external_skills.py
 
 # 对照已检出的 ref/<name> 子模块（或加 --github 对照 GitHub 实时 API）检查漂移
-uv run scripts/check_external_skills.py --check-upstream
+uv run --locked python .harness/checks/check_external_skills.py --check-upstream
 
 # 输出所有已收录外部 skill 的精确安装命令
-uv run scripts/check_external_skills.py render-install
+uv run --locked python .harness/checks/check_external_skills.py render-install
 ```
 
 延伸阅读：[生成制品输出规范](generated-artifacts.md) · [仓库架构](architecture.md) · [GDD 指南](gdd.zh-CN.md)

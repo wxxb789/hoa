@@ -1,8 +1,3 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.13"
-# dependencies = []
-# ///
 """Run an eval rubric with the HOA_EVALS_* endpoint configuration.
 
 Resolution order: flag, HOA_EVALS_* environment, evals/config.yaml, HOA_DECISION_*

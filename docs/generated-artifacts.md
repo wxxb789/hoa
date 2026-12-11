@@ -1,13 +1,13 @@
 # Generated Artifacts Output
 
 All generated HTML artifacts and their related assets **MUST** be written to the configured
-`artifacts_dir` resolved by [`scripts/workspace_paths.py`](../scripts/workspace_paths.py) — never
+`artifacts_dir` resolved by [`.harness/shared/workspace_paths.py`](../.harness/shared/workspace_paths.py) — never
 scattered in the repository root, source directories, or repo-internal `.tmp-artifacts/` folders.
 
 - **Scope**: rendered reports, dashboards, visualizations, session/insight
   reports, screenshots, and any backing assets they depend on (CSS, JS,
   images, fonts, and JSON/data files).
-- **Location**: resolve `artifacts_dir` via `uv run scripts/workspace_paths.py --repo . --slug <task-slug> --key artifacts`.
+- **Location**: resolve `artifacts_dir` via `uv run --locked python .harness/shared/workspace_paths.py --repo . --slug <task-slug> --key artifacts`.
   By default this resolves outside the git working tree to
   `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/{repo}/{slug}/artifacts`
   (Windows: `%LOCALAPPDATA%/hoa/scratch/{repo}/{slug}/artifacts`), and is 100% configurable via
@@ -21,7 +21,7 @@ scattered in the repository root, source directories, or repo-internal `.tmp-art
   subfolders.
 - **Version control & hygiene**: because `artifacts_dir` lives under `scratch_root` outside the
   git working tree, generated bundles never pollute `git status`. Repo-internal `.tmp-artifacts/`
-  is treated as a legacy forbidden path by `scripts/check_workspace_hygiene.py`.
+  is treated as a legacy forbidden path by `.harness/shared/check_workspace_hygiene.py`.
 
 Example layout:
 

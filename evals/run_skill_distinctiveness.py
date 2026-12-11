@@ -1,8 +1,3 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.13"
-# dependencies = []
-# ///
 """Measure how distinctly skill descriptions route requests."""
 
 import argparse
@@ -23,7 +18,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 HERE = Path(__file__).resolve().parent
 CORPUS = HERE / "distinctiveness"
-sys.path.insert(0, str(HERE.parent / "scripts"))
+sys.path.insert(0, str(HERE.parent / ".harness" / "lib"))
 
 import skill_paths  # noqa: E402
 

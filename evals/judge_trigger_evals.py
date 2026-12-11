@@ -1,8 +1,3 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.13"
-# dependencies = ["pyyaml>=6", "markdown-it-py>=3"]
-# ///
 """Judge the trigger (routing) eval suite against a configured endpoint.
 
 Offline structure validation lives in run_trigger_evals.py. This script does the
@@ -73,7 +68,8 @@ from urllib.parse import urlsplit
 
 EVALS = Path(__file__).resolve().parent
 ROOT = EVALS.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / ".harness"))
+sys.path.insert(0, str(ROOT / ".harness" / "lib"))
 sys.path.insert(0, str(ROOT / "src"))
 
 import generate_index as gi  # noqa: E402

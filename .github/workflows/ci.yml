@@ -23,71 +23,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # check-revisions needs the merge base with origin/main
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10.4.0  # gdd-route-omp's forwarder runs the shared runner via uv
         with:
           python-version: "3.13"
-          cache: pip
-          cache-dependency-path: scripts/requirements.txt
-      - uses: astral-sh/setup-uv@v10.4.0  # gdd-route-omp's forwarder runs the shared runner via uv
-      - run: python -m pip install -r scripts/requirements.txt
-
-      # Landing zone: path isolation plus snapshot scan
-      - name: Unfettered landing zone
+      - name: Harness gate (core + evals)
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.event.after }}
-        run: python scripts/check_unfettered.py --event
-
-      # Static gates
-      - name: Public privacy scan
-        run: >-
-          python scripts/check_public_privacy.py
-          ${{ github.event_name == 'pull_request' && format('--base {0}', github.event.pull_request.base.sha) || '' }}
-      - name: Frontmatter
-        run: python scripts/check_frontmatter.py
-      - name: Contract graph
-        run: python scripts/check_contract_graph.py
-      - name: Skill links
-        run: python scripts/check_skill_links.py
-      - name: PEP 723 isolated script imports
-        run: python scripts/check_pep723_imports.py
-      - name: External skills manifest
-        run: python scripts/check_external_skills.py
-      - name: Skill hygiene
-        run: python scripts/check_skill_hygiene.py
-      - name: Document hygiene
-        run: python scripts/check_doc_hygiene.py --repo .
-      - name: Catalog index drift
-        run: python scripts/generate_index.py --check
-      - name: Vendored shared scripts drift
-        run: python scripts/vendor_shared.py --check
-      - name: PR bumps changed skills' revision
-        if: github.event_name == 'pull_request'
-        run: python scripts/version.py check-revisions
-
-      - name: Ruff
-        run: uvx ruff@0.17.5 check --config ruff.toml --force-exclude scripts evals skills hermes-skills src tests
-
-      # Python tests: every test_*.py under scripts/ evals/ skills/ hermes-skills/ tests/ (pytest.ini)
-      - name: pytest
-        timeout-minutes: 12
-        run: python -m pytest -n auto --dist load
-
-      # Script checks: the exit code is the contract
-      - name: Trigger cases
-        run: python evals/run_trigger_evals.py
-      - name: hermes-models routing inventory
-        run: python hermes-skills/hermes-models/scripts/tests/test-routing-inventory.py
-      - name: hermes-models provider metadata
-        run: python hermes-skills/hermes-models/scripts/tests/test-provider-metadata.py
-      - name: gdd verdict matrix
-        run: python skills/engineering/gdd/scripts/tests/test_verdict_matrix.py
-      - name: gdd merge-gate mutation harness
-        timeout-minutes: 5
-        run: python skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py
+        run: uv run --locked python .harness/check.py
 
   # Paseo gdd-observer plugin: Linux and Windows run on every PR/push;
   # macOS verification is manual-only in macos-manual.yml.
@@ -126,13 +72,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10.4.0  # gdd-route-omp's forwarder runs the shared runner via uv
         with:
           python-version: "3.13"
-          cache: pip
-          cache-dependency-path: scripts/requirements.txt
-      - uses: astral-sh/setup-uv@v10.4.0  # gdd-route-omp's forwarder runs the shared runner via uv
-      - run: python -m pip install -r scripts/requirements.txt
       - name: Install tmux for the private-server integration test
         if: runner.os == 'Linux'
         run: |
@@ -143,7 +85,7 @@ jobs:
         env:
           PYTHONPATH: ${{ runner.os == 'Windows' && format('{0}/skills/engineering/gdd/scripts/tests/nowindow', github.workspace) || '' }}
         run: >-
-          python -m pytest -q
+          uv run --locked python -m pytest -q
           skills/engineering/gdd/scripts/tests/test_agent_run.py
           skills/engineering/gdd/scripts/tests/test_detach_supervisors.py
           skills/engineering/gdd/scripts/tests/test_gdd.py

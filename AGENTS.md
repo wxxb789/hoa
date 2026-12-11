@@ -37,8 +37,8 @@ identifiers. `unfettered-skills/` is unconstrained in shape, never in this.
 - **Fixtures and worked examples may use invented identities** — the reserved `example.*` domains,
   invented user names, documented-reserved paths. Finding those is not a leak: sharpen the scan,
   never rewrite the fixture.
-- **Know what CI covers.** `scripts/check_unfettered.py` enforces this mechanically for
-  `unfettered-skills/`, and `scripts/check_public_privacy.py` scans tracked public files (plus
+- **Know what CI covers.** `.harness/checks/check_unfettered.py` enforces this mechanically for
+  `unfettered-skills/`, and `.harness/checks/check_public_privacy.py` scans tracked public files (plus
   introduced blobs on PRs) for private keys, tokens, corporate feeds, home paths, emails, and
   private IPs. Fixed-signature scans cannot catch private model IDs or repo names, so still review
   those manually before opening a PR.
@@ -62,7 +62,8 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
 - No mutation harnesses or self-tests of test infrastructure unless they clear the irreversible-harm bar.
   The gdd merge-gate mutation harness clears it: a fail-open merge gate means an irreversible merge.
 - New Python tests are `test_*.py` unittest or pytest files; `python -m pytest` collects them with no
-  registration. A standalone check that is not a test file gets its own named step in `ci.yml`.
+  registration. Run the unified repo gate with `uv run --locked python .harness/check.py` (see
+  [`.harness/README.md`](.harness/README.md)).
 
 ## Composition contracts
 
@@ -84,10 +85,10 @@ Skills declare their role and artifacts in `metadata` as comma-separated strings
 A mechanism is never a routing target, so it must not appear in `must_pick` in
 `evals/trigger-cases.json` (it may be a distractor). A controller routes and produces only
 `chain-plan`. Every consumed artifact must be produced by exactly one skill, or registered under
-`external:`/`shared:` in `scripts/contract_graph_registry.yaml`; duplicate producers are errors
+`external:`/`shared:` in `.harness/contract_graph_registry.yaml`; duplicate producers are errors
 unless listed under `shared:`. Every produced artifact must be consumed by some skill or listed under
 `terminal:` in that registry with a one-line reason (`R9`); `external:` artifacts are exempt. CI
-enforces the graph with `python scripts/check_contract_graph.py`.
+enforces the graph via `uv run --locked python .harness/check.py`.
 
 **Visibility.** A hidden skill (not advertised to the model, still user-invocable) sets
 `disable-model-invocation: true` and ships `agents/openai.yaml` with
@@ -107,7 +108,7 @@ diagnoses an installed set on a machine. Binding detail:
 **Naming.** A name is a global kebab-case identity, equal to its directory in any category, and
 categories are source-only: they never appear in an install name. A family uses
 `<family>-<object>-<verb>` with one meaning per verb; `hoa-` is only for the skill-library family.
-A rename goes through `scripts/retired_skills.toml` in the same change; a category move keeps the
+A rename goes through `.harness/retired_skills.toml` in the same change; a category move keeps the
 name, creates no retired entry, and leaves the revision alone unless the package is also edited.
 Binding detail:
 [`rules/skill-naming.md`](rules/skill-naming.md).
@@ -123,7 +124,7 @@ commits; the daily [ref sync workflow](.github/workflows/ref-sync.yml) owns them
 ## Generated Artifacts Output
 
 Write all generated HTML reports, dashboards, screenshots, and backing assets into a self-contained
-bundle subfolder under the configured `artifacts_dir` resolved by `scripts/workspace_paths.py`
+bundle subfolder under the configured `artifacts_dir` resolved by `.harness/shared/workspace_paths.py`
 (default: `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/{repo}/{slug}/artifacts`, outside the git
 working tree) — never in repo root, source directories, or repo-internal `.tmp-artifacts/`. Read
 [`docs/generated-artifacts.md`](docs/generated-artifacts.md) and
