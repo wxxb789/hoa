@@ -17,6 +17,9 @@ if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
 import check as check_runner  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
+from checks import check_secrets  # noqa: E402
+from lib import proc as harness_proc  # noqa: E402
+from lib.result import CheckContext  # noqa: E402
 
 
 def _capture_main(
@@ -130,7 +133,7 @@ class CheckRunnerTests(unittest.TestCase):
     def test_bad_args_duplicate_group_and_help_combinations_exit_2(self) -> None:
         ran = False
 
-        def boom(_root: Path) -> check_runner.CheckResult:
+        def boom(_ctx: CheckContext) -> check_runner.CheckResult:
             nonlocal ran
             ran = True
             return check_runner.CheckResult("PASS", "should not run")
@@ -328,14 +331,14 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(data["partial"], ["opt-a", "opt-b"])
 
     def test_must_fail_negative_fixture_propagates_bounded_failure(self) -> None:
-        def failing_fixture(root: Path) -> check_runner.CheckResult:
+        def failing_fixture(ctx: CheckContext) -> check_runner.CheckResult:
             outcome = check_runner._run_cmd(
                 [
                     sys.executable,
                     "-c",
                     "import sys; print('\\n'.join(f'err-{i}' for i in range(40))); sys.exit(1)",
                 ],
-                cwd=root,
+                cwd=ctx.root,
             )
             return check_runner._outcome_to_result(outcome, ok_fallback="never")
 
@@ -371,15 +374,15 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertIn("child stdout noise", lines)
 
     def test_capture_read_failure_after_timeout_fails_closed_exit_2(self) -> None:
-        def timed_out_unreadable(root: Path) -> check_runner.CheckResult:
+        def timed_out_unreadable(ctx: CheckContext) -> check_runner.CheckResult:
             with mock.patch.object(
-                check_runner,
+                harness_proc,
                 "_read_temp_output",
                 side_effect=OSError("temp capture unreadable"),
             ):
                 outcome = check_runner._run_cmd(
                     [sys.executable, "-c", "import time; time.sleep(30)"],
-                    cwd=root,
+                    cwd=ctx.root,
                     timeout=0.2,
                 )
             self.assertTrue(outcome.setup_error)
@@ -418,8 +421,8 @@ class CheckRunnerTests(unittest.TestCase):
 
         fake_proc.wait.side_effect = wait_side_effect
         with (
-            mock.patch.object(check_runner.subprocess, "Popen", return_value=fake_proc),
-            mock.patch.object(check_runner, "_terminate_process_tree") as kill_tree,
+            mock.patch.object(harness_proc.subprocess, "Popen", return_value=fake_proc),
+            mock.patch.object(harness_proc, "terminate_process_tree") as kill_tree,
         ):
             with self.assertRaises(KeyboardInterrupt):
                 check_runner._run_cmd(
@@ -434,7 +437,7 @@ class CheckRunnerTests(unittest.TestCase):
 
     def test_unreadable_capture_fails_closed_with_exit_2(self) -> None:
         with mock.patch.object(
-            check_runner,
+            harness_proc,
             "_read_temp_output",
             side_effect=OSError("capture file unreadable"),
         ):
@@ -445,10 +448,10 @@ class CheckRunnerTests(unittest.TestCase):
 
     def test_windows_batch_shim_is_refused_with_setup_error(self) -> None:
         with (
-            mock.patch.object(check_runner.sys, "platform", "win32"),
+            mock.patch.object(harness_proc.sys, "platform", "win32"),
             mock.patch.object(
-                check_runner,
-                "_resolve_executable",
+                harness_proc,
+                "resolve_executable",
                 return_value=r"C:\Program Files\Tool\shim.cmd",
             ),
         ):
@@ -475,6 +478,49 @@ class CheckRunnerTests(unittest.TestCase):
             result = check_runner._check_eol(REPO_ROOT)
         self.assertEqual(result.status, "FAIL")
         self.assertIn("0 tracked files", result.detail)
+
+    def test_check_context_caches_tracked_files_and_frontmatter(self) -> None:
+        ctx = CheckContext(REPO_ROOT)
+        with mock.patch("lib.result.run_cmd", wraps=check_runner._run_cmd) as spy:
+            first = ctx.tracked_files()
+            second = ctx.tracked_files()
+        self.assertIs(first, second)
+        self.assertGreater(len(first), 0)
+        self.assertEqual(spy.call_count, 1)
+
+        skills_a = ctx.skill_dirs()
+        skills_b = ctx.skill_dirs()
+        self.assertIs(skills_a, skills_b)
+        self.assertGreater(len(skills_a), 0)
+
+        fm_a = ctx.parsed_frontmatter()
+        fm_b = ctx.parsed_frontmatter()
+        self.assertIs(fm_a, fm_b)
+        self.assertGreater(len(fm_a), 0)
+
+    def test_secrets_check_missing_config_fails_closed_setup_error(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="hoa-no-gitleaks-cfg-") as tmp:
+            result = check_secrets.run(CheckContext(Path(tmp), ci=False))
+        self.assertEqual(result.status, "FAIL")
+        self.assertTrue(result.setup_error)
+        self.assertIn("missing committed gitleaks config", result.detail)
+
+    def test_secrets_check_missing_binary_skips_locally_and_fails_in_ci(self) -> None:
+        with mock.patch.object(check_secrets, "resolve_executable", return_value=None):
+            local_res = check_secrets.run(CheckContext(REPO_ROOT, ci=False))
+            ci_res = check_secrets.run(CheckContext(REPO_ROOT, ci=True))
+        self.assertEqual(local_res.status, "SKIP")
+        self.assertIn("gitleaks not found", local_res.detail)
+        self.assertEqual(ci_res.status, "FAIL")
+        self.assertIn("CI=true", ci_res.detail)
+
+    def test_secrets_check_required_only_under_ci_env(self) -> None:
+        sec_spec = next(c for c in check_runner.DEFAULT_CHECKS if c.id == "secrets")
+        clean_env = {k: v for k, v in os.environ.items() if k != "CI"}
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            self.assertFalse(check_runner._is_required(sec_spec))
+        with mock.patch.dict(os.environ, {"CI": "true"}):
+            self.assertTrue(check_runner._is_required(sec_spec))
 
 
 if __name__ == "__main__":

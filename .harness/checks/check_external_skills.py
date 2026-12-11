@@ -34,9 +34,16 @@ from typing import Any
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+HARNESS_DIR = Path(__file__).resolve().parents[1]
+for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from lib.proc import NO_WINDOW  # noqa: E402
+from lib.result import CheckContext, CheckResult  # noqa: E402
+
+ROOT = HARNESS_DIR.parent
 DEFAULT_MANIFEST = ROOT / "catalog" / "external-skills.yaml"
-NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 REQUIRED_SOURCE_KEYS = ("repo", "branch", "submodule", "skill_root", "install_source")
 
 
@@ -355,6 +362,27 @@ def main(argv: list[str] | None = None) -> int:
             print(format_triage_table(drift))
 
     return 1 if drift else 0
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    manifest_path = ctx.root / "catalog" / "external-skills.yaml"
+    try:
+        data = load_manifest(manifest_path)
+    except ManifestError as exc:
+        return CheckResult("FAIL", f"error: {exc}", setup_error=True)
+    errors = validate_manifest(data)
+    if errors:
+        return CheckResult(
+            "FAIL",
+            f"external-skills manifest invalid ({len(errors)} error(s))",
+            tuple(errors),
+        )
+    sources = data["sources"]
+    totals = ", ".join(
+        f"{name}={len(spec.get('include') or {})}in/{len(spec.get('exclude') or {})}ex"
+        for name, spec in sorted(sources.items())
+    )
+    return CheckResult("PASS", f"external-skills manifest valid: {totals}")
 
 
 if __name__ == "__main__":

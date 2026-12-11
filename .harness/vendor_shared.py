@@ -19,6 +19,10 @@ import sys
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parent
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+from lib.result import CheckContext, CheckResult  # noqa: E402
+
 ROOT = HARNESS_DIR.parent
 SHARED = HARNESS_DIR / "shared"
 
@@ -70,6 +74,41 @@ CONSUMERS: dict[str, list[str]] = {
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    shared_dir = ctx.root / ".harness" / "shared"
+    errors: list[str] = []
+    checked = 0
+    for name, consumers in sorted(CONSUMERS.items()):
+        source = SOURCES.get(name, shared_dir / name)
+        if not source.is_file():
+            return CheckResult(
+                "FAIL",
+                f"vendor_shared: missing shared source {source}",
+                setup_error=True,
+            )
+        src_hash = digest(source)
+        for consumer in consumers:
+            checked += 1
+            dest = ctx.root / consumer / name
+            if dest.is_symlink():
+                errors.append(
+                    f"vendor_shared: {dest} is a symlink; remove it and run "
+                    "uv run python .harness/vendor_shared.py"
+                )
+            elif not dest.is_file() or digest(dest) != src_hash:
+                errors.append(
+                    f"vendor_shared: {dest} is stale; run "
+                    "uv run python .harness/vendor_shared.py"
+                )
+    if errors:
+        return CheckResult(
+            "FAIL",
+            f"vendor_shared: {len(errors)} stale/invalid vendored file(s)",
+            tuple(errors),
+        )
+    return CheckResult("PASS", f"vendored shared files up to date ({checked} copies)")
 
 
 def main(argv=None) -> int:

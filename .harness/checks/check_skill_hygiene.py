@@ -22,7 +22,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+HARNESS_DIR = Path(__file__).resolve().parents[1]
+for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from lib.result import CheckContext, CheckResult, ParsedFrontmatter  # noqa: E402
+
+ROOT = HARNESS_DIR.parent
 DEFAULT_MAX_LINES = 180
 DEFAULT_MAX_BYTES = 16384
 
@@ -93,17 +100,26 @@ def check_skills(
     max_lines: int = DEFAULT_MAX_LINES,
     max_bytes: int = DEFAULT_MAX_BYTES,
     path_allowlist: dict[str, str] | None = None,
+    skill_dirs: list[Path] | None = None,
+    parsed_cache: dict[Path, ParsedFrontmatter] | None = None,
 ) -> tuple[int, list[SkillFinding]]:
     """Scan all curated skills under root; return (skill_count, findings)."""
     allow = LEGACY_PATH_ALLOWLIST if path_allowlist is None else path_allowlist
-    skill_dirs = _discover_skill_dirs(root)
+    discovered = _discover_skill_dirs(root) if skill_dirs is None else skill_dirs
     findings: list[SkillFinding] = []
 
-    for skill_dir in skill_dirs:
+    for skill_dir in discovered:
         skill_name = skill_dir.name
         skill_md = skill_dir / "SKILL.md"
-        raw = skill_md.read_bytes()
-        text = raw.decode("utf-8", errors="replace")
+        if not skill_md.is_file():
+            continue
+        cached = parsed_cache.get(skill_md) if parsed_cache is not None else None
+        if cached is not None:
+            raw = cached.raw_bytes
+            text = cached.text
+        else:
+            raw = skill_md.read_bytes()
+            text = raw.decode("utf-8", errors="replace")
         line_count = len(text.splitlines())
         byte_count = len(raw)
         rel_skill_md = skill_md.relative_to(root).as_posix()
@@ -135,7 +151,7 @@ def check_skills(
             for md_file in md_files:
                 findings.extend(_scan_markdown_for_forbidden_paths(skill_name, md_file, root))
 
-    return len(skill_dirs), findings
+    return len(discovered), findings
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -179,6 +195,25 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"skill hygiene clean: {count} curated skills checked")
     return 1 if findings else 0
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    curated = [d for d in ctx.skill_dirs() if (d / "SKILL.md").is_file()]
+    count, findings = check_skills(
+        ctx.root,
+        skill_dirs=curated,
+        parsed_cache=ctx.parsed_frontmatter(),
+    )
+    if findings:
+        lines = tuple(
+            f"skill hygiene [{f.rule}] {f.path}: {f.detail}" for f in findings
+        )
+        return CheckResult(
+            "FAIL",
+            f"skill hygiene: {len(findings)} violation(s)",
+            lines,
+        )
+    return CheckResult("PASS", f"skill hygiene clean: {count} curated skills checked")
 
 
 if __name__ == "__main__":

@@ -449,6 +449,24 @@ class LibraryCollectTests(unittest.TestCase):
             self._collect()  # library artifact "s1" collides with skill "s1"
         self.assertIn("duplicate artifact name 's1'", str(cm.exception))
 
+    def test_run_honors_ctx_root_for_skills_and_library(self):
+        self._write_library_doc(
+            "---\nname: reviewer\ndescription: A reviewer role does things.\n---\n"
+            "<!-- index: areas=software-development; targets=repo-only -->\n"
+        )
+        from lib.result import CheckContext
+
+        ctx = CheckContext(self.tmp)
+        with patch.object(gi, "LIBRARY_FOLDERS", self.FOLDERS):
+            rows = gi.collect(root=ctx.root, ctx=ctx)
+            for lang, filename in (("en", "index.md"), ("zh", "index.zh-CN.md")):
+                (self.tmp / filename).write_text(
+                    gi.render(rows, lang, []), encoding="utf-8"
+                )
+            res = gi.run(ctx)
+        self.assertEqual(res.status, "PASS", f"{res.detail}: {res.lines}")
+        self.assertIn("3 artifacts", res.detail)
+
 
 if __name__ == "__main__":
     unittest.main()

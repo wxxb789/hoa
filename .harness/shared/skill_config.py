@@ -16,7 +16,7 @@ with PyYAML, so an unsupported construct is an error instead of a half-parsed gu
 Usage::
 
     from skill_config import resolve
-    value = resolve("gdd", "GDD_STATE_FILE", default="/tmp/ledger.tsv")
+    value = resolve("gdd", "GDD_STATE_FILE", default="~/.local/state/gdd/ledger.tsv")
 
     uv run scripts/skill_config.py --skill gdd --key GDD_STATE_FILE
 

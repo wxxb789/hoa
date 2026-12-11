@@ -6,7 +6,7 @@ Single repo-local verification entrypoint for `wxxb789/hoa`.
 
 ```sh
 uv run --locked python .harness/check.py                # all default checks (core + evals)
-uv run --locked python .harness/check.py --group core   # static gates, ruff, eol, unit & contract suites
+uv run --locked python .harness/check.py --group core   # static gates, gitleaks, ruff, eol, unit suites
 uv run --locked python .harness/check.py --group evals  # trigger-eval offline gate + evals pytest suite
 uv run --locked python .harness/check.py --list         # list check ids, groups, and titles
 uv run --locked python .harness/check.py --json         # machine-readable report (schema_version: 1)
@@ -16,15 +16,15 @@ CWD-independent: resolves the repository root from `__file__` (works from repo r
 
 ## Dependencies
 
-All Python runtime and harness dependencies live in one place: root `pyproject.toml` + committed `uv.lock` (`dev` dependency group provides `pytest`, `pytest-timeout`, `pytest-xdist`, `ruff`). Individual skills under `skills/` and `hermes-skills/` still ship self-contained PEP 723 `# /// script` headers because `npx skills` installs each skill directory standalone.
+All Python runtime and harness dependencies live in one place: root `pyproject.toml` (explicit public PyPI `[[tool.uv.index]]`) + committed `uv.lock` (`dev` group provides `pytest`, `pytest-timeout`, `pytest-xdist`, `ruff`). Curated skills still carry self-contained PEP 723 `# /// script` headers because `npx skills` installs each skill folder standalone.
 
 ## Layout
 
-- `.harness/check.py` — Tier B runner (root resolution, registry, dispatch, bounded report, exit `0/1/2`)
-- `.harness/checks/` — static gates (`check_*.py`)
-- `.harness/lib/` — shared harness helpers (`skill_paths.py`, `skill_metadata.py`, `feed_host.py`)
+- `.harness/check.py` — data-driven Tier B runner (in-process static checks + shared `CheckContext`)
+- `.harness/checks/` — check modules (`check_*.py`, including `check_secrets.py` using `.gitleaks.toml`)
+- `.harness/lib/` — shared plumbing (`proc.py`, `result.py`, `worktree.py`, `shell_tokens.py`, `skill_paths.py`, `skill_metadata.py`, `feed_host.py`)
 - `.harness/shared/` — canonical vendored sources copied into skills by `.harness/vendor_shared.py`
-- `.harness/tests/` — harness & runner self-tests (including real-YAML CI parity)
+- `.harness/tests/` — harness self-tests (runner, real-YAML CI parity, wheel exclusion proof, lockfile hygiene)
 - `.harness/waivers/` — committed exceptions (empty by default)
 - `.harness/{generate_index.py,vendor_shared.py,version.py}` — catalog/vendoring/revision tooling
 
@@ -33,14 +33,15 @@ All Python runtime and harness dependencies live in one place: root `pyproject.t
 - `PASS` — invariant holds
 - `FAIL` — invariant violated (any non-`PASS` on a required check rewrites to `FAIL`)
 - `SKIP` / `BOUNDARY` — optional check could not run; emits `GATE: PASS (partial: <ids>)`
+- `secrets` (`gitleaks`) is optional locally (`SKIP` if absent) and required under `CI=true`; missing `.gitleaks.toml` fails closed (exit `2`).
 - Exit codes: `0` pass, `1` check failure (or zero executed checks), `2` usage or harness setup error
 
 ## CI Wiring & Platform Limits
 
-- `.github/workflows/ci.yml`:
-  - `test` job (Ubuntu) calls `uv run --locked python .harness/check.py` (runs both `core` and `evals`)
-  - `gdd-runner` job (Linux + Windows matrix) runs cross-platform GDD runner/route suites (Linux adds private `tmux` test)
-  - `gdd-observer` job (Linux + Windows matrix) runs Paseo Node plugin typecheck and tests
-- PR-only checks (`skill-revisions`, `--base` privacy blob scan, `--event` unfettered isolation) activate automatically when `GITHUB_EVENT_NAME` is set.
-- Windows local runs cap pytest workers at `-n 4` to avoid CPU-contention timeouts on 5-second process launch guards.
-- Packaging: `pyproject.toml` allowlists `packages = ["src/hoa_cli"]`, so `.harness/` is never included in built wheels.
+- `.github/workflows/ci.yml` (all GitHub Actions SHA-pinned):
+  - `test` job (Ubuntu): installs pinned `gitleaks` (SHA-256 verified) and runs `uv run --locked python .harness/check.py`
+  - `gdd-runner` job (Linux + Windows matrix): cross-platform GDD runner/route suites (Linux adds private `tmux` test)
+  - `gdd-observer` job (Linux + Windows matrix): Paseo Node plugin typecheck and tests
+- PR-only checks (`skill-revisions`, `--base` privacy blob scan, `--event` unfettered isolation) activate when `GITHUB_EVENT_NAME` is set.
+- Parallel tests: `pytest -n 4` on Windows (avoids CPU-contention on 5s launch guards) and `-n auto` on Linux.
+- Packaging: `.harness/tests/test_wheel_packaging.py` builds a real wheel and asserts `hoa_cli` is present with zero `.harness/` entries.

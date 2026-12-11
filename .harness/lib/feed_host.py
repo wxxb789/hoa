@@ -14,6 +14,8 @@ FEED_HOST = re.compile(
     (?:[a-z0-9_-]+\.)*
     (?:
         pkgs\.(?:visualstudio|dev\.azure)\.com
+        | artifacts\.dev\.azure\.com
+        | microsoft\.io
         | [a-z0-9_-]*packagefeed[p]roxy[a-z0-9_-]*(?:\.[a-z0-9_-]+)*
         | (?:visualstudio\.com|dev\.azure\.com)
           (?=(?::[0-9]+)?/(?:[^\s"'<>?#]*/)?_packaging(?:[/\s"'<>?#]|$))

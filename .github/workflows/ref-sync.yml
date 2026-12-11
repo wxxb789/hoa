@@ -17,14 +17,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Deploy key on the main ruleset bypass list; GITHUB_TOKEN cannot bypass the PR rule.
           ssh-key: ${{ secrets.REF_SYNC_DEPLOY_KEY }}
       - name: Advance every ref/ submodule to its upstream branch head
         # --checkout overrides the update = none that keeps installs from cloning ref/.
         run: git submodule update --init --checkout --remote --depth 1 --jobs 8
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.13"
       - name: Report external-skills upstream drift

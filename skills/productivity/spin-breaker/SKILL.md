@@ -9,7 +9,7 @@ description: >-
   root-cause debugging.
 disable-model-invocation: true
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "halt pre-execution or mid-session spinning: 3-element execution lock, 5-line reckoning, parked side quests, restart breadcrumbs, static HTML decision board"

@@ -20,12 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0  # check-revisions needs the merge base with origin/main
-      - uses: astral-sh/setup-uv@v10.4.0  # gdd-route-omp's forwarder runs the shared runner via uv
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.13"
+      - name: Install gitleaks (pinned)
+        run: uv run --locked python .harness/lib/install_gitleaks.py
       - name: Harness gate (core + evals)
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
@@ -48,11 +50,11 @@ jobs:
       run:
         working-directory: paseo-plugins/gdd-observer
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 12.28.0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "20.19.4"  # plugin README minimum
           cache: pnpm
@@ -71,8 +73,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0  # gdd-route-omp's forwarder runs the shared runner via uv
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.13"
       - name: Install tmux for the private-server integration test
@@ -87,6 +89,7 @@ jobs:
         run: >-
           uv run --locked python -m pytest -q
           skills/engineering/gdd/scripts/tests/test_agent_run.py
+          skills/engineering/gdd/scripts/tests/test_agent_run_mechanics.py
           skills/engineering/gdd/scripts/tests/test_detach_supervisors.py
           skills/engineering/gdd/scripts/tests/test_gdd.py
           skills/engineering/gdd/scripts/tests/test_no_window.py

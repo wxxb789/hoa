@@ -13,15 +13,21 @@ Exit codes: 0 all scripts pass, 1 at least one script has undeclared imports.
 from __future__ import annotations
 
 import ast
-import os
 import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+HARNESS_DIR = Path(__file__).resolve().parents[1]
+for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from lib.proc import NO_WINDOW  # noqa: E402
+from lib.result import CheckContext, CheckResult  # noqa: E402
+
+ROOT = HARNESS_DIR.parent
 TEST_PREFIXES = ("test_", "test-")
 
 PEP723_BLOCK_RE = re.compile(
@@ -47,21 +53,25 @@ HOST_RUNTIME_MODULES: dict[str, set[str]] = {
 }
 
 
-def discover_scripts(root: Path) -> list[Path]:
+def discover_scripts(
+    root: Path, *, tracked_files: tuple[str, ...] | None = None
+) -> list[Path]:
     roots = ["skills"]
     if (root / "scripts").is_dir():
         roots.append("scripts")
     if (root / "hermes-skills").is_dir():
         roots.append("hermes-skills")
-    out = subprocess.check_output(
-        ["git", "-C", str(root), "ls-files", "-z", *roots],
-        creationflags=NO_WINDOW,
-    )
+    prefixes = tuple(f"{r}/" for r in roots)
+    if tracked_files is None:
+        out = subprocess.check_output(
+            ["git", "-C", str(root), "ls-files", "-z", *roots],
+            creationflags=NO_WINDOW,
+        )
+        rels = [raw.decode("utf-8", "surrogateescape") for raw in out.split(b"\0") if raw]
+    else:
+        rels = [rel for rel in tracked_files if rel.startswith(prefixes)]
     found: list[Path] = []
-    for raw in out.split(b"\0"):
-        if not raw:
-            continue
-        rel = raw.decode("utf-8", "surrogateescape")
+    for rel in rels:
         if not rel.endswith(".py"):
             continue
         p = root / rel
@@ -141,9 +151,11 @@ def collect_third_party_imports(path: Path) -> set[str]:
     return third_party
 
 
-def check_repo(root: Path) -> list[str]:
+def check_repo(
+    root: Path, *, scripts: list[Path] | None = None
+) -> list[str]:
     errors: list[str] = []
-    for path in discover_scripts(root):
+    for path in (discover_scripts(root) if scripts is None else scripts):
         text = path.read_text(encoding="utf-8")
         declared = parse_declared_modules(text)
         needed = collect_third_party_imports(path)
@@ -160,6 +172,21 @@ def check_repo(root: Path) -> list[str]:
                 f"{rel}: imports {', '.join(missing)} not declared in PEP 723 dependencies"
             )
     return errors
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    try:
+        scripts = discover_scripts(ctx.root, tracked_files=ctx.tracked_files())
+    except (RuntimeError, OSError) as exc:
+        return CheckResult("FAIL", f"check_pep723_imports: {exc}")
+    errors = check_repo(ctx.root, scripts=scripts)
+    if errors:
+        return CheckResult(
+            "FAIL",
+            f"check_pep723_imports: {len(errors)}/{len(scripts)} script(s) failed",
+            tuple(errors),
+        )
+    return CheckResult("PASS", f"check_pep723_imports: {len(scripts)} script(s) OK")
 
 
 def main() -> int:

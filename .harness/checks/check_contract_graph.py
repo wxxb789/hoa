@@ -33,6 +33,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
         sys.path.insert(0, str(_p))
 import skill_metadata as sm
 import skill_paths
+from lib.result import CheckContext, CheckResult, ParsedFrontmatter
 
 ROOT = HARNESS_DIR.parent
 KINDS = ("controller", "stage", "mechanism", "entry")
@@ -64,7 +65,9 @@ def _artifacts(value: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
 
 
-def _contract_fields(text: str, source: Path) -> tuple[dict[str, str], bool]:
+def _contract_fields(
+    text: str, source: Path, *, parsed: ParsedFrontmatter | None = None
+) -> tuple[dict[str, str], bool]:
     """Read the optional contract scalars and the hidden flag."""
     frontmatter, _ = sm._frontmatter(text, source)
     try:
@@ -82,22 +85,30 @@ def _contract_fields(text: str, source: Path) -> tuple[dict[str, str], bool]:
         if not isinstance(value, ScalarNode) or value.tag != sm.STRING:
             raise ValueError(f"metadata.{key} must be a YAML string in {source}")
         values[key] = value.value
-    hidden = yaml.safe_load(frontmatter).get("disable-model-invocation") is True
+    loaded = parsed.data if (parsed is not None and parsed.yaml_error is None) else yaml.safe_load(frontmatter)
+    hidden = isinstance(loaded, dict) and loaded.get("disable-model-invocation") is True
     return values, hidden
 
 
-def _load_skills(root: Path) -> tuple[Skill, ...]:
+def _load_skills(
+    root: Path,
+    *,
+    packages: tuple[Path, ...] | None = None,
+    parsed_cache: dict[Path, ParsedFrontmatter] | None = None,
+) -> tuple[Skill, ...]:
     skills_dir = root / "skills"
     if not skills_dir.is_dir():
         return ()
+    entries = skill_paths.skill_dirs(skills_dir) if packages is None else packages
     skills = []
-    for entry in skill_paths.skill_dirs(skills_dir):
+    for entry in entries:
         skill_md = entry / "SKILL.md"
         if not skill_md.is_file():
             continue
-        text = skill_md.read_text(encoding="utf-8")
+        parsed = parsed_cache.get(skill_md) if parsed_cache is not None else None
+        text = parsed.text if parsed is not None else skill_md.read_text(encoding="utf-8")
         sm.catalog_metadata(text, skill_md)  # required catalog fields and validation
-        contract, hidden = _contract_fields(text, skill_md)
+        contract, hidden = _contract_fields(text, skill_md, parsed=parsed)
         kind = contract["kind"].strip() if "kind" in contract else None
         skills.append(Skill(
             name=entry.name,
@@ -160,9 +171,14 @@ def _trigger_cases(root: Path) -> tuple[tuple[str, tuple[str, ...]], ...]:
     return tuple(parsed)
 
 
-def analyze(root: Path | None = None) -> Result:
+def analyze(
+    root: Path | None = None,
+    *,
+    packages: tuple[Path, ...] | None = None,
+    parsed_cache: dict[Path, ParsedFrontmatter] | None = None,
+) -> Result:
     root = ROOT if root is None else Path(root)
-    skills = _load_skills(root)
+    skills = _load_skills(root, packages=packages, parsed_cache=parsed_cache)
     external, shared, terminal = _registry(root)
     cases = _trigger_cases(root)
     by_name = {skill.name: skill for skill in skills}
@@ -248,6 +264,27 @@ def analyze(root: Path | None = None) -> Result:
 
 def _shown(values: tuple[str, ...]) -> str:
     return ",".join(values) if values else "-"
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    try:
+        result = analyze(
+            ctx.root,
+            packages=ctx.skill_dirs(),
+            parsed_cache=ctx.parsed_frontmatter(),
+        )
+    except ValueError as error:
+        return CheckResult("FAIL", f"check_contract_graph: {error}")
+    if result.violations:
+        return CheckResult(
+            "FAIL",
+            f"contract graph: {len(result.violations)} violation(s)",
+            result.violations,
+        )
+    return CheckResult(
+        "PASS",
+        f"contract graph: {len(result.skills)} skills, {len(result.artifacts)} artifacts, ok",
+    )
 
 
 def main(argv=None) -> int:

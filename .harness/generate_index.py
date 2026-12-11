@@ -38,6 +38,7 @@ import yaml
 import check_skill_links as links
 import skill_metadata as sm
 import skill_paths
+from lib.result import CheckContext, CheckResult
 
 ROOT = HARNESS_DIR.parent
 SKILLS = ROOT / "skills"
@@ -165,9 +166,10 @@ def parse_metadata(skill_md: Path) -> dict[str, str]:
     return meta
 
 
-def parse_skill_metadata(skill_md: Path) -> dict[str, str]:
+def parse_skill_metadata(skill_md: Path, *, text: str | None = None) -> dict[str, str]:
     """Validate custom-skill YAML catalog strings and reject legacy annotations."""
-    text = skill_md.read_bytes().decode("utf-8")
+    if text is None:
+        text = skill_md.read_bytes().decode("utf-8")
     if re.search(r"<!--\s*index\s*:", text, re.IGNORECASE):
         raise ValueError(f"legacy HTML index annotations are not allowed in {skill_md}; "
                          "use frontmatter metadata.areas, metadata.targets, and metadata.revision")
@@ -225,22 +227,37 @@ def retired_names(path: Path, current: set[str]) -> list[str]:
     return sorted(table)
 
 
-def collect() -> list[dict]:
+def collect(
+    root: Path | None = None,
+    *,
+    skills_root: Path | None = None,
+    ctx: CheckContext | None = None,
+) -> list[dict]:
+    resolved_root = ROOT if root is None else root
+    resolved_skills = (
+        (SKILLS if root is None else resolved_root / "skills")
+        if skills_root is None
+        else skills_root
+    )
     rows = []
-    for skill_dir in skill_paths.skill_dirs(SKILLS):
+    dirs = ctx.skill_dirs() if ctx is not None else skill_paths.skill_dirs(resolved_skills)
+    for skill_dir in dirs:
         skill_md = skill_dir / "SKILL.md"
         if not skill_md.is_file():
             raise ValueError(f"skill directory without SKILL.md: {skill_dir}")
         name = skill_dir.name
-        meta = parse_skill_metadata(skill_md)
+        parsed = ctx.get_frontmatter(skill_md) if ctx is not None else None
+        meta = parse_skill_metadata(
+            skill_md, text=parsed.text if parsed is not None else None
+        )
         note_en, note_zh = _resolve_notes(meta, skill_md, "skill", name)
         for key in ("summary", "summary_zh"):
             meta.pop(key, None)
-        path = skill_dir.relative_to(SKILLS.parent).as_posix() + "/"
+        path = skill_dir.relative_to(resolved_skills.parent).as_posix() + "/"
         rows.append({"name": name, "type": "skill", "path": path,
                      "note_en": note_en, "note_zh": note_zh, "closure": closure(skill_dir),
                      **meta})
-    rows.extend(_collect_library())
+    rows.extend(_collect_library(resolved_root))
     names: dict[str, str] = {}
     for row in rows:
         first = names.setdefault(row["name"], row["path"])
@@ -262,10 +279,11 @@ def _library_doc(entry: Path) -> Path | None:
     return None
 
 
-def _collect_library() -> list[dict]:
+def _collect_library(root: Path | None = None) -> list[dict]:
+    resolved_root = ROOT if root is None else root
     rows = []
     for folder_name, artifact_type in sorted(LIBRARY_FOLDERS.items()):
-        folder = ROOT / folder_name
+        folder = resolved_root / folder_name
         if not folder.is_dir():
             raise ValueError(f"configured library folder missing: {folder}")
         found = 0
@@ -468,6 +486,31 @@ def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
         out.append(f"{removal}npx skills remove -g {' '.join(retired)}\n```\n")
     out.append(footer)
     return "".join(out)
+
+
+def run(ctx: CheckContext) -> CheckResult:
+    try:
+        rows = collect(root=ctx.root, ctx=ctx)
+        check_hermes_isolation(rows)
+        retired = retired_names(
+            ctx.root / ".harness" / "retired_skills.toml",
+            {r["name"] for r in rows if r["type"] == "skill"},
+        )
+    except ValueError as exc:
+        return CheckResult("FAIL", f"generate_index: {exc}")
+
+    stale: list[str] = []
+    for lang, filename in (("en", "index.md"), ("zh", "index.zh-CN.md")):
+        content = render(rows, lang, retired)
+        target = ctx.root / filename
+        if not target.is_file() or target.read_text(encoding="utf-8") != content:
+            stale.append(
+                f"generate_index: {filename} is stale; run "
+                "uv run python .harness/generate_index.py"
+            )
+    if stale:
+        return CheckResult("FAIL", f"{len(stale)} catalog index file(s) stale", tuple(stale))
+    return CheckResult("PASS", f"catalog indexes up to date ({len(rows)} artifacts)")
 
 
 def main(argv=None) -> int:
