@@ -85,9 +85,10 @@ def _creation_flags() -> int:
 
 def _resolve_executable(name: str) -> str | None:
     if os.path.isabs(name) and os.path.isfile(name):
-        return os.path.realpath(name)
-    found = shutil.which(name)
-    return os.path.realpath(found) if found is not None else None
+        # Preserve symlink paths (e.g. POSIX uv venv python symlinks) so child
+        # interpreters stay inside the active virtual environment.
+        return name
+    return shutil.which(name)
 
 
 def _normalize_lines(text: str) -> list[str]:
@@ -178,6 +179,9 @@ def _run_cmd(
     ) as tmpdir:
         out_path = Path(tmpdir) / "stdout.txt"
         err_path = Path(tmpdir) / "stderr.txt"
+        timed_out = False
+        timeout_msg = ""
+        rc: int | None = None
         try:
             with out_path.open("wb") as out_f, err_path.open("wb") as err_f:
                 if sys.platform == "win32":
@@ -202,21 +206,9 @@ def _run_cmd(
                     rc = _wait_for_process(proc, cmd, timeout)
                 except subprocess.TimeoutExpired:
                     _terminate_process_tree(proc)
+                    timed_out = True
                     timeout_msg = f"command timed out after {timeout:g}s: {argv[0]}"
-                    try:
-                        stdout = _read_temp_output(out_path)
-                        stderr = _read_temp_output(err_path)
-                    except OSError as read_exc:
-                        stdout = ""
-                        stderr = f"failed to read output after timeout: {read_exc}"
-                    combined_err = f"{timeout_msg}\n{stderr}".strip()
-                    return CmdOutcome(
-                        -1,
-                        stdout,
-                        combined_err,
-                        timed_out=True,
-                        timeout_detail=timeout_msg,
-                    )
+                    rc = -1
                 except KeyboardInterrupt:
                     _terminate_process_tree(proc)
                     raise
@@ -228,11 +220,25 @@ def _run_cmd(
             stdout = _read_temp_output(out_path)
             stderr = _read_temp_output(err_path)
         except OSError as exc:
+            detail = f"failed to read captured output for {argv[0]}: {exc}"
+            if timed_out:
+                detail = f"{timeout_msg}\n{detail}"
             return CmdOutcome(
                 None,
                 "",
-                f"failed to read captured output for {argv[0]}: {exc}",
+                detail,
                 setup_error=True,
+                timed_out=timed_out,
+                timeout_detail=timeout_msg,
+            )
+        if timed_out:
+            combined_err = f"{timeout_msg}\n{stderr}".strip()
+            return CmdOutcome(
+                -1,
+                stdout,
+                combined_err,
+                timed_out=True,
+                timeout_detail=timeout_msg,
             )
         return CmdOutcome(rc, stdout, stderr)
 
@@ -251,7 +257,9 @@ def _outcome_to_result(
     outcome: CmdOutcome, *, ok_fallback: str, tail: bool = False
 ) -> CheckResult:
     if outcome.setup_error:
-        return CheckResult("FAIL", outcome.stderr, setup_error=True)
+        return CheckResult(
+            "FAIL", outcome.stderr, _failure_lines(outcome, tail=tail), setup_error=True
+        )
     if outcome.returncode is None:
         return CheckResult("SKIP", outcome.stderr)
     if outcome.returncode == 0:
@@ -376,7 +384,7 @@ def _check_vendor_shared(root: Path) -> CheckResult:
 
 def _check_skill_revisions(root: Path) -> CheckResult:
     if os.environ.get("GITHUB_EVENT_NAME", "").strip() != "pull_request":
-        return CheckResult("PASS", "not a pull_request event (skipped)")
+        return CheckResult("SKIP", "not a pull_request event")
     return _run_py_script(
         root,
         ".harness/version.py",
@@ -571,6 +579,7 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
         "PR bumps changed skills revision",
         "core",
         _check_skill_revisions,
+        required=False,
     ),
     CheckSpec("ruff-lint", "Ruff lint passes", "core", _check_ruff_lint),
     CheckSpec("ruff-format", "Ruff formatting matches", "core", _check_ruff_format),
@@ -619,25 +628,39 @@ def _parse_args(
     group: str | None = None
     list_only = False
     as_json = False
+    help_requested = False
+    other_flags = False
     idx = 0
     while idx < len(argv):
         arg = argv[idx]
         if arg == "--list":
             list_only = True
+            other_flags = True
         elif arg == "--json":
             as_json = True
+            other_flags = True
         elif arg == "--group":
+            if group is not None:
+                return None, False, False, "duplicate --group argument"
             if idx + 1 >= len(argv):
                 return None, False, False, "missing value for --group"
             group = argv[idx + 1]
+            other_flags = True
             idx += 1
         elif arg.startswith("--group="):
+            if group is not None:
+                return None, False, False, "duplicate --group argument"
             group = arg.split("=", 1)[1]
+            other_flags = True
         elif arg in ("-h", "--help"):
-            return None, False, False, "__HELP__"
+            help_requested = True
         else:
             return None, False, False, f"unknown argument: {arg}"
         idx += 1
+    if help_requested:
+        if other_flags:
+            return None, False, False, "--help cannot be combined with other flags"
+        return None, False, False, "__HELP__"
     groups = _known_groups(checks)
     if group is not None and group not in groups:
         valid = ", ".join(groups) or "(none)"
@@ -669,7 +692,13 @@ def execute_checks(
         if raw.setup_error:
             setup_error = True
             status = "FAIL"
-        elif spec.required and status != "PASS":
+        elif (
+            spec.required
+            or (
+                spec.id == "skill-revisions"
+                and os.environ.get("GITHUB_EVENT_NAME", "").strip() == "pull_request"
+            )
+        ) and status != "PASS":
             if status in ("SKIP", "BOUNDARY"):
                 detail = f"required check returned {status}: {detail}"
             status = "FAIL"
