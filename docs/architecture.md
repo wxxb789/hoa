@@ -106,11 +106,12 @@ regenerate [both indexes](../index.md). Do not edit them or other
 
 [CI](../.github/workflows/ci.yml) runs on pushes to `main`, pull requests, and
 manual dispatch. A newer push to a PR cancels the earlier run. The main ruleset
-requires a PR and seven checks (`test`, plus `gdd-runner` and `gdd-observer`
-on Linux, macOS, and Windows), blocks force-push and deletion, and allows admin
+requires a PR and five checks (`test`, plus `gdd-runner` and `gdd-observer`
+on Linux and Windows), blocks force-push and deletion, and allows admin
 bypass. The repo uses squash merges, auto-merge, and branch deletion after merge.
-The [nightly/manual Windows lifecycle stress workflow](../.github/workflows/gdd-windows-stress.yml)
-is not required. There is no release job.
+Optional `workflow_dispatch` inputs (`run_macos` and `run_windows_stress`) run
+macOS `gdd-runner` verification and the ten-pass Windows lifecycle stress suite
+on demand and are not required. There is no release job.
 
 Python 3.13 and all harness dependencies are locked once in root `pyproject.toml` + `uv.lock`.
 Run the full local gate (matching CI `test`) with one command:
@@ -119,8 +120,8 @@ Run the full local gate (matching CI `test`) with one command:
 | Job | Command / Scope | Protects |
 |---|---|---|
 | `test` | `uv run --locked python .harness/check.py` (`core` + `evals`) | All static gates (unfettered, privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR revisions), Ruff, LF EOL check, pytest suites, Hermes & GDD standalone checks, and trigger evals |
-| `gdd-runner` | `uv run --locked python -m pytest -q ...` on Linux + Windows | Native cross-platform GDD runner/route contracts (Linux adds private tmux integration test) |
-| `gdd-observer` | `pnpm install --frozen-lockfile`, `pnpm run typecheck`, `pnpm test` in `paseo-plugins/gdd-observer` | Plugin typecheck and Vitest on Linux + Windows |
+| `gdd-runner` | `uv run --locked python .harness/check.py --group gdd-runner` on Linux + Windows | Native cross-platform GDD runner/route contracts (Linux adds private tmux integration test) |
+| `gdd-observer` | `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` on Linux + Windows | Plugin typecheck and Vitest on Linux + Windows |
 
 New `test_*.py` files in the collected directories need no registration.
 A standalone check outside pytest is registered in `.harness/check.py`.

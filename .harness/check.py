@@ -73,6 +73,27 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     ".harness/tests/test_check_runner.py",
     ".harness/tests/test_ci_parity.py",
 )
+GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
+    "skills/engineering/gdd/scripts/tests/test_agent_run.py",
+    "skills/engineering/gdd/scripts/tests/test_agent_run_mechanics.py",
+    "skills/engineering/gdd/scripts/tests/test_detach_supervisors.py",
+    "skills/engineering/gdd/scripts/tests/test_gdd.py",
+    "skills/engineering/gdd/scripts/tests/test_no_window.py",
+    "skills/engineering/gdd/scripts/tests/test_paseo_run_python.py",
+    "skills/engineering/gdd/scripts/tests/test_orca_run_python.py",
+    "skills/engineering/gdd/scripts/tests/test_watch_pr_checks.py",
+    "skills/engineering/gdd/scripts/tests/test_route_loading.py",
+    "skills/engineering/gdd-route-cc/scripts/tests",
+    "skills/engineering/gdd-route-codex/scripts/tests",
+    "skills/engineering/gdd-route-copilot/scripts/tests",
+    "skills/engineering/gdd-route-dsh/scripts/tests",
+    "skills/engineering/gdd-route-omo/scripts/tests",
+    "skills/engineering/gdd-route-omp/scripts/tests",
+    "skills/engineering/gdd-route-opencode/scripts/tests",
+    "skills/engineering/gdd-route-pi/scripts/tests",
+)
+GDD_OBSERVER_DIR = "paseo-plugins/gdd-observer"
+DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals"})
 
 # Re-export proc/result symbols used by tests and callers.
 __all__ = [
@@ -82,7 +103,10 @@ __all__ = [
     "CmdOutcome",
     "DEFAULT_CHECKS",
     "DEFAULT_CMD_TIMEOUT_SECS",
+    "DEFAULT_GROUPS",
     "ExecutedCheck",
+    "GDD_OBSERVER_DIR",
+    "GDD_RUNNER_PYTEST_TARGETS",
     "HARNESS_DIR",
     "MAX_LINES_PER_CHECK",
     "MAX_TOTAL_FAILURE_LINES",
@@ -279,6 +303,45 @@ def _check_evals_pytest(ctx: CheckContext) -> CheckResult:
     return _outcome_to_result(outcome, ok_fallback="evals pytest passed", tail=True)
 
 
+def _check_gdd_runner_pytest(ctx: CheckContext) -> CheckResult:
+    outcome = _run_cmd(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            *GDD_RUNNER_PYTEST_TARGETS,
+        ],
+        cwd=ctx.root,
+        timeout=PYTEST_CMD_TIMEOUT_SECS,
+    )
+    return _outcome_to_result(
+        outcome, ok_fallback="gdd-runner pytest passed", tail=True
+    )
+
+
+def _run_pnpm(
+    ctx: CheckContext, args: Sequence[str], *, ok_fallback: str
+) -> CheckResult:
+    observer_dir = ctx.root / GDD_OBSERVER_DIR
+    if not observer_dir.is_dir():
+        return CheckResult(
+            "FAIL", f"missing directory: {GDD_OBSERVER_DIR}", setup_error=True
+        )
+    outcome = _run_cmd(["pnpm", *args], cwd=observer_dir)
+    return _outcome_to_result(outcome, ok_fallback=ok_fallback, tail=True)
+
+
+def _check_gdd_observer_typecheck(ctx: CheckContext) -> CheckResult:
+    return _run_pnpm(
+        ctx, ("run", "typecheck"), ok_fallback="gdd-observer typecheck passed"
+    )
+
+
+def _check_gdd_observer_test(ctx: CheckContext) -> CheckResult:
+    return _run_pnpm(ctx, ("test",), ok_fallback="gdd-observer tests passed")
+
+
 DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec("unfettered", "Unfettered landing zone", "core", check_unfettered.run),
     CheckSpec(
@@ -376,11 +439,35 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec(
         "pytest-evals", "Evals pytest suite passes", "evals", _check_evals_pytest
     ),
+    CheckSpec(
+        "gdd-runner-pytest",
+        "Shared gdd runner, dispatch, and watcher contracts",
+        "gdd-runner",
+        _check_gdd_runner_pytest,
+    ),
+    CheckSpec(
+        "gdd-observer-typecheck",
+        "Paseo gdd-observer plugin typecheck",
+        "gdd-observer",
+        _check_gdd_observer_typecheck,
+    ),
+    CheckSpec(
+        "gdd-observer-test",
+        "Paseo gdd-observer plugin tests",
+        "gdd-observer",
+        _check_gdd_observer_test,
+    ),
 )
 
 
 def _known_groups(checks: Sequence[CheckSpec]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(check.group for check in checks))
+
+
+def _default_groups(checks: Sequence[CheckSpec]) -> tuple[str, ...]:
+    known = _known_groups(checks)
+    matched = tuple(g for g in known if g in DEFAULT_GROUPS)
+    return matched or known
 
 
 def _parse_args(
@@ -558,7 +645,12 @@ def main(
         print(f"error: {err}\n{_usage()}", file=sys.stderr)
         return 2
 
-    selected = [c for c in checks if group is None or c.group == group]
+    default_groups = set(_default_groups(checks))
+    selected = [
+        c
+        for c in checks
+        if (c.group in default_groups if group is None else c.group == group)
+    ]
     if list_only:
         if as_json:
             payload = {

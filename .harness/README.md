@@ -5,11 +5,13 @@ Single repo-local verification entrypoint for `wxxb789/hoa`.
 ## Entrypoint
 
 ```sh
-uv run --locked python .harness/check.py                # all default checks (core + evals)
-uv run --locked python .harness/check.py --group core   # static gates, gitleaks, ruff, eol, unit suites
-uv run --locked python .harness/check.py --group evals  # trigger-eval offline gate + evals pytest suite
-uv run --locked python .harness/check.py --list         # list check ids, groups, and titles
-uv run --locked python .harness/check.py --json         # machine-readable report (schema_version: 1)
+uv run --locked python .harness/check.py                        # all default checks (core + evals)
+uv run --locked python .harness/check.py --group core           # static gates, gitleaks, ruff, eol, unit suites
+uv run --locked python .harness/check.py --group evals          # trigger-eval offline gate + evals pytest suite
+uv run --locked python .harness/check.py --group gdd-runner     # cross-platform GDD runner/route pytest contracts
+uv run --locked python .harness/check.py --group gdd-observer   # Paseo gdd-observer plugin typecheck and Vitest
+uv run --locked python .harness/check.py --list                 # list check ids, groups, and titles
+uv run --locked python .harness/check.py --json                 # machine-readable report (schema_version: 1)
 ```
 
 CWD-independent: resolves the repository root from `__file__` (works from repo root, any subdirectory, or `$TEMP` via `uv run --locked --project <repo> python <repo>/.harness/check.py`).
@@ -40,8 +42,9 @@ All Python runtime and harness dependencies live in one place: root `pyproject.t
 
 - `.github/workflows/ci.yml` (all GitHub Actions SHA-pinned):
   - `test` job (Ubuntu): installs pinned `gitleaks` (SHA-256 verified) and runs `uv run --locked python .harness/check.py`
-  - `gdd-runner` job (Linux + Windows matrix): cross-platform GDD runner/route suites (Linux adds private `tmux` test)
-  - `gdd-observer` job (Linux + Windows matrix): Paseo Node plugin typecheck and tests
+  - `gdd-runner` job (Linux + Windows matrix): runs `uv run --locked python .harness/check.py --group gdd-runner` (Linux adds private `tmux` test)
+  - `gdd-observer` job (Linux + Windows matrix): installs pnpm deps and runs `uv run --locked python .harness/check.py --group gdd-observer`
+  - `gdd-runner-macos` / `gdd-windows-stress` jobs: opt-in `workflow_dispatch` inputs (`run_macos`, `run_windows_stress`)
 - PR-only checks (`skill-revisions`, `--base` privacy blob scan, `--event` unfettered isolation) activate when `GITHUB_EVENT_NAME` is set.
 - Parallel tests: `pytest -n 4` on Windows (avoids CPU-contention on 5s launch guards) and `-n auto` on Linux.
 - Packaging: `.harness/tests/test_wheel_packaging.py` builds a real wheel and asserts `hoa_cli` is present with zero `.harness/` entries.

@@ -53,11 +53,15 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(list_run.returncode, 0, list_run.stderr)
         payload = json.loads(list_run.stdout)
         self.assertEqual(payload["schema_version"], 1)
-        self.assertEqual(payload["groups"], ["core", "evals"])
+        self.assertEqual(
+            payload["groups"], ["core", "evals", "gdd-runner", "gdd-observer"]
+        )
         ids = [entry["id"] for entry in payload["checks"]]
         self.assertIn("eol", ids)
         self.assertIn("vendor-shared", ids)
         self.assertIn("trigger-evals", ids)
+        self.assertNotIn("gdd-runner-pytest", ids)
+        self.assertNotIn("gdd-observer-test", ids)
 
         # Exercise an actual check execution from $TEMP to verify __file__ root resolution.
         real_run = subprocess.run(
