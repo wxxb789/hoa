@@ -320,26 +320,49 @@ def _check_gdd_runner_pytest(ctx: CheckContext) -> CheckResult:
     )
 
 
-def _run_pnpm(
-    ctx: CheckContext, args: Sequence[str], *, ok_fallback: str
-) -> CheckResult:
+def _check_gdd_observer_typecheck(ctx: CheckContext) -> CheckResult:
     observer_dir = ctx.root / GDD_OBSERVER_DIR
     if not observer_dir.is_dir():
         return CheckResult(
             "FAIL", f"missing directory: {GDD_OBSERVER_DIR}", setup_error=True
         )
-    outcome = _run_cmd(["pnpm", *args], cwd=observer_dir)
-    return _outcome_to_result(outcome, ok_fallback=ok_fallback, tail=True)
-
-
-def _check_gdd_observer_typecheck(ctx: CheckContext) -> CheckResult:
-    return _run_pnpm(
-        ctx, ("run", "typecheck"), ok_fallback="gdd-observer typecheck passed"
-    )
+    tsc_entry = observer_dir / "node_modules" / "typescript" / "bin" / "tsc"
+    if not tsc_entry.is_file():
+        return CheckResult(
+            "FAIL",
+            f"missing TypeScript entrypoint: {tsc_entry} (run `pnpm install --frozen-lockfile` in {GDD_OBSERVER_DIR})",
+            setup_error=True,
+        )
+    for tsconfig in ("tsconfig.json", "tsconfig.server.json"):
+        outcome = _run_cmd(
+            ["node", str(tsc_entry), "--noEmit", "-p", tsconfig],
+            cwd=observer_dir,
+        )
+        result = _outcome_to_result(
+            outcome, ok_fallback=f"tsc {tsconfig} clean", tail=True
+        )
+        if result.status != "PASS":
+            return result
+    return CheckResult("PASS", "gdd-observer typecheck passed")
 
 
 def _check_gdd_observer_test(ctx: CheckContext) -> CheckResult:
-    return _run_pnpm(ctx, ("test",), ok_fallback="gdd-observer tests passed")
+    observer_dir = ctx.root / GDD_OBSERVER_DIR
+    if not observer_dir.is_dir():
+        return CheckResult(
+            "FAIL", f"missing directory: {GDD_OBSERVER_DIR}", setup_error=True
+        )
+    vitest_entry = observer_dir / "node_modules" / "vitest" / "vitest.mjs"
+    if not vitest_entry.is_file():
+        return CheckResult(
+            "FAIL",
+            f"missing Vitest entrypoint: {vitest_entry} (run `pnpm install --frozen-lockfile` in {GDD_OBSERVER_DIR})",
+            setup_error=True,
+        )
+    outcome = _run_cmd(["node", str(vitest_entry), "run"], cwd=observer_dir)
+    return _outcome_to_result(
+        outcome, ok_fallback="gdd-observer tests passed", tail=True
+    )
 
 
 DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
