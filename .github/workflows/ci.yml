@@ -5,6 +5,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_macos:
+        description: Run macOS gdd-runner verification
+        type: boolean
+        default: false
+      run_windows_stress:
+        description: Run ten-pass Windows GDD lifecycle stress suite
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,9 +32,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0  # check-revisions needs the merge base with origin/main
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - name: Install gitleaks (pinned)
         run: uv run --locked python .harness/lib/install_gitleaks.py
       - name: Harness gate (core + evals)
@@ -37,8 +48,7 @@ jobs:
           PUSH_AFTER: ${{ github.event.after }}
         run: uv run --locked python .harness/check.py
 
-  # Paseo gdd-observer plugin: Linux and Windows run on every PR/push;
-  # macOS verification is manual-only in macos-manual.yml.
+  # Paseo gdd-observer plugin: Linux and Windows run on every PR/push.
   gdd-observer:
     strategy:
       fail-fast: false
@@ -46,11 +56,13 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: paseo-plugins/gdd-observer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 12.28.0
@@ -59,12 +71,14 @@ jobs:
           node-version: "20.19.4"  # plugin README minimum
           cache: pnpm
           cache-dependency-path: paseo-plugins/gdd-observer/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - run: pnpm test
+      - name: Install gdd-observer dependencies
+        working-directory: paseo-plugins/gdd-observer
+        run: pnpm install --frozen-lockfile
+      - name: Harness gate (gdd-observer)
+        run: uv run --locked python .harness/check.py --group gdd-observer
 
   # Shared gdd runner: Linux and Windows run on every PR/push;
-  # macOS verification is manual-only in macos-manual.yml.
+  # macOS verification is opt-in via workflow_dispatch (run_macos).
   gdd-runner:
     strategy:
       fail-fast: false
@@ -74,9 +88,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - name: Install tmux for the private-server integration test
         if: runner.os == 'Linux'
         run: |
@@ -86,22 +102,46 @@ jobs:
       - name: Shared gdd runner, dispatch, and watcher contracts
         env:
           PYTHONPATH: ${{ runner.os == 'Windows' && format('{0}/skills/engineering/gdd/scripts/tests/nowindow', github.workspace) || '' }}
-        run: >-
-          uv run --locked python -m pytest -q
-          skills/engineering/gdd/scripts/tests/test_agent_run.py
-          skills/engineering/gdd/scripts/tests/test_agent_run_mechanics.py
-          skills/engineering/gdd/scripts/tests/test_detach_supervisors.py
-          skills/engineering/gdd/scripts/tests/test_gdd.py
-          skills/engineering/gdd/scripts/tests/test_no_window.py
-          skills/engineering/gdd/scripts/tests/test_paseo_run_python.py
-          skills/engineering/gdd/scripts/tests/test_orca_run_python.py
-          skills/engineering/gdd/scripts/tests/test_watch_pr_checks.py
-          skills/engineering/gdd/scripts/tests/test_route_loading.py
-          skills/engineering/gdd-route-cc/scripts/tests
-          skills/engineering/gdd-route-codex/scripts/tests
-          skills/engineering/gdd-route-copilot/scripts/tests
-          skills/engineering/gdd-route-dsh/scripts/tests
-          skills/engineering/gdd-route-omo/scripts/tests
-          skills/engineering/gdd-route-omp/scripts/tests
-          skills/engineering/gdd-route-opencode/scripts/tests
-          skills/engineering/gdd-route-pi/scripts/tests
+        run: uv run --locked python .harness/check.py --group gdd-runner
+
+  gdd-runner-macos:
+    name: gdd-runner (macos-latest)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Shared gdd runner, dispatch, and watcher contracts
+        run: uv run --locked python .harness/check.py --group gdd-runner
+
+  gdd-windows-stress:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_windows_stress
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: ${{ github.workspace }}/skills/engineering/gdd/scripts/tests/nowindow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Run ten serial lifecycle passes
+        timeout-minutes: 20
+        run: uv run --locked python skills/engineering/gdd/scripts/tests/stress_windows.py "${{ runner.temp }}/gdd-stress"
+      - name: Upload pytest and teardown diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: gdd-windows-stress
+          path: |
+            ${{ runner.temp }}/gdd-stress/
+            !${{ runner.temp }}/gdd-stress/*/*-tmp/source/**
+          retention-days: 14
+          include-hidden-files: true

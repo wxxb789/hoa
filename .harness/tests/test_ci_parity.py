@@ -29,33 +29,21 @@ EXPECTED_GITLEAKS_INSTALL_CMD = [
     ".harness/lib/install_gitleaks.py",
 ]
 EXPECTED_MATRIX_OSES = ["ubuntu-latest", "windows-latest"]
-EXPECTED_OBSERVER_RUNS = [
-    ["pnpm", "install", "--frozen-lockfile"],
-    ["pnpm", "run", "typecheck"],
-    ["pnpm", "test"],
+EXPECTED_OBSERVER_INSTALL_CMD = ["pnpm", "install", "--frozen-lockfile"]
+EXPECTED_OBSERVER_GATE_CMD = [*EXPECTED_GATE_PREFIX, "--group", "gdd-observer"]
+EXPECTED_GDD_RUNNER_GATE_CMD = [*EXPECTED_GATE_PREFIX, "--group", "gdd-runner"]
+EXPECTED_WINDOWS_STRESS_CMD = [
+    "uv",
+    "run",
+    "--locked",
+    "python",
+    "skills/engineering/gdd/scripts/tests/stress_windows.py",
+    "${{ runner.temp }}/gdd-stress",
 ]
-EXPECTED_GDD_RUNNER_PYTEST_PREFIX = ["uv", "run", "--locked", "python", "-m", "pytest"]
-ALLOWED_GDD_RUNNER_PYTEST_FLAGS = frozenset({"-q", "--quiet"})
-EXPECTED_GDD_RUNNER_SUITES = frozenset(
-    {
-        "skills/engineering/gdd/scripts/tests/test_agent_run.py",
-        "skills/engineering/gdd/scripts/tests/test_agent_run_mechanics.py",
-        "skills/engineering/gdd/scripts/tests/test_detach_supervisors.py",
-        "skills/engineering/gdd/scripts/tests/test_gdd.py",
-        "skills/engineering/gdd/scripts/tests/test_no_window.py",
-        "skills/engineering/gdd/scripts/tests/test_paseo_run_python.py",
-        "skills/engineering/gdd/scripts/tests/test_orca_run_python.py",
-        "skills/engineering/gdd/scripts/tests/test_watch_pr_checks.py",
-        "skills/engineering/gdd/scripts/tests/test_route_loading.py",
-        "skills/engineering/gdd-route-cc/scripts/tests",
-        "skills/engineering/gdd-route-codex/scripts/tests",
-        "skills/engineering/gdd-route-copilot/scripts/tests",
-        "skills/engineering/gdd-route-dsh/scripts/tests",
-        "skills/engineering/gdd-route-omo/scripts/tests",
-        "skills/engineering/gdd-route-omp/scripts/tests",
-        "skills/engineering/gdd-route-opencode/scripts/tests",
-        "skills/engineering/gdd-route-pi/scripts/tests",
-    }
+EXPECTED_WORKFLOW_FILES = ["ci.yml", "ref-sync.yml"]
+EXPECTED_MACOS_IF = "github.event_name == 'workflow_dispatch' && inputs.run_macos"
+EXPECTED_WINDOWS_STRESS_IF = (
+    "github.event_name == 'workflow_dispatch' && inputs.run_windows_stress"
 )
 EXPECTED_LINUX_TMUX_LINES = [
     ["sudo", "apt-get", "update"],
@@ -247,7 +235,7 @@ def _check_required_setup_steps(
 def _validate_test_job(
     job: Mapping[str, object],
     steps: list[object],
-    registry_groups: tuple[str, ...],
+    default_groups: tuple[str, ...],
     workflow_env: object = None,
 ) -> list[str]:
     problems = _check_required_setup_steps(
@@ -296,18 +284,18 @@ def _validate_test_job(
         if job_uncovered:
             continue
         if not extra:
-            seen_invocations.append(tuple(registry_groups))
-            covered_groups.update(registry_groups)
+            seen_invocations.append(tuple(default_groups))
+            covered_groups.update(default_groups)
         elif len(extra) == 2 and extra[0] == "--group":
             group = extra[1]
-            if group not in registry_groups:
+            if group not in default_groups:
                 problems.append(f"test.steps[{idx}] targets unknown group {group!r}")
             else:
                 seen_invocations.append((group,))
                 covered_groups.add(group)
         elif len(extra) == 1 and extra[0].startswith("--group="):
             group = extra[0].split("=", 1)[1]
-            if group not in registry_groups:
+            if group not in default_groups:
                 problems.append(f"test.steps[{idx}] targets unknown group {group!r}")
             else:
                 seen_invocations.append((group,))
@@ -328,7 +316,7 @@ def _validate_test_job(
                     f"duplicate check.py invocation covers group(s) more than once: {sorted(overlap)}"
                 )
             seen_group_hits.update(group_tuple)
-    missing_groups = [g for g in registry_groups if g not in covered_groups]
+    missing_groups = [g for g in default_groups if g not in covered_groups]
     if missing_groups:
         problems.append(f"registry groups missing from CI: {missing_groups}")
     if gitleaks_install_steps != 1:
@@ -342,7 +330,12 @@ def _validate_observer_job(job: Mapping[str, object], steps: list[object]) -> li
     problems = _check_required_setup_steps(
         "gdd-observer",
         steps,
-        ("actions/checkout@", "pnpm/action-setup@", "actions/setup-node@"),
+        (
+            "actions/checkout@",
+            "astral-sh/setup-uv@",
+            "pnpm/action-setup@",
+            "actions/setup-node@",
+        ),
     )
     if _has_custom_shell(job):
         problems.append("job 'gdd-observer' sets custom shell override")
@@ -359,16 +352,12 @@ def _validate_observer_job(job: Mapping[str, object], steps: list[object]) -> li
             f"gdd-observer effective matrix os must be {EXPECTED_MATRIX_OSES!r}, got {oses!r}"
         )
     defaults = job.get("defaults")
-    wd = (
+    job_wd = (
         defaults.get("run", {}).get("working-directory")
         if isinstance(defaults, dict) and isinstance(defaults.get("run"), dict)
         else None
     )
-    if wd != "paseo-plugins/gdd-observer":
-        problems.append(
-            f"gdd-observer working-directory must be 'paseo-plugins/gdd-observer', got {wd!r}"
-        )
-    run_tokens_list: list[list[str]] = []
+    run_steps: list[tuple[list[str], object]] = []
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
             continue
@@ -388,12 +377,27 @@ def _validate_observer_job(job: Mapping[str, object], steps: list[object]) -> li
         if _is_continue_on_error_enabled(step.get("continue-on-error")):
             continue
         tokens = shlex.split(run_cmd.strip())
-        run_tokens_list.append(tokens)
-    if run_tokens_list != EXPECTED_OBSERVER_RUNS:
+        step_wd = step.get("working-directory", job_wd)
+        run_steps.append((tokens, step_wd))
+    expected_steps = [
+        (EXPECTED_OBSERVER_INSTALL_CMD, "paseo-plugins/gdd-observer"),
+        (EXPECTED_OBSERVER_GATE_CMD, None),
+    ]
+    if run_steps != expected_steps:
         problems.append(
-            f"gdd-observer run steps must be exactly {EXPECTED_OBSERVER_RUNS!r}, got {run_tokens_list!r}"
+            f"gdd-observer run steps must be exactly {expected_steps!r}, got {run_steps!r}"
         )
     return problems
+
+
+def _is_gdd_runner_gate_tokens(tokens: list[str]) -> bool:
+    if tokens == EXPECTED_GDD_RUNNER_GATE_CMD:
+        return True
+    return (
+        len(tokens) == len(EXPECTED_GATE_PREFIX) + 1
+        and tokens[: len(EXPECTED_GATE_PREFIX)] == EXPECTED_GATE_PREFIX
+        and tokens[-1] == "--group=gdd-runner"
+    )
 
 
 def _validate_gdd_runner_job(
@@ -421,7 +425,7 @@ def _validate_gdd_runner_job(
         problems.append(
             f"gdd-runner effective matrix os must be {EXPECTED_MATRIX_OSES!r}, got {oses!r}"
         )
-    pytest_runs = 0
+    gate_runs = 0
     tmux_steps = 0
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
@@ -462,57 +466,250 @@ def _validate_gdd_runner_job(
         if _is_continue_on_error_enabled(step.get("continue-on-error")):
             continue
         tokens = shlex.split(cleaned)
-        if tokens[: len(EXPECTED_GDD_RUNNER_PYTEST_PREFIX)] != (
-            EXPECTED_GDD_RUNNER_PYTEST_PREFIX
-        ):
+        if not _is_gdd_runner_gate_tokens(tokens):
             problems.append(
                 f"gdd-runner.steps[{idx}] runs unexpected command: {cleaned!r}"
             )
             continue
-        pytest_runs += 1
-        rest = tokens[len(EXPECTED_GDD_RUNNER_PYTEST_PREFIX) :]
-        flags = [tok for tok in rest if tok.startswith("-")]
-        bad_flags = [f for f in flags if f not in ALLOWED_GDD_RUNNER_PYTEST_FLAGS]
-        if bad_flags:
-            problems.append(
-                f"gdd-runner.steps[{idx}] passes disallowed pytest flag(s): {bad_flags}"
-            )
-        suite_args = [tok for tok in rest if not tok.startswith("-")]
-        suite_set = set(suite_args)
-        missing_suites = sorted(EXPECTED_GDD_RUNNER_SUITES - suite_set)
-        extra_suites = sorted(suite_set - EXPECTED_GDD_RUNNER_SUITES)
-        if missing_suites:
-            problems.append(
-                f"gdd-runner.steps[{idx}] missing required test suite(s): {missing_suites}"
-            )
-        if extra_suites:
-            problems.append(
-                f"gdd-runner.steps[{idx}] runs unexpected suite path(s): {extra_suites}"
-            )
+        gate_runs += 1
     if tmux_steps != 1:
         problems.append(
             f"gdd-runner must have exactly 1 Linux tmux setup step, got {tmux_steps}"
         )
-    if pytest_runs != 1:
+    if gate_runs != 1:
         problems.append(
-            f"gdd-runner must have exactly 1 active pytest step, got {pytest_runs}"
+            f"gdd-runner must have exactly 1 active harness gate step, got {gate_runs}"
         )
+    return problems
+
+
+def _validate_gdd_runner_macos_job(
+    job: Mapping[str, object],
+    steps: list[object],
+    workflow_env: object = None,
+) -> list[str]:
+    problems = _check_required_setup_steps(
+        "gdd-runner-macos", steps, ("actions/checkout@", "astral-sh/setup-uv@")
+    )
+    problems.extend(
+        _check_disallowed_pytest_env("gdd-runner-macos", workflow_env, job.get("env"))
+    )
+    if _has_custom_shell(job):
+        problems.append("job 'gdd-runner-macos' sets custom shell override")
+    if job.get("if") != EXPECTED_MACOS_IF:
+        problems.append(
+            f"job 'gdd-runner-macos' must gate on {EXPECTED_MACOS_IF!r}, got {job.get('if')!r}"
+        )
+    if job.get("runs-on") != "macos-latest":
+        problems.append(
+            f"gdd-runner-macos runs-on must be 'macos-latest', got {job.get('runs-on')!r}"
+        )
+    gate_runs = 0
+    for idx, step in enumerate(steps):
+        if not isinstance(step, dict):
+            continue
+        run_cmd = step.get("run")
+        if not isinstance(run_cmd, str):
+            continue
+        if _has_custom_shell(step):
+            problems.append(
+                f"gdd-runner-macos.steps[{idx}] sets custom shell: {step.get('shell')!r}"
+            )
+            continue
+        problems.extend(
+            _check_disallowed_pytest_env(
+                f"gdd-runner-macos.steps[{idx}]", step.get("env")
+            )
+        )
+        if step.get("if") is not None:
+            problems.append(
+                f"gdd-runner-macos.steps[{idx}] has disallowed conditional if: {step.get('if')!r}"
+            )
+            continue
+        if _is_continue_on_error_enabled(step.get("continue-on-error")):
+            continue
+        tokens = shlex.split(run_cmd.strip())
+        if not _is_gdd_runner_gate_tokens(tokens):
+            problems.append(
+                f"gdd-runner-macos.steps[{idx}] runs unexpected command: {run_cmd.strip()!r}"
+            )
+            continue
+        gate_runs += 1
+    if gate_runs != 1:
+        problems.append(
+            f"gdd-runner-macos must have exactly 1 active harness gate step, got {gate_runs}"
+        )
+    return problems
+
+
+def _validate_gdd_windows_stress_job(
+    job: Mapping[str, object],
+    steps: list[object],
+    workflow_env: object = None,
+) -> list[str]:
+    problems = _check_required_setup_steps(
+        "gdd-windows-stress", steps, ("actions/checkout@", "astral-sh/setup-uv@")
+    )
+    problems.extend(
+        _check_disallowed_pytest_env("gdd-windows-stress", workflow_env, job.get("env"))
+    )
+    if _has_custom_shell(job):
+        problems.append("job 'gdd-windows-stress' sets custom shell override")
+    if job.get("if") != EXPECTED_WINDOWS_STRESS_IF:
+        problems.append(
+            f"job 'gdd-windows-stress' must gate on {EXPECTED_WINDOWS_STRESS_IF!r}, got {job.get('if')!r}"
+        )
+    if job.get("runs-on") != "windows-latest":
+        problems.append(
+            f"gdd-windows-stress runs-on must be 'windows-latest', got {job.get('runs-on')!r}"
+        )
+    stress_runs = 0
+    for idx, step in enumerate(steps):
+        if not isinstance(step, dict):
+            continue
+        run_cmd = step.get("run")
+        if not isinstance(run_cmd, str):
+            continue
+        if _has_custom_shell(step):
+            problems.append(
+                f"gdd-windows-stress.steps[{idx}] sets custom shell: {step.get('shell')!r}"
+            )
+            continue
+        if step.get("if") is not None:
+            problems.append(
+                f"gdd-windows-stress.steps[{idx}] has disallowed conditional if: {step.get('if')!r}"
+            )
+            continue
+        if _is_continue_on_error_enabled(step.get("continue-on-error")):
+            continue
+        tokens = shlex.split(run_cmd.strip())
+        if tokens != EXPECTED_WINDOWS_STRESS_CMD:
+            problems.append(
+                f"gdd-windows-stress.steps[{idx}] runs unexpected command: {run_cmd.strip()!r}"
+            )
+            continue
+        stress_runs += 1
+    if stress_runs != 1:
+        problems.append(
+            f"gdd-windows-stress must have exactly 1 active stress step, got {stress_runs}"
+        )
+    return problems
+
+
+def _validate_workflow_hygiene(
+    wf_name: str,
+    workflow: Mapping[str, object],
+) -> list[str]:
+    problems: list[str] = []
+    if workflow.get("permissions") != {"contents": "read"}:
+        problems.append(
+            f"{wf_name} top-level permissions must be {{'contents': 'read'}}, got {workflow.get('permissions')!r}"
+        )
+    concurrency = workflow.get("concurrency")
+    if not isinstance(concurrency, dict):
+        problems.append(f"{wf_name} missing top-level concurrency mapping")
+    else:
+        group = concurrency.get("group")
+        if not isinstance(group, str) or not group.strip():
+            problems.append(f"{wf_name} concurrency.group must be a non-empty string")
+        elif "github.job" in group:
+            problems.append(
+                f"{wf_name} concurrency.group must not reference github.job"
+            )
+        cancel = concurrency.get("cancel-in-progress")
+        if wf_name == "ci.yml":
+            if cancel != "${{ github.event_name == 'pull_request' }}":
+                problems.append(
+                    f"{wf_name} concurrency.cancel-in-progress must guard pull_request only, got {cancel!r}"
+                )
+        elif wf_name == "ref-sync.yml":
+            if cancel is not False:
+                problems.append(
+                    f"{wf_name} concurrency.cancel-in-progress must be false, got {cancel!r}"
+                )
+    jobs = workflow.get("jobs")
+    if isinstance(jobs, dict):
+        for job_name, job in jobs.items():
+            if not isinstance(job, dict):
+                continue
+            timeout = job.get("timeout-minutes")
+            if (
+                isinstance(timeout, bool)
+                or not isinstance(timeout, int)
+                or timeout <= 0
+            ):
+                problems.append(
+                    f"{wf_name}:{job_name} missing positive integer timeout-minutes"
+                )
+            for idx, step in enumerate(job.get("steps") or []):
+                if not isinstance(step, dict):
+                    continue
+                uses = step.get("uses")
+                if isinstance(uses, str) and uses.startswith("astral-sh/setup-uv@"):
+                    with_cfg = step.get("with")
+                    if not isinstance(with_cfg, dict):
+                        problems.append(
+                            f"{wf_name}:{job_name}.steps[{idx}] setup-uv missing with mapping"
+                        )
+                        continue
+                    if with_cfg.get("enable-cache") is not True:
+                        problems.append(
+                            f"{wf_name}:{job_name}.steps[{idx}] setup-uv must set enable-cache: true"
+                        )
+                    if with_cfg.get("cache-dependency-glob") != "uv.lock":
+                        problems.append(
+                            f"{wf_name}:{job_name}.steps[{idx}] setup-uv must set cache-dependency-glob: uv.lock"
+                        )
     return problems
 
 
 def _validate_ci_workflow(
     workflow: Mapping[str, object],
-    registry_groups: tuple[str, ...],
+    default_groups: tuple[str, ...],
 ) -> list[str]:
     problems: list[str] = []
+    problems.extend(_validate_workflow_hygiene("ci.yml", workflow))
     if _has_custom_shell(workflow):
         problems.append("workflow sets top-level custom shell override")
+    on_block = workflow.get("on", workflow.get(True))
+    if isinstance(on_block, dict):
+        for trigger_name in ("push", "pull_request"):
+            trigger = on_block.get(trigger_name)
+            if isinstance(trigger, dict) and (
+                "paths" in trigger or "paths-ignore" in trigger
+            ):
+                problems.append(
+                    f"ci.yml {trigger_name} must not set paths/paths-ignore (breaks required status check 'test')"
+                )
+        dispatch = on_block.get("workflow_dispatch")
+        inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+        if not isinstance(inputs, dict):
+            problems.append("ci.yml workflow_dispatch missing boolean inputs")
+        else:
+            for input_name in ("run_macos", "run_windows_stress"):
+                spec = inputs.get(input_name)
+                if (
+                    not isinstance(spec, dict)
+                    or spec.get("type") != "boolean"
+                    or spec.get("default") is not False
+                ):
+                    problems.append(
+                        f"ci.yml workflow_dispatch.inputs.{input_name} must be boolean with default false"
+                    )
+    else:
+        problems.append("ci.yml missing 'on' trigger mapping")
     workflow_env = workflow.get("env")
     jobs = workflow.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         return ["workflow defines no jobs"]
 
-    expected_jobs = {"test", "gdd-observer", "gdd-runner"}
+    expected_jobs = {
+        "test",
+        "gdd-observer",
+        "gdd-runner",
+        "gdd-runner-macos",
+        "gdd-windows-stress",
+    }
     missing_jobs = sorted(expected_jobs - set(jobs))
     if missing_jobs:
         problems.append(f"missing expected CI jobs: {missing_jobs}")
@@ -529,12 +726,16 @@ def _validate_ci_workflow(
             continue
         if job_name == "test":
             problems.extend(
-                _validate_test_job(job, steps, registry_groups, workflow_env)
+                _validate_test_job(job, steps, default_groups, workflow_env)
             )
         elif job_name == "gdd-observer":
             problems.extend(_validate_observer_job(job, steps))
         elif job_name == "gdd-runner":
             problems.extend(_validate_gdd_runner_job(job, steps, workflow_env))
+        elif job_name == "gdd-runner-macos":
+            problems.extend(_validate_gdd_runner_macos_job(job, steps, workflow_env))
+        elif job_name == "gdd-windows-stress":
+            problems.extend(_validate_gdd_windows_stress_job(job, steps, workflow_env))
         else:
             problems.append(f"unexpected CI job {job_name!r}")
     return problems
@@ -545,12 +746,32 @@ class CiParityTests(unittest.TestCase):
         workflow_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
         real_wf = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
         self.assertIsInstance(real_wf, dict)
-        groups = check_runner._known_groups(check_runner.DEFAULT_CHECKS)
+        groups = check_runner._default_groups(check_runner.DEFAULT_CHECKS)
         return real_wf, groups
 
     def test_real_ci_workflow_matches_contract(self) -> None:
         real_wf, groups = self._load_real_ci()
         self.assertEqual(_validate_ci_workflow(real_wf, groups), [])
+
+    def test_workflow_inventory_and_hygiene(self) -> None:
+        workflows_dir = REPO_ROOT / ".github" / "workflows"
+        workflow_files = sorted(workflows_dir.glob("*.yml"))
+        self.assertEqual(
+            [p.name for p in workflow_files],
+            EXPECTED_WORKFLOW_FILES,
+        )
+        for wf_path in workflow_files:
+            data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+            self.assertIsInstance(data, dict)
+            self.assertEqual(_validate_workflow_hygiene(wf_path.name, data), [])
+
+    def test_gdd_runner_harness_group_targets_exist(self) -> None:
+        self.assertGreaterEqual(len(check_runner.GDD_RUNNER_PYTEST_TARGETS), 17)
+        for rel_path in check_runner.GDD_RUNNER_PYTEST_TARGETS:
+            self.assertTrue(
+                (REPO_ROOT / rel_path).exists(),
+                f"missing GDD_RUNNER_PYTEST_TARGETS path: {rel_path}",
+            )
 
     def test_all_github_workflow_actions_are_sha_pinned(self) -> None:
         workflows_dir = REPO_ROOT / ".github" / "workflows"
@@ -691,14 +912,15 @@ class CiParityTests(unittest.TestCase):
             )
         )
 
-        # Disallowed `--collect-only` flag on gdd-runner pytest step.
+        # Raw pytest invocation bypassing .harness/check.py --group gdd-runner fails.
         wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["steps"][-1]["run"] = wf["jobs"]["gdd-runner"][
-            "steps"
-        ][-1]["run"].replace("pytest -q", "pytest -q --collect-only")
+        wf["jobs"]["gdd-runner"]["steps"][-1]["run"] = (
+            "uv run --locked python -m pytest -q skills/engineering/gdd/scripts/tests/test_gdd.py"
+        )
         self.assertTrue(
             any(
-                "disallowed pytest flag" in p for p in _validate_ci_workflow(wf, groups)
+                "runs unexpected command" in p
+                for p in _validate_ci_workflow(wf, groups)
             )
         )
 
@@ -723,7 +945,8 @@ class CiParityTests(unittest.TestCase):
         wf["jobs"]["gdd-runner"]["steps"][-1]["if"] = "runner.os == 'Linux'"
         self.assertTrue(
             any(
-                "exact tmux install" in p or "must have exactly 1 active pytest" in p
+                "exact tmux install" in p
+                or "must have exactly 1 active harness gate step" in p
                 for p in _validate_ci_workflow(wf, groups)
             )
         )
@@ -800,6 +1023,51 @@ class CiParityTests(unittest.TestCase):
             {"color": "pink"},
         ]
         self.assertEqual(_validate_ci_workflow(wf, groups), [])
+
+    def test_optional_dispatch_jobs_and_hygiene_negative_mutations(self) -> None:
+        real_wf, groups = self._load_real_ci()
+
+        # Dropping timeout-minutes fails hygiene.
+        wf = copy.deepcopy(real_wf)
+        del wf["jobs"]["test"]["timeout-minutes"]
+        self.assertTrue(
+            any("timeout-minutes" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        # Dropping uv cache fails hygiene.
+        wf = copy.deepcopy(real_wf)
+        del wf["jobs"]["test"]["steps"][1]["with"]["enable-cache"]
+        self.assertTrue(
+            any("enable-cache" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        # Adding paths-ignore to pull_request breaks required status check 'test'.
+        wf = copy.deepcopy(real_wf)
+        wf[True]["pull_request"] = {"paths-ignore": ["docs/**"]}
+        self.assertTrue(
+            any("paths-ignore" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        # Enabling run_macos by default fails.
+        wf = copy.deepcopy(real_wf)
+        wf[True]["workflow_dispatch"]["inputs"]["run_macos"]["default"] = True
+        self.assertTrue(
+            any("run_macos" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        # Ungating gdd-runner-macos fails.
+        wf = copy.deepcopy(real_wf)
+        del wf["jobs"]["gdd-runner-macos"]["if"]
+        self.assertTrue(
+            any("gdd-runner-macos" in p for p in _validate_ci_workflow(wf, groups))
+        )
+
+        # Ungating gdd-windows-stress fails.
+        wf = copy.deepcopy(real_wf)
+        del wf["jobs"]["gdd-windows-stress"]["if"]
+        self.assertTrue(
+            any("gdd-windows-stress" in p for p in _validate_ci_workflow(wf, groups))
+        )
 
 
 if __name__ == "__main__":

@@ -24,9 +24,11 @@ jobs:
       - name: Advance every ref/ submodule to its upstream branch head
         # --checkout overrides the update = none that keeps installs from cloning ref/.
         run: git submodule update --init --checkout --remote --depth 1 --jobs 8
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - name: Report external-skills upstream drift
         # Non-blocking so daily pointer sync still lands; writes an actionable triage table to Job Summary.
         continue-on-error: true

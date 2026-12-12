@@ -97,11 +97,11 @@ artifact 在 `<name>.md` 或 `<name>/README.md` 中使用 `<!-- index: ... -->` 
 ## CI 跑什么
 
 [CI](../.github/workflows/ci.yml) 在 push 到 `main`、pull request 或手动触发时运行。
-同一个 PR 有新 push 时取消上次运行。Main ruleset 要求通过 PR 和七项检查
-（`test`，以及 Linux、macOS 和 Windows 各自的 `gdd-runner` 和 `gdd-observer`），
+同一个 PR 有新 push 时取消上次运行。Main ruleset 要求通过 PR 和五项检查
+（`test`，以及 Linux 和 Windows 各自的 `gdd-runner` 和 `gdd-observer`），
 禁止 force-push 和删除，并允许管理员 bypass。仓库使用 squash merge、auto-merge 和合并后删除分支。
-[每晚及手动运行的 Windows 生命周期压测](../.github/workflows/gdd-windows-stress.yml)
-不是必需检查。没有 release job。
+可选的 `workflow_dispatch` 输入（`run_macos`、`run_windows_stress`）可按需运行 macOS `gdd-runner`
+验证与十轮 Windows 生命周期压测，均非必需检查。没有 release job。
 
 Python 3.13 与所有 harness 依赖统一锁定在根目录 `pyproject.toml` + `uv.lock`。
 本地运行完整门禁（与 CI `test` 一致）：
@@ -110,8 +110,8 @@ Python 3.13 与所有 harness 依赖统一锁定在根目录 `pyproject.toml` + 
 | Job | 命令 / 范围 | 检查内容 |
 |---|---|---|
 | `test` | `uv run --locked python .harness/check.py`（`core` + `evals`） | 全部静态门禁（unfettered、privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、Hermes 与 GDD 独立检查及路由 eval |
-| `gdd-runner` | Linux + Windows 上运行 `uv run --locked python -m pytest -q ...` | 跨平台原生 GDD runner/route 契约测试（Linux 含私有 tmux 集成测试） |
-| `gdd-observer` | 在 `paseo-plugins/gdd-observer` 中运行 `pnpm install --frozen-lockfile`、`pnpm run typecheck`、`pnpm test` | Linux + Windows 上的插件 typecheck 和 Vitest |
+| `gdd-runner` | Linux + Windows 上运行 `uv run --locked python .harness/check.py --group gdd-runner` | 跨平台原生 GDD runner/route 契约测试（Linux 含私有 tmux 集成测试） |
+| `gdd-observer` | Linux + Windows 上运行 `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` | Linux + Windows 上的插件 typecheck 和 Vitest |
 
 收集范围内的新 `test_*.py` 文件无需注册。pytest 之外的独立检查统一注册在 `.harness/check.py` 中。
 
