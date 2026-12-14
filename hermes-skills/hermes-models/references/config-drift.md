@@ -34,10 +34,10 @@ go out without the evidence that justifies it.
       nothing executed — start long work with `terminal(background=true, notify=true)` and wait via
       `process_manage` (`wait`/`poll`) instead of sleeping in a foreground call.
 4. Model ids contain dots, and **both** naive writes lose the value: an unescaped path splits into a phantom
-   nested mapping (`grok-4: {6: {...}}`), while `hermes config set 'providers.<p>.models.grok\-4\.6.context_length'`
+   nested mapping (`model-v1: {2: {...}}`), while `hermes config set 'providers.<p>.models.model\-v1\.2.context_length'`
    stores a dot-escaped key that the context-length resolver **silently ignores** (`get_custom_provider_context_length`
    returns `None`; the runtime then quietly falls back to the catalog / 256k default). Declare dotted model ids by
-   editing the YAML directly with plain dotted keys (`grok-4.6:`) and prove it with the resolver helper — a live
+   editing the YAML directly with plain dotted keys (`model-v1.2:`) and prove it with the resolver helper — a live
    `-m <id>` call resolves from the catalog and produces false greens.
 5. Probe every `model_aliases` entry in root and in each profile with a real one-shot call. Dead aliases (model
    the endpoint does not serve → `400`) and aliases referencing providers a profile does not define are common;
@@ -81,10 +81,9 @@ until a runtime call asks for a variant the edited provider never had. Rules:
 
 ### Auxiliary vision: pin it per profile — `auto` is a trap
 
-`hermes doctor` reporting `✓ vision` proves routing resolved, **not** that the call works. With `auto` the
-vision auto-detect can pick a catalog vision model and send it over the endpoint's default transport (observed:
-`gemini-3.5-flash` posted to `/v1/responses` → `400 does not support the responses endpoint`, while doctor
-stayed green and the tool surfaced "当前模型不支持此视觉请求"). Pin `auxiliary.vision.provider` + `model` in root
+`hermes doctor` reporting `✓ vision` proves routing resolved, **not** that the call works. With `auto` the vision auto-detect can pick a catalog vision model and send it over the endpoint's default
+transport (e.g., `<vision-model-id>` posted to `/v1/responses` → `400 does not support the responses endpoint`,
+while doctor stayed green and the tool surfaced an unsupported-vision-request error). Pin `auxiliary.vision.provider` + `model` in root
 **and every profile** to a route that profile actually defines — a profile's provider set may lack the provider
 root's pin uses — then verify with one real image call per profile.
 
@@ -124,7 +123,7 @@ of repeatedly "fixing" it.
 Put per-model levels in `agent.reasoning_overrides` and say which models moved. The "not a recognized
 config key" warning is noise; the runtime reads it. Effort is also **per surface**: the Hermes session,
 `opencode` (`#max` variant), and `omp`/`omo` (thinking level) can legitimately sit on different tiers for
-the same id — e.g. `deepseek-v4.1-flash` at `high` inside Hermes while the CLIs run `max`. Ask which
+the same id — e.g. `<model-id>` at `high` inside Hermes while the CLIs run `max`. Ask which
 surface the owner means before "aligning" them; do not raise the session tier because a CLI is higher.
 
 **`auxiliary.vision: auto` is a trap** — doctor green only proves routing resolved. Pin provider+model

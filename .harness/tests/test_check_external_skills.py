@@ -53,7 +53,7 @@ class CheckExternalSkillsTests(unittest.TestCase):
     def test_real_repo_manifest_passes(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertIn("pstack=48in/12ex", proc.stdout)
+        self.assertIn("pstack=47in/13ex", proc.stdout)
         self.assertIn("compound-engineering-plugin=7in/32ex", proc.stdout)
         self.assertIn("mattpocock-skills=7in/33ex", proc.stdout)
         self.assertIn("noodle=0in/29ex", proc.stdout)
@@ -187,6 +187,25 @@ sources:
             )
             self.assertEqual(fail.returncode, 1)
             self.assertIn("is not checked out", fail.stderr)
+
+    def test_upstream_check_flags_broken_sibling_closure_on_included_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = _write_manifest(root, VALID_MANIFEST)
+            _make_skill(root, "ref/alpha", "skills", "keep-one")
+            _make_skill(root, "ref/alpha", "skills", "drop-one")
+            (root / "ref/alpha/skills/keep-one/SKILL.md").write_text(
+                "---\nname: keep-one\n---\nRead ../drop-one/playbooks/eval.md\n",
+                encoding="utf-8",
+            )
+            proc = self.run_cli(
+                "--manifest", str(manifest), "--root", str(root), "--check-upstream", "--json"
+            )
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout)
+            self.assertFalse(payload["ok"])
+            self.assertEqual(len(payload["closure_errors"]), 1)
+            self.assertIn("../drop-one/", payload["closure_errors"][0])
 
 
 if __name__ == "__main__":

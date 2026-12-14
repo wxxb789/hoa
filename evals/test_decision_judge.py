@@ -2,6 +2,8 @@
 """Offline tests for decision_judge.py and decision_benchmark.py."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -12,6 +14,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 JUDGE = ROOT / "evals" / "decision_judge.py"
@@ -208,6 +211,27 @@ class DecisionJudgeTests(unittest.TestCase):
         self.assertEqual(data_chat["answers"]["tier"]["value"], "safe_routine")
         self.assertEqual(data_chat["answers"]["out_of_scope"]["value"], False)
         self.assertEqual(self.stub.requests[-1]["path"], "/v1/chat/completions")
+
+    def test_benchmark_handles_error_rows_with_none_elapsed_ms(self) -> None:
+        buf = io.StringIO()
+        with (
+            mock.patch.object(
+                bench.dj, "evaluate_one", side_effect=RuntimeError("simulated connection error")
+            ),
+            contextlib.redirect_stdout(buf),
+        ):
+            rc = bench.main([
+                "--preset",
+                "tool-risk",
+                "--base-url",
+                "http://127.0.0.1:1/v1",
+                "--model",
+                "fixture",
+            ])
+        self.assertEqual(rc, 1)
+        out = buf.getvalue()
+        self.assertIn("(err):", out)
+        self.assertIn("simulated connection error", out)
 
 
 if __name__ == "__main__":

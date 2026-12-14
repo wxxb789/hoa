@@ -2,11 +2,11 @@
 name: evidence-boundary-discipline
 description: >-
   Revise a knowledge page, company profile, monitoring delta or delivery table without overstating
-  cited sources. When a source describes a plan, is silent or conflicts with another entry, align
-  tense to the dateline, match provenance labels and cite factual paragraphs without inferring
-  absence.
+  cited sources. Align tense to the dateline, match provenance labels and cite factual paragraphs
+  without inferring absence. Not for drafting net-new briefs (use evidence-backed-analytical-writing)
+  or auditing counts.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "state only what a dated source supports: tense to dateline, provenance-label parity, absence never escalates"

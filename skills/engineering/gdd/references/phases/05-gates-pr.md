@@ -36,23 +36,12 @@
 2. **Check every number on the final tree:** every count, duration or table value in the PR body and
    the evidence record is re-derived on the final tree — never carried over from an earlier stage.
    Record the tree it was measured on (head SHA plus the sealed `scope_sha`).
-3. **Optionally draft the body with a PR-writing skill, under gdd's contract.** Where the
-   executing runtime's own skill discovery offers `ce-commit-push-pr` — never install it — check
-   that the mode composes a body and prints it from the input it is given against the sealed range,
-   with no authority to mutate a PR, commit, push or watch. Pass the sealed diff plus gdd's verified
-   clause map, evidence and limits, and require the draft to describe exactly that input: a draft
-   built from independently discovered input does not qualify. The draft is raw material for the
-   body contract below, not a substitute: check it against that shape and the numbers re-derived on
-   the final tree, and write the body from the recipe in [`references/pr-body.md`](../pr-body.md)
-   directly when the mode is unsupported, the run failed, or the result is mismatched or
-   incomplete. **Never run the skill's full shipping path**: it bypasses gdd's pre-push seal check
-   and can start a competing CI watcher.
-4. The PR body is a contract artifact — shape in [`references/pr-body.md`](../pr-body.md):
+3. The PR body is a contract artifact — shape in [`references/pr-body.md`](../pr-body.md):
    what landed by subsystem, decisions with explicit non-adoptions naming the goal that owns them, one
    evidence table measured on the **final** tree, every "Done when" clause mapped to the command that
    observes it, and a **Known limits** section. Copy the previous goal's merged PR body as the starting
    shape rather than inventing one per goal.
-5. **Publish from fresh probes, one direct call per probe.** Re-probe the branch, its target
+4. **Publish from fresh probes, one direct call per probe.** Re-probe the branch, its target
    repository and any open PR immediately before `gdd.py commit`, and again before opening the PR — an
    earlier snapshot is a hint, not ground truth. Give each probe its own process call: pass the
    program and its arguments directly and read that call's exit status; a semicolon list, a pipe, a
@@ -67,7 +56,7 @@
    If a probe changes the candidate — a rebase or a
    moved head — restart from step 1, discard the gate, seal and number receipts, and redraft the
    body.
-6. Treat PR checks as a floor, not a gate — Phase 6 decides.
+5. Treat PR checks as a floor, not a gate — Phase 6 decides.
 
 ## Pitfalls this phase answers
 
@@ -80,5 +69,5 @@
   written leave it certifying an earlier tree — pass counts, bytes and digests all drift — so refresh
   them as the last step before landing.
 
-Probe and drafting methods here adapt Compound Engineering (MIT, Copyright 2025 Every), paraphrased
+Probe methods here adapt Compound Engineering (MIT, Copyright 2025 Every), paraphrased
 rather than copied.

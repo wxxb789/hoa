@@ -257,8 +257,6 @@ def _wait_for_stage(run: _StageRun):
             "first (phase 7); a further attempt is a new gdd.py stage dispatch that "
             "spends a round (or --over-budget with the owner's approval)"
         )
-        if run.stage == "implement":
-            remedy += "; a delegated ce-work run is never resumed"
         fail(f"{ended} — {remedy}", 1)
 
     post_head = git(run.repo, "rev-parse", "HEAD")

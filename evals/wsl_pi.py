@@ -22,8 +22,35 @@ PI = RUNTIME / "pi"
 TRIAL = PurePosixPath("/trial")
 PYTHON = "/usr/bin/python3"
 MOUNT_NS = ("/usr/bin/unshare", "--mount", "--propagation", "private", "--")
-DRIVES = {"/mnt/c": "/mnt/c/Windows/win.ini", "/mnt/q": "/mnt/q/repos/hoa/README.md"}
 BOUNDARY = "Pi sandbox boundary check failed"
+
+
+def probe_drives(extra_file: str | None = None) -> dict[str, str]:
+    """Return Windows DrvFs {mount_root: probe_file} pairs dynamically without personal drive literals."""
+    drives = {"/mnt/c": "/mnt/c/Windows/win.ini"}
+    candidates: list[str] = []
+    if extra_file:
+        candidates.append(extra_file.strip())
+    env_file = os.environ.get("HOA_WSL_PROBE_FILE", "").strip()
+    if env_file:
+        candidates.append(env_file)
+    repo_readme = Path(__file__).resolve().parent.parent / "README.md"
+    if repo_readme.is_file():
+        posix = repo_readme.as_posix()
+        if len(posix) >= 3 and posix[1:3] == ":/":
+            candidates.append(f"/mnt/{posix[0].lower()}/{posix[3:]}")
+        elif posix.startswith("/mnt/"):
+            candidates.append(posix)
+    for raw in candidates:
+        if not raw:
+            continue
+        p = PurePosixPath(raw)
+        if len(p.parts) >= 4 and p.parts[0] == "/" and p.parts[1] == "mnt" and len(p.parts[2]) == 1:
+            drives[f"/mnt/{p.parts[2].lower()}"] = str(p)
+    return drives
+
+
+DRIVES = probe_drives()
 
 
 def provisioning(config):
@@ -104,7 +131,7 @@ def boundary(uid):
             or not blocked("/mnt", os.listdir)):
         raise PermissionError(BOUNDARY)
     proof = []
-    for drive, file in DRIVES.items():
+    for drive, file in probe_drives().items():
         if not blocked(drive, os.listdir) or not blocked(file, read_byte):
             raise PermissionError(BOUNDARY)
         proof.append(f"{drive}: list denied; file read denied")

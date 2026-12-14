@@ -512,6 +512,35 @@ describe("run store", () => {
     }
   });
 
+  it("rejects empty slugs, traversal sequences, backslashes, and NUL bytes in run ids", async () => {
+    const outsideTarget = join(root, "..", "gdd-observer-escape-target");
+    await mkdir(outsideTarget, { recursive: true });
+    await writeFile(join(outsideTarget, "state.json"), STATE_RUNNING, "utf8");
+    await writeRun("legit", { "state.json": STATE_RUNNING });
+    const runs = store([]);
+    const hostileIds = [
+      `${DATE}/`,
+      `${DATE}/..`,
+      `${DATE}/a\\..\\..\\..\\target`,
+      `${DATE}/legit\\..\\..\\target`,
+      `${DATE}/a..b`,
+      `${DATE}/legit\0extra`,
+      `${DATE}/sub\\dir`,
+      `${DATE}/../${DATE}/legit`,
+    ];
+    try {
+      for (const id of hostileIds) {
+        const paths = await runs.paths(id);
+        expect(paths.found, id).toBe(false);
+        expect(paths.paths, id).toEqual([]);
+        const follow = await runs.follow(id);
+        expect(follow.found, id).toBe(false);
+      }
+    } finally {
+      await rm(outsideTarget, { recursive: true, force: true });
+    }
+  });
+
   it("produces payloads that satisfy the published RPC schemas", async () => {
     await writeRun("stage-implement", {
       "state.json": STATE_RUNNING,

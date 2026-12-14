@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -45,6 +46,10 @@ from lib.result import CheckContext, CheckResult  # noqa: E402
 ROOT = HARNESS_DIR.parent
 DEFAULT_MANIFEST = ROOT / "catalog" / "external-skills.yaml"
 REQUIRED_SOURCE_KEYS = ("repo", "branch", "submodule", "skill_root", "install_source")
+_SIBLING_REF_RE = re.compile(
+    r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)"
+)
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 
 class ManifestError(ValueError):
@@ -209,6 +214,65 @@ def diff_source(
     return new_skills, stale_skills
 
 
+def check_include_closures(
+    submodule_dir: Path, source_name: str, spec: dict[str, Any]
+) -> list[str]:
+    """Verify no included external skill references an excluded or missing `../<sibling>/`."""
+    if not submodule_dir.is_dir() or not any(submodule_dir.iterdir()):
+        return []
+    base = submodule_dir / spec["skill_root"]
+    if not base.is_dir():
+        return []
+    included = spec.get("include") or {}
+    excluded = spec.get("exclude") or {}
+    included_leaves = {Path(skill).name for skill in included}
+    known_leaves = included_leaves | {Path(skill).name for skill in excluded}
+    errors: list[str] = []
+    for skill in sorted(included):
+        skill_dir = base / skill
+        if not skill_dir.is_dir():
+            continue
+        for md in sorted(skill_dir.rglob("*.md")):
+            if not md.is_file():
+                continue
+            rel_parent = md.parent.relative_to(skill_dir)
+            depth = 0 if rel_parent == Path(".") else len(rel_parent.parts)
+            text = md.read_text(encoding="utf-8", errors="replace")
+            fence_char = ""
+            fence_len = 0
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                fm = _FENCE_RE.match(line)
+                if fm:
+                    marker = fm.group(1)
+                    if not fence_char:
+                        fence_char, fence_len = marker[0], len(marker)
+                        continue
+                    if marker[0] == fence_char and len(marker) >= fence_len:
+                        fence_char, fence_len = "", 0
+                        continue
+                if fence_char:
+                    continue
+                for match in _SIBLING_REF_RE.finditer(line):
+                    ups = match.group(1).count("../")
+                    if ups != depth + 1:
+                        continue
+                    sibling = match.group(2)
+                    if sibling == Path(skill).name:
+                        continue
+                    is_known_skill = (
+                        sibling in known_leaves
+                        or (skill_dir.parent / sibling / "SKILL.md").is_file()
+                        or (base / sibling / "SKILL.md").is_file()
+                    )
+                    if is_known_skill and sibling not in included_leaves:
+                        rel_md = md.relative_to(skill_dir).as_posix()
+                        errors.append(
+                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                            f"broken sibling closure references excluded/missing '../{sibling}/'"
+                        )
+    return errors
+
+
 def render_install_commands(data: dict[str, Any], *, agent: str | None = None, global_install: bool = True) -> list[str]:
     """Render deterministic `npx skills add` commands for all included skills."""
     commands: list[str] = []
@@ -300,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     drift: dict[str, tuple[list[str], list[str]]] = {}
+    closure_errors: list[str] = []
     checked: list[str] = []
     skipped: list[str] = []
 
@@ -325,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
                         return 1
                     skipped.append(source_name)
                     continue
+                closure_errors.extend(check_include_closures(sub_dir, source_name, spec))
 
             checked.append(source_name)
             new_skills, stale_skills = diff_source(source_name, spec, upstream)
@@ -340,11 +406,12 @@ def main(argv: list[str] | None = None) -> int:
         for name, spec in sorted(sources.items())
     }
     summary = {
-        "ok": not drift,
+        "ok": not drift and not closure_errors,
         "sources": source_counts,
         "checked_upstream": checked,
         "skipped_uninitialized": skipped,
         "drift": {k: {"new": v[0], "stale": v[1]} for k, v in sorted(drift.items())},
+        "closure_errors": closure_errors,
     }
 
     if args.json:
@@ -360,8 +427,12 @@ def main(argv: list[str] | None = None) -> int:
         if drift:
             print("\nUpstream skill drift detected:")
             print(format_triage_table(drift))
+        if closure_errors:
+            print("\nSibling closure errors:", file=sys.stderr)
+            for err in closure_errors:
+                print(f"  {err}", file=sys.stderr)
 
-    return 1 if drift else 0
+    return 1 if (drift or closure_errors) else 0
 
 
 def run(ctx: CheckContext) -> CheckResult:
@@ -371,6 +442,11 @@ def run(ctx: CheckContext) -> CheckResult:
     except ManifestError as exc:
         return CheckResult("FAIL", f"error: {exc}", setup_error=True)
     errors = validate_manifest(data)
+    if not errors:
+        for source_name, spec in sorted(data["sources"].items()):
+            errors.extend(
+                check_include_closures(ctx.root / spec["submodule"], source_name, spec)
+            )
     if errors:
         return CheckResult(
             "FAIL",

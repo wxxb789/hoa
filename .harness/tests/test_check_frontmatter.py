@@ -259,6 +259,31 @@ class CheckFrontmatterTests(unittest.TestCase):
         self.assertEqual(res.status, "PASS", f"{res.detail}: {res.lines}")
         self.assertIn(skill_md.resolve(), {p.resolve() for p in ctx.parsed_frontmatter()})
 
+    def test_dead_skill_references_in_description_and_retired_toml_fail(self):
+        harness = self.tmp / ".harness"
+        harness.mkdir()
+        (harness / "retired_skills.toml").write_text(
+            '[retired.old-skill]\nreplacement = "ce-plan"\nreason = "old"\n',
+            encoding="utf-8",
+        )
+        catalog = self.tmp / "catalog"
+        catalog.mkdir()
+        (catalog / "external-skills.yaml").write_text(
+            "schema_version: 1\nsources:\n  ce:\n    include: {}\n"
+            '    exclude:\n      ce-plan: "excluded"\n      ce-retro: "excluded"\n',
+            encoding="utf-8",
+        )
+        bad_text = valid_frontmatter("demo").replace(
+            "demo does one thing.",
+            "demo does one thing. Not for old-skill or ce-retro.",
+        )
+        self.skill("demo", bad_text)
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("description references retired or excluded skill 'old-skill'", out)
+        self.assertIn("description references retired or excluded skill 'ce-retro'", out)
+        self.assertIn("[retired.old-skill] replacement 'ce-plan'", out)
+
 
 if __name__ == "__main__":
     unittest.main()

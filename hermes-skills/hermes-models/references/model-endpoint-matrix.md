@@ -28,10 +28,9 @@ curl -s $RELAY/v1/chat/completions -H "Authorization: Bearer $RELAY_KEY" -H 'Con
 
 | Model family | `/v1/responses` | `/v1/chat/completions` | Transport in Hermes |
 |---|---|---|---|
-| `gpt-5.6-*`, `gpt-6*` | yes | no | `codex_responses` (`local-openai`) |
-| `gemini-*` | no (HTTP 400 `does not support the responses endpoint`) | yes | `chat_completions` (`local-chat`) |
-| `grok-4.6` | yes | no | `codex_responses` (`local-openai`) |
-| Claude family | probe it | probe it | availability is per account — key the row to your own `/v1/models` |
+| Responses-only models (`<responses-model-id>`) | yes | no | `codex_responses` (`<responses-provider>`) |
+| Chat-only models (`<chat-model-id>`) | no (HTTP 400 `does not support the responses endpoint`) | yes | `chat_completions` (`<chat-provider>`) |
+| Dual-route or account-gated models | probe it | probe it | availability is per account — key the row to your own `/v1/models` |
 
 Rules that survive catalog changes:
 
@@ -60,10 +59,10 @@ Rules that survive catalog changes:
 ## Reasoning-effort ladder benchmarking (chat-completions relays)
 
 Measure a relay's effort→cost curve before choosing an effort level — ladder names
-(low/medium/high/xhigh/max) are naming conventions, not a measured cost order. On the
-tencent-glm relay (GLM-5.3), `medium` burned ~13k reasoning tokens, the same tier as
-`xhigh`/`max` (2.5-3-minute turns), while `high` needed ~3.9k (~1 minute) and `low` ~0.8k
-(~20s). "Medium" was a rebranded max there, not a middle setting.
+(low/medium/high/xhigh/max) are naming conventions, not a measured cost order. On some
+chat-completions relays, `medium` can burn ~13k reasoning tokens — the same tier as
+`xhigh`/`max` (2.5-3-minute turns) — while `high` needs ~3.9k (~1 minute) and `low` ~0.8k
+(~20s), making "medium" an effective alias for max rather than a middle setting.
 
 Benchmark method that separates the tiers:
 
@@ -105,7 +104,7 @@ vendor profile. Probe it live from the source tree before reasoning about wire s
 ```bash
 cd $HERMES_HOME/hermes-agent && python3 -c "
 from providers import get_provider_profile
-for n in ('tencent-glm', 'zai', 'glm'):
+for n in ('<relay-provider>', '<vendor-profile>', '<alias>'):
     print(n, '->', type(get_provider_profile(n)).__name__)"
 ```
 
@@ -120,7 +119,7 @@ reasoning burn.
 - Models not listed in the localhost proxy `/v1/models` catalog must point directly at their external
   chat-completions relay URL and key env var in the provider registry.
 - **Long reasoning calls must stream.** A non-streaming chat POST at `max_tokens: 20000` hit the client read timeout (~1800s) with no terminal event and no usable body; the identical request with `stream: true` completed (`finish_reason: stop`, ~4–5 min). Send `stream: true` and accumulate `choices[0].delta.content` (`delta.reasoning_content` carries the reasoning phase, which can run for minutes with zero visible content).
-- On this relay `max_tokens: 20000` was enough for a ~8000-character Chinese deliverable and did not `504` (the `504`-at-60k note above is the tencent-glm relay, a different host — re-probe per relay).
+- On some external relays `max_tokens: 20000` is enough for a ~8000-character long-form deliverable without returning `504` (timeout thresholds such as `504` at 60k are host-specific — re-probe per relay).
 
 ## OpenCode Zen vs Go relays (opencode.ai)
 
@@ -151,10 +150,10 @@ Rules that survive catalog churn:
   (endpoint down), `400 ... Model is unavailable` (not on that relay), `410 ModelDeprecated`.
 - **Any `opencode.json` project config in the run directory flips the whole free tier to 403** — run
   free-tier probes from a clean directory with no project config.
-- Key env: `OPENCODE_API_KEY` (the Hermes `opencode-go-flash` entry names it `OPENCODE_GO_API_KEY`;
-  map one to the other when handing the key to a CLI that expects the other name).
+- Key env: `OPENCODE_API_KEY` (custom Hermes provider entries may declare a different `key_env`, such as
+  `<RELAY_API_KEY>`; map one to the other when handing the key to a CLI that expects the other name).
 - **`InvalidParameter: invalid JSON Schema in function parameters` is a transient relay-side tool
-  schema check, not a local config error.** Seen intermittently on `opencode-go/deepseek-v4.1-flash`
+  schema check, not a local config error.** Observed intermittently on `opencode-go/<model-id>`
   through the `opencode` CLI (both `#high` and `#max`, and with no variant at all); the identical
   command succeeds on retry. Retry once before touching variants or provider blocks.
 

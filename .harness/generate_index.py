@@ -533,7 +533,7 @@ def main(argv=None) -> int:
         content = render(rows, lang, retired)
         target = ROOT / filename
         if args.check:
-            if target.read_text(encoding="utf-8") != content:
+            if not target.is_file() or target.read_text(encoding="utf-8") != content:
                 print(f"generate_index: {filename} is stale; run "
                       "uv run python .harness/generate_index.py", file=sys.stderr)
                 status = 1

@@ -8,11 +8,11 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from ..io import atomic_write_bytes
 from .responses import (
     ModelRefusal, is_blocked_error, is_refusal, parse_chat_response, parse_decisions_response,
     parse_named_answers,
@@ -52,6 +52,18 @@ def chat_completions_url(base_url: str) -> str:
 
 def systemone_url(base_url: str) -> str:
     return _endpoint_url(base_url, "systemone")
+
+
+def _resolve_api_url(base_url: str, api: str) -> str:
+    if api == DEFAULT_API:
+        return decisions_url(base_url)
+    if api == "gemini-decisions":
+        return gemini_decisions_url(base_url)
+    if api == "systemone":
+        return systemone_url(base_url)
+    if api == "chat-completions":
+        return chat_completions_url(base_url)
+    raise ValueError(f"unsupported api {api!r}")
 
 
 def _state_text(state: object) -> str:
@@ -179,7 +191,8 @@ def _cache_key(
     state: object,
     namespace: str,
 ) -> str:
-    parsed = urlsplit(base_url)
+    resolved_url = _resolve_api_url(base_url, api)
+    parsed = urlsplit(resolved_url)
     host = parsed.hostname or ""
     port = f":{parsed.port}" if parsed.port else ""
     normalized_url = f"{parsed.scheme}://{host}{port}{parsed.path.rstrip('/')}"
@@ -214,13 +227,9 @@ def _read_cache(cache_dir: Path, key: str) -> dict | None:
 
 
 def _write_cache(cache_dir: Path, key: str, result: dict) -> None:
-    cache_dir.mkdir(parents=True, exist_ok=True)
     path = cache_dir / f"{key}.json"
     payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
-    with NamedTemporaryFile(dir=cache_dir, delete=False) as tmp:
-        tmp.write(payload)
-        tmp_path = Path(tmp.name)
-    tmp_path.replace(path)
+    atomic_write_bytes(path, payload)
 
 def evaluate_one(base_url: str, model: str, questions: list[dict], state: object, *, api: str = DEFAULT_API,
                  effort: str = DEFAULT_EFFORT, api_key: str | None = None, timeout: float = TIMEOUT,

@@ -374,6 +374,8 @@ def _anchor_scores(stage: dict, anchors: list[dict], endpoint: Endpoint, *,
 
 def anchor_check(baseline: dict, candidate: dict, anchors: list[dict], endpoint: Endpoint, *,
                  min_per_class: int = 1, cache_dir: Path | None = None) -> dict:
+    if isinstance(min_per_class, bool) or not isinstance(min_per_class, int) or min_per_class < 1:
+        raise ValueError("min_per_class must be an integer >= 1")
     if not isinstance(anchors, list) or not anchors or not all(
         isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"] and isinstance(row.get("text"), str)
         and type(row.get("expected")) is bool for row in anchors
@@ -391,5 +393,6 @@ def anchor_check(baseline: dict, candidate: dict, anchors: list[dict], endpoint:
     )
     valid = not any(result[key] for result in (before, after) for key in ("refusal_count", "failed_anchors"))
     passed = (valid and not after["false_negatives"] and not after["false_positives"]
+              and after_gap is not None and before_gap is not None
               and after_gap >= before_gap - 1e-6)
     return {"passed": passed, "baseline": before, "candidate": after}

@@ -1,6 +1,9 @@
 from collections.abc import Iterable, Iterator
 import json
+import os
 from pathlib import Path
+import tempfile
+import time
 
 
 def read_json(path: Path) -> object:
@@ -23,6 +26,60 @@ def iter_jsonl(path: Path) -> Iterator[dict]:
 
 def read_jsonl(path: Path) -> list[dict]:
     return list(iter_jsonl(path))
+
+
+def atomic_write_bytes(
+    path: Path,
+    data: bytes,
+    *,
+    retries: int = 5,
+    retry_delay: float = 0.02,
+) -> None:
+    """Atomically write bytes to ``path`` via sibling temp file + bounded PermissionError retry."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    replaced = False
+    fd_closed = False
+    attempts = max(1, retries)
+    try:
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                fd_closed = True
+                handle.write(data)
+                handle.flush()
+        finally:
+            if not fd_closed:
+                os.close(fd)
+        for attempt in range(attempts):
+            try:
+                os.replace(tmp_path, path)
+                replaced = True
+                break
+            except PermissionError:
+                if attempt + 1 >= attempts:
+                    raise
+                time.sleep(retry_delay * (attempt + 1))
+    finally:
+        if not replaced:
+            tmp_path.unlink(missing_ok=True)
+
+
+def atomic_write_text(
+    path: Path,
+    text: str,
+    *,
+    encoding: str = "utf-8",
+    retries: int = 5,
+    retry_delay: float = 0.02,
+) -> None:
+    """Atomically write UTF-8 text (LF-preserving) via ``atomic_write_bytes``."""
+    atomic_write_bytes(
+        path,
+        text.encode(encoding),
+        retries=retries,
+        retry_delay=retry_delay,
+    )
 
 
 def write_json(path: Path, value: object) -> None:

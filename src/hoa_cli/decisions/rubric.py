@@ -230,15 +230,21 @@ def is_admitted_positive(
     elif norm_score < min_score:
         return False
     effective_min_anomaly = stage_cfg.get("survivor_min_anomaly") if min_anomaly is None else min_anomaly
-    if effective_min_anomaly is not None and "anomaly_probe" in answers:
-        if answers["anomaly_probe"].get("probability", 0.0) < effective_min_anomaly:
+    if effective_min_anomaly is not None:
+        anom = answers.get("anomaly_probe")
+        if not isinstance(anom, Mapping):
+            return False
+        prob = anom.get("probability")
+        if isinstance(prob, bool) or not isinstance(prob, (int, float)) or prob < effective_min_anomaly:
             return False
     exclude_choices = stage_cfg.get("exclude_choices") or {}
-    if any(
-        q_name in answers and _value(answers[q_name], "choice") in blocked
-        for q_name, blocked in exclude_choices.items()
-    ):
-        return False
+    for q_name, blocked in exclude_choices.items():
+        q_ans = answers.get(q_name)
+        if not isinstance(q_ans, Mapping):
+            return False
+        q_val = q_ans.get("value") if "value" in q_ans else q_ans.get("choice")
+        if q_val is None or q_val in blocked:
+            return False
     return True
 
 def overlap(probabilities: Mapping[str, float], routine_labels: Collection[str], novel_label: str
@@ -257,6 +263,10 @@ def overlap(probabilities: Mapping[str, float], routine_labels: Collection[str],
 def confusion_pairs(counts: Mapping[tuple[str, str], int], limit: int = 10) -> list[dict]:
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
     return [{"labels": list(pair), "count": count} for pair, count in ranked]
+
+
+def _is_number(val: object) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
 
 
 def summarize_distribution(
@@ -289,18 +299,18 @@ def summarize_distribution(
         for ans in answers.values():
             if not isinstance(ans, Mapping):
                 continue
-            if "probability" in ans and isinstance(ans["probability"], (int, float)):
+            if "probability" in ans and _is_number(ans["probability"]):
                 all_probs.append(float(ans["probability"]))
             probs = ans.get("probabilities")
             if isinstance(probs, Mapping):
                 for val in probs.values():
-                    if isinstance(val, (int, float)):
+                    if _is_number(val):
                         all_probs.append(float(val))
 
         p_val: float | None = None
         if predicate_question and predicate_question in answers:
             raw_p = answers[predicate_question].get("probability")
-            if isinstance(raw_p, (int, float)):
+            if _is_number(raw_p):
                 p_val = float(raw_p)
                 pred_probs.append(p_val)
 
@@ -323,12 +333,12 @@ def summarize_distribution(
         if score_question and score_question["name"] in answers:
             score_ans = answers[score_question["name"]]
             raw_s = _value(score_ans, "score")
-            if isinstance(raw_s, (int, float)):
+            if _is_number(raw_s):
                 norm_score = normalize_score(float(raw_s), score_question)
         elif score_question_name and score_max and score_max > 0 and score_question_name in answers:
             score_ans = answers[score_question_name]
             raw_s = _value(score_ans, "score")
-            if isinstance(raw_s, (int, float)):
+            if _is_number(raw_s):
                 norm_score = min(1.0, max(0.0, float(raw_s) / score_max))
 
         if p_val is not None and choice_val is not None and routine:

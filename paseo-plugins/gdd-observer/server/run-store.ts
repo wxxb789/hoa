@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
   FollowRunOutput,
@@ -114,13 +114,30 @@ export function createRunStore(deps: StoreDeps): RunStore {
 
   async function findRun(id: string): Promise<{ dir: string; date: string; slug: string; info: Stats } | null> {
     const parts = id.split("/");
-    if (parts.length !== 2 || !DATE_DIR.test(parts[0]) || parts[1].startsWith(".") || parts[1].startsWith("~gc-")) {
+    if (parts.length !== 2) return null;
+    const [date, slug] = parts;
+    if (
+      !DATE_DIR.test(date) ||
+      slug.length === 0 ||
+      slug.startsWith(".") ||
+      slug.startsWith("~gc-") ||
+      slug.includes("\\") ||
+      slug.includes("/") ||
+      slug.includes("\0") ||
+      slug.includes("..")
+    ) {
       return null;
     }
-    const dir = join(resolution().root, parts[0], parts[1]);
+    const root = resolution().root;
+    const expectedDateDir = resolve(root, date);
+    const dir = join(root, date, slug);
+    const resolvedDir = resolve(dir);
+    if (dirname(resolvedDir) !== expectedDateDir) {
+      return null;
+    }
     const dirStat = await stat(dir).catch(() => null);
     if (!dirStat?.isDirectory()) return null;
-    return { dir, date: parts[0], slug: parts[1], info: dirStat };
+    return { dir, date, slug, info: dirStat };
   }
 
   async function buildFollow(id: string, tailLines: number): Promise<FollowRunOutput> {

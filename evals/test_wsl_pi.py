@@ -109,7 +109,7 @@ def test_linux_trace_paths_classify_installed_and_external_reads():
     installed = PurePosixPath("/trial/home/.pi/agent/skills/ghc-search/SKILL.md")
     for path, expected in {
         "~/.pi/agent/skills/ghc-search/SKILL.md": "installed-copy-read",
-        "/mnt/q/repos/hoa/skills/research-writing/ghc-search/SKILL.md": "host-skill-read",
+        "/mnt/d/work/hoa/skills/research-writing/ghc-search/SKILL.md": "host-skill-read",
         "C:/Users/operator/.agents/skills/ghc-search/SKILL.md": "host-skill-read",
         "/trial/work/fixture.md": None,
     }.items():
@@ -130,3 +130,10 @@ def test_artifact_copy_never_follows_links_or_reads_special_files(monkeypatch, t
     assert base64.b64decode(wsl_pi.copy_artifact("regular.txt")) == b"safe"
     for path in ("link.txt", "dirlink/regular.txt", "pipe", "oversize.txt", "../regular.txt"):
         assert wsl_pi.copy_artifact(path) is None
+
+
+def test_probe_drives_discovers_env_and_has_no_personal_hardcode(monkeypatch):
+    monkeypatch.setenv("HOA_WSL_PROBE_FILE", "/mnt/d/example/repo/README.md")
+    drives = wsl_pi.probe_drives()
+    assert drives["/mnt/c"] == "/mnt/c/Windows/win.ini"
+    assert drives["/mnt/d"] == "/mnt/d/example/repo/README.md"

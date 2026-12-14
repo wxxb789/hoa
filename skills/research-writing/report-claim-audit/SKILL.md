@@ -1,12 +1,12 @@
 ---
 name: report-claim-audit
 description: >-
-  Audit a status report or memo, dispatch summary or closeout digest against per-item records,
-  manifests and validator logs. Recompute counts, find omitted files and price pending choices.
-  At a phase wrap-up, reconcile the milestone index, release and production pins; list live runs,
-  PRs and deferred loose ends. Read-only.
+  Audit a status report, memo, dispatch summary or closeout digest against per-item records,
+  manifests and validator logs. Recompute counts, find omitted files and price pending choices; at
+  phase wrap-up reconcile milestone index, release and deployment pins. Read-only; not for writing
+  drafts or applying fixes.
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "work-management,software-development"
   targets: "runtime-agnostic"
   summary: "audit report claims and omissions or close out a milestone against its task inventory, release, and actual deployment pin"
@@ -52,8 +52,18 @@ before reading summary prose.
   diff both directions. A substring search over a serialized JSON dump misses a name nested under
   another key and false-positives on hex hashes. Shape:
   ```python
-  d = json.load(open('control/artifact-manifest.json'))
-  recorded = set(re.findall(r'[A-Za-z0-9._/-]+\.md', json.dumps(d, ensure_ascii=False)))
+  def walk_paths(node):
+      if isinstance(node, str) and node.endswith('.md'):
+          yield node
+      elif isinstance(node, dict):
+          for v in node.values():
+              yield from walk_paths(v)
+      elif isinstance(node, list):
+          for item in node:
+              yield from walk_paths(item)
+
+  with open('control/artifact-manifest.json', encoding='utf-8') as f:
+      recorded = set(walk_paths(json.load(f)))
   # diff against a glob of the deliverable filename schema
   ```
 - A file on disk but invisible to the record is a stronger finding than the "missing review" usually

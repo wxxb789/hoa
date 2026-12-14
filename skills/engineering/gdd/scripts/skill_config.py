@@ -93,7 +93,7 @@ def config_path(skill: str, *, root=None, env=None) -> Path:
         environ = os.environ if env is None else env
         base = environ.get("XDG_CONFIG_HOME")
         if not base:
-            home = environ.get("HOME") or os.path.expanduser("~")
+            home = environ.get("HOME") or environ.get("USERPROFILE") or os.path.expanduser("~")
             base = os.path.join(home, ".config")
     return Path(base) / skill / CONFIG_NAME
 

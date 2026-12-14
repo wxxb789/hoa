@@ -61,6 +61,8 @@ def discover_scripts(
         roots.append("scripts")
     if (root / "hermes-skills").is_dir():
         roots.append("hermes-skills")
+    if (root / "evals").is_dir():
+        roots.append("evals")
     prefixes = tuple(f"{r}/" for r in roots)
     if tracked_files is None:
         out = subprocess.check_output(
@@ -118,9 +120,12 @@ def _direct_imports(path: Path) -> set[str]:
     return names
 
 
-def _resolve_local_module(directory: Path, name: str) -> Path | None:
-    # Check both the script's directory and its immediate parent (e.g. scripts/adapters -> scripts/).
-    for candidate_dir in (directory, directory.parent):
+def _resolve_local_module(
+    directory: Path, name: str, *, extra_dirs: tuple[Path, ...] = ()
+) -> Path | None:
+    # Check the script's directory, its immediate parent (e.g. scripts/adapters -> scripts/),
+    # and any repo-local search roots (e.g. .harness/, .harness/lib/, .harness/checks/, src/ for evals/).
+    for candidate_dir in (directory, directory.parent, *extra_dirs):
         py = candidate_dir / f"{name}.py"
         if py.is_file():
             return py
@@ -130,8 +135,30 @@ def _resolve_local_module(directory: Path, name: str) -> Path | None:
     return None
 
 
-def collect_third_party_imports(path: Path) -> set[str]:
+def _is_local_namespace_pkg(name: str, extra_dirs: tuple[Path, ...]) -> bool:
+    for candidate_dir in extra_dirs:
+        sub = candidate_dir / name
+        if sub.is_dir() and any(sub.glob("*.py")):
+            return True
+    return False
+
+
+def collect_third_party_imports(path: Path, *, root: Path | None = None) -> set[str]:
     """Return all non-stdlib, non-local top-level imports reachable via sibling local modules."""
+    extra_dirs: tuple[Path, ...] = ()
+    if root is not None:
+        try:
+            rel = path.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            rel = ""
+        if rel.startswith("evals/"):
+            extra_dirs = (
+                root,
+                root / ".harness",
+                root / ".harness" / "lib",
+                root / ".harness" / "checks",
+                root / "src",
+            )
     visited: set[Path] = set()
     queue = [path.resolve()]
     third_party: set[str] = set()
@@ -143,9 +170,11 @@ def collect_third_party_imports(path: Path) -> set[str]:
         for mod in _direct_imports(cur):
             if mod in STDLIB:
                 continue
-            local = _resolve_local_module(cur.parent, mod)
+            local = _resolve_local_module(cur.parent, mod, extra_dirs=extra_dirs)
             if local is not None:
                 queue.append(local.resolve())
+            elif _is_local_namespace_pkg(mod, extra_dirs):
+                continue
             else:
                 third_party.add(mod)
     return third_party
@@ -158,7 +187,7 @@ def check_repo(
     for path in (discover_scripts(root) if scripts is None else scripts):
         text = path.read_text(encoding="utf-8")
         declared = parse_declared_modules(text)
-        needed = collect_third_party_imports(path)
+        needed = collect_third_party_imports(path, root=root)
         rel = path.relative_to(root).as_posix()
         host_ok = {
             mod

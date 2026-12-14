@@ -382,3 +382,114 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertIn("OPENAI_API_KEY", report["error"])
         self.assertNotIn("secret", stdout)
+
+    def test_cache_key_normalizes_endpoint_url_variants_and_shares_cache(self):
+        from hoa_cli.decisions.client import _cache_key, evaluate_one
+
+        q = questions()
+        base_variants = [
+            f"http://127.0.0.1:{self.port}",
+            f"http://127.0.0.1:{self.port}/v1",
+            f"http://127.0.0.1:{self.port}/v1/decisions",
+        ]
+        keys = {
+            _cache_key(url, "fixture-model", "decisions", "low", q, "sample state", "ns")
+            for url in base_variants
+        }
+        self.assertEqual(len(keys), 1)
+
+        cache_dir = self.root / "cache"
+        first = evaluate_one(base_variants[0], "fixture-model", q, "sample state", cache_dir=cache_dir)
+        second = evaluate_one(base_variants[2], "fixture-model", q, "sample state", cache_dir=cache_dir)
+        self.assertFalse(first.get("cached", False))
+        self.assertTrue(second.get("cached", False))
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_atomic_write_retries_permission_error_and_cleans_temp_on_failure(self):
+        from hoa_cli.io import atomic_write_bytes, atomic_write_text
+
+        target = self.root / "atomic.json"
+        real_replace = os.replace
+        calls = {"n": 0}
+
+        def flaky_replace(src, dst):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError("simulated Windows AV lock")
+            return real_replace(src, dst)
+
+        with patch("hoa_cli.io.os.replace", side_effect=flaky_replace):
+            atomic_write_text(target, '{"ok": true}\n', retries=4, retry_delay=0.0)
+        self.assertEqual(calls["n"], 3)
+        self.assertEqual(target.read_text(encoding="utf-8"), '{"ok": true}\n')
+
+        fail_dir = self.root / "atomic_fail"
+        with (
+            patch("hoa_cli.io.os.replace", side_effect=PermissionError("persistent lock")),
+            self.assertRaises(PermissionError),
+        ):
+            atomic_write_bytes(fail_dir / "out.bin", b"data", retries=2, retry_delay=0.0)
+        self.assertEqual(list(fail_dir.glob("*.tmp")), [])
+
+    def test_rubric_guards_fail_closed_and_exclude_bools_and_validate_min_per_class(self):
+        from hoa_cli.decisions.rubric import is_admitted_positive, summarize_distribution
+        from hoa_cli.rubrics.mining import anchor_check
+
+        stage = {
+            "mech_question": "kind",
+            "score_question": "strength",
+            "routine_labels": ["routine"],
+            "novel_label": "workflow",
+            "survivor_min_anomaly": 0.5,
+            "exclude_choices": {"gate": ["blocked"]},
+            "questions": [
+                *questions(),
+                {"name": "anomaly_probe", "type": "predicate", "instructions": "anomaly?"},
+                {
+                    "name": "gate",
+                    "type": "choice",
+                    "instructions": "gate",
+                    "choices": [{"value": "allow"}, {"value": "blocked"}],
+                },
+            ],
+        }
+        base_answers = {
+            "kind": {"type": "choice", "value": "workflow"},
+            "strength": {"type": "score", "value": 3},
+        }
+        # Missing anomaly_probe fails closed
+        self.assertFalse(is_admitted_positive({**base_answers, "gate": {"value": "allow"}}, stage))
+        # Missing exclude_choices guard key fails closed
+        self.assertFalse(
+            is_admitted_positive({**base_answers, "anomaly_probe": {"probability": 0.9}}, stage)
+        )
+        # All guards satisfied admits
+        self.assertTrue(
+            is_admitted_positive(
+                {**base_answers, "anomaly_probe": {"probability": 0.9}, "gate": {"value": "allow"}},
+                stage,
+            )
+        )
+
+        # summarize_distribution ignores boolean values masquerading as int/float
+        dist = summarize_distribution(
+            [{"ok": True, "answers": {"flag": {"probability": True}, "strength": {"score": True}}}],
+            predicate_question="flag",
+            score_question_name="strength",
+            score_max=3.0,
+        )
+        self.assertIsNone(dist["grid_001_fraction"])
+        self.assertIsNone(dist["unique_predicate_probs"])
+
+        # anchor_check validates min_per_class >= 1
+        endpoint = resolve_endpoint("rubric-judge", flag_base_url=f"http://127.0.0.1:{self.port}/v1",
+                                    flag_model="fixture", env={})
+        with self.assertRaisesRegex(ValueError, "min_per_class"):
+            anchor_check(stage, stage, [{"id": "a", "text": "x", "expected": True}], endpoint, min_per_class=0)
+
+        # config_path falls back to USERPROFILE when HOME is unset
+        fake_profile = self.root / "winprofile"
+        self.assertEqual(
+            config.config_path("rubric-judge", env={"USERPROFILE": str(fake_profile)}),
+            fake_profile / ".config" / "rubric-judge" / "config.yaml",
+        )
