@@ -152,7 +152,7 @@ export function createRunStore(deps: StoreDeps): RunStore {
     ) {
       return null;
     }
-    return { dir, date, slug, info: dirStat };
+    return { dir: realDir, date, slug, info: dirStat };
   }
 
   async function buildFollow(id: string, tailLines: number): Promise<FollowRunOutput> {
@@ -185,16 +185,19 @@ export function createRunStore(deps: StoreDeps): RunStore {
     const warnings: string[] = [];
     const runs: RunSummary[] = [];
     let rootExists = resolved.exists;
+    const scanRoot = rootExists
+      ? (await realpath(resolved.root).catch(() => null)) ?? resolved.root
+      : resolved.root;
     let dates: string[] = [];
     if (rootExists) {
       try {
-        dates = (await readdir(resolved.root, { withFileTypes: true }))
+        dates = (await readdir(scanRoot, { withFileTypes: true }))
           .filter((entry) => entry.isDirectory() && DATE_DIR.test(entry.name))
           .map((entry) => entry.name)
           .sort()
           .reverse();
       } catch (error) {
-        warnings.push(`${resolved.root}: ${messageOf(error)}`);
+        warnings.push(`${scanRoot}: ${messageOf(error)}`);
         rootExists = false;
       }
     }
@@ -214,7 +217,7 @@ export function createRunStore(deps: StoreDeps): RunStore {
       const live = new Set<string>();
       const unavailableDates = new Set<string>();
       const groups = await mapBounded(dates, async (date) => {
-        const dateDir = join(resolved.root, date);
+        const dateDir = join(scanRoot, date);
         try {
           const slugs = (await readdir(dateDir, { withFileTypes: true }))
             .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && !entry.name.startsWith("~gc-"));

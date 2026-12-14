@@ -147,3 +147,44 @@ def test_probe_drives_discovers_env_and_survives_clearenv_forwarding(monkeypatch
     isolated_drives = wsl_pi.probe_drives()
     assert isolated_drives["/mnt/c"] == "/mnt/c/Windows/win.ini"
     assert isolated_drives["/mnt/d"] == "/mnt/d/example/repo/README.md"
+
+
+def test_inside_strips_probe_env_from_pi_child_process(monkeypatch):
+    import io
+
+    seen_envs = []
+    monkeypatch.setattr(wsl_pi, "boundary", lambda _uid: {"/mnt/c": "blocked"})
+    monkeypatch.setenv("HOA_WSL_PROBE_DRIVES", json.dumps({"/mnt/d": "/mnt/d/host/secret/README.md"}))
+    monkeypatch.setenv("HOA_WSL_PROBE_FILE", "/mnt/d/host/secret/README.md")
+    monkeypatch.setenv("KEEP_ME", "yes")
+
+    def fake_check_output(cmd, **kwargs):
+        seen_envs.append(("check", kwargs.get("env")))
+        return "1.0.0\n"
+
+    def fake_run(cmd, **kwargs):
+        seen_envs.append(("trial", kwargs.get("env")))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "check_output", fake_check_output)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert wsl_pi.inside("--check", 1001) == {"version": "1.0.0"}
+
+    wire = {
+        "args": ["--offline"],
+        "prompt": "hello",
+        "env": {"FROM_REQUEST": "1", "HOA_WSL_PROBE_DRIVES": "leaked-via-request"},
+        "timeout": 5,
+        "outputs": [],
+    }
+    monkeypatch.setattr(wsl_pi.sys, "stdin", io.StringIO(json.dumps(wire)))
+    result = wsl_pi.inside("--trial", 1001)
+    assert result["exit"] == 0
+    assert len(seen_envs) == 2
+    for label, child_env in seen_envs:
+        assert child_env is not None, label
+        assert "HOA_WSL_PROBE_DRIVES" not in child_env, label
+        assert "HOA_WSL_PROBE_FILE" not in child_env, label
+        assert child_env["KEEP_ME"] == "yes", label
+    assert seen_envs[1][1]["FROM_REQUEST"] == "1"

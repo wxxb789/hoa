@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
-import { open, stat, type FileHandle } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { open, realpath, stat, type FileHandle } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { EventStats, FollowRunOutput, RunEvent, RunPath } from "../shared/runs";
 import { MAX_TAIL_LINES, runLineageSchema } from "../shared/runs";
 import { applyEventLine, asRecord, createCounters, snapshotCounters } from "./events";
@@ -166,9 +166,13 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
   }
 
   async function inspectFinalizedEvents(dir: string): Promise<Counted> {
+    const path = await resolveContainedFile(dir, RUN_FILES.events);
+    if (!path) {
+      return { counters: null, unreadable: false, events: { exists: false, bytes: 0 } };
+    }
     let info: Stats;
     try {
-      info = await stat(join(dir, RUN_FILES.events));
+      info = await stat(path);
     } catch {
       return { counters: null, unreadable: false, events: { exists: false, bytes: 0 } };
     }
@@ -202,7 +206,14 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
       tailers.set(dir, tailer);
     }
     const current = tailer;
-    const path = join(dir, RUN_FILES.events);
+    const path = await resolveContainedFile(dir, RUN_FILES.events);
+    if (!path) {
+      return {
+        counters: current.counters.lines > 0 ? snapshotCounters(current.counters) : null,
+        unreadable: false,
+        events: { exists: false, bytes: 0 },
+      };
+    }
     let info: Stats;
     try {
       info = await stat(path);
@@ -321,34 +332,40 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
    * of the disk. An unreadable file is reported rather than thrown so one bad file cannot hide a
    * run. A file past the cache ceiling is read each pass rather than held.
    */
-  async function readBody(path: string, want: number): Promise<FileText> {
+  async function readBody(dir: string, name: string, want: number): Promise<FileText> {
     const started = getGeneration();
-    const cached = bodies.get(path);
+    const logicalPath = join(dir, name);
+    const target = await resolveContainedFile(dir, name);
+    if (!target) {
+      if (started === getGeneration()) dropBody(logicalPath);
+      return { kind: "missing" };
+    }
+    const cached = bodies.get(logicalPath);
     let info: Stats;
     try {
-      info = await stat(path);
+      info = await stat(target);
     } catch {
-      if (started === getGeneration()) dropBody(path);
+      if (started === getGeneration()) dropBody(logicalPath);
       return { kind: "missing" };
     }
     const revision = revisionOf(info);
     if (cached && cached.revision === revision && cached.want === want) {
-      if (bodies.get(path) === cached) touch(bodies, path, cached);
+      if (bodies.get(logicalPath) === cached) touch(bodies, logicalPath, cached);
       return { kind: "text", text: cached.text, size: info.size };
     }
     const start = Math.max(0, info.size - want);
-    const bytes = info.size === 0 ? NO_BYTES : await readRange(path, start, info.size);
+    const bytes = info.size === 0 ? NO_BYTES : await readRange(target, start, info.size);
     if (bytes === null) {
-      if (started === getGeneration()) dropBody(path);
+      if (started === getGeneration()) dropBody(logicalPath);
       return { kind: "unreadable" };
     }
     const text = bytes.toString("utf8");
     if (started === getGeneration()) {
-      dropBody(path);
+      dropBody(logicalPath);
       if (bytes.length <= BODY_CACHE_BYTES) {
         // Charge both UTF-16 text and keys, with a floor for map/entry overhead.
-        const weight = 256 + 2 * (text.length + path.length + revision.length);
-        bodies.set(path, { dir: dirname(path), revision, want, text, weight });
+        const weight = 256 + 2 * (text.length + logicalPath.length + revision.length);
+        bodies.set(logicalPath, { dir, revision, want, text, weight });
         bodyWeight += weight;
         while (bodyWeight > BODY_CACHE_BUDGET) dropBody(bodies.keys().next().value!);
       }
@@ -393,8 +410,8 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
     }
   }
 
-  async function readJson(path: string): Promise<{ present: boolean; readable: boolean; value: unknown }> {
-    const read = await readBody(path, JSON_READ_BYTES);
+  async function readJson(dir: string, name: string): Promise<{ present: boolean; readable: boolean; value: unknown }> {
+    const read = await readBody(dir, name, JSON_READ_BYTES);
     if (read.kind === "missing") return { present: false, readable: false, value: null };
     if (read.kind === "unreadable") return { present: true, readable: false, value: null };
     try {
@@ -412,7 +429,7 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
    * so a document whose head was cut off cannot pass as the run's lineage.
    */
   async function readLineage(dir: string): Promise<FollowRunOutput["lineage"]> {
-    const read = await readBody(join(dir, LINEAGE_FILE), LINEAGE_READ_BYTES);
+    const read = await readBody(dir, LINEAGE_FILE, LINEAGE_READ_BYTES);
     if (read.kind !== "text" || read.size > LINEAGE_READ_BYTES) return undefined;
     let value: unknown;
     try {
@@ -424,9 +441,11 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
     return parsed.success ? parsed.data : undefined;
   }
 
-  async function fileBytes(path: string): Promise<{ exists: boolean; bytes: number | null }> {
+  async function fileBytes(dir: string, name: string): Promise<{ exists: boolean; bytes: number | null }> {
+    const target = await resolveContainedFile(dir, name);
+    if (!target) return { exists: false, bytes: null };
     try {
-      return { exists: true, bytes: (await stat(path)).size };
+      return { exists: true, bytes: (await stat(target)).size };
     } catch {
       return { exists: false, bytes: null };
     }
@@ -435,13 +454,13 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
   async function readFiles(dir: string, date: string, slug: string, dirStat: Stats): Promise<RunFiles> {
     const [state, lockJson, finalizedText, statsJson, answerFile, sessionIdRead, previousEvents, lineage] =
       await Promise.all([
-        readJson(join(dir, RUN_FILES.state)),
-        readJson(join(dir, RUN_FILES.lock)),
-        readJson(join(dir, RUN_FILES.finalized)),
-        readJson(join(dir, RUN_FILES.stats)),
-        fileBytes(join(dir, RUN_FILES.answer)),
-        readBody(join(dir, SESSION_FILE), SESSION_READ_BYTES),
-        fileBytes(join(dir, RUN_FILES.previousEvents)),
+        readJson(dir, RUN_FILES.state),
+        readJson(dir, RUN_FILES.lock),
+        readJson(dir, RUN_FILES.finalized),
+        readJson(dir, RUN_FILES.stats),
+        fileBytes(dir, RUN_FILES.answer),
+        readBody(dir, SESSION_FILE, SESSION_READ_BYTES),
+        fileBytes(dir, RUN_FILES.previousEvents),
         readLineage(dir),
       ]);
     const values = asRecord(state.value) ?? {};
@@ -489,7 +508,7 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
     return Promise.all(
       Object.values(RUN_FILES).map(async (name) => {
         const path = join(dir, name);
-        const { exists, bytes } = await fileBytes(path);
+        const { exists, bytes } = await fileBytes(dir, name);
         return { label: name, path, exists, bytes };
       }),
     );
@@ -504,7 +523,11 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
    * replacement or a lost boundary — it drops this cache, so a rewritten prefix is never extended.
    */
   async function materializeEventTail(dir: string): Promise<EventTailState | null> {
-    const path = join(dir, RUN_FILES.events);
+    const path = await resolveContainedFile(dir, RUN_FILES.events);
+    if (!path) {
+      eventTails.delete(dir);
+      return null;
+    }
     let info: Stats;
     try {
       info = await stat(path);
@@ -635,7 +658,11 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
    * file no longer has until a revision that does not merely grow arrives.
    */
   async function materializeAnswerTail(dir: string): Promise<AnswerTailState | null> {
-    const path = join(dir, RUN_FILES.answer);
+    const path = await resolveContainedFile(dir, RUN_FILES.answer);
+    if (!path) {
+      answerTails.delete(dir);
+      return null;
+    }
     let info: Stats;
     try {
       info = await stat(path);
@@ -748,6 +775,25 @@ export function createRunFileReader(log: ((message: string) => void) | undefined
   }
 
   return { clear, prune, readFiles, readPaths, countersFor, readTails };
+}
+
+function isWithinRealDir(realDir: string, realPath: string): boolean {
+  const rel = relative(realDir, realPath);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * Resolve a run-directory file and confirm its real target stays strictly inside the run directory.
+ * Returns `null` when either path does not exist or a symlink escapes `dir`.
+ */
+async function resolveContainedFile(dir: string, name: string): Promise<string | null> {
+  const candidate = join(dir, name);
+  const [realDir, realFile] = await Promise.all([
+    realpath(dir).catch(() => null),
+    realpath(candidate).catch(() => null),
+  ]);
+  if (!realDir || !realFile || !isWithinRealDir(realDir, realFile)) return null;
+  return realFile;
 }
 
 async function endsWithNewline(path: string, offset: number): Promise<boolean> {

@@ -233,6 +233,72 @@ sources:
             self.assertIn("../keep-two/missing.md", joined)
             self.assertNotIn("../keep-two/SKILL.md", joined)
 
+    def test_closure_coverage_reports_verified_and_skipped_submodules(self) -> None:
+        sys.path.insert(0, str(HARNESS_DIR))
+        try:
+            from checks import check_external_skills as mod
+            from lib.result import CheckContext
+        finally:
+            sys.path.pop(0)
+
+        two_sources = """\
+schema_version: 1
+sources:
+  alpha:
+    repo: example/alpha
+    branch: main
+    submodule: ref/alpha
+    skill_root: skills
+    install_source: example/alpha
+    include:
+      keep-one: "Used."
+    exclude: {}
+  beta:
+    repo: example/beta
+    branch: main
+    submodule: ref/beta
+    skill_root: skills
+    install_source: example/beta
+    include:
+      keep-b: "Used."
+    exclude: {}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog_dir = root / "catalog"
+            catalog_dir.mkdir(parents=True)
+            manifest = _write_manifest(catalog_dir, two_sources)
+            (root / "ref" / "alpha").mkdir(parents=True)
+            (root / "ref" / "beta").mkdir(parents=True)
+
+            # Neither submodule checked out -> explicitly reported in CLI, JSON, and run()
+            cli = self.run_cli("--manifest", str(manifest), "--root", str(root))
+            self.assertEqual(cli.returncode, 0, cli.stderr)
+            self.assertIn("closures verified: 0/2 (skipped uninitialized: alpha, beta)", cli.stdout)
+
+            cli_json = self.run_cli("--manifest", str(manifest), "--root", str(root), "--json")
+            self.assertEqual(cli_json.returncode, 0, cli_json.stderr)
+            payload = json.loads(cli_json.stdout)
+            self.assertEqual(payload["closures_verified"], [])
+            self.assertEqual(payload["closures_skipped_uninitialized"], ["alpha", "beta"])
+
+            res_none = mod.run(CheckContext(root=root))
+            self.assertEqual(res_none.status, "PASS")
+            self.assertIn("closures verified: 0/2 (skipped uninitialized: alpha, beta)", res_none.detail)
+
+            # Check out alpha only -> 1/2 verified, beta skipped
+            _make_skill(root, "ref/alpha", "skills", "keep-one")
+            res_partial = mod.run(CheckContext(root=root))
+            self.assertEqual(res_partial.status, "PASS")
+            self.assertIn("closures verified: 1/2 (skipped uninitialized: beta)", res_partial.detail)
+
+            # Check out beta too -> 2/2 verified, no skipped notice
+            _make_skill(root, "ref/beta", "skills", "keep-b")
+            res_all = mod.run(CheckContext(root=root))
+            self.assertEqual(res_all.status, "PASS")
+            self.assertIn("closures verified: 2/2", res_all.detail)
+            self.assertNotIn("skipped uninitialized", res_all.detail)
+
 
 if __name__ == "__main__":
     unittest.main()

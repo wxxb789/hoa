@@ -226,15 +226,32 @@ def diff_source(
     return new_skills, stale_skills
 
 
+def is_submodule_checked_out(submodule_dir: Path, skill_root: str) -> bool:
+    """Return True when the pinned upstream submodule is initialized and contains skill_root."""
+    return (
+        submodule_dir.is_dir()
+        and any(submodule_dir.iterdir())
+        and (submodule_dir / skill_root).is_dir()
+    )
+
+
+def _format_closure_coverage(checked: list[str], skipped: list[str]) -> str:
+    total = len(checked) + len(skipped)
+    if not skipped:
+        return f"closures verified: {len(checked)}/{total}"
+    return (
+        f"closures verified: {len(checked)}/{total} "
+        f"(skipped uninitialized: {', '.join(skipped)})"
+    )
+
+
 def check_include_closures(
     submodule_dir: Path, source_name: str, spec: dict[str, Any]
 ) -> list[str]:
     """Verify every `../<sibling>/<target>` in included skills resolves to an included sibling and existing target."""
-    if not submodule_dir.is_dir() or not any(submodule_dir.iterdir()):
+    if not is_submodule_checked_out(submodule_dir, spec["skill_root"]):
         return []
     base = submodule_dir / spec["skill_root"]
-    if not base.is_dir():
-        return []
     included = spec.get("include") or {}
     included_dirs = {Path(skill).name: (base / skill) for skill in included}
     errors: list[str] = []
@@ -394,6 +411,17 @@ def main(argv: list[str] | None = None) -> int:
     closure_errors: list[str] = []
     checked: list[str] = []
     skipped: list[str] = []
+    checked_closures: list[str] = []
+    skipped_closures: list[str] = []
+
+    for source_name in sorted(selected):
+        spec = sources[source_name]
+        sub_dir = args.root / spec["submodule"]
+        if is_submodule_checked_out(sub_dir, spec["skill_root"]):
+            checked_closures.append(source_name)
+            closure_errors.extend(check_include_closures(sub_dir, source_name, spec))
+        else:
+            skipped_closures.append(source_name)
 
     if args.check_upstream or args.github or args.require_checked_out:
         for source_name in sorted(selected):
@@ -417,7 +445,6 @@ def main(argv: list[str] | None = None) -> int:
                         return 1
                     skipped.append(source_name)
                     continue
-                closure_errors.extend(check_include_closures(sub_dir, source_name, spec))
 
             checked.append(source_name)
             new_skills, stale_skills = diff_source(source_name, spec, upstream)
@@ -437,6 +464,8 @@ def main(argv: list[str] | None = None) -> int:
         "sources": source_counts,
         "checked_upstream": checked,
         "skipped_uninitialized": skipped,
+        "closures_verified": checked_closures,
+        "closures_skipped_uninitialized": skipped_closures,
         "drift": {k: {"new": v[0], "stale": v[1]} for k, v in sorted(drift.items())},
         "closure_errors": closure_errors,
     }
@@ -448,7 +477,8 @@ def main(argv: list[str] | None = None) -> int:
             f"{name}={info['include']}in/{info['exclude']}ex"
             for name, info in source_counts.items()
         )
-        print(f"external-skills manifest valid: {totals}")
+        coverage = _format_closure_coverage(checked_closures, skipped_closures)
+        print(f"external-skills manifest valid: {totals}; {coverage}")
         if skipped:
             print(f"notice: skipped uninitialized submodules: {', '.join(skipped)}")
         if drift:
@@ -469,23 +499,29 @@ def run(ctx: CheckContext) -> CheckResult:
     except ManifestError as exc:
         return CheckResult("FAIL", f"error: {exc}", setup_error=True)
     errors = validate_manifest(data)
+    sources = data.get("sources") or {}
+    checked_closures: list[str] = []
+    skipped_closures: list[str] = []
     if not errors:
-        for source_name, spec in sorted(data["sources"].items()):
-            errors.extend(
-                check_include_closures(ctx.root / spec["submodule"], source_name, spec)
-            )
+        for source_name, spec in sorted(sources.items()):
+            sub_dir = ctx.root / spec["submodule"]
+            if not is_submodule_checked_out(sub_dir, spec["skill_root"]):
+                skipped_closures.append(source_name)
+                continue
+            checked_closures.append(source_name)
+            errors.extend(check_include_closures(sub_dir, source_name, spec))
     if errors:
         return CheckResult(
             "FAIL",
             f"external-skills manifest invalid ({len(errors)} error(s))",
             tuple(errors),
         )
-    sources = data["sources"]
     totals = ", ".join(
         f"{name}={len(spec.get('include') or {})}in/{len(spec.get('exclude') or {})}ex"
         for name, spec in sorted(sources.items())
     )
-    return CheckResult("PASS", f"external-skills manifest valid: {totals}")
+    coverage = _format_closure_coverage(checked_closures, skipped_closures)
+    return CheckResult("PASS", f"external-skills manifest valid: {totals}; {coverage}")
 
 
 if __name__ == "__main__":

@@ -190,19 +190,29 @@ def copy_artifact(path):
     return None
 
 
+_PROBE_ENV_KEYS = frozenset({"HOA_WSL_PROBE_DRIVES", "HOA_WSL_PROBE_FILE"})
+
+
+def _child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    merged = (extra or {}) | dict(os.environ)
+    for key in _PROBE_ENV_KEYS:
+        merged.pop(key, None)
+    return merged
+
+
 def inside(operation, uid):
     proof = boundary(uid)
     if operation == "--probe":
         return {"uid": uid, "drives": proof}
     if operation == "--check":
-        version = subprocess.check_output([PI, "--version"], text=True).strip()
+        version = subprocess.check_output([PI, "--version"], text=True, env=_child_env()).strip()
         return {"version": version}
     request = json.load(sys.stdin)
     try:
         # JSON stdout is the ephemeral session log. No Pi profile sessions are retained.
         with tempfile.TemporaryFile() as events:
             proc = subprocess.run([PI, *request["args"]], input=request["prompt"], text=True, stdout=events,
-                                  env=request["env"] | dict(os.environ), stderr=subprocess.DEVNULL,
+                                  env=_child_env(request["env"]), stderr=subprocess.DEVNULL,
                                   timeout=request["timeout"])
             events.seek(0)
             log = events.read().decode("utf-8", errors="replace")

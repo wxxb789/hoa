@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -55,8 +55,8 @@ let root = "";
 let alternate = "";
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "gdd-store-io-"));
-  alternate = await mkdtemp(join(tmpdir(), "gdd-store-io-alt-"));
+  root = await realpath(await mkdtemp(join(tmpdir(), "gdd-store-io-")));
+  alternate = await realpath(await mkdtemp(join(tmpdir(), "gdd-store-io-alt-")));
   resetIoTracker(io);
 });
 

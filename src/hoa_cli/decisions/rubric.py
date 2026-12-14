@@ -80,7 +80,7 @@ def _validate_axes(cfg: dict, by_name: dict[str, dict], source: str) -> None:
                 raise ValueError(f"{source}: exclude_choices[{q_name!r}] must be a non-empty array of valid choice labels")
     min_anom = cfg.get("survivor_min_anomaly")
     if min_anom is not None:
-        if isinstance(min_anom, bool) or not isinstance(min_anom, (int, float)) or not 0 <= min_anom <= 1:
+        if not _is_finite_number(min_anom) or not 0 <= min_anom <= 1:
             raise ValueError(f"{source}: survivor_min_anomaly must be a number in [0, 1]")
 
 
@@ -169,10 +169,15 @@ def _value(answer: dict, old_key: str) -> object:
 
 def choice_probabilities(answer: dict) -> dict[str, float]:
     probabilities = answer.get("probabilities") or {}
-    total = sum(probabilities.values())
-    if not total:
+    finite = (
+        {label: float(p) for label, p in probabilities.items() if _is_finite_number(p) and p >= 0}
+        if isinstance(probabilities, Mapping)
+        else {}
+    )
+    total = sum(finite.values())
+    if not total or not _is_finite_number(total):
         return {_value(answer, "choice"): 1.0}
-    return ({label: p / total for label, p in probabilities.items()} if total != 1 else probabilities)
+    return ({label: p / total for label, p in finite.items()} if total != 1 else finite)
 
 
 def normalized_choice_probabilities(answer: dict) -> dict[str, float] | None:
@@ -180,10 +185,13 @@ def normalized_choice_probabilities(answer: dict) -> dict[str, float] | None:
     probabilities = answer.get("probabilities")
     if not isinstance(probabilities, Mapping) or not probabilities:
         return None
-    total = sum(probabilities.values())
-    if total <= 0:
+    if any(not _is_finite_number(p) or p < 0 for p in probabilities.values()):
         return None
-    return {label: p / total for label, p in probabilities.items()} if total != 1 else dict(probabilities)
+    finite = {label: float(p) for label, p in probabilities.items()}
+    total = sum(finite.values())
+    if total <= 0 or not _is_finite_number(total):
+        return None
+    return {label: p / total for label, p in finite.items()} if total != 1 else finite
 
 
 def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | None:
@@ -191,14 +199,38 @@ def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | Non
         return None
     score_name = stage_cfg["score_question"]
     question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
-    score = normalize_score(_value(answers[score_name], "score"), question)
+    raw_score = _value(answers[score_name], "score")
+    if not _is_finite_number(raw_score):
+        return None
+    score = normalize_score(raw_score, question)
     probs = choice_probabilities(answers[stage_cfg["mech_question"]])
     nonroutine = 1 - sum(probs.get(label, 0) for label in stage_cfg["routine_labels"])
     return min(1.0, max(0.0, 0.6 * score + 0.4 * nonroutine))
 
 
 def _is_finite_number(val: object) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return False
+    try:
+        return math.isfinite(val)
+    except OverflowError:
+        return False
+
+
+def _declared_choices(stage_cfg: Mapping, question_name: str) -> set[str] | None:
+    for q in stage_cfg.get("questions") or ():
+        if isinstance(q, Mapping) and q.get("name") == question_name:
+            choices = q.get("choices")
+            if isinstance(choices, list) and choices:
+                values = {
+                    opt["value"]
+                    for opt in choices
+                    if isinstance(opt, Mapping) and isinstance(opt.get("value"), str) and opt["value"]
+                }
+                if values:
+                    return values
+            return None
+    return None
 
 
 def is_admitted_positive(
@@ -217,13 +249,20 @@ def is_admitted_positive(
     """
     if has_refusal(answers):
         return False
-    mech_ans = answers.get(stage_cfg["mech_question"])
+    mech_name = stage_cfg["mech_question"]
+    mech_ans = answers.get(mech_name)
     score_name = stage_cfg["score_question"]
     score_ans = answers.get(score_name)
     if not isinstance(mech_ans, Mapping) or not isinstance(score_ans, Mapping):
         return False
     choice = mech_ans.get("value") if "value" in mech_ans else mech_ans.get("choice")
-    if not isinstance(choice, str) or not choice or choice in stage_cfg["routine_labels"]:
+    allowed_mech = _declared_choices(stage_cfg, mech_name)
+    if (
+        not isinstance(choice, str)
+        or not choice
+        or choice in stage_cfg["routine_labels"]
+        or (allowed_mech is not None and choice not in allowed_mech)
+    ):
         return False
     raw_score = score_ans.get("value") if "value" in score_ans else score_ans.get("score")
     if not _is_finite_number(raw_score):
@@ -250,7 +289,13 @@ def is_admitted_positive(
         if not isinstance(q_ans, Mapping):
             return False
         q_val = q_ans.get("value") if "value" in q_ans else q_ans.get("choice")
-        if not isinstance(q_val, str) or not q_val or q_val in blocked:
+        allowed = _declared_choices(stage_cfg, q_name)
+        if (
+            not isinstance(q_val, str)
+            or not q_val
+            or q_val in blocked
+            or (allowed is not None and q_val not in allowed)
+        ):
             return False
     return True
 
