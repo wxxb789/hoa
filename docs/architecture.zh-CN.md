@@ -13,6 +13,7 @@
 |---|---|---|
 | [`skills/`](../skills/) | 通过 skill 或 command 名调用的完整能力，用 `npx skills` 安装 | 仅供其他 artifact 组装的 prompt 或 role |
 | [`paseo-plugins/`](../paseo-plugins/) | 显式安装的可移植 Paseo 插件源码 | 机器专属的注册或 runtime 设置 |
+| [`extensions/`](../extensions/) | 可移植、按需安装的多 harness runtime 扩展（如 [`dsv41f-enhance`](../extensions/dsv41f-enhance/README.md)） | 机器专属的插件路径、凭据或私有模型 ID |
 | [`agents/`](../agents/) | 单 agent 的 role、权限与 I/O 契约 | Vendor 设置或多 agent 调度 |
 | [`orchestration/`](../orchestration/) | 调度、交接、重试、继续、终止或聚合模式 | 具体、有限步骤的 recipe |
 | [`prompts/`](../prompts/) | 一次性任务模板 | 常驻规则或 agent persona |

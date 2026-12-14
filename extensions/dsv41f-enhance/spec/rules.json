@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "env": {
+    "disableVar": "HOA_DSV41F_ENHANCE_DISABLE",
+    "extraModelsVar": "HOA_DSV41F_ENHANCE_EXTRA_MODELS",
+    "specDirVar": "HOA_DSV41F_ENHANCE_SPEC_DIR",
+    "truthyValues": ["1", "true", "yes", "on"]
+  },
+  "model": {
+    "primaryPattern": "^(?:deepseek|ds)[\\s._-]*v?4[\\s._-]*1[\\s._-]*(?:flash(?:[\\s._-][a-z0-9._@-]+)?|f)$",
+    "providerScopedPattern": "^v?4[\\s._-]*1[\\s._-]*(?:flash(?:[\\s._-][a-z0-9._@-]+)?|f)$",
+    "providerPattern": "(?:^|[^a-z0-9])deepseek(?:[^a-z0-9]|$)",
+    "tagSuffixes": [
+      "free",
+      "latest",
+      "beta",
+      "nitro",
+      "floor",
+      "exacto",
+      "extended",
+      "thinking",
+      "preview",
+      "fast",
+      "eco",
+      "lite"
+    ]
+  },
+  "prompt": {
+    "coreFile": "prompts/core.md",
+    "maxCoreBytes": 1536,
+    "maxStackBytes": 500,
+    "stacks": [
+      {
+        "id": "python",
+        "label": "Python",
+        "markers": ["pyproject.toml", "setup.py", "requirements.txt"],
+        "globSuffixes": [],
+        "file": "prompts/stacks/python.md"
+      },
+      {
+        "id": "typescript",
+        "label": "TypeScript/JavaScript",
+        "markers": ["package.json", "tsconfig.json"],
+        "globSuffixes": [],
+        "file": "prompts/stacks/typescript.md"
+      },
+      {
+        "id": "rust",
+        "label": "Rust",
+        "markers": ["Cargo.toml"],
+        "globSuffixes": [],
+        "file": "prompts/stacks/rust.md"
+      },
+      {
+        "id": "go",
+        "label": "Go",
+        "markers": ["go.mod"],
+        "globSuffixes": [],
+        "file": "prompts/stacks/go.md"
+      },
+      {
+        "id": "dotnet",
+        "label": ".NET",
+        "markers": [],
+        "globSuffixes": [".fsproj", ".csproj", ".sln"],
+        "file": "prompts/stacks/dotnet.md"
+      },
+      {
+        "id": "elixir",
+        "label": "Elixir",
+        "markers": ["mix.exs"],
+        "globSuffixes": [],
+        "file": "prompts/stacks/elixir.md"
+      }
+    ]
+  },
+  "guard": {
+    "shellTools": [
+      "bash",
+      "sh",
+      "zsh",
+      "shell",
+      "run_command",
+      "run_shell_command",
+      "terminal",
+      "exec",
+      "execute_command",
+      "powershell",
+      "pwsh",
+      "cmd",
+      "local_shell",
+      "computer_bash"
+    ],
+    "commandArgKeys": ["command", "cmd", "CommandLine", "script", "input"],
+    "nullTargets": ["/dev/null", "nul", "null"],
+    "wrapperCommands": ["env", "sudo", "command", "nohup", "time", "nice"],
+    "rules": {
+      "L27": {
+        "fileWriteCommands": ["cat", "echo", "printf"],
+        "teeCommands": ["tee"],
+        "scriptRunners": ["python", "python3", "py", "node", "bun", "deno"],
+        "scriptInlineFlags": ["-c", "-e", "--eval"],
+        "scriptWritePatterns": [
+          "\\bopen\\s*\\([^\\n)]*,\\s*(?:mode\\s*=\\s*)?['\"](?:[wax]|r[bt]?\\+)",
+          "\\.(?:write_text|write_bytes)\\s*\\(",
+          "\\b(?:fs\\.|promises\\.)?(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream)\\s*\\(",
+          "\\bBun\\.write\\s*\\(",
+          "\\bshutil\\.(?:copy|copy2|copyfile|move)\\s*\\("
+        ],
+        "message": "Use structured write/edit tools instead of shell heredocs, redirections, or inline scripts to write workspace files."
+      },
+      "L28": {
+        "tempPathPrefix": "/tmp/",
+        "tempPathExemptCommands": ["grep", "rg", "ag", "ack", "egrep", "fgrep"],
+        "tempPathExemptSubcommands": {
+          "git": ["commit", "tag", "notes", "log", "grep", "show"],
+          "gh": ["pr", "issue", "release", "comment"]
+        },
+        "pipeTruncationConsumers": ["tail", "head"],
+        "buildTestCommands": [
+          "pytest",
+          "uv",
+          "cargo",
+          "go",
+          "npm",
+          "pnpm",
+          "yarn",
+          "bun",
+          "dotnet",
+          "mix",
+          "make",
+          "cmake",
+          "mvn",
+          "gradle",
+          "tsc",
+          "ruff",
+          "eslint",
+          "vitest",
+          "jest",
+          "mypy",
+          "pyright",
+          "rustc",
+          "gcc",
+          "clang",
+          "python",
+          "python3",
+          "node"
+        ],
+        "tempPathMessage": "Avoid hardcoded /tmp/ paths; use $TMPDIR or the workspace temp helper instead.",
+        "pipeTruncationMessage": "Do not pipe build/test output through tail/head (masks exit codes and risks hanging pipes); run directly or capture to a file."
+      },
+      "L34": {
+        "cliCommands": ["gh", "orca", "linear", "glab", "jira"],
+        "cliSubcommands": {
+          "git": ["commit", "tag", "notes", "merge"]
+        },
+        "message": "Avoid unescaped backticks or $(...) inside double-quoted CLI arguments; use single quotes or --body-file/--text-file."
+      }
+    }
+  }
+}

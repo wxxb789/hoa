@@ -1,0 +1,180 @@
+"""Cross-language parity and Hermes plugin contract tests for dsv41f-enhance."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+PKG_ROOT = Path(__file__).resolve().parent.parent
+SPEC_DIR = PKG_ROOT / "spec"
+HERMES_DIR = PKG_ROOT / "adapters" / "hermes"
+VECTORS = json.loads((Path(__file__).resolve().parent / "vectors.json").read_text(encoding="utf-8"))
+
+
+def _load_hermes_plugin() -> Any:
+    """Load adapters/hermes as a proper package so relative imports work without mutating sys.path."""
+    pkg_name = "hoa_dsv41f_hermes_plugin"
+    if pkg_name in sys.modules:
+        return sys.modules[pkg_name]
+    spec = importlib.util.spec_from_file_location(
+        pkg_name,
+        HERMES_DIR / "__init__.py",
+        submodule_search_locations=[str(HERMES_DIR)],
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[pkg_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+HERMES_PLUGIN = _load_hermes_plugin()
+
+
+class FakeHermesContext:
+    def __init__(self, supported_hooks: set[str] | None = None) -> None:
+        self.supported_hooks = supported_hooks
+        self.hooks: dict[str, Any] = {}
+
+    def register_hook(self, name: str, callback: Any) -> None:
+        if self.supported_hooks is not None and name not in self.supported_hooks:
+            raise ValueError(f"unsupported hook: {name}")
+        self.hooks[name] = callback
+
+
+def test_hermes_plugin_yaml_manifest_valid() -> None:
+    manifest = yaml.safe_load((HERMES_DIR / "plugin.yaml").read_text(encoding="utf-8"))
+    assert manifest["name"] == "dsv41f-enhance"
+    assert manifest["kind"] == "standalone"
+    assert "pre_tool_call" in manifest["provides_hooks"]
+    assert "pre_llm_call" in manifest["provides_hooks"]
+
+
+def test_spec_prompt_byte_budgets() -> None:
+    rules = HERMES_PLUGIN.load_rules()
+    core_bytes = len((SPEC_DIR / rules["prompt"]["coreFile"]).read_bytes())
+    assert 0 < core_bytes <= rules["prompt"]["maxCoreBytes"]
+    for stack in rules["prompt"]["stacks"]:
+        stack_bytes = len((SPEC_DIR / stack["file"]).read_bytes())
+        assert 0 < stack_bytes <= rules["prompt"]["maxStackBytes"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    VECTORS["modelCases"],
+    ids=[case["name"] for case in VECTORS["modelCases"]],
+)
+def test_model_matcher_parity(case: dict[str, Any]) -> None:
+    actual = HERMES_PLUGIN.is_dsv41f_model(
+        case["modelId"],
+        case.get("providerId"),
+        env=case.get("env", {}),
+    )
+    assert actual is case["expected"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    VECTORS["guardCases"],
+    ids=[case["name"] for case in VECTORS["guardCases"]],
+)
+def test_shell_guard_parity(case: dict[str, Any]) -> None:
+    verdict = HERMES_PLUGIN.inspect_tool_call(
+        case["tool"],
+        case["args"],
+        env={},
+    )
+    assert verdict["action"] == case["action"]
+    if case["action"] == "block":
+        assert verdict["ruleId"] == case["ruleId"]
+        assert len(verdict["reason"]) > 10
+
+
+def test_stack_overlay_detection(tmp_path: Path) -> None:
+    assert HERMES_PLUGIN.detect_workspace_stacks(tmp_path) == []
+    base = HERMES_PLUGIN.build_prompt_addon(tmp_path)
+    assert "DeepSeek V4.1 Flash Execution Guardrails" in base
+    assert "Stack Notes" not in base
+
+    (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
+    (tmp_path / "Service.csproj").write_text("", encoding="utf-8")
+    assert HERMES_PLUGIN.detect_workspace_stacks(tmp_path) == ["python", "dotnet"]
+    addon = HERMES_PLUGIN.build_prompt_addon(tmp_path)
+    assert "Python Stack Notes" in addon
+    assert ".NET Stack Notes" in addon
+
+
+def test_hermes_register_gating_and_hooks(tmp_path: Path) -> None:
+    (tmp_path / "go.mod").write_text("", encoding="utf-8")
+    ctx = FakeHermesContext()
+    HERMES_PLUGIN.register(ctx)
+    assert "pre_llm_call" in ctx.hooks
+    assert "pre_api_request" in ctx.hooks
+    assert "pre_tool_call" in ctx.hooks
+
+    # Non-DSv4.1F session: zero prompt mutation, zero tool blocks.
+    assert (
+        ctx.hooks["pre_llm_call"](
+            session_id="s-other",
+            model="claude-opus-5-5",
+            system_prompt="Base",
+            cwd=str(tmp_path),
+        )
+        is None
+    )
+    assert (
+        ctx.hooks["pre_tool_call"](
+            session_id="s-other",
+            tool_name="bash",
+            tool_args={"command": "echo hi > out.go"},
+        )
+        is None
+    )
+
+    # DSv4.1F session: prompt addon injected and violating shell tool blocked.
+    prompt_res = ctx.hooks["pre_llm_call"](
+        session_id="s-ds",
+        model="deepseek/deepseek-v4.1-flash-preview",
+        system_prompt="Base",
+        cwd=str(tmp_path),
+    )
+    assert prompt_res is not None
+    assert "Base" in prompt_res["system_prompt"]
+    assert "Go Stack Notes" in prompt_res["system_prompt"]
+
+    block_res = ctx.hooks["pre_tool_call"](
+        session_id="s-ds",
+        tool_name="terminal",
+        tool_args={"command": 'gh pr create --body "Fix `bug`"'},
+    )
+    assert block_res is not None
+    assert block_res["block"] is True
+    assert block_res["rule_id"] == "L34"
+
+    # Safe single-quoted CLI argument is allowed.
+    assert (
+        ctx.hooks["pre_tool_call"](
+            session_id="s-ds",
+            tool_name="terminal",
+            tool_args={"command": "gh pr create --body 'Fix `bug`'"},
+        )
+        is None
+    )
+
+
+def test_hermes_register_tolerates_subset_of_supported_hooks() -> None:
+    ctx = FakeHermesContext(supported_hooks={"pre_api_request", "pre_tool_call"})
+    HERMES_PLUGIN.register(ctx)
+    assert set(ctx.hooks.keys()) == {"pre_api_request", "pre_tool_call"}
+    # Also tolerates positional dict payload convention.
+    res = ctx.hooks["pre_api_request"](
+        {"session_id": "s1", "model": "dsv41f", "system_prompt": "Hi"}
+    )
+    assert res is not None
+    assert "DeepSeek V4.1 Flash Execution Guardrails" in res["system_prompt"]

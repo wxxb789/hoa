@@ -1,0 +1,380 @@
+{
+  "modelCases": [
+    { "name": "canonical id", "modelId": "deepseek-v4.1-flash", "expected": true },
+    { "name": "fast variant", "modelId": "deepseek-v4.1-flash-fast", "expected": true },
+    { "name": "eco variant", "modelId": "deepseek-v4.1-flash-eco", "expected": true },
+    { "name": "lite variant", "modelId": "deepseek-v4.1-flash-lite", "expected": true },
+    { "name": "preview variant", "modelId": "deepseek-v4.1-flash-preview", "expected": true },
+    { "name": "underscore separators", "modelId": "deepseek_v4_1_flash", "expected": true },
+    { "name": "compact v41", "modelId": "deepseek-v41-flash", "expected": true },
+    { "name": "short dsv4.1-flash", "modelId": "dsv4.1-flash", "expected": true },
+    { "name": "short dsv41f", "modelId": "dsv41f", "expected": true },
+    { "name": "mixed case with spaces", "modelId": "DeepSeek V4.1 Flash", "expected": true },
+    { "name": "missing v prefix", "modelId": "deepseek-4.1-flash", "expected": true },
+    { "name": "dated snapshot", "modelId": "deepseek-v4.1-flash-202604", "expected": true },
+    { "name": "slash provider prefix", "modelId": "deepseek/deepseek-v4.1-flash", "expected": true },
+    { "name": "opencode-go prefix", "modelId": "opencode-go/deepseek-v4.1-flash", "expected": true },
+    { "name": "nested provider with free tag", "modelId": "openrouter/deepseek/deepseek-v4.1-flash:free", "expected": true },
+    { "name": "colon provider prefix", "modelId": "custom-provider:deepseek-v4.1-flash", "expected": true },
+    { "name": "colon provider plus tag", "modelId": "custom-provider:deepseek-v4.1-flash:nitro", "expected": true },
+    { "name": "provider-scoped model id", "modelId": "v4.1-flash", "providerId": "deepseek", "expected": true },
+    { "name": "provider-scoped non-deepseek rejected", "modelId": "v4.1-flash", "providerId": "google", "expected": false },
+    { "name": "deepseek-r1 rejected", "modelId": "deepseek-r1", "expected": false },
+    { "name": "deepseek-v3 rejected", "modelId": "deepseek-v3", "expected": false },
+    { "name": "deepseek-v3.2 rejected", "modelId": "deepseek-v3.2", "expected": false },
+    { "name": "deepseek-v4 rejected", "modelId": "deepseek-v4", "expected": false },
+    { "name": "deepseek-v4.1 base rejected", "modelId": "deepseek-v4.1", "expected": false },
+    { "name": "deepseek-v4.1-pro rejected", "modelId": "deepseek-v4.1-pro", "expected": false },
+    { "name": "deepseek-v4.1-reasoner rejected", "modelId": "deepseek-v4.1-reasoner", "expected": false },
+    { "name": "deepseek-v4.2-flash rejected", "modelId": "deepseek-v4.2-flash", "expected": false },
+    { "name": "deepseek-v4.10-flash rejected", "modelId": "deepseek-v4.10-flash", "expected": false },
+    { "name": "gemini-4-neon rejected", "modelId": "gemini-4-neon", "expected": false },
+    { "name": "gpt-6.2-sol rejected", "modelId": "gpt-6.2-sol", "expected": false },
+    { "name": "claude-opus-5-5 rejected", "modelId": "claude-opus-5-5", "expected": false },
+    { "name": "dsv41f proxy hosting non-dsv41f model", "modelId": "my-dsv41f-proxy/gpt-6.2-sol", "expected": false },
+    { "name": "empty model id", "modelId": "", "expected": false },
+    { "name": "null model id", "modelId": null, "expected": false },
+    {
+      "name": "kill-switch disables matching model",
+      "modelId": "deepseek-v4.1-flash",
+      "env": { "HOA_DSV41F_ENHANCE_DISABLE": "1" },
+      "expected": false
+    },
+    {
+      "name": "kill-switch overrides extra models",
+      "modelId": "custom-flash-v2",
+      "env": {
+        "HOA_DSV41F_ENHANCE_DISABLE": "true",
+        "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash"
+      },
+      "expected": false
+    },
+    {
+      "name": "extra models env enables substring match",
+      "modelId": "custom-flash-v2",
+      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "other, custom-flash" },
+      "expected": true
+    },
+    {
+      "name": "extra models env matches provider/model pair",
+      "modelId": "fast-model",
+      "providerId": "acme",
+      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "acme/fast-model" },
+      "expected": true
+    },
+    {
+      "name": "extra models env does not match unrelated model",
+      "modelId": "claude-opus-5-5",
+      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
+      "expected": false
+    }
+  ],
+  "guardCases": [
+    {
+      "name": "non-shell write tool allowed",
+      "tool": "write",
+      "args": { "path": "/tmp/foo.py", "content": "cat <<EOF > x" },
+      "action": "allow"
+    },
+    {
+      "name": "non-shell edit tool allowed",
+      "tool": "edit_file",
+      "args": { "command": "echo hi > a.txt" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 blocks cat heredoc file write",
+      "tool": "bash",
+      "args": { "command": "cat <<'EOF' > src/app.ts\nexport const x = 1;\nEOF" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks cat redirect",
+      "tool": "shell",
+      "args": { "command": "cat > notes.txt" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks echo redirect to file",
+      "tool": "run_command",
+      "args": { "CommandLine": "echo \"hello\" > foo.py" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks printf append redirect",
+      "tool": "terminal",
+      "args": { "cmd": "printf 'a\\nb\\n' >> config.json" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks cat heredoc piped to tee",
+      "tool": "bash",
+      "args": { "command": "cat <<EOF | tee out.py\nprint(1)\nEOF" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks python3 -c open write",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"open('app.py', 'w').write('x')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks python Path.write_text",
+      "tool": "bash",
+      "args": { "command": "python -c \"from pathlib import Path; Path('a.py').write_text('hi')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks uv run python -c write",
+      "tool": "bash",
+      "args": { "command": "uv run python -c \"open('a.py', 'w').write('x')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks node -e writeFileSync",
+      "tool": "bash",
+      "args": { "command": "node -e \"require('fs').writeFileSync('a.js', 'hi')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks python3 heredoc writing file",
+      "tool": "bash",
+      "args": { "command": "python3 - <<'EOF'\nopen('a.py', 'w').write('ok')\nEOF" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks python3 -c redirected to file",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"print('code')\" > generated.py" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 allows echo to /dev/null",
+      "tool": "bash",
+      "args": { "command": "echo \"discard\" > /dev/null" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows cat to /dev/null with stderr redirect",
+      "tool": "bash",
+      "args": { "command": "cat README.md > /dev/null 2>&1" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows echo to stderr fd dup",
+      "tool": "bash",
+      "args": { "command": "echo \"warning\" >&2" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows plain cat read",
+      "tool": "bash",
+      "args": { "command": "cat README.md" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows read-only python3 -c",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"import sys; print(sys.version)\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows read-only python3 heredoc",
+      "tool": "bash",
+      "args": { "command": "python3 - <<'EOF'\nprint(2 + 2)\nEOF" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 blocks redirect to /tmp/",
+      "tool": "bash",
+      "args": { "command": "pytest > /tmp/out.log 2>&1" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks reading /tmp/ file",
+      "tool": "bash",
+      "args": { "command": "cat /tmp/result.txt" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks curl -o /tmp/ path",
+      "tool": "bash",
+      "args": { "command": "curl -o /tmp/data.json https://example.com" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks TMPDIR=/tmp/ assignment",
+      "tool": "bash",
+      "args": { "command": "TMPDIR=/tmp/work pytest" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks inline python referencing /tmp/",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"import os; print(os.listdir('/tmp/foo'))\"" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks pytest 2>&1 | tail",
+      "tool": "bash",
+      "args": { "command": "pytest 2>&1 | tail -n 20" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks cargo test 2>&1 | head",
+      "tool": "bash",
+      "args": { "command": "cargo test 2>&1 | head -n 50" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks uv run pytest | tail",
+      "tool": "bash",
+      "args": { "command": "uv run pytest | tail -n 30" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks generic command 2>&1 | tail",
+      "tool": "default_api:run_command",
+      "args": { "CommandLine": "./run-checks.sh 2>&1 | tail -n 10" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 allows $TMPDIR redirection",
+      "tool": "bash",
+      "args": { "command": "pytest > \"$TMPDIR/out.log\" 2>&1" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 allows git log | head",
+      "tool": "bash",
+      "args": { "command": "git log --oneline | head -n 10" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 allows rg searching for /tmp/ literal",
+      "tool": "bash",
+      "args": { "command": "rg \"/tmp/\" extensions/" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 allows git commit mentioning /tmp/",
+      "tool": "bash",
+      "args": { "command": "git commit -m 'avoid /tmp/ paths'" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 blocks double-quoted backticks in gh",
+      "tool": "bash",
+      "args": { "command": "gh pr create --title \"fix\" --body \"Updated `core.mjs` parser\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks double-quoted $(...) in gh",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body \"Built from $(git rev-parse --short HEAD)\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks double-quoted backticks in git commit",
+      "tool": "bash",
+      "args": { "command": "git commit -m \"fix: handle `foo` safely\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks double-quoted $(...) in git -C commit",
+      "tool": "bash",
+      "args": { "command": "git -C repo commit -m \"chore: $(date)\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks double-quoted backticks in orca",
+      "tool": "bash",
+      "args": { "command": "orca orchestration send --body \"Finished `guard.mjs`\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks double-quoted backticks in linear",
+      "tool": "bash",
+      "args": { "command": "linear issue create --description \"Check `lexer.mjs`\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 allows single-quoted backticks and $(...) in gh",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body 'Updated `core.mjs` and $(cmd) safely'" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 allows escaped backticks and \\$(...) in double quotes",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body \"Escaped \\`backtick\\` and \\$(sub)\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 blocks escaped backslash before unescaped backtick",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body \"Literal backslash then \\\\`exec`\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks escaped backslash before unescaped $(...)",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body \"Literal backslash then \\\\$(exec)\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks mixed single and double quotes with backtick in double span",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body 'safe `a`'\"unsafe `b`\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 allows plain variable expansion in double quotes",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body \"Plain variable $BRANCH_NAME is fine\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 allows --body-file flag",
+      "tool": "bash",
+      "args": { "command": "gh pr create --title \"feat\" --body-file msg.md" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 allows JSON-encoded shell args",
+      "tool": "bash",
+      "args": "{\"command\": \"git commit -m \\\"fix: `oops`\\\"\"}",
+      "action": "block",
+      "ruleId": "L34"
+    }
+  ]
+}

@@ -59,6 +59,7 @@ NON_LF_INDEX_MODES = frozenset({"i/crlf", "i/mixed"})
 RUFF_TARGETS: tuple[str, ...] = (
     ".harness",
     "evals",
+    "extensions",
     "skills",
     "hermes-skills",
     "src",
@@ -93,6 +94,7 @@ GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "skills/engineering/gdd-route-pi/scripts/tests",
 )
 GDD_OBSERVER_DIR = "paseo-plugins/gdd-observer"
+DSV41F_ENHANCE_DIR = "extensions/dsv41f-enhance"
 DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals"})
 
 # Re-export proc/result symbols used by tests and callers.
@@ -226,6 +228,7 @@ def _check_pytest_core(ctx: CheckContext) -> CheckResult:
             "--dist",
             "load",
             ".harness/tests",
+            "extensions",
             "skills",
             "hermes-skills",
             "tests",
@@ -346,6 +349,56 @@ def _check_gdd_observer_typecheck(ctx: CheckContext) -> CheckResult:
     return CheckResult("PASS", "gdd-observer typecheck passed")
 
 
+def _check_dsv41f_enhance_js(ctx: CheckContext) -> CheckResult:
+    pkg_dir = ctx.root / DSV41F_ENHANCE_DIR
+    if not pkg_dir.is_dir():
+        return CheckResult(
+            "FAIL", f"missing directory: {DSV41F_ENHANCE_DIR}", setup_error=True
+        )
+    ran: list[str] = []
+    node_bin = _resolve_executable("node")
+    bun_bin = _resolve_executable("bun")
+    if not node_bin and not bun_bin:
+        return CheckResult(
+            "FAIL",
+            "neither node nor bun found on PATH for dsv41f-enhance JS/TS tests",
+            setup_error=True,
+        )
+    if node_bin:
+        outcome = _run_cmd(
+            [node_bin, "--test", "tests/node-smoke.test.mjs"], cwd=pkg_dir
+        )
+        result = _outcome_to_result(outcome, ok_fallback="node tests passed", tail=True)
+        if result.status != "PASS":
+            return result
+        ran.append("node")
+    if bun_bin:
+        outcome = _run_cmd([bun_bin, "test"], cwd=pkg_dir)
+        result = _outcome_to_result(outcome, ok_fallback="bun tests passed", tail=True)
+        if result.status != "PASS":
+            return result
+        ran.append("bun")
+    tsc_entry = (
+        ctx.root / GDD_OBSERVER_DIR / "node_modules" / "typescript" / "bin" / "tsc"
+    )
+    tsc_bin = _resolve_executable("tsc")
+    if node_bin and tsc_entry.is_file():
+        outcome = _run_cmd(
+            [node_bin, str(tsc_entry), "--noEmit", "-p", "tsconfig.json"], cwd=pkg_dir
+        )
+        result = _outcome_to_result(outcome, ok_fallback="tsc clean", tail=True)
+        if result.status != "PASS":
+            return result
+        ran.append("tsc")
+    elif tsc_bin:
+        outcome = _run_cmd([tsc_bin, "--noEmit", "-p", "tsconfig.json"], cwd=pkg_dir)
+        result = _outcome_to_result(outcome, ok_fallback="tsc clean", tail=True)
+        if result.status != "PASS":
+            return result
+        ran.append("tsc")
+    return CheckResult("PASS", f"dsv41f-enhance JS/TS passed ({', '.join(ran)})")
+
+
 def _check_gdd_observer_test(ctx: CheckContext) -> CheckResult:
     observer_dir = ctx.root / GDD_OBSERVER_DIR
     if not observer_dir.is_dir():
@@ -409,6 +462,12 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec("ruff-format", "Ruff formatting matches", "core", _check_ruff_format),
     CheckSpec("eol", "Tracked text files use LF", "core", _check_eol),
     CheckSpec("pytest-core", "Core pytest suite passes", "core", _check_pytest_core),
+    CheckSpec(
+        "dsv41f-enhance-js",
+        "dsv41f-enhance JS/TS tests & typecheck",
+        "core",
+        _check_dsv41f_enhance_js,
+    ),
     CheckSpec(
         "hermes-routing-inventory",
         "hermes-models routing inventory",

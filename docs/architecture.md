@@ -13,6 +13,7 @@ Classify an artifact by its primary consumption interface, not its internals.
 |---|---|---|
 | [`skills/`](../skills/) | A complete capability invoked by skill or command name, installed with `npx skills` | A prompt or role meant only to be assembled by something else |
 | [`paseo-plugins/`](../paseo-plugins/) | Portable source of explicitly installed Paseo plugins | Machine-specific registration or runtime settings |
+| [`extensions/`](../extensions/) | Portable, opt-in multi-harness runtime extensions (such as [`dsv41f-enhance`](../extensions/dsv41f-enhance/README.md)) | Machine-specific plugin paths, credentials, or private model IDs |
 | [`agents/`](../agents/) | A single-agent role, authority, and I/O contract | Vendor settings or multi-agent scheduling |
 | [`orchestration/`](../orchestration/) | Patterns for who runs when, handoff, retry, continuation, termination, or aggregation | A concrete finite recipe |
 | [`prompts/`](../prompts/) | One-shot task templates | Standing rules or agent personas |

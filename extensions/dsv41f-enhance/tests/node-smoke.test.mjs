@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  buildPromptAddon,
+  detectWorkspaceStacks,
+  inspectToolCall,
+  isDsv41fModel,
+  parseShellQuotes,
+} from "../core/index.mjs";
+import * as dshPlugin from "../adapters/dsh.mjs";
+
+const TESTS_DIR = fileURLToPath(new URL(".", import.meta.url));
+const vectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors.json"), "utf8"));
+
+describe("Node 20+ zero-dep ESM core parity", () => {
+  it("matches all shared modelCases vectors", () => {
+    for (const tc of vectors.modelCases) {
+      const actual = isDsv41fModel(tc.modelId, tc.providerId, { env: tc.env ?? {} });
+      assert.equal(actual, tc.expected, `modelCase failed: ${tc.name}`);
+    }
+  });
+
+  it("matches all shared guardCases vectors", () => {
+    for (const tc of vectors.guardCases) {
+      const verdict = inspectToolCall(tc.tool, tc.args, { env: {} });
+      assert.equal(verdict.action, tc.action, `guardCase action failed: ${tc.name}`);
+      if (tc.action === "block") {
+        assert.equal(verdict.ruleId, tc.ruleId, `guardCase ruleId failed: ${tc.name}`);
+      }
+    }
+  });
+
+  it("parses quote spans accurately under Node", () => {
+    const tokens = parseShellQuotes(`gh pr create --body 'ok \`a\`' --title "bad \`b\`"`);
+    const words = tokens.filter((t) => t.kind === "word");
+    assert.equal(words[4].spans[0].quote, "single");
+    assert.equal(words[4].spans[0].hasUnescapedBacktick, false);
+    assert.equal(words[6].spans[0].quote, "double");
+    assert.equal(words[6].spans[0].hasUnescapedBacktick, true);
+  });
+
+  it("detects stack overlays and runs dsh Cordis adapter under Node", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hoa-dsv41f-node-"));
+    try {
+      writeFileSync(join(dir, "go.mod"), "", "utf8");
+      assert.deepEqual(detectWorkspaceStacks(dir), ["go"]);
+      assert.match(buildPromptAddon(dir), /Go Stack Notes/);
+
+      const handlers = new Map();
+      dshPlugin.apply({ on: (evt, fn) => handlers.set(evt, fn) });
+      const base = {
+        sections: [],
+        contexts: [],
+        tools: [],
+        variables: { provider: "deepseek", model: "deepseek-v4.1-flash", cwd: dir },
+      };
+      const assembled = await handlers.get("system-prompt/assemble")(
+        base,
+        { scope: "s1" },
+        async () => base,
+      );
+      assert.equal(assembled.sections.length, 1);
+      const denied = await handlers.get("tools/pre-execute")(
+        { name: "bash", arguments: { command: "echo hi > file.go" }, scope: "s1" },
+        async () => ({ kind: "allow" }),
+      );
+      assert.equal(denied.kind, "deny");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
