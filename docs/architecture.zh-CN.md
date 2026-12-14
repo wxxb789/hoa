@@ -144,7 +144,7 @@ uv run --script evals/judge_trigger_evals.py --json \
 必须提供 API key（skill 配置、`HOA_EVALS_API_KEY` 或 provider 凭证变量）。
 
 `--record` 只接受完整运行；替换 baseline 需要 `--force`。
-[Baseline](../evals/baseline.json)记录案例数量、model、effort、endpoint host、
+`evals/baseline.json`（若已记录）保存案例数量、model、effort、endpoint host、
 时间戳、总计和各案例结果。Transport 错误、或 pick 既不在目录内也不是 `none`，
 会阻止记录（退出码为 2）；合法但错误的 pick 作为失败记录。
 [离线 gate](../evals/run_trigger_evals.py)检查案例 ID、允许的 pick、重算的通过标记和总计；

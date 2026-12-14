@@ -101,8 +101,10 @@ def test_description_overrides(inputs, tmp_path, overrides):
 def test_llm_orders_parsing_and_no_credential_leak(inputs, tmp_path, monkeypatch, capsys, use_pi):
     run, output = inputs
     key = "test-key-not-for-output"
-    for suffix in ("BASE_URL", "MODEL", "API_KEY"):
-        monkeypatch.delenv(f"DISTINCTIVENESS_{suffix}", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for prefix in ("HOA_EVALS_DISTINCTIVENESS_", "DISTINCTIVENESS_"):
+        for suffix in ("BASE_URL", "MODEL", "API_KEY"):
+            monkeypatch.delenv(f"{prefix}{suffix}", raising=False)
     args = []
     if use_pi:
         models = tmp_path / "models.json"
@@ -112,9 +114,9 @@ def test_llm_orders_parsing_and_no_credential_leak(inputs, tmp_path, monkeypatch
         monkeypatch.setenv("STUB_SECRET", key)
         args = ["--pi-models", str(models), "--pi-provider", "stub"]
     else:
-        monkeypatch.setenv("DISTINCTIVENESS_BASE_URL", "https://example.invalid/v1/")
-        monkeypatch.setenv("DISTINCTIVENESS_API_KEY", key)
-        monkeypatch.setenv("DISTINCTIVENESS_MODEL", "test-model")
+        monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_BASE_URL", "https://example.invalid/v1/")
+        monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_API_KEY", key)
+        monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_MODEL", "test-model")
     sent = []
 
     class Stub:
@@ -197,12 +199,16 @@ def test_default_scan_ignores_flat_cards(tmp_path, monkeypatch):
     assert "stray" in report(output)["skills"]
 
 
-def test_llm_http_failure_does_not_expose_provider_error(inputs, monkeypatch, capsys):
+def test_llm_http_failure_does_not_expose_provider_error(inputs, tmp_path, monkeypatch, capsys):
     run, output = inputs
     key = "test-key-not-for-output"
-    monkeypatch.setenv("DISTINCTIVENESS_API_KEY", key)
-    monkeypatch.setenv("DISTINCTIVENESS_MODEL", "test-model")
-    monkeypatch.setenv("DISTINCTIVENESS_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for prefix in ("HOA_EVALS_DISTINCTIVENESS_", "DISTINCTIVENESS_"):
+        for suffix in ("BASE_URL", "MODEL", "API_KEY"):
+            monkeypatch.delenv(f"{prefix}{suffix}", raising=False)
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_API_KEY", key)
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_MODEL", "test-model")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_BASE_URL", "https://example.invalid/v1")
 
     class Stub:
         def open(self, request, timeout):
@@ -216,3 +222,23 @@ def test_llm_http_failure_does_not_expose_provider_error(inputs, monkeypatch, ca
     assert "401" in captured.err
     assert key not in captured.out + captured.err
     assert not output.with_suffix(".json").exists()
+
+
+def test_legacy_distinctiveness_env_warns_and_primary_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for prefix in ("HOA_EVALS_DISTINCTIVENESS_", "DISTINCTIVENESS_"):
+        for suffix in ("BASE_URL", "MODEL", "API_KEY"):
+            monkeypatch.delenv(f"{prefix}{suffix}", raising=False)
+    monkeypatch.setenv("DISTINCTIVENESS_BASE_URL", "https://legacy.invalid/v1")
+    monkeypatch.setenv("DISTINCTIVENESS_MODEL", "legacy-model")
+    monkeypatch.setenv("DISTINCTIVENESS_API_KEY", "legacy-key")
+    args = type("Args", (), {"pi_provider": None, "pi_models": None})()
+    with pytest.warns(DeprecationWarning, match="HOA_EVALS_DISTINCTIVENESS_"):
+        url, model, key = distinct.llm_config(args)
+    assert (url, model, key) == ("https://legacy.invalid/v1/chat/completions", "legacy-model", "legacy-key")
+
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_BASE_URL", "https://primary.invalid/v1")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_MODEL", "primary-model")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_API_KEY", "primary-key")
+    url, model, key = distinct.llm_config(args)
+    assert (url, model, key) == ("https://primary.invalid/v1/chat/completions", "primary-model", "primary-key")

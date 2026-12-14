@@ -457,14 +457,17 @@ def test_pi_rejects_credential_commands_before_launch(tmp_path, monkeypatch, cap
      ("example-provider", "example-provider/example-model")),
     (["--model", "example-provider/example-model"], {},
      ("example-provider", "example-provider/example-model")),
-    (["--pi-provider", "example-provider"], {"HOA_EVAL_PI_MODEL": "example-model"},
+    (["--pi-provider", "example-provider"], {"HOA_EVALS_PI_MODEL": "example-model"},
      ("example-provider", "example-provider/example-model")),
-    (["--model", "example-model"], {"HOA_EVAL_PI_PROVIDER": "example-provider"},
+    (["--model", "example-model"], {"HOA_EVALS_PI_PROVIDER": "example-provider"},
      ("example-provider", "example-provider/example-model")),
-    ([], {"HOA_EVAL_PI_PROVIDER": "example-provider", "HOA_EVAL_PI_MODEL": "example-model"},
+    ([], {"HOA_EVALS_PI_PROVIDER": "example-provider", "HOA_EVALS_PI_MODEL": "example-model"},
      ("example-provider", "example-provider/example-model")),
-    (["--model", "example-provider/example-model"], {"HOA_EVAL_PI_PROVIDER": "other-provider"},
+    (["--model", "example-provider/example-model"], {"HOA_EVALS_PI_PROVIDER": "other-provider"},
      ("example-provider", "example-provider/example-model")),
+    ([], {"HOA_EVALS_PI_PROVIDER": "primary-provider", "HOA_EVAL_PI_PROVIDER": "legacy-provider",
+          "HOA_EVALS_PI_MODEL": "primary-model", "HOA_EVAL_PI_MODEL": "legacy-model"},
+     ("primary-provider", "primary-provider/primary-model")),
     (["--pi-provider", "example-provider", "--model", "org/example-model"], {},
      ("example-provider", "example-provider/org/example-model")),
     (["--pi-provider", "example-provider", "--model", "other/model"], {},
@@ -476,7 +479,7 @@ def test_pi_rejects_credential_commands_before_launch(tmp_path, monkeypatch, cap
 ])
 def test_pi_provider_and_model_resolve_from_flags_or_environment(
         tmp_path, monkeypatch, flags, env, expected):
-    for key in ("HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):
+    for key in ("HOA_EVALS_PI_PROVIDER", "HOA_EVALS_PI_MODEL", "HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -488,13 +491,22 @@ def test_pi_provider_and_model_resolve_from_flags_or_environment(
     assert (seen["pi_provider"], seen["model"]) == expected
 
 
+def test_pi_legacy_env_falls_back_with_deprecation_warning(monkeypatch):
+    for key in ("HOA_EVALS_PI_PROVIDER", "HOA_EVALS_PI_MODEL", "HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOA_EVAL_PI_PROVIDER", "legacy-provider")
+    monkeypatch.setenv("HOA_EVAL_PI_MODEL", "legacy-model")
+    with pytest.warns(DeprecationWarning, match="HOA_EVALS_PI_"):
+        assert runner.pi_target() == ("legacy-provider", "legacy-provider/legacy-model")
+
+
 @pytest.mark.parametrize(("flags", "env", "message"), [
     ([], {}, "needs its provider"),
     (["--pi-provider", "example-provider"], {}, "needs its model"),
     (["--model", "/example-model"], {}, "needs its provider"),
     (["--pi-provider", "example-provider", "--model", "example-model:high"], {}, "thinking suffix"),
     (["--pi-provider", "example:high", "--model", "example-model"], {}, "thinking suffix"),
-    ([], {"HOA_EVAL_PI_PROVIDER": "other-provider", "HOA_EVAL_PI_MODEL": "example-provider/example-model"},
+    ([], {"HOA_EVALS_PI_PROVIDER": "other-provider", "HOA_EVALS_PI_MODEL": "example-provider/example-model"},
      "disagrees"),
     (["--pi-provider", "example-provider", "--model", "example-model/"], {}, "empty path segment"),
     (["--pi-provider", "example-provider", "--model", "example-provider/ /example-model"], {},
@@ -503,7 +515,7 @@ def test_pi_provider_and_model_resolve_from_flags_or_environment(
     (["--pi-provider", "example\\provider", "--model", "example-model"], {}, "must not contain"),
 ])
 def test_pi_target_errors_are_actionable(tmp_path, monkeypatch, capsys, flags, env, message):
-    for key in ("HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):
+    for key in ("HOA_EVALS_PI_PROVIDER", "HOA_EVALS_PI_MODEL", "HOA_EVAL_PI_PROVIDER", "HOA_EVAL_PI_MODEL"):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)

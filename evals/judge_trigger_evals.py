@@ -79,7 +79,6 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import generate_index as gi  # noqa: E402
 import skill_metadata as sm  # noqa: E402
-import yaml  # noqa: E402
 from hoa_cli import config  # noqa: E402
 from hoa_cli.decisions.client import (  # noqa: E402
     chat_completions_url as _shared_chat_url,
@@ -115,28 +114,33 @@ class RecordError(ValueError):
     """A baseline record that cannot be written without losing an earlier one."""
 
 
-def visible_catalog_rows() -> list[tuple[str, str, str]]:
-    """Return (name, type, description) for every visible catalog artifact."""
+def visible_catalog_rows(*, include_external: bool = True) -> list[tuple[str, str, str]]:
+    """Return (name, type, description) for every visible runtime catalog skill."""
     rows: list[tuple[str, str, str]] = []
     for row in gi.collect():
-        if row["type"] == "skill":
-            skill_md = ROOT / row["path"] / "SKILL.md"
-            frontmatter, _ = sm._frontmatter(skill_md.read_text(encoding="utf-8"), skill_md)
-            fields = yaml.safe_load(frontmatter)
-            if fields.get("disable-model-invocation") is True:
-                continue
-            description = fields["description"]
-        else:
-            description = row["note_en"]
-        rows.append((row["name"], row["type"], description))
+        if row["type"] != "skill":
+            continue
+        targets = {part.strip() for part in str(row.get("targets", "")).split(",") if part.strip()}
+        if "repo-only" in targets:
+            continue
+        skill_md = ROOT / row["path"] / "SKILL.md"
+        _, fields = sm.parse_frontmatter(skill_md.read_text(encoding="utf-8"), allow_bom=True)
+        if not isinstance(fields, dict) or fields.get("disable-model-invocation") is True:
+            continue
+        rows.append((row["name"], "skill", str(fields["description"]).strip()))
+    if include_external:
+        seen = {name for name, _, _ in rows}
+        rows.extend(
+            ext_row for ext_row in gate.external_catalog_rows(root=ROOT) if ext_row[0] not in seen
+        )
     return rows
 
 
-def catalog_text() -> str:
-    """Use frontmatter descriptions for visible skills and index notes otherwise."""
+def catalog_text(*, include_external: bool = True) -> str:
+    """Render visible HOA skills (plus optional external skills) using runtime descriptions."""
     return "\n".join(
         f"- {name} ({kind}): {description}"
-        for name, kind, description in visible_catalog_rows()
+        for name, kind, description in visible_catalog_rows(include_external=include_external)
     )
 
 
@@ -344,6 +348,8 @@ def main(argv=None) -> int:
                         help=f"judge effort, sent as reasoning_effort (default: {DEFAULT_EFFORT})")
     parser.add_argument("--api", default=None,
                         help=f"judge wire API: {', '.join(SUPPORTED_APIS)} (default: {DEFAULT_API})")
+    parser.add_argument("--include-external", action=argparse.BooleanOptionalAction, default=True,
+                        help="include visible external skills from catalog/external-skills.yaml (default: true)")
     args = parser.parse_args(argv)
     if args.limit < 0:
         parser.error("--limit must be >= 0")
@@ -377,7 +383,8 @@ def main(argv=None) -> int:
     if not cases:
         print("judge_trigger_evals: no cases to judge", file=sys.stderr)
         return 1
-    catalog = catalog_text()
+    catalog = catalog_text(include_external=args.include_external)
+    catalog_names = set(catalog_choices(catalog)) - {gate.NO_MATCH}
 
     def run_case(case: dict) -> dict:
         try:
@@ -405,7 +412,7 @@ def main(argv=None) -> int:
     if args.record:
         record = baseline_record(cases, endpoint.model, endpoint.effort, endpoint.base_url,
                                  results, api=endpoint.api)
-        rejected = gate.baseline_errors(cases, record)
+        rejected = gate.baseline_errors(cases, record, catalog=catalog_names)
         if rejected:
             print("judge_trigger_evals: the run's failures cannot be represented in "
                   "the accepted baseline schema (typically transport errors or "

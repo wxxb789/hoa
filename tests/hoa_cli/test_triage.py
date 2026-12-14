@@ -1,0 +1,386 @@
+"""Offline tests for `hoa triage unfettered` (strictly read-only candidate triage)."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from hoa_cli.cli import main
+from hoa_cli.triage.unfettered import BUCKETS, SCHEMA_VERSION, triage_unfettered
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _snapshot_tree(root: Path) -> dict[str, tuple[str, int]]:
+    snap: dict[str, tuple[str, int]] = {}
+    if not root.exists():
+        return snap
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if path.is_file():
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            snap[rel] = (digest, path.stat().st_mtime_ns)
+        else:
+            snap[rel + "/"] = ("DIR", 0)
+    return snap
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+class _DecisionStubHandler(BaseHTTPRequestHandler):
+    def log_message(self, *_args) -> None:
+        pass
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.requests.append((self.path, body))
+        state = json.loads(body["input"])
+        name = state["candidate"]["name"]
+        if name == "refuse-candidate":
+            reply = {"model": "stub-decider", "answers": [{"type": "refusal", "name": "triage_bucket"}]}
+        else:
+            choice = "harvest-merge" if name == "brand-new-quantum-widget" else "superseded"
+            reply = {
+                "model": "stub-decider",
+                "answers": [
+                    {
+                        "name": "triage_bucket",
+                        "type": "choice",
+                        "choice": choice,
+                        "confidence": 0.91,
+                        "probabilities": [{"value": choice, "probability": 0.91}],
+                    }
+                ],
+            }
+        raw = json.dumps(reply).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+class TriageUnfetteredTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(TemporaryDirectory()))
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self._build_fixture_repo(self.repo)
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("HOA_", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "TYPESAFE_API_KEY"))
+        }
+        self.enterContext(patch.dict(os.environ, {**env, "XDG_CONFIG_HOME": str(self.tmp / "xdg")}, clear=True))
+
+    def _build_fixture_repo(self, repo: Path) -> None:
+        _write(
+            repo / "skills" / "engineering" / "package-release-audit" / "SKILL.md",
+            (
+                "---\n"
+                "name: package-release-audit\n"
+                "description: Cut versioned npm package releases, verify changelog tags, and check registry serving.\n"
+                "---\n"
+                "# Package Release Audit\n"
+                "## Pre-release Checklist\n"
+                "## Registry Verification\n"
+            ),
+        )
+        _write(
+            repo / "hermes-skills" / "hermes-models" / "SKILL.md",
+            (
+                "---\n"
+                "name: hermes-models\n"
+                "description: Configure Hermes model providers, relay endpoints, API keys, and routing pins.\n"
+                "---\n"
+                "# Hermes Models\n"
+                "## Provider Configuration\n"
+                "## Route Verification\n"
+            ),
+        )
+        _write(
+            repo / "catalog" / "external-skills.yaml",
+            (
+                "schema_version: 1\n"
+                "sources:\n"
+                "  ce:\n"
+                "    repo: example/ce\n"
+                "    branch: main\n"
+                "    submodule: ref/ce\n"
+                "    skill_root: skills\n"
+                "    install_source: example/ce\n"
+                "    include:\n"
+                "      ce-code-review: 'Structured multi-lens code review before shipping.'\n"
+                "  checked:\n"
+                "    repo: example/checked\n"
+                "    branch: main\n"
+                "    submodule: ref/checked\n"
+                "    skill_root: skills\n"
+                "    install_source: example/checked\n"
+                "    include:\n"
+                "      grilling: 'Relentless pre-build interview to stress-test plans.'\n"
+            ),
+        )
+        _write(
+            repo / "ref" / "checked" / "skills" / "grilling" / "SKILL.md",
+            (
+                "---\n"
+                "name: grilling\n"
+                "description: Relentless pre-build interview to stress-test plans and surface hidden edge cases.\n"
+                "---\n"
+                "# Grilling\n"
+                "## Interview Loop\n"
+            ),
+        )
+        # 1. Superseded: nearly identical to curated package-release-audit (same headings & description).
+        _write(
+            repo / "unfettered-skills" / "release-audit-dup" / "SKILL.md",
+            (
+                "---\n"
+                "name: release-audit-dup\n"
+                "description: Cut versioned npm package releases, verify changelog tags, and check registry serving.\n"
+                "metadata:\n"
+                "  hermes:\n"
+                "    tags: [package, release, npm, changelog, registry]\n"
+                "    related_skills: [package-release-audit]\n"
+                "---\n"
+                "# Package Release Audit\n"
+                "## Pre-release Checklist\n"
+                "## Registry Verification\n"
+            ),
+        )
+        # 2. Harvest-merge: overlaps hermes-models but adds several novel headings.
+        _write(
+            repo / "unfettered-skills" / "hermes-model-relay-failover" / "SKILL.md",
+            (
+                "---\n"
+                "name: hermes-model-relay-failover\n"
+                "description: Configure Hermes model providers and relay endpoints with automatic circuit breakers.\n"
+                "metadata:\n"
+                "  hermes:\n"
+                "    tags: [hermes, models, relay, providers, failover]\n"
+                "    related_skills: [hermes-models]\n"
+                "---\n"
+                "# Hermes Model Relay Failover\n"
+                "## Provider Configuration\n"
+                "## Circuit Breaker Cooldown Policy\n"
+                "## Synthetic Canary Probing\n"
+                "## Rollback Telemetry Matrix\n"
+            ),
+        )
+        # 3. Promote: genuinely net-new domain with zero overlap.
+        _write(
+            repo / "unfettered-skills" / "brand-new-quantum-widget" / "SKILL.md",
+            (
+                "---\n"
+                "name: brand-new-quantum-widget\n"
+                "description: Calibrate superconducting cryogenic qubits and measure decoherence spectra.\n"
+                "metadata:\n"
+                "  hermes:\n"
+                "    tags: [cryogenics, qubits, spectroscopy]\n"
+                "---\n"
+                "# Cryogenic Qubit Calibration\n"
+                "## Thermal Baseline\n"
+                "## Pulse Shaping\n"
+            ),
+        )
+        # 4. External overlap: matches manifest-only ce-code-review.
+        _write(
+            repo / "unfettered-skills" / "code-review-duplicate" / "SKILL.md",
+            (
+                "---\n"
+                "name: code-review-duplicate\n"
+                "description: Structured multi-lens code review before shipping changes.\n"
+                "metadata:\n"
+                "  hermes:\n"
+                "    tags: [code, review, shipping, multi-lens]\n"
+                "---\n"
+                "# Code Review\n"
+                "## Multi-lens Checklist\n"
+            ),
+        )
+
+    def _invoke(self, *args: str, expected_rc: int = 0) -> tuple[str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = main([str(a) for a in args])
+        self.assertEqual(rc, expected_rc, err.getvalue())
+        return out.getvalue(), err.getvalue()
+
+    def test_deterministic_classification_schema_and_read_only_guarantee(self) -> None:
+        landing = self.repo / "unfettered-skills"
+        before = _snapshot_tree(landing)
+
+        out_file = self.tmp / "reports" / "triage.json"
+        stdout_a, _ = self._invoke(
+            "triage", "unfettered", "--repo", str(self.repo), "--format", "json", "--out", str(out_file)
+        )
+        stdout_b, _ = self._invoke("triage", "unfettered", "--repo", str(self.repo), "--format", "json")
+
+        # Strict determinism and exact file-to-stdout parity.
+        self.assertEqual(stdout_a, stdout_b)
+        self.assertEqual(out_file.read_text(encoding="utf-8"), stdout_a)
+        # Zero filesystem mutations to unfettered-skills/.
+        self.assertEqual(_snapshot_tree(landing), before)
+
+        payload = json.loads(stdout_a)
+        self.assertEqual(
+            set(payload),
+            {"schema_version", "mode", "read_only", "summary", "candidates"},
+        )
+        self.assertEqual(payload["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(payload["mode"], "deterministic")
+        self.assertIs(payload["read_only"], True)
+
+        summary = payload["summary"]
+        self.assertEqual(summary["total_candidates"], 4)
+        self.assertEqual(
+            summary["reference_counts"],
+            {"curated_skills": 1, "curated_hermes": 1, "external_included": 2},
+        )
+        self.assertEqual(set(summary["buckets"]), set(BUCKETS))
+        self.assertEqual(sum(summary["buckets"].values()), 4)
+
+        by_name = {row["name"]: row for row in payload["candidates"]}
+        self.assertEqual(by_name["brand-new-quantum-widget"]["bucket"], "promote")
+        self.assertEqual(by_name["hermes-model-relay-failover"]["bucket"], "harvest-merge")
+        self.assertEqual(by_name["release-audit-dup"]["bucket"], "superseded")
+        self.assertEqual(by_name["code-review-duplicate"]["bucket"], "superseded")
+        self.assertEqual(by_name["code-review-duplicate"]["top_matches"][0]["name"], "ce-code-review")
+        self.assertEqual(by_name["code-review-duplicate"]["top_matches"][0]["source"], "external:ce")
+        self.assertTrue(by_name["hermes-model-relay-failover"]["signals"]["is_hermes_coupled"])
+        self.assertFalse(by_name["brand-new-quantum-widget"]["signals"]["is_hermes_coupled"])
+
+        expected_candidate_keys = {
+            "name",
+            "path",
+            "bucket",
+            "deterministic_bucket",
+            "rationale",
+            "signals",
+            "top_matches",
+        }
+        expected_signal_keys = {
+            "lines",
+            "bytes",
+            "is_hermes_coupled",
+            "last_modified",
+            "heading_count",
+            "novel_headings_ratio",
+            "top_overlap_score",
+        }
+        expected_match_keys = {
+            "name",
+            "source",
+            "path",
+            "overlap_score",
+            "name_similarity",
+            "keyword_jaccard",
+            "heading_jaccard",
+            "containment",
+        }
+        for row in payload["candidates"]:
+            self.assertEqual(set(row), expected_candidate_keys)
+            self.assertEqual(set(row["signals"]), expected_signal_keys)
+            self.assertLessEqual(len(row["top_matches"]), 3)
+            for match in row["top_matches"]:
+                self.assertEqual(set(match), expected_match_keys)
+
+    def test_markdown_output_and_out_guard_against_unfettered_writes(self) -> None:
+        landing = self.repo / "unfettered-skills"
+        before = _snapshot_tree(landing)
+
+        md_out = self.tmp / "triage.md"
+        stdout, _ = self._invoke(
+            "triage", "unfettered", "--repo", str(self.repo), "--format", "markdown", "--out", str(md_out)
+        )
+        self.assertIn("# Unfettered Skills Triage Report", stdout)
+        self.assertIn("`promote`", stdout)
+        self.assertIn("`harvest-merge`", stdout)
+        self.assertIn("`superseded`", stdout)
+        self.assertIn("`brand-new-quantum-widget`", stdout)
+        self.assertEqual(md_out.read_text(encoding="utf-8"), stdout)
+
+        # Writing --out inside unfettered-skills/ must fail closed.
+        _, err = self._invoke(
+            "triage",
+            "unfettered",
+            "--repo",
+            str(self.repo),
+            "--out",
+            str(landing / "report.md"),
+            expected_rc=2,
+        )
+        self.assertIn("must not write inside unfettered-skills/", err)
+        self.assertEqual(_snapshot_tree(landing), before)
+
+    def test_optional_decision_model_delegation_and_refusal_fallback(self) -> None:
+        _write(
+            self.repo / "unfettered-skills" / "refuse-candidate" / "SKILL.md",
+            "---\nname: refuse-candidate\ndescription: Distinct robotics telemetry calibration.\n---\n# Telemetry\n",
+        )
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _DecisionStubHandler)
+        server.requests = []
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=5)))
+
+        # Unconfigured --use-decision-model exits 2 cleanly.
+        _, err = self._invoke(
+            "triage", "unfettered", "--repo", str(self.repo), "--use-decision-model", expected_rc=2
+        )
+        self.assertIn("HOA_TRIAGE_BASE_URL", err)
+
+        stdout, _ = self._invoke(
+            "triage",
+            "unfettered",
+            "--repo",
+            str(self.repo),
+            "--format",
+            "json",
+            "--use-decision-model",
+            "--base-url",
+            f"http://127.0.0.1:{server.server_port}/v1",
+            "--model",
+            "stub-decider",
+        )
+        payload = json.loads(stdout)
+        self.assertEqual(payload["mode"], "decision-model")
+        self.assertEqual(len(server.requests), 5)
+        by_name = {row["name"]: row for row in payload["candidates"]}
+        # Stub overrode brand-new-quantum-widget -> harvest-merge while preserving deterministic_bucket.
+        self.assertEqual(by_name["brand-new-quantum-widget"]["deterministic_bucket"], "promote")
+        self.assertEqual(by_name["brand-new-quantum-widget"]["bucket"], "harvest-merge")
+        self.assertEqual(by_name["brand-new-quantum-widget"]["decision_model"]["bucket"], "harvest-merge")
+        # Refusal falls back cleanly to deterministic_bucket and records the refusal honestly.
+        self.assertEqual(by_name["refuse-candidate"]["bucket"], by_name["refuse-candidate"]["deterministic_bucket"])
+        self.assertEqual(by_name["refuse-candidate"]["decision_model"]["error"], "model_refusal")
+
+    def test_real_repo_read_only_smoke(self) -> None:
+        report = triage_unfettered(REPO_ROOT, top_matches_limit=3)
+        self.assertEqual(report["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(report["mode"], "deterministic")
+        self.assertIs(report["read_only"], True)
+        self.assertGreater(report["summary"]["total_candidates"], 0)
+        self.assertGreater(report["summary"]["reference_counts"]["curated_skills"], 0)
+        self.assertGreater(report["summary"]["reference_counts"]["external_included"], 0)
+        for item in report["candidates"]:
+            self.assertIn(item["bucket"], BUCKETS)
+            self.assertIn(item["deterministic_bucket"], BUCKETS)
+
+
+if __name__ == "__main__":
+    unittest.main()

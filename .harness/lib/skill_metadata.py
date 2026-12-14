@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import yaml
 from yaml.nodes import MappingNode, ScalarNode
@@ -14,6 +15,29 @@ from yaml.nodes import MappingNode, ScalarNode
 REVISION = re.compile(r"[1-9][0-9]*")
 STRING = "tag:yaml.org,2002:str"
 MAPPING = "tag:yaml.org,2002:map"
+
+
+def extract_frontmatter(text: str, *, allow_bom: bool = False) -> str:
+    """Return raw YAML frontmatter between opening and closing `---` lines.
+
+    Raises ValueError('missing frontmatter opening ---') or
+    ValueError('missing frontmatter closing ---') on malformed delimiters.
+    """
+    if allow_bom and text.startswith("\ufeff"):
+        text = text[1:]
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
+        raise ValueError("missing frontmatter opening ---")
+    for index, line in enumerate(lines[1:], start=1):
+        if line.rstrip("\r\n") == "---":
+            return "".join(lines[1:index])
+    raise ValueError("missing frontmatter closing ---")
+
+
+def parse_frontmatter(text: str, *, allow_bom: bool = False) -> tuple[str, Any]:
+    """Extract and safe-load YAML frontmatter as (frontmatter_text, parsed_data)."""
+    frontmatter = extract_frontmatter(text, allow_bom=allow_bom)
+    return frontmatter, yaml.safe_load(frontmatter)
 
 
 def _frontmatter(text: str, source: Path) -> tuple[str, int]:

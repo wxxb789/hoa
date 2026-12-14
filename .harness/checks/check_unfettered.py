@@ -44,6 +44,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
         sys.path.insert(0, str(_p))
 
 from feed_host import FEED_HOST  # noqa: E402
+import skill_metadata as sm  # noqa: E402
 from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
@@ -458,15 +459,6 @@ def _scan_findings(root: Path, inside: list[Entry]) -> list[str]:
 # ---------------------------------------------------------------------------
 # Shape and collisions
 
-def _frontmatter(text: str) -> str:
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n") != "---":
-        raise ValueError("missing frontmatter opening ---")
-    for index, line in enumerate(lines[1:], start=1):
-        if line.rstrip("\r\n") == "---":
-            return "".join(lines[1:index])
-    raise ValueError("missing frontmatter closing ---")
-
 
 def _frontmatter_findings(root: Path, path: str, object_id: str,
                           directory: str, *, data: bytes | None = None) -> list[str]:
@@ -481,7 +473,7 @@ def _frontmatter_findings(root: Path, path: str, object_id: str,
     except UnicodeDecodeError:
         return [f"{display}: SKILL.md is not valid UTF-8"]
     try:
-        frontmatter = _frontmatter(text)
+        frontmatter = sm.extract_frontmatter(text)
     except ValueError as error:
         return [f"{display}: {error}"]
     try:

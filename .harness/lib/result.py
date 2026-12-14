@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 import yaml
 
-from lib import skill_paths
+from lib import skill_metadata, skill_paths
 from lib.proc import (
     CmdOutcome,
     MAX_LINES_PER_CHECK,
@@ -45,20 +45,6 @@ class ParsedFrontmatter:
     frontmatter_error: str | None
     data: Any
     yaml_error: str | None
-
-
-def _extract_frontmatter(text: str) -> str:
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n") != "---":
-        raise ValueError("missing frontmatter opening ---")
-    end = 0
-    for index, line in enumerate(lines[1:], start=1):
-        if line.rstrip("\r\n") == "---":
-            end = index
-            break
-    if not end:
-        raise ValueError("missing frontmatter closing ---")
-    return "".join(lines[1:end])
 
 
 class CheckContext:
@@ -156,7 +142,7 @@ class CheckContext:
         raw_bytes = skill_md.read_bytes()
         text = raw_bytes.decode("utf-8", errors="replace")
         try:
-            fm_text = _extract_frontmatter(text)
+            fm_text = skill_metadata.extract_frontmatter(text)
         except ValueError as err:
             return ParsedFrontmatter(raw_bytes, text, None, str(err), None, None)
         try:

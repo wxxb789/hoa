@@ -49,13 +49,14 @@ The original published scores use the original labels and denominators.
 See the [H1 routing follow-up](results/2026-11-21-h1-routing-followup.md) for
 the single post-tuning holdout comparison and matched-denominator results.
 
-For model selection, configure `DISTINCTIVENESS_BASE_URL` (API root such as
-`https://example.invalid/v1`), `DISTINCTIVENESS_MODEL`, and
-`DISTINCTIVENESS_API_KEY`; the tool uses the OpenAI-compatible
+For model selection, configure `HOA_EVALS_DISTINCTIVENESS_BASE_URL` (API root such as
+`https://example.invalid/v1`), `HOA_EVALS_DISTINCTIVENESS_MODEL`, and
+`HOA_EVALS_DISTINCTIVENESS_API_KEY` (legacy `DISTINCTIVENESS_*` variables are
+accepted as deprecated fallbacks); the tool uses the OpenAI-compatible
 `/chat/completions` API. Alternatively, pass `--pi-models PATH --pi-provider NAME`
 to read a named provider's `baseUrl`, `apiKey` (literal, environment name,
 `$VAR` or `${VAR}`), and sole model ID. Environment variables override the
-provider fields; set `DISTINCTIVENESS_MODEL` if the provider lists multiple
+provider fields; set `HOA_EVALS_DISTINCTIVENESS_MODEL` if the provider lists multiple
 models. No credential commands are executed. Pass only a trusted endpoint:
 each request and the visible listing are sent to it.
 
@@ -95,7 +96,8 @@ Model results can vary even at temperature zero.
 Use uv with Python 3.13 or newer and a native executable, not a batch shim.
 Screening defaults to Pi (tested with 1.5.2) and `--thinking max`.
 A Pi run needs its provider and model: pass `--pi-provider <provider>` and
-`--model <model>`, set `HOA_EVAL_PI_PROVIDER` and `HOA_EVAL_PI_MODEL`, or pass
+`--model <model>`, set `HOA_EVALS_PI_PROVIDER` and `HOA_EVALS_PI_MODEL` (legacy
+`HOA_EVAL_PI_*` variables fall back with a deprecation warning), or pass
 `--model <provider>/<model>` so the provider comes from the model id. Only an
 explicit provider keeps `--model` as that provider's model id, so a namespaced
 id such as `org/model` stays intact; repeat the prefix for an id that starts
@@ -182,7 +184,7 @@ credentials to a root-only file in WSL. The runner checks the credentials and
 the requested provider/model against the provisioned ones, so report redaction
 cannot use stale credentials and a run cannot target a model setup did not copy.
 Rerun setup to refresh credentials or repair the installation. Use the same
-`--wsl-distro`, `--pi-provider`, and `--model` (or `HOA_EVAL_PI_*` on both
+`--wsl-distro`, `--pi-provider`, and `--model` (or `HOA_EVALS_PI_*` on both
 commands) on setup and runs to select
 another Ubuntu 24.04 instance. Neither command changes global WSL settings.
 On non-Windows systems both commands skip without running Pi.

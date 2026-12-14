@@ -40,6 +40,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import generate_index as gi
+import skill_metadata as sm
 import skill_paths
 from lib.result import CheckContext, CheckResult, ParsedFrontmatter
 
@@ -49,20 +50,6 @@ CATEGORIES = ("engineering", "productivity", "research-writing", "skill-authorin
 HIDDEN = "disable-model-invocation"
 DESCRIPTION_MAX = 1024
 VISIBLE_DESCRIPTION_MAX = 350
-
-
-def _frontmatter(text: str) -> str:
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].rstrip("\r\n") != "---":
-        raise ValueError("missing frontmatter opening ---")
-    end = 0
-    for index, line in enumerate(lines[1:], start=1):
-        if line.rstrip("\r\n") == "---":
-            end = index
-            break
-    if not end:
-        raise ValueError("missing frontmatter closing ---")
-    return "".join(lines[1:end])
 
 
 def _visibility(skill_md: Path, data: dict) -> list[str]:
@@ -112,7 +99,7 @@ def check_skill(
         except OSError as error:
             return [f"{skill_md}: cannot read ({error})"]
         try:
-            frontmatter = _frontmatter(text)
+            frontmatter = sm.extract_frontmatter(text)
         except ValueError as error:
             return [f"{skill_md}: {error}"]
         try:
@@ -276,8 +263,7 @@ def check_dead_references(
                 if not skill_md.is_file() or _alias(skill_md):
                     continue
                 try:
-                    fm = _frontmatter(skill_md.read_text(encoding="utf-8"))
-                    data = yaml.safe_load(fm)
+                    _, data = sm.parse_frontmatter(skill_md.read_text(encoding="utf-8"))
                 except (OSError, ValueError, yaml.YAMLError):
                     continue
                 desc = data.get("description") if isinstance(data, dict) else None
