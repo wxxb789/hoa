@@ -47,22 +47,16 @@ def _normalize_probe_path(raw: str) -> tuple[str, str] | None:
     return None
 
 
-def probe_drives(extra_files: str | list[str] | tuple[str, ...] | None = None) -> dict[str, str]:
+def probe_drives(
+    extra_files: str | list[str] | tuple[str, ...] | dict[str, str] | None = None,
+) -> dict[str, str]:
     """Return Windows DrvFs {mount_root: probe_file} pairs dynamically without personal drive literals."""
     drives = {"/mnt/c": "/mnt/c/Windows/win.ini"}
-    forwarded = os.environ.get("HOA_WSL_PROBE_DRIVES", "").strip()
-    if forwarded:
-        try:
-            parsed = json.loads(forwarded)
-        except json.JSONDecodeError:
-            parsed = {}
-        if isinstance(parsed, dict):
-            for value in parsed.values():
-                if isinstance(value, str) and (norm := _normalize_probe_path(value)):
-                    drives[norm[0]] = norm[1]
     candidates: list[str] = []
     if isinstance(extra_files, str):
         candidates.append(extra_files)
+    elif isinstance(extra_files, dict):
+        candidates.extend(item for item in extra_files.values() if isinstance(item, str))
     elif extra_files:
         candidates.extend(item for item in extra_files if isinstance(item, str))
     env_file = os.environ.get("HOA_WSL_PROBE_FILE", "").strip()
@@ -145,7 +139,7 @@ def read_byte(path):
         file.read(1)
 
 
-def boundary(uid):
+def boundary(uid, drives=None):
     # A filesystem allowlist, not a check for only the two usual drive letters.
     # In particular reject recursive binds of DrvFs or the WSL /init host bridge.
     fs_types = {line.split(" - ", 1)[1].split()[0]
@@ -158,7 +152,7 @@ def boundary(uid):
             or not blocked("/mnt", os.listdir)):
         raise PermissionError(BOUNDARY)
     proof = []
-    for drive, file in probe_drives().items():
+    for drive, file in probe_drives(extra_files=drives).items():
         if not blocked(drive, os.listdir) or not blocked(file, read_byte):
             raise PermissionError(BOUNDARY)
         proof.append(f"{drive}: list denied; file read denied")
@@ -200,14 +194,29 @@ def _child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return merged
 
 
+def _read_inside_stdin():
+    try:
+        raw = sys.stdin.read()
+    except OSError:
+        return None, None
+    if not raw.strip():
+        return None, None
+    payload = json.loads(raw)
+    if isinstance(payload, dict) and ("probe_drives" in payload or "request" in payload):
+        return payload.get("probe_drives"), payload.get("request")
+    return None, payload
+
+
 def inside(operation, uid):
-    proof = boundary(uid)
+    # Consume stdin once before boundary verification so host probe paths never sit in environ or argv.
+    drives, request = _read_inside_stdin()
+    proof = boundary(uid, drives) if drives is not None else boundary(uid)
+    del drives
     if operation == "--probe":
         return {"uid": uid, "drives": proof}
     if operation == "--check":
         version = subprocess.check_output([PI, "--version"], text=True, env=_child_env()).strip()
         return {"version": version}
-    request = json.load(sys.stdin)
     try:
         # JSON stdout is the ephemeral session log. No Pi profile sessions are retained.
         with tempfile.TemporaryFile() as events:
@@ -277,7 +286,6 @@ def supervise(operation):
         command += ["--tmpfs", "/usr/lib/wsl", "--tmpfs", "/usr/lib/modules"]
         env = {"HOME": str(TRIAL / "home"), "USER": USER, "LOGNAME": USER, "SHELL": "/bin/bash",
                "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PI_TELEMETRY": "0", "TMPDIR": "/tmp",
-               "HOA_WSL_PROBE_DRIVES": json.dumps(probe_drives(config.get("probe_files")), sort_keys=True),
                "PI_CODING_AGENT_DIR": str(TRIAL / "home/.pi/agent"),
                "PI_CODING_AGENT_SESSION_DIR": str(TRIAL / "home/.pi/sessions")}
         for key, name in {"CONFIG_HOME": "config", "CACHE_HOME": "cache", "DATA_HOME": "data",
@@ -291,9 +299,11 @@ def supervise(operation):
         for key, value in env.items():
             command += ["--setenv", key, value]
         command += ["--chdir", str(TRIAL / "work"), PYTHON, "-I", "/supervisor.py", "--inside", operation, str(uid)]
+        inside_payload = {"probe_drives": probe_drives(config.get("probe_files"))}
         if operation == "--trial":
             request["env"] = config["env"]
-        proc = subprocess.run(command, input=json.dumps(request), text=True, capture_output=True,
+            inside_payload["request"] = request
+        proc = subprocess.run(command, input=json.dumps(inside_payload), text=True, capture_output=True,
                               timeout=request["timeout"] + 10 if operation == "--trial" else 20)
         if proc.returncode:
             raise PermissionError(BOUNDARY)

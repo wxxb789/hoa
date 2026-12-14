@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
 import { open, realpath, stat, type FileHandle } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { EventStats, FollowRunOutput, RunEvent, RunPath } from "../shared/runs";
 import { MAX_TAIL_LINES, runLineageSchema } from "../shared/runs";
 import { applyEventLine, asRecord, createCounters, snapshotCounters } from "./events";
@@ -783,16 +783,19 @@ function isWithinRealDir(realDir: string, realPath: string): boolean {
 }
 
 /**
- * Resolve a run-directory file and confirm its real target stays strictly inside the run directory.
- * Returns `null` when either path does not exist or a symlink escapes `dir`.
+ * Resolve a run-directory file against the originally bound canonical `boundDir`.
+ * Rejects the read when `boundDir` itself was replaced/retargeted to a different realpath
+ * or when the target file resolves outside `boundDir`.
  */
-async function resolveContainedFile(dir: string, name: string): Promise<string | null> {
-  const candidate = join(dir, name);
-  const [realDir, realFile] = await Promise.all([
-    realpath(dir).catch(() => null),
+async function resolveContainedFile(boundDir: string, name: string): Promise<string | null> {
+  const expectedDir = resolve(boundDir);
+  const candidate = join(expectedDir, name);
+  const [currentRealDir, realFile] = await Promise.all([
+    realpath(expectedDir).catch(() => null),
     realpath(candidate).catch(() => null),
   ]);
-  if (!realDir || !realFile || !isWithinRealDir(realDir, realFile)) return null;
+  if (!currentRealDir || currentRealDir !== expectedDir) return null;
+  if (!realFile || !isWithinRealDir(expectedDir, realFile)) return null;
   return realFile;
 }
 

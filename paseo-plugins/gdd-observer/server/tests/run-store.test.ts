@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { followRun, listRuns, runPaths } from "../../shared/runs";
 import { createLivenessProbe, type LivenessProbe, type PidVerdict } from "../liveness";
 import { createRunStore, type StoreConfig } from "../run-store";
+import { createRunFileReader } from "../run-store-reader";
 
 const DATE = "2026-11-14";
 const STARTED = "2026-11-14T00:00:00+00:00";
@@ -621,6 +622,52 @@ describe("run store", () => {
       }
     } finally {
       await rm(symlinkedRoot, { recursive: true, force: true });
+      await rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects reads when a previously bound run directory is replaced with a symlink/junction", async () => {
+    const runDir = await writeRun("retargeted-run", {
+      "state.json": JSON.stringify({ name: "legit-run", state: "done" }),
+      "answer.md": "legit answer\n",
+      "events.ndjson": event({ type: "turn_end" }),
+    });
+    const boundRealDir = await realpath(runDir);
+    const dirStat = await stat(boundRealDir);
+    const outsideDir = await mkdtemp(join(tmpdir(), "gdd-observer-retarget-"));
+    await writeFile(
+      join(outsideDir, "state.json"),
+      JSON.stringify({ name: "SECRET-RETARGETED", state: "done" }),
+      "utf8",
+    );
+    await writeFile(join(outsideDir, "answer.md"), "SECRET-RETARGETED-ANSWER\n", "utf8");
+    await writeFile(join(outsideDir, "events.ndjson"), event({ type: "turn_end" }), "utf8");
+
+    const reader = createRunFileReader(undefined, () => 0);
+    try {
+      // Before retargeting, reads against the bound canonical directory succeed
+      const beforeFiles = await reader.readFiles(boundRealDir, DATE, "retargeted-run", dirStat);
+      expect(beforeFiles.state.present).toBe(true);
+      expect(beforeFiles.state.values.name).toBe("legit-run");
+      expect((await reader.readTails(boundRealDir, 5)).answerTail).toBe("legit answer");
+
+      // Replace the bound run directory with a symlink/junction to an outside directory
+      await rm(boundRealDir, { recursive: true, force: true });
+      await symlink(outsideDir, boundRealDir, process.platform === "win32" ? "junction" : "dir");
+
+      const afterFiles = await reader.readFiles(boundRealDir, DATE, "retargeted-run", dirStat);
+      expect(afterFiles.state.present).toBe(false);
+      expect(afterFiles.state.values.name).not.toBe("SECRET-RETARGETED");
+      expect(afterFiles.answer.exists).toBe(false);
+
+      const afterTails = await reader.readTails(boundRealDir, 5);
+      expect(afterTails.answerTail).toBeNull();
+      expect(afterTails.events).toEqual([]);
+
+      const afterPaths = await reader.readPaths(boundRealDir);
+      expect(afterPaths.every((p) => !p.exists)).toBe(true);
+    } finally {
+      await rm(boundRealDir, { recursive: true, force: true });
       await rm(outsideDir, { recursive: true, force: true });
     }
   });
