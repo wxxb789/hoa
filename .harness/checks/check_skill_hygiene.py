@@ -4,12 +4,12 @@ Checks every curated skill package under `skills/` and `hermes-skills/`:
   1. No hardcoded forbidden repo-internal scratch/temp/worktree paths
      (`.tmp-artifacts/`, `.scratch/`, `.claude/worktrees/`) in `SKILL.md` or
      `references/*.md` (explicitly allowlisted legacy skills excepted with a reason).
-  2. `SKILL.md` line and byte budgets (default caps: 180 lines, 12,288 bytes) so
+  2. `SKILL.md` line and byte budgets (default caps: 180 lines, 16,384 bytes) so
      curated skills stay concise and never drift into unbounded prose bloat.
 
 Usage:
     uv run python .harness/checks/check_skill_hygiene.py
-    uv run python .harness/checks/check_skill_hygiene.py --root <path> --max-lines 180 --max-bytes 12288
+    uv run python .harness/checks/check_skill_hygiene.py --root <path> --max-lines 180 --max-bytes 16384
 
 Exit codes: 0 clean, 1 hygiene violation(s), 2 CLI/IO error.
 """

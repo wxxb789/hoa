@@ -121,16 +121,16 @@ Ports (`platforms.api_server.extra.port`) must differ per profile — never alig
 ## Pitfalls seen in practice
 
 - **Dotted model ids lose their declared value under both naive writes.** An unescaped
-  `providers.local-openai.models.grok-4.6.context_length` path splits into a phantom nested mapping
-  (`grok-4: {6: {context_length: ...}}`) nothing reads; escaping the dots for the shell stores a
-  dot-escaped key (`grok\-4.6:`) that `get_custom_provider_context_length(model, base_url)` **also never
+  `providers.<p>.models.model-v1.2.context_length` path splits into a phantom nested mapping
+  (`model-v1: {2: {context_length: ...}}`) nothing reads; escaping the dots for the shell stores a
+  dot-escaped key (`model\-v1\.2:`) that `get_custom_provider_context_length(model, base_url)` **also never
   matches** — it returns `None` and the runtime silently takes the catalog value (or the 256,000 default
   when the catalog has none). Declare these entries by editing the YAML directly with plain dotted keys,
   then prove the value with the resolver helper. A live `hermes chat -m <id>` is a **false** verification:
   the call succeeds off the catalog even while the declared value is inert.
 - **A profile's provider set is smaller than root's.** Pinning a profile to `custom:<provider>` that only root
-  defines fails at call time. Check the profile's provider list first; pin to what it has (e.g. chat-completions
-  `local-chat` + a Gemini flash) instead of importing root's pin.
+  defines fails at call time. Check the profile's provider list first; pin to what it has (e.g. a
+  chat-completions provider + vision-capable model) instead of importing root's pin.
 - **`auto` auxiliary routing can silently pick the wrong transport.** Doctor green ≠ working. Probe with a real
   input of the modality in question.
 - **A per-profile cron store is invisible from root.** Each home has its own `cron/jobs.json`; auditing only

@@ -147,6 +147,48 @@ class WorkspacePathsTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 2)
             self.assertIn("unknown template variable", proc.stderr)
 
+    def test_env_isolation_and_windows_cache_state_separation(self) -> None:
+        sys.path.insert(0, str(HARNESS_DIR / "shared"))
+        import workspace_paths  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "demo"
+            repo.mkdir()
+            fake_home = root / "fake-home"
+            local_app = root / "local-app"
+
+            # Injected HOME is respected without reading process Path.home()
+            cfg_home = workspace_paths.workspace_config_path(env={"HOME": str(fake_home)})
+            self.assertEqual(cfg_home, fake_home / ".config" / "hoa" / "workspace.yaml")
+
+            # Injected USERPROFILE fallback is respected when HOME is absent
+            cfg_up = workspace_paths.workspace_config_path(env={"USERPROFILE": str(fake_home)})
+            self.assertEqual(cfg_up, fake_home / ".config" / "hoa" / "workspace.yaml")
+
+            # On Windows with LOCALAPPDATA, cache and state resolve to distinct subdirectories
+            resolved = workspace_paths.resolve_all(
+                repo=repo,
+                slug="s1",
+                env={"HOME": str(fake_home), "LOCALAPPDATA": str(local_app)},
+                config_root=root / "cfg",
+            )
+            if os.name == "nt":
+                self.assertEqual(
+                    Path(resolved["scratch"].value),
+                    local_app / "cache" / "hoa" / "scratch" / "demo" / "s1",
+                )
+                self.assertEqual(Path(resolved["state"].value), local_app / "state" / "gdd")
+            else:
+                self.assertEqual(
+                    Path(resolved["scratch"].value),
+                    fake_home / ".cache" / "hoa" / "scratch" / "demo" / "s1",
+                )
+                self.assertEqual(
+                    Path(resolved["state"].value),
+                    fake_home / ".local" / "state" / "gdd",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

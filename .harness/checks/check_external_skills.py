@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -45,6 +46,22 @@ from lib.result import CheckContext, CheckResult  # noqa: E402
 ROOT = HARNESS_DIR.parent
 DEFAULT_MANIFEST = ROOT / "catalog" / "external-skills.yaml"
 REQUIRED_SOURCE_KEYS = ("repo", "branch", "submodule", "skill_root", "install_source")
+_SIBLING_REF_RE = re.compile(
+    r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)"
+)
+_PLACEHOLDER_RE = re.compile(r"[<>*]|\.\.\.")
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def _clean_ref_tail(token: str) -> str:
+    cleaned = token.split("#", 1)[0].split("?", 1)[0]
+    if cleaned.endswith("..."):
+        cleaned = cleaned[:-3]
+    while cleaned and cleaned[-1] in ".,;:":
+        if cleaned.endswith("..") and (len(cleaned) == 2 or cleaned[-3] == "/"):
+            break
+        cleaned = cleaned[:-1]
+    return cleaned
 
 
 class ManifestError(ValueError):
@@ -209,6 +226,97 @@ def diff_source(
     return new_skills, stale_skills
 
 
+def is_submodule_checked_out(submodule_dir: Path, skill_root: str) -> bool:
+    """Return True when the pinned upstream submodule is initialized and contains skill_root."""
+    return (
+        submodule_dir.is_dir()
+        and any(submodule_dir.iterdir())
+        and (submodule_dir / skill_root).is_dir()
+    )
+
+
+def _format_closure_coverage(checked: list[str], skipped: list[str]) -> str:
+    total = len(checked) + len(skipped)
+    if not skipped:
+        return f"closures verified: {len(checked)}/{total}"
+    return (
+        f"closures verified: {len(checked)}/{total} "
+        f"(skipped uninitialized: {', '.join(skipped)})"
+    )
+
+
+def check_include_closures(
+    submodule_dir: Path, source_name: str, spec: dict[str, Any]
+) -> list[str]:
+    """Verify every `../<sibling>/<target>` in included skills resolves to an included sibling and existing target."""
+    if not is_submodule_checked_out(submodule_dir, spec["skill_root"]):
+        return []
+    base = submodule_dir / spec["skill_root"]
+    included = spec.get("include") or {}
+    included_dirs = {Path(skill).name: (base / skill) for skill in included}
+    errors: list[str] = []
+    for skill in sorted(included):
+        skill_dir = base / skill
+        if not skill_dir.is_dir():
+            continue
+        for md in sorted(skill_dir.rglob("*.md")):
+            if not md.is_file():
+                continue
+            rel_parent = md.parent.relative_to(skill_dir)
+            depth = 0 if rel_parent == Path(".") else len(rel_parent.parts)
+            text = md.read_text(encoding="utf-8", errors="replace")
+            fence_char = ""
+            fence_len = 0
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                fm = _FENCE_RE.match(line)
+                if fm:
+                    marker = fm.group(1)
+                    if not fence_char:
+                        fence_char, fence_len = marker[0], len(marker)
+                        continue
+                    if marker[0] == fence_char and len(marker) >= fence_len:
+                        fence_char, fence_len = "", 0
+                        continue
+                if fence_char:
+                    continue
+                for match in _SIBLING_REF_RE.finditer(line):
+                    ups = match.group(1).count("../")
+                    if ups != depth + 1:
+                        continue
+                    sibling = match.group(2)
+                    raw_tail = match.group(3)
+                    tail = _clean_ref_tail(raw_tail)
+                    if (
+                        sibling == Path(skill).name
+                        or _PLACEHOLDER_RE.search(sibling)
+                        or _PLACEHOLDER_RE.search(raw_tail)
+                    ):
+                        continue
+                    rel_md = md.relative_to(skill_dir).as_posix()
+                    if sibling not in included_dirs:
+                        errors.append(
+                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                            f"broken sibling closure references excluded/missing '../{sibling}/'"
+                        )
+                        continue
+                    sibling_root = included_dirs[sibling].resolve()
+                    target = (sibling_root / tail).resolve() if tail else sibling_root
+                    try:
+                        target.relative_to(sibling_root)
+                    except ValueError:
+                        errors.append(
+                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                            f"broken sibling target '../{sibling}/{tail}' escapes sibling directory"
+                        )
+                        continue
+                    if not target.exists():
+                        errors.append(
+                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                            f"broken sibling target '../{sibling}/{tail}' not found"
+                        )
+    return errors
+
+
 def render_install_commands(data: dict[str, Any], *, agent: str | None = None, global_install: bool = True) -> list[str]:
     """Render deterministic `npx skills add` commands for all included skills."""
     commands: list[str] = []
@@ -300,8 +408,20 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     drift: dict[str, tuple[list[str], list[str]]] = {}
+    closure_errors: list[str] = []
     checked: list[str] = []
     skipped: list[str] = []
+    checked_closures: list[str] = []
+    skipped_closures: list[str] = []
+
+    for source_name in sorted(selected):
+        spec = sources[source_name]
+        sub_dir = args.root / spec["submodule"]
+        if is_submodule_checked_out(sub_dir, spec["skill_root"]):
+            checked_closures.append(source_name)
+            closure_errors.extend(check_include_closures(sub_dir, source_name, spec))
+        else:
+            skipped_closures.append(source_name)
 
     if args.check_upstream or args.github or args.require_checked_out:
         for source_name in sorted(selected):
@@ -340,11 +460,14 @@ def main(argv: list[str] | None = None) -> int:
         for name, spec in sorted(sources.items())
     }
     summary = {
-        "ok": not drift,
+        "ok": not drift and not closure_errors,
         "sources": source_counts,
         "checked_upstream": checked,
         "skipped_uninitialized": skipped,
+        "closures_verified": checked_closures,
+        "closures_skipped_uninitialized": skipped_closures,
         "drift": {k: {"new": v[0], "stale": v[1]} for k, v in sorted(drift.items())},
+        "closure_errors": closure_errors,
     }
 
     if args.json:
@@ -354,14 +477,19 @@ def main(argv: list[str] | None = None) -> int:
             f"{name}={info['include']}in/{info['exclude']}ex"
             for name, info in source_counts.items()
         )
-        print(f"external-skills manifest valid: {totals}")
+        coverage = _format_closure_coverage(checked_closures, skipped_closures)
+        print(f"external-skills manifest valid: {totals}; {coverage}")
         if skipped:
             print(f"notice: skipped uninitialized submodules: {', '.join(skipped)}")
         if drift:
             print("\nUpstream skill drift detected:")
             print(format_triage_table(drift))
+        if closure_errors:
+            print("\nSibling closure errors:", file=sys.stderr)
+            for err in closure_errors:
+                print(f"  {err}", file=sys.stderr)
 
-    return 1 if drift else 0
+    return 1 if (drift or closure_errors) else 0
 
 
 def run(ctx: CheckContext) -> CheckResult:
@@ -371,18 +499,29 @@ def run(ctx: CheckContext) -> CheckResult:
     except ManifestError as exc:
         return CheckResult("FAIL", f"error: {exc}", setup_error=True)
     errors = validate_manifest(data)
+    sources = data.get("sources") or {}
+    checked_closures: list[str] = []
+    skipped_closures: list[str] = []
+    if not errors:
+        for source_name, spec in sorted(sources.items()):
+            sub_dir = ctx.root / spec["submodule"]
+            if not is_submodule_checked_out(sub_dir, spec["skill_root"]):
+                skipped_closures.append(source_name)
+                continue
+            checked_closures.append(source_name)
+            errors.extend(check_include_closures(sub_dir, source_name, spec))
     if errors:
         return CheckResult(
             "FAIL",
             f"external-skills manifest invalid ({len(errors)} error(s))",
             tuple(errors),
         )
-    sources = data["sources"]
     totals = ", ".join(
         f"{name}={len(spec.get('include') or {})}in/{len(spec.get('exclude') or {})}ex"
         for name, spec in sorted(sources.items())
     )
-    return CheckResult("PASS", f"external-skills manifest valid: {totals}")
+    coverage = _format_closure_coverage(checked_closures, skipped_closures)
+    return CheckResult("PASS", f"external-skills manifest valid: {totals}; {coverage}")
 
 
 if __name__ == "__main__":

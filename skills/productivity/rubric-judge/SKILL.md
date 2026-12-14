@@ -12,7 +12,7 @@ description: >-
   rubric optimization.
 disable-model-invocation: true
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "opt-in native decisions, Gemini Decisions, System One, and chat-completions rubric classifier with 10 bundled presets"
@@ -109,7 +109,7 @@ completely unreachable endpoint returns `{"skipped": true}` and exits `0`.
 | `ci-triage` | `symptom` (`choice`), `root_cause_proven` (`predicate`), `triage_priority` (`score`) | CI / test / scheduled-job failure log triage |
 | `tool-risk` | `tier` (`choice`), `out_of_scope` (`predicate`), `blast_radius` (`score`) | PreToolUse / permission hook shadow-mode risk classification |
 | `skill-review` | `bucket` (`choice`: `change`/`verify`/`consider`), `has_direct_contradiction` (`predicate`) | `hoa-skill-review` intake and candidate grading |
-| `memory-curation` | `durability` (`choice`), `relationship` (`choice`) | `distill-memory` pre-write deduplication and noise filtering |
+| `memory-curation` | `durability` (`choice`), `relationship` (`choice`) | Pre-write memory deduplication and noise filtering |
 | `pr-feedback-triage` | `resolution` (`choice`: `resolved_root_cause`/`symptom_patch`/`unaddressed`/`regression_introduced`) | `review-revision-candidates`, `ce-resolve-pr-feedback` |
 | `citation-entailment` | `entailment` (`choice`: `strictly_entailed`/`temporal_or_scope_drift`/`unsupported_extrapolation`/`insufficient_evidence`) | `evidence-boundary-discipline`, `evidence-backed-analytical-writing` |
 | `model-escalation` | `route` (`choice`: `stay_fast_worker`/`escalate_single_reviewer`/`escalate_dual_audit`) | `gdd` review tier routing |

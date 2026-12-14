@@ -37,7 +37,17 @@ from lib.result import CheckContext, CheckResult  # noqa: E402
 DEFAULT_MAX_AGENT_LINES = 180
 DEFAULT_MAX_AGENT_BYTES = 12288
 DEFAULT_AGENT_FILES = ("AGENTS.md", "CLAUDE.md")
-DEFAULT_SCAN_PATHS = ("AGENTS.md", "CLAUDE.md", "README.md", "docs")
+DEFAULT_SCAN_PATHS = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md",
+    "docs",
+    "rules",
+    "prompts",
+    "agents",
+    "workflows",
+    "orchestration",
+)
 CONFIG_FILENAME = ".doc-hygiene.json"
 
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -417,11 +427,19 @@ def _check_doc_citations(
                 if not CODE_PATH_RE.match(token) or PLACEHOLDER_RE.search(token):
                     continue
                 candidate, target_rel = _resolve_relative_target(repo_resolved, path, token)
-                if candidate is None or target_rel is None:
+                if candidate is None:
                     continue
-                # Also accept repo-root-relative citations (e.g. `scripts/foo.py` inside `docs/bar.md`).
-                root_candidate = (repo_resolved / token.lstrip("./")).resolve()
-                if candidate.exists() or root_candidate.exists():
+                if target_rel is None:
+                    missing.append(("broken-code-citation", source_rel, lineno, token, None))
+                    continue
+                # Also accept repo-root-relative citations (e.g. `.harness/check.py` inside `docs/bar.md`).
+                root_candidate = (repo_resolved / token.removeprefix("./")).resolve()
+                root_inside = True
+                try:
+                    root_candidate.relative_to(repo_resolved)
+                except ValueError:
+                    root_inside = False
+                if candidate.exists() or (root_inside and root_candidate.exists()):
                     continue
                 missing.append(("broken-code-citation", source_rel, lineno, token, target_rel))
 
@@ -555,7 +573,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="paths",
         action="append",
         default=None,
-        help="File or directory (relative to --repo) to scan for Markdown citations (repeatable; default: AGENTS.md, CLAUDE.md, README.md, docs)",
+        help="File or directory (relative to --repo) to scan for Markdown citations (repeatable; default: AGENTS.md, CLAUDE.md, README.md, docs, rules, prompts, agents, workflows, orchestration)",
     )
     parser.add_argument(
         "--check-code-citations",

@@ -181,6 +181,22 @@ class CheckDocHygieneTests(unittest.TestCase):
             self.assertEqual(data["findings"][0]["kind"], "broken-code-citation")
             self.assertEqual(data["findings"][0]["target"], "scripts/ghost.py")
 
+    def test_code_citation_preserves_leading_dot_and_rejects_escaping_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / ".harness").mkdir()
+            (root / ".harness" / "check.py").write_text("print('ok')\n", encoding="utf-8")
+            (root / "docs" / "guide.md").write_text(
+                "Dotdir `.harness/check.py`, dot-slash `./.harness/check.py`, escape `../../outside.py`.\n",
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--check-code-citations", "--json")
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            got = [(f["kind"], f["target"]) for f in data["findings"]]
+            self.assertEqual(got, [("broken-code-citation", "../../outside.py")])
+
     def test_allow_gitignored_emits_visible_notice_instead_of_silent_pass(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

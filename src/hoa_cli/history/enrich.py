@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from ..io import iter_jsonl
+from ..io import atomic_write_text, iter_jsonl
 from .redact import RegexPatterns, redact_text
 
 ALLOWED_JOIN_KEYS: frozenset[str] = frozenset(
@@ -409,22 +407,6 @@ def _serialize_jsonl(rows: Iterable[Mapping[str, object]], *, label: str) -> str
         raise ValueError(f"failed to serialize {label}: {exc}") from exc
 
 
-def _atomic_write_text(path: Path, payload: str) -> None:
-    """Atomically write serialized text to ``path`` via sibling temp file + os.replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as dest:
-            dest.write(payload)
-        os.replace(tmp_path, path)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
 def _check_output_aliases(
     spans_path: Path,
     outcomes_path: Path,
@@ -559,9 +541,9 @@ def enrich_history(
         if skeletons_path is not None and skeletons_out_path is not None
         else None
     )
-    _atomic_write_text(out_path, spans_payload)
+    atomic_write_text(out_path, spans_payload)
     if skeletons_out_path is not None and skeletons_payload is not None:
-        _atomic_write_text(skeletons_out_path, skeletons_payload)
+        atomic_write_text(skeletons_out_path, skeletons_payload)
 
     summary: dict[str, int] = {
         "spans_in": len(spans),

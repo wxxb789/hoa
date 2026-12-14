@@ -40,13 +40,12 @@ a `state.json` stuck at `running` is not evidence of a live run — read the `fi
 `stale_recovered` flag.
 
 A run that did not finish cleanly is reconciled by the operator, not resumed on the runner's advice:
-record one `blocked` row carrying the archived result, the outer handle, the delegate run id or saved
-summary, the recorded base and observed HEAD, and the recovery path when one exists. Inspect both
-layers and inventory partial writes before any recovery, and keep the original pre-dispatch scope
-snapshot as the baseline. Do not auto-resume, force-dispatch, run the template's fallback or advance
+record one `blocked` row carrying the archived result, the outer handle,
+the recorded base and observed HEAD, and the recovery path when one exists. Inspect
+and inventory partial writes before any recovery, and keep the original pre-dispatch scope
+snapshot as the baseline. Do not auto-resume, force-dispatch, or advance
 to verify from such a row. Read-only reconciliation does not spend a round; a further attempt is a new
-`gdd.py stage` dispatch that spends a round (or `--over-budget` with the owner's approval), and a
-delegated ce-work run is never resumed.
+`gdd.py stage` dispatch that spends a round (or `--over-budget` with the owner's approval).
 
 ## Phase 8 — reset before the next increment
 

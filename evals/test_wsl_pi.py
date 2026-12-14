@@ -109,7 +109,7 @@ def test_linux_trace_paths_classify_installed_and_external_reads():
     installed = PurePosixPath("/trial/home/.pi/agent/skills/ghc-search/SKILL.md")
     for path, expected in {
         "~/.pi/agent/skills/ghc-search/SKILL.md": "installed-copy-read",
-        "/mnt/q/repos/hoa/skills/research-writing/ghc-search/SKILL.md": "host-skill-read",
+        "/mnt/d/work/hoa/skills/research-writing/ghc-search/SKILL.md": "host-skill-read",
         "C:/Users/operator/.agents/skills/ghc-search/SKILL.md": "host-skill-read",
         "/trial/work/fixture.md": None,
     }.items():
@@ -130,3 +130,121 @@ def test_artifact_copy_never_follows_links_or_reads_special_files(monkeypatch, t
     assert base64.b64decode(wsl_pi.copy_artifact("regular.txt")) == b"safe"
     for path in ("link.txt", "dirlink/regular.txt", "pipe", "oversize.txt", "../regular.txt"):
         assert wsl_pi.copy_artifact(path) is None
+
+
+def test_probe_drives_discovers_env_and_accepts_stdin_forwarded_mapping(monkeypatch):
+    monkeypatch.delenv("HOA_WSL_PROBE_DRIVES", raising=False)
+    monkeypatch.setenv("HOA_WSL_PROBE_FILE", "/mnt/d/example/repo/README.md")
+    drives = wsl_pi.probe_drives()
+    assert drives["/mnt/c"] == "/mnt/c/Windows/win.ini"
+    assert drives["/mnt/d"] == "/mnt/d/example/repo/README.md"
+
+    # Simulate isolated bwrap --clearenv environment where __file__ is /supervisor.py
+    # and probe drives arrive strictly via stdin JSON rather than process env or argv.
+    monkeypatch.delenv("HOA_WSL_PROBE_FILE", raising=False)
+    monkeypatch.setattr(wsl_pi, "__file__", "/supervisor.py")
+    isolated_drives = wsl_pi.probe_drives(extra_files=drives)
+    assert isolated_drives["/mnt/c"] == "/mnt/c/Windows/win.ini"
+    assert isolated_drives["/mnt/d"] == "/mnt/d/example/repo/README.md"
+
+
+def test_supervise_passes_probe_drives_via_stdin_never_env_or_argv(monkeypatch, tmp_path):
+    import io
+    import sys
+    import types
+
+    install_dir = tmp_path / "install"
+    install_dir.mkdir()
+    pw_dir = tmp_path / "home"
+    pw_dir.mkdir()
+    probe_path = "/mnt/d/host/private-repo/README.md"
+    config = {
+        "files": {"settings.json": {"ok": True}},
+        "env": {"API_KEY": "redacted"},
+        "model": "example-provider/example-model",
+        "secrets": [],
+        "probe_files": [probe_path],
+    }
+    (install_dir / "provider.json").write_text(json.dumps(config), encoding="utf-8")
+
+    fake_pwd = types.SimpleNamespace(
+        getpwnam=lambda _user: types.SimpleNamespace(pw_uid=1001, pw_gid=1001, pw_dir=str(pw_dir))
+    )
+    monkeypatch.setitem(sys.modules, "pwd", fake_pwd)
+    monkeypatch.setattr(wsl_pi.os, "getgrouplist", lambda _u, _g: [1001], raising=False)
+    monkeypatch.setattr(wsl_pi.os, "chown", lambda *_a, **_kw: None, raising=False)
+    monkeypatch.setattr(wsl_pi, "INSTALL", install_dir)
+    monkeypatch.setattr(wsl_pi, "system_mounts", lambda: iter(()))
+    monkeypatch.setattr(wsl_pi.shutil, "copyfile", lambda _src, dst: wsl_pi.Path(dst).write_text("nameserver 1.1.1.1\n", encoding="utf-8"))
+
+    captured = []
+
+    def fake_run(cmd, **kwargs):
+        captured.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"version": "1.0.0"}))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        wsl_pi.sys,
+        "stdin",
+        io.StringIO(json.dumps({"secrets": [], "model": "example-provider/example-model"})),
+    )
+
+    result = wsl_pi.supervise("--check")
+    assert result["version"] == "1.0.0"
+    assert len(captured) == 1
+    cmd, kwargs = captured[0]
+    assert "HOA_WSL_PROBE_DRIVES" not in cmd
+    assert all(probe_path not in str(arg) for arg in cmd)
+    assert kwargs.get("env") is None
+    stdin_payload = json.loads(kwargs["input"])
+    assert stdin_payload["probe_drives"]["/mnt/d"] == probe_path
+
+    # Confirm inside() consumes probe_drives from stdin and passes them to boundary().
+    seen_boundary = []
+    monkeypatch.setattr(wsl_pi, "boundary", lambda uid, drives=None: (seen_boundary.append((uid, drives)), ["ok"])[1])
+    monkeypatch.setattr(wsl_pi.sys, "stdin", io.StringIO(kwargs["input"]))
+    probe_res = wsl_pi.inside("--probe", 1001)
+    assert probe_res == {"uid": 1001, "drives": ["ok"]}
+    assert seen_boundary == [(1001, stdin_payload["probe_drives"])]
+
+
+def test_inside_strips_probe_env_from_pi_child_process(monkeypatch):
+    import io
+
+    seen_envs = []
+    monkeypatch.setattr(wsl_pi, "boundary", lambda _uid: {"/mnt/c": "blocked"})
+    monkeypatch.setenv("HOA_WSL_PROBE_DRIVES", json.dumps({"/mnt/d": "/mnt/d/host/secret/README.md"}))
+    monkeypatch.setenv("HOA_WSL_PROBE_FILE", "/mnt/d/host/secret/README.md")
+    monkeypatch.setenv("KEEP_ME", "yes")
+
+    def fake_check_output(cmd, **kwargs):
+        seen_envs.append(("check", kwargs.get("env")))
+        return "1.0.0\n"
+
+    def fake_run(cmd, **kwargs):
+        seen_envs.append(("trial", kwargs.get("env")))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "check_output", fake_check_output)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert wsl_pi.inside("--check", 1001) == {"version": "1.0.0"}
+
+    wire = {
+        "args": ["--offline"],
+        "prompt": "hello",
+        "env": {"FROM_REQUEST": "1", "HOA_WSL_PROBE_DRIVES": "leaked-via-request"},
+        "timeout": 5,
+        "outputs": [],
+    }
+    monkeypatch.setattr(wsl_pi.sys, "stdin", io.StringIO(json.dumps(wire)))
+    result = wsl_pi.inside("--trial", 1001)
+    assert result["exit"] == 0
+    assert len(seen_envs) == 2
+    for label, child_env in seen_envs:
+        assert child_env is not None, label
+        assert "HOA_WSL_PROBE_DRIVES" not in child_env, label
+        assert "HOA_WSL_PROBE_FILE" not in child_env, label
+        assert child_env["KEEP_ME"] == "yes", label
+    assert seen_envs[1][1]["FROM_REQUEST"] == "1"

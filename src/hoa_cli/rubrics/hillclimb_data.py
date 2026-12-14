@@ -4,9 +4,8 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-from hoa_cli.io import read_json, read_jsonl
+from hoa_cli.io import atomic_write_bytes, read_json, read_jsonl
 
 
 def _records(rows: object, source: Path, *, labeled: bool) -> list[dict]:
@@ -86,10 +85,6 @@ def record_step(
         }
         line = json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n"
         if accepted:
-            best_out.parent.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(dir=best_out.parent, delete_on_close=False) as staged:
-                staged.write(candidate_bytes)
-                staged.close()
-                Path(staged.name).replace(best_out)
+            atomic_write_bytes(best_out, candidate_bytes)
         dest.write(line)
     return record

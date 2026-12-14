@@ -83,37 +83,55 @@ def sanitize_slug(raw: str) -> str:
     return cleaned
 
 
+def _env_home(env: Mapping[str, str]) -> Path:
+    home = env.get("HOME", "").strip()
+    if home:
+        return Path(home)
+    profile = env.get("USERPROFILE", "").strip()
+    if profile:
+        return Path(profile)
+    return Path.home()
+
+
+def _expand_user(raw: str, env: Mapping[str, str]) -> Path:
+    if raw == "~":
+        return _env_home(env)
+    if raw.startswith(("~/", "~\\")):
+        return _env_home(env) / raw[2:]
+    return Path(raw).expanduser()
+
+
 def workspace_config_path(*, root: Path | str | None = None, env: Mapping[str, str] | None = None) -> Path:
     """Return `$XDG_CONFIG_HOME/hoa/workspace.yaml` (fallback `~/.config/hoa/workspace.yaml`)."""
     env_map = os.environ if env is None else env
     if root is not None:
-        base = Path(root).expanduser()
+        base = _expand_user(os.fspath(root), env_map)
     else:
         xdg = env_map.get("XDG_CONFIG_HOME", "").strip()
-        base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+        base = _expand_user(xdg, env_map) if xdg else _env_home(env_map) / ".config"
     return base / CONFIG_DIR_NAME / CONFIG_FILE_NAME
 
 
 def _default_xdg_cache(env: Mapping[str, str]) -> Path:
     xdg = env.get("XDG_CACHE_HOME", "").strip()
     if xdg:
-        return Path(xdg).expanduser()
+        return _expand_user(xdg, env)
     if os.name == "nt":
         local_app_data = env.get("LOCALAPPDATA", "").strip()
         if local_app_data:
-            return Path(local_app_data)
-    return Path.home() / ".cache"
+            return Path(local_app_data) / "cache"
+    return _env_home(env) / ".cache"
 
 
 def _default_xdg_state(env: Mapping[str, str]) -> Path:
     xdg = env.get("XDG_STATE_HOME", "").strip()
     if xdg:
-        return Path(xdg).expanduser()
+        return _expand_user(xdg, env)
     if os.name == "nt":
         local_app_data = env.get("LOCALAPPDATA", "").strip()
         if local_app_data:
-            return Path(local_app_data)
-    return Path.home() / ".local" / "state"
+            return Path(local_app_data) / "state"
+    return _env_home(env) / ".local" / "state"
 
 
 def _default_os_temp(env: Mapping[str, str]) -> Path:

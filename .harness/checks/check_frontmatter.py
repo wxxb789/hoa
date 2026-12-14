@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -217,12 +218,93 @@ def layout_findings(
     return findings, packages
 
 
+def _dead_skill_sets(repo_root: Path, active_curated: set[str]) -> tuple[set[str], set[str], dict[str, str]]:
+    """Return (dead_exact, dead_hyphenated, retired_replacements) from repo registries."""
+    retired_path = repo_root / ".harness" / "retired_skills.toml"
+    retired_names: set[str] = set()
+    retired_replacements: dict[str, str] = {}
+    if retired_path.is_file():
+        data = tomllib.loads(retired_path.read_text(encoding="utf-8")).get("retired", {})
+        if isinstance(data, dict):
+            for name, entry in data.items():
+                retired_names.add(str(name))
+                if isinstance(entry, dict) and isinstance(entry.get("replacement"), str):
+                    retired_replacements[str(name)] = entry["replacement"].strip()
+
+    ext_path = repo_root / "catalog" / "external-skills.yaml"
+    included: set[str] = set()
+    excluded: set[str] = set()
+    if ext_path.is_file():
+        ext_data = yaml.safe_load(ext_path.read_text(encoding="utf-8")) or {}
+        sources = ext_data.get("sources") if isinstance(ext_data, dict) else {}
+        if isinstance(sources, dict):
+            for spec in sources.values():
+                if not isinstance(spec, dict):
+                    continue
+                included.update(Path(k).name for k in (spec.get("include") or {}))
+                excluded.update(Path(k).name for k in (spec.get("exclude") or {}))
+
+    active = active_curated | included
+    dead_exact = (retired_names | excluded) - active
+    dead_hyphenated = {name for name in dead_exact if "-" in name}
+    return dead_exact, dead_hyphenated, retired_replacements
+
+
+def check_dead_references(
+    repo_root: Path,
+    packages: list[Path],
+    *,
+    descriptions: dict[Path, str] | None = None,
+) -> list[str]:
+    """Reject retired or excluded skill names in curated descriptions and retired_skills.toml."""
+    active_curated = {pkg.name for pkg in packages}
+    dead_exact, dead_hyphenated, retired_replacements = _dead_skill_sets(
+        repo_root, active_curated
+    )
+    findings: list[str] = []
+    if dead_hyphenated:
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9_-])("
+            + "|".join(re.escape(name) for name in sorted(dead_hyphenated, key=len, reverse=True))
+            + r")(?![A-Za-z0-9_-])"
+        )
+        for package in packages:
+            skill_md = package / "SKILL.md"
+            if descriptions is not None and skill_md in descriptions:
+                desc = descriptions[skill_md]
+            else:
+                if not skill_md.is_file() or _alias(skill_md):
+                    continue
+                try:
+                    fm = _frontmatter(skill_md.read_text(encoding="utf-8"))
+                    data = yaml.safe_load(fm)
+                except (OSError, ValueError, yaml.YAMLError):
+                    continue
+                desc = data.get("description") if isinstance(data, dict) else None
+            if not isinstance(desc, str) or not desc:
+                continue
+            hits = sorted(set(pattern.findall(desc)))
+            for hit in hits:
+                findings.append(
+                    f"{skill_md}: description references retired or excluded skill {hit!r}"
+                )
+    retired_path = repo_root / ".harness" / "retired_skills.toml"
+    for rname, replacement in sorted(retired_replacements.items()):
+        if replacement in dead_exact:
+            findings.append(
+                f"{retired_path}: [retired.{rname}] replacement {replacement!r} "
+                f"points to a retired or excluded skill"
+            )
+    return findings
+
+
 def run(ctx: CheckContext) -> CheckResult:
     skills_root = ctx.root / "skills"
     if not skills_root.is_dir():
         return CheckResult("FAIL", f"check_frontmatter: no skills directory at {skills_root}")
     findings, packages = layout_findings(skills_root, packages=list(ctx.skill_dirs()))
     skills = 0
+    descriptions: dict[Path, str] = {}
     for package in packages:
         skill_md = package / "SKILL.md"
         if _alias(skill_md):
@@ -232,7 +314,11 @@ def run(ctx: CheckContext) -> CheckResult:
             findings.append(f"{skill_md}: missing")
             continue
         skills += 1
-        findings.extend(check_skill(skill_md, parsed=ctx.get_frontmatter(skill_md)))
+        parsed = ctx.get_frontmatter(skill_md)
+        findings.extend(check_skill(skill_md, parsed=parsed))
+        if isinstance(parsed.data, dict) and isinstance(parsed.data.get("description"), str):
+            descriptions[skill_md] = parsed.data["description"]
+    findings.extend(check_dead_references(ctx.root, packages, descriptions=descriptions))
     if findings:
         return CheckResult(
             "FAIL",
@@ -257,6 +343,7 @@ def main(argv=None) -> int:
             continue
         skills += 1
         findings.extend(check_skill(skill_md))
+    findings.extend(check_dead_references(SKILLS.parent, packages))
     for finding in findings:
         print(finding)
     if findings:

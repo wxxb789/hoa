@@ -22,8 +22,56 @@ PI = RUNTIME / "pi"
 TRIAL = PurePosixPath("/trial")
 PYTHON = "/usr/bin/python3"
 MOUNT_NS = ("/usr/bin/unshare", "--mount", "--propagation", "private", "--")
-DRIVES = {"/mnt/c": "/mnt/c/Windows/win.ini", "/mnt/q": "/mnt/q/repos/hoa/README.md"}
 BOUNDARY = "Pi sandbox boundary check failed"
+
+
+def _normalize_probe_path(raw: str) -> tuple[str, str] | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if len(text) >= 3 and text[1:3] == ":/":
+        text = f"/mnt/{text[0].lower()}/{text[3:]}"
+    elif len(text) >= 3 and text[1:3] == ":\\":
+        text = f"/mnt/{text[0].lower()}/{text[3:].replace(chr(92), '/')}"
+    p = PurePosixPath(text)
+    if (
+        len(p.parts) >= 4
+        and p.parts[0] == "/"
+        and p.parts[1] == "mnt"
+        and len(p.parts[2]) == 1
+        and p.parts[2].isalpha()
+        and ".." not in p.parts
+    ):
+        drive = f"/mnt/{p.parts[2].lower()}"
+        return drive, f"{drive}/{'/'.join(p.parts[3:])}"
+    return None
+
+
+def probe_drives(
+    extra_files: str | list[str] | tuple[str, ...] | dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Return Windows DrvFs {mount_root: probe_file} pairs dynamically without personal drive literals."""
+    drives = {"/mnt/c": "/mnt/c/Windows/win.ini"}
+    candidates: list[str] = []
+    if isinstance(extra_files, str):
+        candidates.append(extra_files)
+    elif isinstance(extra_files, dict):
+        candidates.extend(item for item in extra_files.values() if isinstance(item, str))
+    elif extra_files:
+        candidates.extend(item for item in extra_files if isinstance(item, str))
+    env_file = os.environ.get("HOA_WSL_PROBE_FILE", "").strip()
+    if env_file:
+        candidates.append(env_file)
+    repo_readme = Path(__file__).resolve().parent.parent / "README.md"
+    if repo_readme.is_file():
+        candidates.append(repo_readme.as_posix())
+    for raw in candidates:
+        if norm := _normalize_probe_path(raw):
+            drives[norm[0]] = norm[1]
+    return drives
+
+
+DRIVES = probe_drives()
 
 
 def provisioning(config):
@@ -91,7 +139,7 @@ def read_byte(path):
         file.read(1)
 
 
-def boundary(uid):
+def boundary(uid, drives=None):
     # A filesystem allowlist, not a check for only the two usual drive letters.
     # In particular reject recursive binds of DrvFs or the WSL /init host bridge.
     fs_types = {line.split(" - ", 1)[1].split()[0]
@@ -104,7 +152,7 @@ def boundary(uid):
             or not blocked("/mnt", os.listdir)):
         raise PermissionError(BOUNDARY)
     proof = []
-    for drive, file in DRIVES.items():
+    for drive, file in probe_drives(extra_files=drives).items():
         if not blocked(drive, os.listdir) or not blocked(file, read_byte):
             raise PermissionError(BOUNDARY)
         proof.append(f"{drive}: list denied; file read denied")
@@ -136,19 +184,44 @@ def copy_artifact(path):
     return None
 
 
+_PROBE_ENV_KEYS = frozenset({"HOA_WSL_PROBE_DRIVES", "HOA_WSL_PROBE_FILE"})
+
+
+def _child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    merged = (extra or {}) | dict(os.environ)
+    for key in _PROBE_ENV_KEYS:
+        merged.pop(key, None)
+    return merged
+
+
+def _read_inside_stdin():
+    try:
+        raw = sys.stdin.read()
+    except OSError:
+        return None, None
+    if not raw.strip():
+        return None, None
+    payload = json.loads(raw)
+    if isinstance(payload, dict) and ("probe_drives" in payload or "request" in payload):
+        return payload.get("probe_drives"), payload.get("request")
+    return None, payload
+
+
 def inside(operation, uid):
-    proof = boundary(uid)
+    # Consume stdin once before boundary verification so host probe paths never sit in environ or argv.
+    drives, request = _read_inside_stdin()
+    proof = boundary(uid, drives) if drives is not None else boundary(uid)
+    del drives
     if operation == "--probe":
         return {"uid": uid, "drives": proof}
     if operation == "--check":
-        version = subprocess.check_output([PI, "--version"], text=True).strip()
+        version = subprocess.check_output([PI, "--version"], text=True, env=_child_env()).strip()
         return {"version": version}
-    request = json.load(sys.stdin)
     try:
         # JSON stdout is the ephemeral session log. No Pi profile sessions are retained.
         with tempfile.TemporaryFile() as events:
             proc = subprocess.run([PI, *request["args"]], input=request["prompt"], text=True, stdout=events,
-                                  env=request["env"] | dict(os.environ), stderr=subprocess.DEVNULL,
+                                  env=_child_env(request["env"]), stderr=subprocess.DEVNULL,
                                   timeout=request["timeout"])
             events.seek(0)
             log = events.read().decode("utf-8", errors="replace")
@@ -226,9 +299,11 @@ def supervise(operation):
         for key, value in env.items():
             command += ["--setenv", key, value]
         command += ["--chdir", str(TRIAL / "work"), PYTHON, "-I", "/supervisor.py", "--inside", operation, str(uid)]
+        inside_payload = {"probe_drives": probe_drives(config.get("probe_files"))}
         if operation == "--trial":
             request["env"] = config["env"]
-        proc = subprocess.run(command, input=json.dumps(request), text=True, capture_output=True,
+            inside_payload["request"] = request
+        proc = subprocess.run(command, input=json.dumps(inside_payload), text=True, capture_output=True,
                               timeout=request["timeout"] + 10 if operation == "--trial" else 20)
         if proc.returncode:
             raise PermissionError(BOUNDARY)
@@ -306,6 +381,7 @@ def setup(version):
             if runtime.exists():
                 shutil.rmtree(runtime)
             shutil.move(candidate.parent, runtime)
+    config = {**config, "probe_files": sorted(probe_drives(config.get("probe_files")).values())}
     for name, contents, mode in [
         ("wsl_pi.py", Path(__file__).read_bytes(), 0o644),
         ("provider.json", json.dumps(config).encode("utf-8"), 0o600),

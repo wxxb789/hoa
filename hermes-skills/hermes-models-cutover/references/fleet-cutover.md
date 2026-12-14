@@ -27,11 +27,11 @@ Enumerate, in one script, every place a default route is decided:
 and every `fallback_models` entry name a provider independently of `[native].model_profile`, so the default
 looks migrated while each lane keeps routing to the outage. Swap the dead provider id in *all* of them (native
 profile, `model_profiles`, every category `model`, every fallback), and diverge from the base profile only where
-the lane deliberately runs another family (a slow GLM lane on judgement-heavy categories stays). Decide by the
+the lane deliberately runs another family (for example, a dedicated slow-reasoning lane on judgement-heavy categories stays). Decide by the
 run record, not by the file you edited: the newest `~/.omo/agent/sessions/<cwd-slug>/*.jsonl` states the model
 id the CLI actually resolved.
 
-Scope the greps to config files. A `grep -rn opencode-go ~/.omp ~/.omo` walks multi-MB session JSONL
+Scope the greps to config files. A `grep -rn <provider-id> ~/.omp ~/.omo` walks multi-MB session JSONL
 and returns megabytes of transcript instead of the three config lines you need.
 
 **Scope the request before you flatten the fleet.** "Switch every agent to provider B" almost always
@@ -129,7 +129,7 @@ rather than letting the pin fail at runtime.
 
 ## 6. Same-provider id swap (new variant of an existing model)
 
-Adding `deepseek-v4.1-flash-fast` next to `-flash` is not a cutover: the provider entry stays, only the id in
+Adding `<model-id>-fast` next to `<model-id>` is not a cutover: the provider entry stays, only the id in
 every default/pin changes. Same inventory, three traps worth knowing:
 
 - **`hermes config set` on an "unknown" dotted path exits 0 and writes nothing.** `model_aliases.<a>.model`
@@ -171,7 +171,7 @@ failure surfaces only after the first `import yaml`.
 - Do the edits in a single idempotent script that prints `changed N files` plus any `MISS <pattern>` lines;
   a text-anchored replacement that silently misses leaves a half-cutover with a clean exit code.
 - In a shared repo, `git add` only the files you touched. Another agent's dirty working tree
-  (`studies/…` here) is in-flight work, not cleanup debt.
+  (such as an unrelated in-flight directory) is active work, not cleanup debt.
 - **The cutover is not done while an always-loaded instruction file still names the old primary route.**
   The routing paragraph in the operating contract (which provider is "main", which pool is for
   background work) and any standing memory/fact entry written for the previous primary both go stale the

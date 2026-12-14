@@ -22,9 +22,9 @@ are easy to get wrong:
 3. A pinned child never borrows the parent's fallback chain — pin means single-route. Give children
    their own with `delegation.fallback_providers` when the pinned route can flake.
 4. `api_mode` is re-derived, never inherited, when the child's provider differs from the parent's —
-   inheriting the parent's wire 404s on the child's endpoint. On this install respect the per-model
-   transport split above: `local-openai` for `/v1/responses` models (gpt-*, grok-*), `local-chat`
-   for chat-completions models (gemini-*-flash).
+   inheriting the parent's wire 404s on the child's endpoint. Respect the install's per-model
+   transport split: use the responses-capable provider (`<responses-provider>`) for `/v1/responses`
+   models and the chat-completions provider (`<chat-provider>`) for `/v1/chat/completions` models.
 5. Schema-bearing changes apply to NEW sessions only — the delegation tool schema is built at
    session start, so never flip the pin mid-conversation. Profiles never inherit root config: set
    the pin in each profile that must route children differently, then verify with a real child
@@ -39,7 +39,7 @@ profile:
 
 1. Inspect first: `hermes --profile <p> config get model` + `config get providers` (key list).
 2. Add the provider block (`name`, `api`, `key_env`, `transport`, `discover_models`, `models`).
-   A dotted model id (`deepseek-v4.1-flash`) cannot go through `hermes config set` — it splits into a
+   A dotted model id (`<model-v1.2>`) cannot go through `hermes config set` — it splits into a
    phantom nested mapping — so round-trip the YAML with ruamel (`preserve_quotes`), then validate the
    temp file with a plain `yaml.safe_load` assert before replacing the live file. Back up first.
 3. **Delete `model.api_key`.** Cloned profiles carry an inline `api_key: local` for the local proxy;
@@ -52,10 +52,10 @@ profile:
 
 No gateway restart is needed when `gateway.profile_routes` is empty — channel traffic resolves to the
 root/default profile, and profile config is read when a profile session starts.
-6. Read live limits before promising fan-out: `hermes config get delegation`. This install
-   overrides upstream defaults (e.g. concurrency 3 vs upstream 10, a nonzero child inactivity
-   timeout vs upstream none) — quote the live values: an oversized batch returns a tool error, and
-   a quiet child is abandoned at the local cap, not the documented one.
+6. Read live limits before promising fan-out: `hermes config get delegation`. An install may
+   override upstream defaults (such as lower concurrency or a nonzero child inactivity timeout) —
+   quote the live values: an oversized batch returns a tool error, and a quiet child is abandoned
+   at the local cap, not the documented one.
 
 ## Which layer decides the model
 
@@ -94,8 +94,8 @@ When one gateway bills nothing and another is fast, split by **who waits**:
 - `fallback_providers` on a provider **different** from `model.provider`, otherwise the outage takes both.
 
 A script that generates fallbacks must **compute** the heterogeneous pick per home, never hardcode one
-provider: a hardcoded `opencode-go-flash` fallback written into every profile silently becomes a
-self-fallback in the profiles whose default is already `opencode-go-flash`, and the drift is invisible
+provider: a hardcoded `<relay-provider>` fallback written into every profile silently becomes a
+self-fallback in the profiles whose default is already `<relay-provider>`, and the drift is invisible
 until that gateway dies. Pattern: read each home's `model.provider`, take the first candidate whose
 provider differs, and `keep` the existing chain when it already spans a second gateway (so a
 hand-tuned 3-entry chain is never flattened back to one).

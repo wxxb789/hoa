@@ -33,7 +33,7 @@ writer, and make CI the enforcer.
 ## Provenance
 
 Distilled from this repo's own drift scars: the hand-maintained index tables
-before `scripts/generate_index.py` existed, and the hard-coded "11 tests"
+before `.harness/generate_index.py` existed, and the hard-coded "11 tests"
 comment in `skills/research-writing/ghc-search/SKILL.md` after the suite grew to 14 (recorded
 in [`reflections/2026-09-23-first-steals.md`](../reflections/2026-09-23-first-steals.md)).
 Not adapted from any `ref/` row — the rule generalizes the repo's own
