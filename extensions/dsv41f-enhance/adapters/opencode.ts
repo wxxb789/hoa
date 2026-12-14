@@ -36,6 +36,22 @@ export interface OpenCodeToolBeforeOutput {
   args?: unknown;
 }
 
+export interface OpenCodeLifecycleEvent {
+  type?: string;
+  properties?: {
+    id?: string;
+    sessionID?: string;
+    info?: {
+      id?: string;
+      sessionID?: string;
+    };
+  };
+}
+
+export interface OpenCodeEventInput {
+  event?: OpenCodeLifecycleEvent;
+}
+
 export interface OpenCodeHooks {
   "experimental.chat.system.transform": (
     input: OpenCodeSystemTransformInput,
@@ -45,6 +61,7 @@ export interface OpenCodeHooks {
     input: OpenCodeToolBeforeInput,
     output: OpenCodeToolBeforeOutput,
   ) => Promise<void>;
+  event: (input: OpenCodeEventInput) => Promise<void>;
 }
 
 interface ResolvedModel {
@@ -52,8 +69,8 @@ interface ResolvedModel {
   providerId: string | undefined;
 }
 
-const DEFAULT_SESSION_KEY = "__default__";
 const MAX_TRACKED_SESSIONS = 256;
+const SESSION_CLEANUP_EVENTS = new Set(["session.deleted", "session.ended", "session.closed"]);
 
 function extractOpenCodeModel(
   model: OpenCodeModelRef | string | null | undefined,
@@ -72,7 +89,8 @@ function extractOpenCodeModel(
 }
 
 /**
- * Native OpenCode plugin adapter for DeepSeek V4.1 Flash sessions.
+ * Native OpenCode plugin adapter for DeepSeek V4.1 Flash sessions
+ * (also applies to OmO Ultimate / `omo-opencode` running inside OpenCode).
  * Adds zero prompt tokens and zero tool interception overhead to non-DSv4.1F models.
  */
 export const Dsv41fEnhancePlugin = async (
@@ -81,21 +99,24 @@ export const Dsv41fEnhancePlugin = async (
   const cwd = pluginInput.worktree ?? pluginInput.directory;
   const sessionModels = new Map<string, ResolvedModel>();
 
-  function rememberModel(sessionKey: string, model: ResolvedModel): void {
-    if (sessionModels.size >= MAX_TRACKED_SESSIONS && !sessionModels.has(sessionKey)) {
+  function rememberModel(sessionID: string | undefined, model: ResolvedModel): void {
+    if (typeof sessionID !== "string" || sessionID.trim().length === 0) {
+      return;
+    }
+    const key = sessionID.trim();
+    if (sessionModels.size >= MAX_TRACKED_SESSIONS && !sessionModels.has(key)) {
       const oldest = sessionModels.keys().next().value;
       if (oldest !== undefined) {
         sessionModels.delete(oldest);
       }
     }
-    sessionModels.set(sessionKey, model);
+    sessionModels.set(key, model);
   }
 
   return {
     "experimental.chat.system.transform": async (input, output) => {
-      const sessionKey = input?.sessionID ?? DEFAULT_SESSION_KEY;
       const model = extractOpenCodeModel(input?.model, input?.providerID);
-      rememberModel(sessionKey, model);
+      rememberModel(input?.sessionID, model);
 
       if (!isDsv41fModel(model.modelId, model.providerId)) {
         return;
@@ -116,11 +137,16 @@ export const Dsv41fEnhancePlugin = async (
     },
 
     "tool.execute.before": async (input, output) => {
-      const sessionKey = input?.sessionID ?? DEFAULT_SESSION_KEY;
       const explicit = extractOpenCodeModel(input?.model);
+      const sessionKey =
+        typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
+          ? input.sessionID.trim()
+          : undefined;
       const model = explicit.modelId
         ? explicit
-        : (sessionModels.get(sessionKey) ?? sessionModels.get(DEFAULT_SESSION_KEY));
+        : sessionKey !== undefined
+          ? sessionModels.get(sessionKey)
+          : undefined;
 
       if (!model || !isDsv41fModel(model.modelId, model.providerId)) {
         return;
@@ -129,6 +155,17 @@ export const Dsv41fEnhancePlugin = async (
       const verdict = inspectToolCall(input?.tool ?? "", output?.args ?? input?.args);
       if (verdict.action === "block") {
         throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
+      }
+    },
+
+    event: async (input) => {
+      const evt = input?.event;
+      if (!evt || typeof evt.type !== "string" || !SESSION_CLEANUP_EVENTS.has(evt.type)) {
+        return;
+      }
+      const sid = evt.properties?.info?.id ?? evt.properties?.info?.sessionID ?? evt.properties?.sessionID ?? evt.properties?.id;
+      if (typeof sid === "string" && sid.trim().length > 0) {
+        sessionModels.delete(sid.trim());
       }
     },
   };

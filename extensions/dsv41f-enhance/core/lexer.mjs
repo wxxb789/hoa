@@ -27,6 +27,22 @@ const START_OPERATORS = [
 ];
 
 const WORD_STOP_CHARS = new Set([" ", "\t", "\r", "\n", "|", ";", "&", ">", "<"]);
+const STAGE_BOUNDARY_OPS = new Set(["|", ";", "&&", "||", "&", "\n"]);
+const WRAPPER_COMMANDS = new Set(["env", "sudo", "command", "nohup", "time", "nice"]);
+const POWERSHELL_COMMANDS = new Set(["pwsh", "powershell"]);
+const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/**
+ * Normalize an executable word to its lowercase basename without `.exe`.
+ *
+ * @param {string} raw
+ * @returns {string}
+ */
+function commandBasename(raw) {
+  const normalized = raw.replace(/\\/g, "/");
+  const base = normalized.slice(normalized.lastIndexOf("/") + 1).toLowerCase();
+  return base.endsWith(".exe") ? base.slice(0, -4) : base;
+}
 
 /**
  * Match a shell operator at position `pos` (only called at token boundaries).
@@ -49,9 +65,12 @@ function matchOperator(input, pos) {
  *
  * Tracks unquoted, single-quoted, and double-quoted spans within every word
  * token, accurately handling backslash escaping inside double quotes (including
- * escaped backslashes before backticks or `$(...)`) and capturing heredoc bodies.
+ * escaped backslashes before backticks or `$(...)`), POSIX arithmetic expansion
+ * `$((...))`, PowerShell backtick-escape mode, line continuations, and binding
+ * heredoc bodies to the stage that declared `<<DELIM`.
  *
  * @param {string} command
+ * @param {{ powershell?: boolean }} [opts]
  * @returns {Array<{
  *   kind: "word" | "operator" | "heredoc",
  *   text: string,
@@ -69,17 +88,20 @@ function matchOperator(input, pos) {
  *   }>
  * }>}
  */
-export function parseShellQuotes(command) {
+export function parseShellQuotes(command, opts = {}) {
   if (typeof command !== "string" || command.length === 0) {
     return [];
   }
 
+  const forcePowerShell = Boolean(opts?.powershell);
   const len = command.length;
   const tokens = [];
-  /** @type {Array<{ delim: string, stripTabs: boolean }>} */
+  /** @type {Array<{ delim: string, stripTabs: boolean, token: any }>} */
   const pendingHeredocs = [];
   /** @type {{ stripTabs: boolean } | null} */
   let expectHeredocDelim = null;
+  let stageIsPowerShell = forcePowerShell;
+  let stageCommandSeen = false;
   let i = 0;
 
   while (i < len) {
@@ -91,6 +113,18 @@ export function parseShellQuotes(command) {
       continue;
     }
 
+    // Skip top-level POSIX backslash line continuations (`\` + LF or CRLF).
+    if (!forcePowerShell && ch === "\\" && i + 1 < len) {
+      if (command[i + 1] === "\n") {
+        i += 2;
+        continue;
+      }
+      if (command[i + 1] === "\r" && i + 2 < len && command[i + 2] === "\n") {
+        i += 3;
+        continue;
+      }
+    }
+
     // Skip shell comment to end of line (keep newline as separator).
     if (ch === "#") {
       while (i < len && command[i] !== "\n") {
@@ -99,11 +133,13 @@ export function parseShellQuotes(command) {
       continue;
     }
 
-    // Handle newline (and collect any pending heredoc bodies on subsequent lines).
+    // Handle newline (and populate any pending heredoc placeholders on subsequent lines).
     if (ch === "\n") {
       const nlStart = i;
       i += 1;
       expectHeredocDelim = null;
+      stageIsPowerShell = forcePowerShell;
+      stageCommandSeen = false;
       if (pendingHeredocs.length > 0) {
         const queued = pendingHeredocs.splice(0, pendingHeredocs.length);
         for (const hd of queued) {
@@ -122,14 +158,10 @@ export function parseShellQuotes(command) {
             bodyLines.push(rawLine);
           }
           const body = bodyLines.join("\n");
-          tokens.push({
-            kind: "heredoc",
-            text: body,
-            value: body,
-            start: bodyStart,
-            end: i,
-            spans: [],
-          });
+          hd.token.text = body;
+          hd.token.value = body;
+          hd.token.start = bodyStart;
+          hd.token.end = i;
         }
       }
       tokens.push({
@@ -158,6 +190,10 @@ export function parseShellQuotes(command) {
         expectHeredocDelim = { stripTabs: op === "<<-" };
       } else {
         expectHeredocDelim = null;
+      }
+      if (STAGE_BOUNDARY_OPS.has(op)) {
+        stageIsPowerShell = forcePowerShell;
+        stageCommandSeen = false;
       }
       i += op.length;
       continue;
@@ -200,7 +236,7 @@ export function parseShellQuotes(command) {
       }
 
       if (c === '"') {
-        // Double-quoted span: track POSIX escapes for `"`, `\`, `` ` ``, `$`, `\n`.
+        // Double-quoted span: handle POSIX escapes or PowerShell backtick escapes.
         const spanStart = i;
         i += 1;
         const innerStart = i;
@@ -210,6 +246,35 @@ export function parseShellQuotes(command) {
 
         while (i < len && command[i] !== '"') {
           const cur = command[i];
+
+          if (forcePowerShell) {
+            // In native PowerShell, backtick (`) is the escape char and `\` is literal.
+            if (cur === "`") {
+              if (i + 1 < len) {
+                spanVal += command[i + 1];
+                i += 2;
+              } else {
+                spanVal += cur;
+                i += 1;
+              }
+              continue;
+            }
+            if (cur === "$" && i + 1 < len && command[i + 1] === "(") {
+              if (i + 2 < len && command[i + 2] === "(") {
+                spanVal += "$((";
+                i += 3;
+                continue;
+              }
+              hasCommandSub = true;
+              spanVal += cur;
+              i += 1;
+              continue;
+            }
+            spanVal += cur;
+            i += 1;
+            continue;
+          }
+
           if (cur === "\\" && i + 1 < len) {
             const nxt = command[i + 1];
             if (nxt === '"' || nxt === "\\" || nxt === "`" || nxt === "$") {
@@ -221,17 +286,38 @@ export function parseShellQuotes(command) {
               i += 2;
               continue;
             }
+            if (nxt === "\r" && i + 2 < len && command[i + 2] === "\n") {
+              i += 3;
+              continue;
+            }
             spanVal += cur + nxt;
             i += 2;
             continue;
           }
           if (cur === "`") {
+            if (stageIsPowerShell) {
+              // Inside a `pwsh` / `powershell` stage, backtick is an escape char, not command sub.
+              if (i + 1 < len && command[i + 1] === "$") {
+                spanVal += "`$";
+                i += 2;
+                continue;
+              }
+              spanVal += cur;
+              i += 1;
+              continue;
+            }
             hasBacktick = true;
             spanVal += cur;
             i += 1;
             continue;
           }
           if (cur === "$" && i + 1 < len && command[i + 1] === "(") {
+            if (i + 2 < len && command[i + 2] === "(") {
+              // POSIX arithmetic expansion `$((...))` is not command substitution.
+              spanVal += "$((";
+              i += 3;
+              continue;
+            }
             hasCommandSub = true;
             spanVal += cur;
             i += 1;
@@ -269,10 +355,32 @@ export function parseShellQuotes(command) {
         if (WORD_STOP_CHARS.has(cur) || cur === "'" || cur === '"') {
           break;
         }
+        if (forcePowerShell) {
+          if (cur === "`" && i + 1 < len) {
+            spanVal += command[i + 1];
+            i += 2;
+            continue;
+          }
+          if (cur === "$" && i + 1 < len && command[i + 1] === "(") {
+            if (i + 2 < len && command[i + 2] === "(") {
+              spanVal += "$((";
+              i += 3;
+              continue;
+            }
+            hasCommandSub = true;
+          }
+          spanVal += cur;
+          i += 1;
+          continue;
+        }
         if (cur === "\\" && i + 1 < len) {
           const nxt = command[i + 1];
           if (nxt === "\n") {
             i += 2;
+            continue;
+          }
+          if (nxt === "\r" && i + 2 < len && command[i + 2] === "\n") {
+            i += 3;
             continue;
           }
           spanVal += nxt;
@@ -280,8 +388,15 @@ export function parseShellQuotes(command) {
           continue;
         }
         if (cur === "`") {
-          hasBacktick = true;
+          if (!stageIsPowerShell) {
+            hasBacktick = true;
+          }
         } else if (cur === "$" && i + 1 < len && command[i + 1] === "(") {
+          if (i + 2 < len && command[i + 2] === "(") {
+            spanVal += "$((";
+            i += 3;
+            continue;
+          }
           hasCommandSub = true;
         }
         spanVal += cur;
@@ -303,6 +418,10 @@ export function parseShellQuotes(command) {
       }
     }
 
+    if (spans.length === 0) {
+      continue;
+    }
+
     const token = {
       kind: /** @type {const} */ ("word"),
       text: command.slice(wordStart, i),
@@ -314,12 +433,38 @@ export function parseShellQuotes(command) {
     tokens.push(token);
 
     if (expectHeredocDelim !== null) {
+      // Insert placeholder immediately in the declaring stage so compound/piped
+      // heredocs remain owned by the stage that declared `<<DELIM`.
+      const placeholder = {
+        kind: /** @type {const} */ ("heredoc"),
+        text: "",
+        value: "",
+        start: i,
+        end: i,
+        spans: [],
+      };
+      tokens.push(placeholder);
       pendingHeredocs.push({
         delim: wordValue,
         stripTabs: expectHeredocDelim.stripTabs,
+        token: placeholder,
       });
       expectHeredocDelim = null;
+    } else if (!stageCommandSeen && !forcePowerShell && !ENV_ASSIGN_RE.test(wordValue)) {
+      const base = commandBasename(wordValue);
+      if (!WRAPPER_COMMANDS.has(base)) {
+        stageCommandSeen = true;
+        if (POWERSHELL_COMMANDS.has(base)) {
+          stageIsPowerShell = true;
+        }
+      }
     }
+  }
+
+  // Drop placeholders for any unterminated heredoc declarations that had no body newline.
+  if (pendingHeredocs.length > 0) {
+    const unfilled = new Set(pendingHeredocs.map((hd) => hd.token));
+    return tokens.filter((tok) => !unfilled.has(tok));
   }
 
   return tokens;

@@ -1,5 +1,42 @@
 import { loadRules } from "./spec.mjs";
 
+const DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE";
+const DEFAULT_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
+
+/**
+ * Split a lowercased model string into slash prefix, colon prefix, and normalized candidate.
+ *
+ * @param {string} rawModelId
+ * @param {Set<string>} tagSuffixes
+ * @returns {{ slashPrefix: string, colonPrefix: string, candidate: string }}
+ */
+function parseModelReference(rawModelId, tagSuffixes) {
+  const trimmed = rawModelId.trim().toLowerCase();
+  if (!trimmed) {
+    return { slashPrefix: "", colonPrefix: "", candidate: "" };
+  }
+
+  const slashParts = trimmed.split("/").filter((part) => part.length > 0);
+  const slashPrefix = slashParts.length > 1 ? slashParts.slice(0, -1).join("/") : "";
+  const tail = slashParts.length > 0 ? slashParts[slashParts.length - 1] : trimmed;
+
+  if (!tail.includes(":")) {
+    return { slashPrefix, colonPrefix: "", candidate: tail };
+  }
+
+  const colonParts = tail.split(":").filter((part) => part.length > 0);
+  if (colonParts.length === 0) {
+    return { slashPrefix, colonPrefix: "", candidate: "" };
+  }
+
+  while (colonParts.length > 1 && tagSuffixes.has(colonParts[colonParts.length - 1])) {
+    colonParts.pop();
+  }
+  const candidate = colonParts[colonParts.length - 1];
+  const colonPrefix = colonParts.length > 1 ? colonParts.slice(0, -1).join(":") : "";
+  return { slashPrefix, colonPrefix, candidate };
+}
+
 /**
  * Normalize a model ID by lowercasing, stripping provider path prefixes,
  * and handling optional colon provider prefixes or route tag suffixes.
@@ -9,23 +46,7 @@ import { loadRules } from "./spec.mjs";
  * @returns {string}
  */
 export function normalizeModelCandidate(rawModelId, tagSuffixes) {
-  const trimmed = rawModelId.trim().toLowerCase();
-  if (!trimmed) return "";
-
-  const slashParts = trimmed.split("/").filter((part) => part.length > 0);
-  const tail = slashParts.length > 0 ? slashParts[slashParts.length - 1] : trimmed;
-
-  if (!tail.includes(":")) {
-    return tail;
-  }
-
-  const colonParts = tail.split(":").filter((part) => part.length > 0);
-  if (colonParts.length === 0) return "";
-
-  while (colonParts.length > 1 && tagSuffixes.has(colonParts[colonParts.length - 1])) {
-    colonParts.pop();
-  }
-  return colonParts[colonParts.length - 1];
+  return parseModelReference(rawModelId, tagSuffixes).candidate;
 }
 
 /**
@@ -38,6 +59,17 @@ export function normalizeModelCandidate(rawModelId, tagSuffixes) {
  */
 export function isDsv41fModel(modelId, providerId, opts = {}) {
   const env = opts.env ?? process.env;
+
+  // Check default kill-switch BEFORE loading/validating spec/rules.json so a
+  // broken or missing spec never blocks the emergency disable switch.
+  const defaultDisableRaw = env?.[DEFAULT_DISABLE_VAR];
+  if (
+    typeof defaultDisableRaw === "string" &&
+    DEFAULT_TRUTHY_VALUES.has(defaultDisableRaw.trim().toLowerCase())
+  ) {
+    return false;
+  }
+
   const rules = loadRules(opts.specDir, env);
 
   const disableRaw = env?.[rules.env.disableVar];
@@ -55,7 +87,7 @@ export function isDsv41fModel(modelId, providerId, opts = {}) {
   const rawLower = modelId.trim().toLowerCase();
   const providerLower = typeof providerId === "string" ? providerId.trim().toLowerCase() : "";
   const tagSuffixes = new Set(rules.model.tagSuffixes);
-  const candidate = normalizeModelCandidate(rawLower, tagSuffixes);
+  const { slashPrefix, colonPrefix, candidate } = parseModelReference(rawLower, tagSuffixes);
 
   const extraRaw = env?.[rules.env.extraModelsVar];
   if (typeof extraRaw === "string" && extraRaw.trim().length > 0) {
@@ -85,7 +117,8 @@ export function isDsv41fModel(modelId, providerId, opts = {}) {
   const providerRe = new RegExp(rules.model.providerPattern);
   const hasDeepseekProvider =
     (providerLower.length > 0 && providerRe.test(providerLower)) ||
-    (rawLower.includes("/") && providerRe.test(rawLower.slice(0, rawLower.lastIndexOf("/"))));
+    (slashPrefix.length > 0 && providerRe.test(slashPrefix)) ||
+    (colonPrefix.length > 0 && providerRe.test(colonPrefix));
 
   if (hasDeepseekProvider) {
     const scopedRe = new RegExp(rules.model.providerScopedPattern);

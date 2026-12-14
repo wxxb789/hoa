@@ -6,6 +6,45 @@ const STDOUT_REDIRECT_OPS = new Set([">", ">>", "1>", "1>>", "&>", "&>>"]);
 const ALL_REDIRECT_OPS = new Set([">", ">>", "1>", "1>>", "2>", "2>>", "&>", "&>>", "<"]);
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const GIT_FLAGS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
+const DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE";
+const DEFAULT_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
+const POWERSHELL_TOOLS = new Set(["pwsh", "powershell"]);
+const SEARCH_VALUE_FLAGS = new Set([
+  "-A",
+  "-B",
+  "-C",
+  "-m",
+  "--max-count",
+  "-t",
+  "--type",
+  "-T",
+  "--type-not",
+  "-g",
+  "--glob",
+  "--iglob",
+  "-j",
+  "--threads",
+  "--color",
+  "--colors",
+  "--encoding",
+  "-r",
+  "--replace",
+  "-M",
+  "--max-columns",
+  "--max-depth",
+  "--max-filesize",
+  "--context",
+  "--sort",
+  "--sortr",
+  "--ignore-file",
+  "--config",
+  "--pre",
+  "--path-separator",
+]);
+const DEFAULT_TEMP_TEXT_FLAGS = {
+  git: ["-m", "--message", "--grep", "-S", "-G"],
+  gh: ["-t", "--title", "-b", "--body", "-n", "--notes"],
+};
 
 /**
  * Strip namespace prefixes (e.g. `default_api:run_command`, `tools/bash`) and lowercase.
@@ -70,6 +109,7 @@ function extractCommandString(args, commandArgKeys) {
 /**
  * Split flat tokens into pipelines (separated by `;`, `&&`, `||`, `&`, `\n`),
  * each composed of pipe-separated (`|`) command stages.
+ * Respects multiline pipe continuations (`|` followed by one or more `\n`).
  *
  * @param {ReturnType<typeof parseShellQuotes>} tokens
  */
@@ -77,9 +117,27 @@ function splitPipelines(tokens) {
   const pipelines = [];
   let currentPipeline = [];
   let currentStage = [];
+  let expectPipeStage = false;
 
   for (const tok of tokens) {
+    if (tok.kind === "operator" && tok.text === "\n") {
+      if (expectPipeStage) {
+        // Newline immediately after `|` continues the same pipeline onto the next line.
+        continue;
+      }
+      if (currentStage.length > 0) {
+        currentPipeline.push(currentStage);
+        currentStage = [];
+      }
+      if (currentPipeline.length > 0) {
+        pipelines.push(currentPipeline);
+        currentPipeline = [];
+      }
+      continue;
+    }
+
     if (tok.kind === "operator" && PIPELINE_SPLIT_OPS.has(tok.text)) {
+      expectPipeStage = false;
       if (currentStage.length > 0) {
         currentPipeline.push(currentStage);
         currentStage = [];
@@ -96,9 +154,11 @@ function splitPipelines(tokens) {
         currentPipeline.push(currentStage);
         currentStage = [];
       }
+      expectPipeStage = true;
       continue;
     }
 
+    expectPipeStage = false;
     currentStage.push(tok);
   }
 
@@ -201,6 +261,7 @@ function analyzeStage(stageTokens, wrapperCommands) {
 
   // Resolve first non-flag subcommand (handling common git global flags with values).
   let subcommand = "";
+  let subcommandIndex = -1;
   let subIdx = argStart;
   while (subIdx < words.length) {
     const val = words[subIdx].value;
@@ -213,6 +274,7 @@ function analyzeStage(stageTokens, wrapperCommands) {
       continue;
     }
     subcommand = val.toLowerCase();
+    subcommandIndex = subIdx;
     break;
   }
 
@@ -222,6 +284,7 @@ function analyzeStage(stageTokens, wrapperCommands) {
     cmdName: effectiveCmd,
     argStart,
     subcommand,
+    subcommandIndex,
     stdoutRedirectTargets,
     allRedirectTargets,
     heredocBodies,
@@ -286,6 +349,168 @@ function extractInlineScripts(stage, inlineFlags) {
 }
 
 /**
+ * Evaluate arguments of a grep/rg-style search command token-by-token:
+ * only the search pattern token (first positional arg or `-e`/`--regexp` value)
+ * is exempt from `/tmp/` blocking; real file paths and `-f`/`--file` targets are checked.
+ *
+ * @param {Array<{ value: string }>} words
+ * @param {number} startIdx
+ * @param {string} tempPrefix
+ * @returns {boolean}
+ */
+function searchArgsHaveTempPath(words, startIdx, tempPrefix) {
+  let sawExplicitPattern = false;
+  let consumedPositionalPattern = false;
+  let afterDoubleDash = false;
+
+  for (let idx = startIdx; idx < words.length; idx += 1) {
+    const val = words[idx].value;
+    if (!afterDoubleDash) {
+      if (val === "--") {
+        afterDoubleDash = true;
+        continue;
+      }
+      if (val === "-e" || val === "--regexp") {
+        sawExplicitPattern = true;
+        idx += 1; // Pattern value is exempt.
+        continue;
+      }
+      if (val.startsWith("--regexp=") || (val.startsWith("-e") && val.length > 2)) {
+        sawExplicitPattern = true;
+        continue;
+      }
+      if (val === "-f" || val === "--file") {
+        sawExplicitPattern = true;
+        if (idx + 1 < words.length) {
+          if (containsHardcodedTempPath(words[idx + 1].value, tempPrefix)) {
+            return true;
+          }
+          idx += 1;
+        }
+        continue;
+      }
+      if (val.startsWith("--file=")) {
+        sawExplicitPattern = true;
+        if (containsHardcodedTempPath(val, tempPrefix)) {
+          return true;
+        }
+        continue;
+      }
+      if (val.startsWith("-f") && val.length > 2) {
+        sawExplicitPattern = true;
+        if (containsHardcodedTempPath(val.slice(2), tempPrefix)) {
+          return true;
+        }
+        continue;
+      }
+      if (val.startsWith("-")) {
+        if (containsHardcodedTempPath(val, tempPrefix)) {
+          return true;
+        }
+        if (SEARCH_VALUE_FLAGS.has(val) && idx + 1 < words.length) {
+          if (containsHardcodedTempPath(words[idx + 1].value, tempPrefix)) {
+            return true;
+          }
+          idx += 1;
+        }
+        continue;
+      }
+    }
+
+    if (!sawExplicitPattern && !consumedPositionalPattern) {
+      consumedPositionalPattern = true;
+      continue; // First positional argument is the search pattern.
+    }
+    if (containsHardcodedTempPath(val, tempPrefix)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Evaluate a single stage's arguments individually for hardcoded `/tmp/` paths,
+ * exempting only search patterns and prose/message flag values rather than the
+ * entire command line.
+ *
+ * @param {ReturnType<typeof analyzeStage>} stage
+ * @param {string} tempPrefix
+ * @param {Set<string>} tempExemptCmds
+ * @param {Record<string, string[]>} tempExemptSub
+ * @param {Record<string, string[]>} tempTextFlags
+ * @returns {boolean}
+ */
+function stageHasDisallowedTempPath(
+  stage,
+  tempPrefix,
+  tempExemptCmds,
+  tempExemptSub,
+  tempTextFlags,
+) {
+  // Leading env assignments / wrapper tokens before arguments are never exempt.
+  for (let idx = 0; idx < Math.min(stage.argStart, stage.words.length); idx += 1) {
+    if (containsHardcodedTempPath(stage.words[idx].value, tempPrefix)) {
+      return true;
+    }
+  }
+
+  if (tempExemptCmds.has(stage.cmdName)) {
+    return searchArgsHaveTempPath(stage.words, stage.argStart, tempPrefix);
+  }
+
+  const exemptSubs = tempExemptSub[stage.cmdName];
+  if (
+    Array.isArray(exemptSubs) &&
+    exemptSubs.includes(stage.subcommand) &&
+    stage.subcommandIndex >= 0
+  ) {
+    // Global flags before the subcommand (e.g. `git -C /tmp/repo commit`) are never exempt.
+    for (let idx = stage.argStart; idx < stage.subcommandIndex; idx += 1) {
+      if (containsHardcodedTempPath(stage.words[idx].value, tempPrefix)) {
+        return true;
+      }
+    }
+    if (stage.cmdName === "git" && stage.subcommand === "grep") {
+      return searchArgsHaveTempPath(stage.words, stage.subcommandIndex + 1, tempPrefix);
+    }
+
+    const textFlagList =
+      tempTextFlags[stage.cmdName] ??
+      DEFAULT_TEMP_TEXT_FLAGS[/** @type {"git" | "gh"} */ (stage.cmdName)] ??
+      [];
+    const textFlagSet = new Set(textFlagList);
+    const shortTextFlags = textFlagList.filter((f) => f.length === 2 && f.startsWith("-"));
+    const longTextFlags = textFlagList.filter((f) => f.startsWith("--"));
+
+    for (let idx = stage.subcommandIndex + 1; idx < stage.words.length; idx += 1) {
+      const val = stage.words[idx].value;
+      if (textFlagSet.has(val)) {
+        idx += 1; // Skip prose/message value for this text flag.
+        continue;
+      }
+      if (longTextFlags.some((flag) => val.startsWith(`${flag}=`))) {
+        continue;
+      }
+      if (shortTextFlags.some((flag) => val.startsWith(flag) && val.length > 2)) {
+        continue;
+      }
+      if (containsHardcodedTempPath(val, tempPrefix)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  for (let idx = stage.argStart; idx < stage.words.length; idx += 1) {
+    if (containsHardcodedTempPath(stage.words[idx].value, tempPrefix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Inspect a tool call deterministically for DSv4.1F shell guard violations (L27, L28, L34).
  *
  * @param {string} toolName
@@ -299,11 +524,27 @@ export function inspectToolCall(toolName, args, opts = {}) {
   }
 
   const env = opts.env ?? process.env;
-  const rules = loadRules(opts.specDir, env);
-  const guardCfg = rules.guard;
+  const defaultDisableRaw = env?.[DEFAULT_DISABLE_VAR];
+  if (
+    typeof defaultDisableRaw === "string" &&
+    DEFAULT_TRUTHY_VALUES.has(defaultDisableRaw.trim().toLowerCase())
+  ) {
+    return { action: "allow" };
+  }
 
+  const rules = loadRules(opts.specDir, env);
+  const disableRaw = env?.[rules.env.disableVar];
+  if (
+    typeof disableRaw === "string" &&
+    rules.env.truthyValues.includes(disableRaw.trim().toLowerCase())
+  ) {
+    return { action: "allow" };
+  }
+
+  const guardCfg = rules.guard;
+  const normalizedTool = normalizeToolName(toolName);
   const shellTools = new Set(guardCfg.shellTools);
-  if (!shellTools.has(normalizeToolName(toolName))) {
+  if (!shellTools.has(normalizedTool)) {
     return { action: "allow" };
   }
 
@@ -312,7 +553,8 @@ export function inspectToolCall(toolName, args, opts = {}) {
     return { action: "allow" };
   }
 
-  const tokens = parseShellQuotes(command);
+  const isPowerShellTool = POWERSHELL_TOOLS.has(normalizedTool);
+  const tokens = parseShellQuotes(command, { powershell: isPowerShellTool });
   const pipelines = splitPipelines(tokens);
 
   const nullTargets = new Set(guardCfg.nullTargets);
@@ -329,6 +571,7 @@ export function inspectToolCall(toolName, args, opts = {}) {
   const tempPrefix = l28.tempPathPrefix;
   const tempExemptCmds = new Set(l28.tempPathExemptCommands);
   const tempExemptSub = l28.tempPathExemptSubcommands;
+  const tempTextFlags = l28.tempPathTextFlags ?? DEFAULT_TEMP_TEXT_FLAGS;
   const pipeConsumers = new Set(l28.pipeTruncationConsumers);
   const buildTestCmds = new Set(l28.buildTestCommands);
 
@@ -394,26 +637,20 @@ export function inspectToolCall(toolName, args, opts = {}) {
         return { action: "block", ruleId: "L28", reason: l28.tempPathMessage };
       }
 
-      const exemptSubs = tempExemptSub[stage.cmdName];
-      const isTempExempt =
-        tempExemptCmds.has(stage.cmdName) ||
-        (Array.isArray(exemptSubs) && exemptSubs.includes(stage.subcommand));
+      if (
+        stageHasDisallowedTempPath(stage, tempPrefix, tempExemptCmds, tempExemptSub, tempTextFlags)
+      ) {
+        return { action: "block", ruleId: "L28", reason: l28.tempPathMessage };
+      }
 
-      if (!isTempExempt) {
-        for (const word of stage.words) {
-          if (containsHardcodedTempPath(word.value, tempPrefix)) {
-            return { action: "block", ruleId: "L28", reason: l28.tempPathMessage };
-          }
-        }
-        if (scriptRunners.has(stage.cmdName)) {
-          const { payloads } = extractInlineScripts(stage, scriptInlineFlags);
-          if (
-            payloads.some(
-              (code) => code.includes(`'${tempPrefix}`) || code.includes(`"${tempPrefix}`),
-            )
-          ) {
-            return { action: "block", ruleId: "L28", reason: l28.tempPathMessage };
-          }
+      if (scriptRunners.has(stage.cmdName)) {
+        const { payloads } = extractInlineScripts(stage, scriptInlineFlags);
+        if (
+          payloads.some(
+            (code) => code.includes(`'${tempPrefix}`) || code.includes(`"${tempPrefix}`),
+          )
+        ) {
+          return { action: "block", ruleId: "L28", reason: l28.tempPathMessage };
         }
       }
     }

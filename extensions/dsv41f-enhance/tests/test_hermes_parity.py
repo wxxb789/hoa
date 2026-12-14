@@ -110,6 +110,25 @@ def test_stack_overlay_detection(tmp_path: Path) -> None:
     assert ".NET Stack Notes" in addon
 
 
+def test_kill_switch_short_circuits_before_loading_broken_spec(tmp_path: Path) -> None:
+    missing_spec = tmp_path / "does-not-exist"
+    assert (
+        HERMES_PLUGIN.is_dsv41f_model(
+            "deepseek-v4.1-flash",
+            "deepseek",
+            env={"HOA_DSV41F_ENHANCE_DISABLE": "1"},
+            spec_dir=missing_spec,
+        )
+        is False
+    )
+    assert HERMES_PLUGIN.inspect_tool_call(
+        "bash",
+        {"command": "echo hi > out.py"},
+        env={"HOA_DSV41F_ENHANCE_DISABLE": "1"},
+        spec_dir=missing_spec,
+    ) == {"action": "allow"}
+
+
 def test_hermes_register_gating_and_hooks(tmp_path: Path) -> None:
     (tmp_path / "go.mod").write_text("", encoding="utf-8")
     ctx = FakeHermesContext()
@@ -118,12 +137,12 @@ def test_hermes_register_gating_and_hooks(tmp_path: Path) -> None:
     assert "pre_api_request" in ctx.hooks
     assert "pre_tool_call" in ctx.hooks
 
-    # Non-DSv4.1F session: zero prompt mutation, zero tool blocks.
+    # Non-DSv4.1F session: zero context injection, zero tool blocks.
     assert (
         ctx.hooks["pre_llm_call"](
             session_id="s-other",
-            model="claude-opus-5-5",
-            system_prompt="Base",
+            model="example-model-a",
+            context="Existing context",
             cwd=str(tmp_path),
         )
         is None
@@ -137,16 +156,27 @@ def test_hermes_register_gating_and_hooks(tmp_path: Path) -> None:
         is None
     )
 
-    # DSv4.1F session: prompt addon injected and violating shell tool blocked.
+    # DSv4.1F session: pre_llm_call returns Hermes's `context` field (not `system_prompt`).
     prompt_res = ctx.hooks["pre_llm_call"](
         session_id="s-ds",
         model="deepseek/deepseek-v4.1-flash-preview",
-        system_prompt="Base",
         cwd=str(tmp_path),
     )
     assert prompt_res is not None
-    assert "Base" in prompt_res["system_prompt"]
-    assert "Go Stack Notes" in prompt_res["system_prompt"]
+    assert set(prompt_res.keys()) == {"context"}
+    assert "DeepSeek V4.1 Flash Execution Guardrails" in prompt_res["context"]
+    assert "Go Stack Notes" in prompt_res["context"]
+
+    # Idempotent when context already contains the addon.
+    assert (
+        ctx.hooks["pre_llm_call"](
+            session_id="s-ds",
+            model="deepseek/deepseek-v4.1-flash-preview",
+            context=prompt_res["context"],
+            cwd=str(tmp_path),
+        )
+        is None
+    )
 
     block_res = ctx.hooks["pre_tool_call"](
         session_id="s-ds",
@@ -167,14 +197,30 @@ def test_hermes_register_gating_and_hooks(tmp_path: Path) -> None:
         is None
     )
 
+    # Unknown explicit session_id must not borrow another session's DSv4.1F state.
+    assert (
+        ctx.hooks["pre_tool_call"](
+            session_id="s-unknown",
+            tool_name="terminal",
+            tool_args={"command": "echo hi > out.go"},
+        )
+        is None
+    )
 
-def test_hermes_register_tolerates_subset_of_supported_hooks() -> None:
+
+def test_hermes_pre_api_request_tracks_model_only_without_unsupported_fields() -> None:
     ctx = FakeHermesContext(supported_hooks={"pre_api_request", "pre_tool_call"})
     HERMES_PLUGIN.register(ctx)
     assert set(ctx.hooks.keys()) == {"pre_api_request", "pre_tool_call"}
-    # Also tolerates positional dict payload convention.
-    res = ctx.hooks["pre_api_request"](
-        {"session_id": "s1", "model": "dsv41f", "system_prompt": "Hi"}
+
+    # pre_api_request records model state and returns None (no unsupported prompt fields).
+    res = ctx.hooks["pre_api_request"]({"session_id": "s1", "model": "dsv41f"})
+    assert res is None
+
+    # Tracked model from pre_api_request arms pre_tool_call for that session.
+    block_res = ctx.hooks["pre_tool_call"](
+        {"session_id": "s1", "tool_name": "bash", "tool_args": {"command": "echo x > a.py"}}
     )
-    assert res is not None
-    assert "DeepSeek V4.1 Flash Execution Guardrails" in res["system_prompt"]
+    assert block_res is not None
+    assert block_res["block"] is True
+    assert block_res["rule_id"] == "L27"

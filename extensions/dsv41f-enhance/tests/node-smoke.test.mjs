@@ -70,8 +70,33 @@ describe("Node 20+ zero-dep ESM core parity", () => {
         async () => ({ kind: "allow" }),
       );
       assert.equal(denied.kind, "deny");
+
+      // Ownerless call must fail-safe as non-DSv4.1F without borrowing s1's model.
+      const ownerless = await handlers.get("tools/pre-execute")(
+        { name: "bash", arguments: { command: "echo hi > file.go" } },
+        async () => ({ kind: "allow" }),
+      );
+      assert.deepEqual(ownerless, { kind: "allow" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("honors kill-switch before loading missing specDir", () => {
+    const missingSpec = join(TESTS_DIR, "__nonexistent_spec__");
+    assert.equal(
+      isDsv41fModel("deepseek-v4.1-flash", "deepseek", {
+        env: { HOA_DSV41F_ENHANCE_DISABLE: "1" },
+        specDir: missingSpec,
+      }),
+      false,
+    );
+    assert.deepEqual(
+      inspectToolCall("bash", { command: "echo hi > a.py" }, {
+        env: { HOA_DSV41F_ENHANCE_DISABLE: "1" },
+        specDir: missingSpec,
+      }),
+      { action: "allow" },
+    );
   });
 });

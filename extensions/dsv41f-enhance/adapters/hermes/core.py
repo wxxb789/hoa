@@ -45,11 +45,54 @@ _START_OPERATORS: tuple[str, ...] = (
     "\n",
 )
 _WORD_STOP_CHARS = frozenset({" ", "\t", "\r", "\n", "|", ";", "&", ">", "<"})
+_STAGE_BOUNDARY_OPS = frozenset({"|", ";", "&&", "||", "&", "\n"})
 _PIPELINE_SPLIT_OPS = frozenset({";", "&&", "||", "&", "\n"})
 _STDOUT_REDIRECT_OPS = frozenset({">", ">>", "1>", "1>>", "&>", "&>>"})
 _ALL_REDIRECT_OPS = frozenset({">", ">>", "1>", "1>>", "2>", "2>>", "&>", "&>>", "<"})
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _GIT_FLAGS_WITH_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+_DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE"
+_DEFAULT_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
+_LEXER_WRAPPER_COMMANDS = frozenset({"env", "sudo", "command", "nohup", "time", "nice"})
+_POWERSHELL_COMMANDS = frozenset({"pwsh", "powershell"})
+_SEARCH_VALUE_FLAGS = frozenset(
+    {
+        "-A",
+        "-B",
+        "-C",
+        "-m",
+        "--max-count",
+        "-t",
+        "--type",
+        "-T",
+        "--type-not",
+        "-g",
+        "--glob",
+        "--iglob",
+        "-j",
+        "--threads",
+        "--color",
+        "--colors",
+        "--encoding",
+        "-r",
+        "--replace",
+        "-M",
+        "--max-columns",
+        "--max-depth",
+        "--max-filesize",
+        "--context",
+        "--sort",
+        "--sortr",
+        "--ignore-file",
+        "--config",
+        "--pre",
+        "--path-separator",
+    }
+)
+_DEFAULT_TEMP_TEXT_FLAGS: dict[str, list[str]] = {
+    "git": ["-m", "--message", "--grep", "-S", "-G"],
+    "gh": ["-t", "--title", "-b", "--body", "-n", "--notes"],
+}
 
 
 def resolve_spec_dir(
@@ -105,25 +148,33 @@ def load_spec_text(
     return text
 
 
-def normalize_model_candidate(raw_model_id: str, tag_suffixes: set[str]) -> str:
-    """Normalize a model ID by stripping provider prefixes and route tag suffixes."""
+def _parse_model_reference(raw_model_id: str, tag_suffixes: set[str]) -> tuple[str, str, str]:
+    """Split a lowercased model string into (slash_prefix, colon_prefix, candidate)."""
     trimmed = raw_model_id.strip().lower()
     if not trimmed:
-        return ""
+        return "", "", ""
 
     slash_parts = [part for part in trimmed.split("/") if part]
+    slash_prefix = "/".join(slash_parts[:-1]) if len(slash_parts) > 1 else ""
     tail = slash_parts[-1] if slash_parts else trimmed
 
     if ":" not in tail:
-        return tail
+        return slash_prefix, "", tail
 
     colon_parts = [part for part in tail.split(":") if part]
     if not colon_parts:
-        return ""
+        return slash_prefix, "", ""
 
     while len(colon_parts) > 1 and colon_parts[-1] in tag_suffixes:
         colon_parts.pop()
-    return colon_parts[-1]
+    candidate = colon_parts[-1]
+    colon_prefix = ":".join(colon_parts[:-1]) if len(colon_parts) > 1 else ""
+    return slash_prefix, colon_prefix, candidate
+
+
+def normalize_model_candidate(raw_model_id: str, tag_suffixes: set[str]) -> str:
+    """Normalize a model ID by stripping provider prefixes and route tag suffixes."""
+    return _parse_model_reference(raw_model_id, tag_suffixes)[2]
 
 
 def is_dsv41f_model(
@@ -135,6 +186,16 @@ def is_dsv41f_model(
 ) -> bool:
     """Return True iff the active model matches DeepSeek V4.1 Flash."""
     effective_env = os.environ if env is None else env
+
+    # Check default kill-switch BEFORE loading/validating spec/rules.json so a
+    # broken or missing spec never blocks the emergency disable switch.
+    default_disable_raw = effective_env.get(_DEFAULT_DISABLE_VAR, "")
+    if (
+        isinstance(default_disable_raw, str)
+        and default_disable_raw.strip().lower() in _DEFAULT_TRUTHY_VALUES
+    ):
+        return False
+
     rules = load_rules(spec_dir, effective_env)
 
     disable_raw = effective_env.get(rules["env"]["disableVar"], "")
@@ -147,7 +208,7 @@ def is_dsv41f_model(
     raw_lower = model_id.strip().lower()
     provider_lower = provider_id.strip().lower() if isinstance(provider_id, str) else ""
     tag_suffixes = set(rules["model"]["tagSuffixes"])
-    candidate = normalize_model_candidate(raw_lower, tag_suffixes)
+    slash_prefix, colon_prefix, candidate = _parse_model_reference(raw_lower, tag_suffixes)
 
     extra_raw = effective_env.get(rules["env"]["extraModelsVar"], "")
     if isinstance(extra_raw, str) and extra_raw.strip():
@@ -159,15 +220,19 @@ def is_dsv41f_model(
     if not candidate:
         return False
 
-    if re.search(rules["model"]["primaryPattern"], candidate):
+    if re.search(rules["model"]["primaryPattern"], candidate, flags=re.ASCII):
         return True
 
-    provider_re = re.compile(rules["model"]["providerPattern"])
+    provider_re = re.compile(rules["model"]["providerPattern"], flags=re.ASCII)
     has_deepseek_provider = (
-        bool(provider_lower) and bool(provider_re.search(provider_lower))
-    ) or ("/" in raw_lower and bool(provider_re.search(raw_lower[: raw_lower.rfind("/")])))
+        (bool(provider_lower) and bool(provider_re.search(provider_lower)))
+        or (bool(slash_prefix) and bool(provider_re.search(slash_prefix)))
+        or (bool(colon_prefix) and bool(provider_re.search(colon_prefix)))
+    )
 
-    if has_deepseek_provider and re.search(rules["model"]["providerScopedPattern"], candidate):
+    if has_deepseek_provider and re.search(
+        rules["model"]["providerScopedPattern"], candidate, flags=re.ASCII
+    ):
         return True
 
     return False
@@ -235,15 +300,18 @@ def _match_operator(command: str, pos: int) -> str | None:
     return None
 
 
-def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
+def parse_shell_quotes(command: str, *, powershell: bool = False) -> list[dict[str, Any]]:
     """Quote-aware POSIX-like shell lexer / state machine mirroring core/lexer.mjs."""
     if not isinstance(command, str) or not command:
         return []
 
+    force_powershell = bool(powershell)
     length = len(command)
     tokens: list[dict[str, Any]] = []
-    pending_heredocs: list[tuple[str, bool]] = []
+    pending_heredocs: list[tuple[str, bool, dict[str, Any]]] = []
     expect_heredoc_delim: bool | None = None
+    stage_is_powershell = force_powershell
+    stage_command_seen = False
     i = 0
 
     while i < length:
@@ -252,6 +320,15 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
         if ch in (" ", "\t", "\r"):
             i += 1
             continue
+
+        # Skip top-level POSIX backslash line continuations (`\` + LF or CRLF).
+        if not force_powershell and ch == "\\" and i + 1 < length:
+            if command[i + 1] == "\n":
+                i += 2
+                continue
+            if command[i + 1] == "\r" and i + 2 < length and command[i + 2] == "\n":
+                i += 3
+                continue
 
         if ch == "#":
             while i < length and command[i] != "\n":
@@ -262,10 +339,12 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
             nl_start = i
             i += 1
             expect_heredoc_delim = None
+            stage_is_powershell = force_powershell
+            stage_command_seen = False
             if pending_heredocs:
                 queued = pending_heredocs[:]
                 pending_heredocs.clear()
-                for delim, strip_tabs in queued:
+                for delim, strip_tabs, placeholder in queued:
                     body_start = i
                     body_lines: list[str] = []
                     while i < length:
@@ -280,16 +359,10 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
                             break
                         body_lines.append(raw_line)
                     body = "\n".join(body_lines)
-                    tokens.append(
-                        {
-                            "kind": "heredoc",
-                            "text": body,
-                            "value": body,
-                            "start": body_start,
-                            "end": i,
-                            "spans": [],
-                        }
-                    )
+                    placeholder["text"] = body
+                    placeholder["value"] = body
+                    placeholder["start"] = body_start
+                    placeholder["end"] = i
             tokens.append(
                 {
                     "kind": "operator",
@@ -318,6 +391,9 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
                 expect_heredoc_delim = op == "<<-"
             else:
                 expect_heredoc_delim = None
+            if op in _STAGE_BOUNDARY_OPS:
+                stage_is_powershell = force_powershell
+                stage_command_seen = False
             i += len(op)
             continue
 
@@ -363,6 +439,28 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
 
                 while i < length and command[i] != '"':
                     cur = command[i]
+                    if force_powershell:
+                        if cur == "`":
+                            if i + 1 < length:
+                                span_chars.append(command[i + 1])
+                                i += 2
+                            else:
+                                span_chars.append(cur)
+                                i += 1
+                            continue
+                        if cur == "$" and i + 1 < length and command[i + 1] == "(":
+                            if i + 2 < length and command[i + 2] == "(":
+                                span_chars.append("$((")
+                                i += 3
+                                continue
+                            has_command_sub = True
+                            span_chars.append(cur)
+                            i += 1
+                            continue
+                        span_chars.append(cur)
+                        i += 1
+                        continue
+
                     if cur == "\\" and i + 1 < length:
                         nxt = command[i + 1]
                         if nxt in ('"', "\\", "`", "$"):
@@ -372,15 +470,30 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
                         if nxt == "\n":
                             i += 2
                             continue
+                        if nxt == "\r" and i + 2 < length and command[i + 2] == "\n":
+                            i += 3
+                            continue
                         span_chars.append(cur + nxt)
                         i += 2
                         continue
                     if cur == "`":
+                        if stage_is_powershell:
+                            if i + 1 < length and command[i + 1] == "$":
+                                span_chars.append("`$")
+                                i += 2
+                                continue
+                            span_chars.append(cur)
+                            i += 1
+                            continue
                         has_backtick = True
                         span_chars.append(cur)
                         i += 1
                         continue
                     if cur == "$" and i + 1 < length and command[i + 1] == "(":
+                        if i + 2 < length and command[i + 2] == "(":
+                            span_chars.append("$((")
+                            i += 3
+                            continue
                         has_command_sub = True
                         span_chars.append(cur)
                         i += 1
@@ -415,17 +528,39 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
                 cur = command[i]
                 if cur in _WORD_STOP_CHARS or cur in ("'", '"'):
                     break
+                if force_powershell:
+                    if cur == "`" and i + 1 < length:
+                        span_chars.append(command[i + 1])
+                        i += 2
+                        continue
+                    if cur == "$" and i + 1 < length and command[i + 1] == "(":
+                        if i + 2 < length and command[i + 2] == "(":
+                            span_chars.append("$((")
+                            i += 3
+                            continue
+                        has_command_sub = True
+                    span_chars.append(cur)
+                    i += 1
+                    continue
                 if cur == "\\" and i + 1 < length:
                     nxt = command[i + 1]
                     if nxt == "\n":
                         i += 2
                         continue
+                    if nxt == "\r" and i + 2 < length and command[i + 2] == "\n":
+                        i += 3
+                        continue
                     span_chars.append(nxt)
                     i += 2
                     continue
                 if cur == "`":
-                    has_backtick = True
+                    if not stage_is_powershell:
+                        has_backtick = True
                 elif cur == "$" and i + 1 < length and command[i + 1] == "(":
+                    if i + 2 < length and command[i + 2] == "(":
+                        span_chars.append("$((")
+                        i += 3
+                        continue
                     has_command_sub = True
                 span_chars.append(cur)
                 i += 1
@@ -446,6 +581,9 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
                 )
                 word_parts.append(span_val)
 
+        if not spans:
+            continue
+
         word_value = "".join(word_parts)
         tokens.append(
             {
@@ -459,8 +597,31 @@ def parse_shell_quotes(command: str) -> list[dict[str, Any]]:
         )
 
         if expect_heredoc_delim is not None:
-            pending_heredocs.append((word_value, expect_heredoc_delim))
+            placeholder: dict[str, Any] = {
+                "kind": "heredoc",
+                "text": "",
+                "value": "",
+                "start": i,
+                "end": i,
+                "spans": [],
+            }
+            tokens.append(placeholder)
+            pending_heredocs.append((word_value, expect_heredoc_delim, placeholder))
             expect_heredoc_delim = None
+        elif (
+            not stage_command_seen
+            and not force_powershell
+            and not _ENV_ASSIGN_RE.match(word_value)
+        ):
+            base = _command_basename(word_value)
+            if base not in _LEXER_WRAPPER_COMMANDS:
+                stage_command_seen = True
+                if base in _POWERSHELL_COMMANDS:
+                    stage_is_powershell = True
+
+    if pending_heredocs:
+        unfilled_ids = {id(item[2]) for item in pending_heredocs}
+        return [tok for tok in tokens if id(tok) not in unfilled_ids]
 
     return tokens
 
@@ -502,9 +663,22 @@ def _split_pipelines(tokens: list[dict[str, Any]]) -> list[list[list[dict[str, A
     pipelines: list[list[list[dict[str, Any]]]] = []
     current_pipeline: list[list[dict[str, Any]]] = []
     current_stage: list[dict[str, Any]] = []
+    expect_pipe_stage = False
 
     for tok in tokens:
+        if tok["kind"] == "operator" and tok["text"] == "\n":
+            if expect_pipe_stage:
+                continue
+            if current_stage:
+                current_pipeline.append(current_stage)
+                current_stage = []
+            if current_pipeline:
+                pipelines.append(current_pipeline)
+                current_pipeline = []
+            continue
+
         if tok["kind"] == "operator" and tok["text"] in _PIPELINE_SPLIT_OPS:
+            expect_pipe_stage = False
             if current_stage:
                 current_pipeline.append(current_stage)
                 current_stage = []
@@ -517,8 +691,10 @@ def _split_pipelines(tokens: list[dict[str, Any]]) -> list[list[list[dict[str, A
             if current_stage:
                 current_pipeline.append(current_stage)
                 current_stage = []
+            expect_pipe_stage = True
             continue
 
+        expect_pipe_stage = False
         current_stage.append(tok)
 
     if current_stage:
@@ -598,6 +774,7 @@ def _analyze_stage(
             arg_start = probe + 1
 
     subcommand = ""
+    subcommand_index = -1
     sub_idx = arg_start
     while sub_idx < len(words):
         val = words[sub_idx]["value"]
@@ -612,6 +789,7 @@ def _analyze_stage(
             sub_idx += 1
             continue
         subcommand = val.lower()
+        subcommand_index = sub_idx
         break
 
     return {
@@ -620,6 +798,7 @@ def _analyze_stage(
         "cmdName": effective_cmd,
         "argStart": arg_start,
         "subcommand": subcommand,
+        "subcommandIndex": subcommand_index,
         "stdoutRedirectTargets": stdout_redirect_targets,
         "allRedirectTargets": all_redirect_targets,
         "heredocBodies": heredoc_bodies,
@@ -667,6 +846,129 @@ def _extract_inline_scripts(
     return has_inline_flag, payloads
 
 
+def _search_args_have_temp_path(
+    words: list[dict[str, Any]],
+    start_idx: int,
+    temp_prefix: str,
+) -> bool:
+    saw_explicit_pattern = False
+    consumed_positional_pattern = False
+    after_double_dash = False
+
+    idx = start_idx
+    while idx < len(words):
+        val = words[idx]["value"]
+        if not after_double_dash:
+            if val == "--":
+                after_double_dash = True
+                idx += 1
+                continue
+            if val in ("-e", "--regexp"):
+                saw_explicit_pattern = True
+                idx += 2
+                continue
+            if val.startswith("--regexp=") or (val.startswith("-e") and len(val) > 2):
+                saw_explicit_pattern = True
+                idx += 1
+                continue
+            if val in ("-f", "--file"):
+                saw_explicit_pattern = True
+                if idx + 1 < len(words):
+                    if _contains_hardcoded_temp_path(words[idx + 1]["value"], temp_prefix):
+                        return True
+                    idx += 2
+                    continue
+                idx += 1
+                continue
+            if val.startswith("--file="):
+                saw_explicit_pattern = True
+                if _contains_hardcoded_temp_path(val, temp_prefix):
+                    return True
+                idx += 1
+                continue
+            if val.startswith("-f") and len(val) > 2:
+                saw_explicit_pattern = True
+                if _contains_hardcoded_temp_path(val[2:], temp_prefix):
+                    return True
+                idx += 1
+                continue
+            if val.startswith("-"):
+                if _contains_hardcoded_temp_path(val, temp_prefix):
+                    return True
+                if val in _SEARCH_VALUE_FLAGS and idx + 1 < len(words):
+                    if _contains_hardcoded_temp_path(words[idx + 1]["value"], temp_prefix):
+                        return True
+                    idx += 2
+                    continue
+                idx += 1
+                continue
+
+        if not saw_explicit_pattern and not consumed_positional_pattern:
+            consumed_positional_pattern = True
+            idx += 1
+            continue
+        if _contains_hardcoded_temp_path(val, temp_prefix):
+            return True
+        idx += 1
+
+    return False
+
+
+def _stage_has_disallowed_temp_path(
+    stage: dict[str, Any],
+    temp_prefix: str,
+    temp_exempt_cmds: set[str],
+    temp_exempt_sub: Mapping[str, list[str]],
+    temp_text_flags: Mapping[str, list[str]],
+) -> bool:
+    words = stage["words"]
+    arg_start = stage["argStart"]
+
+    for idx in range(min(arg_start, len(words))):
+        if _contains_hardcoded_temp_path(words[idx]["value"], temp_prefix):
+            return True
+
+    cmd_name = stage["cmdName"]
+    if cmd_name in temp_exempt_cmds:
+        return _search_args_have_temp_path(words, arg_start, temp_prefix)
+
+    exempt_subs = temp_exempt_sub.get(cmd_name, [])
+    sub_idx = stage["subcommandIndex"]
+    if stage["subcommand"] in exempt_subs and sub_idx >= 0:
+        for idx in range(arg_start, sub_idx):
+            if _contains_hardcoded_temp_path(words[idx]["value"], temp_prefix):
+                return True
+        if cmd_name == "git" and stage["subcommand"] == "grep":
+            return _search_args_have_temp_path(words, sub_idx + 1, temp_prefix)
+
+        flag_list = temp_text_flags.get(cmd_name, _DEFAULT_TEMP_TEXT_FLAGS.get(cmd_name, []))
+        flag_set = set(flag_list)
+        short_flags = [f for f in flag_list if len(f) == 2 and f.startswith("-")]
+        long_flags = [f for f in flag_list if f.startswith("--")]
+
+        idx = sub_idx + 1
+        while idx < len(words):
+            val = words[idx]["value"]
+            if val in flag_set:
+                idx += 2
+                continue
+            if any(val.startswith(f"{flag}=") for flag in long_flags):
+                idx += 1
+                continue
+            if any(val.startswith(flag) and len(val) > 2 for flag in short_flags):
+                idx += 1
+                continue
+            if _contains_hardcoded_temp_path(val, temp_prefix):
+                return True
+            idx += 1
+        return False
+
+    for idx in range(arg_start, len(words)):
+        if _contains_hardcoded_temp_path(words[idx]["value"], temp_prefix):
+            return True
+    return False
+
+
 def inspect_tool_call(
     tool_name: str,
     args: Any,
@@ -679,18 +981,30 @@ def inspect_tool_call(
         return {"action": "allow"}
 
     effective_env = os.environ if env is None else env
-    rules = load_rules(spec_dir, effective_env)
-    guard_cfg = rules["guard"]
+    default_disable_raw = effective_env.get(_DEFAULT_DISABLE_VAR, "")
+    if (
+        isinstance(default_disable_raw, str)
+        and default_disable_raw.strip().lower() in _DEFAULT_TRUTHY_VALUES
+    ):
+        return {"action": "allow"}
 
+    rules = load_rules(spec_dir, effective_env)
+    disable_raw = effective_env.get(rules["env"]["disableVar"], "")
+    if isinstance(disable_raw, str) and disable_raw.strip().lower() in rules["env"]["truthyValues"]:
+        return {"action": "allow"}
+
+    guard_cfg = rules["guard"]
+    normalized_tool = _normalize_tool_name(tool_name)
     shell_tools = set(guard_cfg["shellTools"])
-    if _normalize_tool_name(tool_name) not in shell_tools:
+    if normalized_tool not in shell_tools:
         return {"action": "allow"}
 
     command = _extract_command_string(args, guard_cfg["commandArgKeys"])
     if not command or not command.strip():
         return {"action": "allow"}
 
-    tokens = parse_shell_quotes(command)
+    is_powershell_tool = normalized_tool in _POWERSHELL_COMMANDS
+    tokens = parse_shell_quotes(command, powershell=is_powershell_tool)
     pipelines = _split_pipelines(tokens)
 
     null_targets = set(guard_cfg["nullTargets"])
@@ -701,12 +1015,15 @@ def inspect_tool_call(
     tee_commands = set(l27["teeCommands"])
     script_runners = set(l27["scriptRunners"])
     script_inline_flags = set(l27["scriptInlineFlags"])
-    script_write_res = [re.compile(p, re.IGNORECASE) for p in l27["scriptWritePatterns"]]
+    script_write_res = [
+        re.compile(p, re.IGNORECASE | re.ASCII) for p in l27["scriptWritePatterns"]
+    ]
 
     l28 = guard_cfg["rules"]["L28"]
     temp_prefix = l28["tempPathPrefix"]
     temp_exempt_cmds = set(l28["tempPathExemptCommands"])
     temp_exempt_sub = l28["tempPathExemptSubcommands"]
+    temp_text_flags = l28.get("tempPathTextFlags", _DEFAULT_TEMP_TEXT_FLAGS)
     pipe_consumers = set(l28["pipeTruncationConsumers"])
     build_test_cmds = set(l28["buildTestCommands"])
 
@@ -766,30 +1083,26 @@ def inspect_tool_call(
             ):
                 return {"action": "block", "ruleId": "L28", "reason": l28["tempPathMessage"]}
 
-            exempt_subs = temp_exempt_sub.get(stage["cmdName"], [])
-            is_temp_exempt = (
-                stage["cmdName"] in temp_exempt_cmds or stage["subcommand"] in exempt_subs
-            )
+            if _stage_has_disallowed_temp_path(
+                stage, temp_prefix, temp_exempt_cmds, temp_exempt_sub, temp_text_flags
+            ):
+                return {
+                    "action": "block",
+                    "ruleId": "L28",
+                    "reason": l28["tempPathMessage"],
+                }
 
-            if not is_temp_exempt:
-                for word in stage["words"]:
-                    if _contains_hardcoded_temp_path(word["value"], temp_prefix):
-                        return {
-                            "action": "block",
-                            "ruleId": "L28",
-                            "reason": l28["tempPathMessage"],
-                        }
-                if stage["cmdName"] in script_runners:
-                    _, payloads = _extract_inline_scripts(stage, script_inline_flags)
-                    if any(
-                        f"'{temp_prefix}" in code or f'"{temp_prefix}' in code
-                        for code in payloads
-                    ):
-                        return {
-                            "action": "block",
-                            "ruleId": "L28",
-                            "reason": l28["tempPathMessage"],
-                        }
+            if stage["cmdName"] in script_runners:
+                _, payloads = _extract_inline_scripts(stage, script_inline_flags)
+                if any(
+                    f"'{temp_prefix}" in code or f'"{temp_prefix}' in code
+                    for code in payloads
+                ):
+                    return {
+                        "action": "block",
+                        "ruleId": "L28",
+                        "reason": l28["tempPathMessage"],
+                    }
 
         if len(stages) >= 2:
             for j in range(1, len(stages)):

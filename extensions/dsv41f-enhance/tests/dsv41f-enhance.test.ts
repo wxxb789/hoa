@@ -74,6 +74,22 @@ describe("isDsv41fModel (shared vectors)", () => {
       expect(result).toBe(tc.expected);
     });
   }
+
+  test("HOA_DSV41F_ENHANCE_DISABLE=1 short-circuits before loading broken/missing specDir", () => {
+    const missingSpec = join(PKG_ROOT, "__nonexistent_spec_dir__");
+    expect(
+      isDsv41fModel("deepseek-v4.1-flash", "deepseek", {
+        env: { HOA_DSV41F_ENHANCE_DISABLE: "1" },
+        specDir: missingSpec,
+      }),
+    ).toBe(false);
+    expect(
+      inspectToolCall("bash", { command: "echo hi > a.py" }, {
+        env: { HOA_DSV41F_ENHANCE_DISABLE: "1" },
+        specDir: missingSpec,
+      }),
+    ).toEqual({ action: "allow" });
+  });
 });
 
 describe("parseShellQuotes lexer edge cases", () => {
@@ -107,6 +123,36 @@ describe("parseShellQuotes lexer edge cases", () => {
     const heredocs = tokens.filter((t) => t.kind === "heredoc");
     expect(heredocs).toHaveLength(1);
     expect(heredocs[0].value).toBe("open('a.py', 'w').write('x')");
+  });
+
+  test("binds heredoc token immediately to its declaring stage before &&", () => {
+    const tokens = parseShellQuotes("python3 - <<'EOF' && echo done\nprint(1)\nEOF");
+    const andIdx = tokens.findIndex((t) => t.kind === "operator" && t.text === "&&");
+    const hdIdx = tokens.findIndex((t) => t.kind === "heredoc");
+    expect(hdIdx).toBeGreaterThan(-1);
+    expect(andIdx).toBeGreaterThan(hdIdx);
+    expect(tokens[hdIdx].value).toBe("print(1)");
+  });
+
+  test("does not flag POSIX arithmetic expansion $((1 + 2)) as command substitution", () => {
+    const tokens = parseShellQuotes('gh pr create --body "Sum: $((1 + 2))"');
+    const bodyArg = tokens.filter((t) => t.kind === "word")[4];
+    expect(bodyArg.spans[0].quote).toBe("double");
+    expect(bodyArg.spans[0].hasUnescapedCommandSub).toBe(false);
+    expect(bodyArg.spans[0].hasUnescapedBacktick).toBe(false);
+  });
+
+  test("treats backticks as escapes in PowerShell mode and pwsh invocations", () => {
+    const psTokens = parseShellQuotes('gh pr create --body "Line1`nLine2 `$(safe)"', {
+      powershell: true,
+    });
+    const psBody = psTokens.filter((t) => t.kind === "word")[4];
+    expect(psBody.spans[0].hasUnescapedBacktick).toBe(false);
+    expect(psBody.spans[0].hasUnescapedCommandSub).toBe(false);
+
+    const invokedTokens = parseShellQuotes('pwsh -NoProfile -Command "Write-Host `n"');
+    const cmdArg = invokedTokens.filter((t) => t.kind === "word")[3];
+    expect(cmdArg.spans[0].hasUnescapedBacktick).toBe(false);
   });
 });
 
@@ -196,16 +242,17 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
   test("non-DSv4.1F models receive 0 prompt modification and 0 blocks", () => {
     const { onStart, onTool } = setupPiHarness();
     const ctx: PiHookContext = {
-      model: { id: "claude-opus-5-5", provider: "anthropic" },
+      model: { id: "example-model-a", provider: "example-provider" },
       cwd: PKG_ROOT,
     };
     expect(onStart({ systemPrompt: "Base prompt" }, ctx)).toBeUndefined();
+    expect(onStart({ systemPrompt: ["Section A", "Section B"] }, ctx)).toBeUndefined();
     expect(
       onTool({ toolName: "bash", input: { command: "echo hi > out.py" } }, ctx),
     ).toBeUndefined();
   });
 
-  test("DSv4.1F models (object and string forms) receive prompt addon and tool blocks", () => {
+  test("DSv4.1F models preserve string systemPrompt shape and block violations", () => {
     const { onStart, onTool } = setupPiHarness();
     withTempWorkspace(["go.mod"], (dir) => {
       const ctxObj: PiHookContext = {
@@ -213,9 +260,13 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
         cwd: dir,
       };
       const startRes = onStart({ systemPrompt: "Base prompt" }, ctxObj);
+      expect(typeof startRes?.systemPrompt).toBe("string");
       expect(startRes?.systemPrompt).toContain("Base prompt");
       expect(startRes?.systemPrompt).toContain("DeepSeek V4.1 Flash Execution Guardrails");
       expect(startRes?.systemPrompt).toContain("Go Stack Notes");
+
+      // Idempotent when addon is already present in string prompt.
+      expect(onStart({ systemPrompt: startRes?.systemPrompt }, ctxObj)).toBeUndefined();
 
       const blockRes = onTool(
         { toolName: "bash", input: { command: "pytest 2>&1 | tail -n 20" } },
@@ -231,6 +282,31 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
       expect(allowRes).toBeUndefined();
     });
   });
+
+  test("OMP native string[] systemPrompt preserves all existing sections without clobbering", () => {
+    const { onStart } = setupPiHarness();
+    withTempWorkspace(["pyproject.toml"], (dir) => {
+      const originalSections = ["Host section 1", "Host section 2"];
+      const ctxObj: PiHookContext = {
+        model: { id: "deepseek-v4.1-flash", provider: "deepseek" },
+        cwd: dir,
+        sessionId: "omp-s1",
+      };
+      const startRes = onStart({ systemPrompt: originalSections }, ctxObj);
+      expect(Array.isArray(startRes?.systemPrompt)).toBe(true);
+      const resultSections = startRes?.systemPrompt as string[];
+      expect(resultSections).toHaveLength(3);
+      expect(resultSections[0]).toBe("Host section 1");
+      expect(resultSections[1]).toBe("Host section 2");
+      expect(resultSections[2]).toContain("DeepSeek V4.1 Flash Execution Guardrails");
+      expect(resultSections[2]).toContain("Python Stack Notes");
+      // Original input array must not be mutated.
+      expect(originalSections).toEqual(["Host section 1", "Host section 2"]);
+
+      // Idempotent when addon is already present in string[] prompt.
+      expect(onStart({ systemPrompt: resultSections }, ctxObj)).toBeUndefined();
+    });
+  });
 });
 
 describe("adapter contract: opencode", () => {
@@ -238,25 +314,20 @@ describe("adapter contract: opencode", () => {
     const hooks = await openCodePlugin({ directory: PKG_ROOT });
     const out = { system: ["Base"] };
     await hooks["experimental.chat.system.transform"](
-      { sessionID: "s-gemini", model: { id: "gemini-4-neon", providerID: "google" } },
+      { sessionID: "s-other", model: { id: "example-model-b", providerID: "example-provider" } },
       out,
     );
     expect(out.system).toEqual(["Base"]);
 
     await expect(
       hooks["tool.execute.before"](
-        { tool: "bash", sessionID: "s-gemini" },
+        { tool: "bash", sessionID: "s-other" },
         { args: { command: "cat <<EOF > a.py\nx\nEOF" } },
       ),
     ).resolves.toBeUndefined();
   });
 
-  test("DSv4.1F sessions inject prompt addon and throw descriptive error on violation", async () => {
-    let dir = "";
-    withTempWorkspace(["pyproject.toml"], (tmp) => {
-      dir = tmp;
-    });
-    // Recreate temp dir for async test lifecycle.
+  test("DSv4.1F sessions inject prompt addon, isolate sessions, and clean up on session.deleted", async () => {
     const asyncDir = mkdtempSync(join(tmpdir(), "hoa-dsv41f-oc-"));
     try {
       writeFileSync(join(asyncDir, "pyproject.toml"), "", "utf8");
@@ -282,9 +353,33 @@ describe("adapter contract: opencode", () => {
           { args: { command: `gh pr create --body 'Fix \`bug\`'` } },
         ),
       ).resolves.toBeUndefined();
+
+      // Untracked or missing sessionID must NOT borrow s-ds's DSv4.1F model.
+      await expect(
+        hooks["tool.execute.before"](
+          { tool: "bash", sessionID: "s-unknown" },
+          { args: { command: "echo hi > out.py" } },
+        ),
+      ).resolves.toBeUndefined();
+      await expect(
+        hooks["tool.execute.before"](
+          { tool: "bash" },
+          { args: { command: "echo hi > out.py" } },
+        ),
+      ).resolves.toBeUndefined();
+
+      // session.deleted cleans up tracked session entry.
+      await hooks.event({
+        event: { type: "session.deleted", properties: { info: { id: "s-ds" } } },
+      });
+      await expect(
+        hooks["tool.execute.before"](
+          { tool: "bash", sessionID: "s-ds" },
+          { args: { command: "echo hi > out.py" } },
+        ),
+      ).resolves.toBeUndefined();
     } finally {
       rmSync(asyncDir, { recursive: true, force: true });
-      void dir;
     }
   });
 });
@@ -314,7 +409,7 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
       sections: [{ name: "core", text: "Hello" }],
       contexts: [],
       tools: [],
-      variables: { provider: "openai", model: "gpt-6.2-sol" },
+      variables: { provider: "example-provider", model: "example-model-b" },
     };
     const res = await assemble(baseAssembly, { scope: "agent-1" }, async () => baseAssembly);
     expect(res.sections).toHaveLength(1);
@@ -326,35 +421,73 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
     expect(decision).toEqual({ kind: "allow" });
   });
 
-  test("DSv4.1F model appends prompt section and denies violating shell calls", async () => {
+  test("DSv4.1F model appends prompt section and isolates concurrent/ownerless agents", async () => {
     const handlers = setupDshHarness();
     const assemble = handlers.get("system-prompt/assemble")!;
     const preExec = handlers.get("tools/pre-execute")!;
-    const agentObj = { id: "agent-ds" };
+    const agentDs = { id: "agent-ds" };
+    const agentOther = { id: "agent-other" };
+    const agentUnknown = { id: "agent-untracked" };
 
     const asyncDir = mkdtempSync(join(tmpdir(), "hoa-dsv41f-dsh-"));
     try {
       writeFileSync(join(asyncDir, "Cargo.toml"), "", "utf8");
-      const baseAssembly = {
+      const dsAssembly = {
         sections: [{ name: "core", text: "Hello" }],
         contexts: [],
         tools: [],
         variables: { provider: "deepseek", model: "deepseek-v4.1-flash-eco", cwd: asyncDir },
       };
-      const res = await assemble(baseAssembly, { scope: agentObj }, async () => baseAssembly);
+      const otherAssembly = {
+        sections: [{ name: "core", text: "Hello" }],
+        contexts: [],
+        tools: [],
+        variables: { provider: "example-provider", model: "example-model-a", cwd: asyncDir },
+      };
+
+      const res = await assemble(dsAssembly, { scope: agentDs }, async () => dsAssembly);
       expect(res.sections).toHaveLength(2);
       expect(res.sections[1].name).toBe("hoa:dsv41f-enhance");
       expect(res.sections[1].text).toContain("Rust Stack Notes");
 
+      const otherRes = await assemble(
+        otherAssembly,
+        { scope: agentOther },
+        async () => otherAssembly,
+      );
+      expect(otherRes.sections).toHaveLength(1);
+
+      // Agent running DSv4.1F is guarded.
       const denied = await preExec(
-        { name: "bash", arguments: { command: "cat /tmp/secret.log" }, agent: agentObj },
+        { name: "bash", arguments: { command: "cat /tmp/secret.log" }, agent: agentDs },
         async () => ({ kind: "allow" }),
       );
       expect(denied.kind).toBe("deny");
       expect(denied.reason).toContain("/tmp/");
 
+      // Concurrent non-DSv4.1F agent is unaffected.
+      const otherAllowed = await preExec(
+        { name: "bash", arguments: { command: "cat /tmp/secret.log" }, agent: agentOther },
+        async () => ({ kind: "allow" }),
+      );
+      expect(otherAllowed).toEqual({ kind: "allow" });
+
+      // Untracked agent and ownerless call MUST fail-safe as non-DSv4.1F (zero leakage).
+      const unknownAllowed = await preExec(
+        { name: "bash", arguments: { command: "cat /tmp/secret.log" }, agent: agentUnknown },
+        async () => ({ kind: "allow" }),
+      );
+      expect(unknownAllowed).toEqual({ kind: "allow" });
+
+      const ownerlessAllowed = await preExec(
+        { name: "bash", arguments: { command: "cat /tmp/secret.log" } },
+        async () => ({ kind: "allow" }),
+      );
+      expect(ownerlessAllowed).toEqual({ kind: "allow" });
+
+      // DSv4.1F agent's safe command still passes.
       const allowed = await preExec(
-        { name: "bash", arguments: { command: "cargo test" }, agent: agentObj },
+        { name: "bash", arguments: { command: "cargo test" }, agent: agentDs },
         async () => ({ kind: "allow" }),
       );
       expect(allowed).toEqual({ kind: "allow" });

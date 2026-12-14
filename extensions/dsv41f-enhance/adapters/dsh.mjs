@@ -3,7 +3,6 @@ import { buildPromptAddon, inspectToolCall, isDsv41fModel } from "../core/index.
 export const name = "hoa-dsv41f-enhance";
 
 const SECTION_NAME = "hoa:dsv41f-enhance";
-const DEFAULT_SCOPE_KEY = "__default__";
 const MAX_TRACKED_SCOPES = 256;
 
 /**
@@ -81,23 +80,57 @@ export function apply(ctx, config = {}) {
   const objectModels = new WeakMap();
 
   /**
+   * Store the resolved model strictly under a concrete agent/scope/session identity.
+   * Never writes to a shared global fallback slot so unrelated agents stay isolated.
+   *
    * @param {unknown} scopeKey
    * @param {{ modelId: string | undefined, providerId: string | undefined }} model
    */
   function rememberModel(scopeKey, model) {
     if (scopeKey && typeof scopeKey === "object") {
       objectModels.set(scopeKey, model);
-    } else if (typeof scopeKey === "string" && scopeKey.length > 0) {
-      if (scopeModels.size >= MAX_TRACKED_SCOPES && !scopeModels.has(scopeKey)) {
-        const oldest = scopeModels.keys().next().value;
-        if (oldest !== undefined) scopeModels.delete(oldest);
+      const id = /** @type {{ id?: unknown }} */ (scopeKey).id;
+      if (typeof id === "string" && id.trim().length > 0) {
+        rememberScopeString(id.trim(), model);
       }
-      scopeModels.set(scopeKey, model);
+      return;
     }
-    scopeModels.set(DEFAULT_SCOPE_KEY, model);
+    if (typeof scopeKey === "string" && scopeKey.trim().length > 0) {
+      rememberScopeString(scopeKey.trim(), model);
+    }
   }
 
   /**
+   * @param {string} key
+   * @param {{ modelId: string | undefined, providerId: string | undefined }} model
+   */
+  function rememberScopeString(key, model) {
+    if (scopeModels.size >= MAX_TRACKED_SCOPES && !scopeModels.has(key)) {
+      const oldest = scopeModels.keys().next().value;
+      if (oldest !== undefined) scopeModels.delete(oldest);
+    }
+    scopeModels.set(key, model);
+  }
+
+  /**
+   * Record the model against every concrete identity present on a hook payload.
+   *
+   * @param {any} holder
+   * @param {{ modelId: string | undefined, providerId: string | undefined }} model
+   */
+  function rememberAllIdentities(holder, model) {
+    if (!holder || typeof holder !== "object") return;
+    rememberModel(holder.agent, model);
+    rememberModel(holder.scope, model);
+    rememberModel(holder.agentId, model);
+    rememberModel(holder.sessionId, model);
+  }
+
+  /**
+   * Resolve the active model strictly for this execution's agent/scope/session identity.
+   * If no concrete identity matches, return undefined (fail-safe non-DSv4.1F no-op)
+   * rather than borrowing another agent's model.
+   *
    * @param {any} exec
    */
   function resolveExecModel(exec) {
@@ -114,23 +147,36 @@ export function apply(ctx, config = {}) {
       if (fromAgentMap) {
         return fromAgentMap;
       }
-      if (typeof exec.agent.id === "string" && scopeModels.has(exec.agent.id)) {
-        return scopeModels.get(exec.agent.id);
+      if (typeof exec.agent.id === "string" && scopeModels.has(exec.agent.id.trim())) {
+        return scopeModels.get(exec.agent.id.trim());
+      }
+    } else if (typeof exec?.agent === "string" && scopeModels.has(exec.agent.trim())) {
+      return scopeModels.get(exec.agent.trim());
+    }
+    if (typeof exec?.agentId === "string" && scopeModels.has(exec.agentId.trim())) {
+      return scopeModels.get(exec.agentId.trim());
+    }
+    if (typeof exec?.scope === "string" && scopeModels.has(exec.scope.trim())) {
+      return scopeModels.get(exec.scope.trim());
+    }
+    if (exec?.scope && typeof exec.scope === "object") {
+      if (objectModels.has(exec.scope)) {
+        return objectModels.get(exec.scope);
+      }
+      if (typeof exec.scope.id === "string" && scopeModels.has(exec.scope.id.trim())) {
+        return scopeModels.get(exec.scope.id.trim());
       }
     }
-    if (typeof exec?.scope === "string" && scopeModels.has(exec.scope)) {
-      return scopeModels.get(exec.scope);
+    if (typeof exec?.sessionId === "string" && scopeModels.has(exec.sessionId.trim())) {
+      return scopeModels.get(exec.sessionId.trim());
     }
-    if (exec?.scope && typeof exec.scope === "object" && objectModels.has(exec.scope)) {
-      return objectModels.get(exec.scope);
-    }
-    return scopeModels.get(DEFAULT_SCOPE_KEY) ?? extractModelRef(config?.model);
+    return undefined;
   }
 
   ctx.on("system-prompt/assemble", async (assembly, context, next) => {
     const assembled = typeof next === "function" ? await next() : assembly;
     const model = extractAssemblyModel(assembled, context, config);
-    rememberModel(context?.scope ?? context?.agent, model);
+    rememberAllIdentities(context, model);
 
     if (!isDsv41fModel(model.modelId, model.providerId)) {
       return assembled;
@@ -156,7 +202,7 @@ export function apply(ctx, config = {}) {
     const resolved = typeof next === "function" ? await next() : payload;
     const model = extractModelRef(resolved);
     if (model.modelId) {
-      rememberModel(payload?.agent ?? payload?.scope, model);
+      rememberAllIdentities(payload, model);
     }
     return resolved;
   });

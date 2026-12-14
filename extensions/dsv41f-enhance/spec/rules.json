@@ -116,6 +116,10 @@
           "git": ["commit", "tag", "notes", "log", "grep", "show"],
           "gh": ["pr", "issue", "release", "comment"]
         },
+        "tempPathTextFlags": {
+          "git": ["-m", "--message", "--grep", "-S", "-G"],
+          "gh": ["-t", "--title", "-b", "--body", "-n", "--notes"]
+        },
         "pipeTruncationConsumers": ["tail", "head"],
         "buildTestCommands": [
           "pytest",

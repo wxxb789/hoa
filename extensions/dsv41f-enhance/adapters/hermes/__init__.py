@@ -25,7 +25,8 @@ __version__ = "0.1.0"
 
 _DEFAULT_SESSION_KEY = "__default__"
 _MAX_TRACKED_SESSIONS = 256
-_CANDIDATE_PROMPT_HOOKS = ("pre_llm_call", "pre_api_request")
+_CANDIDATE_PROMPT_HOOKS = ("pre_llm_call",)
+_CANDIDATE_MODEL_TRACK_HOOKS = ("pre_api_request",)
 _CANDIDATE_TOOL_HOOKS = ("pre_tool_call",)
 
 
@@ -110,11 +111,20 @@ def register(ctx: Any) -> None:
             session_models.pop(oldest, None)
         session_models[session_key] = model_pair
 
-    def _on_prompt_hook(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+    def _session_key_from(fields: Mapping[str, Any]) -> tuple[str, bool]:
+        raw_sid = fields.get("session_id")
+        if isinstance(raw_sid, str) and raw_sid.strip():
+            return raw_sid.strip(), True
+        return _DEFAULT_SESSION_KEY, False
+
+    def _on_pre_llm_call(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
         fields = _hook_fields(args, kwargs)
-        session_key = str(fields.get("session_id") or _DEFAULT_SESSION_KEY)
+        session_key, _ = _session_key_from(fields)
         model_id, provider_id = _extract_model(fields)
-        _remember(session_key, (model_id, provider_id))
+        if model_id is not None:
+            _remember(session_key, (model_id, provider_id))
+        else:
+            model_id, provider_id = session_models.get(session_key, (None, None))
 
         if not is_dsv41f_model(model_id, provider_id):
             return None
@@ -123,24 +133,33 @@ def register(ctx: Any) -> None:
         if not addon:
             return None
 
-        existing = fields.get("system_prompt")
-        if isinstance(existing, str):
-            if addon in existing:
-                return None
-            updated = f"{existing}\n\n{addon}" if existing else addon
-            return {"system_prompt": updated}
+        existing_context = fields.get("context")
+        if isinstance(existing_context, str) and addon in existing_context:
+            return None
+        existing_prompt = fields.get("system_prompt")
+        if isinstance(existing_prompt, str) and addon in existing_prompt:
+            return None
 
-        return {"system_prompt_addon": addon, "system_prompt": addon}
+        return {"context": addon}
+
+    def _on_pre_api_request(*args: Any, **kwargs: Any) -> None:
+        """Track active model per session without returning unsupported prompt fields."""
+        fields = _hook_fields(args, kwargs)
+        session_key, _ = _session_key_from(fields)
+        model_id, provider_id = _extract_model(fields)
+        if model_id is not None:
+            _remember(session_key, (model_id, provider_id))
+        return None
 
     def _on_pre_tool_call(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
         fields = _hook_fields(args, kwargs)
-        session_key = str(fields.get("session_id") or _DEFAULT_SESSION_KEY)
+        session_key, has_explicit_sid = _session_key_from(fields)
         model_id, provider_id = _extract_model(fields)
         if model_id is None:
-            model_id, provider_id = session_models.get(
-                session_key,
-                session_models.get(_DEFAULT_SESSION_KEY, (None, None)),
-            )
+            if has_explicit_sid:
+                model_id, provider_id = session_models.get(session_key, (None, None))
+            else:
+                model_id, provider_id = session_models.get(_DEFAULT_SESSION_KEY, (None, None))
 
         if not is_dsv41f_model(model_id, provider_id):
             return None
@@ -170,7 +189,10 @@ def register(ctx: Any) -> None:
 
     registered: list[str] = []
     for hook in _CANDIDATE_PROMPT_HOOKS:
-        if _register_if_supported(ctx, hook, _on_prompt_hook, supported_hooks):
+        if _register_if_supported(ctx, hook, _on_pre_llm_call, supported_hooks):
+            registered.append(hook)
+    for hook in _CANDIDATE_MODEL_TRACK_HOOKS:
+        if _register_if_supported(ctx, hook, _on_pre_api_request, supported_hooks):
             registered.append(hook)
     for hook in _CANDIDATE_TOOL_HOOKS:
         if _register_if_supported(ctx, hook, _on_pre_tool_call, supported_hooks):

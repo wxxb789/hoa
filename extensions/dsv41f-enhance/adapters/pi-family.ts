@@ -18,7 +18,7 @@ export interface PiHookContext {
 }
 
 export interface PiBeforeAgentStartEvent {
-  systemPrompt?: string;
+  systemPrompt?: string | string[];
   cwd?: string;
   model?: PiModelRef | string | null;
 }
@@ -40,7 +40,7 @@ export interface PiExtensionAPI {
     handler: (
       event: PiBeforeAgentStartEvent,
       ctx?: PiHookContext,
-    ) => { systemPrompt: string } | undefined,
+    ) => { systemPrompt: string | string[] } | undefined,
   ): void;
   on(
     event: "tool_call",
@@ -97,7 +97,7 @@ function extractPiModel(
 }
 
 /**
- * Pi-family extension adapter for `omp`, `pi`, and `omo`.
+ * Pi-family extension adapter for `omp`, `pi`, and `omo` (native / Senpi edition).
  * Activates only when the active model matches DeepSeek V4.1 Flash.
  */
 export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
@@ -128,22 +128,34 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return undefined;
     }
 
-    const existing = typeof event?.systemPrompt === "string" ? event.systemPrompt : "";
-    if (existing.includes(addon)) {
+    const existing = event?.systemPrompt;
+    if (Array.isArray(existing)) {
+      if (existing.some((entry) => typeof entry === "string" && entry.includes(addon))) {
+        return undefined;
+      }
+      return {
+        systemPrompt: [...existing, addon],
+      };
+    }
+
+    const existingText = typeof existing === "string" ? existing : "";
+    if (existingText.includes(addon)) {
       return undefined;
     }
 
     return {
-      systemPrompt: existing ? `${existing}\n\n${addon}` : addon,
+      systemPrompt: existingText ? `${existingText}\n\n${addon}` : addon,
     };
   });
 
   pi.on("tool_call", (event, ctx) => {
-    const sessionKey = ctx?.sessionId ?? DEFAULT_SESSION_KEY;
     const explicit = extractPiModel(event, ctx);
+    const hasSessionId = typeof ctx?.sessionId === "string" && ctx.sessionId.length > 0;
     const model = explicit.modelId
       ? explicit
-      : (sessionModels.get(sessionKey) ?? sessionModels.get(DEFAULT_SESSION_KEY));
+      : hasSessionId
+        ? sessionModels.get(ctx.sessionId!)
+        : sessionModels.get(DEFAULT_SESSION_KEY);
 
     if (!model || !isDsv41fModel(model.modelId, model.providerId)) {
       return undefined;

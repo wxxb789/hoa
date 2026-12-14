@@ -17,8 +17,8 @@ extensions/dsv41f-enhance/
 │       └── stacks/*.md          # Ultra-terse per-stack overlays (<= 500 B each)
 ├── core/                        # Zero-dependency ESM core (Node 20+ and Bun)
 ├── adapters/
-│   ├── pi-family.ts             # Adapter for omp, pi, and omo
-│   ├── opencode.ts              # Native OpenCode plugin
+│   ├── pi-family.ts             # Adapter for omp, pi, and omo (native / Senpi edition)
+│   ├── opencode.ts              # Native OpenCode plugin (also OmO Ultimate / omo-opencode)
 │   ├── dsh.mjs                  # Native DeepSeek Harness (Cordis) plugin
 │   └── hermes/                  # Native Hermes Python plugin (plugin.yaml + __init__.py)
 └── tests/
@@ -53,8 +53,9 @@ Clone `wxxb789/hoa` (for example to `~/.local/share/hoa`), then wire the adapter
    Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under your OMP extensions directory (e.g. `~/.omp/agent/extensions/dsv41f-enhance.ts` -> `<hoa>/extensions/dsv41f-enhance/adapters/pi-family.ts`).
 2. **`pi` (Pi coding agent)**:
    Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.pi/agent/extensions/dsv41f-enhance.ts` (or pass `--extension <hoa>/extensions/dsv41f-enhance/adapters/pi-family.ts`).
-3. **`omo` (oh-my-opencode / Pi-compatible)**:
-   Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.omo/agent/extensions/dsv41f-enhance.ts`.
+3. **`omo` (Oh My OpenAgent — depends on host edition)**:
+   - **OmO Native (standalone `omo` CLI on Senpi, Pi-compatible)**: Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.omo/agent/extensions/dsv41f-enhance.ts` (or `$OMO_CODING_AGENT_DIR/extensions/`).
+   - **OmO Ultimate (OpenCode plugin edition / `omo-opencode`)**: Runs inside OpenCode, so install `extensions/dsv41f-enhance/adapters/opencode.ts` via OpenCode's plugin directory (`~/.config/opencode/plugins/dsv41f-enhance.ts` or `opencode.json`).
 4. **`opencode` (OpenCode)**:
    Symlink `extensions/dsv41f-enhance/adapters/opencode.ts` into `~/.config/opencode/plugins/dsv41f-enhance.ts` (or reference it in `opencode.json` under `plugin`).
 5. **`dsh` (DeepSeek Harness)**:
@@ -77,5 +78,6 @@ cd extensions/dsv41f-enhance && tsc --noEmit -p tsconfig.json
 # Python Hermes parity tests + lint + full hoa gate (from repo root)
 uv run --locked pytest extensions/dsv41f-enhance/tests/test_hermes_parity.py
 uv run --locked ruff check --config ruff.toml extensions/dsv41f-enhance
+uv run --locked python .harness/check.py --group dsv41f-enhance
 uv run --locked python .harness/check.py
 ```

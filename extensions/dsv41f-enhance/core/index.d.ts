@@ -63,7 +63,10 @@ export function buildPromptAddon(
   opts?: CoreOptions,
 ): string;
 
-export function parseShellQuotes(command: string): ShellToken[];
+export function parseShellQuotes(
+  command: string,
+  opts?: { powershell?: boolean },
+): ShellToken[];
 
 export function inspectToolCall(
   toolName: string,

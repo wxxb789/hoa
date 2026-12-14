@@ -113,6 +113,7 @@ Python 3.13 与所有 harness 依赖统一锁定在根目录 `pyproject.toml` + 
 | `test` | `uv run --locked python .harness/check.py`（`core` + `evals`） | 全部静态门禁（unfettered、privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、Hermes 与 GDD 独立检查及路由 eval |
 | `gdd-runner` | Linux + Windows 上运行 `uv run --locked python .harness/check.py --group gdd-runner` | 跨平台原生 GDD runner/route 契约测试（Linux 含私有 tmux 集成测试） |
 | `gdd-observer` | Linux + Windows 上运行 `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` | Linux + Windows 上的插件 typecheck 和 Vitest |
+| `dsv41f-enhance` | Linux + Windows 上运行 `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group dsv41f-enhance` | Linux + Windows 上的 `dsv41f-enhance` Node smoke 测试、Bun 测试与严格 TypeScript typecheck |
 
 收集范围内的新 `test_*.py` 文件无需注册。pytest 之外的独立检查统一注册在 `.harness/check.py` 中。
 

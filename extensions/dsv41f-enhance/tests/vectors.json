@@ -17,6 +17,10 @@
     { "name": "nested provider with free tag", "modelId": "openrouter/deepseek/deepseek-v4.1-flash:free", "expected": true },
     { "name": "colon provider prefix", "modelId": "custom-provider:deepseek-v4.1-flash", "expected": true },
     { "name": "colon provider plus tag", "modelId": "custom-provider:deepseek-v4.1-flash:nitro", "expected": true },
+    { "name": "colon deepseek provider prefix", "modelId": "deepseek:v4.1-flash", "expected": true },
+    { "name": "colon deepseek provider prefix with tag", "modelId": "deepseek:v4.1-flash:free", "expected": true },
+    { "name": "colon deepseek provider non-flash rejected", "modelId": "deepseek:v4.1-pro", "expected": false },
+    { "name": "colon non-deepseek provider rejected", "modelId": "other:v4.1-flash", "expected": false },
     { "name": "provider-scoped model id", "modelId": "v4.1-flash", "providerId": "deepseek", "expected": true },
     { "name": "provider-scoped non-deepseek rejected", "modelId": "v4.1-flash", "providerId": "google", "expected": false },
     { "name": "deepseek-r1 rejected", "modelId": "deepseek-r1", "expected": false },
@@ -28,10 +32,10 @@
     { "name": "deepseek-v4.1-reasoner rejected", "modelId": "deepseek-v4.1-reasoner", "expected": false },
     { "name": "deepseek-v4.2-flash rejected", "modelId": "deepseek-v4.2-flash", "expected": false },
     { "name": "deepseek-v4.10-flash rejected", "modelId": "deepseek-v4.10-flash", "expected": false },
-    { "name": "gemini-4-neon rejected", "modelId": "gemini-4-neon", "expected": false },
-    { "name": "gpt-6.2-sol rejected", "modelId": "gpt-6.2-sol", "expected": false },
-    { "name": "claude-opus-5-5 rejected", "modelId": "claude-opus-5-5", "expected": false },
-    { "name": "dsv41f proxy hosting non-dsv41f model", "modelId": "my-dsv41f-proxy/gpt-6.2-sol", "expected": false },
+    { "name": "synthetic alpha model rejected", "modelId": "example-model-a", "expected": false },
+    { "name": "synthetic beta model rejected", "modelId": "example-model-b", "expected": false },
+    { "name": "synthetic gamma model rejected", "modelId": "example-model-c", "expected": false },
+    { "name": "dsv41f proxy hosting non-dsv41f model", "modelId": "my-dsv41f-proxy/example-model-b", "expected": false },
     { "name": "empty model id", "modelId": "", "expected": false },
     { "name": "null model id", "modelId": null, "expected": false },
     {
@@ -64,7 +68,7 @@
     },
     {
       "name": "extra models env does not match unrelated model",
-      "modelId": "claude-opus-5-5",
+      "modelId": "example-model-c",
       "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
       "expected": false
     }
@@ -370,9 +374,183 @@
       "action": "allow"
     },
     {
-      "name": "L34 allows JSON-encoded shell args",
+      "name": "L34 blocks JSON-encoded shell args",
       "tool": "bash",
       "args": "{\"command\": \"git commit -m \\\"fix: `oops`\\\"\"}",
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L27 binds heredoc to declaring python stage before &&",
+      "tool": "bash",
+      "args": { "command": "python3 - <<'EOF' && echo done\nopen('a.py', 'w').write('x')\nEOF" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 binds heredoc to declaring python stage in pipeline",
+      "tool": "bash",
+      "args": { "command": "python3 - <<'EOF' | grep ok\nopen('a.py', 'w').write('x')\nEOF" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 does not leak cat heredoc body onto later python stage",
+      "tool": "bash",
+      "args": { "command": "cat <<'A' && python3 - <<'B'\nopen('ignored.py', 'w').write('x')\nA\nprint('ok')\nB" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 blocks trailing-pipe multiline cat heredoc piped to tee",
+      "tool": "bash",
+      "args": { "command": "cat <<'EOF' |\nprint(1)\nEOF\n  tee out.py" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks backslash-continued multiline cat heredoc piped to tee",
+      "tool": "bash",
+      "args": { "command": "cat <<'EOF' \\\n  | tee out.py\nprint(1)\nEOF" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L28 blocks backslash-LF multiline pipeline truncation",
+      "tool": "bash",
+      "args": { "command": "pytest 2>&1 \\\n  | tail -n 20" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks backslash-CRLF multiline pipeline truncation",
+      "tool": "bash",
+      "args": { "command": "pytest 2>&1 \\\r\n  | tail -n 20" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks trailing-pipe multiline pipeline truncation",
+      "tool": "bash",
+      "args": { "command": "pytest 2>&1 |\n  tail -n 20" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks rg targeting real /tmp/ file path",
+      "tool": "bash",
+      "args": { "command": "rg \"error\" /tmp/out.log" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks grep -f reading /tmp/ pattern file",
+      "tool": "bash",
+      "args": { "command": "grep -f /tmp/patterns.txt src/" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks git commit -F reading /tmp/ message file",
+      "tool": "bash",
+      "args": { "command": "git commit -F /tmp/msg.txt" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks git -C /tmp/repo commit",
+      "tool": "bash",
+      "args": { "command": "git -C /tmp/repo commit -m \"fix\"" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks gh pr create --body-file /tmp/body.md",
+      "tool": "bash",
+      "args": { "command": "gh pr create --title \"cleanup\" --body-file /tmp/body.md" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 allows gh pr create mentioning /tmp/ in title and body text",
+      "tool": "bash",
+      "args": { "command": "gh pr create --title \"/tmp/ cleanup\" --body \"/tmp/ is banned\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 allows git grep searching for /tmp/ pattern in repo",
+      "tool": "bash",
+      "args": { "command": "git grep \"/tmp/\" src/" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 blocks git grep targeting /tmp/ path",
+      "tool": "bash",
+      "args": { "command": "git grep \"foo\" /tmp/file.py" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L27 regex word-boundary allows custom ASCII identifier myopen",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"myopen('a.py', 'w')\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 regex word-boundary parity across JS and Python on non-ASCII prefix",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"caféopen('a.py', 'w')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 regex word-boundary blocks open after non-ASCII statement",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"print('中文'); open('a.py', 'w').write('x')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L34 allows POSIX arithmetic expansion $((1 + 2)) in double quotes",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body \"Count: $((1 + 2))\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 blocks nested command substitution inside arithmetic expansion",
+      "tool": "bash",
+      "args": { "command": "gh pr create --body \"Count: $(( $(whoami) + 1 ))\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 allows PowerShell backtick escapes in pwsh tool",
+      "tool": "pwsh",
+      "args": { "command": "gh pr create --body \"Line1`nLine2\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 allows PowerShell backtick-escaped quotes and subexpr in powershell tool",
+      "tool": "powershell",
+      "args": { "command": "git commit -m \"Escaped `\"quote`\" and `$(safe)\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 blocks unescaped PowerShell subexpression $(...) in powershell tool",
+      "tool": "powershell",
+      "args": { "command": "gh pr create --body \"Sub $(Get-Date)\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 allows pwsh -Command backtick escape from POSIX shell",
+      "tool": "bash",
+      "args": { "command": "pwsh -NoProfile -Command \"Write-Host `n\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L34 still blocks subsequent POSIX stage after pwsh -Command",
+      "tool": "bash",
+      "args": { "command": "pwsh -NoProfile -Command \"Write-Host `n\" && gh pr create --body \"bad `id`\"" },
       "action": "block",
       "ruleId": "L34"
     }
