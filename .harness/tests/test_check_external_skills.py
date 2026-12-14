@@ -191,11 +191,33 @@ sources:
     def test_upstream_check_flags_broken_sibling_closure_on_included_skill(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            manifest = _write_manifest(root, VALID_MANIFEST)
+            manifest = _write_manifest(
+                root,
+                """\
+schema_version: 1
+sources:
+  alpha:
+    repo: example/alpha
+    branch: main
+    submodule: ref/alpha
+    skill_root: skills
+    install_source: example/alpha
+    include:
+      keep-one: "Used in Semi-Auto mode."
+      keep-two: "Valid sibling."
+    exclude:
+      drop-one: "Redundant."
+""",
+            )
             _make_skill(root, "ref/alpha", "skills", "keep-one")
+            _make_skill(root, "ref/alpha", "skills", "keep-two")
             _make_skill(root, "ref/alpha", "skills", "drop-one")
             (root / "ref/alpha/skills/keep-one/SKILL.md").write_text(
-                "---\nname: keep-one\n---\nRead ../drop-one/playbooks/eval.md\n",
+                "---\nname: keep-one\n---\n"
+                "Valid: ../keep-two/SKILL.md\n"
+                "Excluded: ../drop-one/playbooks/eval.md\n"
+                "Unknown: ../ghost-skill/SKILL.md\n"
+                "Missing target: ../keep-two/missing.md\n",
                 encoding="utf-8",
             )
             proc = self.run_cli(
@@ -204,8 +226,12 @@ sources:
             self.assertEqual(proc.returncode, 1)
             payload = json.loads(proc.stdout)
             self.assertFalse(payload["ok"])
-            self.assertEqual(len(payload["closure_errors"]), 1)
-            self.assertIn("../drop-one/", payload["closure_errors"][0])
+            self.assertEqual(len(payload["closure_errors"]), 3, payload["closure_errors"])
+            joined = "\n".join(payload["closure_errors"])
+            self.assertIn("../drop-one/", joined)
+            self.assertIn("../ghost-skill/", joined)
+            self.assertIn("../keep-two/missing.md", joined)
+            self.assertNotIn("../keep-two/SKILL.md", joined)
 
 
 if __name__ == "__main__":

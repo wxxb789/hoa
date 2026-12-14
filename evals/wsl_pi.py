@@ -25,28 +25,55 @@ MOUNT_NS = ("/usr/bin/unshare", "--mount", "--propagation", "private", "--")
 BOUNDARY = "Pi sandbox boundary check failed"
 
 
-def probe_drives(extra_file: str | None = None) -> dict[str, str]:
+def _normalize_probe_path(raw: str) -> tuple[str, str] | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if len(text) >= 3 and text[1:3] == ":/":
+        text = f"/mnt/{text[0].lower()}/{text[3:]}"
+    elif len(text) >= 3 and text[1:3] == ":\\":
+        text = f"/mnt/{text[0].lower()}/{text[3:].replace(chr(92), '/')}"
+    p = PurePosixPath(text)
+    if (
+        len(p.parts) >= 4
+        and p.parts[0] == "/"
+        and p.parts[1] == "mnt"
+        and len(p.parts[2]) == 1
+        and p.parts[2].isalpha()
+        and ".." not in p.parts
+    ):
+        drive = f"/mnt/{p.parts[2].lower()}"
+        return drive, f"{drive}/{'/'.join(p.parts[3:])}"
+    return None
+
+
+def probe_drives(extra_files: str | list[str] | tuple[str, ...] | None = None) -> dict[str, str]:
     """Return Windows DrvFs {mount_root: probe_file} pairs dynamically without personal drive literals."""
     drives = {"/mnt/c": "/mnt/c/Windows/win.ini"}
+    forwarded = os.environ.get("HOA_WSL_PROBE_DRIVES", "").strip()
+    if forwarded:
+        try:
+            parsed = json.loads(forwarded)
+        except json.JSONDecodeError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            for value in parsed.values():
+                if isinstance(value, str) and (norm := _normalize_probe_path(value)):
+                    drives[norm[0]] = norm[1]
     candidates: list[str] = []
-    if extra_file:
-        candidates.append(extra_file.strip())
+    if isinstance(extra_files, str):
+        candidates.append(extra_files)
+    elif extra_files:
+        candidates.extend(item for item in extra_files if isinstance(item, str))
     env_file = os.environ.get("HOA_WSL_PROBE_FILE", "").strip()
     if env_file:
         candidates.append(env_file)
     repo_readme = Path(__file__).resolve().parent.parent / "README.md"
     if repo_readme.is_file():
-        posix = repo_readme.as_posix()
-        if len(posix) >= 3 and posix[1:3] == ":/":
-            candidates.append(f"/mnt/{posix[0].lower()}/{posix[3:]}")
-        elif posix.startswith("/mnt/"):
-            candidates.append(posix)
+        candidates.append(repo_readme.as_posix())
     for raw in candidates:
-        if not raw:
-            continue
-        p = PurePosixPath(raw)
-        if len(p.parts) >= 4 and p.parts[0] == "/" and p.parts[1] == "mnt" and len(p.parts[2]) == 1:
-            drives[f"/mnt/{p.parts[2].lower()}"] = str(p)
+        if norm := _normalize_probe_path(raw):
+            drives[norm[0]] = norm[1]
     return drives
 
 
@@ -240,6 +267,7 @@ def supervise(operation):
         command += ["--tmpfs", "/usr/lib/wsl", "--tmpfs", "/usr/lib/modules"]
         env = {"HOME": str(TRIAL / "home"), "USER": USER, "LOGNAME": USER, "SHELL": "/bin/bash",
                "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PI_TELEMETRY": "0", "TMPDIR": "/tmp",
+               "HOA_WSL_PROBE_DRIVES": json.dumps(probe_drives(config.get("probe_files")), sort_keys=True),
                "PI_CODING_AGENT_DIR": str(TRIAL / "home/.pi/agent"),
                "PI_CODING_AGENT_SESSION_DIR": str(TRIAL / "home/.pi/sessions")}
         for key, name in {"CONFIG_HOME": "config", "CACHE_HOME": "cache", "DATA_HOME": "data",
@@ -333,6 +361,7 @@ def setup(version):
             if runtime.exists():
                 shutil.rmtree(runtime)
             shutil.move(candidate.parent, runtime)
+    config = {**config, "probe_files": sorted(probe_drives(config.get("probe_files")).values())}
     for name, contents, mode in [
         ("wsl_pi.py", Path(__file__).read_bytes(), 0o644),
         ("provider.json", json.dumps(config).encode("utf-8"), 0o600),

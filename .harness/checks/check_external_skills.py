@@ -49,7 +49,19 @@ REQUIRED_SOURCE_KEYS = ("repo", "branch", "submodule", "skill_root", "install_so
 _SIBLING_REF_RE = re.compile(
     r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)"
 )
+_PLACEHOLDER_RE = re.compile(r"[<>*]|\.\.\.")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def _clean_ref_tail(token: str) -> str:
+    cleaned = token.split("#", 1)[0].split("?", 1)[0]
+    if cleaned.endswith("..."):
+        cleaned = cleaned[:-3]
+    while cleaned and cleaned[-1] in ".,;:":
+        if cleaned.endswith("..") and (len(cleaned) == 2 or cleaned[-3] == "/"):
+            break
+        cleaned = cleaned[:-1]
+    return cleaned
 
 
 class ManifestError(ValueError):
@@ -217,16 +229,14 @@ def diff_source(
 def check_include_closures(
     submodule_dir: Path, source_name: str, spec: dict[str, Any]
 ) -> list[str]:
-    """Verify no included external skill references an excluded or missing `../<sibling>/`."""
+    """Verify every `../<sibling>/<target>` in included skills resolves to an included sibling and existing target."""
     if not submodule_dir.is_dir() or not any(submodule_dir.iterdir()):
         return []
     base = submodule_dir / spec["skill_root"]
     if not base.is_dir():
         return []
     included = spec.get("include") or {}
-    excluded = spec.get("exclude") or {}
-    included_leaves = {Path(skill).name for skill in included}
-    known_leaves = included_leaves | {Path(skill).name for skill in excluded}
+    included_dirs = {Path(skill).name: (base / skill) for skill in included}
     errors: list[str] = []
     for skill in sorted(included):
         skill_dir = base / skill
@@ -257,18 +267,35 @@ def check_include_closures(
                     if ups != depth + 1:
                         continue
                     sibling = match.group(2)
-                    if sibling == Path(skill).name:
+                    raw_tail = match.group(3)
+                    tail = _clean_ref_tail(raw_tail)
+                    if (
+                        sibling == Path(skill).name
+                        or _PLACEHOLDER_RE.search(sibling)
+                        or _PLACEHOLDER_RE.search(raw_tail)
+                    ):
                         continue
-                    is_known_skill = (
-                        sibling in known_leaves
-                        or (skill_dir.parent / sibling / "SKILL.md").is_file()
-                        or (base / sibling / "SKILL.md").is_file()
-                    )
-                    if is_known_skill and sibling not in included_leaves:
-                        rel_md = md.relative_to(skill_dir).as_posix()
+                    rel_md = md.relative_to(skill_dir).as_posix()
+                    if sibling not in included_dirs:
                         errors.append(
                             f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
                             f"broken sibling closure references excluded/missing '../{sibling}/'"
+                        )
+                        continue
+                    sibling_root = included_dirs[sibling].resolve()
+                    target = (sibling_root / tail).resolve() if tail else sibling_root
+                    try:
+                        target.relative_to(sibling_root)
+                    except ValueError:
+                        errors.append(
+                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                            f"broken sibling target '../{sibling}/{tail}' escapes sibling directory"
+                        )
+                        continue
+                    if not target.exists():
+                        errors.append(
+                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                            f"broken sibling target '../{sibling}/{tail}' not found"
                         )
     return errors
 

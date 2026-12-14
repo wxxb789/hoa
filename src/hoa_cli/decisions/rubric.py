@@ -197,6 +197,10 @@ def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | Non
     return min(1.0, max(0.0, 0.6 * score + 0.4 * nonroutine))
 
 
+def _is_finite_number(val: object) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
 def is_admitted_positive(
     answers: Mapping[str, dict],
     stage_cfg: dict,
@@ -218,14 +222,17 @@ def is_admitted_positive(
     score_ans = answers.get(score_name)
     if not isinstance(mech_ans, Mapping) or not isinstance(score_ans, Mapping):
         return False
-    choice = _value(mech_ans, "choice")
-    if choice in stage_cfg["routine_labels"]:
+    choice = mech_ans.get("value") if "value" in mech_ans else mech_ans.get("choice")
+    if not isinstance(choice, str) or not choice or choice in stage_cfg["routine_labels"]:
+        return False
+    raw_score = score_ans.get("value") if "value" in score_ans else score_ans.get("score")
+    if not _is_finite_number(raw_score):
         return False
     score_question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
-    norm_score = normalize_score(_value(score_ans, "score"), score_question)
+    norm_score = normalize_score(raw_score, score_question)
     if score_threshold is not None:
         comp = composite_score(answers, stage_cfg)
-        if comp is None or comp < score_threshold:
+        if comp is None or not _is_finite_number(comp) or comp < score_threshold:
             return False
     elif norm_score < min_score:
         return False
@@ -235,7 +242,7 @@ def is_admitted_positive(
         if not isinstance(anom, Mapping):
             return False
         prob = anom.get("probability")
-        if isinstance(prob, bool) or not isinstance(prob, (int, float)) or prob < effective_min_anomaly:
+        if not _is_finite_number(prob) or prob < effective_min_anomaly:
             return False
     exclude_choices = stage_cfg.get("exclude_choices") or {}
     for q_name, blocked in exclude_choices.items():
@@ -243,7 +250,7 @@ def is_admitted_positive(
         if not isinstance(q_ans, Mapping):
             return False
         q_val = q_ans.get("value") if "value" in q_ans else q_ans.get("choice")
-        if q_val is None or q_val in blocked:
+        if not isinstance(q_val, str) or not q_val or q_val in blocked:
             return False
     return True
 
@@ -266,7 +273,7 @@ def confusion_pairs(counts: Mapping[tuple[str, str], int], limit: int = 10) -> l
 
 
 def _is_number(val: object) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
+    return _is_finite_number(val)
 
 
 def summarize_distribution(

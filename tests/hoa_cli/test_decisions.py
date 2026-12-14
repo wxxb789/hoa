@@ -470,6 +470,21 @@ class DecisionsBackendTests(unittest.TestCase):
                 stage,
             )
         )
+        # Invalid values (NaN, inf, bool, empty/non-string choice, missing score/choice) fail closed cleanly
+        for bad_answers in (
+            {**base_answers, "anomaly_probe": {"probability": float("nan")}, "gate": {"value": "allow"}},
+            {**base_answers, "anomaly_probe": {"probability": float("inf")}, "gate": {"value": "allow"}},
+            {**base_answers, "anomaly_probe": {"probability": True}, "gate": {"value": "allow"}},
+            {**base_answers, "anomaly_probe": {"probability": 0.9}, "gate": {"value": ""}},
+            {**base_answers, "anomaly_probe": {"probability": 0.9}, "gate": {"value": True}},
+            {**base_answers, "anomaly_probe": {"probability": 0.9}, "gate": {}},
+            {"kind": {}, "strength": {"value": 3}, "anomaly_probe": {"probability": 0.9}, "gate": {"value": "allow"}},
+            {"kind": {"value": ""}, "strength": {"value": 3}, "anomaly_probe": {"probability": 0.9}, "gate": {"value": "allow"}},
+            {"kind": {"value": "workflow"}, "strength": {}, "anomaly_probe": {"probability": 0.9}, "gate": {"value": "allow"}},
+            {"kind": {"value": "workflow"}, "strength": {"value": float("nan")}, "anomaly_probe": {"probability": 0.9}, "gate": {"value": "allow"}},
+            {"kind": {"value": "workflow"}, "strength": {"value": True}, "anomaly_probe": {"probability": 0.9}, "gate": {"value": "allow"}},
+        ):
+            self.assertFalse(is_admitted_positive(bad_answers, stage), bad_answers)
 
         # summarize_distribution ignores boolean values masquerading as int/float
         dist = summarize_distribution(

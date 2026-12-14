@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
   FollowRunOutput,
@@ -119,12 +119,13 @@ export function createRunStore(deps: StoreDeps): RunStore {
     if (
       !DATE_DIR.test(date) ||
       slug.length === 0 ||
+      slug === "." ||
+      slug === ".." ||
       slug.startsWith(".") ||
       slug.startsWith("~gc-") ||
       slug.includes("\\") ||
       slug.includes("/") ||
-      slug.includes("\0") ||
-      slug.includes("..")
+      slug.includes("\0")
     ) {
       return null;
     }
@@ -137,6 +138,20 @@ export function createRunStore(deps: StoreDeps): RunStore {
     }
     const dirStat = await stat(dir).catch(() => null);
     if (!dirStat?.isDirectory()) return null;
+    const [realRoot, realDateDir, realDir] = await Promise.all([
+      realpath(root).catch(() => null),
+      realpath(expectedDateDir).catch(() => null),
+      realpath(dir).catch(() => null),
+    ]);
+    if (!realRoot || !realDateDir || !realDir) return null;
+    if (
+      dirname(realDateDir) !== realRoot ||
+      dirname(realDir) !== realDateDir ||
+      basename(realDir).startsWith(".") ||
+      basename(realDir).startsWith("~gc-")
+    ) {
+      return null;
+    }
     return { dir, date, slug, info: dirStat };
   }
 

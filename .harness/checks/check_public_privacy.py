@@ -178,20 +178,31 @@ def scan_worktree(
 ) -> list[str]:
     if tracked_files is None:
         out = git(root, "ls-files", "-z").stdout
-        rels = {p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p}
+        tracked_rels = {p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p}
     else:
-        rels = set(tracked_files)
+        tracked_rels = set(tracked_files)
     untracked_out = git(root, "ls-files", "--others", "--exclude-standard", "-z").stdout
-    rels.update(p.decode("utf-8", "surrogateescape") for p in untracked_out.split(b"\0") if p)
+    untracked_rels = {
+        p.decode("utf-8", "surrogateescape") for p in untracked_out.split(b"\0") if p
+    }
+    rels = tracked_rels | untracked_rels
 
     findings: list[str] = []
     for rel in sorted(rels):
+        path = root / rel
+        if denylist_path is not None and path.is_file() and path.resolve() == denylist_path:
+            if rel in tracked_rels:
+                findings.append(
+                    f"{rel}:1: tracked-denylist (privacy denylist must stay gitignored/untracked)"
+                )
+            else:
+                findings.append(
+                    f"{rel}:1: unignored-denylist (privacy denylist inside repo must be gitignored)"
+                )
+            continue
         if _is_exempt_path(rel):
             continue
-        path = root / rel
         if not path.is_file():
-            continue
-        if denylist_path is not None and path.resolve() == denylist_path:
             continue
         findings.extend(_scan_bytes(rel, path.read_bytes(), denylist=denylist))
     return findings

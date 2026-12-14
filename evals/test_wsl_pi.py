@@ -132,8 +132,18 @@ def test_artifact_copy_never_follows_links_or_reads_special_files(monkeypatch, t
         assert wsl_pi.copy_artifact(path) is None
 
 
-def test_probe_drives_discovers_env_and_has_no_personal_hardcode(monkeypatch):
+def test_probe_drives_discovers_env_and_survives_clearenv_forwarding(monkeypatch):
+    monkeypatch.delenv("HOA_WSL_PROBE_DRIVES", raising=False)
     monkeypatch.setenv("HOA_WSL_PROBE_FILE", "/mnt/d/example/repo/README.md")
     drives = wsl_pi.probe_drives()
     assert drives["/mnt/c"] == "/mnt/c/Windows/win.ini"
     assert drives["/mnt/d"] == "/mnt/d/example/repo/README.md"
+
+    # Simulate isolated bwrap --clearenv environment where __file__ is /supervisor.py
+    # and only HOA_WSL_PROBE_DRIVES was forwarded via --setenv.
+    monkeypatch.delenv("HOA_WSL_PROBE_FILE", raising=False)
+    monkeypatch.setattr(wsl_pi, "__file__", "/supervisor.py")
+    monkeypatch.setenv("HOA_WSL_PROBE_DRIVES", json.dumps(drives))
+    isolated_drives = wsl_pi.probe_drives()
+    assert isolated_drives["/mnt/c"] == "/mnt/c/Windows/win.ini"
+    assert isolated_drives["/mnt/d"] == "/mnt/d/example/repo/README.md"

@@ -128,6 +128,21 @@ def test_local_denylist_env_and_default_file(tmp_path: Path) -> None:
     assert missing.returncode == 1
 
 
+def test_tracked_denylist_is_rejected(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "README.md").write_text("clean\n", encoding="utf-8")
+    harness_dir = tmp_path / ".harness"
+    harness_dir.mkdir()
+    denylist = harness_dir / "local-privacy-denylist.txt"
+    denylist.write_text("private-relay-slug\n", encoding="utf-8")
+    _git(tmp_path, "add", "-f", ".")
+    _git(tmp_path, "commit", "-q", "-m", "accidentally commit denylist")
+
+    res = _run(tmp_path)
+    assert res.returncode == 1
+    assert ".harness/local-privacy-denylist.txt:1: tracked-denylist" in res.stdout
+
+
 def test_push_event_scans_introduced_blobs(tmp_path: Path, monkeypatch) -> None:
     _git(tmp_path, "init", "-q")
     (tmp_path / "README.md").write_text("ok\n", encoding="utf-8")

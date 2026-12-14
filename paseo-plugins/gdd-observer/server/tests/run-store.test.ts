@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -520,10 +520,10 @@ describe("run store", () => {
     const runs = store([]);
     const hostileIds = [
       `${DATE}/`,
+      `${DATE}/.`,
       `${DATE}/..`,
       `${DATE}/a\\..\\..\\..\\target`,
       `${DATE}/legit\\..\\..\\target`,
-      `${DATE}/a..b`,
       `${DATE}/legit\0extra`,
       `${DATE}/sub\\dir`,
       `${DATE}/../${DATE}/legit`,
@@ -537,6 +537,29 @@ describe("run store", () => {
         expect(follow.found, id).toBe(false);
       }
     } finally {
+      await rm(outsideTarget, { recursive: true, force: true });
+    }
+  });
+
+  it("allows legitimate slugs containing consecutive dots while rejecting symlink/junction escapes", async () => {
+    await writeRun("run-a..b", { "state.json": STATE_RUNNING });
+    const outsideTarget = await mkdtemp(join(tmpdir(), "gdd-observer-escape-"));
+    await writeFile(join(outsideTarget, "state.json"), STATE_RUNNING, "utf8");
+    const linkPath = join(root, DATE, "escaped-link");
+    const runs = store([222]);
+    try {
+      // Valid slug containing ".." inside the name is accepted
+      const validId = `${DATE}/run-a..b`;
+      expect((await runs.paths(validId)).found).toBe(true);
+      expect((await runs.follow(validId)).found).toBe(true);
+
+      // Symlink/junction inside the date dir escaping runRoot is rejected
+      await symlink(outsideTarget, linkPath, process.platform === "win32" ? "junction" : "dir");
+      const escapedId = `${DATE}/escaped-link`;
+      expect((await runs.paths(escapedId)).found).toBe(false);
+      expect((await runs.follow(escapedId)).found).toBe(false);
+    } finally {
+      await rm(linkPath, { recursive: true, force: true });
       await rm(outsideTarget, { recursive: true, force: true });
     }
   });
