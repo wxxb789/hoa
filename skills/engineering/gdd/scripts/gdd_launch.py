@@ -176,6 +176,10 @@ def launch(
     max_time,
     attempt=None,
     profile=None,
+    *,
+    stage_omp_skills=False,
+    with_skills=False,
+    skills=None,
 ):
     resolved_run_root = run_root()
     name = f"{os.path.basename(repo)}-{goal}-{stage}"
@@ -205,6 +209,13 @@ def launch(
     ):
         if value:
             cmd += [flag, str(value)]
+    if stage_omp_skills:
+        cmd += ["--stage", str(stage)]
+        if with_skills:
+            cmd.append("--with-skills")
+        for skill_spec in skills or ():
+            if skill_spec:
+                cmd += ["--skill", str(skill_spec)]
     # The final vector is what a Windows .cmd shim receives through cmd.exe; guard it after
     # every plan/flag/env value is in, immediately before the spawn.
     if prefix[1:2] == ["/c"] and (

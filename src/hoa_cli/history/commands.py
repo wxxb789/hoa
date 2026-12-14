@@ -2,13 +2,23 @@
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
+from .agy import AGY_DIR_ENV, default_agy_dir
 from .enrich import enrich_history
 from .steps import DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK
 from .trajectory import DEFAULT_MAX_SPAN_CHARS, SpanNotFound, extract_all, show_evidence
+
+
+def _resolve_agy_roots(raw_roots: list[Path] | None) -> tuple[Path, ...]:
+    if raw_roots:
+        return tuple(default_agy_dir() if str(p) == "auto" else p for p in raw_roots)
+    if (os.environ.get(AGY_DIR_ENV) or "").strip():
+        return (default_agy_dir(),)
+    return ()
 
 
 def _extract(args: argparse.Namespace) -> int:
@@ -18,6 +28,7 @@ def _extract(args: argparse.Namespace) -> int:
         omp_roots=args.omp_root or (),
         pi_roots=args.pi_root or (),
         codex_roots=args.codex_root or (),
+        agy_roots=_resolve_agy_roots(args.agy_root),
         include_codex_subagents=args.include_codex_subagents,
         include_memories=args.include_memories,
         dedup_spans=not args.no_dedup_spans,
@@ -75,6 +86,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     extract.add_argument("--omp-root", type=Path, action="append", help="OMP sessions root (repeatable)")
     extract.add_argument("--pi-root", type=Path, action="append", help="Pi sessions root (repeatable)")
     extract.add_argument("--codex-root", type=Path, action="append", help="Codex history root (repeatable)")
+    extract.add_argument(
+        "--agy-root",
+        type=Path,
+        action="append",
+        help=f"Antigravity/Orca history root (repeatable; pass 'auto' or set {AGY_DIR_ENV} for default)",
+    )
     extract.add_argument("--include-codex-subagents", action="store_true", help="include all Codex subagent roles")
     extract.add_argument("--include-memories", action="store_true",
                          help="also extract redacted Claude and Codex project memories into memories.jsonl")

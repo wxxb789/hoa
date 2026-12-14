@@ -10,6 +10,7 @@ from itertools import groupby, islice
 from pathlib import Path
 
 from ..io import iter_jsonl, write_json, write_jsonl
+from .agy import extract_agy_root, read_agy_evidence
 from .claude import extract_claude_memories, extract_claude_root
 from .codex import extract_codex_memories, extract_codex_root, read_codex_evidence
 from .cursor import CursorState, load_cursor
@@ -19,6 +20,7 @@ from .sources import Scope, commit_cursor_update, compile_patterns, first_user_b
 from .steps import ABNORMAL_STOP_REASONS, DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK, build_brief_excerpt
 
 DEFAULT_MAX_SPAN_CHARS = 4600
+DEFAULT_READABLE_SKIP_PREFIXES: tuple[str, ...] = ("<system-",)
 
 
 def _annotate_silent_failure_pivots(
@@ -235,6 +237,7 @@ def extract_all(
     omp_roots: Iterable[Path] = (),
     pi_roots: Iterable[Path] = (),
     codex_roots: Iterable[Path] = (),
+    agy_roots: Iterable[Path] = (),
     include_codex_subagents: bool = False,
     include_memories: bool = False,
     dedup_spans: bool = True,
@@ -342,6 +345,7 @@ def extract_all(
             "omp": [extract_omp_root(root.expanduser(), scope, emit) for root in omp_roots],
             "pi": [extract_pi_root(root.expanduser(), scope, emit) for root in pi_roots],
             "codex": [],
+            "agy": [],
         }
         memories: list[dict] = []
         if include_memories:
@@ -368,6 +372,13 @@ def extract_all(
             except sqlite3.Error as exc:
                 raise ValueError(f"codex: {root}: {exc}") from exc
             coverage["codex"].append(report)
+        for root in agy_roots:
+            root = root.expanduser()
+            try:
+                report = extract_agy_root(root, scope, emit)
+            except sqlite3.Error as exc:
+                raise ValueError(f"agy: {root}: {exc}") from exc
+            coverage["agy"].append(report)
 
     if include_memories:
         write_jsonl(out_dir / "memories.jsonl", memories)
@@ -394,7 +405,9 @@ class SpanNotFound(Exception):
     """The requested ID is not in the supplied spans file."""
 
 
-def _format_readable_record(line: int, raw: str) -> list[str]:
+def _format_readable_record(
+    line: int, raw: str, *, skip_prefixes: Sequence[str] = DEFAULT_READABLE_SKIP_PREFIXES
+) -> list[str]:
     try:
         obj = json.loads(raw)
     except json.JSONDecodeError:
@@ -411,7 +424,7 @@ def _format_readable_record(line: int, raw: str) -> list[str]:
             text = _text_blocks(content)
             if role == "user":
                 text = strip_omp_reminders(text).strip()
-            if text and not text.startswith(("<paseo-system", "<system-")):
+            if text and not any(text.startswith(prefix) for prefix in skip_prefixes):
                 lines.append(f"L{line}\t[{role.upper()}] {text}")
             if role == "assistant":
                 stop_reason = str(msg.get("stopReason") or msg.get("stop_reason") or "").strip()
@@ -488,17 +501,30 @@ def show_evidence(
         if span is None:
             raise SpanNotFound(f"span id not found in {spans_path}: {span_id}")
         locator = span["path"]
-        db_path, sep, thread_id = locator.partition("#thread=")
-        start = max(0 if sep else 1, span["l_start"] - context)
-        end = span["l_end"] + context
-        yield f"== {span_id} | {locator} | {'ordinal' if sep else 'L'}{start}-{end}"
-        if sep:
+        if "#thread=" in locator:
+            db_path, _, thread_id = locator.partition("#thread=")
+            start = max(0, span["l_start"] - context)
+            end = span["l_end"] + context
+            yield f"== {span_id} | {locator} | ordinal{start}-{end}"
             try:
                 for ordinal, kind, item in read_codex_evidence(Path(db_path), thread_id, start, end):
                     yield clip(f"{ordinal}\t{kind}\t{item}")
             except sqlite3.Error as exc:
                 raise ValueError(f"codex: {db_path}: {exc}") from exc
+        elif "#conversation=" in locator:
+            db_path, _, conv_id = locator.partition("#conversation=")
+            start = max(0, span["l_start"] - context)
+            end = span["l_end"] + context
+            yield f"== {span_id} | {locator} | ordinal{start}-{end}"
+            try:
+                for ordinal, kind, item in read_agy_evidence(Path(db_path), conv_id, start, end):
+                    yield clip(f"{ordinal}\t{kind}\t{item}")
+            except sqlite3.Error as exc:
+                raise ValueError(f"agy: {db_path}: {exc}") from exc
         else:
+            start = max(1, span["l_start"] - context)
+            end = span["l_end"] + context
+            yield f"== {span_id} | {locator} | L{start}-{end}"
             with Path(locator).open(encoding="utf-8", errors="replace") as stream:
                 for line, raw in enumerate(islice(stream, start - 1, end), start=start):
                     if output_format == "readable":

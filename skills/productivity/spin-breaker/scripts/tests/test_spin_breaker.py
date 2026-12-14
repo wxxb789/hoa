@@ -36,9 +36,15 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.repo = self.tmp / "repo"
         self.repo.mkdir()
         self.config_root = self.tmp / "config"
+        self.cache_root = self.tmp / "cache"
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith("SPIN_BREAKER_")}
         self.env["XDG_CONFIG_HOME"] = str(self.config_root)
+        self.env["XDG_CACHE_HOME"] = str(self.cache_root)
+
+    def _artifacts_root(self, repo: Path | None = None) -> Path:
+        target_repo = self.repo if repo is None else repo
+        return self.cache_root / "hoa" / "scratch" / target_repo.resolve().name / "spin-breaker" / "artifacts"
 
     def _run(self, *args: str, stdin: str | None = None, cwd: Path | None = None,
              overrides: dict | None = None) -> subprocess.CompletedProcess[str]:
@@ -50,7 +56,7 @@ class SpinBreakerCliTests(unittest.TestCase):
             cwd=str(cwd) if cwd else None, env=env, creationflags=NO_WINDOW)
 
     def _store(self, bundle: str = "spin-breaker") -> Path:
-        return self.repo / ".tmp-artifacts" / bundle / "parked-items.md"
+        return self._artifacts_root() / bundle / "parked-items.md"
 
     def test_park_breadcrumb_writes_exact_four_line_entry_and_rejects_empty_fields(self) -> None:
         result = self._run(
@@ -115,12 +121,13 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertIn("- why deferred: not in envelope", text)
         self.assertIn("- origin outcome: original outcome", text)
         self.assertIn("- locator: src/a.py:10", text)
-        self.assertEqual(sorted(p.name for p in (self.repo / ".tmp-artifacts").iterdir()),
+        self.assertEqual(sorted(p.name for p in self._artifacts_root().iterdir()),
                          ["spin-breaker"])
         self.assertEqual(
-            sorted(p.name for p in (self.repo / ".tmp-artifacts" / "spin-breaker").iterdir()),
+            sorted(p.name for p in (self._artifacts_root() / "spin-breaker").iterdir()),
             [".gitignore", "parked-items.md"])
-        self.assertEqual([p.name for p in self.repo.iterdir()], [".tmp-artifacts"])
+        # Repo working tree itself remains completely clean (no repo-internal artifact folder).
+        self.assertEqual([p.name for p in self.repo.iterdir()], [])
 
         missing_title = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest")
         self.assertEqual(missing_title.returncode, 2)
@@ -161,12 +168,20 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(bundle_of(default_level), "spin-breaker")
 
         other_repo = self.tmp / "other-repo"
+        other_repo.mkdir()
         env_root = self._run("park", "--kind", "side-quest", "--title", "env root",
                              cwd=self.tmp,
                              overrides={"SPIN_BREAKER_REPO_ROOT": str(other_repo)})
         self.assertEqual(bundle_of(env_root), "spin-breaker")
         self.assertEqual(Path(json.loads(env_root.stdout)["local_path"]),
-                         other_repo / ".tmp-artifacts" / "spin-breaker" / "parked-items.md")
+                         self._artifacts_root(other_repo) / "spin-breaker" / "parked-items.md")
+
+        custom_art = self.tmp / "custom-artifacts"
+        flag_art = self._run("park", "--repo-root", str(self.repo), "--artifacts-dir", str(custom_art),
+                             "--kind", "side-quest", "--title", "custom art")
+        self.assertEqual(flag_art.returncode, 0, flag_art.stderr)
+        self.assertEqual(Path(json.loads(flag_art.stdout)["local_path"]),
+                         custom_art / "spin-breaker" / "parked-items.md")
 
     def test_external_adapter_gate_text_stdin_and_failure(self) -> None:
         probe = self.tmp / "probe.txt"
@@ -218,7 +233,7 @@ class SpinBreakerCliTests(unittest.TestCase):
                                 "--external-timeout", "soon")
         self.assertEqual(bad_timeout.returncode, 2)
         self.assertIn("external_timeout", bad_timeout.stderr)
-        self.assertFalse((self.repo / ".tmp-artifacts" / "b-timeout").exists())
+        self.assertFalse((self._artifacts_root() / "b-timeout").exists())
 
         config = self.config_root / "spin-breaker" / "config.yaml"
         config.parent.mkdir(parents=True, exist_ok=True)
@@ -247,11 +262,11 @@ class SpinBreakerCliTests(unittest.TestCase):
                            "--bundle", "board-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = json.loads(result.stdout)
-        bundle_dir = self.repo / ".tmp-artifacts" / "board-1"
+        bundle_dir = self._artifacts_root() / "board-1"
         self.assertEqual(receipt["bundle"], "board-1")
         self.assertEqual(receipt["html_path"], str(bundle_dir / "board-1.html"))
         self.assertEqual(receipt["data_path"], str(bundle_dir / "_map_data.json"))
-        self.assertEqual(sorted(p.name for p in (self.repo / ".tmp-artifacts").iterdir()),
+        self.assertEqual(sorted(p.name for p in self._artifacts_root().iterdir()),
                          ["board-1"])
         self.assertEqual(sorted(p.name for p in bundle_dir.iterdir()),
                          [".gitignore", "_map_data.json", "board-1.html"])
@@ -296,7 +311,7 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = json.loads(result.stdout)
         self.assertRegex(receipt["bundle"], r"^spin-map-\d{8}-\d{6}$")
-        bundle_dir = self.repo / ".tmp-artifacts" / receipt["bundle"]
+        bundle_dir = self._artifacts_root() / receipt["bundle"]
         self.assertTrue((bundle_dir / f"{receipt['bundle']}.html").is_file())
         self.assertTrue((bundle_dir / "_map_data.json").is_file())
 
@@ -306,7 +321,7 @@ class SpinBreakerCliTests(unittest.TestCase):
             self.assertEqual(failed.returncode, 2)
             self.assertIn("bundle", failed.stderr.lower())
         self.assertFalse((self.tmp / "escape").exists())
-        self.assertEqual(sorted(p.name for p in (self.repo / ".tmp-artifacts").iterdir()),
+        self.assertEqual(sorted(p.name for p in self._artifacts_root().iterdir()),
                          [receipt["bundle"]])
 
         no_input = self._run("map", "--repo-root", str(self.repo))
@@ -323,7 +338,7 @@ class SpinBreakerCliTests(unittest.TestCase):
                                stdin=bad_input)
             self.assertEqual(failed.returncode, 2, bad_input)
             self.assertTrue(failed.stderr.startswith("spin_breaker:"), bad_input)
-        self.assertEqual(sorted(p.name for p in (self.repo / ".tmp-artifacts").iterdir()),
+        self.assertEqual(sorted(p.name for p in self._artifacts_root().iterdir()),
                          [receipt["bundle"]])
 
 
@@ -341,12 +356,13 @@ class SpinBreakerCliTests(unittest.TestCase):
             self.assertEqual(mapping.returncode, 2, bad)
             self.assertIn("spin_breaker:", mapping.stderr)
         self.assertFalse((self.tmp / "escape").exists())
-        self.assertFalse((self.repo / ".tmp-artifacts").exists())
+        self.assertFalse(self._artifacts_root().exists())
 
     def test_bundle_guard_rejects_symlinked_artifacts_root(self) -> None:
         outside = self.tmp / "outside"
         outside.mkdir()
-        artifacts = self.repo / ".tmp-artifacts"
+        artifacts = self._artifacts_root()
+        artifacts.parent.mkdir(parents=True, exist_ok=True)
         if sys.platform == "win32":
             created = subprocess.run(["cmd", "/c", "mklink", "/J", str(artifacts), str(outside)],
                                      capture_output=True, creationflags=NO_WINDOW)
@@ -382,7 +398,7 @@ class SpinBreakerCliTests(unittest.TestCase):
                              "--next-command", "safe\rbad")
         self.assertEqual(carriage.returncode, 2)
         self.assertIn("--next-command", carriage.stderr)
-        self.assertFalse((self.repo / ".tmp-artifacts").exists())
+        self.assertFalse(self._artifacts_root().exists())
 
         spaced = self._run("park", "--repo-root", str(self.repo), "--kind", "breadcrumb",
                            "--outcome", "Ship  it", "--last-fact", "probe exits 0",
@@ -415,7 +431,7 @@ class SpinBreakerCliTests(unittest.TestCase):
                                 "--title", "abbrev", "--external-cmd", writing_cmd, "--confirm")
         self.assertEqual(abbreviated.returncode, 2)
         self.assertFalse(probe.exists())
-        self.assertFalse((self.repo / ".tmp-artifacts").exists())
+        self.assertFalse(self._artifacts_root().exists())
 
     def test_malformed_config_yaml_is_a_usage_error(self) -> None:
         config = self.config_root / "spin-breaker" / "config.yaml"
@@ -426,7 +442,7 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(failed.returncode, 2)
         self.assertIn("spin_breaker:", failed.stderr)
         self.assertNotIn("Traceback", failed.stderr)
-        self.assertFalse((self.repo / ".tmp-artifacts").exists())
+        self.assertFalse(self._artifacts_root().exists())
 
     def test_strict_utf8_input_and_lone_surrogate_rejection(self) -> None:
         payload = {"outcome": "修复 café — clean", "verified_facts": ["fact"]}
@@ -451,14 +467,14 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(surrogate.returncode, 2)
         self.assertIn("surrogate", surrogate.stderr)
         self.assertNotIn("Traceback", surrogate.stderr)
-        self.assertFalse((self.repo / ".tmp-artifacts" / "surrogate-board").exists())
+        self.assertFalse((self._artifacts_root() / "surrogate-board").exists())
 
     def test_map_bundle_reuse_and_same_second_suffix_are_safe(self) -> None:
         feed = json.dumps({"outcome": "once"})
         first = self._run("map", "--repo-root", str(self.repo), "--input", "-",
                           "--bundle", "board-dup", stdin=feed)
         self.assertEqual(first.returncode, 0, first.stderr)
-        html = self.repo / ".tmp-artifacts" / "board-dup" / "board-dup.html"
+        html = self._artifacts_root() / "board-dup" / "board-dup.html"
         before = html.read_bytes()
         duplicate = self._run("map", "--repo-root", str(self.repo), "--input", "-",
                               "--bundle", "board-dup", stdin=feed)
@@ -486,11 +502,11 @@ class SpinBreakerCliTests(unittest.TestCase):
         for suffixes in groups.values():
             self.assertEqual(sorted(suffixes), list(range(1, len(suffixes) + 1)))
         for bundle in bundles:
-            self.assertTrue((self.repo / ".tmp-artifacts" / bundle / f"{bundle}.html").is_file())
+            self.assertTrue((self._artifacts_root() / bundle / f"{bundle}.html").is_file())
 
 
     def test_park_refuses_symlinked_leaf_file(self) -> None:
-        store = self.repo / ".tmp-artifacts" / "spin-breaker"
+        store = self._artifacts_root() / "spin-breaker"
         store.mkdir(parents=True)
         outside = self.tmp / "outside.md"
         outside.write_text("original\n", encoding="utf-8")
@@ -536,7 +552,7 @@ class SpinBreakerCliTests(unittest.TestCase):
                 self.assertEqual(refused.returncode, 2)
                 self.assertIn(".cmd/.bat", refused.stderr)
                 self.assertIn("stdin", refused.stderr)
-        self.assertFalse((self.repo / ".tmp-artifacts").exists())
+        self.assertFalse(self._artifacts_root().exists())
 
         allowed = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
                             "--title", "stdin mode", "--external-cmd", "adapter.cmd")
@@ -544,7 +560,7 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(json.loads(allowed.stdout)["external_status"], "skipped_unconfirmed")
 
     def test_park_refuses_hardlinked_leaf_file(self) -> None:
-        store = self.repo / ".tmp-artifacts" / "spin-breaker"
+        store = self._artifacts_root() / "spin-breaker"
         store.mkdir(parents=True)
         source = self.tmp / "README.md"
         source.write_text("shared content\n", encoding="utf-8")
@@ -578,8 +594,21 @@ class SpinBreakerCliTests(unittest.TestCase):
                                 capture_output=True, text=True, encoding="utf-8",
                                 creationflags=NO_WINDOW)
         self.assertEqual(status.stdout, "")
-        for relative in (".tmp-artifacts/spin-breaker/parked-items.md",
-                         ".tmp-artifacts/board-1/board-1.html"):
+        self.assertFalse((git_repo / ".tmp-artifacts").exists())
+        # Even when an operator configures --artifacts-dir inside a repo, bundles stay git-ignored.
+        inside_art = git_repo / "custom-art"
+        parked_in = self._run("park", "--repo-root", str(git_repo), "--artifacts-dir", str(inside_art),
+                              "--kind", "side-quest", "--title", "ignored inside")
+        self.assertEqual(parked_in.returncode, 0, parked_in.stderr)
+        mapped_in = self._run("map", "--repo-root", str(git_repo), "--artifacts-dir", str(inside_art),
+                              "--input", "-", "--bundle", "board-1", stdin=json.dumps({"outcome": "ignored"}))
+        self.assertEqual(mapped_in.returncode, 0, mapped_in.stderr)
+        status_in = subprocess.run([*git, "status", "--porcelain", "--untracked-files=all"],
+                                   capture_output=True, text=True, encoding="utf-8",
+                                   creationflags=NO_WINDOW)
+        self.assertEqual(status_in.stdout, "")
+        for relative in ("custom-art/spin-breaker/parked-items.md",
+                         "custom-art/board-1/board-1.html"):
             ignored = subprocess.run([*git, "check-ignore", "-q", relative],
                                      capture_output=True, creationflags=NO_WINDOW)
             self.assertEqual(ignored.returncode, 0, relative)
@@ -589,15 +618,16 @@ class SpinBreakerCliTests(unittest.TestCase):
         if shutil.which("git") is None:
             self.skipTest("git is not available")
         git_repo = self.tmp / "git-repo"
-        store = git_repo / ".tmp-artifacts" / "spin-breaker"
+        inside_art = git_repo / "custom-art"
+        store = inside_art / "spin-breaker"
         store.mkdir(parents=True)
         marker = store / ".gitignore"
         marker.write_text("# comment only\n", encoding="utf-8")
         init = subprocess.run(["git", "-C", str(git_repo), "init", "-q"],
                               capture_output=True, creationflags=NO_WINDOW)
         self.assertEqual(init.returncode, 0, init.stderr)
-        parked = self._run("park", "--repo-root", str(git_repo), "--kind", "side-quest",
-                           "--title", "comment marker")
+        parked = self._run("park", "--repo-root", str(git_repo), "--artifacts-dir", str(inside_art),
+                           "--kind", "side-quest", "--title", "comment marker")
         self.assertEqual(parked.returncode, 0, parked.stderr)
         self.assertEqual(marker.read_text(encoding="utf-8"), "# comment only\n*\n")
         status = subprocess.run(["git", "-C", str(git_repo), "status", "--porcelain",

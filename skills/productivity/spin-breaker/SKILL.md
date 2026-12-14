@@ -9,7 +9,7 @@ description: >-
   root-cause debugging.
 disable-model-invocation: true
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "halt pre-execution or mid-session spinning: 3-element execution lock, 5-line reckoning, parked side quests, restart breadcrumbs, static HTML decision board"
@@ -40,8 +40,10 @@ Explicit-invocation circuit breaker for two failure modes:
    changes, or invoke an external parking adapter without explicit operator
    confirmation (`--confirm-external` gates the external adapter).
 4. **Artifact containment.** All generated HTML maps and local parked records
-   live strictly under `<repo-root>/.tmp-artifacts/<bundle-name>/`; never
-   scatter them in the repo root or tracked directories.
+   live strictly under the configured `artifacts_dir` (`<artifacts-dir>/<bundle-name>/`,
+   defaulting to `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/spin-breaker/artifacts`
+   outside the Git working tree); never scatter them in the repo root or tracked
+   directories.
 
 ## Mode selection
 
@@ -74,6 +76,7 @@ variable, then `$XDG_CONFIG_HOME/spin-breaker/config.yaml` (falling back to
 | Key | Flag | Environment variable | Default |
 |---|---|---|---|
 | `repo_root` | `--repo-root` | `SPIN_BREAKER_REPO_ROOT` | `.` (current directory) |
+| `artifacts_dir` | `--artifacts-dir` | `SPIN_BREAKER_ARTIFACTS_DIR` | `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/spin-breaker/artifacts` |
 | `parking_bundle` | `--parking-bundle` | `SPIN_BREAKER_PARKING_BUNDLE` | `spin-breaker` |
 | `external_cmd` | `--external-cmd` | `SPIN_BREAKER_EXTERNAL_CMD` | none (empty; local markdown only) |
 | `external_timeout` | `--external-timeout` | `SPIN_BREAKER_EXTERNAL_TIMEOUT` | `15` (seconds) |

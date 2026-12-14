@@ -1,0 +1,121 @@
+"""Unit tests for gdd.py config.yaml resolution precedence and OMP stage-scoped --no-skills / --skill."""
+
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.dirname(HERE)
+if SCRIPTS not in sys.path:
+    sys.path.insert(0, SCRIPTS)
+
+from gdd_test_support import route_fixture  # noqa: E402
+from test_gdd import GddCase, read, write  # noqa: E402
+
+
+class GddConfigAndOmpSkillsTests(GddCase):
+    def _write_config(self, body: str) -> None:
+        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"), body)
+
+    def _recorded_argv(self) -> list[str]:
+        return json.loads(read(self.record))["argv"]
+
+    def test_thinking_and_model_resolve_from_config_env_and_flag_precedence(self):
+        # 1. config.yaml supplies GDD_THINKING and GDD_MODEL when env and flags are unset.
+        self._write_config("GDD_MODEL: cfg-model\nGDD_THINKING: max\nGDD_MAX_TIME: 12m\n")
+        done = self.stage("implement", "--wait")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertEqual(argv[argv.index("--model") : argv.index("--model") + 2], ["--model", "cfg-model"])
+        self.assertEqual(argv[argv.index("--thinking") : argv.index("--thinking") + 2], ["--thinking", "max"])
+        impl_dir = [d for d in self.run_dirs() if d.endswith("-implement")][0]
+        self.assertEqual(json.loads(read(os.path.join(impl_dir, "state.json")))["max_time"], "12m")
+
+        # 2. Environment variables override config.yaml.
+        done = self.stage(
+            "review", "--base", self.base, "--wait",
+            env={"GDD_MODEL": "env-model", "GDD_THINKING": "high"},
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertEqual(argv[argv.index("--model") : argv.index("--model") + 2], ["--model", "env-model"])
+        self.assertEqual(argv[argv.index("--thinking") : argv.index("--thinking") + 2], ["--thinking", "high"])
+
+        # 3. CLI flags override both env vars and config.yaml.
+        done = self.stage(
+            "simplify", "--base", self.base, "--wait",
+            "--model", "flag-model", "--thinking", "low",
+            env={"GDD_MODEL": "env-model", "GDD_THINKING": "high"},
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertEqual(argv[argv.index("--model") : argv.index("--model") + 2], ["--model", "flag-model"])
+        self.assertEqual(argv[argv.index("--thinking") : argv.index("--thinking") + 2], ["--thinking", "low"])
+
+    def test_omp_implement_passes_no_skills_by_default_and_honors_opt_outs(self):
+        # Default Stage 1 (implement) passes --no-skills to OMP.
+        done = self.stage("implement", "--wait")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertIn("--no-skills", argv)
+        self.assertNotIn("--skill", argv)
+
+        # --with-skills CLI flag opts out of --no-skills.
+        done = self.stage("implement", "--wait", "--with-skills")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("--no-skills", self._recorded_argv())
+
+        # config.yaml GDD_OMP_STAGE_SKILLS=all opts out of --no-skills.
+        self._write_config("GDD_OMP_STAGE_SKILLS: all\n")
+        done = self.stage("implement", "--wait", "--over-budget")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("--no-skills", self._recorded_argv())
+
+    def test_omp_simplify_and_review_resolve_exact_skill_and_fallback_when_absent(self):
+        skill_dir = Path(self.tmp) / "custom-skills" / "demo-reviewer"
+        skill_dir.mkdir(parents=True)
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text("---\nname: demo-reviewer\n---\n", encoding="utf-8")
+
+        # Stage 3 (review) with exact --skill path passes --no-skills --skill <resolved-path>.
+        done = self.stage("review", "--base", self.base, "--wait", "--skill", str(skill_md))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertIn("--no-skills", argv)
+        idx = argv.index("--skill")
+        self.assertEqual(argv[idx : idx + 2], ["--skill", str(skill_md.resolve())])
+
+        # Stage 2 (simplify) configured via GDD_OMP_STAGE_SKILLS resolves exact path too.
+        done = self.stage(
+            "simplify", "--base", self.base, "--wait",
+            env={"GDD_OMP_STAGE_SKILLS": f"simplify={skill_dir}"},
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertIn("--no-skills", argv)
+        idx = argv.index("--skill")
+        self.assertEqual(argv[idx : idx + 2], ["--skill", str(skill_md.resolve())])
+
+        # Absent skill falls back cleanly to --no-skills without crashing or passing a broken --skill.
+        done = self.stage("review", "--base", self.base, "--wait", "--skill", "missing-review-skill")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertIn("--no-skills", argv)
+        self.assertNotIn("--skill", argv)
+        self.assertIn("not found", done.stderr)
+
+    def test_non_omp_routes_do_not_receive_omp_skill_flags(self):
+        done = self.stage(
+            "review", "--base", self.base, "--wait", "--agent", "claude",
+            env={"STUB_FIXTURE": route_fixture("claude")},
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertNotIn("--no-skills", argv)
+        self.assertNotIn("--skill", argv)
+
+
+if __name__ == "__main__":
+    unittest.main()

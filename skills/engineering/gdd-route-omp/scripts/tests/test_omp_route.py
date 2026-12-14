@@ -24,6 +24,47 @@ def test_argv():
     assert route.argv(args, []) == base + ["--model", "m1", "--thinking", "high", "--profile", "personal"]
 
 
+def test_stage_scoped_no_skills_and_exact_skill(tmp_path, monkeypatch, capsys):
+    route = load_route("omp")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.delenv("GDD_OMP_STAGE_SKILLS", raising=False)
+    base = ["-p", "--mode=json", "--approval-mode", "yolo"]
+
+    # Stage 1 (implement) passes --no-skills by default.
+    args = Namespace(
+        name="s1", model=None, thinking=None, schema=None, resume=None, profile=None,
+        stage="implement", with_skills=False, skill=None,
+    )
+    assert route.argv(args, []) == base + ["--no-skills"]
+
+    # --with-skills opts out of --no-skills.
+    args.with_skills = True
+    assert route.argv(args, []) == base
+
+    # GDD_OMP_STAGE_SKILLS=all opts out via env.
+    args.with_skills = False
+    monkeypatch.setenv("GDD_OMP_STAGE_SKILLS", "all")
+    assert route.argv(args, []) == base
+    monkeypatch.delenv("GDD_OMP_STAGE_SKILLS")
+
+    # Stage 2/3 with an existing exact skill file emits --no-skills --skill <resolved-path>.
+    skill_dir = tmp_path / "skills-root" / "sample-review"
+    skill_dir.mkdir(parents=True)
+    skill_md = skill_dir / "SKILL.md"
+    skill_md.write_text("---\nname: sample-review\n---\n", encoding="utf-8")
+    monkeypatch.setenv("GDD_SKILLS_ROOT", str(tmp_path / "skills-root"))
+    args = Namespace(
+        name="s3", model=None, thinking=None, schema=None, resume=None, profile=None,
+        stage="review", with_skills=False, skill=["sample-review"],
+    )
+    assert route.argv(args, []) == base + ["--no-skills", "--skill", str(skill_md.resolve())]
+
+    # Absent skill falls back cleanly to --no-skills with a warning on stderr.
+    args.skill = ["nonexistent-skill-xyz"]
+    assert route.argv(args, []) == base + ["--no-skills"]
+    assert "not found" in capsys.readouterr().err
+
+
 def test_fold():
     route = load_route("omp")
     expected = {

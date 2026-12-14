@@ -3,9 +3,12 @@
 Checks every curated skill package under `skills/` and `hermes-skills/`:
   1. No hardcoded forbidden repo-internal scratch/temp/worktree paths
      (`.tmp-artifacts/`, `.scratch/`, `.claude/worktrees/`) in `SKILL.md` or
-     `references/*.md` (explicitly allowlisted legacy skills excepted with a reason).
+     `references/*.md`.
   2. `SKILL.md` line and byte budgets (default caps: 180 lines, 16,384 bytes) so
      curated skills stay concise and never drift into unbounded prose bloat.
+  3. Total visible `skills/` Turn-1 frontmatter (`name` + `description`) byte
+     budget (default cap: 12,000 UTF-8 bytes) so ambient prompt overhead stays
+     bounded.
 
 Usage:
     uv run python .harness/checks/check_skill_hygiene.py
@@ -13,6 +16,7 @@ Usage:
 
 Exit codes: 0 clean, 1 hygiene violation(s), 2 CLI/IO error.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -21,6 +25,9 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
@@ -32,19 +39,20 @@ from lib.result import CheckContext, CheckResult, ParsedFrontmatter  # noqa: E40
 ROOT = HARNESS_DIR.parent
 DEFAULT_MAX_LINES = 180
 DEFAULT_MAX_BYTES = 16384
+DEFAULT_MAX_VISIBLE_FRONTMATTER_BYTES = 12000
 
 # Forbidden repo-internal scratch/temp/worktree patterns in curated skill docs.
 FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("repo-internal-tmp-artifacts", re.compile(r"(?:\./|<repo-root>/|`)?\.tmp-artifacts(?:/|`|\b)")),
+    (
+        "repo-internal-tmp-artifacts",
+        re.compile(r"(?:\./|<repo-root>/|`)?\.tmp-artifacts(?:/|`|\b)"),
+    ),
     ("repo-internal-scratch", re.compile(r"(?:\./|<repo-root>/)\.scratch(?:/|\b)")),
-    ("repo-internal-claude-worktrees", re.compile(r"(?:\./|<repo-root>/)?\.claude/worktrees(?:/|\b)")),
+    (
+        "repo-internal-claude-worktrees",
+        re.compile(r"(?:\./|<repo-root>/)?\.claude/worktrees(?:/|\b)"),
+    ),
 )
-
-# Existing curated skills that predate the external scratch_root contract and have
-# an active migration path tracked separately; new skills must never be added here.
-LEGACY_PATH_ALLOWLIST: dict[str, str] = {
-    "spin-breaker": "Legacy skill using <repo-root>/.tmp-artifacts/ prior to workspace_paths migration.",
-}
 
 
 @dataclass(frozen=True)
@@ -66,6 +74,24 @@ def _discover_skill_dirs(root: Path) -> list[Path]:
                 continue
             found.append(skill_md.parent)
     return sorted(set(found))
+
+
+def _parse_frontmatter_mapping(text: str) -> dict[str, Any]:
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
+        return {}
+    end = 0
+    for index, line in enumerate(lines[1:], start=1):
+        if line.rstrip("\r\n") == "---":
+            end = index
+            break
+    if not end:
+        return {}
+    try:
+        parsed = yaml.safe_load("".join(lines[1:end]))
+    except yaml.YAMLError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _scan_markdown_for_forbidden_paths(
@@ -94,17 +120,55 @@ def _scan_markdown_for_forbidden_paths(
     return findings
 
 
+def measure_visible_frontmatter(
+    root: Path,
+    *,
+    skill_dirs: list[Path] | None = None,
+    parsed_cache: dict[Path, ParsedFrontmatter] | None = None,
+) -> tuple[int, int]:
+    """Return ``(visible_skill_count, total_name_and_description_utf8_bytes)`` across ``skills/``."""
+    discovered = _discover_skill_dirs(root) if skill_dirs is None else skill_dirs
+    visible_count = 0
+    total_bytes = 0
+    for skill_dir in discovered:
+        try:
+            rel_parts = skill_dir.relative_to(root).parts
+        except ValueError:
+            continue
+        if not rel_parts or rel_parts[0] != "skills":
+            continue
+        skill_md = skill_dir / "SKILL.md"
+        if not skill_md.is_file():
+            continue
+        cached = parsed_cache.get(skill_md) if parsed_cache is not None else None
+        if cached is not None and isinstance(cached.data, dict):
+            fm = cached.data
+        else:
+            raw_text = (
+                cached.text
+                if cached is not None
+                else skill_md.read_text(encoding="utf-8", errors="replace")
+            )
+            fm = _parse_frontmatter_mapping(raw_text)
+        if fm.get("disable-model-invocation") is True:
+            continue
+        visible_count += 1
+        name_val = str(fm.get("name") or "")
+        desc_val = str(fm.get("description") or "")
+        total_bytes += len(name_val.encode("utf-8")) + len(desc_val.encode("utf-8"))
+    return visible_count, total_bytes
+
+
 def check_skills(
     root: Path,
     *,
     max_lines: int = DEFAULT_MAX_LINES,
     max_bytes: int = DEFAULT_MAX_BYTES,
-    path_allowlist: dict[str, str] | None = None,
+    max_visible_frontmatter_bytes: int = DEFAULT_MAX_VISIBLE_FRONTMATTER_BYTES,
     skill_dirs: list[Path] | None = None,
     parsed_cache: dict[Path, ParsedFrontmatter] | None = None,
 ) -> tuple[int, list[SkillFinding]]:
     """Scan all curated skills under root; return (skill_count, findings)."""
-    allow = LEGACY_PATH_ALLOWLIST if path_allowlist is None else path_allowlist
     discovered = _discover_skill_dirs(root) if skill_dirs is None else skill_dirs
     findings: list[SkillFinding] = []
 
@@ -143,13 +207,31 @@ def check_skills(
                 )
             )
 
-        if skill_name not in allow:
-            md_files = [skill_md]
-            refs_dir = skill_dir / "references"
-            if refs_dir.is_dir():
-                md_files.extend(sorted(refs_dir.rglob("*.md")))
-            for md_file in md_files:
-                findings.extend(_scan_markdown_for_forbidden_paths(skill_name, md_file, root))
+        md_files = [skill_md]
+        refs_dir = skill_dir / "references"
+        if refs_dir.is_dir():
+            md_files.extend(sorted(refs_dir.rglob("*.md")))
+        for md_file in md_files:
+            findings.extend(
+                _scan_markdown_for_forbidden_paths(skill_name, md_file, root)
+            )
+
+    visible_count, visible_bytes = measure_visible_frontmatter(
+        root, skill_dirs=discovered, parsed_cache=parsed_cache
+    )
+    if visible_bytes > max_visible_frontmatter_bytes:
+        findings.append(
+            SkillFinding(
+                skill="<catalog>",
+                path="skills/",
+                rule="visible-skills-frontmatter-budget",
+                detail=(
+                    f"visible skills ({visible_count}) frontmatter name+description is "
+                    f"{visible_bytes} bytes (cap: {max_visible_frontmatter_bytes}); "
+                    "hide low-frequency skills or trim descriptions"
+                ),
+            )
+        )
 
     return len(discovered), findings
 
@@ -157,18 +239,34 @@ def check_skills(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="Repository root")
-    parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES, help="SKILL.md line cap")
-    parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES, help="SKILL.md byte cap")
+    parser.add_argument(
+        "--max-lines", type=int, default=DEFAULT_MAX_LINES, help="SKILL.md line cap"
+    )
+    parser.add_argument(
+        "--max-bytes", type=int, default=DEFAULT_MAX_BYTES, help="SKILL.md byte cap"
+    )
+    parser.add_argument(
+        "--max-visible-frontmatter-bytes",
+        type=int,
+        default=DEFAULT_MAX_VISIBLE_FRONTMATTER_BYTES,
+        help="Total visible skills/ frontmatter name+description UTF-8 byte cap",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    discovered = _discover_skill_dirs(args.root)
     count, findings = check_skills(
         args.root,
         max_lines=args.max_lines,
         max_bytes=args.max_bytes,
+        max_visible_frontmatter_bytes=args.max_visible_frontmatter_bytes,
+        skill_dirs=discovered,
+    )
+    visible_count, visible_bytes = measure_visible_frontmatter(
+        args.root, skill_dirs=discovered
     )
     if args.json:
         print(
@@ -176,6 +274,9 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "ok": not findings,
                     "skills_checked": count,
+                    "visible_skills_count": visible_count,
+                    "visible_frontmatter_bytes": visible_bytes,
+                    "max_visible_frontmatter_bytes": args.max_visible_frontmatter_bytes,
                     "findings": [
                         {
                             "skill": f.skill,
@@ -193,16 +294,24 @@ def main(argv: list[str] | None = None) -> int:
         for f in findings:
             print(f"skill hygiene [{f.rule}] {f.path}: {f.detail}", file=sys.stderr)
     else:
-        print(f"skill hygiene clean: {count} curated skills checked")
+        print(
+            f"skill hygiene clean: {count} curated skills checked "
+            f"(visible frontmatter: {visible_bytes}/{args.max_visible_frontmatter_bytes} bytes "
+            f"across {visible_count} visible skills)"
+        )
     return 1 if findings else 0
 
 
 def run(ctx: CheckContext) -> CheckResult:
     curated = [d for d in ctx.skill_dirs() if (d / "SKILL.md").is_file()]
+    parsed = ctx.parsed_frontmatter()
     count, findings = check_skills(
         ctx.root,
         skill_dirs=curated,
-        parsed_cache=ctx.parsed_frontmatter(),
+        parsed_cache=parsed,
+    )
+    visible_count, visible_bytes = measure_visible_frontmatter(
+        ctx.root, skill_dirs=curated, parsed_cache=parsed
     )
     if findings:
         lines = tuple(
@@ -210,10 +319,16 @@ def run(ctx: CheckContext) -> CheckResult:
         )
         return CheckResult(
             "FAIL",
-            f"skill hygiene: {len(findings)} violation(s)",
+            f"skill hygiene: {len(findings)} violation(s) "
+            f"(visible frontmatter: {visible_bytes}/{DEFAULT_MAX_VISIBLE_FRONTMATTER_BYTES} bytes)",
             lines,
         )
-    return CheckResult("PASS", f"skill hygiene clean: {count} curated skills checked")
+    return CheckResult(
+        "PASS",
+        f"skill hygiene clean: {count} curated skills checked "
+        f"(visible frontmatter: {visible_bytes}/{DEFAULT_MAX_VISIBLE_FRONTMATTER_BYTES} bytes "
+        f"across {visible_count} visible skills)",
+    )
 
 
 if __name__ == "__main__":

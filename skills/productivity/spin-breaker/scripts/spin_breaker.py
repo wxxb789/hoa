@@ -7,16 +7,18 @@
 
 Subcommands:
   park  Append a timestamped side quest or 4-line restart breadcrumb under
-        <repo-root>/.tmp-artifacts/<parking-bundle>/parked-items.md, optionally
+        <artifacts-dir>/<parking-bundle>/parked-items.md, optionally
         forwarding the same text to a configured external adapter command.
   map   Render a self-contained static HTML decision/elimination board plus its
-        backing JSON under <repo-root>/.tmp-artifacts/<bundle>/.
+        backing JSON under <artifacts-dir>/<bundle>/.
 """
 from __future__ import annotations
 
 import argparse
 import html
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,12 +32,13 @@ import skill_config as sc
 
 SKILL = "spin-breaker"
 KEY_REPO_ROOT = "repo_root"
+KEY_ARTIFACTS_DIR = "artifacts_dir"
 KEY_PARKING_BUNDLE = "parking_bundle"
 KEY_EXTERNAL_CMD = "external_cmd"
 KEY_EXTERNAL_TIMEOUT = "external_timeout"
 DEFAULT_PARKING_BUNDLE = "spin-breaker"
 DEFAULT_EXTERNAL_TIMEOUT = "15"
-ARTIFACT_DIR = ".tmp-artifacts"
+_SLUG_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 PARKING_FILE = "parked-items.md"
 GITIGNORE_FILE = ".gitignore"
 GITIGNORE_CONTENT = "*\n"
@@ -221,16 +224,35 @@ def _ensure_gitignore(bundle_dir: Path) -> None:
     marker.write_text(GITIGNORE_CONTENT, encoding="utf-8", newline="\n")
 
 
-def _resolve_bundle_dir(repo_root: Path, bundle: str) -> Path:
+def _default_artifacts_dir(repo_root: Path) -> Path:
+    """Resolve the portable external artifacts_dir outside the repository working tree."""
+    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg_cache:
+        cache_base = Path(os.path.expanduser(xdg_cache))
+    elif os.name == "nt" and (local_app := os.environ.get("LOCALAPPDATA", "").strip()):
+        cache_base = Path(local_app) / "cache"
+    else:
+        cache_base = Path.home() / ".cache"
+    repo_slug = _SLUG_SAFE_RE.sub("-", repo_root.resolve().name).strip("-.") or "default"
+    return cache_base / "hoa" / "scratch" / repo_slug / "spin-breaker" / "artifacts"
+
+
+def _resolve_artifacts_root(args: argparse.Namespace, repo_root: Path) -> Path:
+    configured = sc.resolve(SKILL, KEY_ARTIFACTS_DIR, flag=args.artifacts_dir, default="")
+    if configured and str(configured).strip():
+        return Path(os.path.expanduser(str(configured).strip()))
+    return _default_artifacts_dir(repo_root)
+
+
+def _resolve_bundle_dir(artifacts: Path, bundle: str) -> Path:
     """The bundle directory, refusing symlinked containers and path escapes."""
-    artifacts = repo_root / ARTIFACT_DIR
     artifacts_root = artifacts.resolve(strict=False)
     target = artifacts / bundle
     if _is_link(artifacts) or _is_link(target):
         raise ValueError(f"{target} is a symlink or junction; refusing to write through it")
     resolved = target.resolve(strict=False)
     if resolved == artifacts_root or not resolved.is_relative_to(artifacts_root):
-        raise ValueError(f"bundle {bundle!r} escapes {ARTIFACT_DIR}/; refusing to write")
+        raise ValueError(f"bundle {bundle!r} escapes {artifacts}; refusing to write")
     return target
 
 
@@ -343,13 +365,14 @@ def _run_external(tokens: list[str], timeout: int, payload: str) -> tuple[str, d
 
 def run_park(args: argparse.Namespace) -> int:
     repo_root = Path(str(sc.resolve(SKILL, KEY_REPO_ROOT, flag=args.repo_root, default=".")))
+    artifacts = _resolve_artifacts_root(args, repo_root)
     bundle = str(sc.resolve(SKILL, KEY_PARKING_BUNDLE, flag=args.parking_bundle,
                             default=DEFAULT_PARKING_BUNDLE))
     if not _safe_bundle(bundle):
         return _fail(f"invalid parking bundle {bundle!r}: use one directory name without "
                      f"'/', '\\', ':', '..', trailing dots, or a reserved device name")
     try:
-        store = _resolve_bundle_dir(repo_root, bundle)
+        store = _resolve_bundle_dir(artifacts, bundle)
     except ValueError as error:
         return _fail(str(error))
     try:
@@ -625,14 +648,14 @@ def run_map(args: argparse.Namespace) -> int:
         board = _validate_board(data)
     except ValueError as error:
         return _fail(f"{args.input}: {error}")
-    artifacts = repo_root / ARTIFACT_DIR
+    artifacts = _resolve_artifacts_root(args, repo_root)
     if _is_link(artifacts):
         return _fail(f"{artifacts} is a symlink or junction; refusing to write through it")
     artifacts.mkdir(parents=True, exist_ok=True)
     if args.bundle is not None:
         bundle = args.bundle
         try:
-            target = _resolve_bundle_dir(repo_root, bundle)
+            target = _resolve_bundle_dir(artifacts, bundle)
         except ValueError as error:
             return _fail(str(error))
         try:
@@ -645,7 +668,7 @@ def run_map(args: argparse.Namespace) -> int:
             counter += 1
             bundle = f"spin-map-{stamp}" if counter == 1 else f"spin-map-{stamp}-{counter}"
             try:
-                target = _resolve_bundle_dir(repo_root, bundle)
+                target = _resolve_bundle_dir(artifacts, bundle)
             except ValueError as error:
                 return _fail(str(error))
             try:
@@ -678,7 +701,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     common.add_argument("--repo-root",
-                        help="repository root holding .tmp-artifacts/ (default: current directory)")
+                        help="target repository root used to derive the default scratch slug (default: current directory)")
+    common.add_argument("--artifacts-dir",
+                        help="artifacts root directory (default: external XDG cache scratch dir for the repo)")
     park = subparsers.add_parser("park", parents=[common], allow_abbrev=False,
                                  help="append a side quest or 4-line restart breadcrumb")
     park.add_argument("--kind", choices=("side-quest", "breadcrumb"), required=True,
@@ -692,7 +717,7 @@ def build_parser() -> argparse.ArgumentParser:
     park.add_argument("--eliminated", help="breadcrumb: hypothesis eliminated by the last fact")
     park.add_argument("--next-command", help="breadcrumb: one minimal restart command")
     park.add_argument("--parking-bundle",
-                      help="bundle directory under .tmp-artifacts/ (default: spin-breaker)")
+                      help="bundle directory under artifacts_dir (default: spin-breaker)")
     park.add_argument("--external-cmd", help="optional external adapter command template")
     park.add_argument("--external-timeout", help="external adapter timeout in seconds (default: 15)")
     park.add_argument("--confirm-external", action="store_true",
