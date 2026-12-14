@@ -185,7 +185,7 @@ scans with `.gc.lock` and skips busy `.start.lock` or an adapter's `refresh` cla
 
 One fresh run per stage; an interrupted turn is not resumed through the launcher. Reconcile the
 run's partial work first (phase 7), and a further attempt is a new `gdd.py stage` dispatch that
-spends a round; a delegated ce-work run is never resumed. Poll at turn boundaries. Never attach a
+spends a round. Poll at turn boundaries. Never attach a
 second writer to a live turn. Use a separate worktree for concurrent increments; serialize heavy
 gates on constrained hosts and build artifacts before checking them.
 

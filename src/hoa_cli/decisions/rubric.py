@@ -80,7 +80,7 @@ def _validate_axes(cfg: dict, by_name: dict[str, dict], source: str) -> None:
                 raise ValueError(f"{source}: exclude_choices[{q_name!r}] must be a non-empty array of valid choice labels")
     min_anom = cfg.get("survivor_min_anomaly")
     if min_anom is not None:
-        if isinstance(min_anom, bool) or not isinstance(min_anom, (int, float)) or not 0 <= min_anom <= 1:
+        if not _is_finite_number(min_anom) or not 0 <= min_anom <= 1:
             raise ValueError(f"{source}: survivor_min_anomaly must be a number in [0, 1]")
 
 
@@ -169,10 +169,15 @@ def _value(answer: dict, old_key: str) -> object:
 
 def choice_probabilities(answer: dict) -> dict[str, float]:
     probabilities = answer.get("probabilities") or {}
-    total = sum(probabilities.values())
-    if not total:
+    finite = (
+        {label: float(p) for label, p in probabilities.items() if _is_finite_number(p) and p >= 0}
+        if isinstance(probabilities, Mapping)
+        else {}
+    )
+    total = sum(finite.values())
+    if not total or not _is_finite_number(total):
         return {_value(answer, "choice"): 1.0}
-    return ({label: p / total for label, p in probabilities.items()} if total != 1 else probabilities)
+    return ({label: p / total for label, p in finite.items()} if total != 1 else finite)
 
 
 def normalized_choice_probabilities(answer: dict) -> dict[str, float] | None:
@@ -180,10 +185,13 @@ def normalized_choice_probabilities(answer: dict) -> dict[str, float] | None:
     probabilities = answer.get("probabilities")
     if not isinstance(probabilities, Mapping) or not probabilities:
         return None
-    total = sum(probabilities.values())
-    if total <= 0:
+    if any(not _is_finite_number(p) or p < 0 for p in probabilities.values()):
         return None
-    return {label: p / total for label, p in probabilities.items()} if total != 1 else dict(probabilities)
+    finite = {label: float(p) for label, p in probabilities.items()}
+    total = sum(finite.values())
+    if total <= 0 or not _is_finite_number(total):
+        return None
+    return {label: p / total for label, p in finite.items()} if total != 1 else finite
 
 
 def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | None:
@@ -191,10 +199,38 @@ def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | Non
         return None
     score_name = stage_cfg["score_question"]
     question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
-    score = normalize_score(_value(answers[score_name], "score"), question)
+    raw_score = _value(answers[score_name], "score")
+    if not _is_finite_number(raw_score):
+        return None
+    score = normalize_score(raw_score, question)
     probs = choice_probabilities(answers[stage_cfg["mech_question"]])
     nonroutine = 1 - sum(probs.get(label, 0) for label in stage_cfg["routine_labels"])
     return min(1.0, max(0.0, 0.6 * score + 0.4 * nonroutine))
+
+
+def _is_finite_number(val: object) -> bool:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return False
+    try:
+        return math.isfinite(val)
+    except OverflowError:
+        return False
+
+
+def _declared_choices(stage_cfg: Mapping, question_name: str) -> set[str] | None:
+    for q in stage_cfg.get("questions") or ():
+        if isinstance(q, Mapping) and q.get("name") == question_name:
+            choices = q.get("choices")
+            if isinstance(choices, list) and choices:
+                values = {
+                    opt["value"]
+                    for opt in choices
+                    if isinstance(opt, Mapping) and isinstance(opt.get("value"), str) and opt["value"]
+                }
+                if values:
+                    return values
+            return None
+    return None
 
 
 def is_admitted_positive(
@@ -213,32 +249,54 @@ def is_admitted_positive(
     """
     if has_refusal(answers):
         return False
-    mech_ans = answers.get(stage_cfg["mech_question"])
+    mech_name = stage_cfg["mech_question"]
+    mech_ans = answers.get(mech_name)
     score_name = stage_cfg["score_question"]
     score_ans = answers.get(score_name)
     if not isinstance(mech_ans, Mapping) or not isinstance(score_ans, Mapping):
         return False
-    choice = _value(mech_ans, "choice")
-    if choice in stage_cfg["routine_labels"]:
+    choice = mech_ans.get("value") if "value" in mech_ans else mech_ans.get("choice")
+    allowed_mech = _declared_choices(stage_cfg, mech_name)
+    if (
+        not isinstance(choice, str)
+        or not choice
+        or choice in stage_cfg["routine_labels"]
+        or (allowed_mech is not None and choice not in allowed_mech)
+    ):
+        return False
+    raw_score = score_ans.get("value") if "value" in score_ans else score_ans.get("score")
+    if not _is_finite_number(raw_score):
         return False
     score_question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
-    norm_score = normalize_score(_value(score_ans, "score"), score_question)
+    norm_score = normalize_score(raw_score, score_question)
     if score_threshold is not None:
         comp = composite_score(answers, stage_cfg)
-        if comp is None or comp < score_threshold:
+        if comp is None or not _is_finite_number(comp) or comp < score_threshold:
             return False
     elif norm_score < min_score:
         return False
     effective_min_anomaly = stage_cfg.get("survivor_min_anomaly") if min_anomaly is None else min_anomaly
-    if effective_min_anomaly is not None and "anomaly_probe" in answers:
-        if answers["anomaly_probe"].get("probability", 0.0) < effective_min_anomaly:
+    if effective_min_anomaly is not None:
+        anom = answers.get("anomaly_probe")
+        if not isinstance(anom, Mapping):
+            return False
+        prob = anom.get("probability")
+        if not _is_finite_number(prob) or prob < effective_min_anomaly:
             return False
     exclude_choices = stage_cfg.get("exclude_choices") or {}
-    if any(
-        q_name in answers and _value(answers[q_name], "choice") in blocked
-        for q_name, blocked in exclude_choices.items()
-    ):
-        return False
+    for q_name, blocked in exclude_choices.items():
+        q_ans = answers.get(q_name)
+        if not isinstance(q_ans, Mapping):
+            return False
+        q_val = q_ans.get("value") if "value" in q_ans else q_ans.get("choice")
+        allowed = _declared_choices(stage_cfg, q_name)
+        if (
+            not isinstance(q_val, str)
+            or not q_val
+            or q_val in blocked
+            or (allowed is not None and q_val not in allowed)
+        ):
+            return False
     return True
 
 def overlap(probabilities: Mapping[str, float], routine_labels: Collection[str], novel_label: str
@@ -257,6 +315,10 @@ def overlap(probabilities: Mapping[str, float], routine_labels: Collection[str],
 def confusion_pairs(counts: Mapping[tuple[str, str], int], limit: int = 10) -> list[dict]:
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
     return [{"labels": list(pair), "count": count} for pair, count in ranked]
+
+
+def _is_number(val: object) -> bool:
+    return _is_finite_number(val)
 
 
 def summarize_distribution(
@@ -289,18 +351,18 @@ def summarize_distribution(
         for ans in answers.values():
             if not isinstance(ans, Mapping):
                 continue
-            if "probability" in ans and isinstance(ans["probability"], (int, float)):
+            if "probability" in ans and _is_number(ans["probability"]):
                 all_probs.append(float(ans["probability"]))
             probs = ans.get("probabilities")
             if isinstance(probs, Mapping):
                 for val in probs.values():
-                    if isinstance(val, (int, float)):
+                    if _is_number(val):
                         all_probs.append(float(val))
 
         p_val: float | None = None
         if predicate_question and predicate_question in answers:
             raw_p = answers[predicate_question].get("probability")
-            if isinstance(raw_p, (int, float)):
+            if _is_number(raw_p):
                 p_val = float(raw_p)
                 pred_probs.append(p_val)
 
@@ -323,12 +385,12 @@ def summarize_distribution(
         if score_question and score_question["name"] in answers:
             score_ans = answers[score_question["name"]]
             raw_s = _value(score_ans, "score")
-            if isinstance(raw_s, (int, float)):
+            if _is_number(raw_s):
                 norm_score = normalize_score(float(raw_s), score_question)
         elif score_question_name and score_max and score_max > 0 and score_question_name in answers:
             score_ans = answers[score_question_name]
             raw_s = _value(score_ans, "score")
-            if isinstance(raw_s, (int, float)):
+            if _is_number(raw_s):
                 norm_score = min(1.0, max(0.0, float(raw_s) / score_max))
 
         if p_val is not None and choice_val is not None and routine:

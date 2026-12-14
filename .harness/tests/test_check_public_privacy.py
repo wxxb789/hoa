@@ -7,6 +7,14 @@ import sys
 from pathlib import Path
 
 CHECKER = Path(__file__).resolve().parents[1] / "checks" / "check_public_privacy.py"
+HARNESS_DIR = Path(__file__).resolve().parents[1]
+for _p in (HARNESS_DIR / "checks", HARNESS_DIR / "lib", HARNESS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+import check_public_privacy as cpp  # noqa: E402
+from lib.result import CheckContext  # noqa: E402
+
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 BS = chr(92)
 
@@ -18,10 +26,14 @@ def _git(cwd: Path, *args: str) -> None:
                    env=env, creationflags=NO_WINDOW)
 
 
-def _run(root: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+def _run(root: Path, *extra: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env.pop("HOA_PRIVACY_DENYLIST_FILE", None)
+    if env_extra:
+        env.update(env_extra)
     return subprocess.run(
         [sys.executable, str(CHECKER), "--root", str(root), *extra],
-        capture_output=True, text=True, encoding="utf-8", creationflags=NO_WINDOW,
+        capture_output=True, text=True, encoding="utf-8", env=env, creationflags=NO_WINDOW,
     )
 
 
@@ -70,3 +82,92 @@ def test_base_catches_intermediate_commit_leak(tmp_path: Path) -> None:
     res = _run(tmp_path, "--base", base_sha)
     assert res.returncode == 1
     assert "github-token" in res.stdout
+
+
+def test_scans_untracked_non_ignored_files_and_skips_ignored(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("ok\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+
+    token = "gh" + "p_" + "B" * 22
+    (tmp_path / "ignored.txt").write_text(token + "\n", encoding="utf-8")
+    assert _run(tmp_path).returncode == 0
+
+    (tmp_path / "untracked_draft.md").write_text(token + "\n", encoding="utf-8")
+    res = _run(tmp_path)
+    assert res.returncode == 1
+    assert "untracked_draft.md:1: github-token" in res.stdout
+
+
+def test_local_denylist_env_and_default_file(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text(".harness/local-privacy-denylist.txt\n", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "note.md").write_text("uses SecretInternalRelay endpoint\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+
+    # Without a denylist, custom relay slugs are not flagged.
+    assert _run(tmp_path).returncode == 0
+
+    # Default local denylist file (gitignored) catches it case-insensitively without echoing the term.
+    harness_dir = tmp_path / ".harness"
+    harness_dir.mkdir()
+    (harness_dir / "local-privacy-denylist.txt").write_text(
+        "# private relay names\nsecretinternalrelay\n", encoding="utf-8",
+    )
+    res = _run(tmp_path)
+    assert res.returncode == 1
+    assert "docs/note.md:1: local-denylist" in res.stdout
+    assert "secretinternalrelay" not in res.stdout.lower()
+
+    # Env var pointing to a missing file fails closed.
+    missing = _run(tmp_path, env_extra={"HOA_PRIVACY_DENYLIST_FILE": str(tmp_path / "missing.txt")})
+    assert missing.returncode == 1
+
+
+def test_tracked_denylist_is_rejected(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "README.md").write_text("clean\n", encoding="utf-8")
+    harness_dir = tmp_path / ".harness"
+    harness_dir.mkdir()
+    denylist = harness_dir / "local-privacy-denylist.txt"
+    denylist.write_text("private-relay-slug\n", encoding="utf-8")
+    _git(tmp_path, "add", "-f", ".")
+    _git(tmp_path, "commit", "-q", "-m", "accidentally commit denylist")
+
+    res = _run(tmp_path)
+    assert res.returncode == 1
+    assert ".harness/local-privacy-denylist.txt:1: tracked-denylist" in res.stdout
+
+
+def test_push_event_scans_introduced_blobs(tmp_path: Path, monkeypatch) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "README.md").write_text("ok\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    before_sha = subprocess.check_output(
+        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True, creationflags=NO_WINDOW,
+    ).strip()
+
+    token = "gh" + "p_" + "C" * 22
+    (tmp_path / "leak.txt").write_text(token + "\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "leak")
+
+    (tmp_path / "leak.txt").unlink()
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "clean")
+    after_sha = subprocess.check_output(
+        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True, creationflags=NO_WINDOW,
+    ).strip()
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("PUSH_BEFORE", before_sha)
+    monkeypatch.setenv("PUSH_AFTER", after_sha)
+    monkeypatch.delenv("HOA_PRIVACY_DENYLIST_FILE", raising=False)
+    result = cpp.run(CheckContext(tmp_path))
+    assert result.status == "FAIL"
+    assert any("github-token" in line for line in result.lines)

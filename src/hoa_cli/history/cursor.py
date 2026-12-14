@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from ..io import atomic_write_text
 
 CURSOR_VERSION = 2
 _HEAD_HASH_BYTES = 512
@@ -76,30 +76,11 @@ class CursorState:
                 "files": {path: entry.to_dict() for path, entry in sorted(self.files.items())},
             }
             text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-        _atomic_write_text(self.path, text)
-
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-        os.replace(tmp_path, path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
+        atomic_write_text(self.path, text)
 
 
 def bytes_head_sha256(first_line: bytes, limit: int = _HEAD_HASH_BYTES) -> str:
     head = first_line[:limit]
-    return hashlib.sha256(head).hexdigest() if head else ""
-
-
-def file_head_sha256(path: Path, limit: int = _HEAD_HASH_BYTES) -> str:
-    with path.open("rb") as handle:
-        head = handle.readline(limit)
     return hashlib.sha256(head).hexdigest() if head else ""
 
 
@@ -170,35 +151,3 @@ def load_cursor(path: Path) -> CursorState:
             head_sha256=head_hash,
         )
     return state
-
-
-def file_cursor_action(
-    path: Path, cursor: CursorState | None, stat_result: os.stat_result | None = None,
-) -> tuple[str, int, str]:
-    """Return ``(action, start_line, cached_brief)`` for a JSONL file.
-
-    Actions:
-      - ``"full"``: parse from line 1 (new file, non-JSON cursor, or truncated/rotated file)
-      - ``"incremental"``: parse appended lines starting at ``start_line`` (> 1)
-      - ``"skip"``: unchanged file (same size and mtime_ns)
-    """
-    if cursor is None or not cursor.is_json:
-        return "full", 1, ""
-    prev = cursor.get(path)
-    if prev is None:
-        return "full", 1, ""
-    stat = stat_result if stat_result is not None else path.stat()
-    size, mtime_ns = stat.st_size, stat.st_mtime_ns
-    if size < prev.size:
-        return "full", 1, ""
-    if size == prev.size and mtime_ns == prev.mtime_ns:
-        return "skip", 0, prev.brief_excerpt
-    if size == prev.size:
-        # Rewritten in place with the same byte length: safest is full re-parse.
-        return "full", 1, ""
-    if prev.lines <= 0:
-        return "full", 1, ""
-    if prev.head_sha256 and file_head_sha256(path) != prev.head_sha256:
-        # Replaced/rotated in place with a larger file whose header changed.
-        return "full", 1, ""
-    return "incremental", prev.lines + 1, prev.brief_excerpt

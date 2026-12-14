@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Route + auth triage for an OpenAI-style provider gateway (Kong / Tencent API-gw shapes).
+# Route + auth triage for an OpenAI-style provider gateway (e.g. Kong or generic API-gateway shapes).
 #
 # Secret-safe: the key is loaded from .env into a shell variable and EVERY printed line is
 # redacted; only a fingerprint is shown, never the value.

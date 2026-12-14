@@ -28,33 +28,32 @@ Runnable probe: `scripts/audit-provider-metadata.py`.
    `task` empty = main loop; `vision` / `compression` / `session_search` / `title_generation` /
    `background_review` = auxiliary paths. Open read-only (`sqlite3.connect("file:...?mode=ro", uri=True)`).
 
-## Measured on this host (2026-11-13) — which interface actually answers
+## Example interface responses — verify against your own endpoints
 
-| endpoint | what it returns |
+| endpoint | typical response shape |
 |---|---|
-| `:4141/v1/models` (GHC proxy: `local-openai`, `local-chat`) | 39 ids, fields **only** `id/object/type/created/created_at/owned_by/display_name` — **no limits** |
-| `:4141/v1/models/<id>`, `:4141/model/info` | 404 `Unknown endpoint` — no per-model detail route |
-| `:4141/dashboard/api/models` | **the catalog**: `models[].upstream.capabilities.limits.{max_context_window_tokens,max_prompt_tokens,max_output_tokens,vision.*}`, `upstream.capabilities.supports.{reasoning_effort,tool_calls,…}`, `upstream.endpoints`, `pickerEnabled` |
-| tencent-litellm `/v1/models` | ids only |
-| tencent-litellm `/model/info` | `input/output_cost_per_token`, `mode` — `max_input_tokens` / `max_output_tokens` come back **null**, so this pool has **no authoritative window**; a number in config for those ids is unsourced |
-| opencode-go-flash `/v1/models` | 403 (no key in this shell) |
+| `<local-proxy>/v1/models` (e.g. local proxy routes) | model ids only (`id/object/type/created/...`) — **no limits** |
+| `<local-proxy>/v1/models/<id>`, `<local-proxy>/model/info` | often 404 `Unknown endpoint` — no per-model detail route |
+| `<local-proxy>/dashboard/api/models` | **the catalog**: `models[].upstream.capabilities.limits.{max_context_window_tokens,max_prompt_tokens,max_output_tokens,vision.*}`, `upstream.capabilities.supports.{reasoning_effort,tool_calls,…}`, `upstream.endpoints`, `pickerEnabled` |
+| `<relay-provider>/v1/models` | ids only |
+| `<relay-provider>/model/info` | may return pricing/`mode` with `max_input_tokens` / `max_output_tokens` as **null** — meaning this pool has **no authoritative window**, so any number in config for those ids is unsourced |
+| `<alt-relay>/v1/models` | 401/403 if the shell lacks that provider's API key |
 
-Consequences for a "fix the metadata" pass: read limits from `/dashboard/api/models`, never transcribe a
-number from memory or from a sibling config; when the interface answers `null` (tencent pool) write
-"no interface value" in the report instead of a plausible number, and pin nothing rather than guessing.
+Consequences for a "fix the metadata" pass: read limits from `/dashboard/api/models` (or the endpoint's
+authoritative catalog), never transcribe a number from memory or from a sibling config; when the interface
+answers `null`, write "no interface value" in the report instead of a plausible number, and pin nothing
+rather than guessing.
 
 What the runtime does with an id that has **no** declared `context_length`: it falls through to
 `agent/model_metadata.DEFAULT_CONTEXT_LENGTHS` (substring match on the model id), and only then to
-`DEFAULT_FALLBACK_CONTEXT` (256,000). Measured: `gemini-4-carbon` resolves **1,048,576** from the table
-while the catalog says **1,000,000** (prompt cap 936,000) — i.e. an undeclared id inherits a *wrong* table
-value, not the 256K fallback. So "undeclared" is not automatically safe, and a table hit outranks `null`.
+`DEFAULT_FALLBACK_CONTEXT` (256,000). For example, an undeclared `<model-id>` can resolve **1,048,576**
+from the substring table while the endpoint catalog says **1,000,000** (prompt cap 936,000) — i.e. an
+undeclared id inherits a *wrong* table value, not the 256K fallback. So "undeclared" is not automatically
+safe, and a table hit outranks `null`.
 
-Verified catalog values, `:4141`, same date (window / prompt cap / max output):
-`gemini-4-carbon` 1,000,000 / 936,000 / 64,000 · `gemini-4-argon` 1,048,576 / 983,040 / 65,536 ·
-`gemini-3.8-flash` 1,048,576 / 983,040 / 65,536 · `gpt-6.1-sol` 1,050,000 / 922,000 / 128,000 ·
-`gpt-6-luna` 1,000,000 / 872,000 / 128,000 · `grok-4.6` 500,000 / 372,000 / 128,000.
-`gemini-3.7-flash` is declared in two homes but **absent from the catalog** — servable-but-unadvertised or
-retired; probe with a real call before trusting its declared 1,000,000.
+Always capture the current catalog values (window / prompt cap / max output) from your own endpoint before
+editing config. If a model id is declared in multiple homes but **absent from the catalog**, treat it as
+servable-but-unadvertised or retired; probe with a real call before trusting its declared context length.
 
 ## What Hermes can and cannot hold per model
 
@@ -118,9 +117,9 @@ A deliberate retirement is never one file, and it is never only Hermes. Run the 
 4. **Hermes provider blocks are YAML-with-comments too**: remove model entries by direct text edit (or
    `hermes config unset` for plain ids); dotted ids must be edited as plain dotted keys (see the pitfall
    below), never through `hermes config set`.
-5. **Harness configs are partially generated.** On this install the pi/omo/omp model lists reach the
-   versioned repo as chezmoi `modify_*` scripts, so editing live is correct — confirm the next sync commits
-   a diff for those files rather than assuming the change is versioned.
+5. **Harness configs may be partially generated.** Some installs materialize pi/omo/omp model lists via
+   dotfiles templates or config-manager scripts; confirm whether live edits are captured by the next repo
+   sync rather than assuming a local edit is automatically versioned.
 6. **Verify with the resolver, then a live call for the survivors**: retired ids must be absent from every
    file (grep) and every file must still parse; surviving models must still resolve their declared
    `context_length`.

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import math
+import os
 import re
 import subprocess
 from collections import Counter
@@ -218,12 +219,16 @@ def _classify_rule_file(rel_posix: str) -> int | None:
     return None
 
 
+_NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+
 def _list_repo_files(root: Path) -> list[str]:
     """List tracked files via NUL-delimited git ls-files -z (zero gitignore leaks), with rglob fallback."""
     try:
         proc = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            creationflags=_NO_WINDOW,
         )
         if proc.returncode == 0 and proc.stdout:
             files = [entry.replace("\\", "/") for entry in proc.stdout.split("\0") if entry]

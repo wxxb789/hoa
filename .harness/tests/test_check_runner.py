@@ -200,8 +200,14 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(data["partial"], ["opt-skip"])
         self.assertEqual(len(data["checks"]), 2)
         for entry in data["checks"]:
-            self.assertEqual(set(entry.keys()), {"id", "status", "detail", "ms"})
+            self.assertEqual(
+                set(entry.keys()),
+                {"id", "status", "detail", "ms", "lines", "setup_error"},
+            )
             self.assertIsInstance(entry["ms"], int)
+            self.assertIsInstance(entry["lines"], list)
+            self.assertIsInstance(entry["setup_error"], bool)
+        self.assertFalse(data["setup_error"])
 
         rc_human, human, _ = _capture_main([], checks=specs)
         self.assertEqual(rc_human, 0)
@@ -525,6 +531,32 @@ class CheckRunnerTests(unittest.TestCase):
             self.assertFalse(check_runner._is_required(sec_spec))
         with mock.patch.dict(os.environ, {"CI": "true"}):
             self.assertTrue(check_runner._is_required(sec_spec))
+
+    def test_unexpected_exception_and_failure_lines_surfaced_in_json(self) -> None:
+        def boom(_ctx: CheckContext) -> check_runner.CheckResult:
+            raise ValueError("corrupt state")
+
+        specs = (
+            check_runner.CheckSpec("boom", "Boom", "core", boom),
+            check_runner.CheckSpec(
+                "with-lines",
+                "With lines",
+                "core",
+                lambda _c: check_runner.CheckResult(
+                    "FAIL", "2 errors", ("line a", "line b")
+                ),
+            ),
+        )
+        rc, out, _ = _capture_main(["--json"], checks=specs)
+        self.assertEqual(rc, 2)
+        data = json.loads(out)
+        self.assertFalse(data["ok"])
+        self.assertTrue(data["setup_error"])
+        self.assertEqual(data["checks"][0]["status"], "FAIL")
+        self.assertTrue(data["checks"][0]["setup_error"])
+        self.assertIn("ValueError", data["checks"][0]["detail"])
+        self.assertEqual(data["checks"][1]["lines"], ["line a", "line b"])
+        self.assertFalse(data["checks"][1]["setup_error"])
 
 
 if __name__ == "__main__":

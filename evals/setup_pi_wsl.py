@@ -33,8 +33,18 @@ def main():
         files, keys, secrets = pi_provider(provider, model)
         if missing := sorted(key for key in keys if key not in os.environ):
             parser.error(f"missing Pi credential environment variables: {', '.join(missing)}")
+        probe_files = []
+        if env_probe := os.environ.get("HOA_WSL_PROBE_FILE", "").strip():
+            probe_files.append(env_probe)
+        readme = EVALS.parent / "README.md"
+        if readme.is_file():
+            readme_wsl = run_process(wsl_pi.wsl_command(wsl, args.wsl_distro, "/usr/bin/wslpath", "-a", "-u", readme),
+                                     capture_output=True, check=True, timeout=30)
+            if readme_path := readme_wsl.stdout.strip():
+                probe_files.append(readme_path)
         config = {"files": files, "model": model, "env": {key: os.environ[key] for key in keys},
-                  "secrets": sorted({value for value in secrets if value})}
+                  "secrets": sorted({value for value in secrets if value}),
+                  "probe_files": probe_files}
         source = run_process(wsl_pi.wsl_command(wsl, args.wsl_distro, "/usr/bin/wslpath", "-a", "-u",
                                                EVALS / "wsl_pi.py"), capture_output=True, check=True, timeout=30)
         command = wsl_pi.wsl_command(wsl, args.wsl_distro, wsl_pi.PYTHON, "-I", source.stdout.strip(),

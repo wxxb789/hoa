@@ -105,7 +105,10 @@ def env_name(skill: str, key: str) -> str:
 
 def _config_root(env: Mapping[str, str]) -> Path:
     xdg = env.get("XDG_CONFIG_HOME")
-    return Path(xdg) if xdg else Path(env.get("HOME") or Path.home()) / ".config"
+    if xdg:
+        return Path(xdg)
+    home = env.get("HOME") or env.get("USERPROFILE")
+    return (Path(home) if home else Path.home()) / ".config"
 
 
 def config_path(skill: str, *, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
   FollowRunOutput,
@@ -114,13 +114,45 @@ export function createRunStore(deps: StoreDeps): RunStore {
 
   async function findRun(id: string): Promise<{ dir: string; date: string; slug: string; info: Stats } | null> {
     const parts = id.split("/");
-    if (parts.length !== 2 || !DATE_DIR.test(parts[0]) || parts[1].startsWith(".") || parts[1].startsWith("~gc-")) {
+    if (parts.length !== 2) return null;
+    const [date, slug] = parts;
+    if (
+      !DATE_DIR.test(date) ||
+      slug.length === 0 ||
+      slug === "." ||
+      slug === ".." ||
+      slug.startsWith(".") ||
+      slug.startsWith("~gc-") ||
+      slug.includes("\\") ||
+      slug.includes("/") ||
+      slug.includes("\0")
+    ) {
       return null;
     }
-    const dir = join(resolution().root, parts[0], parts[1]);
+    const root = resolution().root;
+    const expectedDateDir = resolve(root, date);
+    const dir = join(root, date, slug);
+    const resolvedDir = resolve(dir);
+    if (dirname(resolvedDir) !== expectedDateDir) {
+      return null;
+    }
     const dirStat = await stat(dir).catch(() => null);
     if (!dirStat?.isDirectory()) return null;
-    return { dir, date: parts[0], slug: parts[1], info: dirStat };
+    const [realRoot, realDateDir, realDir] = await Promise.all([
+      realpath(root).catch(() => null),
+      realpath(expectedDateDir).catch(() => null),
+      realpath(dir).catch(() => null),
+    ]);
+    if (!realRoot || !realDateDir || !realDir) return null;
+    if (
+      dirname(realDateDir) !== realRoot ||
+      dirname(realDir) !== realDateDir ||
+      basename(realDir).startsWith(".") ||
+      basename(realDir).startsWith("~gc-")
+    ) {
+      return null;
+    }
+    return { dir: realDir, date, slug, info: dirStat };
   }
 
   async function buildFollow(id: string, tailLines: number): Promise<FollowRunOutput> {
@@ -153,16 +185,19 @@ export function createRunStore(deps: StoreDeps): RunStore {
     const warnings: string[] = [];
     const runs: RunSummary[] = [];
     let rootExists = resolved.exists;
+    const scanRoot = rootExists
+      ? (await realpath(resolved.root).catch(() => null)) ?? resolved.root
+      : resolved.root;
     let dates: string[] = [];
     if (rootExists) {
       try {
-        dates = (await readdir(resolved.root, { withFileTypes: true }))
+        dates = (await readdir(scanRoot, { withFileTypes: true }))
           .filter((entry) => entry.isDirectory() && DATE_DIR.test(entry.name))
           .map((entry) => entry.name)
           .sort()
           .reverse();
       } catch (error) {
-        warnings.push(`${resolved.root}: ${messageOf(error)}`);
+        warnings.push(`${scanRoot}: ${messageOf(error)}`);
         rootExists = false;
       }
     }
@@ -182,7 +217,7 @@ export function createRunStore(deps: StoreDeps): RunStore {
       const live = new Set<string>();
       const unavailableDates = new Set<string>();
       const groups = await mapBounded(dates, async (date) => {
-        const dateDir = join(resolved.root, date);
+        const dateDir = join(scanRoot, date);
         try {
           const slugs = (await readdir(dateDir, { withFileTypes: true }))
             .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && !entry.name.startsWith("~gc-"));

@@ -1,10 +1,11 @@
-import { appendFile, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { followRun, listRuns, runPaths } from "../../shared/runs";
 import { createLivenessProbe, type LivenessProbe, type PidVerdict } from "../liveness";
 import { createRunStore, type StoreConfig } from "../run-store";
+import { createRunFileReader } from "../run-store-reader";
 
 const DATE = "2026-11-14";
 const STARTED = "2026-11-14T00:00:00+00:00";
@@ -509,6 +510,165 @@ describe("run store", () => {
       expect(paths.found).toBe(false);
       expect(paths.paths).toEqual([]);
       expect((await runs.follow(id)).found).toBe(false);
+    }
+  });
+
+  it("rejects empty slugs, traversal sequences, backslashes, and NUL bytes in run ids", async () => {
+    const outsideTarget = join(root, "..", "gdd-observer-escape-target");
+    await mkdir(outsideTarget, { recursive: true });
+    await writeFile(join(outsideTarget, "state.json"), STATE_RUNNING, "utf8");
+    await writeRun("legit", { "state.json": STATE_RUNNING });
+    const runs = store([]);
+    const hostileIds = [
+      `${DATE}/`,
+      `${DATE}/.`,
+      `${DATE}/..`,
+      `${DATE}/a\\..\\..\\..\\target`,
+      `${DATE}/legit\\..\\..\\target`,
+      `${DATE}/legit\0extra`,
+      `${DATE}/sub\\dir`,
+      `${DATE}/../${DATE}/legit`,
+    ];
+    try {
+      for (const id of hostileIds) {
+        const paths = await runs.paths(id);
+        expect(paths.found, id).toBe(false);
+        expect(paths.paths, id).toEqual([]);
+        const follow = await runs.follow(id);
+        expect(follow.found, id).toBe(false);
+      }
+    } finally {
+      await rm(outsideTarget, { recursive: true, force: true });
+    }
+  });
+
+  it("allows legitimate slugs containing consecutive dots while rejecting symlink/junction escapes", async () => {
+    await writeRun("run-a..b", { "state.json": STATE_RUNNING });
+    const outsideTarget = await mkdtemp(join(tmpdir(), "gdd-observer-escape-"));
+    await writeFile(join(outsideTarget, "state.json"), STATE_RUNNING, "utf8");
+    const linkPath = join(root, DATE, "escaped-link");
+    const runs = store([222]);
+    try {
+      // Valid slug containing ".." inside the name is accepted
+      const validId = `${DATE}/run-a..b`;
+      expect((await runs.paths(validId)).found).toBe(true);
+      expect((await runs.follow(validId)).found).toBe(true);
+
+      // Symlink/junction inside the date dir escaping runRoot is rejected
+      await symlink(outsideTarget, linkPath, process.platform === "win32" ? "junction" : "dir");
+      const escapedId = `${DATE}/escaped-link`;
+      expect((await runs.paths(escapedId)).found).toBe(false);
+      expect((await runs.follow(escapedId)).found).toBe(false);
+    } finally {
+      await rm(linkPath, { recursive: true, force: true });
+      await rm(outsideTarget, { recursive: true, force: true });
+    }
+  });
+
+  it("returns canonical realpath from findRun and blocks escaping file symlinks inside a run", async () => {
+    const realRoot = await realpath(root);
+    const runDir = await writeRun("symlink-files", {
+      "events.ndjson": event({ type: "turn_end" }),
+      lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
+    });
+    const canonicalRunDir = await realpath(runDir);
+    const symlinkedRoot = join(root, "..", `gdd-observer-rootlink-${Date.now()}`);
+    const outsideDir = await mkdtemp(join(tmpdir(), "gdd-observer-file-escape-"));
+    const outsideState = join(outsideDir, "outside-state.json");
+    const outsideAnswer = join(outsideDir, "outside-answer.md");
+    await writeFile(outsideState, JSON.stringify({ name: "SECRET-OUTSIDE-STATE", state: "done" }), "utf8");
+    await writeFile(outsideAnswer, "SECRET-OUTSIDE-ANSWER\n", "utf8");
+
+    try {
+      // Accessing through a symlinked runRoot still returns canonical realDir
+      await symlink(realRoot, symlinkedRoot, process.platform === "win32" ? "junction" : "dir");
+      const aliasedStore = store([222], { runRoot: symlinkedRoot });
+      const id = `${DATE}/symlink-files`;
+      const aliasedFollow = await aliasedStore.follow(id);
+      expect(aliasedFollow.found).toBe(true);
+      expect(aliasedFollow.summary?.runDir).toBe(canonicalRunDir);
+      const aliasedPaths = await aliasedStore.paths(id);
+      expect(aliasedPaths.found).toBe(true);
+      expect(aliasedPaths.paths[0]?.path.startsWith(canonicalRunDir)).toBe(true);
+
+      // Symlinked state.json / answer.md pointing outside runRoot must never be read
+      let createdFileSymlinks = false;
+      try {
+        await symlink(outsideState, join(runDir, "state.json"), "file");
+        await symlink(outsideAnswer, join(runDir, "answer.md"), "file");
+        createdFileSymlinks = true;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (process.platform !== "win32" || code !== "EPERM") throw err;
+      }
+      if (createdFileSymlinks) {
+        const directStore = store([222]);
+        const followed = await directStore.follow(id);
+        expect(followed.found).toBe(true);
+        expect(followed.summary?.name).not.toBe("SECRET-OUTSIDE-STATE");
+        expect(followed.summary?.warnings).toContain("state-missing");
+        expect(followed.summary?.hasAnswer).toBe(false);
+        expect(followed.answerTail).toBeNull();
+
+        const listed = await directStore.listRuns();
+        const entry = listed.runs.find((run) => run.id === id);
+        expect(entry?.name).not.toBe("SECRET-OUTSIDE-STATE");
+        expect(entry?.warnings).toContain("state-missing");
+        expect(entry?.hasAnswer).toBe(false);
+
+        const paths = await directStore.paths(id);
+        expect(paths.paths.find((p) => p.label === "state.json")?.exists).toBe(false);
+        expect(paths.paths.find((p) => p.label === "answer.md")?.exists).toBe(false);
+      }
+    } finally {
+      await rm(symlinkedRoot, { recursive: true, force: true });
+      await rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects reads when a previously bound run directory is replaced with a symlink/junction", async () => {
+    const runDir = await writeRun("retargeted-run", {
+      "state.json": JSON.stringify({ name: "legit-run", state: "done" }),
+      "answer.md": "legit answer\n",
+      "events.ndjson": event({ type: "turn_end" }),
+    });
+    const boundRealDir = await realpath(runDir);
+    const dirStat = await stat(boundRealDir);
+    const outsideDir = await mkdtemp(join(tmpdir(), "gdd-observer-retarget-"));
+    await writeFile(
+      join(outsideDir, "state.json"),
+      JSON.stringify({ name: "SECRET-RETARGETED", state: "done" }),
+      "utf8",
+    );
+    await writeFile(join(outsideDir, "answer.md"), "SECRET-RETARGETED-ANSWER\n", "utf8");
+    await writeFile(join(outsideDir, "events.ndjson"), event({ type: "turn_end" }), "utf8");
+
+    const reader = createRunFileReader(undefined, () => 0);
+    try {
+      // Before retargeting, reads against the bound canonical directory succeed
+      const beforeFiles = await reader.readFiles(boundRealDir, DATE, "retargeted-run", dirStat);
+      expect(beforeFiles.state.present).toBe(true);
+      expect(beforeFiles.state.values.name).toBe("legit-run");
+      expect((await reader.readTails(boundRealDir, 5)).answerTail).toBe("legit answer");
+
+      // Replace the bound run directory with a symlink/junction to an outside directory
+      await rm(boundRealDir, { recursive: true, force: true });
+      await symlink(outsideDir, boundRealDir, process.platform === "win32" ? "junction" : "dir");
+
+      const afterFiles = await reader.readFiles(boundRealDir, DATE, "retargeted-run", dirStat);
+      expect(afterFiles.state.present).toBe(false);
+      expect(afterFiles.state.values.name).not.toBe("SECRET-RETARGETED");
+      expect(afterFiles.answer.exists).toBe(false);
+
+      const afterTails = await reader.readTails(boundRealDir, 5);
+      expect(afterTails.answerTail).toBeNull();
+      expect(afterTails.events).toEqual([]);
+
+      const afterPaths = await reader.readPaths(boundRealDir);
+      expect(afterPaths.every((p) => !p.exists)).toBe(true);
+    } finally {
+      await rm(boundRealDir, { recursive: true, force: true });
+      await rm(outsideDir, { recursive: true, force: true });
     }
   });
 

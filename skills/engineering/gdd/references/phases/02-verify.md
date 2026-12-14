@@ -18,8 +18,7 @@ The agent's report is a claim, never evidence:
   (`answer.md`): a report ending with "the gate is running, waiting for its result" ended mid-gate.
   Reconcile the run's partial work first (phase 7) and run the remaining gates yourself — never
   accept the exit code as completion; a further attempt is a new `gdd.py stage` dispatch that
-  spends a round. A delegated ce-work stage is never resumed; stop and preserve state as the
-  implement template says.
+  spends a round.
 - **A non-zero gate that names a missing build output is a prerequisite failure, not a regression.**
   Read the message before calling it a delta; produce the artifacts and re-run.
 - Map every contract clause to a test name or evidence row; a clause with no test is unfinished work.
@@ -44,7 +43,7 @@ The agent's report is a claim, never evidence:
   or leaving `.plans/` / `docs/plans/*` files. Verify every brief item and every removed or modified
   test assertion in the diff before accepting.
 - **The worker's exit codes are claims.** Re-run the gates yourself on the settled implementation
-  tree, even if they passed earlier — gdd's own author does not commit (a delegated ce-work run may), so
+  tree, even if they passed earlier — gdd's own author does not commit, so
   test the working tree, not a commit object that can miss uncommitted output. Phase 5 repeats the gates on the shipping commit. A
   resumed run keeps adding code and the counts move.
 - Research-outcome increment: the deliverable is a decision, not a feature →

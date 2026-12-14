@@ -10,11 +10,11 @@
 #   reason       one line: why the name went away
 
 [retired.to-prd]
-replacement = "ce-plan"
+replacement = "spec-convergence"
 reason = "older name of the same skill (2026-11-13)"
 
 [retired.to-issues]
-replacement = "to-tickets"
+replacement = "none"
 reason = "older name of the same skill (2026-11-13)"
 
 # Do not list improve-codebase-architecture: the name-only command would
@@ -25,15 +25,15 @@ replacement = "codebase-design"
 reason = "retired a description-only stub in favor of a dedicated interface design workflow (2026-11-18)"
 
 [retired.arch-improvement-plan]
-replacement = "ce-plan"
+replacement = "define-goal"
 reason = "retired a description-only stub in favor of structured implementation planning (2026-11-18)"
 
 [retired.notes-to-prd]
-replacement = "ce-plan"
+replacement = "spec-convergence"
 reason = "retired a description-only stub in favor of structured requirements planning (2026-11-18)"
 
 [retired.plan-to-issues]
-replacement = "to-tickets"
+replacement = "none"
 reason = "retired a stub that referenced an unavailable issue skill (2026-11-18)"
 
 [retired.my-ado-cppr]

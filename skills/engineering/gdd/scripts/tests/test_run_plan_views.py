@@ -31,7 +31,7 @@ class ResumeAdviceTests(RunPlanCase):
         done = self.stage("implement", "--wait", env={"STUB_EXIT": str(exit_code)})
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(f"wait: run ended in {observed} (exit={exit_code}) instead of done", done.stderr)
-        self.assertEqual(done.stderr.count("a delegated ce-work run is never resumed"), 1)
+        self.assertNotIn("ce-work", done.stderr)
         state = self.run_state()
         self.assertEqual(state["session_id"], self.OMP_SESSION)
         self.assert_policy(done, self.OMP_SESSION)
@@ -78,7 +78,7 @@ class ResumeAdviceTests(RunPlanCase):
         })
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(f"wait: run ended in {observed} (exit=-) instead of done", done.stderr)
-        self.assertEqual(done.stderr.count("a delegated ce-work run is never resumed"), 1)
+        self.assertNotIn("ce-work", done.stderr)
         self.assert_policy(done, payload["session_id"])
 
     def test_wait_stale_with_and_without_a_plan_uses_one_policy(self):

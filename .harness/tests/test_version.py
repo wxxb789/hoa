@@ -32,7 +32,7 @@ class RepoFixture(unittest.TestCase):
         self.root = Path(self.tmp.name)
         (self.root / ".harness" / "lib").mkdir(parents=True)
         shutil.copy2(HARNESS_DIR / "version.py", self.root / ".harness" / "version.py")
-        for name in ("skill_metadata.py", "skill_paths.py"):
+        for name in ("proc.py", "skill_metadata.py", "skill_paths.py"):
             shutil.copy2(HARNESS_DIR / "lib" / name, self.root / ".harness" / "lib" / name)
         self.git("init", "--quiet", "--initial-branch=main")
         self.git("config", "user.name", "fixture")

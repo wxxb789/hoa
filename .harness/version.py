@@ -28,13 +28,14 @@ if str(HARNESS_DIR / "lib") not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR / "lib"))
 import skill_metadata as sm
 import skill_paths
+from proc import NO_WINDOW
 
 ROOT = HARNESS_DIR.parent
 
 
 def _git(*arguments: str) -> str:
     result = subprocess.run(["git", "-C", str(ROOT), *arguments], text=True,
-                            encoding="utf-8", capture_output=True)
+                            encoding="utf-8", capture_output=True, creationflags=NO_WINDOW)
     if result.returncode:
         detail = result.stderr.strip() or f"git exited {result.returncode}"
         raise ValueError(f"git {' '.join(arguments)} failed ({detail}); "

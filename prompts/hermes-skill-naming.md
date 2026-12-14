@@ -57,7 +57,7 @@ Hand-off to hoa (the operator's skill library):
   or `hermes-skills/` directly.
 - Preflight the exact candidate, committed. Make the candidate-only local commit first
   (only paths under `unfettered-skills/`), then run
-  `uv run --script scripts/check_unfettered.py --base <publication base>` in the checkout
+  `uv run --locked python .harness/checks/check_unfettered.py --base <publication base>` in the checkout
   against committed HEAD, using the base the change will actually be compared against
   (`origin/main`, or the branch's merge base), and fix every finding: sensitive content, a
   missing or mismatched candidate shape, or a name collision with `skills/`, `hermes-skills/`,

@@ -6,7 +6,7 @@ description: >-
   prove the new routes, and keep rollback available.
 disable-model-invocation: true
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "hermes"
   summary: "cut over provider routes across Hermes homes and harnesses with live proof and rollback"

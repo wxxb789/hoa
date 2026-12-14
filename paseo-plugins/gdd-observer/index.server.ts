@@ -25,7 +25,7 @@ export default function contribute(server: PluginServerContext) {
     Object.assign(current, state.values);
   };
 
-  settings.subscribe((state) => apply(state));
+  const unsubscribeSettings = settings.subscribe((state) => apply(state));
   void settings
     .read()
     .then((state) => {
@@ -46,6 +46,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(followRun, ({ id, tailLines }) => store.follow(id, tailLines));
 
   return () => {
-    store.dispose();
+    try {
+      return unsubscribeSettings();
+    } finally {
+      store.dispose();
+    }
   };
 }

@@ -1,11 +1,11 @@
 ---
 name: gdd
 description: >-
-  Take a written repo goal through fresh authoring stages, PR review, operator-run gates and authorized merge, or
-  resume from a saved stage ledger. Hand a bounded patch or review to a CLI agent with a written brief and isolated
-  checkout; compare independent coding assistants in separate worktrees and check changes before integration.
+  Take a written repo goal through fresh authoring stages, PR review, gates and authorized merge, or
+  resume a saved ledger. Also run a bounded CLI handoff in an isolated worktree and verify changes
+  before integration. Not for one-line edits or ad-hoc exploration without acceptance criteria.
 metadata:
-  revision: "49"
+  revision: "50"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"

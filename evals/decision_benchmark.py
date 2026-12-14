@@ -246,8 +246,16 @@ def main(argv=None) -> int:
             detail = ", ".join(
                 f"{k}={v['got']!r} (want {v['want']!r})"
                 for k, v in row.get("checks", {}).items()
-            ) or row.get("error", "")
-            print(f"{mark} [{row['preset']}] {row['id']} ({row['elapsed_ms']:.0f}ms): {detail}")
+            )
+            if row.get("error"):
+                detail = f"error: {row['error']}" if not detail else f"{detail} | error: {row['error']}"
+            elapsed = row.get("elapsed_ms")
+            elapsed_str = (
+                f"{elapsed:.0f}ms"
+                if isinstance(elapsed, (int, float)) and not isinstance(elapsed, bool)
+                else "err"
+            )
+            print(f"{mark} [{row['preset']}] {row['id']} ({elapsed_str}): {detail}")
         print(
             f"\nSummary ({summary['model']} via {summary['api']}): "
             f"{summary['passed_cases']}/{summary['total_cases']} cases passed "

@@ -3,10 +3,10 @@ name: ghc-search
 description: >-
   Find a public announcement, current fact or original X/Twitter posts through ghc-proxy web and
   social search. When you don't have a URL, choose the web or X engine, filter by domain, handle or
-  date as supported, and return an answer with deduplicated source URLs. Not for
-  official-document-verification.
+  date as supported, and return an answer with deduplicated source URLs. Not for fetching a known
+  URL or editing knowledge pages.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "web and X/Twitter search via a local ghc-proxy Responses API; answer plus deduped sources"

@@ -631,6 +631,12 @@ def execute_checks(
             raw = spec.run(ctx)
         except OSError as exc:
             raw = CheckResult("FAIL", f"launch error: {exc}", setup_error=True)
+        except Exception as exc:
+            raw = CheckResult(
+                "FAIL",
+                f"unexpected error ({type(exc).__name__}): {exc}",
+                setup_error=True,
+            )
         elapsed_ms = int(round((time.perf_counter() - t0) * 1000))
         status: Status = raw.status
         detail = raw.detail
@@ -698,6 +704,7 @@ def _render_json(
     payload = {
         "schema_version": SCHEMA_VERSION,
         "ok": ok,
+        "setup_error": any(item.setup_error for item in executed),
         "partial": list(partial),
         "checks": [
             {
@@ -705,6 +712,8 @@ def _render_json(
                 "status": item.status,
                 "detail": item.detail,
                 "ms": item.ms,
+                "lines": list(item.lines),
+                "setup_error": item.setup_error,
             }
             for item in executed
         ],

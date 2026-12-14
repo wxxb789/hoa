@@ -3,11 +3,11 @@ name: hoa-practice-retro
 description: >-
   Periodic retro on the owner's engineering practice across repos and agent sessions: evidence-cited
   habits to stop, decisions never executed, unknown unknowns, and recurring work worth a skill. Use
-  when asked for a self-retro across repos. Not for one repo's agent-session friction (ce-retro) or one
-  repo's machinery (suggest the user run hoa-repo-reckoning).
+  when asked for a self-retro across repos. Not for single-session cleanup or one repo's machinery
+  (suggest the user run hoa-repo-reckoning).
 disable-model-invocation: true
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "self-management,work-management"
   targets: "runtime-agnostic"
   summary: "periodic retro on the owner's own engineering practice across repos, sessions and memory: habits to stop, decisions never executed, unknown unknowns, each with two independent origins"
@@ -24,7 +24,7 @@ independent origins and survives an adversarial verifier.
 
 Explicit invocation only, heavyweight. Never run it as a side effect of another skill. For one repo's
 machinery, suggest the user run the explicit-only `hoa-repo-reckoning`; the model cannot invoke it.
-For one repo's session friction use Compound Engineering's `ce-retro`.
+For a single repo's repeat session friction, fix the repo's code, lints, or tests directly.
 
 ## Inputs
 

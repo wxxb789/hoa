@@ -69,7 +69,7 @@ leaves behind on failure (and how to clean it). Silent partial success is a fail
    weekly LLM rescoring of an unchanged catalog — model noise produces refactor churn, not quality.
 2. **Quarterly deterministic sweep** only: paths, identifiers, config key count, missing anti-trigger,
    missing example. Cheap, no model in the loop.
-3. **Roles**: the proposing line writes; the maintainer (Eva) triages and lists gaps, it does not
+3. **Roles**: the proposing line writes; the maintainer triages and lists gaps, it does not
    author the rewrite; the builder lands the PR; a stateless, one-shot review from a different model
    family scores against this rubric; the owner merges. Self-grading is not allowed.
 4. **Scores are reported as gaps, not numbers.** A verdict of "pass" must cite the empty-`$HOME` run.

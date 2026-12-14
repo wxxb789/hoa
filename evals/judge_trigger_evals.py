@@ -1,3 +1,8 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["pyyaml", "markdown-it-py"]
+# ///
 """Judge the trigger (routing) eval suite against a configured endpoint.
 
 Offline structure validation lives in run_trigger_evals.py. This script does the
