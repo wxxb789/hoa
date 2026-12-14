@@ -41,7 +41,7 @@ class CheckWorkspaceHygieneTests(unittest.TestCase):
 
     def test_must_fail_on_forbidden_repo_dirs_and_suggest_legal_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             repo = root / "demo"
             (repo / ".tmp-artifacts").mkdir(parents=True)
             (repo / ".claude" / "worktrees").mkdir(parents=True)
