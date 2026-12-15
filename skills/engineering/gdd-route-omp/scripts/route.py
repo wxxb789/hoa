@@ -1,6 +1,7 @@
 """omp CLI route for gdd's shared runner."""
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from agent_run import Route, flags, fold_message_events, message_succeeded
 
 _OPT_OUT_VALUES = frozenset({"all", "on", "true", "1", "with-skills"})
 _OPT_IN_NO_SKILLS = frozenset({"none", "off", "false", "0", "no-skills"})
+_SAFE_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def _parse_stage_skills_config(raw: str | None) -> tuple[bool | None, dict[str, list[str]]]:
@@ -56,10 +58,28 @@ def _parse_stage_skills_config(raw: str | None) -> tuple[bool | None, dict[str, 
     return None, stage_map
 
 
+def _find_skill_in_root(resolved_root: Path, skill_name: str) -> str | None:
+    """Resolve a literal skill name under a flat or category-grouped skills root (no glob)."""
+    flat = resolved_root / skill_name / "SKILL.md"
+    if flat.is_file():
+        return str(flat)
+    try:
+        children = sorted(p for p in resolved_root.iterdir() if p.is_dir())
+    except OSError:
+        return None
+    for category_dir in children:
+        candidate = category_dir / skill_name / "SKILL.md"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def _resolve_skill_path(spec: str) -> str | None:
-    """Resolve a skill file path, skill directory, or skill name safely to an existing path."""
+    """Resolve a skill file path, skill directory, or literal skill name safely to an existing path."""
     cleaned = spec.strip()
     if not cleaned:
+        return None
+    if any(ch in cleaned for ch in "*?[]"):
         return None
     direct = Path(os.path.expanduser(cleaned))
     if direct.is_file():
@@ -68,7 +88,7 @@ def _resolve_skill_path(spec: str) -> str | None:
         skill_md = direct / "SKILL.md"
         if skill_md.is_file():
             return str(skill_md.resolve())
-    if "/" not in cleaned and "\\" not in cleaned and cleaned not in (".", ".."):
+    if _SAFE_SKILL_NAME_RE.fullmatch(cleaned) and cleaned not in (".", ".."):
         roots: list[Path] = []
         try:
             roots.append(agent_run.skills_root())
@@ -87,17 +107,12 @@ def _resolve_skill_path(spec: str) -> str | None:
             if resolved_root in seen:
                 continue
             seen.add(resolved_root)
-            flat = resolved_root / cleaned / "SKILL.md"
-            if flat.is_file():
-                return str(flat)
-            for candidate in sorted(resolved_root.glob(f"*/{cleaned}/SKILL.md")):
-                if candidate.is_file():
-                    return str(candidate)
+            if found := _find_skill_in_root(resolved_root, cleaned):
+                return found
             parent_root = resolved_root.parent
             if parent_root != resolved_root and parent_root.is_dir():
-                for candidate in sorted(parent_root.glob(f"*/{cleaned}/SKILL.md")):
-                    if candidate.is_file():
-                        return str(candidate)
+                if found := _find_skill_in_root(parent_root, cleaned):
+                    return found
     return None
 
 

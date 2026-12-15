@@ -77,7 +77,18 @@ def _open_agy_db(stack: ExitStack, path: Path) -> tuple[sqlite3.Connection, bool
         f"agy: {path}: using immutable read-only view; recent WAL changes may be unavailable",
         file=sys.stderr,
     )
-    return stack.enter_context(closing(sqlite3.connect(uri + "&immutable=1", uri=True)))
+    return stack.enter_context(
+        closing(sqlite3.connect(uri + "&immutable=1", uri=True))
+    ), True
+
+
+def _table_columns(db: sqlite3.Connection, table_name: str) -> set[str]:
+    return {row[1] for row in db.execute(f"PRAGMA table_info({table_name})")}
+
+
+def _summary_projection(db: sqlite3.Connection, columns: tuple[str, ...]) -> str:
+    existing = _table_columns(db, "conversation_summaries")
+    return ", ".join(col if col in existing else "''" for col in columns)
 
 
 def _has_table(db: sqlite3.Connection, table_name: str) -> bool:
@@ -255,7 +266,21 @@ def parse_agy_transcript_steps(
                 models.add(model)
             if provider or model:
                 model_turns.append((provider or None, model or None))
-            note = stop_note(status.lower() if is_bad else "", err_msg, extra_redact)
+            if is_bad:
+                mapped_reason = (
+                    "aborted"
+                    if status in ("ABORTED", "CANCELLED", "CANCELED")
+                    else "error"
+                )
+                if status in ("FAILED", "CANCELLED", "CANCELED"):
+                    detail = (
+                        f"{status.lower()}: {err_msg}" if err_msg else status.lower()
+                    )
+                else:
+                    detail = err_msg
+                note = stop_note(mapped_reason, detail, extra_redact)
+            else:
+                note = stop_note("", err_msg, extra_redact)
             anomalous = bool(note)
             stop_anomalies += int(anomalous)
             text = str(
