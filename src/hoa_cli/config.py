@@ -1,4 +1,5 @@
 import ipaddress
+import math
 import os
 import re
 from collections.abc import Mapping
@@ -13,7 +14,8 @@ SHARED_PREFIX = "HOA_DECISION"
 SUPPORTED_APIS = ("decisions", "chat-completions", "gemini-decisions", "systemone")
 DEFAULT_API = "decisions"
 DEFAULT_EFFORT = "low"
-DEFAULT_WORKERS = "16"
+DEFAULT_WORKERS = "6"
+DEFAULT_MAX_RPS = "4"
 _RANK_FLAG, _RANK_SKILL_ENV, _RANK_SKILL_CONFIG, _RANK_FALLBACK_ENV, _RANK_SHARED_ENV, \
     _RANK_SHARED_CONFIG, _RANK_DEFAULT, _RANK_NONE = range(8)
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
@@ -77,6 +79,7 @@ class Endpoint:
     api_key: str | None = field(repr=False)
     workers: int
     sources: Mapping[str, Resolved] = field(default_factory=dict, repr=False)
+    max_rps: float | None = 4.0
 
     def request_options(self) -> RequestOptions:
         return {"api": self.api, "effort": self.effort, "api_key": self.api_key}
@@ -273,6 +276,7 @@ def resolve_endpoint(
     skill: str, flag_base_url: str | None = None, flag_model: str | None = None,
     flag_api: str | None = None, flag_effort: str | None = None, flag_workers: int | str | None = None, *,
     flag_provider: str | None = None, flag_api_key: str | None = None,
+    flag_max_rps: float | str | None = None,
     fallback_prefixes: tuple[str, ...] = (), shared: bool = True,
     default_api: str = DEFAULT_API,
     env: Mapping[str, str] | None = None, root: Path | None = None,
@@ -299,6 +303,7 @@ def resolve_endpoint(
     api_res = get("api", flag_api, use_provider=True)
     effort_res = get("effort", flag_effort)
     workers_res = get("workers", flag_workers)
+    max_rps_res = get("max_rps", flag_max_rps)
     key_res = _resolve(skill, "api_key", flag=flag_api_key, configs=configs,
                        fallback_prefixes=fallback_prefixes, shared=shared, default=None,
                        max_rank=_RANK_FALLBACK_ENV if provider is not None else _RANK_SHARED_CONFIG)
@@ -334,6 +339,14 @@ def resolve_endpoint(
         raise ConfigError("workers must be a positive integer") from exc
     if workers < 1:
         raise ConfigError("workers must be a positive integer")
+    raw_max_rps = max_rps_res.value if max_rps_res.value is not None else DEFAULT_MAX_RPS
+    try:
+        parsed_max_rps = float(raw_max_rps)
+    except ValueError as exc:
+        raise ConfigError("max_rps must be a finite non-negative number (0 disables pacing)") from exc
+    if not math.isfinite(parsed_max_rps) or parsed_max_rps < 0:
+        raise ConfigError("max_rps must be a finite non-negative number (0 disables pacing)")
+    max_rps: float | None = None if parsed_max_rps == 0 else parsed_max_rps
     api_key = key_res.value
     if not api_key and not is_loopback(base_url):
         expected = [env_name(skill, "api_key")]
@@ -352,6 +365,8 @@ def resolve_endpoint(
         "effort": effort_res if effort_res.source != "none" else Resolved(effort, "default", None, _RANK_DEFAULT),
         "workers": workers_res if workers_res.source != "none" else Resolved(
             DEFAULT_WORKERS, "default", None, _RANK_DEFAULT),
+        "max_rps": max_rps_res if max_rps_res.source != "none" else Resolved(
+            DEFAULT_MAX_RPS, "default", None, _RANK_DEFAULT),
         "api_key": key_res,
     }
-    return Endpoint(base_url, model, api, effort, api_key, workers, sources)
+    return Endpoint(base_url, model, api, effort, api_key, workers, sources, max_rps=max_rps)

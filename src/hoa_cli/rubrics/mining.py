@@ -109,7 +109,8 @@ def judge_records(
         states = (redacted_baseline + redact_text(row["text"]) for row in records)
         retrieval_meta = [None] * len(records)
     results = evaluate_batch(endpoint.base_url, endpoint.model, stage_cfg["questions"], states,
-                             workers=endpoint.workers, cache_dir=cache_dir, cache_namespace=cache_namespace,
+                             workers=endpoint.workers, max_rps=endpoint.max_rps,
+                             cache_dir=cache_dir, cache_namespace=cache_namespace,
                              **endpoint.request_options())
     rows = []
     for row, result, meta_info in zip(records, results, retrieval_meta, strict=True):
@@ -340,7 +341,8 @@ def compute_residuals(scored: list[dict], spans: Iterable[dict], stage_cfg: dict
 def _anchor_scores(stage: dict, anchors: list[dict], endpoint: Endpoint, *,
                    cache_dir: Path | None = None, min_score: float = MIN_STRONG_SCORE) -> tuple[dict, float | None]:
     results = evaluate_batch(endpoint.base_url, endpoint.model, stage["questions"], (row["text"] for row in anchors),
-                             workers=endpoint.workers, cache_dir=cache_dir, cache_namespace="anchors",
+                             workers=endpoint.workers, max_rps=endpoint.max_rps,
+                             cache_dir=cache_dir, cache_namespace="anchors",
                              **endpoint.request_options())
     positives, negatives, false_negatives, false_positives = [], [], [], []
     refusals, failed = [], []

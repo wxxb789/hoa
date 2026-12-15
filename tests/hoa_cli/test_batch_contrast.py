@@ -114,7 +114,10 @@ class BatchDecideAndContrastTests(unittest.TestCase):
         thread = threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         thread.start()
         cls.addClassCleanup(lambda: (cls.server.shutdown(), thread.join()))
-        cls.endpoint = ("--base-url", f"http://127.0.0.1:{cls.server.server_port}/v1", "--model", "fixture-model")
+        cls.endpoint = (
+            "--base-url", f"http://127.0.0.1:{cls.server.server_port}/v1",
+            "--model", "fixture-model", "--max-rps", "0",
+        )
 
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))

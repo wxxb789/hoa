@@ -37,6 +37,7 @@ def _run_unfettered(args: argparse.Namespace) -> int:
             args.effort,
             args.workers,
             flag_provider=args.provider,
+            flag_max_rps=args.max_rps,
         )
 
     report = triage_unfettered(
@@ -97,5 +98,6 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     unfettered.add_argument("--model", help="endpoint model identifier")
     unfettered.add_argument("--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)")
     unfettered.add_argument("--effort", help="chat-completions reasoning effort (default: low)")
-    unfettered.add_argument("--workers", type=int, help="configured endpoint worker count")
+    unfettered.add_argument("--workers", type=int, help="configured endpoint worker count (default: 6)")
+    unfettered.add_argument("--max-rps", type=float, help="max requests per second across workers (default: 4; 0 disables)")
     unfettered.set_defaults(func=_run_unfettered)

@@ -710,6 +710,7 @@ def triage_unfettered(
             TRIAGE_QUESTIONS,
             states,
             workers=endpoint.workers,
+            max_rps=endpoint.max_rps,
             **endpoint.request_options(),
         )
         for entry, result in zip(entries, results, strict=True):

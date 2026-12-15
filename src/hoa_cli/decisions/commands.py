@@ -36,6 +36,7 @@ def _provenance(endpoint) -> dict[str, dict]:
         "api": row("api"),
         "effort": row("effort"),
         "workers": row("workers"),
+        "max_rps": row("max_rps"),
         "api_key": row("api_key", secret=True),
     }
 
@@ -43,7 +44,7 @@ def _provenance(endpoint) -> dict[str, dict]:
 def _check(args: argparse.Namespace) -> int:
     try:
         endpoint = resolve_endpoint("rubric-judge", args.base_url, args.model, args.api, args.effort, args.workers,
-                                    flag_provider=args.provider)
+                                    flag_provider=args.provider, flag_max_rps=args.max_rps)
     except ConfigError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=False))
         return 2
@@ -139,6 +140,7 @@ def _decide_batch(args: argparse.Namespace, questions: list[dict], endpoint) -> 
                 PROBE_QUESTIONS,
                 [PROBE_STATE],
                 workers=1,
+                max_rps=endpoint.max_rps,
                 **endpoint.request_options(),
             )[0]
             if not probe.get("ok"):
@@ -149,6 +151,7 @@ def _decide_batch(args: argparse.Namespace, questions: list[dict], endpoint) -> 
             questions,
             states,
             workers=workers,
+            max_rps=endpoint.max_rps,
             cache_dir=args.cache_dir,
             cache_namespace=f"decide:{args.preset}",
             **endpoint.request_options(),
@@ -236,7 +239,7 @@ def _decide(args: argparse.Namespace) -> int:
 
     try:
         endpoint = resolve_endpoint("rubric-judge", args.base_url, args.model, args.api, args.effort, args.workers,
-                                    flag_provider=args.provider)
+                                    flag_provider=args.provider, flag_max_rps=args.max_rps)
     except EndpointNotConfigured:
         if args.if_configured:
             return _skip("rubric-judge is not configured (set HOA_RUBRIC_JUDGE_BASE_URL and "
@@ -286,7 +289,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     decide.add_argument("--model", help="endpoint model identifier")
     decide.add_argument("--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)")
     decide.add_argument("--effort", help="chat-completions reasoning effort (default: low)")
-    decide.add_argument("--workers", type=int, help="configured endpoint worker count")
+    decide.add_argument("--workers", type=int, help="configured endpoint worker count (default: 6)")
+    decide.add_argument("--max-rps", type=float, help="max batch requests per second across workers (default: 4; 0 disables)")
     decide.add_argument("--check", action="store_true",
                         help="print resolved endpoint provenance without calling the endpoint")
     probe = decide.add_mutually_exclusive_group()

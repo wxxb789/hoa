@@ -14,7 +14,8 @@ def _endpoint(args: argparse.Namespace):
     return resolve_endpoint(
         "rubric-tune", flag_base_url=args.base_url, flag_model=args.model,
         flag_api=args.api, flag_effort=args.effort, flag_workers=args.workers,
-        flag_provider=args.provider, fallback_prefixes=("HOA_RUBRIC_JUDGE",),
+        flag_provider=args.provider, flag_max_rps=args.max_rps,
+        fallback_prefixes=("HOA_RUBRIC_JUDGE",),
     )
 
 
@@ -61,7 +62,8 @@ def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--provider", help="provider shortcut: openai, gemini, or typesafe")
     parser.add_argument("--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)")
     parser.add_argument("--effort", help="chat-completions reasoning effort (default: low)")
-    parser.add_argument("--workers", type=int, help="concurrent requests (default: 16)")
+    parser.add_argument("--workers", type=int, help="concurrent requests (default: 6)")
+    parser.add_argument("--max-rps", type=float, help="max requests per second across workers (default: 4; 0 disables)")
     parser.add_argument("--stage", help="stage key for a multi-stage rubric")
     parser.add_argument("--threshold", type=float, default=0.5, help="binary score threshold (default: 0.5)")
     parser.add_argument("--cache-dir", type=Path, help="optional directory to cache structured answers (isolated by mode)")
