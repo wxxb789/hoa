@@ -515,3 +515,297 @@ class DecisionsBackendTests(unittest.TestCase):
             config.config_path("rubric-judge", env={"USERPROFILE": str(fake_profile)}),
             fake_profile / ".config" / "rubric-judge" / "config.yaml",
         )
+
+    def test_default_workers_and_max_rps_config_resolution(self):
+        from hoa_cli.decisions.client import DEFAULT_MAX_RPS, DEFAULT_WORKERS
+
+        endpoint = resolve_endpoint(
+            "rubric-judge",
+            flag_base_url=f"http://127.0.0.1:{self.port}/v1",
+            flag_model="fixture",
+            env={},
+            root=self.root,
+        )
+        self.assertEqual(endpoint.workers, 6)
+        self.assertEqual(DEFAULT_WORKERS, 6)
+        self.assertEqual(endpoint.max_rps, DEFAULT_MAX_RPS)
+        self.assertEqual(endpoint.sources["workers"].source, "default")
+        self.assertEqual(endpoint.sources["max_rps"].source, "default")
+
+        disabled = resolve_endpoint(
+            "rubric-judge",
+            flag_base_url=f"http://127.0.0.1:{self.port}/v1",
+            flag_model="fixture",
+            flag_max_rps=0,
+            env={},
+            root=self.root,
+        )
+        self.assertIsNone(disabled.max_rps)
+        self.assertEqual(disabled.sources["max_rps"].source, "flag")
+
+        from_env = resolve_endpoint(
+            "rubric-judge",
+            flag_base_url=f"http://127.0.0.1:{self.port}/v1",
+            flag_model="fixture",
+            env={"HOA_RUBRIC_JUDGE_MAX_RPS": "2.5"},
+            root=self.root,
+        )
+        self.assertEqual(from_env.max_rps, 2.5)
+        self.assertEqual(from_env.sources["max_rps"].detail, "HOA_RUBRIC_JUDGE_MAX_RPS")
+
+        for bad in ("-1", "nan", "inf", "abc"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ConfigError, "max_rps"):
+                resolve_endpoint(
+                    "rubric-judge",
+                    flag_base_url=f"http://127.0.0.1:{self.port}/v1",
+                    flag_model="fixture",
+                    flag_max_rps=bad,
+                    env={},
+                    root=self.root,
+                )
+
+    def test_parse_retry_after_seconds_and_http_date(self):
+        from datetime import datetime, timezone
+        from hoa_cli.decisions.client import _parse_retry_after
+
+        fixed_now = datetime(2026, 12, 15, 10, 0, 0, tzinfo=timezone.utc)
+        self.assertEqual(_parse_retry_after("3"), 3.0)
+        self.assertEqual(_parse_retry_after(" 2.5 "), 2.5)
+        self.assertEqual(
+            _parse_retry_after("Tue, 15 Dec 2026 10:00:05 GMT", now_utc=lambda: fixed_now),
+            5.0,
+        )
+        self.assertEqual(
+            _parse_retry_after("Tue, 15 Dec 2026 09:59:50 GMT", now_utc=lambda: fixed_now),
+            0.0,
+        )
+        for invalid in (None, "", "   ", "-2", "nan", "inf", "not-a-date"):
+            self.assertIsNone(_parse_retry_after(invalid, now_utc=lambda: fixed_now))
+
+    def test_batch_rate_limiter_enforces_pacing_across_concurrent_threads(self):
+        from hoa_cli.decisions.client import BatchRateLimiter, evaluate_batch
+
+        clock_lock = threading.Lock()
+        now = [100.0]
+        sleeps: list[float] = []
+        dispatch_times: list[float] = []
+
+        def fake_monotonic() -> float:
+            with clock_lock:
+                return now[0]
+
+        def fake_sleep(seconds: float) -> None:
+            with clock_lock:
+                sleeps.append(seconds)
+                now[0] += seconds
+
+        limiter = BatchRateLimiter(
+            max_rps=4.0,
+            monotonic=fake_monotonic,
+            sleep=fake_sleep,
+            uniform=lambda _a, _b: 0.0,
+        )
+
+        def fake_post(request, _timeout):
+            with clock_lock:
+                dispatch_times.append(now[0])
+            body = json.loads(request.data.decode("utf-8"))
+            return {
+                "model": body["model"],
+                "answers": [
+                    {"name": "flag", "type": "predicate", "probability": 0.9},
+                    {"name": "kind", "type": "choice", "choice": "routine", "confidence": 0.8},
+                    {"name": "strength", "type": "score", "score": 1, "confidence": 0.8},
+                ],
+                "usage": {"input_tokens": 1, "output_tokens": 0},
+            }
+
+        with patch("hoa_cli.decisions.client._post", side_effect=fake_post):
+            results = evaluate_batch(
+                "http://127.0.0.1:9/v1",
+                "fixture",
+                questions(),
+                [f"item-{i}" for i in range(6)],
+                workers=4,
+                limiter=limiter,
+            )
+
+        self.assertEqual(len(results), 6)
+        self.assertTrue(all(r["ok"] for r in results))
+        self.assertEqual(len(dispatch_times), 6)
+        ordered = sorted(dispatch_times)
+        # At 4 RPS, 6 slots require at least 5 * 0.25s = 1.25s of virtual elapsed spacing.
+        self.assertGreaterEqual(ordered[-1] - ordered[0], 1.25 - 1e-9)
+        self.assertTrue(all(s > 0 for s in sleeps))
+        self.assertGreaterEqual(sum(sleeps), 1.25 - 1e-9)
+
+    def test_shared_429_cooldown_honors_retry_after_and_blocks_sibling_threads(self):
+        from hoa_cli.decisions.client import BatchRateLimiter, RetryableEndpointError, evaluate_batch
+
+        clock_lock = threading.Lock()
+        now = [10.0]
+        sleeps: list[float] = []
+        first_429_done = threading.Event()
+        sibling_ready = threading.Event()
+        call_times: list[tuple[str, float]] = []
+        attempts: dict[str, int] = {}
+
+        def fake_monotonic() -> float:
+            with clock_lock:
+                return now[0]
+
+        def fake_sleep(seconds: float) -> None:
+            with clock_lock:
+                sleeps.append(seconds)
+                now[0] += seconds
+
+        limiter = BatchRateLimiter(
+            max_rps=0,
+            monotonic=fake_monotonic,
+            sleep=fake_sleep,
+            uniform=lambda _a, _b: 0.0,
+        )
+
+        orig_acquire = limiter.acquire
+
+        def coordinated_acquire(abort=None):
+            # Hold sibling calls until the first worker has recorded the 429 cooldown.
+            if sibling_ready.is_set():
+                first_429_done.wait(timeout=2.0)
+            return orig_acquire(abort)
+
+        limiter.acquire = coordinated_acquire
+
+        def fake_post(request, _timeout):
+            body = json.loads(request.data.decode("utf-8"))
+            item = body["input"]
+            with clock_lock:
+                ts = now[0]
+                call_times.append((item, ts))
+                count = attempts.get(item, 0) + 1
+                attempts[item] = count
+            if item == "item-0" and count == 1:
+                sibling_ready.set()
+                raise RetryableEndpointError("HTTP endpoint returned status 429", status_code=429, retry_after=3.0)
+            return {
+                "model": body["model"],
+                "answers": [
+                    {"name": "flag", "type": "predicate", "probability": 0.9},
+                    {"name": "kind", "type": "choice", "choice": "routine", "confidence": 0.8},
+                    {"name": "strength", "type": "score", "score": 1, "confidence": 0.8},
+                ],
+                "usage": {"input_tokens": 1, "output_tokens": 0},
+            }
+
+        orig_record = limiter.record_rate_limit
+
+        def tracked_record(retry_after=None):
+            try:
+                return orig_record(retry_after)
+            finally:
+                first_429_done.set()
+
+        limiter.record_rate_limit = tracked_record
+
+        with patch("hoa_cli.decisions.client._post", side_effect=fake_post):
+            results = evaluate_batch(
+                "http://127.0.0.1:9/v1",
+                "fixture",
+                questions(),
+                ["item-0", "item-1", "item-2"],
+                workers=2,
+                retries=2,
+                limiter=limiter,
+            )
+
+        self.assertTrue(all(r["ok"] for r in results))
+        self.assertEqual(attempts["item-0"], 2)
+        # Every call after the initial 429 must occur at or after t=13.0 (10.0 + Retry-After 3.0).
+        post_429_times = [ts for idx, (_item, ts) in enumerate(call_times) if idx > 0]
+        self.assertTrue(post_429_times)
+        self.assertTrue(all(ts >= 13.0 - 1e-9 for ts in post_429_times), call_times)
+        self.assertTrue(any(s >= 3.0 - 1e-9 for s in sleeps), sleeps)
+
+    def test_429_exponential_backoff_without_retry_after_and_reset_on_success(self):
+        from hoa_cli.decisions.client import BatchRateLimiter
+
+        now = [50.0]
+        limiter = BatchRateLimiter(
+            max_rps=0,
+            monotonic=lambda: now[0],
+            sleep=lambda s: now.__setitem__(0, now[0] + s),
+            uniform=lambda _a, _b: 0.0,
+            max_backoff=10.0,
+        )
+        d1 = limiter.record_rate_limit(None)
+        now[0] += d1
+        d2 = limiter.record_rate_limit(None)
+        now[0] += d2
+        d3 = limiter.record_rate_limit(None)
+        now[0] += d3
+        d4 = limiter.record_rate_limit(None)
+        self.assertEqual([d1, d2, d3, d4], [1.5, 3.0, 6.0, 10.0])
+        now[0] += d4
+        limiter.record_success()
+        self.assertEqual(limiter.record_rate_limit(None), 1.5)
+
+    def test_evaluate_batch_retries_429_separately_from_non_429_errors(self):
+        from hoa_cli.decisions.client import BatchRateLimiter, RetryableEndpointError, evaluate_batch
+
+        now = [0.0]
+        limiter = BatchRateLimiter(
+            max_rps=0,
+            monotonic=lambda: now[0],
+            sleep=lambda s: now.__setitem__(0, now[0] + s),
+            uniform=lambda _a, _b: 0.0,
+        )
+        calls = {"n": 0}
+
+        def fail_with_503(_request, _timeout):
+            calls["n"] += 1
+            raise RetryableEndpointError("HTTP endpoint returned status 503", status_code=503)
+
+        with patch("hoa_cli.decisions.client._post", side_effect=fail_with_503):
+            res_503 = evaluate_batch(
+                "http://127.0.0.1:9/v1",
+                "fixture",
+                questions(),
+                ["s1"],
+                workers=1,
+                retries=0,
+                rate_limit_retries=3,
+                limiter=limiter,
+            )
+        self.assertFalse(res_503[0]["ok"])
+        self.assertEqual(calls["n"], 1)
+
+        calls_429 = {"n": 0}
+
+        def transient_429(request, _timeout):
+            calls_429["n"] += 1
+            if calls_429["n"] <= 2:
+                raise RetryableEndpointError("HTTP endpoint returned status 429", status_code=429, retry_after=1.0)
+            body = json.loads(request.data.decode("utf-8"))
+            return {
+                "model": body["model"],
+                "answers": [
+                    {"name": "flag", "type": "predicate", "probability": 0.9},
+                    {"name": "kind", "type": "choice", "choice": "routine", "confidence": 0.8},
+                    {"name": "strength", "type": "score", "score": 1, "confidence": 0.8},
+                ],
+                "usage": {"input_tokens": 1, "output_tokens": 0},
+            }
+
+        with patch("hoa_cli.decisions.client._post", side_effect=transient_429):
+            res_429 = evaluate_batch(
+                "http://127.0.0.1:9/v1",
+                "fixture",
+                questions(),
+                ["s1"],
+                workers=1,
+                retries=0,
+                rate_limit_retries=3,
+                limiter=limiter,
+            )
+        self.assertTrue(res_429[0]["ok"])
+        self.assertEqual(calls_429["n"], 3)

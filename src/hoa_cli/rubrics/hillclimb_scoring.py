@@ -7,7 +7,7 @@ from heapq import nsmallest
 from pathlib import Path
 
 from hoa_cli.config import Endpoint
-from hoa_cli.decisions.client import evaluate_batch
+from hoa_cli.decisions.client import DEFAULT_429_RETRIES, evaluate_batch
 from hoa_cli.decisions.rubric import (
     choice_probabilities, composite_score, confusion_pairs, is_admitted_positive, overlap,
 )
@@ -45,7 +45,8 @@ def predict(
 ) -> list[Prediction | None]:
     results = evaluate_batch(
         endpoint.base_url, endpoint.model, stage["questions"], (row["text"] for row in rows),
-        workers=endpoint.workers, retries=0, fail_fast=True, cache_dir=cache_dir,
+        workers=endpoint.workers, retries=0, rate_limit_retries=DEFAULT_429_RETRIES,
+        max_rps=endpoint.max_rps, fail_fast=True, cache_dir=cache_dir,
         cache_namespace=cache_namespace, **endpoint.request_options(),
     )
     predictions = []

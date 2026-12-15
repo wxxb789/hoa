@@ -26,7 +26,7 @@ from .contrast import (
 def _endpoint(args: argparse.Namespace) -> Endpoint:
     return resolve_endpoint(
         "hoa-practice-mine", args.base_url, args.model, args.api, args.effort, args.workers,
-        flag_provider=args.provider, shared=False,
+        flag_provider=args.provider, flag_max_rps=args.max_rps, shared=False,
     )
 
 def _report(value: dict) -> None:
@@ -259,7 +259,8 @@ def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--provider", help="provider shortcut: openai, gemini, or typesafe")
     parser.add_argument("--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)")
     parser.add_argument("--effort", help="chat-completions reasoning effort (default: low)")
-    parser.add_argument("--workers", type=int, help="concurrent requests (default: 16)")
+    parser.add_argument("--workers", type=int, help="concurrent requests (default: 6)")
+    parser.add_argument("--max-rps", type=float, help="max requests per second across workers (default: 4; 0 disables)")
     parser.add_argument("--cache-dir", type=Path, help="optional directory to cache structured decision answers")
     _rubric_flag(parser)
 

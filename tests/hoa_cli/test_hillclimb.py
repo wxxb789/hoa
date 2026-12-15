@@ -135,7 +135,7 @@ class HillclimbTests(unittest.TestCase):
 
     def command(self, name: str, *args: Path | str, api: str | None = "decisions", status: int = 0) -> tuple[str, str]:
         flags = [] if api is None or name == "split" else [
-            "--base-url", self.url, "--model", "fixture", "--api", api, "--workers", "2",
+            "--base-url", self.url, "--model", "fixture", "--api", api, "--workers", "2", "--max-rps", "0",
         ]
         out, err = io.StringIO(), io.StringIO()
         with patch.dict(os.environ, self.env, clear=True), redirect_stdout(out), redirect_stderr(err):
@@ -313,3 +313,57 @@ class HillclimbTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in sampled["disagreement_pool"]], ["g1"])
         self.assertTrue(sampled["disagreement_pool"][0]["baseline_positive"])
         self.assertFalse(sampled["disagreement_pool"][0]["candidate_positive"])
+
+    def test_hillclimb_retries_429_but_fails_fast_on_non_429_errors(self) -> None:
+        from hoa_cli.config import resolve_endpoint
+        from hoa_cli.decisions.client import RetryableEndpointError
+        from hoa_cli.rubrics.hillclimb_scoring import predict
+
+        stage_cfg = rubric("candidate")
+        rows = [{"id": "r1", "text": "case-positive"}, {"id": "r2", "text": "ordinary"}]
+        endpoint = resolve_endpoint(
+            "rubric-tune",
+            flag_base_url="http://127.0.0.1:9/v1",
+            flag_model="fixture",
+            flag_workers=2,
+            flag_max_rps=0,
+            env={},
+            root=self.root,
+        )
+        seen: dict[str, int] = {}
+
+        def flaky_429(request, _timeout):
+            body = json.loads(request.data.decode("utf-8"))
+            text = body["input"]
+            seen[text] = seen.get(text, 0) + 1
+            if text == "case-positive" and seen[text] == 1:
+                raise RetryableEndpointError("HTTP endpoint returned status 429", status_code=429, retry_after=0.0)
+            top = "alpha" if text == "case-positive" else "routine"
+            return {
+                "model": "fixture",
+                "answers": [
+                    {"name": "anomaly_probe", "type": "predicate", "probability": 0.9 if top == "alpha" else 0.1},
+                    {"name": "mechanism", "type": "choice", "choice": top,
+                     "probabilities": [{"value": top, "probability": 1.0}]},
+                    {"name": "strength", "type": "score", "score": 2},
+                ],
+            }
+
+        with patch("hoa_cli.decisions.client._post", side_effect=flaky_429), \
+                patch("hoa_cli.decisions.client.time.sleep"):
+            preds = predict(rows, stage_cfg, endpoint)
+        self.assertEqual([p.choice for p in preds], ["alpha", "routine"])
+        self.assertEqual(seen["case-positive"], 2)
+
+        # Non-429 retryable errors (e.g. 503) still fail fast without retrying in hillclimb.
+        calls_503 = {"n": 0}
+
+        def fail_503(_request, _timeout):
+            calls_503["n"] += 1
+            raise RetryableEndpointError("HTTP endpoint returned status 503", status_code=503)
+
+        with patch("hoa_cli.decisions.client._post", side_effect=fail_503), \
+                patch("hoa_cli.decisions.client.time.sleep"):
+            with self.assertRaisesRegex(ValueError, "503"):
+                predict([rows[0]], stage_cfg, endpoint)
+        self.assertEqual(calls_503["n"], 1)

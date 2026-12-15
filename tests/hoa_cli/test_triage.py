@@ -84,7 +84,13 @@ class TriageUnfetteredTests(unittest.TestCase):
             for k, v in os.environ.items()
             if not k.startswith(("HOA_", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "TYPESAFE_API_KEY"))
         }
-        self.enterContext(patch.dict(os.environ, {**env, "XDG_CONFIG_HOME": str(self.tmp / "xdg")}, clear=True))
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {**env, "XDG_CONFIG_HOME": str(self.tmp / "xdg"), "HOA_TRIAGE_MAX_RPS": "0"},
+                clear=True,
+            )
+        )
 
     def _build_fixture_repo(self, repo: Path) -> None:
         _write(
