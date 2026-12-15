@@ -448,6 +448,103 @@ describe("adapter contract: opencode", () => {
       ),
     ).resolves.toBeUndefined();
   });
+
+  test("does not evict an in-flight session even if session.idle arrives before tool.execute.after", async () => {
+    const hooks = await openCodePlugin({ directory: PKG_ROOT });
+
+    await hooks["experimental.chat.system.transform"](
+      { sessionID: "s-inflight", model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+      { system: ["Base"] },
+    );
+    // Start an in-flight tool call.
+    await hooks["tool.execute.before"](
+      { tool: "bash", sessionID: "s-inflight" },
+      { args: { command: "pytest" } },
+    );
+    // Spurious/early session.idle event arrives while tool call is still in-flight.
+    await hooks.event({
+      event: { type: "session.idle", properties: { sessionID: "s-inflight" } },
+    });
+    await hooks.event({
+      event: { type: "session.status", properties: { sessionID: "s-inflight", status: { type: "idle" } } },
+    });
+
+    // Churn >256 idle sessions to trigger eviction.
+    for (let i = 0; i < 270; i += 1) {
+      const sid = `s-idle-a-${i}`;
+      await hooks["experimental.chat.system.transform"](
+        { sessionID: sid, model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+        { system: ["Base"] },
+      );
+      await hooks.event({
+        event: { type: "session.idle", properties: { sessionID: sid } },
+      });
+    }
+
+    // s-inflight MUST still be tracked and guarded.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-inflight" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+  });
+
+  test("clears idle state and refreshes recency when an idle session transitions back to busy", async () => {
+    const hooks = await openCodePlugin({ directory: PKG_ROOT });
+
+    // Register s-resumed first, then mark it idle.
+    await hooks["experimental.chat.system.transform"](
+      { sessionID: "s-resumed", model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+      { system: ["Base"] },
+    );
+    await hooks.event({
+      event: { type: "session.idle", properties: { sessionID: "s-resumed" } },
+    });
+
+    // Register s-truly-idle next and mark it idle too.
+    await hooks["experimental.chat.system.transform"](
+      { sessionID: "s-truly-idle", model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+      { system: ["Base"] },
+    );
+    await hooks.event({
+      event: { type: "session.idle", properties: { sessionID: "s-truly-idle" } },
+    });
+
+    // Transition s-resumed back to busy via session.status.
+    await hooks.event({
+      event: {
+        type: "session.status",
+        properties: { sessionID: "s-resumed", status: { type: "busy" } },
+      },
+    });
+
+    // Churn 260 idle sessions so cap (256) evicts oldest truly idle sessions.
+    for (let i = 0; i < 260; i += 1) {
+      const sid = `s-idle-b-${i}`;
+      await hooks["experimental.chat.system.transform"](
+        { sessionID: sid, model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+        { system: ["Base"] },
+      );
+      await hooks.event({
+        event: { type: "session.idle", properties: { sessionID: sid } },
+      });
+    }
+
+    // s-truly-idle was evicted, while s-resumed (busy) MUST remain tracked and guarded.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-truly-idle" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-resumed" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+  });
 });
 
 describe("adapter contract: dsh (Cordis plugin)", () => {

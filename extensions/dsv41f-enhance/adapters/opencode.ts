@@ -41,6 +41,9 @@ export interface OpenCodeLifecycleEvent {
   properties?: {
     id?: string;
     sessionID?: string;
+    status?: {
+      type?: string;
+    } | string;
     info?: {
       id?: string;
       sessionID?: string;
@@ -80,8 +83,24 @@ interface ResolvedModel {
 }
 
 const MAX_IDLE_SESSIONS = 256;
-const SESSION_CLEANUP_EVENTS = new Set(["session.deleted", "session.ended", "session.closed"]);
-const SESSION_IDLE_EVENTS = new Set(["session.idle"]);
+const SESSION_CLEANUP_EVENTS: Record<string, true> = {
+  "session.deleted": true,
+  "session.ended": true,
+  "session.closed": true,
+};
+const SESSION_IDLE_EVENTS: Record<string, true> = {
+  "session.idle": true,
+};
+const SESSION_STATUS_EVENTS: Record<string, true> = {
+  "session.status": true,
+};
+const SESSION_ACTIVITY_EVENTS: Record<string, true> = {
+  "session.busy": true,
+  "session.updated": true,
+  "message.created": true,
+  "message.updated": true,
+  "message.part.updated": true,
+};
 
 function extractOpenCodeModel(
   model: OpenCodeModelRef | string | null | undefined,
@@ -117,6 +136,24 @@ export const Dsv41fEnhancePlugin = async (
     sessionModels.delete(key);
     sessionModels.set(key, model);
     idleSessions.delete(key);
+  }
+
+  function markSessionActive(key: string): void {
+    const existing = sessionModels.get(key);
+    if (existing !== undefined) {
+      touchSession(key, existing);
+    }
+  }
+
+  function extractEventStatusType(evt: OpenCodeLifecycleEvent | undefined): string | undefined {
+    const raw = evt?.properties?.status;
+    if (typeof raw === "string") {
+      return raw.trim().toLowerCase();
+    }
+    if (raw && typeof raw === "object" && typeof raw.type === "string") {
+      return raw.type.trim().toLowerCase();
+    }
+    return undefined;
   }
 
   function pruneIdleSessions(): void {
@@ -236,14 +273,33 @@ export const Dsv41fEnhancePlugin = async (
       if (!sid) {
         return;
       }
-      if (SESSION_CLEANUP_EVENTS.has(evt.type)) {
+      if (SESSION_CLEANUP_EVENTS[evt.type]) {
         sessionModels.delete(sid);
         idleSessions.delete(sid);
         inFlightCalls.delete(sid);
         return;
       }
-      if (SESSION_IDLE_EVENTS.has(evt.type) && sessionModels.has(sid)) {
-        inFlightCalls.delete(sid);
+      if (SESSION_STATUS_EVENTS[evt.type] && sessionModels.has(sid)) {
+        const statusType = extractEventStatusType(evt);
+        if (statusType === "idle") {
+          if ((inFlightCalls.get(sid) ?? 0) <= 0) {
+            idleSessions.add(sid);
+            pruneIdleSessions();
+          }
+        } else if (statusType === "busy" || statusType === "retry") {
+          markSessionActive(sid);
+        }
+        return;
+      }
+      if (SESSION_ACTIVITY_EVENTS[evt.type] && sessionModels.has(sid)) {
+        markSessionActive(sid);
+        return;
+      }
+      if (SESSION_IDLE_EVENTS[evt.type] && sessionModels.has(sid)) {
+        // Never zero active in-flight counts; only mark idle when no calls are in-flight.
+        if ((inFlightCalls.get(sid) ?? 0) > 0) {
+          return;
+        }
         idleSessions.add(sid);
         pruneIdleSessions();
       }

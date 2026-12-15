@@ -82,6 +82,16 @@
       "modelId": "v4.1\u00a0flash",
       "providerId": "deepseek",
       "expected": false
+    },
+    {
+      "name": "U+FEFF BOM around model id rejected identically in JS and Python",
+      "modelId": "\ufeffdeepseek-v4.1-flash",
+      "expected": false
+    },
+    {
+      "name": "U+0085 NEL around model id rejected identically in JS and Python",
+      "modelId": "\u0085deepseek-v4.1-flash",
+      "expected": false
     }
   ],
   "guardCases": [
@@ -674,6 +684,151 @@
       "args": { "command": "python3 -c \"open('a.bin', mode='wb').write(b'x')\"" },
       "action": "block",
       "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks python3 open with w+t mode permutation",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"open('f', 'w+t').write('x')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks python3 open with wt+ mode permutation",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"open('f', mode='wt+').write('x')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks python3 open with r+t mode permutation",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"open('f', 'r+t').write('x')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks python3 open with a+t and x+t mode permutations",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"open('f', 'a+t').write('x')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks JS template literal interpolation write",
+      "tool": "bash",
+      "args": { "command": "node -e 'const fs = require(\"fs\"); console.log(`${fs.writeFileSync(\"a.txt\", \"x\")}`)'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 allows JS template literal plain text mentioning writeFileSync",
+      "tool": "bash",
+      "args": { "command": "node -e 'console.log(`fs.writeFileSync(\"a.txt\", \"x\")`)'" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 blocks Python f-string interpolation write",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"from pathlib import Path; print(f\\\"{Path('a').write_text('x')}\\\")\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks Python rf-string interpolation write with escaped backslash",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"from pathlib import Path; print(rf\\\"path\\\\{Path('a').write_text('x')}\\\")\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 allows Python f-string escaped braces mentioning write_text",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"print(f\\\"{{Path('a').write_text('x')}}\\\")\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 blocks go -C pkg test piped to tail",
+      "tool": "bash",
+      "args": { "command": "go -C pkg test | tail" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks go -C=pkg test piped to tail",
+      "tool": "bash",
+      "args": { "command": "go -C=pkg test | tail" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks uv build piped to tail",
+      "tool": "bash",
+      "args": { "command": "uv build | tail" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 allows rg src --files on workspace path",
+      "tool": "bash",
+      "args": { "command": "rg src --files" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 blocks rg /tmp/foo --files when path precedes --files",
+      "tool": "bash",
+      "args": { "command": "rg /tmp/foo --files" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 allows rg -- /tmp/foo --files because --files after -- is a path",
+      "tool": "bash",
+      "args": { "command": "rg -- /tmp/foo --files" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 blocks nested JS template literal interpolation with object braces",
+      "tool": "bash",
+      "args": { "command": "node -e 'const fs = require(\"fs\"); console.log(`${({ a: fs.writeFileSync(\"a.txt\", \"x\") }).a}`)'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks Python f-string interpolation with dict braces",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"from pathlib import Path; print(f\\\"{ { 'k': Path('a').write_text('x') }['k'] }\\\")\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 allows Python f-string literal text mentioning write_text outside braces",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"x = 1; print(f\\\"Path('a').write_text('x') {x}\\\")\"" },
+      "action": "allow"
+    },
+    {
+      "name": "U+FEFF BOM prefix on tool name is not trimmed identically in JS and Python",
+      "tool": "\ufeffbash",
+      "args": { "command": "echo hi > a.py" },
+      "action": "allow"
+    },
+    {
+      "name": "U+0085 NEL prefix on tool name is not trimmed identically in JS and Python",
+      "tool": "\u0085bash",
+      "args": { "command": "echo hi > a.py" },
+      "action": "allow"
+    },
+    {
+      "name": "U+FEFF BOM prefix on /tmp/ path is not trimmed identically in JS and Python",
+      "tool": "bash",
+      "args": { "command": "cat '\ufeff/tmp/out.log'" },
+      "action": "allow"
+    },
+    {
+      "name": "U+0085 NEL prefix on /tmp/ path is not trimmed identically in JS and Python",
+      "tool": "bash",
+      "args": { "command": "cat '\u0085/tmp/out.log'" },
+      "action": "allow"
     }
   ]
 }

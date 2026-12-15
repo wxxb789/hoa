@@ -9,19 +9,22 @@ from pathlib import Path
 from typing import Any
 
 from .guard_helpers import (
-    DEFAULT_BUILD_TEST_SUBCOMMANDS,
     DEFAULT_TEMP_TEXT_FLAGS,
-    PYTHON_RUNNERS,
     analyze_stage,
     contains_hardcoded_temp_path,
     extract_command_string,
     extract_inline_scripts,
-    has_executable_write_call,
-    is_build_test_producer,
     is_null_target,
     normalize_tool_name,
     split_pipelines,
     stage_has_disallowed_temp_path,
+    strip_ascii,
+)
+from .guard_scripts import (
+    DEFAULT_BUILD_TEST_SUBCOMMANDS,
+    PYTHON_RUNNERS,
+    has_executable_write_call,
+    is_build_test_producer,
 )
 from .lexer import parse_shell_quotes
 from .model import DEFAULT_DISABLE_VAR, DEFAULT_TRUTHY_VALUES
@@ -38,20 +41,23 @@ def inspect_tool_call(
     spec_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Deterministically inspect a shell tool call for L27, L28, and L34 violations."""
-    if not isinstance(tool_name, str) or not tool_name.strip():
+    if not isinstance(tool_name, str) or not strip_ascii(tool_name):
         return {"action": "allow"}
 
     effective_env = os.environ if env is None else env
     default_disable_raw = effective_env.get(DEFAULT_DISABLE_VAR, "")
     if (
         isinstance(default_disable_raw, str)
-        and default_disable_raw.strip().lower() in DEFAULT_TRUTHY_VALUES
+        and strip_ascii(default_disable_raw).lower() in DEFAULT_TRUTHY_VALUES
     ):
         return {"action": "allow"}
 
     rules = load_rules(spec_dir, effective_env)
     disable_raw = effective_env.get(rules["env"]["disableVar"], "")
-    if isinstance(disable_raw, str) and disable_raw.strip().lower() in rules["env"]["truthyValues"]:
+    if (
+        isinstance(disable_raw, str)
+        and strip_ascii(disable_raw).lower() in rules["env"]["truthyValues"]
+    ):
         return {"action": "allow"}
 
     guard_cfg = rules["guard"]
@@ -61,7 +67,7 @@ def inspect_tool_call(
         return {"action": "allow"}
 
     command = extract_command_string(args, guard_cfg["commandArgKeys"])
-    if not command or not command.strip():
+    if not command or not strip_ascii(command):
         return {"action": "allow"}
 
     is_powershell_tool = normalized_tool in _POWERSHELL_TOOLS

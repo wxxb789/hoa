@@ -14,8 +14,8 @@ _STDOUT_REDIRECT_OPS = frozenset({">", ">>", "1>", "1>>", "&>", "&>>"})
 _ALL_REDIRECT_OPS = frozenset({">", ">>", "1>", "1>>", "2>", "2>>", "&>", "&>>", "<"})
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _GIT_FLAGS_WITH_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
-PYTHON_RUNNERS = frozenset({"python", "python3", "py"})
-_PYTHON_TEST_MODULES = frozenset({"pytest", "unittest"})
+_GO_FLAGS_WITH_VALUE = frozenset({"-C"})
+ASCII_WHITESPACE = " \t\r\n"
 _SEARCH_VALUE_FLAGS = frozenset(
     {
         "-A",
@@ -54,27 +54,21 @@ DEFAULT_TEMP_TEXT_FLAGS: dict[str, list[str]] = {
     "git": ["-m", "--message", "--grep", "-S", "-G"],
     "gh": ["-t", "--title", "-b", "--body", "-n", "--notes"],
 }
-DEFAULT_BUILD_TEST_SUBCOMMANDS: dict[str, list[str]] = {
-    "go": ["test", "build", "vet", "run", "generate"],
-    "cargo": ["test", "build", "check", "clippy", "bench", "run", "doc"],
-    "npm": ["test", "t", "run", "build", "ci"],
-    "pnpm": ["test", "run", "build", "exec"],
-    "yarn": ["test", "run", "build"],
-    "bun": ["test", "run", "build"],
-    "dotnet": ["test", "build", "run", "publish", "restore"],
-    "mix": ["test", "compile", "check", "credo", "dialyzer"],
-}
+
+
+def strip_ascii(value: str) -> str:
+    return value.strip(ASCII_WHITESPACE)
 
 
 def normalize_tool_name(tool_name: str) -> str:
-    trimmed = tool_name.strip().lower()
+    trimmed = strip_ascii(tool_name).lower()
     last_sep = max(trimmed.rfind(":"), trimmed.rfind("/"))
     return trimmed[last_sep + 1 :] if last_sep >= 0 else trimmed
 
 
 def extract_command_string(args: Any, command_arg_keys: list[str]) -> str:
     if isinstance(args, str):
-        trimmed = args.strip()
+        trimmed = strip_ascii(args)
         if trimmed.startswith("{"):
             try:
                 parsed = json.loads(trimmed)
@@ -87,7 +81,7 @@ def extract_command_string(args: Any, command_arg_keys: list[str]) -> str:
     if isinstance(args, Mapping):
         for key in command_arg_keys:
             val = args.get(key)
-            if isinstance(val, str) and val.strip():
+            if isinstance(val, str) and strip_ascii(val):
                 return val
 
     return ""
@@ -220,6 +214,13 @@ def analyze_stage(
             ):
                 sub_idx += 2
                 continue
+            if (
+                effective_cmd == "go"
+                and val in _GO_FLAGS_WITH_VALUE
+                and sub_idx + 1 < len(words)
+            ):
+                sub_idx += 2
+                continue
             sub_idx += 1
             continue
         subcommand = val.lower()
@@ -242,11 +243,11 @@ def analyze_stage(
 
 
 def is_null_target(target: str, null_targets: set[str]) -> bool:
-    return target.strip().lower() in null_targets
+    return strip_ascii(target).lower() in null_targets
 
 
 def contains_hardcoded_temp_path(value: str, prefix: str) -> bool:
-    clean = value.strip()
+    clean = strip_ascii(value)
     bare = prefix[:-1] if prefix.endswith("/") else prefix
     if clean == bare or clean.startswith(prefix):
         return True
@@ -280,109 +281,6 @@ def extract_inline_scripts(
     return has_inline_flag, payloads
 
 
-def _build_executable_code_mask(code: str, is_python: bool) -> bytearray:
-    length = len(code)
-    mask = bytearray(length)
-    i = 0
-
-    while i < length:
-        ch = code[i]
-
-        if is_python and ch == "#":
-            while i < length and code[i] != "\n":
-                i += 1
-            continue
-        if not is_python and ch == "/" and i + 1 < length and code[i + 1] == "/":
-            i += 2
-            while i < length and code[i] != "\n":
-                i += 1
-            continue
-        if not is_python and ch == "/" and i + 1 < length and code[i + 1] == "*":
-            i += 2
-            while i + 1 < length and not (code[i] == "*" and code[i + 1] == "/"):
-                i += 1
-            i = min(length, i + 2)
-            continue
-
-        if (
-            is_python
-            and ch in ("'", '"')
-            and i + 2 < length
-            and code[i + 1] == ch
-            and code[i + 2] == ch
-        ):
-            q = ch
-            i += 3
-            while i < length:
-                if code[i] == "\\" and i + 1 < length:
-                    i += 2
-                    continue
-                if i + 2 < length and code[i] == q and code[i + 1] == q and code[i + 2] == q:
-                    i += 3
-                    break
-                i += 1
-            continue
-
-        if ch in ("'", '"') or (not is_python and ch == "`"):
-            q = ch
-            i += 1
-            while i < length:
-                if code[i] == "\\" and i + 1 < length:
-                    i += 2
-                    continue
-                if code[i] == q:
-                    i += 1
-                    break
-                i += 1
-            continue
-
-        mask[i] = 1
-        i += 1
-
-    return mask
-
-
-def has_executable_write_call(
-    code: str,
-    patterns: list[re.Pattern[str]],
-    is_python: bool,
-) -> bool:
-    mask = _build_executable_code_mask(code, is_python)
-    for rx in patterns:
-        for match in rx.finditer(code):
-            if mask[match.start()] == 1:
-                return True
-    return False
-
-
-def is_build_test_producer(
-    stage: dict[str, Any],
-    build_test_cmds: set[str],
-    build_test_subcmds: Mapping[str, list[str]],
-) -> bool:
-    if stage["hasStderrToStdout"]:
-        return True
-    cmd_name = stage["cmdName"]
-    if cmd_name in build_test_cmds:
-        return True
-    tracked_subs = build_test_subcmds.get(cmd_name)
-    if tracked_subs and stage["subcommand"] in tracked_subs:
-        return True
-    if cmd_name in PYTHON_RUNNERS:
-        words = stage["words"]
-        for idx in range(stage["argStart"], len(words) - 1):
-            if (
-                words[idx]["value"] == "-m"
-                and words[idx + 1]["value"].lower() in _PYTHON_TEST_MODULES
-            ):
-                return True
-    if cmd_name == "node":
-        for word in stage["words"][stage["argStart"] :]:
-            if word["value"] == "--test":
-                return True
-    return False
-
-
 def search_args_have_temp_path(
     words: list[dict[str, Any]],
     start_idx: int,
@@ -391,6 +289,32 @@ def search_args_have_temp_path(
     saw_explicit_pattern = False
     consumed_positional_pattern = False
     after_double_dash = False
+
+    scan_idx = start_idx
+    while scan_idx < len(words):
+        val = words[scan_idx]["value"]
+        if val == "--":
+            break
+        if val == "--files":
+            saw_explicit_pattern = True
+            break
+        if val in ("-e", "--regexp", "-f", "--file"):
+            saw_explicit_pattern = True
+            scan_idx += 2
+            continue
+        if (
+            val.startswith("--regexp=")
+            or (val.startswith("-e") and len(val) > 2)
+            or val.startswith("--file=")
+            or (val.startswith("-f") and len(val) > 2)
+        ):
+            saw_explicit_pattern = True
+            scan_idx += 1
+            continue
+        if val in _SEARCH_VALUE_FLAGS:
+            scan_idx += 2
+            continue
+        scan_idx += 1
 
     idx = start_idx
     while idx < len(words):

@@ -7,6 +7,8 @@ const STDOUT_REDIRECT_OPS = new Set([">", ">>", "1>", "1>>", "&>", "&>>"]);
 const ALL_REDIRECT_OPS = new Set([">", ">>", "1>", "1>>", "2>", "2>>", "&>", "&>>", "<"]);
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const GIT_FLAGS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
+const GO_FLAGS_WITH_VALUE = new Set(["-C"]);
+const ASCII_TRIM_RE = /^[ \t\r\n]+|[ \t\r\n]+$/g;
 const SEARCH_VALUE_FLAGS = new Set([
   "-A",
   "-B",
@@ -45,13 +47,24 @@ export const DEFAULT_TEMP_TEXT_FLAGS = {
 };
 
 /**
+ * Trim leading and trailing ASCII whitespace (` `, `\t`, `\r`, `\n`) only,
+ * keeping JS and Python parity on Unicode characters like U+FEFF and U+0085.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export function trimAscii(value) {
+  return value.replace(ASCII_TRIM_RE, "");
+}
+
+/**
  * Strip namespace prefixes (e.g. `default_api:run_command`, `tools/bash`) and lowercase.
  *
  * @param {string} toolName
  * @returns {string}
  */
 export function normalizeToolName(toolName) {
-  const trimmed = toolName.trim().toLowerCase();
+  const trimmed = trimAscii(toolName).toLowerCase();
   const lastSep = Math.max(trimmed.lastIndexOf(":"), trimmed.lastIndexOf("/"));
   return lastSep >= 0 ? trimmed.slice(lastSep + 1) : trimmed;
 }
@@ -77,7 +90,7 @@ function commandBasename(raw) {
  */
 export function extractCommandString(args, commandArgKeys) {
   if (typeof args === "string") {
-    const trimmed = args.trim();
+    const trimmed = trimAscii(args);
     if (trimmed.startsWith("{")) {
       try {
         const parsed = JSON.parse(trimmed);
@@ -95,7 +108,7 @@ export function extractCommandString(args, commandArgKeys) {
     const record = /** @type {Record<string, unknown>} */ (args);
     for (const key of commandArgKeys) {
       const val = record[key];
-      if (typeof val === "string" && val.trim().length > 0) {
+      if (typeof val === "string" && trimAscii(val).length > 0) {
         return val;
       }
     }
@@ -264,6 +277,10 @@ export function analyzeStage(stageTokens, wrapperCommands) {
         subIdx += 2;
         continue;
       }
+      if (effectiveCmd === "go" && GO_FLAGS_WITH_VALUE.has(val) && subIdx + 1 < words.length) {
+        subIdx += 2;
+        continue;
+      }
       subIdx += 1;
       continue;
     }
@@ -292,7 +309,7 @@ export function analyzeStage(stageTokens, wrapperCommands) {
  * @param {Set<string>} nullTargets
  */
 export function isNullTarget(target, nullTargets) {
-  return nullTargets.has(target.trim().toLowerCase());
+  return nullTargets.has(trimAscii(target).toLowerCase());
 }
 
 /**
@@ -302,7 +319,7 @@ export function isNullTarget(target, nullTargets) {
  * @param {string} prefix
  */
 export function containsHardcodedTempPath(value, prefix) {
-  const clean = value.trim();
+  const clean = trimAscii(value);
   const bare = prefix.endsWith("/") ? prefix.slice(0, -1) : prefix;
   if (clean === bare || clean.startsWith(prefix)) {
     return true;
@@ -356,6 +373,36 @@ export function searchArgsHaveTempPath(words, startIdx, tempPrefix) {
   let sawExplicitPattern = false;
   let consumedPositionalPattern = false;
   let afterDoubleDash = false;
+
+  // Pre-scan flags before `--` so `rg <path> --files` or `rg <path> -e pat`
+  // does not misclassify the leading path as an exempt positional pattern.
+  for (let idx = startIdx; idx < words.length; idx += 1) {
+    const val = words[idx].value;
+    if (val === "--") {
+      break;
+    }
+    if (val === "--files") {
+      sawExplicitPattern = true;
+      break;
+    }
+    if (val === "-e" || val === "--regexp" || val === "-f" || val === "--file") {
+      sawExplicitPattern = true;
+      idx += 1;
+      continue;
+    }
+    if (
+      val.startsWith("--regexp=") ||
+      (val.startsWith("-e") && val.length > 2) ||
+      val.startsWith("--file=") ||
+      (val.startsWith("-f") && val.length > 2)
+    ) {
+      sawExplicitPattern = true;
+      continue;
+    }
+    if (SEARCH_VALUE_FLAGS.has(val) && idx + 1 < words.length) {
+      idx += 1;
+    }
+  }
 
   for (let idx = startIdx; idx < words.length; idx += 1) {
     const val = words[idx].value;

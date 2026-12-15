@@ -2,6 +2,11 @@ import { loadRules } from "./spec.mjs";
 
 const DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE";
 const DEFAULT_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
+const ASCII_TRIM_RE = /^[ \t\r\n]+|[ \t\r\n]+$/g;
+
+function trimAscii(value) {
+  return value.replace(ASCII_TRIM_RE, "");
+}
 
 /**
  * Split a lowercased model string into slash prefix, colon prefix, and normalized candidate.
@@ -11,7 +16,7 @@ const DEFAULT_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
  * @returns {{ slashPrefix: string, colonPrefix: string, candidate: string }}
  */
 function parseModelReference(rawModelId, tagSuffixes) {
-  const trimmed = rawModelId.trim().toLowerCase();
+  const trimmed = trimAscii(rawModelId).toLowerCase();
   if (!trimmed) {
     return { slashPrefix: "", colonPrefix: "", candidate: "" };
   }
@@ -65,7 +70,7 @@ export function isDsv41fModel(modelId, providerId, opts = {}) {
   const defaultDisableRaw = env?.[DEFAULT_DISABLE_VAR];
   if (
     typeof defaultDisableRaw === "string" &&
-    DEFAULT_TRUTHY_VALUES.has(defaultDisableRaw.trim().toLowerCase())
+    DEFAULT_TRUTHY_VALUES.has(trimAscii(defaultDisableRaw).toLowerCase())
   ) {
     return false;
   }
@@ -75,26 +80,26 @@ export function isDsv41fModel(modelId, providerId, opts = {}) {
   const disableRaw = env?.[rules.env.disableVar];
   if (
     typeof disableRaw === "string" &&
-    rules.env.truthyValues.includes(disableRaw.trim().toLowerCase())
+    rules.env.truthyValues.includes(trimAscii(disableRaw).toLowerCase())
   ) {
     return false;
   }
 
-  if (typeof modelId !== "string" || modelId.trim().length === 0) {
+  if (typeof modelId !== "string" || trimAscii(modelId).length === 0) {
     return false;
   }
 
-  const rawLower = modelId.trim().toLowerCase();
-  const providerLower = typeof providerId === "string" ? providerId.trim().toLowerCase() : "";
+  const rawLower = trimAscii(modelId).toLowerCase();
+  const providerLower = typeof providerId === "string" ? trimAscii(providerId).toLowerCase() : "";
   const tagSuffixes = new Set(rules.model.tagSuffixes);
   const { slashPrefix, colonPrefix, candidate } = parseModelReference(rawLower, tagSuffixes);
 
   const extraRaw = env?.[rules.env.extraModelsVar];
-  if (typeof extraRaw === "string" && extraRaw.trim().length > 0) {
+  if (typeof extraRaw === "string" && trimAscii(extraRaw).length > 0) {
     const combined = providerLower ? `${providerLower}/${rawLower}` : rawLower;
     const extras = extraRaw
       .split(",")
-      .map((entry) => entry.trim().toLowerCase())
+      .map((entry) => trimAscii(entry).toLowerCase())
       .filter((entry) => entry.length > 0);
     for (const pattern of extras) {
       if (

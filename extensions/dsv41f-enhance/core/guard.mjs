@@ -8,6 +8,7 @@ import {
   normalizeToolName,
   splitPipelines,
   stageHasDisallowedTempPath,
+  trimAscii,
 } from "./guard-helpers.mjs";
 import {
   DEFAULT_BUILD_TEST_SUBCOMMANDS,
@@ -31,7 +32,7 @@ const POWERSHELL_TOOLS = new Set(["pwsh", "powershell"]);
  * @returns {{ action: "allow" } | { action: "block", ruleId: string, reason: string }}
  */
 export function inspectToolCall(toolName, args, opts = {}) {
-  if (typeof toolName !== "string" || toolName.trim().length === 0) {
+  if (typeof toolName !== "string" || trimAscii(toolName).length === 0) {
     return { action: "allow" };
   }
 
@@ -39,7 +40,7 @@ export function inspectToolCall(toolName, args, opts = {}) {
   const defaultDisableRaw = env?.[DEFAULT_DISABLE_VAR];
   if (
     typeof defaultDisableRaw === "string" &&
-    DEFAULT_TRUTHY_VALUES.has(defaultDisableRaw.trim().toLowerCase())
+    DEFAULT_TRUTHY_VALUES.has(trimAscii(defaultDisableRaw).toLowerCase())
   ) {
     return { action: "allow" };
   }
@@ -48,7 +49,7 @@ export function inspectToolCall(toolName, args, opts = {}) {
   const disableRaw = env?.[rules.env.disableVar];
   if (
     typeof disableRaw === "string" &&
-    rules.env.truthyValues.includes(disableRaw.trim().toLowerCase())
+    rules.env.truthyValues.includes(trimAscii(disableRaw).toLowerCase())
   ) {
     return { action: "allow" };
   }
@@ -61,7 +62,7 @@ export function inspectToolCall(toolName, args, opts = {}) {
   }
 
   const command = extractCommandString(args, guardCfg.commandArgKeys);
-  if (!command || command.trim().length === 0) {
+  if (!command || trimAscii(command).length === 0) {
     return { action: "allow" };
   }
 

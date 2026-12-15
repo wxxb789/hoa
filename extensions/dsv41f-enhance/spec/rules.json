@@ -101,7 +101,7 @@
         "scriptRunners": ["python", "python3", "py", "node", "bun", "deno"],
         "scriptInlineFlags": ["-c", "-e", "--eval"],
         "scriptWritePatterns": [
-          "\\bopen[ \\t\\r\\n]*\\((?:[^\\n,)]*,[ \\t\\r\\n]*['\"](?:[wax][bt]?\\+?|[bt][wax]\\+?|r[bt]?\\+|r\\+[bt]?)['\"]|[^\\n)]*,[ \\t\\r\\n]*mode[ \\t\\r\\n]*=[ \\t\\r\\n]*['\"](?:[wax][bt]?\\+?|[bt][wax]\\+?|r[bt]?\\+|r\\+[bt]?)['\"])",
+          "\\bopen[ \\t\\r\\n]*\\((?:[^\\n,)]*,[ \\t\\r\\n]*['\"](?:[wax][bt]?\\+?|[wax]\\+[bt]|[bt][wax]\\+?|[bt]\\+[wax]|\\+[wax][bt]?|\\+[bt][wax]|r[bt]?\\+|r\\+[bt]|[bt]r\\+|[bt]\\+r|\\+r[bt]?|\\+[bt]r)['\"]|[^\\n)]*,[ \\t\\r\\n]*mode[ \\t\\r\\n]*=[ \\t\\r\\n]*['\"](?:[wax][bt]?\\+?|[wax]\\+[bt]|[bt][wax]\\+?|[bt]\\+[wax]|\\+[wax][bt]?|\\+[bt][wax]|r[bt]?\\+|r\\+[bt]|[bt]r\\+|[bt]\\+r|\\+r[bt]?|\\+[bt]r)['\"])",
           "\\.(?:write_text|write_bytes)[ \\t\\r\\n]*\\(",
           "\\b(?:fs\\.|promises\\.)?(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream)[ \\t\\r\\n]*\\(",
           "\\bBun\\.write[ \\t\\r\\n]*\\(",
@@ -145,6 +145,7 @@
           "pnpm": ["test", "run", "build", "exec"],
           "yarn": ["test", "run", "build"],
           "bun": ["test", "run", "build"],
+          "uv": ["build"],
           "dotnet": ["test", "build", "run", "publish", "restore"],
           "mix": ["test", "compile", "check", "credo", "dialyzer"]
         },

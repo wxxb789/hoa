@@ -11,11 +11,16 @@ from .spec import load_rules
 
 DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE"
 DEFAULT_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
+_ASCII_WHITESPACE = " \t\r\n"
+
+
+def _strip_ascii(value: str) -> str:
+    return value.strip(_ASCII_WHITESPACE)
 
 
 def _parse_model_reference(raw_model_id: str, tag_suffixes: set[str]) -> tuple[str, str, str]:
     """Split a lowercased model string into (slash_prefix, colon_prefix, candidate)."""
-    trimmed = raw_model_id.strip().lower()
+    trimmed = _strip_ascii(raw_model_id).lower()
     if not trimmed:
         return "", "", ""
 
@@ -57,28 +62,33 @@ def is_dsv41f_model(
     default_disable_raw = effective_env.get(DEFAULT_DISABLE_VAR, "")
     if (
         isinstance(default_disable_raw, str)
-        and default_disable_raw.strip().lower() in DEFAULT_TRUTHY_VALUES
+        and _strip_ascii(default_disable_raw).lower() in DEFAULT_TRUTHY_VALUES
     ):
         return False
 
     rules = load_rules(spec_dir, effective_env)
 
     disable_raw = effective_env.get(rules["env"]["disableVar"], "")
-    if isinstance(disable_raw, str) and disable_raw.strip().lower() in rules["env"]["truthyValues"]:
+    if (
+        isinstance(disable_raw, str)
+        and _strip_ascii(disable_raw).lower() in rules["env"]["truthyValues"]
+    ):
         return False
 
-    if not isinstance(model_id, str) or not model_id.strip():
+    if not isinstance(model_id, str) or not _strip_ascii(model_id):
         return False
 
-    raw_lower = model_id.strip().lower()
-    provider_lower = provider_id.strip().lower() if isinstance(provider_id, str) else ""
+    raw_lower = _strip_ascii(model_id).lower()
+    provider_lower = _strip_ascii(provider_id).lower() if isinstance(provider_id, str) else ""
     tag_suffixes = set(rules["model"]["tagSuffixes"])
     slash_prefix, colon_prefix, candidate = _parse_model_reference(raw_lower, tag_suffixes)
 
     extra_raw = effective_env.get(rules["env"]["extraModelsVar"], "")
-    if isinstance(extra_raw, str) and extra_raw.strip():
+    if isinstance(extra_raw, str) and _strip_ascii(extra_raw):
         combined = f"{provider_lower}/{raw_lower}" if provider_lower else raw_lower
-        for pattern in (p.strip().lower() for p in extra_raw.split(",") if p.strip()):
+        for pattern in (
+            _strip_ascii(p).lower() for p in extra_raw.split(",") if _strip_ascii(p)
+        ):
             if pattern in raw_lower or pattern in candidate or pattern in combined:
                 return True
 
