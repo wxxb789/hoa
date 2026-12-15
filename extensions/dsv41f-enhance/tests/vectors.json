@@ -829,6 +829,53 @@
       "tool": "bash",
       "args": { "command": "cat '\u0085/tmp/out.log'" },
       "action": "allow"
+    },
+    {
+      "name": "L27 blocks JS template interpolation with regex literal containing closing brace before write",
+      "tool": "bash",
+      "args": { "command": "node -e 'const fs = require(\"fs\"); console.log(`${/a}/.test(\"a}\") && fs.writeFileSync(\"a.txt\", \"x\")}`)'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks JS template interpolation with regex char class containing closing brace before write",
+      "tool": "bash",
+      "args": { "command": "node -e 'const fs = require(\"fs\"); console.log(`${/a[}]/g.test(\"a}\") && fs.writeFileSync(\"a.txt\", \"x\")}`)'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks Python non-raw f-string with backslash before replacement brace",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"from pathlib import Path; print(f'\\{Path(\\\"a\\\").write_text(\\\"x\\\")}')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks Python non-raw triple-quoted f-string with backslash before replacement brace",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"from pathlib import Path; print(f'''\\{Path('a').write_text('x')}''')\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 allows Python f-string named unicode escape followed by literal write text",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"print(f'\\N{LATIN SMALL LETTER A}open(\\\"a\\\",\\\"w\\\")')\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows Python f-string benign literal format spec containing write-like text",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"x = 1; print(f\\\"{x:open('a','w')}\\\")\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 blocks Python f-string nested replacement write inside format spec",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"x = 1; print(f\\\"{x:{open('a','w')}}\\\")\"" },
+      "action": "block",
+      "ruleId": "L27"
     }
   ]
 }

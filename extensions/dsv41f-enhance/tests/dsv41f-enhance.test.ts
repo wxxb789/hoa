@@ -449,24 +449,35 @@ describe("adapter contract: opencode", () => {
     ).resolves.toBeUndefined();
   });
 
-  test("does not evict an in-flight session even if session.idle arrives before tool.execute.after", async () => {
+  test("marks a session idle on session.idle or session.status:idle even if tool.execute.after never fires", async () => {
     const hooks = await openCodePlugin({ directory: PKG_ROOT });
 
     await hooks["experimental.chat.system.transform"](
-      { sessionID: "s-inflight", model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+      { sessionID: "s-failed-tool-a", model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
       { system: ["Base"] },
     );
-    // Start an in-flight tool call.
+    // Start a tool call that throws/cancels so OpenCode V1 skips tool.execute.after.
     await hooks["tool.execute.before"](
-      { tool: "bash", sessionID: "s-inflight" },
+      { tool: "bash", sessionID: "s-failed-tool-a" },
       { args: { command: "pytest" } },
     );
-    // Spurious/early session.idle event arrives while tool call is still in-flight.
     await hooks.event({
-      event: { type: "session.idle", properties: { sessionID: "s-inflight" } },
+      event: { type: "session.idle", properties: { sessionID: "s-failed-tool-a" } },
     });
+
+    await hooks["experimental.chat.system.transform"](
+      { sessionID: "s-failed-tool-b", model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+      { system: ["Base"] },
+    );
+    await hooks["tool.execute.before"](
+      { tool: "bash", sessionID: "s-failed-tool-b" },
+      { args: { command: "pytest" } },
+    );
     await hooks.event({
-      event: { type: "session.status", properties: { sessionID: "s-inflight", status: { type: "idle" } } },
+      event: {
+        type: "session.status",
+        properties: { sessionID: "s-failed-tool-b", status: { type: "idle" } },
+      },
     });
 
     // Churn >256 idle sessions to trigger eviction.
@@ -481,13 +492,53 @@ describe("adapter contract: opencode", () => {
       });
     }
 
-    // s-inflight MUST still be tracked and guarded.
+    // Both failed-tool sessions transitioned to idle and must be evicted (no permanent leak).
     await expect(
       hooks["tool.execute.before"](
-        { tool: "bash", sessionID: "s-inflight" },
+        { tool: "bash", sessionID: "s-failed-tool-a" },
         { args: { command: "echo hi > out.py" } },
       ),
-    ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+    ).resolves.toBeUndefined();
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-failed-tool-b" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  test("does not promote an idle session back to active on session.updated metadata events", async () => {
+    const hooks = await openCodePlugin({ directory: PKG_ROOT });
+
+    await hooks["experimental.chat.system.transform"](
+      { sessionID: "s-renamed-idle", model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+      { system: ["Base"] },
+    );
+    await hooks.event({
+      event: { type: "session.idle", properties: { sessionID: "s-renamed-idle" } },
+    });
+    // Metadata edit (e.g. session rename) on an idle session must not mark it active.
+    await hooks.event({
+      event: { type: "session.updated", properties: { info: { id: "s-renamed-idle" } } },
+    });
+
+    for (let i = 0; i < 260; i += 1) {
+      const sid = `s-idle-upd-${i}`;
+      await hooks["experimental.chat.system.transform"](
+        { sessionID: sid, model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+        { system: ["Base"] },
+      );
+      await hooks.event({
+        event: { type: "session.idle", properties: { sessionID: sid } },
+      });
+    }
+
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-renamed-idle" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).resolves.toBeUndefined();
   });
 
   test("clears idle state and refreshes recency when an idle session transitions back to busy", async () => {

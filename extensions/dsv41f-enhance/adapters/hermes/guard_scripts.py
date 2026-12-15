@@ -8,6 +8,25 @@ from typing import Any
 
 PYTHON_RUNNERS = frozenset({"python", "python3", "py"})
 _PYTHON_TEST_MODULES = frozenset({"pytest", "unittest"})
+_JS_REGEX_PREFIX_KEYWORDS = frozenset(
+    {
+        "return",
+        "throw",
+        "case",
+        "in",
+        "instanceof",
+        "typeof",
+        "void",
+        "delete",
+        "new",
+        "do",
+        "else",
+        "yield",
+        "await",
+        "of",
+    }
+)
+_JS_REGEX_PREFIX_CHARS = frozenset("([{:;,=!?&|+-*~%^<>/")
 DEFAULT_BUILD_TEST_SUBCOMMANDS: dict[str, list[str]] = {
     "go": ["test", "build", "vet", "run", "generate"],
     "cargo": ["test", "build", "check", "clippy", "bench", "run", "doc"],
@@ -34,6 +53,78 @@ def _is_python_fstring_prefix(code: str, quote_idx: int) -> bool:
     return code[start:quote_idx].lower() in ("f", "rf", "fr")
 
 
+def _is_js_ident_char(ch: str) -> bool:
+    return ch == "_" or ch == "$" or (ch.isascii() and ch.isalnum())
+
+
+def _is_js_regex_start(code: str, slash_idx: int, segment_start: int) -> bool:
+    j = slash_idx - 1
+    while j >= segment_start and code[j].isspace():
+        j -= 1
+    if j < segment_start:
+        return True
+    prev = code[j]
+    if prev in _JS_REGEX_PREFIX_CHARS:
+        return True
+    if _is_js_ident_char(prev):
+        k = j
+        while k > segment_start and _is_js_ident_char(code[k - 1]):
+            k -= 1
+        return code[k : j + 1] in _JS_REGEX_PREFIX_KEYWORDS
+    return False
+
+
+def _skip_js_regex_literal(code: str, start_idx: int) -> int:
+    length = len(code)
+    i = start_idx + 1
+    in_char_class = False
+    while i < length:
+        c = code[i]
+        if c in ("\n", "\r"):
+            return -1
+        if c == "\\" and i + 1 < length:
+            if code[i + 1] in ("\n", "\r"):
+                return -1
+            i += 2
+            continue
+        if c == "[":
+            in_char_class = True
+            i += 1
+            continue
+        if c == "]" and in_char_class:
+            in_char_class = False
+            i += 1
+            continue
+        if c == "/" and not in_char_class:
+            i += 1
+            while i < length and code[i].isascii() and code[i].isalpha():
+                i += 1
+            return i
+        i += 1
+    return -1
+
+
+def _scan_python_fstring_format_spec(
+    code: str,
+    mask: bytearray,
+    start_idx: int,
+) -> int:
+    length = len(code)
+    i = start_idx
+    while i < length:
+        c = code[i]
+        if c == "{":
+            if i + 1 < length and code[i + 1] == "{":
+                i += 2
+                continue
+            i = _scan_executable_segment(code, mask, i + 1, True, True)
+            continue
+        if c == "}":
+            return i + 1
+        i += 1
+    return i
+
+
 def _scan_executable_segment(
     code: str,
     mask: bytearray,
@@ -44,6 +135,8 @@ def _scan_executable_segment(
     length = len(code)
     i = start_idx
     brace_depth = 0
+    group_depth = 0
+    saw_top_level_lambda = False
 
     while i < length:
         ch = code[i]
@@ -61,6 +154,42 @@ def _scan_executable_segment(
                 mask[i] = 1
                 i += 1
                 continue
+            if is_python:
+                if ch in ("(", "["):
+                    group_depth += 1
+                elif ch in (")", "]") and group_depth > 0:
+                    group_depth -= 1
+                elif (
+                    brace_depth == 0
+                    and group_depth == 0
+                    and ch == "l"
+                    and code[i : i + 6] == "lambda"
+                    and (
+                        i == start_idx
+                        or not (
+                            code[i - 1] == "_"
+                            or (code[i - 1].isascii() and code[i - 1].isalnum())
+                        )
+                    )
+                    and (
+                        i + 6 >= length
+                        or not (
+                            code[i + 6] == "_"
+                            or (code[i + 6].isascii() and code[i + 6].isalnum())
+                        )
+                    )
+                ):
+                    saw_top_level_lambda = True
+                elif (
+                    ch == ":"
+                    and brace_depth == 0
+                    and group_depth == 0
+                    and not (i + 1 < length and code[i + 1] == "=")
+                ):
+                    if saw_top_level_lambda:
+                        saw_top_level_lambda = False
+                    else:
+                        return _scan_python_fstring_format_spec(code, mask, i + 1)
 
         if is_python and ch == "#":
             while i < length and code[i] != "\n":
@@ -77,6 +206,11 @@ def _scan_executable_segment(
                 i += 1
             i = min(length, i + 2)
             continue
+        if not is_python and ch == "/" and _is_js_regex_start(code, i, start_idx):
+            after_regex = _skip_js_regex_literal(code, i)
+            if after_regex != -1:
+                i = after_regex
+                continue
 
         if (
             is_python
@@ -92,8 +226,31 @@ def _scan_executable_segment(
             )
             i += 3
             while i < length:
-                if code[i] == "\\" and i + 1 < length and (
-                    not is_raw or code[i + 1] in (q, "\\")
+                if (
+                    is_fstring
+                    and not is_raw
+                    and code[i] == "\\"
+                    and i + 2 < length
+                    and code[i + 1] == "N"
+                    and code[i + 2] == "{"
+                ):
+                    i += 3
+                    while i < length and code[i] != "}":
+                        i += 1
+                    if i < length:
+                        i += 1
+                    continue
+                if (
+                    code[i] == "\\"
+                    and i + 1 < length
+                    and (
+                        not is_fstring
+                        or (
+                            code[i + 1] in (q, "\\")
+                            if is_raw
+                            else code[i + 1] not in ("{", "}")
+                        )
+                    )
                 ):
                     i += 2
                     continue
@@ -121,8 +278,31 @@ def _scan_executable_segment(
             )
             i += 1
             while i < length:
-                if code[i] == "\\" and i + 1 < length and (
-                    not is_raw or code[i + 1] in (q, "\\")
+                if (
+                    is_fstring
+                    and not is_raw
+                    and code[i] == "\\"
+                    and i + 2 < length
+                    and code[i + 1] == "N"
+                    and code[i + 2] == "{"
+                ):
+                    i += 3
+                    while i < length and code[i] != "}":
+                        i += 1
+                    if i < length:
+                        i += 1
+                    continue
+                if (
+                    code[i] == "\\"
+                    and i + 1 < length
+                    and (
+                        not is_fstring
+                        or (
+                            code[i + 1] in (q, "\\")
+                            if is_raw
+                            else code[i + 1] not in ("{", "}")
+                        )
+                    )
                 ):
                     i += 2
                     continue

@@ -16,6 +16,44 @@ export const DEFAULT_BUILD_TEST_SUBCOMMANDS = {
 };
 const PYTHON_TEST_MODULES = new Set(["pytest", "unittest"]);
 export const PYTHON_RUNNERS = new Set(["python", "python3", "py"]);
+const JS_REGEX_PREFIX_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "case",
+  "in",
+  "instanceof",
+  "typeof",
+  "void",
+  "delete",
+  "new",
+  "do",
+  "else",
+  "yield",
+  "await",
+  "of",
+]);
+const JS_REGEX_PREFIX_CHARS = new Set([
+  "(",
+  "[",
+  "{",
+  ":",
+  ";",
+  ",",
+  "=",
+  "!",
+  "?",
+  "&",
+  "|",
+  "+",
+  "-",
+  "*",
+  "~",
+  "%",
+  "^",
+  "<",
+  ">",
+  "/",
+]);
 
 /**
  * Detect whether the quote at `quoteIdx` in Python source is preceded by an
@@ -42,6 +80,115 @@ function isPythonFStringPrefix(code, quoteIdx) {
 }
 
 /**
+ * Return true when a `/` at `slashIdx` starts a JS regex literal rather than a
+ * division operator, based on the last significant character or keyword before it.
+ *
+ * @param {string} code
+ * @param {number} slashIdx
+ * @param {number} segmentStart
+ * @returns {boolean}
+ */
+function isJsRegexStart(code, slashIdx, segmentStart) {
+  let j = slashIdx - 1;
+  while (j >= segmentStart && /\s/.test(code[j])) {
+    j -= 1;
+  }
+  if (j < segmentStart) {
+    return true;
+  }
+  const prev = code[j];
+  if (JS_REGEX_PREFIX_CHARS.has(prev)) {
+    return true;
+  }
+  if (/[A-Za-z0-9_$]/.test(prev)) {
+    let k = j;
+    while (k > segmentStart && /[A-Za-z0-9_$]/.test(code[k - 1])) {
+      k -= 1;
+    }
+    return JS_REGEX_PREFIX_KEYWORDS.has(code.slice(k, j + 1));
+  }
+  return false;
+}
+
+/**
+ * Advance past a JS regex literal starting at `startIdx` (`code[startIdx] === '/'`).
+ * Returns the index immediately after the closing `/` (and trailing flag letters),
+ * or `-1` if no closing `/` is found before an unescaped newline/EOF.
+ *
+ * @param {string} code
+ * @param {number} startIdx
+ * @returns {number}
+ */
+function skipJsRegexLiteral(code, startIdx) {
+  const len = code.length;
+  let i = startIdx + 1;
+  let inCharClass = false;
+  while (i < len) {
+    const c = code[i];
+    if (c === "\n" || c === "\r") {
+      return -1;
+    }
+    if (c === "\\" && i + 1 < len) {
+      if (code[i + 1] === "\n" || code[i + 1] === "\r") {
+        return -1;
+      }
+      i += 2;
+      continue;
+    }
+    if (c === "[") {
+      inCharClass = true;
+      i += 1;
+      continue;
+    }
+    if (c === "]" && inCharClass) {
+      inCharClass = false;
+      i += 1;
+      continue;
+    }
+    if (c === "/" && !inCharClass) {
+      i += 1;
+      while (i < len && /[A-Za-z]/.test(code[i])) {
+        i += 1;
+      }
+      return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+/**
+ * Scan a Python f-string format specification starting right after the top-level `:`.
+ * Literal format-spec text stays masked, while nested `{...}` replacement fields are
+ * recursively scanned as executable code.
+ *
+ * @param {string} code
+ * @param {Uint8Array} mask
+ * @param {number} startIdx
+ * @returns {number}
+ */
+function scanPythonFStringFormatSpec(code, mask, startIdx) {
+  const len = code.length;
+  let i = startIdx;
+  while (i < len) {
+    const c = code[i];
+    if (c === "{") {
+      if (i + 1 < len && code[i + 1] === "{") {
+        i += 2;
+        continue;
+      }
+      i = scanExecutableSegment(code, mask, i + 1, true, true);
+      continue;
+    }
+    if (c === "}") {
+      return i + 1;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+/**
  * Mark executable code indices inside `code` starting at `startIdx`, stopping when
  * `stopOnCloseBrace` is true and a matching `}` is consumed.
  *
@@ -56,6 +203,8 @@ function scanExecutableSegment(code, mask, startIdx, isPython, stopOnCloseBrace)
   const len = code.length;
   let i = startIdx;
   let braceDepth = 0;
+  let groupDepth = 0;
+  let sawTopLevelLambda = false;
 
   while (i < len) {
     const ch = code[i];
@@ -76,6 +225,33 @@ function scanExecutableSegment(code, mask, startIdx, isPython, stopOnCloseBrace)
         i += 1;
         continue;
       }
+      if (isPython) {
+        if (ch === "(" || ch === "[") {
+          groupDepth += 1;
+        } else if ((ch === ")" || ch === "]") && groupDepth > 0) {
+          groupDepth -= 1;
+        } else if (
+          braceDepth === 0 &&
+          groupDepth === 0 &&
+          ch === "l" &&
+          code.slice(i, i + 6) === "lambda" &&
+          (i === startIdx || !/[A-Za-z0-9_]/.test(code[i - 1])) &&
+          (i + 6 >= len || !/[A-Za-z0-9_]/.test(code[i + 6]))
+        ) {
+          sawTopLevelLambda = true;
+        } else if (
+          ch === ":" &&
+          braceDepth === 0 &&
+          groupDepth === 0 &&
+          !(i + 1 < len && code[i + 1] === "=")
+        ) {
+          if (sawTopLevelLambda) {
+            sawTopLevelLambda = false;
+          } else {
+            return scanPythonFStringFormatSpec(code, mask, i + 1);
+          }
+        }
+      }
     }
 
     if (isPython && ch === "#") {
@@ -93,6 +269,13 @@ function scanExecutableSegment(code, mask, startIdx, isPython, stopOnCloseBrace)
       i = Math.min(len, i + 2);
       continue;
     }
+    if (!isPython && ch === "/" && isJsRegexStart(code, i, startIdx)) {
+      const afterRegex = skipJsRegexLiteral(code, i);
+      if (afterRegex !== -1) {
+        i = afterRegex;
+        continue;
+      }
+    }
 
     if (
       isPython &&
@@ -109,10 +292,20 @@ function scanExecutableSegment(code, mask, startIdx, isPython, stopOnCloseBrace)
         (code[i - 1].toLowerCase() === "r" || (i > 1 && code[i - 2].toLowerCase() === "r"));
       i += 3;
       while (i < len) {
+        if (isFString && !isRaw && code[i] === "\\" && i + 2 < len && code[i + 1] === "N" && code[i + 2] === "{") {
+          i += 3;
+          while (i < len && code[i] !== "}") i += 1;
+          if (i < len) i += 1;
+          continue;
+        }
         if (
           code[i] === "\\" &&
           i + 1 < len &&
-          (!isRaw || code[i + 1] === q || code[i + 1] === "\\")
+          (!isFString
+            ? true
+            : isRaw
+              ? code[i + 1] === q || code[i + 1] === "\\"
+              : code[i + 1] !== "{" && code[i + 1] !== "}")
         ) {
           i += 2;
           continue;
@@ -148,10 +341,20 @@ function scanExecutableSegment(code, mask, startIdx, isPython, stopOnCloseBrace)
         (code[i - 1].toLowerCase() === "r" || (i > 1 && code[i - 2].toLowerCase() === "r"));
       i += 1;
       while (i < len) {
+        if (isFString && !isRaw && code[i] === "\\" && i + 2 < len && code[i + 1] === "N" && code[i + 2] === "{") {
+          i += 3;
+          while (i < len && code[i] !== "}") i += 1;
+          if (i < len) i += 1;
+          continue;
+        }
         if (
           code[i] === "\\" &&
           i + 1 < len &&
-          (!isRaw || code[i + 1] === q || code[i + 1] === "\\")
+          (!isFString
+            ? true
+            : isRaw
+              ? code[i + 1] === q || code[i + 1] === "\\"
+              : code[i + 1] !== "{" && code[i + 1] !== "}")
         ) {
           i += 2;
           continue;

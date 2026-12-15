@@ -83,6 +83,7 @@ interface ResolvedModel {
 }
 
 const MAX_IDLE_SESSIONS = 256;
+const MAX_TOTAL_SESSIONS = 1024;
 const SESSION_CLEANUP_EVENTS: Record<string, true> = {
   "session.deleted": true,
   "session.ended": true,
@@ -96,7 +97,6 @@ const SESSION_STATUS_EVENTS: Record<string, true> = {
 };
 const SESSION_ACTIVITY_EVENTS: Record<string, true> = {
   "session.busy": true,
-  "session.updated": true,
   "message.created": true,
   "message.updated": true,
   "message.part.updated": true,
@@ -129,7 +129,6 @@ export const Dsv41fEnhancePlugin = async (
   const cwd = pluginInput.worktree ?? pluginInput.directory;
   const sessionModels = new Map<string, ResolvedModel>();
   const idleSessions = new Set<string>();
-  const inFlightCalls = new Map<string, number>();
 
   function touchSession(key: string, model: ResolvedModel): void {
     // Move to most-recently-used position and mark active (non-idle).
@@ -157,18 +156,27 @@ export const Dsv41fEnhancePlugin = async (
   }
 
   function pruneIdleSessions(): void {
-    if (idleSessions.size <= MAX_IDLE_SESSIONS) {
+    if (idleSessions.size <= MAX_IDLE_SESSIONS && sessionModels.size <= MAX_TOTAL_SESSIONS) {
       return;
     }
     for (const candidate of sessionModels.keys()) {
-      if (idleSessions.size <= MAX_IDLE_SESSIONS) {
+      if (idleSessions.size <= MAX_IDLE_SESSIONS && sessionModels.size <= MAX_TOTAL_SESSIONS) {
         break;
       }
-      if (!idleSessions.has(candidate) || (inFlightCalls.get(candidate) ?? 0) > 0) {
+      if (!idleSessions.has(candidate)) {
         continue;
       }
       sessionModels.delete(candidate);
       idleSessions.delete(candidate);
+    }
+    if (sessionModels.size > MAX_TOTAL_SESSIONS) {
+      for (const candidate of sessionModels.keys()) {
+        if (sessionModels.size <= MAX_TOTAL_SESSIONS) {
+          break;
+        }
+        sessionModels.delete(candidate);
+        idleSessions.delete(candidate);
+      }
     }
   }
 
@@ -230,38 +238,15 @@ export const Dsv41fEnhancePlugin = async (
         return;
       }
 
-      if (sessionKey !== undefined) {
-        inFlightCalls.set(sessionKey, (inFlightCalls.get(sessionKey) ?? 0) + 1);
-      }
-
       const verdict = inspectToolCall(input?.tool ?? "", output?.args ?? input?.args);
       if (verdict.action === "block") {
-        if (sessionKey !== undefined) {
-          const nextCount = (inFlightCalls.get(sessionKey) ?? 1) - 1;
-          if (nextCount <= 0) {
-            inFlightCalls.delete(sessionKey);
-          } else {
-            inFlightCalls.set(sessionKey, nextCount);
-          }
-        }
         throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
       }
     },
 
-    "tool.execute.after": async (input) => {
-      const sessionKey =
-        typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
-          ? input.sessionID.trim()
-          : undefined;
-      if (sessionKey === undefined) {
-        return;
-      }
-      const nextCount = (inFlightCalls.get(sessionKey) ?? 0) - 1;
-      if (nextCount <= 0) {
-        inFlightCalls.delete(sessionKey);
-      } else {
-        inFlightCalls.set(sessionKey, nextCount);
-      }
+    "tool.execute.after": async () => {
+      // No-op: OpenCode V1 does not guarantee tool.execute.after on throw/cancel;
+      // session.idle and session.status(idle) are authoritative turn-end signals.
     },
 
     event: async (input) => {
@@ -276,16 +261,13 @@ export const Dsv41fEnhancePlugin = async (
       if (SESSION_CLEANUP_EVENTS[evt.type]) {
         sessionModels.delete(sid);
         idleSessions.delete(sid);
-        inFlightCalls.delete(sid);
         return;
       }
       if (SESSION_STATUS_EVENTS[evt.type] && sessionModels.has(sid)) {
         const statusType = extractEventStatusType(evt);
         if (statusType === "idle") {
-          if ((inFlightCalls.get(sid) ?? 0) <= 0) {
-            idleSessions.add(sid);
-            pruneIdleSessions();
-          }
+          idleSessions.add(sid);
+          pruneIdleSessions();
         } else if (statusType === "busy" || statusType === "retry") {
           markSessionActive(sid);
         }
@@ -296,10 +278,6 @@ export const Dsv41fEnhancePlugin = async (
         return;
       }
       if (SESSION_IDLE_EVENTS[evt.type] && sessionModels.has(sid)) {
-        // Never zero active in-flight counts; only mark idle when no calls are in-flight.
-        if ((inFlightCalls.get(sid) ?? 0) > 0) {
-          return;
-        }
         idleSessions.add(sid);
         pruneIdleSessions();
       }
