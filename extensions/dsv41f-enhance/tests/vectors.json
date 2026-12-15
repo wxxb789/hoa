@@ -71,6 +71,17 @@
       "modelId": "example-model-c",
       "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
       "expected": false
+    },
+    {
+      "name": "NBSP separator rejected identically in JS and Python",
+      "modelId": "deepseek\u00a0v4.1\u00a0flash",
+      "expected": false
+    },
+    {
+      "name": "provider-scoped NBSP separator rejected identically in JS and Python",
+      "modelId": "v4.1\u00a0flash",
+      "providerId": "deepseek",
+      "expected": false
     }
   ],
   "guardCases": [
@@ -553,6 +564,116 @@
       "args": { "command": "pwsh -NoProfile -Command \"Write-Host `n\" && gh pr create --body \"bad `id`\"" },
       "action": "block",
       "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks PowerShell $((...)) subexpression in pwsh tool",
+      "tool": "pwsh",
+      "args": { "command": "gh pr create --body \"Val $((Get-Date))\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L34 blocks PowerShell $((...)) subexpression in powershell tool",
+      "tool": "powershell",
+      "args": { "command": "git commit -m \"Val $((1 + 2))\"" },
+      "action": "block",
+      "ruleId": "L34"
+    },
+    {
+      "name": "L28 blocks rg --files targeting /tmp/ path",
+      "tool": "bash",
+      "args": { "command": "rg --files /tmp/foo" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 allows rg --files targeting workspace path",
+      "tool": "bash",
+      "args": { "command": "rg --files extensions/" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 allows go version piped to head",
+      "tool": "bash",
+      "args": { "command": "go version | head -1" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 allows go env piped to head",
+      "tool": "bash",
+      "args": { "command": "go env | head -n 5" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 blocks go test piped to tail",
+      "tool": "bash",
+      "args": { "command": "go test ./... | tail -n 20" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks go build piped to head",
+      "tool": "bash",
+      "args": { "command": "go build ./... | head -n 20" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 blocks go vet piped to tail",
+      "tool": "bash",
+      "args": { "command": "go vet ./... | tail -n 10" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L28 allows cargo --version piped to head",
+      "tool": "bash",
+      "args": { "command": "cargo --version | head -n 1" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 allows python3 plain stdout piped to head",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"print('hi')\" | head -n 1" },
+      "action": "allow"
+    },
+    {
+      "name": "L28 blocks python3 -m pytest piped to tail",
+      "tool": "bash",
+      "args": { "command": "python3 -m pytest | tail -n 20" },
+      "action": "block",
+      "ruleId": "L28"
+    },
+    {
+      "name": "L27 allows python3 -c printing string mentioning open write",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"print(\\\"open('a.py', 'w')\\\")\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows node -e logging string mentioning writeFileSync",
+      "tool": "bash",
+      "args": { "command": "node -e \"console.log('fs.writeFileSync(a, b)')\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows python3 heredoc comment mentioning open write",
+      "tool": "bash",
+      "args": { "command": "python3 - <<'EOF'\n# open('a.py', 'w').write('x')\nprint('ok')\nEOF" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 NBSP before paren parity across JS and Python",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"open\u00a0('a.py', 'w')\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 blocks python3 open with mode kwarg and binary flag",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"open('a.bin', mode='wb').write(b'x')\"" },
+      "action": "block",
+      "ruleId": "L27"
     }
   ]
 }

@@ -260,11 +260,7 @@ export function parseShellQuotes(command, opts = {}) {
               continue;
             }
             if (cur === "$" && i + 1 < len && command[i + 1] === "(") {
-              if (i + 2 < len && command[i + 2] === "(") {
-                spanVal += "$((";
-                i += 3;
-                continue;
-              }
+              // In PowerShell, `$((...))` is still a real subexpression, not POSIX arithmetic.
               hasCommandSub = true;
               spanVal += cur;
               i += 1;
@@ -312,7 +308,7 @@ export function parseShellQuotes(command, opts = {}) {
             continue;
           }
           if (cur === "$" && i + 1 < len && command[i + 1] === "(") {
-            if (i + 2 < len && command[i + 2] === "(") {
+            if (!stageIsPowerShell && i + 2 < len && command[i + 2] === "(") {
               // POSIX arithmetic expansion `$((...))` is not command substitution.
               spanVal += "$((";
               i += 3;
@@ -362,11 +358,6 @@ export function parseShellQuotes(command, opts = {}) {
             continue;
           }
           if (cur === "$" && i + 1 < len && command[i + 1] === "(") {
-            if (i + 2 < len && command[i + 2] === "(") {
-              spanVal += "$((";
-              i += 3;
-              continue;
-            }
             hasCommandSub = true;
           }
           spanVal += cur;
@@ -392,7 +383,7 @@ export function parseShellQuotes(command, opts = {}) {
             hasBacktick = true;
           }
         } else if (cur === "$" && i + 1 < len && command[i + 1] === "(") {
-          if (i + 2 < len && command[i + 2] === "(") {
+          if (!stageIsPowerShell && i + 2 < len && command[i + 2] === "(") {
             spanVal += "$((";
             i += 3;
             continue;

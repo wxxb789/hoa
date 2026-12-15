@@ -61,7 +61,9 @@ Clone `wxxb789/hoa` (for example to `~/.local/share/hoa`), then wire the adapter
 5. **`dsh` (DeepSeek Harness)**:
    Register `<hoa>/extensions/dsv41f-enhance/adapters/dsh.mjs` as a Cordis plugin (`hoa-dsv41f-enhance`) in your `~/.dsh/cordis.yml` / plugin config.
 6. **`hermes` (Hermes Agent)**:
-   Symlink `<hoa>/extensions/dsv41f-enhance/adapters/hermes` to `~/.hermes/plugins/dsv41f-enhance` (or copy the folder and set `HOA_DSV41F_ENHANCE_SPEC_DIR=<hoa>/extensions/dsv41f-enhance/spec`).
+   Symlink `<hoa>/extensions/dsv41f-enhance/adapters/hermes` to `~/.hermes/plugins/dsv41f-enhance` (or copy the folder and set `HOA_DSV41F_ENHANCE_SPEC_DIR=<hoa>/extensions/dsv41f-enhance/spec`), then explicitly enable it (Hermes plugins are opt-in by default):
+   - Run `hermes plugins enable dsv41f-enhance`, **or**
+   - Add `dsv41f-enhance` under `plugins.enabled:` in `~/.hermes/config.yaml`.
 
 ## Running Tests
 

@@ -7,8 +7,8 @@
     "truthyValues": ["1", "true", "yes", "on"]
   },
   "model": {
-    "primaryPattern": "^(?:deepseek|ds)[\\s._-]*v?4[\\s._-]*1[\\s._-]*(?:flash(?:[\\s._-][a-z0-9._@-]+)?|f)$",
-    "providerScopedPattern": "^v?4[\\s._-]*1[\\s._-]*(?:flash(?:[\\s._-][a-z0-9._@-]+)?|f)$",
+    "primaryPattern": "^(?:deepseek|ds)[ \\t._-]*v?4[ \\t._-]*1[ \\t._-]*(?:flash(?:[ \\t._-][a-z0-9._@-]+)?|f)$",
+    "providerScopedPattern": "^v?4[ \\t._-]*1[ \\t._-]*(?:flash(?:[ \\t._-][a-z0-9._@-]+)?|f)$",
     "providerPattern": "(?:^|[^a-z0-9])deepseek(?:[^a-z0-9]|$)",
     "tagSuffixes": [
       "free",
@@ -101,11 +101,11 @@
         "scriptRunners": ["python", "python3", "py", "node", "bun", "deno"],
         "scriptInlineFlags": ["-c", "-e", "--eval"],
         "scriptWritePatterns": [
-          "\\bopen\\s*\\([^\\n)]*,\\s*(?:mode\\s*=\\s*)?['\"](?:[wax]|r[bt]?\\+)",
-          "\\.(?:write_text|write_bytes)\\s*\\(",
-          "\\b(?:fs\\.|promises\\.)?(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream)\\s*\\(",
-          "\\bBun\\.write\\s*\\(",
-          "\\bshutil\\.(?:copy|copy2|copyfile|move)\\s*\\("
+          "\\bopen[ \\t\\r\\n]*\\((?:[^\\n,)]*,[ \\t\\r\\n]*['\"](?:[wax][bt]?\\+?|[bt][wax]\\+?|r[bt]?\\+|r\\+[bt]?)['\"]|[^\\n)]*,[ \\t\\r\\n]*mode[ \\t\\r\\n]*=[ \\t\\r\\n]*['\"](?:[wax][bt]?\\+?|[bt][wax]\\+?|r[bt]?\\+|r\\+[bt]?)['\"])",
+          "\\.(?:write_text|write_bytes)[ \\t\\r\\n]*\\(",
+          "\\b(?:fs\\.|promises\\.)?(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream)[ \\t\\r\\n]*\\(",
+          "\\bBun\\.write[ \\t\\r\\n]*\\(",
+          "\\bshutil\\.(?:copy|copy2|copyfile|move)[ \\t\\r\\n]*\\("
         ],
         "message": "Use structured write/edit tools instead of shell heredocs, redirections, or inline scripts to write workspace files."
       },
@@ -123,15 +123,6 @@
         "pipeTruncationConsumers": ["tail", "head"],
         "buildTestCommands": [
           "pytest",
-          "uv",
-          "cargo",
-          "go",
-          "npm",
-          "pnpm",
-          "yarn",
-          "bun",
-          "dotnet",
-          "mix",
           "make",
           "cmake",
           "mvn",
@@ -145,11 +136,18 @@
           "pyright",
           "rustc",
           "gcc",
-          "clang",
-          "python",
-          "python3",
-          "node"
+          "clang"
         ],
+        "buildTestSubcommands": {
+          "go": ["test", "build", "vet", "run", "generate"],
+          "cargo": ["test", "build", "check", "clippy", "bench", "run", "doc"],
+          "npm": ["test", "t", "run", "build", "ci"],
+          "pnpm": ["test", "run", "build", "exec"],
+          "yarn": ["test", "run", "build"],
+          "bun": ["test", "run", "build"],
+          "dotnet": ["test", "build", "run", "publish", "restore"],
+          "mix": ["test", "compile", "check", "credo", "dialyzer"]
+        },
         "tempPathMessage": "Avoid hardcoded /tmp/ paths; use $TMPDIR or the workspace temp helper instead.",
         "pipeTruncationMessage": "Do not pipe build/test output through tail/head (masks exit codes and risks hanging pipes); run directly or capture to a file."
       },

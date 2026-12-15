@@ -153,6 +153,17 @@ describe("parseShellQuotes lexer edge cases", () => {
     const invokedTokens = parseShellQuotes('pwsh -NoProfile -Command "Write-Host `n"');
     const cmdArg = invokedTokens.filter((t) => t.kind === "word")[3];
     expect(cmdArg.spans[0].hasUnescapedBacktick).toBe(false);
+
+    // In PowerShell mode, `$((...))` is still a real subexpression (not POSIX arithmetic).
+    const psArithTokens = parseShellQuotes('gh pr create --body "Val $((1 + 2))"', {
+      powershell: true,
+    });
+    const psArithBody = psArithTokens.filter((t) => t.kind === "word")[4];
+    expect(psArithBody.spans[0].hasUnescapedCommandSub).toBe(true);
+
+    const invokedArithTokens = parseShellQuotes('pwsh -NoProfile -Command "Val $((1 + 2))"');
+    const invokedArithArg = invokedArithTokens.filter((t) => t.kind === "word")[3];
+    expect(invokedArithArg.spans[0].hasUnescapedCommandSub).toBe(true);
   });
 });
 
@@ -381,6 +392,61 @@ describe("adapter contract: opencode", () => {
     } finally {
       rmSync(asyncDir, { recursive: true, force: true });
     }
+  });
+
+  test("never evicts active or in-flight sessions when >256 other sessions pass through, and prunes idle ones", async () => {
+    const hooks = await openCodePlugin({ directory: PKG_ROOT });
+    const out = { system: ["Base"] };
+
+    // Register an active long-lived DSv4.1F session and start an in-flight tool call on it.
+    await hooks["experimental.chat.system.transform"](
+      { sessionID: "s-active", model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+      out,
+    );
+    await hooks["tool.execute.before"](
+      { tool: "bash", sessionID: "s-active" },
+      { args: { command: "pytest" } },
+    );
+
+    // Churn 300 other sessions (all transitioning to idle) to exceed MAX_IDLE_SESSIONS (256).
+    for (let i = 0; i < 300; i += 1) {
+      const sid = `s-churn-${i}`;
+      await hooks["experimental.chat.system.transform"](
+        { sessionID: sid, model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+        { system: ["Base"] },
+      );
+      await hooks.event({
+        event: { type: "session.idle", properties: { sessionID: sid } },
+      });
+    }
+
+    // Active/in-flight session MUST still be tracked and guarded.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-active" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+
+    // Oldest idle churned session was pruned once idle count exceeded 256.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-churn-0" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).resolves.toBeUndefined();
+
+    // Finish the in-flight call and end the active session via session.ended -> cleaned up.
+    await hooks["tool.execute.after"]({ tool: "bash", sessionID: "s-active" });
+    await hooks.event({
+      event: { type: "session.ended", properties: { sessionID: "s-active" } },
+    });
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-active" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).resolves.toBeUndefined();
   });
 });
 

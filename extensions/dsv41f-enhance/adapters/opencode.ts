@@ -52,6 +52,12 @@ export interface OpenCodeEventInput {
   event?: OpenCodeLifecycleEvent;
 }
 
+export interface OpenCodeToolAfterInput {
+  tool: string;
+  sessionID?: string;
+  callID?: string;
+}
+
 export interface OpenCodeHooks {
   "experimental.chat.system.transform": (
     input: OpenCodeSystemTransformInput,
@@ -61,6 +67,10 @@ export interface OpenCodeHooks {
     input: OpenCodeToolBeforeInput,
     output: OpenCodeToolBeforeOutput,
   ) => Promise<void>;
+  "tool.execute.after": (
+    input: OpenCodeToolAfterInput,
+    output?: unknown,
+  ) => Promise<void>;
   event: (input: OpenCodeEventInput) => Promise<void>;
 }
 
@@ -69,8 +79,9 @@ interface ResolvedModel {
   providerId: string | undefined;
 }
 
-const MAX_TRACKED_SESSIONS = 256;
+const MAX_IDLE_SESSIONS = 256;
 const SESSION_CLEANUP_EVENTS = new Set(["session.deleted", "session.ended", "session.closed"]);
+const SESSION_IDLE_EVENTS = new Set(["session.idle"]);
 
 function extractOpenCodeModel(
   model: OpenCodeModelRef | string | null | undefined,
@@ -98,19 +109,49 @@ export const Dsv41fEnhancePlugin = async (
 ): Promise<OpenCodeHooks> => {
   const cwd = pluginInput.worktree ?? pluginInput.directory;
   const sessionModels = new Map<string, ResolvedModel>();
+  const idleSessions = new Set<string>();
+  const inFlightCalls = new Map<string, number>();
+
+  function touchSession(key: string, model: ResolvedModel): void {
+    // Move to most-recently-used position and mark active (non-idle).
+    sessionModels.delete(key);
+    sessionModels.set(key, model);
+    idleSessions.delete(key);
+  }
+
+  function pruneIdleSessions(): void {
+    if (idleSessions.size <= MAX_IDLE_SESSIONS) {
+      return;
+    }
+    for (const candidate of sessionModels.keys()) {
+      if (idleSessions.size <= MAX_IDLE_SESSIONS) {
+        break;
+      }
+      if (!idleSessions.has(candidate) || (inFlightCalls.get(candidate) ?? 0) > 0) {
+        continue;
+      }
+      sessionModels.delete(candidate);
+      idleSessions.delete(candidate);
+    }
+  }
 
   function rememberModel(sessionID: string | undefined, model: ResolvedModel): void {
     if (typeof sessionID !== "string" || sessionID.trim().length === 0) {
       return;
     }
     const key = sessionID.trim();
-    if (sessionModels.size >= MAX_TRACKED_SESSIONS && !sessionModels.has(key)) {
-      const oldest = sessionModels.keys().next().value;
-      if (oldest !== undefined) {
-        sessionModels.delete(oldest);
-      }
-    }
-    sessionModels.set(key, model);
+    // Never evict active or in-flight sessions; only prune idle entries if needed.
+    touchSession(key, model);
+    pruneIdleSessions();
+  }
+
+  function extractEventSessionId(evt: OpenCodeLifecycleEvent | undefined): string | undefined {
+    const raw =
+      evt?.properties?.info?.id ??
+      evt?.properties?.info?.sessionID ??
+      evt?.properties?.sessionID ??
+      evt?.properties?.id;
+    return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined;
   }
 
   return {
@@ -142,30 +183,69 @@ export const Dsv41fEnhancePlugin = async (
         typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
           ? input.sessionID.trim()
           : undefined;
-      const model = explicit.modelId
-        ? explicit
-        : sessionKey !== undefined
-          ? sessionModels.get(sessionKey)
-          : undefined;
+      const stored = sessionKey !== undefined ? sessionModels.get(sessionKey) : undefined;
+      if (sessionKey !== undefined && stored !== undefined) {
+        touchSession(sessionKey, stored);
+      }
+      const model = explicit.modelId ? explicit : stored;
 
       if (!model || !isDsv41fModel(model.modelId, model.providerId)) {
         return;
       }
 
+      if (sessionKey !== undefined) {
+        inFlightCalls.set(sessionKey, (inFlightCalls.get(sessionKey) ?? 0) + 1);
+      }
+
       const verdict = inspectToolCall(input?.tool ?? "", output?.args ?? input?.args);
       if (verdict.action === "block") {
+        if (sessionKey !== undefined) {
+          const nextCount = (inFlightCalls.get(sessionKey) ?? 1) - 1;
+          if (nextCount <= 0) {
+            inFlightCalls.delete(sessionKey);
+          } else {
+            inFlightCalls.set(sessionKey, nextCount);
+          }
+        }
         throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
+      }
+    },
+
+    "tool.execute.after": async (input) => {
+      const sessionKey =
+        typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
+          ? input.sessionID.trim()
+          : undefined;
+      if (sessionKey === undefined) {
+        return;
+      }
+      const nextCount = (inFlightCalls.get(sessionKey) ?? 0) - 1;
+      if (nextCount <= 0) {
+        inFlightCalls.delete(sessionKey);
+      } else {
+        inFlightCalls.set(sessionKey, nextCount);
       }
     },
 
     event: async (input) => {
       const evt = input?.event;
-      if (!evt || typeof evt.type !== "string" || !SESSION_CLEANUP_EVENTS.has(evt.type)) {
+      if (!evt || typeof evt.type !== "string") {
         return;
       }
-      const sid = evt.properties?.info?.id ?? evt.properties?.info?.sessionID ?? evt.properties?.sessionID ?? evt.properties?.id;
-      if (typeof sid === "string" && sid.trim().length > 0) {
-        sessionModels.delete(sid.trim());
+      const sid = extractEventSessionId(evt);
+      if (!sid) {
+        return;
+      }
+      if (SESSION_CLEANUP_EVENTS.has(evt.type)) {
+        sessionModels.delete(sid);
+        idleSessions.delete(sid);
+        inFlightCalls.delete(sid);
+        return;
+      }
+      if (SESSION_IDLE_EVENTS.has(evt.type) && sessionModels.has(sid)) {
+        inFlightCalls.delete(sid);
+        idleSessions.add(sid);
+        pruneIdleSessions();
       }
     },
   };

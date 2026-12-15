@@ -224,3 +224,17 @@ def test_hermes_pre_api_request_tracks_model_only_without_unsupported_fields() -
     assert block_res is not None
     assert block_res["block"] is True
     assert block_res["rule_id"] == "L27"
+
+
+def test_hermes_core_modules_split_under_loc_budget() -> None:
+    for py_file in sorted(HERMES_DIR.glob("*.py")):
+        loc = len(py_file.read_text(encoding="utf-8").splitlines())
+        assert loc <= 600, f"{py_file.name} exceeds 600 LOC ({loc})"
+
+    # PowerShell $((...)) is still a real subexpression (not POSIX arithmetic).
+    tokens = HERMES_PLUGIN.parse_shell_quotes(
+        'gh pr create --body "Val $((1 + 2))"',
+        powershell=True,
+    )
+    body_word = [tok for tok in tokens if tok["kind"] == "word"][4]
+    assert body_word["spans"][0]["hasUnescapedCommandSub"] is True
