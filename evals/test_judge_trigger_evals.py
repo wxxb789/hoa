@@ -834,6 +834,98 @@ class CombinedCatalogTests(unittest.TestCase):
         self.assertTrue(any("repo-only library doc" in e for e in errors), errors)
         self.assertTrue(any("distractors name repo-only library docs" in e for e in errors), errors)
 
+    def test_hoa_only_mode_filters_external_cases_and_blocks_record(self) -> None:
+        cases = _cases()
+        hoa_names = {name for name, _, _ in judge.visible_catalog_rows(include_external=False)}
+        eligible, skipped = gate.filter_cases_for_catalog(cases, hoa_names)
+        self.assertTrue(skipped, "expected at least one external-target case to be skipped in HOA-only mode")
+        self.assertEqual(len(eligible) + len(skipped), len(cases))
+        self.assertTrue(any(case["must_pick"] == [gate.NO_MATCH] for case in eligible))
+        for case in eligible:
+            self.assertTrue(case["must_pick"][0] == gate.NO_MATCH or case["must_pick"][0] in hoa_names)
+        for case in skipped:
+            self.assertNotIn(case["must_pick"][0], hoa_names)
+            self.assertNotEqual(case["must_pick"][0], gate.NO_MATCH)
+
+        stub = Stub()
+        self.addCleanup(stub.close)
+        tmp = Path(tempfile.mkdtemp(dir=ARTIFACTS))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(tmp),
+            "XDG_CONFIG_HOME": str(tmp / "xdg"),
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "LANG": "C.UTF-8",
+        }
+        for key in ("SYSTEMROOT", "TEMP", "TMP"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        if os.name == "nt":
+            for key in ("PYTHONPATH", "NOWINDOW_GUARD_LOG"):
+                if key in os.environ:
+                    env[key] = os.environ[key]
+
+        # HOA-only judge run skips external-target cases and passes cleanly.
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(JUDGE),
+                "--no-include-external",
+                "--json",
+                "--base-url",
+                stub.base_url,
+                "--model",
+                "stub-model",
+            ],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["total"], len(eligible))
+        self.assertEqual(payload["passed"], len(eligible))
+        self.assertIn(f"skipped {len(skipped)} external-target case(s)", result.stderr)
+        returned_ids = {row["id"] for row in payload["results"]}
+        self.assertTrue(returned_ids.isdisjoint({case["id"] for case in skipped}))
+
+        # --record with --no-include-external must fail fast without sending requests or touching baseline.
+        before_requests = len(stub.requests)
+        rec = subprocess.run(
+            [
+                sys.executable,
+                str(JUDGE),
+                "--record",
+                "--no-include-external",
+                "--base-url",
+                stub.base_url,
+                "--model",
+                "stub-model",
+            ],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.assertEqual(rec.returncode, 2, rec.stderr)
+        self.assertIn("--no-include-external", rec.stderr)
+        self.assertEqual(len(stub.requests), before_requests)
+
+    def test_frontmatter_parser_accepts_trailing_spaces_and_tabs_when_enabled(self) -> None:
+        text = "---  \t\nname: demo\ndescription: Handles trailing delimiter whitespace.\n---\t  \n# Body\n"
+        _, fields = judge.sm.parse_frontmatter(text, allow_bom=True, allow_trailing_whitespace=True)
+        self.assertEqual(fields["name"], "demo")
+        self.assertEqual(fields["description"], "Handles trailing delimiter whitespace.")
+        with self.assertRaises(ValueError):
+            judge.sm.parse_frontmatter(text, allow_bom=True)
+
 
 if __name__ == "__main__":
     unittest.main()

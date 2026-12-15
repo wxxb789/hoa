@@ -67,7 +67,9 @@ def visible_hoa_skill_rows(root: Path = ROOT) -> list[tuple[str, str, str]]:
         if "repo-only" in _targets_set(row.get("targets")):
             continue
         skill_md = root / row["path"] / "SKILL.md"
-        _, fields = sm.parse_frontmatter(skill_md.read_text(encoding="utf-8"), allow_bom=True)
+        _, fields = sm.parse_frontmatter(
+            skill_md.read_text(encoding="utf-8"), allow_bom=True, allow_trailing_whitespace=True
+        )
         if not isinstance(fields, dict) or fields.get("disable-model-invocation") is True:
             continue
         rows.append((row["name"], "skill", str(fields["description"]).strip()))
@@ -83,7 +85,9 @@ def visible_routable_hoa_skill_names(root: Path = ROOT) -> set[str]:
         if "repo-only" in _targets_set(row.get("targets")):
             continue
         skill_md = root / row["path"] / "SKILL.md"
-        _, fields = sm.parse_frontmatter(skill_md.read_text(encoding="utf-8"), allow_bom=True)
+        _, fields = sm.parse_frontmatter(
+            skill_md.read_text(encoding="utf-8"), allow_bom=True, allow_trailing_whitespace=True
+        )
         if not isinstance(fields, dict) or fields.get("disable-model-invocation") is True:
             continue
         meta = fields.get("metadata")
@@ -125,7 +129,9 @@ def external_catalog_rows(root: Path = ROOT) -> list[tuple[str, str, str]]:
             local_md = root / submodule / skill_root / str(rel_skill) / "SKILL.md" if submodule else None
             if local_md is not None and local_md.is_file():
                 try:
-                    _, fields = sm.parse_frontmatter(local_md.read_text(encoding="utf-8"), allow_bom=True)
+                    _, fields = sm.parse_frontmatter(
+                        local_md.read_text(encoding="utf-8"), allow_bom=True, allow_trailing_whitespace=True
+                    )
                 except (OSError, ValueError, yaml.YAMLError):
                     fields = None
                 if isinstance(fields, dict):
@@ -155,6 +161,22 @@ def runtime_catalog_rows(
 def _catalog_names(*, include_external: bool = True, root: Path = ROOT) -> set[str]:
     """Runtime visible skill names (HOA visible skills + optional included external skills)."""
     return {name for name, _, _ in runtime_catalog_rows(root=root, include_external=include_external)}
+
+
+def filter_cases_for_catalog(
+    cases: list[dict],
+    catalog: set[str],
+) -> tuple[list[dict], list[dict]]:
+    """Split cases into (eligible, skipped) for a catalog; keeps NO_MATCH cases."""
+    eligible: list[dict] = []
+    skipped: list[dict] = []
+    for case in cases:
+        must_pick = case.get("must_pick")
+        if isinstance(must_pick, list) and any(pick == NO_MATCH or pick in catalog for pick in must_pick):
+            eligible.append(case)
+        else:
+            skipped.append(case)
+    return eligible, skipped
 
 
 def _is_int(value) -> bool:

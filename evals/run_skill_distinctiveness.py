@@ -12,6 +12,7 @@ import re
 import sys
 from statistics import mean
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import warnings
 
@@ -54,7 +55,7 @@ def load_catalog(root, overrides, flat):
     for path in skill_cards(root, flat):
         text = path.read_text(encoding="utf-8-sig")
         try:
-            _, data = sm.parse_frontmatter(text)
+            _, data = sm.parse_frontmatter(text, allow_trailing_whitespace=True)
         except (ValueError, yaml.YAMLError) as error:
             raise ValueError(f"{path}: invalid frontmatter: {error}") from None
         if not isinstance(data, dict):
@@ -221,6 +222,14 @@ def llm_config(args):
             )
     if any(c.isspace() for c in endpoint.base_url):
         raise ValueError("HOA_EVALS_DISTINCTIVENESS_BASE_URL must not contain whitespace")
+    try:
+        port = urlsplit(endpoint.base_url).port
+    except ValueError:
+        raise ValueError(
+            "HOA_EVALS_DISTINCTIVENESS_BASE_URL must have a valid numeric port between 1 and 65535"
+        ) from None
+    if port == 0:
+        raise ValueError("HOA_EVALS_DISTINCTIVENESS_BASE_URL must not use port 0")
     if endpoint.api_key is not None and not re.fullmatch(r"[!-~]+", endpoint.api_key):
         raise ValueError("HOA_EVALS_DISTINCTIVENESS_API_KEY must be printable ASCII without whitespace")
     return chat_completions_url(endpoint.base_url), endpoint.model, endpoint.api_key

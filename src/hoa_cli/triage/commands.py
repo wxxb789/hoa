@@ -13,8 +13,8 @@ from .unfettered import render_markdown, triage_unfettered
 
 def _assert_out_outside_unfettered(out_path: Path, repo_root: Path) -> None:
     landing = (repo_root / "unfettered-skills").resolve()
-    resolved_out = out_path.resolve()
-    if resolved_out == landing or resolved_out.is_relative_to(landing):
+    target_path = out_path.parent.resolve() / out_path.name
+    if target_path == landing or target_path.is_relative_to(landing):
         raise ValueError(
             f"--out path {out_path} must not write inside unfettered-skills/ (triage is strictly read-only)"
         )

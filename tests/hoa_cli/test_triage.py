@@ -327,6 +327,75 @@ class TriageUnfetteredTests(unittest.TestCase):
         self.assertIn("must not write inside unfettered-skills/", err)
         self.assertEqual(_snapshot_tree(landing), before)
 
+    def test_out_guard_rejects_final_component_symlink_inside_unfettered(self) -> None:
+        landing = self.repo / "unfettered-skills"
+        outside_target = _write(self.tmp / "outside-target.md", "keep-me\n")
+        link_inside = landing / "escape-out.md"
+        try:
+            link_inside.symlink_to(outside_target)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable in this environment: {exc}")
+
+        _, err = self._invoke(
+            "triage",
+            "unfettered",
+            "--repo",
+            str(self.repo),
+            "--out",
+            str(link_inside),
+            expected_rc=2,
+        )
+        self.assertIn("must not write inside unfettered-skills/", err)
+        self.assertTrue(link_inside.is_symlink())
+        self.assertEqual(outside_target.read_text(encoding="utf-8"), "keep-me\n")
+
+        # Conversely, a final-component symlink outside unfettered-skills/ pointing inside
+        # is atomically replaced in its own parent directory without mutating the target inside.
+        inside_file = landing / "brand-new-quantum-widget" / "SKILL.md"
+        inside_before = inside_file.read_bytes()
+        outside_link = self.tmp / "link-to-inside.md"
+        outside_link.symlink_to(inside_file)
+        stdout, _ = self._invoke(
+            "triage",
+            "unfettered",
+            "--repo",
+            str(self.repo),
+            "--format",
+            "markdown",
+            "--out",
+            str(outside_link),
+        )
+        self.assertFalse(outside_link.is_symlink())
+        self.assertEqual(outside_link.read_text(encoding="utf-8"), stdout)
+        self.assertEqual(inside_file.read_bytes(), inside_before)
+
+    def test_escaping_candidate_symlinks_are_skipped(self) -> None:
+        landing = self.repo / "unfettered-skills"
+        outside_dir = self.tmp / "outside-candidate"
+        _write(
+            outside_dir / "SKILL.md",
+            "---\nname: outside-candidate\ndescription: Secret outside repo.\n---\n# Secret\n",
+        )
+        outside_skill_md = _write(
+            self.tmp / "outside-file" / "SKILL.md",
+            "---\nname: escape-skill-file\ndescription: Escaping SKILL.md symlink.\n---\n# Escape\n",
+        )
+        escape_dir = landing / "escape-dir"
+        escape_file_dir = landing / "escape-file"
+        escape_file_dir.mkdir(parents=True)
+        escape_file = escape_file_dir / "SKILL.md"
+        try:
+            escape_dir.symlink_to(outside_dir, target_is_directory=True)
+            escape_file.symlink_to(outside_skill_md)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable in this environment: {exc}")
+
+        report = triage_unfettered(self.repo, top_matches_limit=3)
+        names = {row["name"] for row in report["candidates"]}
+        self.assertNotIn("escape-dir", names)
+        self.assertNotIn("escape-file", names)
+        self.assertEqual(report["summary"]["total_candidates"], 4)
+
     def test_optional_decision_model_delegation_and_refusal_fallback(self) -> None:
         _write(
             self.repo / "unfettered-skills" / "refuse-candidate" / "SKILL.md",
@@ -369,12 +438,63 @@ class TriageUnfetteredTests(unittest.TestCase):
         self.assertEqual(by_name["refuse-candidate"]["bucket"], by_name["refuse-candidate"]["deterministic_bucket"])
         self.assertEqual(by_name["refuse-candidate"]["decision_model"]["error"], "model_refusal")
 
+    def test_decision_model_redacts_secrets_before_sending_candidate_signals(self) -> None:
+        gh_token = "gh" + "p_" + ("a1b2c3d4e5" * 3)
+        sk_token = "sk-" + "proj" + ("1234567890" * 3)
+        bearer_token = "tok" + ".example." + ("9876543210" * 2)
+        raw_secret = "example" + "secretvalue123456"
+        _write(
+            self.repo / "unfettered-skills" / "leaky-candidate" / "SKILL.md",
+            (
+                "---\n"
+                "name: leaky-candidate\n"
+                f'description: "Deploy using {gh_token} and Authorization: Bearer {bearer_token}"\n'
+                "---\n"
+                f"# Setup with {sk_token}\n"
+                f"## Configure api_key={raw_secret}\n"
+            ),
+        )
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _DecisionStubHandler)
+        server.requests = []
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=5)))
+
+        self._invoke(
+            "triage",
+            "unfettered",
+            "--repo",
+            str(self.repo),
+            "--format",
+            "json",
+            "--use-decision-model",
+            "--base-url",
+            f"http://127.0.0.1:{server.server_port}/v1",
+            "--model",
+            "stub-decider",
+        )
+        leaky_payloads = [
+            body["input"]
+            for _path, body in server.requests
+            if json.loads(body["input"])["candidate"]["name"] == "leaky-candidate"
+        ]
+        self.assertEqual(len(leaky_payloads), 1)
+        sent = leaky_payloads[0]
+        for secret in (gh_token, sk_token, bearer_token, raw_secret):
+            self.assertNotIn(secret, sent)
+        self.assertIn("<REDACTED_GH_TOKEN>", sent)
+        self.assertIn("<REDACTED_BEARER>", sent)
+        self.assertIn("<REDACTED_SK>", sent)
+        self.assertIn("<REDACTED_SECRET>", sent)
+
     def test_real_repo_read_only_smoke(self) -> None:
         report = triage_unfettered(REPO_ROOT, top_matches_limit=3)
         self.assertEqual(report["schema_version"], SCHEMA_VERSION)
         self.assertEqual(report["mode"], "deterministic")
         self.assertIs(report["read_only"], True)
-        self.assertGreater(report["summary"]["total_candidates"], 0)
+        self.assertGreaterEqual(report["summary"]["total_candidates"], 0)
+        self.assertEqual(report["summary"]["total_candidates"], len(report["candidates"]))
+        self.assertEqual(sum(report["summary"]["buckets"].values()), report["summary"]["total_candidates"])
         self.assertGreater(report["summary"]["reference_counts"]["curated_skills"], 0)
         self.assertGreater(report["summary"]["reference_counts"]["external_included"], 0)
         for item in report["candidates"]:

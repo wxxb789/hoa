@@ -124,7 +124,9 @@ def visible_catalog_rows(*, include_external: bool = True) -> list[tuple[str, st
         if "repo-only" in targets:
             continue
         skill_md = ROOT / row["path"] / "SKILL.md"
-        _, fields = sm.parse_frontmatter(skill_md.read_text(encoding="utf-8"), allow_bom=True)
+        _, fields = sm.parse_frontmatter(
+            skill_md.read_text(encoding="utf-8"), allow_bom=True, allow_trailing_whitespace=True
+        )
         if not isinstance(fields, dict) or fields.get("disable-model-invocation") is True:
             continue
         rows.append((row["name"], "skill", str(fields["description"]).strip()))
@@ -357,6 +359,8 @@ def main(argv=None) -> int:
         parser.error("--force only applies with --record")
     if args.record and args.limit:
         parser.error("--record needs the full case set; drop --limit")
+    if args.record and not args.include_external:
+        parser.error("--record needs the full catalog and case set; drop --no-include-external")
 
     try:
         endpoint = resolve_settings(args)
@@ -378,13 +382,25 @@ def main(argv=None) -> int:
         print(f"judge_trigger_evals: cannot read trigger-cases.json: {error}",
               file=sys.stderr)
         return 1
+    catalog = catalog_text(include_external=args.include_external)
+    catalog_names = set(catalog_choices(catalog)) - {gate.NO_MATCH}
+    skipped_cases: list[dict] = []
+    if not args.include_external:
+        cases, skipped_cases = gate.filter_cases_for_catalog(cases, catalog_names)
+        if skipped_cases:
+            print(
+                f"judge_trigger_evals: skipped {len(skipped_cases)} external-target case(s) "
+                "in HOA-only mode",
+                file=sys.stderr,
+            )
     if args.limit:
         cases = cases[: args.limit]
     if not cases:
         print("judge_trigger_evals: no cases to judge", file=sys.stderr)
         return 1
-    catalog = catalog_text(include_external=args.include_external)
-    catalog_names = set(catalog_choices(catalog)) - {gate.NO_MATCH}
+    if args.record and skipped_cases:
+        print("judge_trigger_evals: cannot --record a filtered/partial case set", file=sys.stderr)
+        return 2
 
     def run_case(case: dict) -> dict:
         try:

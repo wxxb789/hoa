@@ -14,6 +14,7 @@ import yaml
 
 from ..config import Endpoint
 from ..decisions.client import evaluate_batch
+from ..history.redact import redact_text
 
 SCHEMA_VERSION = 1
 BUCKETS = ("promote", "harvest-merge", "superseded")
@@ -294,18 +295,37 @@ def _git_last_modified_map(repo_root: Path, subdir: str = "unfettered-skills") -
     return dates
 
 
+def _is_within_dir(path: Path, root: Path) -> bool:
+    try:
+        return path.resolve(strict=True).is_relative_to(root)
+    except OSError:
+        return False
+
+
+def _sanitize_for_model(text: str) -> str:
+    return redact_text(text)
+
+
 def load_unfettered_candidates(repo_root: Path) -> list[SkillDoc]:
     """Read-only scan of unfettered-skills/<name>/SKILL.md."""
     landing = repo_root / "unfettered-skills"
     if not landing.is_dir():
         return []
+    resolved_root = repo_root.resolve()
+    if not _is_within_dir(landing, resolved_root):
+        return []
+    resolved_landing = landing.resolve(strict=True)
     modified_dates = _git_last_modified_map(repo_root, "unfettered-skills")
     candidates: list[SkillDoc] = []
     for entry in sorted(landing.iterdir(), key=lambda p: p.name):
-        if not entry.is_dir() or entry.name.startswith("."):
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        if not _is_within_dir(entry, resolved_landing):
             continue
         skill_md = entry / "SKILL.md"
         if not skill_md.is_file():
+            continue
+        if not _is_within_dir(skill_md, resolved_landing):
             continue
         candidates.append(
             _load_skill_doc(
@@ -559,19 +579,30 @@ def triage_unfettered(
     mode = "deterministic"
     if endpoint is not None and entries:
         mode = "decision-model"
-        states = [
-            {
-                "candidate": {
-                    "name": entry["name"],
-                    "description": next(c.description for c in candidates if c.name == entry["name"]),
-                    "headings": list(next(c.headings for c in candidates if c.name == entry["name"])[:12]),
-                    "signals": entry["signals"],
-                },
-                "deterministic_bucket": entry["deterministic_bucket"],
-                "top_matches": entry["top_matches"],
-            }
-            for entry in entries
-        ]
+        candidates_by_name = {c.name: c for c in candidates}
+        states = []
+        for entry in entries:
+            cand = candidates_by_name[entry["name"]]
+            states.append(
+                {
+                    "candidate": {
+                        "name": _sanitize_for_model(entry["name"]),
+                        "description": _sanitize_for_model(cand.description),
+                        "headings": [_sanitize_for_model(h) for h in cand.headings[:12]],
+                        "signals": entry["signals"],
+                    },
+                    "deterministic_bucket": entry["deterministic_bucket"],
+                    "top_matches": [
+                        {
+                            **match,
+                            "name": _sanitize_for_model(match["name"]),
+                            "source": _sanitize_for_model(match["source"]),
+                            "path": _sanitize_for_model(match["path"]),
+                        }
+                        for match in entry["top_matches"]
+                    ],
+                }
+            )
         results = evaluate_batch(
             endpoint.base_url,
             endpoint.model,

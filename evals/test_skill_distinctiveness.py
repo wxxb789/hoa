@@ -242,3 +242,50 @@ def test_legacy_distinctiveness_env_warns_and_primary_overrides(tmp_path, monkey
     monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_API_KEY", "primary-key")
     url, model, key = distinct.llm_config(args)
     assert (url, model, key) == ("https://primary.invalid/v1/chat/completions", "primary-model", "primary-key")
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://example.invalid:0/v1",
+        "http://127.0.0.1:0/v1",
+        "https://example.invalid:65536/v1",
+        "https://example.invalid:99999/v1",
+        "https://example.invalid:abc/v1",
+    ],
+)
+def test_llm_config_rejects_invalid_url_ports(tmp_path, monkeypatch, bad_url):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for prefix in ("HOA_EVALS_DISTINCTIVENESS_", "DISTINCTIVENESS_"):
+        for suffix in ("BASE_URL", "MODEL", "API_KEY"):
+            monkeypatch.delenv(f"{prefix}{suffix}", raising=False)
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_BASE_URL", bad_url)
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_MODEL", "test-model")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_API_KEY", "test-key")
+    args = type("Args", (), {"pi_provider": None, "pi_models": None})()
+    with pytest.raises(ValueError, match="port"):
+        distinct.llm_config(args)
+
+
+def test_llm_config_accepts_valid_url_port(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for prefix in ("HOA_EVALS_DISTINCTIVENESS_", "DISTINCTIVENESS_"):
+        for suffix in ("BASE_URL", "MODEL", "API_KEY"):
+            monkeypatch.delenv(f"{prefix}{suffix}", raising=False)
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_BASE_URL", "https://example.invalid:8443/v1")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_MODEL", "test-model")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_API_KEY", "test-key")
+    args = type("Args", (), {"pi_provider": None, "pi_models": None})()
+    url, model, key = distinct.llm_config(args)
+    assert (url, model, key) == ("https://example.invalid:8443/v1/chat/completions", "test-model", "test-key")
+
+
+def test_load_catalog_accepts_trailing_whitespace_on_frontmatter_delimiters(tmp_path):
+    skill_dir = tmp_path / "skills" / "category" / "alpha"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---  \t\nname: alpha\ndescription: trailing delimiter whitespace\n---\t  \n# Alpha\n",
+        encoding="utf-8",
+    )
+    catalog = distinct.load_catalog(tmp_path / "skills", None, flat=False)
+    assert catalog["alpha"]["description"] == "trailing delimiter whitespace"
