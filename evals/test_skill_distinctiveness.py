@@ -280,6 +280,32 @@ def test_llm_config_accepts_valid_url_port(tmp_path, monkeypatch):
     assert (url, model, key) == ("https://example.invalid:8443/v1/chat/completions", "test-model", "test-key")
 
 
+@pytest.mark.parametrize(
+    ("raw_url", "expected_url"),
+    [
+        ("http://127.0.0.1:4141", "http://127.0.0.1:4141/v1/chat/completions"),
+        ("http://127.0.0.1:4141/", "http://127.0.0.1:4141/v1/chat/completions"),
+        ("http://127.0.0.1:4141/v1", "http://127.0.0.1:4141/v1/chat/completions"),
+        ("http://127.0.0.1:4141/v1/", "http://127.0.0.1:4141/v1/chat/completions"),
+        ("http://127.0.0.1:4141/chat/completions", "http://127.0.0.1:4141/chat/completions"),
+        ("http://127.0.0.1:4141/chat/completions/", "http://127.0.0.1:4141/chat/completions"),
+        ("http://127.0.0.1:4141/proxy/chat/completions", "http://127.0.0.1:4141/proxy/chat/completions"),
+        ("http://127.0.0.1:4141/v1/chat/completions", "http://127.0.0.1:4141/v1/chat/completions"),
+    ],
+)
+def test_llm_config_endpoint_url_normalization(tmp_path, monkeypatch, raw_url, expected_url):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for prefix in ("HOA_EVALS_DISTINCTIVENESS_", "DISTINCTIVENESS_"):
+        for suffix in ("BASE_URL", "MODEL", "API_KEY"):
+            monkeypatch.delenv(f"{prefix}{suffix}", raising=False)
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_BASE_URL", raw_url)
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_MODEL", "test-model")
+    monkeypatch.setenv("HOA_EVALS_DISTINCTIVENESS_API_KEY", "test-key")
+    args = type("Args", (), {"pi_provider": None, "pi_models": None})()
+    url, model, key = distinct.llm_config(args)
+    assert (url, model, key) == (expected_url, "test-model", "test-key")
+
+
 def test_load_catalog_accepts_trailing_whitespace_on_frontmatter_delimiters(tmp_path):
     skill_dir = tmp_path / "skills" / "category" / "alpha"
     skill_dir.mkdir(parents=True)

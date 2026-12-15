@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import subprocess
@@ -28,6 +29,35 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,4}\s+(.+?)\s*#*\s*$")
 _TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+")
+_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~@-])"
+    r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*"
+    r"\.[A-Za-z]{2,}(?![A-Za-z0-9_-])"
+)
+_HOME_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9._-])"
+    r"(?:"
+    r"/(?:home|Users)/[^\\/\s\"'<>`]+(?:[\\/][^\\/\s\"'<>`]+)*"
+    r"|"
+    r"(?i:[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s\"'<>`]+(?:[\\/][^\\/\s\"'<>`]+)*)"
+    r")"
+)
+_EXTRA_CRED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{20,}(?![A-Za-z0-9_-])"), "<REDACTED_TOKEN>"),
+    (re.compile(r"(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_-])"), "<REDACTED_AWS_KEY>"),
+    (re.compile(r"(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_)[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])"), "<REDACTED_KEY>"),
+    (re.compile(r"(?i)(https?://)[^/\s:@\"'<>]+:[^/\s@\"'<>]+@"), r"\1<REDACTED_CREDS>@"),
+)
+_IPV4_RE = re.compile(r"(?<![0-9A-Za-z_.-])((?:\d{1,3}\.){3}\d{1,3})(?::[0-9]{1,5})?(?![0-9A-Za-z_:.-])")
+_PRIVATE_IPV4_NETS = (
+    ipaddress.ip_network((10 << 24, 8)),
+    ipaddress.ip_network(((172 << 24) | (16 << 16), 12)),
+    ipaddress.ip_network(((192 << 24) | (168 << 16), 16)),
+)
+_SSH_HOST_RE = re.compile(
+    r"(?<![A-Za-z0-9._-])(?:[A-Za-z0-9._-]+@[A-Za-z0-9.-]+(?:\.local|\.internal|\.lan|\.home|\.corp)\b)"
+)
 _STOPWORDS = frozenset(
     {
         "a",
@@ -303,7 +333,27 @@ def _is_within_dir(path: Path, root: Path) -> bool:
 
 
 def _sanitize_for_model(text: str) -> str:
-    return redact_text(text)
+    """Scrub secrets, emails, home paths, private IPs, and host identifiers before model calls."""
+    if not text:
+        return ""
+    out = redact_text(text)
+    for pattern, repl in _EXTRA_CRED_PATTERNS:
+        out = pattern.sub(repl, out)
+    out = _HOME_PATH_RE.sub("<REDACTED_HOME_PATH>", out)
+    out = _SSH_HOST_RE.sub("<REDACTED_HOST>", out)
+    out = _EMAIL_RE.sub("<REDACTED_EMAIL>", out)
+
+    def _scrub_private_ip(match: re.Match[str]) -> str:
+        try:
+            addr = ipaddress.ip_address(match.group(1))
+        except ValueError:
+            return match.group(0)
+        if any(addr in net for net in _PRIVATE_IPV4_NETS):
+            return "<REDACTED_PRIVATE_IP>"
+        return match.group(0)
+
+    out = _IPV4_RE.sub(_scrub_private_ip, out)
+    return out
 
 
 def load_unfettered_candidates(repo_root: Path) -> list[SkillDoc]:

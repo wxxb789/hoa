@@ -443,15 +443,22 @@ class TriageUnfetteredTests(unittest.TestCase):
         sk_token = "sk-" + "proj" + ("1234567890" * 3)
         bearer_token = "tok" + ".example." + ("9876543210" * 2)
         raw_secret = "example" + "secretvalue123456"
+        email_addr = "operator.person@" + "private-domain.org"
+        unix_home = "/home/" + "alice/projects/secret-app"
+        win_home = r"C:\Users\bob\Documents\private.txt"
+        private_ip = "192." + "168.42.17:8080"
         _write(
             self.repo / "unfettered-skills" / "leaky-candidate" / "SKILL.md",
             (
                 "---\n"
                 "name: leaky-candidate\n"
-                f'description: "Deploy using {gh_token} and Authorization: Bearer {bearer_token}"\n'
+                f'description: "Deploy using {gh_token}, contact {email_addr}, and Authorization: Bearer {bearer_token}"\n'
                 "---\n"
                 f"# Setup with {sk_token}\n"
                 f"## Configure api_key={raw_secret}\n"
+                f"## Local unix path {unix_home}\n"
+                f"## Local win path {win_home}\n"
+                f"## Relay host {private_ip}\n"
             ),
         )
         server = ThreadingHTTPServer(("127.0.0.1", 0), _DecisionStubHandler)
@@ -480,12 +487,17 @@ class TriageUnfetteredTests(unittest.TestCase):
         ]
         self.assertEqual(len(leaky_payloads), 1)
         sent = leaky_payloads[0]
-        for secret in (gh_token, sk_token, bearer_token, raw_secret):
+        for secret in (gh_token, sk_token, bearer_token, raw_secret, email_addr, unix_home, win_home, "192.168.42.17"):
             self.assertNotIn(secret, sent)
+        self.assertNotIn("alice", sent)
+        self.assertNotIn("bob", sent)
         self.assertIn("<REDACTED_GH_TOKEN>", sent)
         self.assertIn("<REDACTED_BEARER>", sent)
         self.assertIn("<REDACTED_SK>", sent)
         self.assertIn("<REDACTED_SECRET>", sent)
+        self.assertIn("<REDACTED_EMAIL>", sent)
+        self.assertIn("<REDACTED_HOME_PATH>", sent)
+        self.assertIn("<REDACTED_PRIVATE_IP>", sent)
 
     def test_real_repo_read_only_smoke(self) -> None:
         report = triage_unfettered(REPO_ROOT, top_matches_limit=3)

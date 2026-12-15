@@ -305,10 +305,19 @@ def validate_cases(
     catalog = _catalog_names(include_external=include_external, root=root)
     repo_only = repo_only_artifact_names(root=root)
     routable_hoa = visible_routable_hoa_skill_names(root=root)
+    all_external = {name for name, _, _ in external_catalog_rows(root=root)} if not include_external else set()
+    raw_cases = data["cases"]
+    if not include_external:
+        valid_dicts = [case for case in raw_cases if isinstance(case, dict)]
+        non_dicts = [case for case in raw_cases if not isinstance(case, dict)]
+        eligible, _skipped = filter_cases_for_catalog(valid_dicts, catalog)
+        cases_to_validate = [*eligible, *non_dicts]
+    else:
+        cases_to_validate = raw_cases
     covered_targets: set[str] = set()
     seen_ids: set[str] = set()
 
-    for i, case in enumerate(data["cases"]):
+    for i, case in enumerate(cases_to_validate):
         where = f"case[{i}]"
         if not isinstance(case, dict):
             errors.append(f"{where}: case must be an object")
@@ -350,7 +359,11 @@ def validate_cases(
                 errors.append(
                     f"{where} ({cid}): distractors name repo-only library docs: {repo_only_distractors}"
                 )
-            unknown = [v for v in distractors if v not in catalog and v not in repo_only]
+            unknown = [
+                v
+                for v in distractors
+                if v not in catalog and v not in repo_only and v not in all_external
+            ]
             if unknown:
                 errors.append(
                     f"{where} ({cid}): distractors name unknown/non-visible artifacts: {unknown}"
@@ -382,6 +395,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"run_trigger_evals: unreadable trigger-cases.json: {exc}", file=sys.stderr)
         return 1
 
+    raw_cases = data.get("cases") if isinstance(data, dict) else None
+    active_cases = raw_cases if isinstance(raw_cases, list) else []
+    skipped_cases: list[dict] = []
+    if not args.include_external and isinstance(raw_cases, list):
+        hoa_catalog = _catalog_names(include_external=False, root=ROOT)
+        active_cases, skipped_cases = filter_cases_for_catalog(
+            [case for case in raw_cases if isinstance(case, dict)],
+            hoa_catalog,
+        )
+        if skipped_cases:
+            print(
+                f"run_trigger_evals: skipped {len(skipped_cases)} external-target case(s) "
+                "in HOA-only mode",
+                file=sys.stderr,
+            )
     errors, catalog = validate_cases(data, root=ROOT, include_external=args.include_external)
     if errors:
         for error in errors:
@@ -393,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         print(f"run_trigger_evals: {error}", file=sys.stderr)
         return 1
-    if record is not None:
+    if record is not None and args.include_external:
         errors = baseline_errors(data["cases"], record, catalog)
         if errors:
             for error in errors:
@@ -401,11 +429,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         baseline = (f"; baseline consistent ({record['passed']}/{record['total']} passed, "
                     f"model {record['model']}, {record['generated_at']})")
+    elif record is not None:
+        baseline = "; baseline check skipped in HOA-only mode"
     else:
         baseline = "; no baseline recorded yet (judge_trigger_evals.py --record)"
 
     hoa_count = len(visible_routable_hoa_skill_names(root=ROOT))
-    print(f"PASS: {len(data['cases'])} trigger cases valid "
+    print(f"PASS: {len(active_cases)} trigger cases valid "
           f"({hoa_count}/{hoa_count} visible HOA skills covered; "
           f"{len(catalog)} runtime catalog skills; {NO_MATCH!r} allowed in must_pick){baseline}")
     return 0

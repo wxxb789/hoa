@@ -175,6 +175,14 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _distinctiveness_chat_url(base_url: str) -> str:
+    """Preserve explicit /chat/completions paths; normalize bare or versioned base URLs."""
+    parsed = urlsplit(base_url)
+    if parsed.path.rstrip("/").endswith("/chat/completions"):
+        return parsed._replace(path=parsed.path.rstrip("/")).geturl()
+    return chat_completions_url(base_url)
+
+
 def llm_config(args):
     env = dict(os.environ)
     fallback_prefixes = [LEGACY_ENV_PREFIX]
@@ -232,7 +240,7 @@ def llm_config(args):
         raise ValueError("HOA_EVALS_DISTINCTIVENESS_BASE_URL must not use port 0")
     if endpoint.api_key is not None and not re.fullmatch(r"[!-~]+", endpoint.api_key):
         raise ValueError("HOA_EVALS_DISTINCTIVENESS_API_KEY must be printable ASCII without whitespace")
-    return chat_completions_url(endpoint.base_url), endpoint.model, endpoint.api_key
+    return _distinctiveness_chat_url(endpoint.base_url), endpoint.model, endpoint.api_key
 
 
 def parse_ranking(data, visible, backups):

@@ -918,6 +918,32 @@ class CombinedCatalogTests(unittest.TestCase):
         self.assertIn("--no-include-external", rec.stderr)
         self.assertEqual(len(stub.requests), before_requests)
 
+    def test_static_run_trigger_evals_hoa_only_filters_external_cases_and_exits_zero(self) -> None:
+        cases = _cases()
+        hoa_names = {name for name, _, _ in judge.visible_catalog_rows(include_external=False)}
+        eligible, skipped = gate.filter_cases_for_catalog(cases, hoa_names)
+        self.assertTrue(skipped, "expected external-target cases to exist in trigger-cases.json")
+
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        errors, catalog = gate.validate_cases(data, root=ROOT, include_external=False)
+        self.assertEqual(errors, [])
+        self.assertEqual(catalog, hoa_names)
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = gate.main(["--no-include-external"])
+        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertIn(f"PASS: {len(eligible)} trigger cases valid", stdout.getvalue())
+        self.assertIn(f"skipped {len(skipped)} external-target case(s)", stderr.getvalue())
+
+        # Unknown non-external distractors must still be rejected in HOA-only mode.
+        bad = {
+            **data,
+            "cases": [{**eligible[0], "distractors": ["totally-unknown-skill"]}],
+        }
+        bad_errors, _ = gate.validate_cases(bad, root=ROOT, include_external=False, require_full_hoa_coverage=False)
+        self.assertTrue(any("totally-unknown-skill" in err for err in bad_errors), bad_errors)
+
     def test_frontmatter_parser_accepts_trailing_spaces_and_tabs_when_enabled(self) -> None:
         text = "---  \t\nname: demo\ndescription: Handles trailing delimiter whitespace.\n---\t  \n# Body\n"
         _, fields = judge.sm.parse_frontmatter(text, allow_bom=True, allow_trailing_whitespace=True)
