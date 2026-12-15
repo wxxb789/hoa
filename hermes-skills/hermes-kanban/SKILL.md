@@ -1,11 +1,8 @@
 ---
 name: hermes-kanban
-description: >-
-  Run a persistent Hermes Kanban board with multiple cards, owners, dependencies and worker
-  profiles. When heterogeneous tasks span turns or a card stalls, dispatch independent lanes, review
-  their results and recover or reassign blocked work. Not for one isolated coding CLI handoff.
+description: Run a persistent Hermes Kanban board with worker profiles.
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "work-management,software-development"
   targets: "hermes"
   summary: "multi-card board work: decomposition, parallel dispatch, review gates, stuck-card recovery"

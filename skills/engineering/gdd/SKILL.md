@@ -1,11 +1,8 @@
 ---
 name: gdd
-description: >-
-  Take a written repo goal through fresh authoring stages, PR review, gates and authorized merge, or
-  resume a saved ledger. Also run a bounded CLI handoff in an isolated worktree and verify changes
-  before integration. Not for one-line edits or ad-hoc exploration without acceptance criteria.
+description: Take a repo goal through GDD stages to authorized merge.
 metadata:
-  revision: "51"
+  revision: "52"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"

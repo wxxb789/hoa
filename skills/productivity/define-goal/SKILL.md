@@ -1,12 +1,8 @@
 ---
 name: define-goal
-description: >-
-  Break an ambitious direction into numbered goal-prompt files or revise the next milestone after a
-  result ships. For a sequence of outcomes, make the first demonstrable within a feedback window,
-  leave later ones provisional and let the receiving agent choose implementation. Not for
-  spec-convergence.
+description: Break a direction into numbered goal-prompt files.
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "preserve ambitious intent in numbered goal files, with clear near-term and provisional later outcomes, not implementation plans"

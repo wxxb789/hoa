@@ -1,12 +1,8 @@
 ---
 name: hermes-runtime-repairs
-description: >-
-  Fix a generated Hermes wrapper, cron routine or profile at its repository-owned template or
-  generator. When a patch is in Git but the running job is stale, check the staged output,
-  materialize it through the owning repo and read back the authorized deployment. Not for
-  hermes-updates.
+description: Fix generated Hermes wrappers, cron routines or profiles.
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development,work-management"
   targets: "hermes"
   summary: "repair the template/generator, prove the staged artifact, then deploy and read back the live runtime"

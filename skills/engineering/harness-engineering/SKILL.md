@@ -1,11 +1,8 @@
 ---
 name: harness-engineering
-description: >-
-  Refactor a repo's watchdogs, drift checkers or cron scripts into self-contained modules and a thin
-  runner. When maintenance scripts sprawl or checks multiply, consolidate duplicate machinery and
-  tie each check to an owner decision. Not for agent-harness-settings-parity.
+description: Use when watchdogs or drift checkers sprawl; consolidate.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "restructure and design harness scripts: self-containment, obligations bound to owner decisions, pure checks plus one thin runner, net-negative line budget"

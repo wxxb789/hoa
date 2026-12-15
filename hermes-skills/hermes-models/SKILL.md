@@ -1,12 +1,8 @@
 ---
 name: hermes-models
-description: >-
-  Configure Hermes model providers, relay endpoints and pins for interactive sessions, delegation or
-  profiles. When a profile uses the wrong API key, a model returns 404, or reasoning effort, vision
-  or image generation is wrong, verify the effective route with a real request and session record.
-  Not for hermes-updates.
+description: Configure Hermes providers, models, pins and routing.
 metadata:
-  revision: "12"
+  revision: "13"
   areas: "software-development"
   targets: "hermes"
   summary: "configure Hermes providers, transports and routing; prove every route with live signals, not `config get`"

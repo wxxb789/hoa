@@ -1,11 +1,8 @@
 ---
 name: hoa-skill-port
-description: >-
-  Port a private runtime skill to a shared repository and make that package canonical. When home
-  paths, personal identifiers, model IDs or a vendor CLI prevent reuse, externalize them into
-  configuration or adapter contracts and validate before publication. Not for hoa-skill-curate.
+description: Port a private runtime skill into a shared repository.
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "make a shared repo canonical for a private skill: externalize environment values, verify destination gates, and separate live swap from publication"

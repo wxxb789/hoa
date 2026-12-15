@@ -1,12 +1,8 @@
 ---
 name: writing
-description: >-
-  Draft or revise a technical blog post, paper, tutorial, changelog, X thread, Reddit, Xiaohongshu
-  or WeChat piece. When adapting release notes or other material for a new readership, find the
-  point worth publishing, follow the channel's conventions and remove stock AI phrasing. Not for
-  contract-bound-deliverables.
+description: Draft or revise a technical post for the target channel.
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "work-management,self-management"
   targets: "runtime-agnostic"
   summary: "draft and verify publishable prose for its audience and channel; use style measurements as diagnostics, not quotas"

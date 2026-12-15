@@ -1,11 +1,8 @@
 ---
 name: evidence-backed-analytical-writing
-description: >-
-  Draft a Chinese policy brief, capability assessment or technical analysis backed by retrieved
-  sources. When figures carry the argument, map claims to dated evidence, distinguish inventory from
-  orders or estimates, and explain mechanisms and limitations. Not for evidence-boundary-discipline.
+description: Draft a sourced Chinese policy brief or capability analysis.
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "evidence map plus a claim → evidence → mechanism → limitation spine for Chinese analytical reports; recency window, status ladder, negative findings"

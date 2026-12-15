@@ -1,12 +1,9 @@
 ---
 name: hermes-models-cutover
-description: >-
-  Cut over a Hermes fleet during provider outages, retirements or restores, or swap a model ID
-  within one provider. Inventory live routes, migrate generated bindings and harnesses,
-  prove the new routes, and keep rollback available.
+description: Cut over Hermes fleet provider routes with rollback.
 disable-model-invocation: true
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development"
   targets: "hermes"
   summary: "cut over provider routes across Hermes homes and harnesses with live proof and rollback"

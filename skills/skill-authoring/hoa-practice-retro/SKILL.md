@@ -1,13 +1,9 @@
 ---
 name: hoa-practice-retro
-description: >-
-  Periodic retro on the owner's engineering practice across repos and agent sessions: evidence-cited
-  habits to stop, decisions never executed, unknown unknowns, and recurring work worth a skill. Use
-  when asked for a self-retro across repos. Not for single-session cleanup or one repo's machinery
-  (suggest the user run hoa-repo-reckoning).
+description: Retro the owner's engineering practice from repo evidence.
 disable-model-invocation: true
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "self-management,work-management"
   targets: "runtime-agnostic"
   summary: "periodic retro on the owner's own engineering practice across repos, sessions and memory: habits to stop, decisions never executed, unknown unknowns, each with two independent origins"

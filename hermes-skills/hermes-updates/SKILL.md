@@ -1,11 +1,8 @@
 ---
 name: hermes-updates
-description: >-
-  Upgrade the Hermes installation itself with a snapshot, the official updater and post-upgrade
-  checks. When an unattended timer goes stale, the release checkout lags, dependency sync fails or
-  the CLI will not start, diagnose the upgrade state. Not for hermes-models.
+description: Upgrade Hermes with a snapshot and post-upgrade checks.
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development"
   targets: "hermes"
   summary: "upgrade a live Hermes install and diagnose drift: snapshot, official updater, post-check, failure index"
