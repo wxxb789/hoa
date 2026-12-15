@@ -289,6 +289,11 @@ winner.
   reports B ≈ A means the version change is *not proven to help* — do not merge on faith and do not rerun
   until the number looks good; either weaken the claim to what the data supports or build a sharper
   instrument.
+- **The incumbent is a real arm, not a formality — an instruction/identity rewrite usually loses the
+  criteria that matter.** A slimmer replacement tends to regress proof/boundary and format-stability while
+  winning on length, so adopt a replacement only on a proven win and keep the incumbent otherwise; when a
+  replacement loses, try an **additive** variant (new content layered onto the intact incumbent) as the
+  next arm B and re-test it against the same arm A.
 - Do the scoring, flip bookkeeping and invalid-cell count in one idempotent script, never by hand —
   recipe, file layout and the `pi` invocation in `references/blind-ab-eval.md`.
 

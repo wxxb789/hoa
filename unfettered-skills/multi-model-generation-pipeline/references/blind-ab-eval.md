@@ -40,8 +40,20 @@ reproducible.
 - Strong, cross-family judge (a deepseek generator is judged by e.g. `gpt-6.2-sol` through the configured relay); ask
   for per-criterion 0-5, a winner, and a quoted reason.
 - Skip any item whose A or B side is missing or under-minimum — never judge empties.
-- Extract the JSON with a regex over the whole reply and fall back to a parse-fail stub, so one malformed
+-  Extract the JSON with a regex over the whole reply and fall back to a parse-fail stub, so one malformed
   reply does not kill the batch.
+- Ping the judge id's route with one one-word call before the batch: every id belongs to exactly one
+  provider sibling name (a `<provider>` vs `<provider>-chat` pair) and naming the wrong one fails the
+  whole judge pass *after* the generation spend (SKILL.md, "Running one named model").
+
+## Variants and re-runs
+
+- The incumbent version is arm A and the rewrite is arm B; keep arm A byte-identical across variants so
+  every comparison stays anchored to the same baseline.
+- **Parameterize the harness by variant instead of forking it**: an env var picks the arm-B content plus
+  the output dir and report name (`out-<variant>/`, `report-<variant>.md`), so a follow-up question ("does
+  the additive variant beat the incumbent?") reuses the same items, retry logic and judge, and a failed
+  variant's report is not overwritten by the next one.
 
 ## Report
 

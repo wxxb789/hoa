@@ -115,6 +115,11 @@ skills beats a stale doc. State the ranking rule you used in one line so the ord
 
 When the unit being closed has a finished primary task but the conversation accreted other strands:
 
+- **Scope a conditional close to the unit's own acceptance criterion.** "If it's done, close it; otherwise
+  finish it" authorizes *the criterion the unit states*, re-derived item by item — not "everything of this
+  kind currently open". Same-kind work sitting outside that criterion is **another strand**: report it and
+  dispatch it (drain it yourself only when the owner plainly meant the whole class), but neither let it
+  silently block a criterion already met, nor fold it into this close without saying so.
 1. **Lead with the primary task's remainder — and verify it is zero before you say so.** Say it first, or
    unrelated live work makes a finished task read as open and the owner keeps it on their list for nothing.
    Derive the remainder, do not remember it: list the audit/findings ledger's items and match each against
@@ -293,6 +298,15 @@ When the unit being closed has a finished primary task but the conversation accr
   "remaining" overstates what is left and hides the refinement that must happen first; collapsing in-flight
   into "done" hides the merge that has not landed. Give the classes, the count per class, and name what
   releases each blocked class.
+- **"The automated lane will pick it up" is a claim about that lane's filters, not a fact.** Before
+  reporting a backlog as self-healing, read the lane's classifier and its retry cap: any `if <produced
+  already>: continue` branch, or an `--max-attempts`-style counter, parks a class of items **permanently**
+  while the surface only shows "lane is running" (the log stops at `attempts-exhausted`, or the item never
+  reappears). Read its lock semantics too: a lane that holds its lock for the whole batch makes a manual
+  runner that "checks whether one is running and exits" a silent no-op (`nothing to do` in the log when the
+  truth is it never got the lock). Either write the verifiable sentence — who collects it, by what
+  criterion — or take the batch over and finish it; never leave uncovered items inside "something ought to
+  handle this".
 - **Do not answer with a plan.** The sweep's product is the gap list, the classification and one pick;
   a plan smuggled into the answer hides which promises are actually broken.
 
