@@ -1,12 +1,8 @@
 ---
 name: hoa-skill-curate
-description: >-
-  Trace installed skill provenance and upstream freshness using installer receipts and lock records.
-  When an install warns, an imported source goes stale or last week's tasks suggest a skill to
-  reuse, recommend library changes and execute only an owner-confirmed retirement, merge or
-  deletion. Not for hoa-skill-set-audit.
+description: Trace installed skill provenance and upstream freshness.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development,self-management"
   targets: "runtime-agnostic"
   summary: "trace installer provenance, separate content drift from upstream activity, and execute only owner-confirmed library changes"

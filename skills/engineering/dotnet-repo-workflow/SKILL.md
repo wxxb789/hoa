@@ -1,11 +1,8 @@
 ---
 name: dotnet-repo-workflow
-description: >-
-  Build, test and prepare a C# or F# patch for merge through the repository's .NET build script.
-  When the SDK is missing from PATH, a NuGet change touches packages.lock.json, or Roslyn in-memory
-  tests hit CS1061, check those specific failure modes. Not for package-release-verification.
+description: Build, test and prepare a .NET patch for merge.
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "run the repo's own .NET gates, verify locked NuGet restore, and diagnose missing Roslyn compilation references"

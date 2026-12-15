@@ -1,11 +1,8 @@
 ---
 name: hermes-ops-claim-verification
-description: >-
-  Check whether a Hermes cron job really ran, a fix actually landed or a CI or review-bot verdict
-  applies. When a maintenance check is green after manual reruns, find timestamped scheduler output
-  or deployment receipts and recheck the auditor's verdict. Not for report-claim-audit.
+description: Verify a Hermes cron, fix or CI claim against evidence.
 metadata:
-  revision: "5"
+  revision: "6"
   areas: "software-development,work-management"
   targets: "hermes"
   summary: "verify Hermes scheduled-job, repair or deployment claims: find the recording surface, separate manual from scheduled runs, audit the auditor"

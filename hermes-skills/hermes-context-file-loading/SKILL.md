@@ -1,12 +1,8 @@
 ---
 name: hermes-context-file-loading
-description: >-
-  Trace which SOUL.md, AGENTS.md, MEMORY.md or USER.md Hermes loads into the system prompt. When an
-  instruction is ignored, duplicated or put in the wrong layer, check project-file precedence,
-  working directory, subagent inheritance and prompt caching. Not for
-  agent-operating-contract-evolution.
+description: Trace which instruction files Hermes loads into context.
 metadata:
-  revision: "5"
+  revision: "6"
   areas: "software-development"
   targets: "hermes"
   summary: "which Hermes instruction file loads from where, which project file wins, and which prompt tier a rule belongs to"

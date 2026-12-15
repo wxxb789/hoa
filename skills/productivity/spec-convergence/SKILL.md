@@ -1,11 +1,8 @@
 ---
 name: spec-convergence
-description: >-
-  Turn an ambiguous request into an agreed spec before implementation. When scope, exclusions, edge
-  cases or acceptance behavior are undecided, ask fact-backed questions one concern at a time, name
-  the test boundary and confirm the answers before writing. Not for define-goal.
+description: Turn an ambiguous request into an agreed spec first.
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "converge an unclear request into a confirmed spec: one root concern per round, a capped number of questions per round, every question backed by the fact that makes it real, explicit shared-understanding confirmation before writing"

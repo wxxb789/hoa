@@ -1,11 +1,8 @@
 ---
 name: hoa-skill-create
-description: >-
-  Create a new installable skill or evolve or compose an existing one for a defined capability. When
-  packaging a checklist as SKILL.md, correcting a behavior failure or deciding to split, hide or
-  chain entrypoints, validate the package with realistic tasks. Not for hoa-skill-review.
+description: Create or evolve an installable skill for a capability.
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "directly create, evolve or compose a defined skill with focused, risk-scaled validation"

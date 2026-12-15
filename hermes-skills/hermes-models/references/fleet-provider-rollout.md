@@ -49,6 +49,29 @@ hermes chat -m <alias> -q "Reply with exactly: OK" -t clarify --oneshot
 HERMES_HOME="$HERMES_HOME/profiles/<p>" hermes chat --provider <name> -m <model-id> -q "Reply with exactly: OK" -t clarify --oneshot
 ```
 
+## Retiring a model ID across the fleet
+
+An endpoint that stops serving an ID is a retirement, not a 404 to retry. Probe both transports for
+the ID first, then remove every live reference in one pass. Decide first whether this is an upstream
+deprecation or a policy retirement: which surfaces a retired id leaves is `hermes-operations` rule 31.
+
+- **Edit the generator, not the generated homes.** Drop the ID from the catalog generator's model spec
+  and add it to its retired list; the generator computes `advertised | curated_spec − retired`, so a
+  plain "whatever `/v1/models` returns" resurrects or deletes entries the moment the response flaps.
+  Re-run it and confirm the target count.
+- **Sweep every non-catalog reference** — the catalog is only one of them: `model_aliases.<alias>` (a
+  direct alias resolves before the catalog and silently wins), `moa.presets.*.reference_models` and its
+  aggregator, each profile's `model.default`, `~/.omo/omo.jsonc` category lanes, and each harness's own
+  model registry (`~/.pi/agent/models.json`, `~/.omo/agent/models.json`, `~/.omp/agent/models.yml`,
+  opencode, dsh). Grep the retired ID **and** any host-level alias name across all of them; zero hits is
+  the gate, and the grep must cover the cron store and any state file that pins a model.
+- **Keep the lane, swap the model.** A lane that loses its model takes the surviving sibling at the same
+  tier (same provider, same reasoning setting) instead of being dropped or promoted to a different tier.
+- **Record the retirement in the install overlay** (`$HERMES_HOME/LOCAL_OVERRIDES.md`) with the probe
+  evidence (both transports and their status), so a later session does not re-add the ID from a stale note.
+- Verify with the install's key-drift check, a live one-shot on each home whose default changed, and a
+  regenerated config snapshot.
+
 ## Account availability, pins, and fallbacks
 
 - **Derive the live set per account.** Probe `/v1/models` on each configured route, then call each

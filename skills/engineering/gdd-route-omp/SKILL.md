@@ -1,11 +1,8 @@
 ---
 name: gdd-route-omp
-description: >-
-  Launch a detached oh-my-pi/OMP print-mode job so omp -p survives the dispatching session. For long
-  headless tasks or a turn killed midway, set a timeout, poll runner status, inspect the NDJSON
-  event log and resume from the saved session ID. Not for tmux-agent-control.
+description: Launch a detached OMP print-mode job for a GDD stage.
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "software-development,work-management"
   targets: "pi"
   summary: "detached runner for long `omp -p` runs; polled completion, session-id recovery (requires skill `gdd`)"

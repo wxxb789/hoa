@@ -1,12 +1,8 @@
 ---
 name: hermes-models
-description: >-
-  Configure Hermes model providers, relay endpoints and pins for interactive sessions, delegation or
-  profiles. When a profile uses the wrong API key, a model returns 404, or reasoning effort, vision
-  or image generation is wrong, verify the effective route with a real request and session record.
-  Not for hermes-updates.
+description: Configure Hermes providers, models, pins and routing.
 metadata:
-  revision: "12"
+  revision: "13"
   areas: "software-development"
   targets: "hermes"
   summary: "configure Hermes providers, transports and routing; prove every route with live signals, not `config get`"
@@ -60,6 +56,7 @@ Substitute provider keys from your install's `providers:` block.
 | You hear / see | Load |
 |---|---|
 | fleet cutover (including planning, inventory, drift checks and dry runs), or same-provider ID swap at any scope | rule 20 below |
+| 某模型退役/下线（endpoint 不再服务该 ID，或 owner 决定下架） | [fleet provider rollout](references/fleet-provider-rollout.md) → retiring a model ID; rule 20 |
 | 换默认模型 | rules below + [model switching](references/model-switching.md) |
 | 加 provider、某模型 404、`does not support the responses endpoint` | [custom providers](references/custom-providers.md) for provider shape, transport probes and reasoning budgets |
 | 加 alias / 换 endpoint 或 API key / 网关认证失败 | [provider rotation](references/provider-rotation.md) before changing an alias, URL or key; `.env` edits require owner confirmation |
