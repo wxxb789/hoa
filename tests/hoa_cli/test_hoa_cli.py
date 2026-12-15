@@ -300,7 +300,8 @@ class HoaCliTests(unittest.TestCase):
     def test_subcommand_help(self):
         groups = {"decide": (), "history": ("extract", "show"),
                   "mine": ("judge", "filter-spans", "select-survivors", "residuals", "disagreements", "anchor-check", "baseline"),
-                  "hillclimb": ("split", "eval", "eval-holdout", "step", "sample")}
+                  "hillclimb": ("split", "eval", "eval-holdout", "step", "sample"),
+                  "triage": ("unfettered",)}
         for args in [(), *((group,) for group in groups), *((group, leaf) for group, leaves in groups.items() for leaf in leaves)]:
             with self.subTest(args=args), redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exit_code:
                 main([*args, "--help"])

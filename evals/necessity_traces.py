@@ -5,6 +5,7 @@ import os
 import posixpath
 import re
 import tomllib
+import warnings
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -366,9 +367,25 @@ def codex_trace(_args, events, skill_file, workspace, skill_text):
     return result, list(calls.values())
 
 
-PI_ENV_PROVIDER = "HOA_EVAL_PI_PROVIDER"
-PI_ENV_MODEL = "HOA_EVAL_PI_MODEL"
+PI_ENV_PROVIDER = "HOA_EVALS_PI_PROVIDER"
+PI_ENV_MODEL = "HOA_EVALS_PI_MODEL"
+LEGACY_PI_ENV_PROVIDER = "HOA_EVAL_PI_PROVIDER"
+LEGACY_PI_ENV_MODEL = "HOA_EVAL_PI_MODEL"
 PI_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)")
+
+
+def _pi_env(primary: str, legacy: str) -> str:
+    value = (os.environ.get(primary) or "").strip()
+    if value:
+        return value
+    fallback = (os.environ.get(legacy) or "").strip()
+    if fallback:
+        warnings.warn(
+            f"{legacy} is deprecated; use {primary} instead",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+    return fallback
 
 
 def pi_target(provider=None, model=None):
@@ -381,8 +398,8 @@ def pi_target(provider=None, model=None):
     """
     flag_provider = (provider or "").strip()
     flag_model = (model or "").strip()
-    env_provider = (os.environ.get(PI_ENV_PROVIDER) or "").strip()
-    env_model = (os.environ.get(PI_ENV_MODEL) or "").strip()
+    env_provider = _pi_env(PI_ENV_PROVIDER, LEGACY_PI_ENV_PROVIDER)
+    env_model = _pi_env(PI_ENV_MODEL, LEGACY_PI_ENV_MODEL)
     model = flag_model or env_model
     prefix, slash, remainder = (part.strip() for part in model.partition("/"))
     if flag_provider:

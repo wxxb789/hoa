@@ -14,14 +14,25 @@ from statistics import mean
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+import warnings
 
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
 CORPUS = HERE / "distinctiveness"
-sys.path.insert(0, str(HERE.parent / ".harness" / "lib"))
+for _p in (ROOT / ".harness" / "lib", ROOT / "src"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
+import yaml  # noqa: E402
+import skill_metadata as sm  # noqa: E402
 import skill_paths  # noqa: E402
+from hoa_cli import config as hoa_config  # noqa: E402
+from hoa_cli.decisions.client import chat_completions_url  # noqa: E402
 
+DISTINCTIVENESS_SKILL = "evals-distinctiveness"
+LEGACY_ENV_PREFIX = "DISTINCTIVENESS"
+_PI_FALLBACK_PREFIX = "_HOA_DISTINCTIVENESS_PI"
 NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 SEED = 52026
 K1, B = 1.2, 0.75
@@ -42,27 +53,24 @@ def skill_cards(root, flat):
 def load_catalog(root, overrides, flat):
     skills = {}
     for path in skill_cards(root, flat):
-        # hoa uses a plain name, a folded description, and a top-level visibility flag.
-        parts = re.split(r"^---\s*$", path.read_text(encoding="utf-8-sig"), maxsplit=2, flags=re.M)
-        if len(parts) != 3 or parts[0]:
-            raise ValueError(f"{path}: missing frontmatter")
-        front = parts[1]
+        text = path.read_text(encoding="utf-8-sig")
+        try:
+            _, data = sm.parse_frontmatter(text, allow_trailing_whitespace=True)
+        except (ValueError, yaml.YAMLError) as error:
+            raise ValueError(f"{path}: invalid frontmatter: {error}") from None
+        if not isinstance(data, dict):
+            raise ValueError(f"{path}: frontmatter must be a YAML mapping")
         name = path.parent.name
-        if not re.fullmatch(NAME, name) or not re.search(rf"^name: {name}[ \t]*$", front, re.M):
+        if not re.fullmatch(NAME, name) or data.get("name") != name:
             raise ValueError(f"{path}: name must match the skill directory")
-        field = re.search(r"^description: ([^\n]+)((?:\n[ \t]+[^\n]+)*)", front, re.M)
-        if not field:
+        desc = data.get("description")
+        if not isinstance(desc, str) or not desc.strip():
             raise ValueError(f"{path}: missing description")
-        desc, continuation = field.groups()
-        if desc.rstrip() == ">-" and continuation:
-            desc = " ".join(line.strip() for line in continuation.splitlines() if line.strip())
-        elif continuation or desc.startswith((">", "|", '"', "'")) or not desc.strip():
-            raise ValueError(f"{path}: description must be plain text or use hoa's >- format")
-        hidden = bool(re.search(r"^disable-model-invocation: true[ \t]*(?:#.*)?$", front, re.M))
+        hidden = data.get("disable-model-invocation") is True
         if name in skills:
             raise ValueError(f"{root}: duplicate skill name {name!r}: "
                              f"{skills[name]['path']} and {path}")
-        skills[name] = dict(description=desc, hidden=hidden, path=path.as_posix())
+        skills[name] = dict(description=desc.strip(), hidden=hidden, path=path.as_posix())
     if not skills:
         raise ValueError(f"{root}: no skill cards found")
     if overrides:
@@ -167,47 +175,72 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _distinctiveness_chat_url(base_url: str) -> str:
+    """Preserve explicit /chat/completions paths; normalize bare or versioned base URLs."""
+    parsed = urlsplit(base_url)
+    if parsed.path.rstrip("/").endswith("/chat/completions"):
+        return parsed._replace(path=parsed.path.rstrip("/")).geturl()
+    return chat_completions_url(base_url)
+
+
 def llm_config(args):
-    base, model, key = (os.environ.get("DISTINCTIVENESS_" + suffix) for suffix in
-                        ("BASE_URL", "MODEL", "API_KEY"))
+    env = dict(os.environ)
+    fallback_prefixes = [LEGACY_ENV_PREFIX]
     if args.pi_provider:
         try:
             provider = json.loads(args.pi_models.read_text(encoding="utf-8-sig"))["providers"][args.pi_provider]
-            base = base or provider.get("baseUrl")
+            pi_base = provider.get("baseUrl")
             models = provider.get("models", [])
-            if not model and len(models) == 1:
-                model = models[0]["id"]
-            if not key:
-                key = provider.get("apiKey")
-                if isinstance(key, str):
-                    ref = re.fullmatch(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)", key)
-                    if ref:
-                        key = os.environ.get(ref[1] or ref[2])
-                    elif key.startswith(("!", "$")):
-                        key = None
-                    elif key.isidentifier():
-                        key = os.environ.get(key, key)
+            pi_model = models[0]["id"] if len(models) == 1 else None
+            pi_key = provider.get("apiKey")
+            if isinstance(pi_key, str):
+                ref = re.fullmatch(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)", pi_key)
+                if ref:
+                    pi_key = os.environ.get(ref[1] or ref[2])
+                elif pi_key.startswith(("!", "$")):
+                    pi_key = None
+                elif pi_key.isidentifier():
+                    pi_key = os.environ.get(pi_key, pi_key)
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             raise ValueError("Cannot read the selected provider from --pi-models") from None
-    if not isinstance(base, str) or not base.strip():
-        raise ValueError("Set DISTINCTIVENESS_BASE_URL or the Pi provider's baseUrl")
-    if not isinstance(model, str) or not model.strip():
-        raise ValueError("Set DISTINCTIVENESS_MODEL or select a Pi provider with exactly one model")
-    if not isinstance(key, str) or not key or not re.fullmatch(r"[!-~]+", key):
-        raise ValueError("Set DISTINCTIVENESS_API_KEY or a valid Pi provider apiKey")
+        if isinstance(pi_base, str) and pi_base.strip():
+            env[f"{_PI_FALLBACK_PREFIX}_BASE_URL"] = pi_base.strip()
+        if isinstance(pi_model, str) and pi_model.strip():
+            env[f"{_PI_FALLBACK_PREFIX}_MODEL"] = pi_model.strip()
+        if isinstance(pi_key, str) and pi_key:
+            env[f"{_PI_FALLBACK_PREFIX}_API_KEY"] = pi_key
+        fallback_prefixes.append(_PI_FALLBACK_PREFIX)
     try:
-        parts = urlsplit(base)
-        valid = (parts.scheme in {"http", "https"} and parts.hostname and not parts.username
-                 and parts.password is None and not parts.query and not parts.fragment and parts.port != 0
-                 and not any(c.isspace() for c in base))
+        endpoint = hoa_config.resolve_endpoint(
+            DISTINCTIVENESS_SKILL,
+            fallback_prefixes=tuple(fallback_prefixes),
+            shared=False,
+            default_api="chat-completions",
+            env=env,
+        )
+    except hoa_config.ConfigError as error:
+        raise ValueError(str(error)) from None
+    for key_name in ("base_url", "model", "api_key"):
+        src = endpoint.sources.get(key_name)
+        if src and src.source == "env" and src.detail and src.detail.startswith(f"{LEGACY_ENV_PREFIX}_"):
+            warnings.warn(
+                f"{src.detail} is deprecated; use {hoa_config.env_name(DISTINCTIVENESS_SKILL, key_name)} instead",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+    if any(c.isspace() for c in endpoint.base_url):
+        raise ValueError("HOA_EVALS_DISTINCTIVENESS_BASE_URL must not contain whitespace")
+    try:
+        port = urlsplit(endpoint.base_url).port
     except ValueError:
-        valid = False
-    if not valid:
-        raise ValueError("DISTINCTIVENESS_BASE_URL (or Pi baseUrl) must be an HTTP(S) URL without credentials, query, or fragment")
-    url = base.rstrip("/")
-    if not url.endswith("/chat/completions"):
-        url += "/chat/completions"
-    return url, model, key
+        raise ValueError(
+            "HOA_EVALS_DISTINCTIVENESS_BASE_URL must have a valid numeric port between 1 and 65535"
+        ) from None
+    if port == 0:
+        raise ValueError("HOA_EVALS_DISTINCTIVENESS_BASE_URL must not use port 0")
+    if endpoint.api_key is not None and not re.fullmatch(r"[!-~]+", endpoint.api_key):
+        raise ValueError("HOA_EVALS_DISTINCTIVENESS_API_KEY must be printable ASCII without whitespace")
+    return _distinctiveness_chat_url(endpoint.base_url), endpoint.model, endpoint.api_key
 
 
 def parse_ranking(data, visible, backups):
@@ -248,8 +281,10 @@ def choose(request, listing, visible, config, effort, max_tokens):
         if effort:
             payload["reasoning_effort"] = effort
         try:
-            req = Request(url, json.dumps(payload).encode("utf-8"),
-                          {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+            headers = {"Content-Type": "application/json"}
+            if key:
+                headers["Authorization"] = "Bearer " + key
+            req = Request(url, json.dumps(payload).encode("utf-8"), headers)
             with opener.open(req, timeout=100) as response:
                 top = parse_ranking(json.load(response), visible, backup)
             return dict(top3=top, recovered=bool(backup))

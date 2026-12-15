@@ -160,7 +160,7 @@ non-loopback endpoint requires an API key from the skill config, the
 `HOA_EVALS_API_KEY` variable, or the provider credential variable.
 
 `--record` accepts only a full run; replacing the baseline requires `--force`.
-The [baseline](../evals/baseline.json) records case counts, model, effort, endpoint
+`evals/baseline.json` (when recorded) stores case counts, model, effort, endpoint
 host, timestamp, totals, and per-case results. A transport error or a pick
 outside the catalog and `none` prevents recording (exit 2); a valid wrong pick
 is recorded as a failure. The [offline gate](../evals/run_trigger_evals.py) checks

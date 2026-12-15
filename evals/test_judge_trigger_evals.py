@@ -209,13 +209,14 @@ class JudgeCliTests(unittest.TestCase):
             stderr=subprocess.PIPE,
         )
 
-    def test_catalog_uses_skill_description_and_excludes_hidden_skills(self) -> None:
+    def test_catalog_uses_skill_description_and_excludes_hidden_and_repo_only(self) -> None:
         rows = [
             {"name": "sample-skill", "type": "skill", "path": "sample-skill",
-             "note_en": "Index summary only."},
+             "targets": "runtime-agnostic", "note_en": "Index summary only."},
             {"name": "hidden-skill", "type": "skill", "path": "hidden-skill",
-             "note_en": "Hidden index summary."},
-            {"name": "sample-pattern", "type": "pattern", "note_en": "Library note."},
+             "targets": "runtime-agnostic", "note_en": "Hidden index summary."},
+            {"name": "repo-doc", "type": "prompt", "path": "prompts/repo-doc.md",
+             "targets": "repo-only", "note_en": "Repo-only library note."},
         ]
         for row, description, visibility in (
             (rows[0], "First sentence. A second routing cue.", ""),
@@ -225,14 +226,40 @@ class JudgeCliTests(unittest.TestCase):
             folder.mkdir()
             (folder / "SKILL.md").write_text(
                 f"---\ndescription: {description}\n{visibility}---\n", encoding="utf-8")
+        (self.tmp / "catalog").mkdir()
+        (self.tmp / "catalog" / "external-skills.yaml").write_text(
+            "schema_version: 1\nsources:\n  demo:\n    submodule: ref/demo\n    skill_root: skills\n"
+            "    include:\n      ext-fallback: 'Offline external reason.'\n"
+            "      ext-local: 'Fallback overridden by local SKILL.md.'\n"
+            "      ext-hidden: 'Hidden external skill.'\n",
+            encoding="utf-8",
+        )
+        local_dir = self.tmp / "ref" / "demo" / "skills" / "ext-local"
+        local_dir.mkdir(parents=True)
+        (local_dir / "SKILL.md").write_text(
+            "---\nname: ext-local\ndescription: Local submodule description.\n---\n",
+            encoding="utf-8",
+        )
+        hidden_ext = self.tmp / "ref" / "demo" / "skills" / "ext-hidden"
+        hidden_ext.mkdir(parents=True)
+        (hidden_ext / "SKILL.md").write_text(
+            "---\nname: ext-hidden\ndescription: Should be skipped.\ndisable-model-invocation: true\n---\n",
+            encoding="utf-8",
+        )
 
         with patch.object(judge, "ROOT", self.tmp), \
                 patch.object(judge.gi, "collect", return_value=rows):
-            catalog = judge.catalog_text()
-        self.assertIn("First sentence. A second routing cue.", catalog)
-        self.assertNotIn("Index summary only.", catalog)
-        self.assertNotIn("hidden-skill", catalog)
-        self.assertIn("Library note.", catalog)
+            combined = judge.catalog_text(include_external=True)
+            hoa_only = judge.catalog_text(include_external=False)
+        self.assertIn("First sentence. A second routing cue.", combined)
+        self.assertNotIn("Index summary only.", combined)
+        self.assertNotIn("hidden-skill", combined)
+        self.assertNotIn("repo-doc", combined)
+        self.assertIn("ext-fallback (external-skill): Offline external reason.", combined)
+        self.assertIn("ext-local (external-skill): Local submodule description.", combined)
+        self.assertNotIn("ext-hidden", combined)
+        self.assertNotIn("ext-fallback", hoa_only)
+        self.assertIn("sample-skill", hoa_only)
 
     def test_unconfigured_exits_two_with_keys_and_config_path(self) -> None:
         result = self.run_judge()
@@ -517,9 +544,25 @@ class RecordTests(unittest.TestCase):
         replaced = json.loads(self.baseline.read_text(encoding="utf-8"))
         self.assertEqual(replaced["case_count"], record["case_count"])
 
+    def _seed_prior_baseline(self) -> bytes:
+        cases = _cases()
+        payload = {
+            "case_count": len(cases),
+            "model": "prior-stub-model",
+            "api": "chat-completions",
+            "effort": "low",
+            "passed": len(cases),
+            "total": len(cases),
+            "judge_endpoint_host": "127.0.0.1:1",
+            "generated_at": "2026-11-11T00:00:00Z",
+            "per_case": [{"id": case["id"], "pick": case["must_pick"][0], "passed": True} for case in cases],
+        }
+        raw = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        self.baseline.write_bytes(raw)
+        return raw
+
     def test_force_never_replaces_a_baseline_with_an_unrepresentable_run(self) -> None:
-        before = BASELINE.read_bytes()
-        self.baseline.write_bytes(before)
+        before = self._seed_prior_baseline()
         failing = _cases()[1]["id"]
         stub = self.make_stub(mode="garbage", fail_case=failing)
         code, _out, err = self.run_main("--record", "--force", stub=stub)
@@ -531,8 +574,7 @@ class RecordTests(unittest.TestCase):
         self.assertIn("was not written", err)
 
     def test_wrong_catalog_pick_is_recorded_and_validates(self) -> None:
-        before = BASELINE.read_bytes()
-        self.baseline.write_bytes(before)
+        before = self._seed_prior_baseline()
         cases = _cases()
         case = next(case for case in cases if case["must_pick"] == ["none"])
         stub = self.make_stub(mode="other_artifact", fail_case=case["id"])
@@ -673,10 +715,10 @@ class BaselineGateTests(unittest.TestCase):
         errors = gate.baseline_errors(self.cases, record, gate._catalog_names())
         self.assertTrue(any("not a catalog artifact" in error for error in errors), errors)
 
-    def test_committed_baseline_matches_the_current_cases(self) -> None:
+    def test_committed_baseline_matches_the_current_cases_when_present(self) -> None:
         record = gate.load_baseline(BASELINE)
-        self.assertIsNotNone(record)
-        self.assertEqual(gate.baseline_errors(_cases(), record, gate._catalog_names()), [])
+        if record is not None:
+            self.assertEqual(gate.baseline_errors(_cases(), record, gate._catalog_names()), [])
 
     def test_missing_field(self) -> None:
         record = self.record()
@@ -722,6 +764,223 @@ class BaselineGateTests(unittest.TestCase):
                 code, _out, err = run(broken)
                 self.assertEqual(code, 1)
                 self.assertIn("sum(per_case.passed)", err)
+
+
+class CombinedCatalogTests(unittest.TestCase):
+    def test_full_visible_hoa_coverage_and_zero_repo_only_targets(self) -> None:
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        errors, catalog = gate.validate_cases(data, root=ROOT, include_external=True)
+        self.assertEqual(errors, [])
+
+        visible_hoa = gate.visible_routable_hoa_skill_names(root=ROOT)
+        self.assertGreaterEqual(len(visible_hoa), 33)
+        picked = {case["must_pick"][0] for case in data["cases"]}
+        self.assertEqual(sorted(visible_hoa - picked), [])
+
+        repo_only = gate.repo_only_artifact_names(root=ROOT)
+        self.assertTrue(repo_only, "expected repo-only library docs to exist in repo")
+        self.assertTrue(catalog.isdisjoint(repo_only))
+        for case in data["cases"]:
+            self.assertNotIn(case["must_pick"][0], repo_only)
+            self.assertTrue(set(case["distractors"]).isdisjoint(repo_only))
+
+    def test_top_live_overlap_pairs_have_bidirectional_disambiguation(self) -> None:
+        cases = _cases()
+        pairs = (
+            ("spec-convergence", "grilling"),
+            ("hoa-skill-create", "writing-for-agents"),
+            ("measurement-campaign-evidence", "ce-optimize"),
+            ("delegated-work-acceptance", "ce-code-review"),
+            ("evidence-boundary-discipline", "report-claim-audit"),
+        )
+        for left, right in pairs:
+            with self.subTest(pair=(left, right)):
+                has_left = any(
+                    case["must_pick"] == [left] and right in case["distractors"] for case in cases
+                )
+                has_right = any(
+                    case["must_pick"] == [right] and left in case["distractors"] for case in cases
+                )
+                self.assertTrue(has_left, f"missing disambiguation case: must_pick={left}, distractor={right}")
+                self.assertTrue(has_right, f"missing disambiguation case: must_pick={right}, distractor={left}")
+
+    def test_combined_catalog_toggle_and_negative_validators(self) -> None:
+        combined_names = {name for name, _, _ in judge.visible_catalog_rows(include_external=True)}
+        hoa_only_names = {name for name, _, _ in judge.visible_catalog_rows(include_external=False)}
+        for ext in ("grilling", "writing-for-agents", "ce-optimize", "ce-code-review"):
+            self.assertIn(ext, combined_names)
+            self.assertNotIn(ext, hoa_only_names)
+
+        # Missing a visible HOA skill must fail coverage validation.
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        trimmed = {**data, "cases": [c for c in data["cases"] if c["must_pick"] != ["writing"]]}
+        errors, _ = gate.validate_cases(trimmed, root=ROOT, include_external=True)
+        self.assertTrue(any("uncovered visible HOA skills" in e and "writing" in e for e in errors), errors)
+
+        # A repo-only target in must_pick or distractors must be rejected.
+        bad = {
+            **data,
+            "cases": [
+                *data["cases"],
+                {
+                    "id": "bad-repo-only",
+                    "request": "Use a repo-only doc.",
+                    "must_pick": ["adopt-a-pattern"],
+                    "distractors": ["typed-verification-gates"],
+                },
+            ],
+        }
+        errors, _ = gate.validate_cases(bad, root=ROOT, include_external=True)
+        self.assertTrue(any("repo-only library doc" in e for e in errors), errors)
+        self.assertTrue(any("distractors name repo-only library docs" in e for e in errors), errors)
+
+    def test_hoa_only_mode_filters_external_cases_and_blocks_record(self) -> None:
+        cases = _cases()
+        hoa_names = {name for name, _, _ in judge.visible_catalog_rows(include_external=False)}
+        eligible, skipped = gate.filter_cases_for_catalog(cases, hoa_names)
+        self.assertTrue(skipped, "expected at least one external-target case to be skipped in HOA-only mode")
+        self.assertEqual(len(eligible) + len(skipped), len(cases))
+        self.assertTrue(any(case["must_pick"] == [gate.NO_MATCH] for case in eligible))
+        for case in eligible:
+            self.assertTrue(case["must_pick"][0] == gate.NO_MATCH or case["must_pick"][0] in hoa_names)
+        for case in skipped:
+            self.assertNotIn(case["must_pick"][0], hoa_names)
+            self.assertNotEqual(case["must_pick"][0], gate.NO_MATCH)
+
+        stub = Stub()
+        self.addCleanup(stub.close)
+        tmp = Path(tempfile.mkdtemp(dir=ARTIFACTS))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(tmp),
+            "XDG_CONFIG_HOME": str(tmp / "xdg"),
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "LANG": "C.UTF-8",
+        }
+        for key in ("SYSTEMROOT", "TEMP", "TMP"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        if os.name == "nt":
+            for key in ("PYTHONPATH", "NOWINDOW_GUARD_LOG"):
+                if key in os.environ:
+                    env[key] = os.environ[key]
+
+        # HOA-only judge run skips external-target cases and passes cleanly.
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(JUDGE),
+                "--no-include-external",
+                "--json",
+                "--base-url",
+                stub.base_url,
+                "--model",
+                "stub-model",
+            ],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["total"], len(eligible))
+        self.assertEqual(payload["passed"], len(eligible))
+        self.assertIn(f"skipped {len(skipped)} external-target case(s)", result.stderr)
+        returned_ids = {row["id"] for row in payload["results"]}
+        self.assertTrue(returned_ids.isdisjoint({case["id"] for case in skipped}))
+
+        # --record with --no-include-external must fail fast without sending requests or touching baseline.
+        before_requests = len(stub.requests)
+        rec = subprocess.run(
+            [
+                sys.executable,
+                str(JUDGE),
+                "--record",
+                "--no-include-external",
+                "--base-url",
+                stub.base_url,
+                "--model",
+                "stub-model",
+            ],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.assertEqual(rec.returncode, 2, rec.stderr)
+        self.assertIn("--no-include-external", rec.stderr)
+        self.assertEqual(len(stub.requests), before_requests)
+
+    def test_static_run_trigger_evals_hoa_only_filters_external_cases_and_exits_zero(self) -> None:
+        cases = _cases()
+        hoa_names = {name for name, _, _ in judge.visible_catalog_rows(include_external=False)}
+        eligible, skipped = gate.filter_cases_for_catalog(cases, hoa_names)
+        self.assertTrue(skipped, "expected external-target cases to exist in trigger-cases.json")
+
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        errors, catalog = gate.validate_cases(data, root=ROOT, include_external=False)
+        self.assertEqual(errors, [])
+        self.assertEqual(catalog, hoa_names)
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = gate.main(["--no-include-external"])
+        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertIn(f"PASS: {len(eligible)} trigger cases valid", stdout.getvalue())
+        self.assertIn(f"skipped {len(skipped)} external-target case(s)", stderr.getvalue())
+
+        # Unknown non-external distractors must still be rejected in HOA-only mode.
+        bad = {
+            **data,
+            "cases": [{**eligible[0], "distractors": ["totally-unknown-skill"]}],
+        }
+        bad_errors, _ = gate.validate_cases(bad, root=ROOT, include_external=False, require_full_hoa_coverage=False)
+        self.assertTrue(any("totally-unknown-skill" in err for err in bad_errors), bad_errors)
+
+    def test_hoa_only_validation_rejects_unknown_missing_and_unhashable_must_pick(self) -> None:
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        base = data["cases"][0]
+        cases = (
+            ("unknown", [{**base, "id": "bad-unknown", "must_pick": ["no-such-skill-xyz"]}], "unknown/non-visible"),
+            ("missing", [{k: v for k, v in base.items() if k != "must_pick"}], "missing keys"),
+            ("unhashable-list", [{**base, "id": "bad-list", "must_pick": [["nested"]]}], "must_pick must contain"),
+            ("unhashable-dict", [{**base, "id": "bad-dict", "must_pick": [{"x": 1}]}], "must_pick must contain"),
+        )
+        tmp_dir = Path(tempfile.mkdtemp(dir=ARTIFACTS))
+        self.addCleanup(shutil.rmtree, tmp_dir, ignore_errors=True)
+        for label, bad_cases, expected_msg in cases:
+            with self.subTest(label=label):
+                payload = {**data, "cases": [*data["cases"], *bad_cases]}
+                errors, _ = gate.validate_cases(payload, root=ROOT, include_external=False)
+                self.assertTrue(any(expected_msg in e for e in errors), errors)
+                (tmp_dir / "trigger-cases.json").write_text(json.dumps(payload), encoding="utf-8")
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with patch.object(gate, "EVALS", tmp_dir), \
+                        contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    code = gate.main(["--no-include-external"])
+                self.assertEqual(code, 1, stderr.getvalue())
+                self.assertIn(expected_msg, stderr.getvalue())
+        # filter_cases_for_catalog also tolerates unhashable must_pick entries without TypeError.
+        eligible, skipped = gate.filter_cases_for_catalog(
+            [{"id": "u", "must_pick": [["nested"], {"x": 1}]}], {"writing"}
+        )
+        self.assertEqual(eligible, [])
+        self.assertEqual(len(skipped), 1)
+
+    def test_frontmatter_parser_accepts_trailing_spaces_and_tabs_when_enabled(self) -> None:
+        text = "---  \t\nname: demo\ndescription: Handles trailing delimiter whitespace.\n---\t  \n# Body\n"
+        _, fields = judge.sm.parse_frontmatter(text, allow_bom=True, allow_trailing_whitespace=True)
+        self.assertEqual(fields["name"], "demo")
+        self.assertEqual(fields["description"], "Handles trailing delimiter whitespace.")
+        with self.assertRaises(ValueError):
+            judge.sm.parse_frontmatter(text, allow_bom=True)
 
 
 if __name__ == "__main__":
