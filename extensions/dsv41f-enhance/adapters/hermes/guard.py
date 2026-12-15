@@ -31,6 +31,8 @@ from .model import DEFAULT_DISABLE_VAR, DEFAULT_TRUTHY_VALUES
 from .spec import load_rules
 
 _POWERSHELL_TOOLS = frozenset({"pwsh", "powershell"})
+_WINDOWS_SHELL_TOOLS = frozenset({"pwsh", "powershell", "cmd"})
+_DEFAULT_WINDOWS_NULL_TARGETS = ("nul", "$null")
 
 
 def inspect_tool_call(
@@ -71,10 +73,13 @@ def inspect_tool_call(
         return {"action": "allow"}
 
     is_powershell_tool = normalized_tool in _POWERSHELL_TOOLS
+    is_windows_shell_tool = normalized_tool in _WINDOWS_SHELL_TOOLS
     tokens = parse_shell_quotes(command, powershell=is_powershell_tool)
     pipelines = split_pipelines(tokens)
 
     null_targets = set(guard_cfg["nullTargets"])
+    if is_windows_shell_tool:
+        null_targets.update(guard_cfg.get("windowsNullTargets", _DEFAULT_WINDOWS_NULL_TARGETS))
     wrapper_commands = set(guard_cfg["wrapperCommands"])
 
     l27 = guard_cfg["rules"]["L27"]

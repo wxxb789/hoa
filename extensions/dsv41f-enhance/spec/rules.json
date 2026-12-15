@@ -92,7 +92,8 @@
       "computer_bash"
     ],
     "commandArgKeys": ["command", "cmd", "CommandLine", "script", "input"],
-    "nullTargets": ["/dev/null", "nul", "null"],
+    "nullTargets": ["/dev/null"],
+    "windowsNullTargets": ["nul", "$null"],
     "wrapperCommands": ["env", "sudo", "command", "nohup", "time", "nice"],
     "rules": {
       "L27": {

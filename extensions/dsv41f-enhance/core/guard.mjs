@@ -22,6 +22,8 @@ import { loadRules } from "./spec.mjs";
 const DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE";
 const DEFAULT_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
 const POWERSHELL_TOOLS = new Set(["pwsh", "powershell"]);
+const WINDOWS_SHELL_TOOLS = new Set(["pwsh", "powershell", "cmd"]);
+const DEFAULT_WINDOWS_NULL_TARGETS = ["nul", "$null"];
 
 /**
  * Inspect a tool call deterministically for DSv4.1F shell guard violations (L27, L28, L34).
@@ -67,10 +69,16 @@ export function inspectToolCall(toolName, args, opts = {}) {
   }
 
   const isPowerShellTool = POWERSHELL_TOOLS.has(normalizedTool);
+  const isWindowsShellTool = WINDOWS_SHELL_TOOLS.has(normalizedTool);
   const tokens = parseShellQuotes(command, { powershell: isPowerShellTool });
   const pipelines = splitPipelines(tokens);
 
   const nullTargets = new Set(guardCfg.nullTargets);
+  if (isWindowsShellTool) {
+    for (const target of guardCfg.windowsNullTargets ?? DEFAULT_WINDOWS_NULL_TARGETS) {
+      nullTargets.add(target);
+    }
+  }
   const wrapperCommands = new Set(guardCfg.wrapperCommands);
 
   const l27 = guardCfg.rules.L27;

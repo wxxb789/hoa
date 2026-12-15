@@ -83,7 +83,6 @@ interface ResolvedModel {
 }
 
 const MAX_IDLE_SESSIONS = 256;
-const MAX_TOTAL_SESSIONS = 1024;
 const SESSION_CLEANUP_EVENTS: Record<string, true> = {
   "session.deleted": true,
   "session.ended": true,
@@ -156,11 +155,11 @@ export const Dsv41fEnhancePlugin = async (
   }
 
   function pruneIdleSessions(): void {
-    if (idleSessions.size <= MAX_IDLE_SESSIONS && sessionModels.size <= MAX_TOTAL_SESSIONS) {
+    if (idleSessions.size <= MAX_IDLE_SESSIONS) {
       return;
     }
     for (const candidate of sessionModels.keys()) {
-      if (idleSessions.size <= MAX_IDLE_SESSIONS && sessionModels.size <= MAX_TOTAL_SESSIONS) {
+      if (idleSessions.size <= MAX_IDLE_SESSIONS) {
         break;
       }
       if (!idleSessions.has(candidate)) {
@@ -168,15 +167,6 @@ export const Dsv41fEnhancePlugin = async (
       }
       sessionModels.delete(candidate);
       idleSessions.delete(candidate);
-    }
-    if (sessionModels.size > MAX_TOTAL_SESSIONS) {
-      for (const candidate of sessionModels.keys()) {
-        if (sessionModels.size <= MAX_TOTAL_SESSIONS) {
-          break;
-        }
-        sessionModels.delete(candidate);
-        idleSessions.delete(candidate);
-      }
     }
   }
 

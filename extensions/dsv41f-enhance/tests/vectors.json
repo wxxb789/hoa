@@ -876,6 +876,92 @@
       "args": { "command": "python3 -c \"x = 1; print(f\\\"{x:{open('a','w')}}\\\")\"" },
       "action": "block",
       "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks JS postfix ++ division before write call (not a regex literal)",
+      "tool": "bash",
+      "args": { "command": "node -e 'const fs = require(\"fs\"); let x = 4; const a = x++ / 2; fs.writeFileSync(\"a.txt\", String(a)) / 1'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 treats U+FEFF before JS slash identically in JS and Python",
+      "tool": "bash",
+      "args": { "command": "node -e 'const fs = require(\"fs\"); const a = 1 + \ufeff/ 2; fs.writeFileSync(\"a.txt\", String(a)) / 1'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks Python f-string nested format field starting with dict literal",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"x = 1; print(f\\\"{x:{{'a': open('f','w')}}}\\\")\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 allows Python f-string := alignment format spec with benign write-like text",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"x = 1; print(f\\\"{x:=open('f','w')}\\\")\"" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 blocks Python f-string parenthesized walrus write expression",
+      "tool": "bash",
+      "args": { "command": "python3 -c \"print(f\\\"{(y := open('f','w'))}\\\")\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks POSIX bash redirect to literal file named null",
+      "tool": "bash",
+      "args": { "command": "echo hello > null" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks POSIX bash redirect to literal file named nul",
+      "tool": "bash",
+      "args": { "command": "echo hello > nul" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks PowerShell redirect to literal file named null",
+      "tool": "pwsh",
+      "args": { "command": "echo hello > null" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 allows PowerShell redirect to $null",
+      "tool": "pwsh",
+      "args": { "command": "echo hello > $null" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows PowerShell pipe to Out-Null",
+      "tool": "pwsh",
+      "args": { "command": "echo hello | Out-Null" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows Windows cmd redirect to nul",
+      "tool": "cmd",
+      "args": { "command": "echo hello > nul" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 allows PowerShell redirect to nul",
+      "tool": "powershell",
+      "args": { "command": "echo hello > nul" },
+      "action": "allow"
+    },
+    {
+      "name": "L27 blocks python heredoc in pipeline piped to cat",
+      "tool": "bash",
+      "args": { "command": "python <<'PY' | cat\nopen('a.txt', 'w').write('x')\nPY" },
+      "action": "block",
+      "ruleId": "L27"
     }
   ]
 }

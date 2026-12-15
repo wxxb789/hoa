@@ -54,6 +54,7 @@ const JS_REGEX_PREFIX_CHARS = new Set([
   ">",
   "/",
 ]);
+const ASCII_WHITESPACE = " \t\r\n";
 
 /**
  * Detect whether the quote at `quoteIdx` in Python source is preceded by an
@@ -90,13 +91,16 @@ function isPythonFStringPrefix(code, quoteIdx) {
  */
 function isJsRegexStart(code, slashIdx, segmentStart) {
   let j = slashIdx - 1;
-  while (j >= segmentStart && /\s/.test(code[j])) {
+  while (j >= segmentStart && ASCII_WHITESPACE.includes(code[j])) {
     j -= 1;
   }
   if (j < segmentStart) {
     return true;
   }
   const prev = code[j];
+  if ((prev === "+" || prev === "-") && j > segmentStart && code[j - 1] === prev) {
+    return false;
+  }
   if (JS_REGEX_PREFIX_CHARS.has(prev)) {
     return true;
   }
@@ -173,10 +177,6 @@ function scanPythonFStringFormatSpec(code, mask, startIdx) {
   while (i < len) {
     const c = code[i];
     if (c === "{") {
-      if (i + 1 < len && code[i + 1] === "{") {
-        i += 2;
-        continue;
-      }
       i = scanExecutableSegment(code, mask, i + 1, true, true);
       continue;
     }
@@ -242,8 +242,7 @@ function scanExecutableSegment(code, mask, startIdx, isPython, stopOnCloseBrace)
         } else if (
           ch === ":" &&
           braceDepth === 0 &&
-          groupDepth === 0 &&
-          !(i + 1 < len && code[i + 1] === "=")
+          groupDepth === 0
         ) {
           if (sawTopLevelLambda) {
             sawTopLevelLambda = false;

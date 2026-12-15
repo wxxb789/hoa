@@ -25,6 +25,22 @@ const TESTS_DIR = fileURLToPath(new URL(".", import.meta.url));
 const PKG_ROOT = resolve(TESTS_DIR, "..");
 const vectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors.json"), "utf8"));
 
+function loadCanonicalPromptFragments(): { core: string; stacks: Record<string, string> } {
+  const rules = loadRules() as {
+    prompt: {
+      coreFile: string;
+      stacks: Array<{ id: string; file: string }>;
+    };
+  };
+  const core = readFileSync(join(PKG_ROOT, "spec", rules.prompt.coreFile), "utf8").trim();
+  const stacks: Record<string, string> = {};
+  for (const s of rules.prompt.stacks) {
+    stacks[s.id] = readFileSync(join(PKG_ROOT, "spec", s.file), "utf8").trim();
+  }
+  return { core, stacks };
+}
+const CANONICAL_PROMPTS = loadCanonicalPromptFragments();
+
 function withTempWorkspace(files: string[], fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), "hoa-dsv41f-test-"));
   try {
@@ -185,44 +201,52 @@ describe("buildPromptAddon & stack detection", () => {
     withTempWorkspace(["go.mod"], (dir) => {
       expect(detectWorkspaceStacks(dir)).toEqual(["go"]);
       const addon = buildPromptAddon(dir);
-      expect(addon).toContain("DeepSeek V4.1 Flash Execution Guardrails");
-      expect(addon).toContain("Go Stack Notes");
-      expect(addon).not.toContain("Python Stack Notes");
+      expect(addon).toBe(`${CANONICAL_PROMPTS.core}\n\n${CANONICAL_PROMPTS.stacks.go}`);
     });
   });
 
   test("detects Python stack from pyproject.toml", () => {
     withTempWorkspace(["pyproject.toml"], (dir) => {
       expect(detectWorkspaceStacks(dir)).toEqual(["python"]);
-      expect(buildPromptAddon(dir)).toContain("Python Stack Notes");
+      expect(buildPromptAddon(dir)).toBe(
+        `${CANONICAL_PROMPTS.core}\n\n${CANONICAL_PROMPTS.stacks.python}`,
+      );
     });
   });
 
   test("detects Rust stack from Cargo.toml", () => {
     withTempWorkspace(["Cargo.toml"], (dir) => {
       expect(detectWorkspaceStacks(dir)).toEqual(["rust"]);
-      expect(buildPromptAddon(dir)).toContain("Rust Stack Notes");
+      expect(buildPromptAddon(dir)).toBe(
+        `${CANONICAL_PROMPTS.core}\n\n${CANONICAL_PROMPTS.stacks.rust}`,
+      );
     });
   });
 
   test("detects TypeScript stack from package.json", () => {
     withTempWorkspace(["package.json"], (dir) => {
       expect(detectWorkspaceStacks(dir)).toEqual(["typescript"]);
-      expect(buildPromptAddon(dir)).toContain("TypeScript/JavaScript Stack Notes");
+      expect(buildPromptAddon(dir)).toBe(
+        `${CANONICAL_PROMPTS.core}\n\n${CANONICAL_PROMPTS.stacks.typescript}`,
+      );
     });
   });
 
   test("detects .NET stack from *.fsproj", () => {
     withTempWorkspace(["App.fsproj"], (dir) => {
       expect(detectWorkspaceStacks(dir)).toEqual(["dotnet"]);
-      expect(buildPromptAddon(dir)).toContain(".NET Stack Notes");
+      expect(buildPromptAddon(dir)).toBe(
+        `${CANONICAL_PROMPTS.core}\n\n${CANONICAL_PROMPTS.stacks.dotnet}`,
+      );
     });
   });
 
   test("detects Elixir stack from mix.exs", () => {
     withTempWorkspace(["mix.exs"], (dir) => {
       expect(detectWorkspaceStacks(dir)).toEqual(["elixir"]);
-      expect(buildPromptAddon(dir)).toContain("Elixir Stack Notes");
+      expect(buildPromptAddon(dir)).toBe(
+        `${CANONICAL_PROMPTS.core}\n\n${CANONICAL_PROMPTS.stacks.elixir}`,
+      );
     });
   });
 
@@ -230,8 +254,7 @@ describe("buildPromptAddon & stack detection", () => {
     withTempWorkspace([], (dir) => {
       expect(detectWorkspaceStacks(dir)).toEqual([]);
       const addon = buildPromptAddon(dir);
-      expect(addon).toContain("DeepSeek V4.1 Flash Execution Guardrails");
-      expect(addon).not.toContain("Stack Notes");
+      expect(addon).toBe(CANONICAL_PROMPTS.core);
     });
   });
 });
@@ -272,9 +295,7 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
       };
       const startRes = onStart({ systemPrompt: "Base prompt" }, ctxObj);
       expect(typeof startRes?.systemPrompt).toBe("string");
-      expect(startRes?.systemPrompt).toContain("Base prompt");
-      expect(startRes?.systemPrompt).toContain("DeepSeek V4.1 Flash Execution Guardrails");
-      expect(startRes?.systemPrompt).toContain("Go Stack Notes");
+      expect(startRes?.systemPrompt).toBe(`Base prompt\n\n${buildPromptAddon(dir)}`);
 
       // Idempotent when addon is already present in string prompt.
       expect(onStart({ systemPrompt: startRes?.systemPrompt }, ctxObj)).toBeUndefined();
@@ -309,8 +330,7 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
       expect(resultSections).toHaveLength(3);
       expect(resultSections[0]).toBe("Host section 1");
       expect(resultSections[1]).toBe("Host section 2");
-      expect(resultSections[2]).toContain("DeepSeek V4.1 Flash Execution Guardrails");
-      expect(resultSections[2]).toContain("Python Stack Notes");
+      expect(resultSections[2]).toBe(buildPromptAddon(dir));
       // Original input array must not be mutated.
       expect(originalSections).toEqual(["Host section 1", "Host section 2"]);
 
@@ -349,7 +369,7 @@ describe("adapter contract: opencode", () => {
         out,
       );
       expect(out.system).toHaveLength(2);
-      expect(out.system[1]).toContain("Python Stack Notes");
+      expect(out.system[1]).toBe(buildPromptAddon(asyncDir));
 
       await expect(
         hooks["tool.execute.before"](
@@ -596,6 +616,55 @@ describe("adapter contract: opencode", () => {
       ),
     ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
   });
+
+  test("does not evict busy sessions when >1024 active sessions exist while pruning idle sessions to <=256", async () => {
+    const hooks = await openCodePlugin({ directory: PKG_ROOT });
+
+    // Register 1030 active/busy sessions (> 1024).
+    for (let i = 0; i < 1030; i += 1) {
+      await hooks["experimental.chat.system.transform"](
+        {
+          sessionID: `s-busy-${i}`,
+          model: { id: "deepseek-v4.1-flash", providerID: "deepseek" },
+        },
+        { system: ["Base"] },
+      );
+    }
+
+    // Also churn 260 idle sessions to confirm idle pruning still caps idle sessions at <= 256.
+    for (let i = 0; i < 260; i += 1) {
+      const sid = `s-idle-cap-${i}`;
+      await hooks["experimental.chat.system.transform"](
+        { sessionID: sid, model: { id: "deepseek-v4.1-flash", providerID: "deepseek" } },
+        { system: ["Base"] },
+      );
+      await hooks.event({
+        event: { type: "session.idle", properties: { sessionID: sid } },
+      });
+    }
+
+    // The earliest busy session MUST still be tracked and guarded.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-busy-0" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+
+    // Oldest idle session beyond MAX_IDLE_SESSIONS (256) was pruned; recent idle sessions remain.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-idle-cap-0" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-idle-cap-259" },
+        { args: { command: "echo hi > out.py" } },
+      ),
+    ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+  });
 });
 
 describe("adapter contract: dsh (Cordis plugin)", () => {
@@ -662,7 +731,7 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
       const res = await assemble(dsAssembly, { scope: agentDs }, async () => dsAssembly);
       expect(res.sections).toHaveLength(2);
       expect(res.sections[1].name).toBe("hoa:dsv41f-enhance");
-      expect(res.sections[1].text).toContain("Rust Stack Notes");
+      expect(res.sections[1].text).toBe(buildPromptAddon(asyncDir));
 
       const otherRes = await assemble(
         otherAssembly,

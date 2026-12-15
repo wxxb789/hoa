@@ -27,6 +27,7 @@ _JS_REGEX_PREFIX_KEYWORDS = frozenset(
     }
 )
 _JS_REGEX_PREFIX_CHARS = frozenset("([{:;,=!?&|+-*~%^<>/")
+_ASCII_WHITESPACE = " \t\r\n"
 DEFAULT_BUILD_TEST_SUBCOMMANDS: dict[str, list[str]] = {
     "go": ["test", "build", "vet", "run", "generate"],
     "cargo": ["test", "build", "check", "clippy", "bench", "run", "doc"],
@@ -59,11 +60,13 @@ def _is_js_ident_char(ch: str) -> bool:
 
 def _is_js_regex_start(code: str, slash_idx: int, segment_start: int) -> bool:
     j = slash_idx - 1
-    while j >= segment_start and code[j].isspace():
+    while j >= segment_start and code[j] in _ASCII_WHITESPACE:
         j -= 1
     if j < segment_start:
         return True
     prev = code[j]
+    if prev in ("+", "-") and j > segment_start and code[j - 1] == prev:
+        return False
     if prev in _JS_REGEX_PREFIX_CHARS:
         return True
     if _is_js_ident_char(prev):
@@ -114,9 +117,6 @@ def _scan_python_fstring_format_spec(
     while i < length:
         c = code[i]
         if c == "{":
-            if i + 1 < length and code[i + 1] == "{":
-                i += 2
-                continue
             i = _scan_executable_segment(code, mask, i + 1, True, True)
             continue
         if c == "}":
@@ -184,7 +184,6 @@ def _scan_executable_segment(
                     ch == ":"
                     and brace_depth == 0
                     and group_depth == 0
-                    and not (i + 1 < length and code[i + 1] == "=")
                 ):
                     if saw_top_level_lambda:
                         saw_top_level_lambda = False

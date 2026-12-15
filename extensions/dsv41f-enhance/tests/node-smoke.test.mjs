@@ -49,7 +49,9 @@ describe("Node 20+ zero-dep ESM core parity", () => {
     try {
       writeFileSync(join(dir, "go.mod"), "", "utf8");
       assert.deepEqual(detectWorkspaceStacks(dir), ["go"]);
-      assert.match(buildPromptAddon(dir), /Go Stack Notes/);
+      const expectedCore = readFileSync(join(TESTS_DIR, "../spec/prompts/core.md"), "utf8").trim();
+      const expectedGo = readFileSync(join(TESTS_DIR, "../spec/prompts/stacks/go.md"), "utf8").trim();
+      assert.equal(buildPromptAddon(dir), `${expectedCore}\n\n${expectedGo}`);
 
       const handlers = new Map();
       dshPlugin.apply({ on: (evt, fn) => handlers.set(evt, fn) });

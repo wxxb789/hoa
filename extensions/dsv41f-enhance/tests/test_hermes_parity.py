@@ -97,17 +97,22 @@ def test_shell_guard_parity(case: dict[str, Any]) -> None:
 
 
 def test_stack_overlay_detection(tmp_path: Path) -> None:
+    rules = HERMES_PLUGIN.load_rules()
+    core_text = (SPEC_DIR / rules["prompt"]["coreFile"]).read_text(encoding="utf-8").strip()
+    stack_texts = {
+        s["id"]: (SPEC_DIR / s["file"]).read_text(encoding="utf-8").strip()
+        for s in rules["prompt"]["stacks"]
+    }
+
     assert HERMES_PLUGIN.detect_workspace_stacks(tmp_path) == []
     base = HERMES_PLUGIN.build_prompt_addon(tmp_path)
-    assert "DeepSeek V4.1 Flash Execution Guardrails" in base
-    assert "Stack Notes" not in base
+    assert base == core_text
 
     (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
     (tmp_path / "Service.csproj").write_text("", encoding="utf-8")
     assert HERMES_PLUGIN.detect_workspace_stacks(tmp_path) == ["python", "dotnet"]
     addon = HERMES_PLUGIN.build_prompt_addon(tmp_path)
-    assert "Python Stack Notes" in addon
-    assert ".NET Stack Notes" in addon
+    assert addon == "\n\n".join([core_text, stack_texts["python"], stack_texts["dotnet"]])
 
 
 def test_kill_switch_short_circuits_before_loading_broken_spec(tmp_path: Path) -> None:
@@ -157,6 +162,7 @@ def test_hermes_register_gating_and_hooks(tmp_path: Path) -> None:
     )
 
     # DSv4.1F session: pre_llm_call returns Hermes's `context` field (not `system_prompt`).
+    expected_addon = HERMES_PLUGIN.build_prompt_addon(tmp_path)
     prompt_res = ctx.hooks["pre_llm_call"](
         session_id="s-ds",
         model="deepseek/deepseek-v4.1-flash-preview",
@@ -164,8 +170,7 @@ def test_hermes_register_gating_and_hooks(tmp_path: Path) -> None:
     )
     assert prompt_res is not None
     assert set(prompt_res.keys()) == {"context"}
-    assert "DeepSeek V4.1 Flash Execution Guardrails" in prompt_res["context"]
-    assert "Go Stack Notes" in prompt_res["context"]
+    assert prompt_res["context"] == expected_addon
 
     # Idempotent when context already contains the addon.
     assert (
