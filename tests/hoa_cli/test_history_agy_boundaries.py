@@ -580,5 +580,220 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 )
                 db.commit()
 
+            out = tmp / "out"
+            stdout, _ = self._run(
+                "history",
+                "extract",
+                "--agy-root",
+                str(tmp / "agy-sessions"),
+                "--out-dir",
+                str(out),
+            )
+            manifest = json.loads(stdout)
+            self.assertEqual(manifest["skeleton_count"], 1)
+            (span,) = self._rows(out / "spans.jsonl")
+            self.assertEqual(span["l_start"], 0)
+            self.assertEqual(span["l_end"], 0)
+            show_out, _ = self._run(
+                "history",
+                "show",
+                "--spans",
+                str(out / "spans.jsonl"),
+                span["id"],
+            )
+            self.assertIn("0\tSTATUS\tCANCELLED", show_out)
+            self.assertEqual(
+                list(agy_mod.read_agy_evidence(db_path, "conv-status-only", 0, 0)),
+                [(0, "STATUS", "CANCELLED")],
+            )
+
+    def test_agy_explicit_since_immutable_fallback_lowers_watermark_for_cursor_recovery(
+        self,
+    ) -> None:
+        """An explicit --since earlier than stored last_run_at under immutable=1 must lower the watermark so cursor-only recovery catches missed WAL rows."""
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            store = tmp / "agy-sessions" / "backfill-wal-store"
+            db_path = store / "conversation_summaries.db"
+            _create_agy_db(
+                db_path,
+                summaries=[
+                    (
+                        "conv-old",
+                        "Old task",
+                        "Old answer",
+                        "2026-11-01T10:00:00Z",
+                        "file:///repos/backfill-app",
+                        "IDLE",
+                        "proj-bf",
+                        "",
+                        0,
+                    ),
+                ],
+                fts_rows=[("conv-old", 0, 1, 2, "Old prompt", "Old reply")],
+            )
+            with closing(sqlite3.connect(db_path)) as writer:
+                writer.execute("PRAGMA journal_mode=WAL").fetchone()
+                writer.execute("PRAGMA wal_autocheckpoint=0").fetchone()
+                writer.execute(
+                    "INSERT INTO conversation_summaries ("
+                    "conversation_id, title, preview, last_modified_time, workspace_uris, "
+                    "status, project_id, parent_conversation_id, nesting_depth"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        "conv-wal-between",
+                        "Backfill WAL task",
+                        "Backfill WAL preview",
+                        "2026-12-03T10:00:00Z",
+                        "file:///repos/backfill-app",
+                        "IDLE",
+                        "proj-bf",
+                        "",
+                        0,
+                    ),
+                )
+                writer.execute(
+                    "INSERT INTO conversations_fts ("
+                    "conversation_id, chunk_index, chunk_first_step, chunk_last_step, user_body, agent_body"
+                    ") VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        "conv-wal-between",
+                        0,
+                        1,
+                        2,
+                        "BACKFILL_WAL_PROMPT",
+                        "BACKFILL_WAL_REPLY",
+                    ),
+                )
+                writer.commit()
+
+                cursor = tmp / "cursor.json"
+                newer_wm = "2026-12-10T00:00:00+00:00"
+                backfill_since = "2026-12-01T00:00:00+00:00"
+                cursor.write_text(
+                    json.dumps({"version": 2, "last_run_at": newer_wm, "files": {}})
+                    + "\n",
+                    encoding="utf-8",
+                )
+
+                real_connect = sqlite3.connect
+
+                def _busy_then_immutable(database, *args, **kwargs):
+                    if (
+                        isinstance(database, str)
+                        and "mode=ro" in database
+                        and "immutable=1" not in database
+                    ):
+                        exc = sqlite3.OperationalError("database is locked")
+                        exc.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                        raise exc
+                    return real_connect(database, *args, **kwargs)
+
+                out1 = tmp / "out1"
+                with patch.object(
+                    agy_mod.sqlite3, "connect", side_effect=_busy_then_immutable
+                ):
+                    stdout1, _ = self._run(
+                        "history",
+                        "extract",
+                        "--agy-root",
+                        str(tmp / "agy-sessions"),
+                        "--cursor-file",
+                        str(cursor),
+                        "--since",
+                        backfill_since,
+                        "--out-dir",
+                        str(out1),
+                    )
+                m1 = json.loads(stdout1)
+                self.assertTrue(m1.get("cursor_watermark_held"))
+                self.assertEqual(m1["cursor_written"], backfill_since)
+                self.assertEqual(m1["skeleton_count"], 0)
+                saved1 = json.loads(cursor.read_text(encoding="utf-8"))
+                self.assertEqual(saved1["last_run_at"], backfill_since)
+
+                # Subsequent cursor-only run (no --since) must recover the WAL row between --since and newer_wm.
+                out2 = tmp / "out2"
+                stdout2, _ = self._run(
+                    "history",
+                    "extract",
+                    "--agy-root",
+                    str(tmp / "agy-sessions"),
+                    "--cursor-file",
+                    str(cursor),
+                    "--out-dir",
+                    str(out2),
+                )
+                m2 = json.loads(stdout2)
+                self.assertNotIn("cursor_watermark_held", m2)
+                self.assertEqual(m2["skeleton_count"], 1)
+                (sk2,) = self._rows(out2 / "skeletons.jsonl")
+                self.assertTrue(sk2["id"].endswith(":conv-wal-between"))
+                self.assertIn("BACKFILL_WAL_PROMPT", sk2["text"])
+
+    def test_sources_same_size_and_mtime_rotation_triggers_full_reread(self) -> None:
+        """Replacing a file with identical byte size and mtime_ns but a different first line must trigger a full re-read."""
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            log = tmp / "session.jsonl"
+            cursor_path = tmp / "cursor.json"
+
+            orig = [
+                {"type": "session", "id": "sess-AAAA"},
+                {
+                    "type": "message",
+                    "message": {"role": "user", "content": "ORIG_PROMPT_1111"},
+                },
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "ORIG_REPLY_1111"}],
+                    },
+                },
+            ]
+            repl = [
+                {"type": "session", "id": "sess-BBBB"},
+                {
+                    "type": "message",
+                    "message": {"role": "user", "content": "REPL_PROMPT_2222"},
+                },
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "REPL_REPLY_2222"}],
+                    },
+                },
+            ]
+            orig_bytes = ("\n".join(map(json.dumps, orig)) + "\n").encode("utf-8")
+            repl_bytes = ("\n".join(map(json.dumps, repl)) + "\n").encode("utf-8")
+            self.assertEqual(len(orig_bytes), len(repl_bytes))
+
+            log.write_bytes(orig_bytes)
+            stat1 = log.stat()
+
+            cursor_state = cursor_mod.load_cursor(cursor_path)
+            scope = sources_mod.Scope(cursor=cursor_state, min_lines=1)
+            first = sources_mod.parse_with_cursor(log, scope, omp_mod.parse_omp_steps)
+            self.assertIsNotNone(first)
+            sources_mod.commit_cursor_update(first[0])
+
+            # Replace with identical size and exact same mtime_ns.
+            log.write_bytes(repl_bytes)
+            os.utime(log, ns=(stat1.st_atime_ns, stat1.st_mtime_ns))
+            stat2 = log.stat()
+            self.assertEqual(stat2.st_size, stat1.st_size)
+            self.assertEqual(stat2.st_mtime_ns, stat1.st_mtime_ns)
+
+            second = sources_mod.parse_with_cursor(log, scope, omp_mod.parse_omp_steps)
+            self.assertIsNotNone(second)
+            meta2, steps2 = second
+            texts2 = "\n".join(s["text"] for s in steps2)
+            self.assertIn("REPL_PROMPT_2222", texts2)
+            self.assertIn("REPL_REPLY_2222", texts2)
+            self.assertEqual(meta2["brief_excerpt"], "REPL_PROMPT_2222")
+
+
 if __name__ == "__main__":
     unittest.main()
