@@ -788,8 +788,33 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       const dispose = await openCodeDefaultPlugin.setup(host.ctx);
       const contextHook = host.sessionHooks.get("context")!;
       const toolHook = host.toolHooks.get("execute.before")!;
-      expect(host.getSubscribedTypes()).toContain("session.deleted");
-      expect(host.getSubscribedTypes()).toContain("session.execution.succeeded");
+      const subscribed = host.getSubscribedTypes()!;
+      expect(subscribed).toEqual([
+        "session.created",
+        "session.deleted",
+        "session.model.selected",
+        "session.execution.started",
+        "session.execution.succeeded",
+        "session.execution.failed",
+        "session.execution.interrupted",
+        "session.step.started",
+        "session.step.ended",
+        "session.step.failed",
+        "session.tool.called",
+        "session.status",
+        "session.idle",
+      ]);
+      for (const nonV2Event of [
+        "session.closed",
+        "session.ended",
+        "session.removed",
+        "session.busy",
+        "message.created",
+        "message.updated",
+        "message.part.updated",
+      ]) {
+        expect(subscribed).not.toContain(nonV2Event);
+      }
       const otherSystem = [{ type: "text" as const, text: "Base prompt" }];
       await contextHook({ sessionID: "ses-other", model: { id: "example-model-b", providerID: "example-provider" }, system: otherSystem });
       expect(otherSystem).toHaveLength(1);
@@ -830,6 +855,199 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       toolHook({ tool: "shell", sessionID: "ses-reloaded", input: { command: "echo hi > out.py" } }),
     ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
     await dispose();
+  });
+
+  test("V2 isolates activeRequestModel from mid-turn session.model.selected switches (DS -> non-DS and non-DS -> DS)", async () => {
+    const host = createFakeV2Host({ directory: PKG_ROOT });
+    const dispose = await openCodeDefaultPlugin.setup(host.ctx);
+    const contextHook = host.sessionHooks.get("context")!;
+    const toolHook = host.toolHooks.get("execute.before")!;
+
+    try {
+      // Case 1: Active DSv4.1F turn -> mid-turn session.model.selected switches to non-DS ->
+      // in-flight tool call MUST still be guarded by DSv4.1F.
+      const dsSystem = [{ type: "text" as const, text: "Base" }];
+      await contextHook({
+        sessionID: "ses-ds-mid",
+        model: { id: "deepseek-v4.1-flash", providerID: "deepseek" },
+        system: dsSystem,
+      });
+      await host.pushEvent({
+        type: "session.step.started",
+        data: {
+          sessionID: "ses-ds-mid",
+          model: { id: "deepseek-v4.1-flash", providerID: "deepseek" },
+        },
+      });
+      await host.pushEvent({
+        type: "session.model.selected",
+        data: {
+          sessionID: "ses-ds-mid",
+          model: { id: "example-model-b", providerID: "example-provider" },
+        },
+      });
+      await expect(
+        toolHook({
+          tool: "shell",
+          sessionID: "ses-ds-mid",
+          input: { command: "echo hi > out.py" },
+        }),
+      ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+
+      // Once the step/turn completes, activeRequestModel clears and the newly selected non-DS model takes effect.
+      await host.pushEvent({
+        type: "session.step.ended",
+        data: { sessionID: "ses-ds-mid" },
+      });
+      await host.pushEvent({
+        type: "session.execution.succeeded",
+        data: { sessionID: "ses-ds-mid" },
+      });
+      // Even before the next context hook fires, fallback uses selectedModel (now non-DS).
+      await expect(
+        toolHook({
+          tool: "shell",
+          sessionID: "ses-ds-mid",
+          input: { command: "echo hi > out.py" },
+        }),
+      ).resolves.toBeUndefined();
+      // Next turn's context hook also runs cleanly under the newly selected non-DS model.
+      const nextSystem = [{ type: "text" as const, text: "Base" }];
+      await contextHook({
+        sessionID: "ses-ds-mid",
+        model: { id: "example-model-b", providerID: "example-provider" },
+        system: nextSystem,
+      });
+      expect(nextSystem).toHaveLength(1);
+      await expect(
+        toolHook({
+          tool: "shell",
+          sessionID: "ses-ds-mid",
+          input: { command: "echo hi > out.py" },
+        }),
+      ).resolves.toBeUndefined();
+
+      // Case 2: Active non-DS turn -> mid-turn session.model.selected switches to DSv4.1F ->
+      // in-flight tool call MUST NOT be falsely blocked.
+      const nonDsSystem = [{ type: "text" as const, text: "Base" }];
+      await contextHook({
+        sessionID: "ses-nonds-mid",
+        model: { id: "example-model-b", providerID: "example-provider" },
+        system: nonDsSystem,
+      });
+      await host.pushEvent({
+        type: "session.step.started",
+        data: {
+          sessionID: "ses-nonds-mid",
+          model: { id: "example-model-b", providerID: "example-provider" },
+        },
+      });
+      await host.pushEvent({
+        type: "session.model.selected",
+        data: {
+          sessionID: "ses-nonds-mid",
+          model: { id: "deepseek-v4.1-flash", providerID: "deepseek" },
+        },
+      });
+      await expect(
+        toolHook({
+          tool: "shell",
+          sessionID: "ses-nonds-mid",
+          input: { command: "echo hi > out.py" },
+        }),
+      ).resolves.toBeUndefined();
+
+      // Once the non-DS turn errors/aborts/completes, activeRequestModel clears and
+      // the newly selected DSv4.1F model is picked up cleanly.
+      await host.pushEvent({
+        type: "session.execution.interrupted",
+        data: { sessionID: "ses-nonds-mid" },
+      });
+      await expect(
+        toolHook({
+          tool: "shell",
+          sessionID: "ses-nonds-mid",
+          input: { command: "echo hi > out.py" },
+        }),
+      ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+
+      // Next turn with DSv4.1F injects addon and guards tool calls.
+      const nextDsSystem = [{ type: "text" as const, text: "Base" }];
+      await contextHook({
+        sessionID: "ses-nonds-mid",
+        model: { id: "deepseek-v4.1-flash", providerID: "deepseek" },
+        system: nextDsSystem,
+      });
+      expect(nextDsSystem).toHaveLength(2);
+      await expect(
+        toolHook({
+          tool: "shell",
+          sessionID: "ses-nonds-mid",
+          input: { command: "echo hi > out.py" },
+        }),
+      ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+    } finally {
+      await dispose();
+    }
+  });
+
+  test("V2 clears activeRequestModel on session.step.failed and session.execution.failed", async () => {
+    const host = createFakeV2Host({ directory: PKG_ROOT });
+    const dispose = await openCodeDefaultPlugin.setup(host.ctx);
+    const contextHook = host.sessionHooks.get("context")!;
+    const toolHook = host.toolHooks.get("execute.before")!;
+
+    try {
+      // session.step.failed clears activeRequestModel so selectedModel takes over.
+      await contextHook({
+        sessionID: "ses-step-fail",
+        model: { id: "deepseek-v4.1-flash", providerID: "deepseek" },
+        system: [{ type: "text" as const, text: "Base" }],
+      });
+      await host.pushEvent({
+        type: "session.model.selected",
+        data: {
+          sessionID: "ses-step-fail",
+          model: { id: "example-model-b", providerID: "example-provider" },
+        },
+      });
+      await expect(
+        toolHook({ tool: "shell", sessionID: "ses-step-fail", input: { command: "echo hi > out.py" } }),
+      ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+      await host.pushEvent({
+        type: "session.step.failed",
+        data: { sessionID: "ses-step-fail" },
+      });
+      await expect(
+        toolHook({ tool: "shell", sessionID: "ses-step-fail", input: { command: "echo hi > out.py" } }),
+      ).resolves.toBeUndefined();
+
+      // session.execution.failed clears activeRequestModel so selectedModel takes over.
+      await contextHook({
+        sessionID: "ses-exec-fail",
+        model: { id: "example-model-b", providerID: "example-provider" },
+        system: [{ type: "text" as const, text: "Base" }],
+      });
+      await host.pushEvent({
+        type: "session.model.selected",
+        data: {
+          sessionID: "ses-exec-fail",
+          model: { id: "deepseek-v4.1-flash", providerID: "deepseek" },
+        },
+      });
+      await expect(
+        toolHook({ tool: "shell", sessionID: "ses-exec-fail", input: { command: "echo hi > out.py" } }),
+      ).resolves.toBeUndefined();
+      await host.pushEvent({
+        type: "session.execution.failed",
+        data: { sessionID: "ses-exec-fail" },
+      });
+      await expect(
+        toolHook({ tool: "shell", sessionID: "ses-exec-fail", input: { command: "echo hi > out.py" } }),
+      ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+    } finally {
+      await dispose();
+    }
   });
 });
 

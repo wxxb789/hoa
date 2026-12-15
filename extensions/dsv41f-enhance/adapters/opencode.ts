@@ -66,8 +66,20 @@ export interface OpenCodeEventPayload {
   info?: {
     id?: string;
     sessionID?: string;
+    role?: string;
+    model?: OpenCodeModelRef | string | null;
+    modelID?: string;
+    modelId?: string;
+    providerID?: string;
+    providerId?: string;
+    provider?: string;
+    time?: {
+      created?: number;
+      completed?: number;
+    };
   };
   model?: OpenCodeModelRef | string | null;
+  providerID?: string;
 }
 
 export interface OpenCodeLifecycleEvent {
@@ -176,6 +188,8 @@ interface ResolvedModel {
 }
 
 const MAX_IDLE_SESSIONS = 256;
+
+// Lifecycle event sets handled by the shared session model tracker (V1 + V2).
 const SESSION_CLEANUP_EVENTS: Record<string, true> = {
   "session.deleted": true,
   "session.ended": true,
@@ -188,28 +202,46 @@ const SESSION_IDLE_EVENTS: Record<string, true> = {
   "session.execution.failed": true,
   "session.execution.interrupted": true,
 };
+const SESSION_STEP_END_EVENTS: Record<string, true> = {
+  "session.step.ended": true,
+  "session.step.failed": true,
+};
+const SESSION_STEP_START_EVENTS: Record<string, true> = {
+  "session.step.started": true,
+};
 const SESSION_STATUS_EVENTS: Record<string, true> = {
   "session.status": true,
 };
 const SESSION_ACTIVITY_EVENTS: Record<string, true> = {
   "session.busy": true,
   "session.execution.started": true,
-  "session.step.started": true,
   "session.tool.called": true,
   "message.created": true,
   "message.updated": true,
   "message.part.updated": true,
 };
-const SESSION_MODEL_EVENTS: Record<string, true> = {
+const SESSION_SELECTED_MODEL_EVENTS: Record<string, true> = {
   "session.model.selected": true,
   "session.created": true,
 };
+
+// Real OpenCode V2 (>= 2.x, verified against opencode v2.5.1 PluginHost W8H registry)
+// event types only. Do NOT include V1-only or non-existent event names here or OpenCode V2
+// logs "ignoring unknown event types" warnings at plugin load time.
 const V2_SUBSCRIBED_EVENTS: string[] = [
-  ...Object.keys(SESSION_CLEANUP_EVENTS),
-  ...Object.keys(SESSION_IDLE_EVENTS),
-  ...Object.keys(SESSION_STATUS_EVENTS),
-  ...Object.keys(SESSION_ACTIVITY_EVENTS),
-  ...Object.keys(SESSION_MODEL_EVENTS),
+  "session.created",
+  "session.deleted",
+  "session.model.selected",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.step.started",
+  "session.step.ended",
+  "session.step.failed",
+  "session.tool.called",
+  "session.status",
+  "session.idle",
 ];
 
 function extractOpenCodeModel(
@@ -286,29 +318,50 @@ function appendPromptAddonToSystem(
   return system;
 }
 
+interface SessionModelState {
+  selectedModel?: ResolvedModel;
+  activeRequestModel?: ResolvedModel;
+}
+
 interface SessionModelTracker {
-  rememberModel: (sessionID: string | undefined, model: ResolvedModel) => void;
+  rememberActiveRequestModel: (sessionID: string | undefined, model: ResolvedModel) => void;
+  rememberSelectedModel: (sessionID: string | undefined, model: ResolvedModel) => void;
   lookupAndTouch: (sessionID: string | undefined) => ResolvedModel | undefined;
   handleLifecycleEvent: (evt: OpenCodeLifecycleEvent | undefined) => void;
   clear: () => void;
 }
 
 function createSessionModelTracker(): SessionModelTracker {
-  const sessionModels = new Map<string, ResolvedModel>();
+  const sessionStates = new Map<string, SessionModelState>();
   const idleSessions = new Set<string>();
 
-  function touchSession(key: string, model: ResolvedModel): void {
+  function touchSession(key: string, state: SessionModelState): void {
     // Move to most-recently-used position and mark active (non-idle).
-    sessionModels.delete(key);
-    sessionModels.set(key, model);
+    sessionStates.delete(key);
+    sessionStates.set(key, state);
     idleSessions.delete(key);
   }
 
   function markSessionActive(key: string): void {
-    const existing = sessionModels.get(key);
+    const existing = sessionStates.get(key);
     if (existing !== undefined) {
       touchSession(key, existing);
     }
+  }
+
+  function markSessionIdle(key: string): void {
+    const existing = sessionStates.get(key);
+    if (existing === undefined) {
+      return;
+    }
+    existing.activeRequestModel = undefined;
+    if (existing.selectedModel === undefined) {
+      sessionStates.delete(key);
+      idleSessions.delete(key);
+      return;
+    }
+    idleSessions.add(key);
+    pruneIdleSessions();
   }
 
   function extractEventStatusType(payload: OpenCodeEventPayload | undefined): string | undefined {
@@ -326,25 +379,53 @@ function createSessionModelTracker(): SessionModelTracker {
     if (idleSessions.size <= MAX_IDLE_SESSIONS) {
       return;
     }
-    for (const candidate of sessionModels.keys()) {
+    for (const candidate of sessionStates.keys()) {
       if (idleSessions.size <= MAX_IDLE_SESSIONS) {
         break;
       }
       if (!idleSessions.has(candidate)) {
         continue;
       }
-      sessionModels.delete(candidate);
+      sessionStates.delete(candidate);
       idleSessions.delete(candidate);
     }
   }
 
-  function rememberModel(sessionID: string | undefined, model: ResolvedModel): void {
+  function rememberActiveRequestModel(sessionID: string | undefined, model: ResolvedModel): void {
     if (typeof sessionID !== "string" || sessionID.trim().length === 0) {
       return;
     }
     const key = sessionID.trim();
+    const state = sessionStates.get(key) ?? {};
+    state.activeRequestModel = model;
+    if (state.selectedModel === undefined && model.modelId) {
+      state.selectedModel = model;
+    }
     // Never evict active or in-flight sessions; only prune idle entries if needed.
-    touchSession(key, model);
+    touchSession(key, state);
+    pruneIdleSessions();
+  }
+
+  function rememberSelectedModel(
+    sessionID: string | undefined,
+    model: ResolvedModel,
+    preserveIdle = false,
+  ): void {
+    if (typeof sessionID !== "string" || sessionID.trim().length === 0) {
+      return;
+    }
+    const key = sessionID.trim();
+    const existed = sessionStates.has(key);
+    const wasIdle = idleSessions.has(key);
+    const state = sessionStates.get(key) ?? {};
+    state.selectedModel = model;
+    if (preserveIdle && (wasIdle || (!existed && state.activeRequestModel === undefined))) {
+      sessionStates.delete(key);
+      sessionStates.set(key, state);
+      idleSessions.add(key);
+    } else {
+      touchSession(key, state);
+    }
     pruneIdleSessions();
   }
 
@@ -354,20 +435,38 @@ function createSessionModelTracker(): SessionModelTracker {
     if (key === undefined) {
       return undefined;
     }
-    const stored = sessionModels.get(key);
+    const stored = sessionStates.get(key);
     if (stored !== undefined) {
       touchSession(key, stored);
+      return stored.activeRequestModel ?? stored.selectedModel;
     }
-    return stored;
+    return undefined;
   }
 
   function extractEventSessionId(payload: OpenCodeEventPayload | undefined): string | undefined {
     const raw =
-      payload?.info?.id ??
-      payload?.info?.sessionID ??
       payload?.sessionID ??
+      payload?.info?.sessionID ??
+      payload?.info?.id ??
       payload?.id;
     return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined;
+  }
+
+  function extractPayloadModel(payload: OpenCodeEventPayload | undefined): ResolvedModel {
+    const direct = extractOpenCodeModel(payload?.model, payload?.providerID);
+    if (direct.modelId) {
+      return direct;
+    }
+    if (payload?.info) {
+      const infoModel = extractOpenCodeModel(
+        payload.info.model ?? payload.info.modelID ?? payload.info.modelId,
+        payload.info.providerID ?? payload.info.providerId ?? payload.info.provider ?? payload.providerID,
+      );
+      if (infoModel.modelId) {
+        return infoModel;
+      }
+    }
+    return { modelId: undefined, providerId: undefined };
   }
 
   function handleLifecycleEvent(evt: OpenCodeLifecycleEvent | undefined): void {
@@ -380,43 +479,81 @@ function createSessionModelTracker(): SessionModelTracker {
       return;
     }
     if (SESSION_CLEANUP_EVENTS[evt.type]) {
-      sessionModels.delete(sid);
+      sessionStates.delete(sid);
       idleSessions.delete(sid);
       return;
     }
-    if (SESSION_MODEL_EVENTS[evt.type]) {
-      const selected = extractOpenCodeModel(payload?.model);
+    if (SESSION_SELECTED_MODEL_EVENTS[evt.type]) {
+      const selected = extractPayloadModel(payload);
       if (selected.modelId) {
-        rememberModel(sid, selected);
+        // Updating preferred/selected model MUST NOT overwrite an in-flight activeRequestModel
+        // (in OpenCode V2, session.model.selected can fire mid-turn via switchModel).
+        rememberSelectedModel(sid, selected, true);
       }
       return;
     }
-    if (SESSION_STATUS_EVENTS[evt.type] && sessionModels.has(sid)) {
+    if (SESSION_STEP_START_EVENTS[evt.type]) {
+      const stepModel = extractPayloadModel(payload);
+      if (stepModel.modelId) {
+        rememberActiveRequestModel(sid, stepModel);
+      } else if (sessionStates.has(sid)) {
+        markSessionActive(sid);
+      }
+      return;
+    }
+    if (SESSION_STEP_END_EVENTS[evt.type]) {
+      const existing = sessionStates.get(sid);
+      if (existing !== undefined) {
+        existing.activeRequestModel = undefined;
+      }
+      return;
+    }
+    if (SESSION_STATUS_EVENTS[evt.type] && sessionStates.has(sid)) {
       const statusType = extractEventStatusType(payload);
       if (statusType === "idle") {
-        idleSessions.add(sid);
-        pruneIdleSessions();
+        markSessionIdle(sid);
       } else if (statusType === "busy" || statusType === "retry") {
         markSessionActive(sid);
       }
       return;
     }
-    if (SESSION_ACTIVITY_EVENTS[evt.type] && sessionModels.has(sid)) {
+    if (evt.type === "message.created" || evt.type === "message.updated") {
+      const role = payload?.info?.role;
+      const msgModel = extractPayloadModel(payload);
+      if (role === "assistant") {
+        if (payload?.info?.time?.completed !== undefined) {
+          const existing = sessionStates.get(sid);
+          if (existing !== undefined) {
+            existing.activeRequestModel = undefined;
+          }
+          return;
+        }
+        if (msgModel.modelId) {
+          rememberActiveRequestModel(sid, msgModel);
+          return;
+        }
+      }
+      if (sessionStates.has(sid)) {
+        markSessionActive(sid);
+      }
+      return;
+    }
+    if (SESSION_ACTIVITY_EVENTS[evt.type] && sessionStates.has(sid)) {
       markSessionActive(sid);
       return;
     }
-    if (SESSION_IDLE_EVENTS[evt.type] && sessionModels.has(sid)) {
-      idleSessions.add(sid);
-      pruneIdleSessions();
+    if (SESSION_IDLE_EVENTS[evt.type] && sessionStates.has(sid)) {
+      markSessionIdle(sid);
     }
   }
 
   return {
-    rememberModel,
+    rememberActiveRequestModel,
+    rememberSelectedModel,
     lookupAndTouch,
     handleLifecycleEvent,
     clear() {
-      sessionModels.clear();
+      sessionStates.clear();
       idleSessions.clear();
     },
   };
@@ -436,7 +573,7 @@ export const Dsv41fEnhancePlugin = async (
   return {
     "experimental.chat.system.transform": async (input, output) => {
       const model = extractOpenCodeModel(input?.model, input?.providerID);
-      tracker.rememberModel(input?.sessionID, model);
+      tracker.rememberActiveRequestModel(input?.sessionID, model);
 
       if (!isDsv41fModel(model.modelId, model.providerId)) {
         return;
@@ -528,7 +665,7 @@ export async function setupOpenCodeV2Plugin(
               : undefined;
         const fetched = extractOpenCodeModel(record?.model);
         if (fetched.modelId) {
-          tracker.rememberModel(sid, fetched);
+          tracker.rememberSelectedModel(sid, fetched);
           return fetched;
         }
       } catch {
@@ -541,7 +678,7 @@ export async function setupOpenCodeV2Plugin(
   try {
     const contextHook = await ctx.session.hook("context", async (input) => {
       const model = extractOpenCodeModel(input?.model, input?.providerID);
-      tracker.rememberModel(input?.sessionID, model);
+      tracker.rememberActiveRequestModel(input?.sessionID, model);
 
       if (!isDsv41fModel(model.modelId, model.providerId)) {
         return;
