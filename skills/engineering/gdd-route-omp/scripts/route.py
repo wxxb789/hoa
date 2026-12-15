@@ -79,8 +79,6 @@ def _resolve_skill_path(spec: str) -> str | None:
     cleaned = spec.strip()
     if not cleaned:
         return None
-    if any(ch in cleaned for ch in "*?[]"):
-        return None
     direct = Path(os.path.expanduser(cleaned))
     if direct.is_file():
         return str(direct.resolve())
@@ -88,6 +86,8 @@ def _resolve_skill_path(spec: str) -> str | None:
         skill_md = direct / "SKILL.md"
         if skill_md.is_file():
             return str(skill_md.resolve())
+    if any(ch in cleaned for ch in "*?[]"):
+        return None
     if _SAFE_SKILL_NAME_RE.fullmatch(cleaned) and cleaned not in (".", ".."):
         roots: list[Path] = []
         try:

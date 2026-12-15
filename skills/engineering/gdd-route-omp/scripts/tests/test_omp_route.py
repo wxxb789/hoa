@@ -78,6 +78,17 @@ def test_stage_scoped_no_skills_and_exact_skill(tmp_path, monkeypatch, capsys):
         assert route.argv(args, []) == base + ["--no-skills"], bad_spec
         assert "not found" in capsys.readouterr().err
 
+    # Existing literal paths containing glob metacharacters (e.g. brackets) must resolve cleanly.
+    bracket_dir = tmp_path / "skills[review]"
+    bracket_dir.mkdir(parents=True)
+    bracket_md = bracket_dir / "SKILL.md"
+    bracket_md.write_text("---\nname: bracket-review\n---\n", encoding="utf-8")
+
+    args.skill = [str(bracket_md)]
+    assert route.argv(args, []) == base + ["--no-skills", "--skill", str(bracket_md.resolve())]
+    args.skill = [str(bracket_dir)]
+    assert route.argv(args, []) == base + ["--no-skills", "--skill", str(bracket_md.resolve())]
+
 
 def test_fold():
     route = load_route("omp")

@@ -533,13 +533,18 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 span["id"],
             )
             self.assertIn("0\tTITLE\tMinimal title", show_out)
+            self.assertIn("1\tSTATUS\tFAILED", show_out)
             self.assertEqual(
                 list(agy_mod.read_agy_evidence(db_path, "conv-min", 0, 0)),
                 [(0, "TITLE", "Minimal title")],
             )
             self.assertEqual(
+                list(agy_mod.read_agy_evidence(db_path, "conv-min", 1, 1)),
+                [(1, "STATUS", "FAILED")],
+            )
+            self.assertEqual(
                 list(agy_mod.read_agy_evidence(db_path, "conv-min", 2, 2)),
-                [(2, "STATUS", "FAILED")],
+                [],
             )
             self.assertEqual(
                 list(agy_mod.read_agy_evidence(db_path, "conv-min", 5, 10)),
@@ -554,6 +559,26 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 [],
             )
 
+    def test_agy_show_status_only_schema_emits_status_at_ordinal_zero(self) -> None:
+        """Status-only SQLite summary schemas must emit STATUS at ordinal 0 in both span and show."""
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            store = tmp / "agy-sessions" / "status-only-store"
+            db_path = store / "conversation_summaries.db"
+            db_path.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(db_path)) as db:
+                db.execute(
+                    "CREATE TABLE conversation_summaries ("
+                    "conversation_id TEXT PRIMARY KEY, "
+                    "workspace_uris TEXT, "
+                    "status TEXT)"
+                )
+                db.execute(
+                    "INSERT INTO conversation_summaries (conversation_id, workspace_uris, status) "
+                    "VALUES (?, ?, ?)",
+                    ("conv-status-only", "file:///repos/status-app", "CANCELLED"),
+                )
+                db.commit()
 
 if __name__ == "__main__":
     unittest.main()

@@ -424,23 +424,25 @@ def _sqlite_conversation_steps(
                 ordinal += 1
 
     if not steps:
-        fallback_user = (title or "").strip()
-        fallback_agent = (preview or "").strip()
-        if fallback_user:
-            step = user_step(
-                0, fallback_user, scope.redact, strip_prefixes=scope.strip_prefixes
-            )
-            if step is not None:
-                steps.append(step)
-                user_turns += 1
-                ordinal += 1
-        if fallback_agent and fallback_agent != fallback_user:
-            steps.append(assistant_step(1, fallback_agent, scope.redact))
-            ordinal += 1
-
-    if status.upper() in _ABNORMAL_AGY_STATUSES:
+        for row_ord, kind, text in _sqlite_summary_rows(title, preview, status):
+            if kind == "TITLE":
+                step = user_step(
+                    row_ord, text, scope.redact, strip_prefixes=scope.strip_prefixes
+                )
+                if step is not None:
+                    steps.append(step)
+                    user_turns += 1
+                    ordinal = row_ord + 1
+            elif kind == "PREVIEW":
+                steps.append(assistant_step(row_ord, text, scope.redact))
+                ordinal = row_ord + 1
+            elif kind == "STATUS":
+                stop_anomalies += 1
+                steps.append(assistant_stop_step(row_ord, f"stop={text.lower()}"))
+                ordinal = row_ord + 1
+    elif status.strip().upper() in _ABNORMAL_AGY_STATUSES:
         stop_anomalies += 1
-        steps.append(assistant_stop_step(ordinal, f"stop={status.lower()}"))
+        steps.append(assistant_stop_step(ordinal, f"stop={status.strip().lower()}"))
 
     meta = {
         "raw_lines": max(ordinal, len(steps)),
@@ -457,6 +459,25 @@ def _sqlite_conversation_steps(
     return meta, steps
 
 
+def _sqlite_summary_rows(
+    title: str,
+    preview: str,
+    status: str,
+) -> list[tuple[int, str, str]]:
+    """Build sequential (ordinal, kind, text) rows for SQLite summary fallback."""
+    rows: list[tuple[int, str, str]] = []
+    title_text = (title or "").strip()
+    preview_text = (preview or "").strip()
+    status_text = (status or "").strip()
+    if title_text:
+        rows.append((len(rows), "TITLE", title_text))
+    if preview_text and preview_text != title_text:
+        rows.append((len(rows), "PREVIEW", preview_text))
+    if status_text and status_text.upper() in _ABNORMAL_AGY_STATUSES:
+        rows.append((len(rows), "STATUS", status_text))
+    return rows
+
+
 def read_agy_evidence(
     db_path: Path, conversation_id: str, start: int, end: int
 ) -> Iterator[tuple[int, str, str]]:
@@ -464,6 +485,7 @@ def read_agy_evidence(
     with ExitStack() as stack:
         db, _ = _open_agy_db(stack, db_path)
         yielded = False
+        fts_ordinal = 0
         if _has_table(db, "conversations_fts"):
             for chunk_idx, first_step, user_body, agent_body in db.execute(
                 "SELECT chunk_index, chunk_first_step, user_body, agent_body "
@@ -475,28 +497,40 @@ def read_agy_evidence(
                     if isinstance(first_step, int) and first_step >= 0
                     else max(0, int(chunk_idx or 0))
                 )
-                if start <= ordinal <= end:
-                    if user_body and str(user_body).strip():
+                user_text = str(user_body or "").strip()
+                agent_text = str(agent_body or "").strip()
+                if user_text:
+                    fts_ordinal += 1
+                    if start <= ordinal <= end:
                         yielded = True
-                        yield ordinal, "USER_BODY", str(user_body).strip()
-                    if agent_body and str(agent_body).strip():
+                        yield ordinal, "USER_BODY", user_text
+                if agent_text:
+                    fts_ordinal += 1
+                    if start <= ordinal <= end:
                         yielded = True
-                        yield ordinal, "AGENT_BODY", str(agent_body).strip()
-        if not yielded and _has_table(db, "conversation_summaries"):
+                        yield ordinal, "AGENT_BODY", agent_text
+        if _has_table(db, "conversation_summaries"):
             projection = _summary_projection(db, ("title", "preview", "status"))
             row = db.execute(
                 f"SELECT {projection} FROM conversation_summaries WHERE conversation_id = ?",
                 (conversation_id,),
             ).fetchone()
             if row:
-                title, preview, status = row
-                for ordinal, kind, value in (
-                    (0, "TITLE", title),
-                    (1, "PREVIEW", preview),
-                    (2, "STATUS", status),
-                ):
-                    if start <= ordinal <= end and value and str(value).strip():
-                        yield ordinal, kind, str(value).strip()
+                title, preview, status = (str(col or "") for col in row)
+                if fts_ordinal > 0:
+                    status_text = status.strip()
+                    if (
+                        status_text
+                        and status_text.upper() in _ABNORMAL_AGY_STATUSES
+                        and start <= fts_ordinal <= end
+                    ):
+                        yield fts_ordinal, "STATUS", status_text
+                elif not yielded:
+                    for ordinal, kind, value in _sqlite_summary_rows(
+                        title, preview, status
+                    ):
+                        if start <= ordinal <= end:
+                            yield ordinal, kind, value
 
 
 def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:

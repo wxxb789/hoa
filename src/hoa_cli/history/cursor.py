@@ -41,6 +41,7 @@ class CursorState:
     last_run_at: datetime | None = None
     files: dict[str, FileCursor] = field(default_factory=dict)
     hold_watermark: bool = False
+    held_watermark_floor: datetime | None = None
 
     def key(self, file_path: Path) -> str:
         return str(file_path.resolve())
@@ -66,12 +67,25 @@ class CursorState:
             head_sha256=head_sha256,
         )
 
-    def save(self, run_started: datetime) -> None:
+    def effective_watermark(self, run_started: datetime) -> datetime | None:
+        if not self.hold_watermark:
+            return run_started
+        if self.last_run_at is None:
+            return self.held_watermark_floor
+        if self.held_watermark_floor is None:
+            return self.last_run_at
+        return (
+            self.held_watermark_floor
+            if self.held_watermark_floor.timestamp() < self.last_run_at.timestamp()
+            else self.last_run_at
+        )
+
+    def save(self, run_started: datetime) -> datetime | None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        effective_watermark = self.last_run_at if self.hold_watermark else run_started
+        effective_watermark = self.effective_watermark(run_started)
         if not self.is_json:
             if effective_watermark is None:
-                return
+                return None
             text = effective_watermark.isoformat() + "\n"
         else:
             payload = {
@@ -81,6 +95,7 @@ class CursorState:
             }
             text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         atomic_write_text(self.path, text)
+        return effective_watermark
 
 
 def bytes_head_sha256(first_line: bytes, limit: int = _HEAD_HASH_BYTES) -> str:

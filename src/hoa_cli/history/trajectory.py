@@ -273,6 +273,8 @@ def extract_all(
     if effective_since is None and cursor_state is not None and not cursor_state.is_json:
         effective_since = cursor_state.last_run_at
     codex_db_since = since if since is not None else (cursor_state.last_run_at if cursor_state is not None else None)
+    if cursor_state is not None and since is not None:
+        cursor_state.held_watermark_floor = since
     try:
         scope = Scope(
             allow=re.compile(allow_regex) if allow_regex else None,
@@ -384,8 +386,7 @@ def extract_all(
         write_jsonl(out_dir / "memories.jsonl", memories)
     cursor_watermark: datetime | None = None
     if cursor_state is not None:
-        cursor_state.save(run_started)
-        cursor_watermark = cursor_state.last_run_at if cursor_state.hold_watermark else run_started
+        cursor_watermark = cursor_state.save(run_started)
     summary = {
         "since": effective_since.isoformat() if effective_since else None,
         "cursor_written": cursor_watermark.isoformat() if cursor_watermark is not None else None,

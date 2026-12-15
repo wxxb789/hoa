@@ -191,7 +191,16 @@ def parse_with_cursor(
                 and stat_before.st_size == prev.size
                 and stat_before.st_mtime_ns == prev.mtime_ns
             ):
-                return None
+                if not prev.head_sha256:
+                    return None
+                first_check = (
+                    stream.readline(min(stat_before.st_size, _HEAD_PEEK_BYTES))
+                    if stat_before.st_size > 0
+                    else b""
+                )
+                if bytes_head_sha256(first_check) == prev.head_sha256:
+                    return None
+                stream.seek(0)
             if (
                 check_mtime
                 and scope.since is not None
