@@ -80,6 +80,12 @@ Codex、Claude Code、Pi、OpenCode、Omo 和 GitHub Copilot route 均隐藏。
 
 请从 [gdd 交付与 transport 指南](docs/gdd.zh-CN.md)开始。
 
+### Harness 扩展
+
+按需安装的 runtime 扩展位于 [`extensions/`](extensions/)：
+
+- **[`dsv41f-enhance`](extensions/dsv41f-enhance/README.md)：**仅在当前模型为 DeepSeek V4.1 Flash 时激活的动态 prompt 增强与确定性 pre-tool shell 护栏（`L27`/`L28`/`L34`），支持 `omp`、`pi`、`omo`、`opencode`、`dsh`、`hermes`，对其他模型零 token 与零拦截开销。
+
 ### 路由与 skill 必要性 eval
 
 面向维护者和评估者：路由案例检查某个请求应选哪个 skill；必要性 runner 对比同一任务在

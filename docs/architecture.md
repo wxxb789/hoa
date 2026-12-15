@@ -13,6 +13,7 @@ Classify an artifact by its primary consumption interface, not its internals.
 |---|---|---|
 | [`skills/`](../skills/) | A complete capability invoked by skill or command name, installed with `npx skills` | A prompt or role meant only to be assembled by something else |
 | [`paseo-plugins/`](../paseo-plugins/) | Portable source of explicitly installed Paseo plugins | Machine-specific registration or runtime settings |
+| [`extensions/`](../extensions/) | Portable, opt-in multi-harness runtime extensions (such as [`dsv41f-enhance`](../extensions/dsv41f-enhance/README.md)) | Machine-specific plugin paths, credentials, or private model IDs |
 | [`agents/`](../agents/) | A single-agent role, authority, and I/O contract | Vendor settings or multi-agent scheduling |
 | [`orchestration/`](../orchestration/) | Patterns for who runs when, handoff, retry, continuation, termination, or aggregation | A concrete finite recipe |
 | [`prompts/`](../prompts/) | One-shot task templates | Standing rules or agent personas |
@@ -122,6 +123,7 @@ Run the full local gate (matching CI `test`) with one command:
 | `test` | `uv run --locked python .harness/check.py` (`core` + `evals`) | All static gates (unfettered, privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR revisions), Ruff, LF EOL check, pytest suites, Hermes & GDD standalone checks, and trigger evals |
 | `gdd-runner` | `uv run --locked python .harness/check.py --group gdd-runner` on Linux + Windows | Native cross-platform GDD runner/route contracts (Linux adds private tmux integration test) |
 | `gdd-observer` | `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` on Linux + Windows | Plugin typecheck and Vitest on Linux + Windows |
+| `dsv41f-enhance` | `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group dsv41f-enhance` on Linux + Windows | `dsv41f-enhance` Node smoke tests, Bun test suite, and strict TypeScript typecheck on Linux + Windows |
 
 New `test_*.py` files in the collected directories need no registration.
 A standalone check outside pytest is registered in `.harness/check.py`.

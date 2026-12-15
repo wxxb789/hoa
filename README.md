@@ -90,6 +90,15 @@ not part of skill installation.
 
 Start with the [gdd delivery and transport guide](docs/gdd.md).
 
+### Harness extensions
+
+Opt-in runtime extensions live under [`extensions/`](extensions/):
+
+- **[`dsv41f-enhance`](extensions/dsv41f-enhance/README.md):** Model-gated prompt guidance and
+  deterministic pre-tool shell guardrails (`L27`/`L28`/`L34`) for DeepSeek V4.1 Flash sessions
+  across `omp`, `pi`, `omo`, `opencode`, `dsh`, and `hermes` — adding zero prompt tokens or
+  interception overhead to non-DSv4.1F models.
+
 ### Routing and skill necessity evals
 
 For maintainers and evaluators: routing cases test which skill a request should

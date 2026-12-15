@@ -59,6 +59,7 @@ NON_LF_INDEX_MODES = frozenset({"i/crlf", "i/mixed"})
 RUFF_TARGETS: tuple[str, ...] = (
     ".harness",
     "evals",
+    "extensions",
     "skills",
     "hermes-skills",
     "src",
@@ -93,6 +94,7 @@ GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "skills/engineering/gdd-route-pi/scripts/tests",
 )
 GDD_OBSERVER_DIR = "paseo-plugins/gdd-observer"
+DSV41F_ENHANCE_DIR = "extensions/dsv41f-enhance"
 DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals"})
 
 # Re-export proc/result symbols used by tests and callers.
@@ -226,6 +228,7 @@ def _check_pytest_core(ctx: CheckContext) -> CheckResult:
             "--dist",
             "load",
             ".harness/tests",
+            "extensions",
             "skills",
             "hermes-skills",
             "tests",
@@ -344,6 +347,73 @@ def _check_gdd_observer_typecheck(ctx: CheckContext) -> CheckResult:
         if result.status != "PASS":
             return result
     return CheckResult("PASS", "gdd-observer typecheck passed")
+
+
+def _check_dsv41f_enhance_js(ctx: CheckContext) -> CheckResult:
+    pkg_dir = ctx.root / DSV41F_ENHANCE_DIR
+    if not pkg_dir.is_dir():
+        return CheckResult(
+            "FAIL", f"missing directory: {DSV41F_ENHANCE_DIR}", setup_error=True
+        )
+    ran: list[str] = []
+    node_bin = _resolve_executable("node")
+    bun_bin = _resolve_executable("bun")
+    tsc_entry = (
+        ctx.root / GDD_OBSERVER_DIR / "node_modules" / "typescript" / "bin" / "tsc"
+    )
+    tsc_bin = _resolve_executable("tsc")
+    has_tsc = (bool(node_bin) and tsc_entry.is_file()) or bool(tsc_bin)
+
+    if ctx.ci:
+        missing: list[str] = []
+        if not node_bin:
+            missing.append("node")
+        if not bun_bin:
+            missing.append("bun")
+        if not has_tsc:
+            missing.append("tsc")
+        if missing:
+            return CheckResult(
+                "FAIL",
+                f"missing required CI tool(s) for dsv41f-enhance: {', '.join(missing)}",
+                setup_error=True,
+            )
+
+    if not node_bin and not bun_bin:
+        return CheckResult(
+            "FAIL",
+            "neither node nor bun found on PATH for dsv41f-enhance JS/TS tests",
+            setup_error=True,
+        )
+    if node_bin:
+        outcome = _run_cmd(
+            [node_bin, "--test", "tests/node-smoke.test.mjs"], cwd=pkg_dir
+        )
+        result = _outcome_to_result(outcome, ok_fallback="node tests passed", tail=True)
+        if result.status != "PASS":
+            return result
+        ran.append("node")
+    if bun_bin:
+        outcome = _run_cmd([bun_bin, "test"], cwd=pkg_dir)
+        result = _outcome_to_result(outcome, ok_fallback="bun tests passed", tail=True)
+        if result.status != "PASS":
+            return result
+        ran.append("bun")
+    if node_bin and tsc_entry.is_file():
+        outcome = _run_cmd(
+            [node_bin, str(tsc_entry), "--noEmit", "-p", "tsconfig.json"], cwd=pkg_dir
+        )
+        result = _outcome_to_result(outcome, ok_fallback="tsc clean", tail=True)
+        if result.status != "PASS":
+            return result
+        ran.append("tsc")
+    elif tsc_bin:
+        outcome = _run_cmd([tsc_bin, "--noEmit", "-p", "tsconfig.json"], cwd=pkg_dir)
+        result = _outcome_to_result(outcome, ok_fallback="tsc clean", tail=True)
+        if result.status != "PASS":
+            return result
+        ran.append("tsc")
+    return CheckResult("PASS", f"dsv41f-enhance JS/TS passed ({', '.join(ran)})")
 
 
 def _check_gdd_observer_test(ctx: CheckContext) -> CheckResult:
@@ -480,6 +550,12 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
         "gdd-observer",
         _check_gdd_observer_test,
     ),
+    CheckSpec(
+        "dsv41f-enhance-js",
+        "dsv41f-enhance JS/TS tests & typecheck",
+        "dsv41f-enhance",
+        _check_dsv41f_enhance_js,
+    ),
 )
 
 
@@ -495,10 +571,11 @@ def _default_groups(checks: Sequence[CheckSpec]) -> tuple[str, ...]:
 
 def _parse_args(
     argv: Sequence[str], checks: Sequence[CheckSpec]
-) -> tuple[str | None, bool, bool, str | None]:
+) -> tuple[str | None, bool, bool, bool, str | None]:
     group: str | None = None
     list_only = False
     as_json = False
+    force_ci = False
     help_requested = False
     other_flags = False
     idx = 0
@@ -510,50 +587,65 @@ def _parse_args(
         elif arg == "--json":
             as_json = True
             other_flags = True
+        elif arg == "--ci":
+            force_ci = True
+            other_flags = True
         elif arg == "--group":
             if group is not None:
-                return None, False, False, "duplicate --group argument"
+                return None, False, False, False, "duplicate --group argument"
             if idx + 1 >= len(argv):
-                return None, False, False, "missing value for --group"
+                return None, False, False, False, "missing value for --group"
             group = argv[idx + 1]
             other_flags = True
             idx += 1
         elif arg.startswith("--group="):
             if group is not None:
-                return None, False, False, "duplicate --group argument"
+                return None, False, False, False, "duplicate --group argument"
             group = arg.split("=", 1)[1]
             other_flags = True
         elif arg in ("-h", "--help"):
             help_requested = True
         else:
-            return None, False, False, f"unknown argument: {arg}"
+            return None, False, False, False, f"unknown argument: {arg}"
         idx += 1
     if help_requested:
         if other_flags:
-            return None, False, False, "--help cannot be combined with other flags"
-        return None, False, False, "__HELP__"
+            return (
+                None,
+                False,
+                False,
+                False,
+                "--help cannot be combined with other flags",
+            )
+        return None, False, False, False, "__HELP__"
     groups = _known_groups(checks)
     if group is not None and group not in groups:
         valid = ", ".join(groups) or "(none)"
-        return None, False, False, f"unknown group {group!r}; valid groups: {valid}"
-    return group, list_only, as_json, None
+        return (
+            None,
+            False,
+            False,
+            False,
+            f"unknown group {group!r}; valid groups: {valid}",
+        )
+    return group, list_only, as_json, force_ci, None
 
 
 def _usage() -> str:
-    return "usage: check.py [--group <name>] [--list] [--json]"
+    return "usage: check.py [--group <name>] [--list] [--json] [--ci]"
 
 
 def _ci_from_env() -> bool:
     return os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
 
 
-def _is_required(spec: CheckSpec) -> bool:
+def _is_required(spec: CheckSpec, *, ci: bool | None = None) -> bool:
     if spec.required:
         return True
     if spec.id == "skill-revisions":
         return os.environ.get("GITHUB_EVENT_NAME", "").strip() == "pull_request"
     if spec.id == "secrets":
-        return _ci_from_env()
+        return _ci_from_env() if ci is None else ci
     return False
 
 
@@ -584,7 +676,7 @@ def execute_checks(
         if raw.setup_error:
             setup_error = True
             status = "FAIL"
-        elif _is_required(spec) and status != "PASS":
+        elif _is_required(spec, ci=ctx.ci) and status != "PASS":
             if status in ("SKIP", "BOUNDARY"):
                 detail = f"required check returned {status}: {detail}"
             status = "FAIL"
@@ -669,7 +761,7 @@ def main(
     root: Path = REPO_ROOT,
 ) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    group, list_only, as_json, err = _parse_args(args, checks)
+    group, list_only, as_json, force_ci, err = _parse_args(args, checks)
     if err == "__HELP__":
         print(_usage())
         return 0
@@ -677,6 +769,7 @@ def main(
         print(f"error: {err}\n{_usage()}", file=sys.stderr)
         return 2
 
+    effective_ci = True if force_ci else _ci_from_env()
     default_groups = set(_default_groups(checks))
     selected = [
         c
@@ -693,7 +786,7 @@ def main(
                         "id": c.id,
                         "group": c.group,
                         "title": c.title,
-                        "required": _is_required(c),
+                        "required": _is_required(c, ci=effective_ci),
                     }
                     for c in selected
                 ],
@@ -701,11 +794,12 @@ def main(
             print(json.dumps(payload, indent=2))
         else:
             for c in selected:
-                req = "required" if _is_required(c) else "optional"
+                req = "required" if _is_required(c, ci=effective_ci) else "optional"
                 print(f"{c.id}\t{c.group}\t{req}\t{c.title}")
         return 0
 
-    ok, setup_error, partial, executed = execute_checks(selected, root)
+    ctx = CheckContext(root, ci=effective_ci)
+    ok, setup_error, partial, executed = execute_checks(selected, ctx)
     if as_json:
         print(_render_json(ok, partial, executed))
     else:
