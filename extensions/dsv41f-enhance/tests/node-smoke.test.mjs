@@ -72,6 +72,32 @@ describe("Node 20+ zero-dep ESM core parity", () => {
         async () => base,
       );
       assert.equal(assembled.sections.length, 1);
+      assert.equal(assembled.sections[0].name, "hoa:dsv41f-enhance");
+      assert.equal(typeof assembled.sections[0].order, "number");
+      assert.equal(Number.isFinite(assembled.sections[0].order), true);
+
+      // When prior sections already carry numeric orders, appended section stays finite and ordered after them.
+      const orderedBase = {
+        sections: [
+          { name: "harness:identity", order: -1000, text: "Identity" },
+          { name: "tool:bash", order: 1000, text: "Bash" },
+        ],
+        contexts: [],
+        tools: [],
+        variables: { provider: "deepseek", model: "deepseek-v4.1-flash", cwd: dir },
+      };
+      const orderedAssembled = await handlers.get("system-prompt/assemble")(
+        orderedBase,
+        { scope: "s2" },
+        async () => orderedBase,
+      );
+      assert.equal(orderedAssembled.sections.length, 3);
+      for (const sec of orderedAssembled.sections) {
+        assert.equal(typeof sec.order, "number");
+        assert.equal(Number.isFinite(sec.order), true);
+      }
+      assert.ok(orderedAssembled.sections[2].order > orderedAssembled.sections[1].order);
+
       const denied = await handlers.get("tools/pre-execute")(
         { name: "bash", arguments: { command: "echo hi > file.go" }, scope: "s1" },
         async () => ({ kind: "allow" }),

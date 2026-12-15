@@ -24,7 +24,8 @@ extensions/dsv41f-enhance/
 └── tests/
     ├── vectors.json             # Cross-language parity test vectors (model + L28/L34)
     ├── vectors-l27.json         # Cross-language parity test vectors (L27 write guard)
-    ├── dsv41f-enhance.test.ts   # Bun test suite (core + JS/TS adapters)
+    ├── dsv41f-enhance.test.ts   # Bun test suite (core + shared vectors)
+    ├── adapters.test.ts         # Bun test suite (JS/TS harness adapter contracts)
     ├── node-smoke.test.mjs      # Node 20+ built-in test runner smoke & parity suite
     └── test_hermes_parity.py    # Pytest parity & Hermes hook contract suite
 ```
@@ -58,7 +59,11 @@ Clone `wxxb789/hoa` (for example to `~/.local/share/hoa`), then wire the adapter
    - **OmO Native (standalone `omo` CLI on Senpi, Pi-compatible)**: Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.omo/agent/extensions/dsv41f-enhance.ts` (or `$OMO_CODING_AGENT_DIR/extensions/`).
    - **OmO Ultimate (OpenCode plugin edition / `omo-opencode`)**: Runs inside OpenCode, so install `extensions/dsv41f-enhance/adapters/opencode.ts` via OpenCode's plugin directory (`~/.config/opencode/plugins/dsv41f-enhance.ts` or `opencode.json`).
 4. **`opencode` (OpenCode)**:
-   Symlink `extensions/dsv41f-enhance/adapters/opencode.ts` into `~/.config/opencode/plugins/dsv41f-enhance.ts` (or reference it in `opencode.json` under `plugin`). Note: this adapter targets **OpenCode V1 plugin hooks** (not V2).
+   - **OpenCode V2 (`>= 2.x`, verified against `opencode v2.5.1`) and newer V1 (`default.server`, e.g. `1.14.x`)**: Symlink or directly re-export `extensions/dsv41f-enhance/adapters/opencode.ts` under `~/.config/opencode/plugins/dsv41f-enhance.ts` (or register it in `opencode.json`: `"plugins"` with a plugin directory on V2.x, or singular `"plugin"` on V1.x). The default export (`OpenCodeV2Plugin`) satisfies the OpenCode V2 native plugin module contract (`{ id: "hoa-dsv41f-enhance", setup(ctx), server(input) }`), registering `session.hook("context")`, `tool.hook("execute.before")`, and `event.subscribe(...)`, while `default.server` retains newer V1 hook compatibility (`experimental.chat.system.transform`, `tool.execute.before`, `event`).
+   - **Legacy OpenCode V1 (`1.2.0`)**: Legacy OpenCode 1.2.0 invokes every module export as a plugin factory function (so importing the V2 object/string exports directly fails on 1.2.0). Use a 1-line factory-only wrapper in `~/.config/opencode/plugins/dsv41f-enhance.ts`:
+     ```ts
+     export { Dsv41fEnhancePlugin } from "<hoa>/extensions/dsv41f-enhance/adapters/opencode.ts";
+     ```
 5. **`dsh` (DeepSeek Harness)**:
    Register `<hoa>/extensions/dsv41f-enhance/adapters/dsh.mjs` as a Cordis plugin (`hoa-dsv41f-enhance`) in your `~/.dsh/cordis.yml` / plugin config.
 6. **`hermes` (Hermes Agent)**:
