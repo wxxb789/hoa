@@ -64,6 +64,20 @@ def test_stage_scoped_no_skills_and_exact_skill(tmp_path, monkeypatch, capsys):
     assert route.argv(args, []) == base + ["--no-skills"]
     assert "not found" in capsys.readouterr().err
 
+    # Wildcard and path-traversal specs must NOT glob-match existing skills (e.g. example* != example-review).
+    example_dir = tmp_path / "skills-root" / "engineering" / "example-review"
+    example_dir.mkdir(parents=True)
+    example_md = example_dir / "SKILL.md"
+    example_md.write_text("---\nname: example-review\n---\n", encoding="utf-8")
+
+    args.skill = ["example-review"]
+    assert route.argv(args, []) == base + ["--no-skills", "--skill", str(example_md.resolve())]
+
+    for bad_spec in ("example*", "example-?", "example-[r]eview", "../sample-review"):
+        args.skill = [bad_spec]
+        assert route.argv(args, []) == base + ["--no-skills"], bad_spec
+        assert "not found" in capsys.readouterr().err
+
 
 def test_fold():
     route = load_route("omp")

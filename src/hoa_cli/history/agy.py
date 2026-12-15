@@ -48,7 +48,7 @@ def default_agy_dir(env: Mapping[str, str] | None = None) -> Path:
     return Path.home() / ".gemini" / "antigravity-cli"
 
 
-def _open_agy_db(stack: ExitStack, path: Path) -> sqlite3.Connection:
+def _open_agy_db(stack: ExitStack, path: Path) -> tuple[sqlite3.Connection, bool]:
     resolved = path.resolve()
     uri = resolved.as_uri() + "?mode=ro"
     with resolved.open("rb") as stream:
@@ -66,7 +66,7 @@ def _open_agy_db(stack: ExitStack, path: Path) -> sqlite3.Connection:
                 db.execute("BEGIN")
                 db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
                 stack.enter_context(opened.pop_all())
-                return db
+                return db, False
         except sqlite3.OperationalError as exc:
             if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) not in (
                 sqlite3.SQLITE_BUSY,
@@ -437,7 +437,7 @@ def read_agy_evidence(
 ) -> Iterator[tuple[int, str, str]]:
     """Read SQLite-backed AGY evidence rows for ``hoa history show``."""
     with ExitStack() as stack:
-        db = _open_agy_db(stack, db_path)
+        db, _ = _open_agy_db(stack, db_path)
         yielded = False
         if _has_table(db, "conversations_fts"):
             for chunk_idx, first_step, user_body, agent_body in db.execute(
@@ -458,18 +458,20 @@ def read_agy_evidence(
                         yielded = True
                         yield ordinal, "AGENT_BODY", str(agent_body).strip()
         if not yielded and _has_table(db, "conversation_summaries"):
+            projection = _summary_projection(db, ("title", "preview", "status"))
             row = db.execute(
-                "SELECT title, preview, status FROM conversation_summaries WHERE conversation_id = ?",
+                f"SELECT {projection} FROM conversation_summaries WHERE conversation_id = ?",
                 (conversation_id,),
             ).fetchone()
             if row:
                 title, preview, status = row
-                if title and str(title).strip():
-                    yield 0, "TITLE", str(title).strip()
-                if preview and str(preview).strip():
-                    yield 1, "PREVIEW", str(preview).strip()
-                if status and str(status).strip():
-                    yield 2, "STATUS", str(status).strip()
+                for ordinal, kind, value in (
+                    (0, "TITLE", title),
+                    (1, "PREVIEW", preview),
+                    (2, "STATUS", status),
+                ):
+                    if start <= ordinal <= end and value and str(value).strip():
+                        yield ordinal, kind, str(value).strip()
 
 
 def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
@@ -493,14 +495,17 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
     since_ts = (
         effective_db_since.timestamp() if effective_db_since is not None else None
     )
-    use_json_cursor = scope.cursor is not None and scope.cursor.is_json
 
     for store in stores:
         seen_conv_ids: set[str] = set()
         db_path = store / "conversation_summaries.db"
         if db_path.is_file():
             with ExitStack() as stack:
-                db = _open_agy_db(stack, db_path)
+                db, used_immutable = _open_agy_db(stack, db_path)
+                if used_immutable:
+                    coverage["immutable_fallback"] = True
+                    if scope.cursor is not None:
+                        scope.cursor.hold_watermark = True
                 parents: dict[str, str] = {}
                 if _has_table(db, "conversation_parents"):
                     for cid, pid in db.execute(
@@ -509,15 +514,9 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                         if cid and pid:
                             parents[str(cid)] = str(pid)
                 if _has_table(db, "conversation_summaries"):
-                    cols = {
-                        row[1]
-                        for row in db.execute(
-                            "PRAGMA table_info(conversation_summaries)"
-                        )
-                    }
-                    select_cols = [
-                        col if col in cols else "''"
-                        for col in (
+                    projection = _summary_projection(
+                        db,
+                        (
                             "conversation_id",
                             "title",
                             "preview",
@@ -527,10 +526,10 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                             "project_id",
                             "parent_conversation_id",
                             "nesting_depth",
-                        )
-                    ]
+                        ),
+                    )
                     rows = db.execute(
-                        f"SELECT {', '.join(select_cols)} FROM conversation_summaries ORDER BY conversation_id"
+                        f"SELECT {projection} FROM conversation_summaries ORDER BY conversation_id"
                     ).fetchall()
                     for (
                         conv_id,
@@ -579,7 +578,7 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                                 scope,
                                 parse_agy_transcript_steps,
                                 check_min_lines=False,
-                                check_mtime=not use_json_cursor,
+                                check_mtime=True,
                             )
                             if parsed is None:
                                 coverage["skipped_conversations"] = (

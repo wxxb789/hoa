@@ -382,11 +382,14 @@ def extract_all(
 
     if include_memories:
         write_jsonl(out_dir / "memories.jsonl", memories)
+    cursor_watermark: datetime | None = None
     if cursor_state is not None:
         cursor_state.save(run_started)
+        cursor_watermark = cursor_state.last_run_at if cursor_state.hold_watermark else run_started
     summary = {
         "since": effective_since.isoformat() if effective_since else None,
-        "cursor_written": run_started.isoformat() if cursor_file is not None else None,
+        "cursor_written": cursor_watermark.isoformat() if cursor_watermark is not None else None,
+        **({"cursor_watermark_held": True} if cursor_state is not None and cursor_state.hold_watermark else {}),
         **({"cursor_version": 2, "cursor_last_run_at": codex_db_since.isoformat() if codex_db_since else None}
            if cursor_state is not None and cursor_state.is_json else {}),
         "skeleton_count": skeleton_count,

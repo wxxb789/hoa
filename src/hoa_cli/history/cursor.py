@@ -40,6 +40,7 @@ class CursorState:
     is_json: bool
     last_run_at: datetime | None = None
     files: dict[str, FileCursor] = field(default_factory=dict)
+    hold_watermark: bool = False
 
     def key(self, file_path: Path) -> str:
         return str(file_path.resolve())
@@ -67,12 +68,15 @@ class CursorState:
 
     def save(self, run_started: datetime) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        effective_watermark = self.last_run_at if self.hold_watermark else run_started
         if not self.is_json:
-            text = run_started.isoformat() + "\n"
+            if effective_watermark is None:
+                return
+            text = effective_watermark.isoformat() + "\n"
         else:
             payload = {
                 "version": CURSOR_VERSION,
-                "last_run_at": run_started.isoformat(),
+                "last_run_at": effective_watermark.isoformat() if effective_watermark is not None else None,
                 "files": {path: entry.to_dict() for path, entry in sorted(self.files.items())},
             }
             text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
