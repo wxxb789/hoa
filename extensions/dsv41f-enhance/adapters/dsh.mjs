@@ -3,7 +3,31 @@ import { buildPromptAddon, inspectToolCall, isDsv41fModel } from "../core/index.
 export const name = "hoa-dsv41f-enhance";
 
 const SECTION_NAME = "hoa:dsv41f-enhance";
+const SECTION_ORDER = 550;
 const MAX_TRACKED_SCOPES = 256;
+
+/**
+ * Compute a valid finite numeric `order` for the appended DSv4.1F prompt section.
+ * Places the section after existing numeric-ordered sections (or at `SECTION_ORDER`
+ * when no existing section declares a finite numeric order).
+ *
+ * @param {readonly any[]} sections
+ * @returns {number}
+ */
+function resolveSectionOrder(sections) {
+  let maxOrder = Number.NEGATIVE_INFINITY;
+  for (const section of sections) {
+    const order = section?.order;
+    if (typeof order === "number" && Number.isFinite(order) && order > maxOrder) {
+      maxOrder = order;
+    }
+  }
+  if (!Number.isFinite(maxOrder)) {
+    return SECTION_ORDER;
+  }
+  const candidate = maxOrder + 10;
+  return Number.isFinite(candidate) ? candidate : SECTION_ORDER;
+}
 
 /**
  * Extract `{ modelId, providerId }` from a DSH model reference or assembly payload.
@@ -192,9 +216,10 @@ export function apply(ctx, config = {}) {
       return assembled;
     }
 
+    const order = resolveSectionOrder(sections);
     return {
       ...assembled,
-      sections: [...sections, { name: SECTION_NAME, text: addon }],
+      sections: [...sections, { name: SECTION_NAME, order, text: addon }],
     };
   });
 

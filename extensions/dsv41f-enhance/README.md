@@ -58,7 +58,7 @@ Clone `wxxb789/hoa` (for example to `~/.local/share/hoa`), then wire the adapter
    - **OmO Native (standalone `omo` CLI on Senpi, Pi-compatible)**: Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.omo/agent/extensions/dsv41f-enhance.ts` (or `$OMO_CODING_AGENT_DIR/extensions/`).
    - **OmO Ultimate (OpenCode plugin edition / `omo-opencode`)**: Runs inside OpenCode, so install `extensions/dsv41f-enhance/adapters/opencode.ts` via OpenCode's plugin directory (`~/.config/opencode/plugins/dsv41f-enhance.ts` or `opencode.json`).
 4. **`opencode` (OpenCode)**:
-   Symlink `extensions/dsv41f-enhance/adapters/opencode.ts` into `~/.config/opencode/plugins/dsv41f-enhance.ts` (or reference it in `opencode.json` under `plugin`). Note: this adapter targets **OpenCode V1 plugin hooks** (not V2).
+   Symlink or wrap `extensions/dsv41f-enhance/adapters/opencode.ts` under `~/.config/opencode/plugins/dsv41f-enhance.ts` (or reference a plugin directory in `opencode.json` under `plugins`). The default export (`OpenCodeV2Plugin`) satisfies the **OpenCode V2 (`>= 2.x`)** native plugin module contract (`{ id: "hoa-dsv41f-enhance", setup(ctx), server(input) }`), registering `session.hook("context")`, `tool.hook("execute.before")`, and `event.subscribe(...)`; the `server` property and named `Dsv41fEnhancePlugin` export retain OpenCode V1 hook compatibility (`experimental.chat.system.transform`, `tool.execute.before`, `event`).
 5. **`dsh` (DeepSeek Harness)**:
    Register `<hoa>/extensions/dsv41f-enhance/adapters/dsh.mjs` as a Cordis plugin (`hoa-dsv41f-enhance`) in your `~/.dsh/cordis.yml` / plugin config.
 6. **`hermes` (Hermes Agent)**:

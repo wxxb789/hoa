@@ -18,7 +18,16 @@ import piFamilyExtension, {
   type PiHookContext,
   type PiToolCallEvent,
 } from "../adapters/pi-family.ts";
-import openCodePlugin from "../adapters/opencode.ts";
+import openCodeDefaultPlugin, {
+  Dsv41fEnhancePlugin as openCodePlugin,
+  OpenCodeV2Plugin,
+  PLUGIN_ID as OPENCODE_PLUGIN_ID,
+  setupOpenCodeV2Plugin,
+  type OpenCodeLifecycleEvent,
+  type OpenCodeV2ContextHookInput,
+  type OpenCodeV2PluginContext,
+  type OpenCodeV2ToolBeforeInput,
+} from "../adapters/opencode.ts";
 import * as dshPlugin from "../adapters/dsh.mjs";
 
 const TESTS_DIR = fileURLToPath(new URL(".", import.meta.url));
@@ -345,7 +354,7 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
   });
 });
 
-describe("adapter contract: opencode", () => {
+describe("adapter contract: opencode (V1 server hooks)", () => {
   test("non-DSv4.1F sessions have zero prompt mutation and zero tool throws", async () => {
     const hooks = await openCodePlugin({ directory: PKG_ROOT });
     const out = { system: ["Base"] };
@@ -672,6 +681,158 @@ describe("adapter contract: opencode", () => {
   });
 });
 
+describe("adapter contract: opencode (V2 native plugin)", () => {
+  function createFakeV2Host(options?: {
+    directory?: string;
+    sessionRecords?: Record<string, { id: string; model?: { id: string; providerID: string } }>;
+  }) {
+    const sessionHooks = new Map<string, (input: OpenCodeV2ContextHookInput) => void | Promise<void>>();
+    const toolHooks = new Map<string, (input: OpenCodeV2ToolBeforeInput) => void | Promise<void>>();
+    const disposed: string[] = [];
+    const queue: Array<{ evt: OpenCodeLifecycleEvent; consumed: () => void }> = [];
+    let wakeReader: (() => void) | undefined;
+    let streamClosed = false;
+    let subscribedTypes: string[] | undefined;
+
+    const pushEvent = async (evt: OpenCodeLifecycleEvent): Promise<void> => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      queue.push({ evt, consumed: resolve });
+      const wake = wakeReader;
+      wakeReader = undefined;
+      wake?.();
+      await promise;
+      // Flush one microtask so the consumer finishes processing the yielded event.
+      await Promise.resolve();
+    };
+
+    const ctx: OpenCodeV2PluginContext = {
+      location: options?.directory
+        ? { directory: options.directory, project: { id: "proj-1", directory: options.directory } }
+        : undefined,
+      session: {
+        async hook(name, handler) {
+          sessionHooks.set(name, handler);
+          return {
+            async dispose() {
+              disposed.push(`session:${name}`);
+              sessionHooks.delete(name);
+            },
+          };
+        },
+        async get({ sessionID }) {
+          return options?.sessionRecords?.[sessionID];
+        },
+      },
+      tool: {
+        async hook(name, handler) {
+          toolHooks.set(name, handler);
+          return {
+            async dispose() {
+              disposed.push(`tool:${name}`);
+              toolHooks.delete(name);
+            },
+          };
+        },
+      },
+      event: {
+        subscribe(opts) {
+          subscribedTypes = opts?.types;
+          const signal = opts?.signal;
+          signal?.addEventListener(
+            "abort",
+            () => {
+              streamClosed = true;
+              const wake = wakeReader;
+              wakeReader = undefined;
+              wake?.();
+            },
+            { once: true },
+          );
+          return {
+            async *[Symbol.asyncIterator]() {
+              while (!streamClosed && !signal?.aborted) {
+                const next = queue.shift();
+                if (next) {
+                  yield next.evt;
+                  next.consumed();
+                  continue;
+                }
+                const { promise, resolve } = Promise.withResolvers<void>();
+                wakeReader = resolve;
+                await promise;
+              }
+            },
+          };
+        },
+      },
+    };
+
+    return { ctx, sessionHooks, toolHooks, disposed, pushEvent, getSubscribedTypes: () => subscribedTypes };
+  }
+
+  test("default export satisfies OpenCode V2 module schema ({ id, setup, server })", () => {
+    expect(openCodeDefaultPlugin).toBe(OpenCodeV2Plugin);
+    expect(openCodeDefaultPlugin.id).toBe(OPENCODE_PLUGIN_ID);
+    expect(openCodeDefaultPlugin.id).toBe("hoa-dsv41f-enhance");
+    expect(typeof openCodeDefaultPlugin.setup).toBe("function");
+    expect(openCodeDefaultPlugin.setup).toBe(setupOpenCodeV2Plugin);
+    expect(typeof openCodeDefaultPlugin.server).toBe("function");
+    expect(openCodeDefaultPlugin.server).toBe(openCodePlugin);
+  });
+
+  test("V2 setup appends AI.SystemPart text entries, guards shell tool, and disposes cleanly", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hoa-dsv41f-ocv2-"));
+    try {
+      writeFileSync(join(dir, "pyproject.toml"), "", "utf8");
+      const host = createFakeV2Host({ directory: dir });
+      const dispose = await openCodeDefaultPlugin.setup(host.ctx);
+      const contextHook = host.sessionHooks.get("context")!;
+      const toolHook = host.toolHooks.get("execute.before")!;
+      expect(host.getSubscribedTypes()).toContain("session.deleted");
+      expect(host.getSubscribedTypes()).toContain("session.execution.succeeded");
+      const otherSystem = [{ type: "text" as const, text: "Base prompt" }];
+      await contextHook({ sessionID: "ses-other", model: { id: "example-model-b", providerID: "example-provider" }, system: otherSystem });
+      expect(otherSystem).toHaveLength(1);
+      await expect(toolHook({ tool: "shell", sessionID: "ses-other", input: { command: "echo hi > a.py" } })).resolves.toBeUndefined();
+      const dsSystem = [{ type: "text" as const, text: "Base prompt" }];
+      await contextHook({ sessionID: "ses-ds", model: { id: "deepseek-v4.1-flash", providerID: "opendesign" }, system: dsSystem });
+      expect(dsSystem).toHaveLength(2);
+      expect(dsSystem[1]).toEqual({ type: "text", text: buildPromptAddon(dir) });
+      await contextHook({ sessionID: "ses-ds", model: { id: "deepseek-v4.1-flash", providerID: "opendesign" }, system: dsSystem });
+      expect(dsSystem).toHaveLength(2);
+      await expect(toolHook({ tool: "shell", sessionID: "ses-ds", input: { command: `gh pr create --body "Fix \`bug\`"` } })).rejects.toThrow(/\[dsv41f-enhance:L34\]/);
+      await expect(toolHook({ tool: "shell", sessionID: "ses-ds", input: { command: "pytest" } })).resolves.toBeUndefined();
+      await host.pushEvent({ type: "session.deleted", data: { sessionID: "ses-ds" } });
+      await expect(toolHook({ tool: "shell", sessionID: "ses-ds", input: { command: "echo hi > out.py" } })).resolves.toBeUndefined();
+      await dispose();
+      expect(host.disposed).toEqual(["session:context", "tool:execute.before"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("V2 setup falls back to ctx.session.get on hot-reloaded sessions and degrades on non-server context", async () => {
+    const noopDispose = await openCodeDefaultPlugin.setup({});
+    await expect(noopDispose()).resolves.toBeUndefined();
+
+    const host = createFakeV2Host({
+      directory: PKG_ROOT,
+      sessionRecords: {
+        "ses-reloaded": {
+          id: "ses-reloaded",
+          model: { id: "deepseek-v4.1-flash", providerID: "deepseek" },
+        },
+      },
+    });
+    const dispose = await openCodeDefaultPlugin.setup(host.ctx);
+    const toolHook = host.toolHooks.get("execute.before")!;
+    await expect(
+      toolHook({ tool: "shell", sessionID: "ses-reloaded", input: { command: "echo hi > out.py" } }),
+    ).rejects.toThrow(/\[dsv41f-enhance:L27\]/);
+    await dispose();
+  });
+});
+
 describe("adapter contract: dsh (Cordis plugin)", () => {
   function setupDshHarness() {
     const handlers = new Map<string, (...args: any[]) => any>();
@@ -737,6 +898,32 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
       expect(res.sections).toHaveLength(2);
       expect(res.sections[1].name).toBe("hoa:dsv41f-enhance");
       expect(res.sections[1].text).toBe(buildPromptAddon(asyncDir));
+      expect(typeof res.sections[1].order).toBe("number");
+      expect(Number.isFinite(res.sections[1].order)).toBe(true);
+
+      // When existing sections specify numeric orders, appended section emits a finite order placed after them.
+      const orderedAssembly = {
+        sections: [
+          { name: "harness:identity", order: -1000, text: "Identity" },
+          { name: "deployment:persona", order: 0, text: "Persona" },
+          { name: "tool:bash", order: 1000, text: "Bash" },
+        ],
+        contexts: [],
+        tools: [],
+        variables: { provider: "deepseek", model: "deepseek-v4.1-flash", cwd: asyncDir },
+      };
+      const orderedRes = await assemble(
+        orderedAssembly,
+        { scope: { id: "agent-ordered" } },
+        async () => orderedAssembly,
+      );
+      expect(orderedRes.sections).toHaveLength(4);
+      for (const sec of orderedRes.sections) {
+        expect(typeof sec.order).toBe("number");
+        expect(Number.isFinite(sec.order)).toBe(true);
+      }
+      expect(orderedRes.sections[3].name).toBe("hoa:dsv41f-enhance");
+      expect(orderedRes.sections[3].order).toBeGreaterThan(1000);
 
       const otherRes = await assemble(
         otherAssembly,
