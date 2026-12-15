@@ -81,6 +81,7 @@ def inspect_tool_call(
 
     null_targets: set[str] = set()
     unquoted_null_targets: set[str] = set()
+    null_targets.update(guard_cfg["nullTargets"])
     if is_powershell_tool:
         null_targets.update(
             guard_cfg.get("powershellNullTargets", _DEFAULT_POWERSHELL_NULL_TARGETS)
@@ -91,10 +92,8 @@ def inspect_tool_call(
                 _DEFAULT_POWERSHELL_UNQUOTED_NULL_TARGETS,
             )
         )
-    else:
-        null_targets.update(guard_cfg["nullTargets"])
-        if is_cmd_tool:
-            null_targets.update(guard_cfg.get("cmdNullTargets", _DEFAULT_CMD_NULL_TARGETS))
+    elif is_cmd_tool:
+        null_targets.update(guard_cfg.get("cmdNullTargets", _DEFAULT_CMD_NULL_TARGETS))
     wrapper_commands = set(guard_cfg["wrapperCommands"])
 
     l27 = guard_cfg["rules"]["L27"]

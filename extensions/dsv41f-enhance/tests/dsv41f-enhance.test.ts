@@ -23,7 +23,12 @@ import * as dshPlugin from "../adapters/dsh.mjs";
 
 const TESTS_DIR = fileURLToPath(new URL(".", import.meta.url));
 const PKG_ROOT = resolve(TESTS_DIR, "..");
-const vectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors.json"), "utf8"));
+const baseVectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors.json"), "utf8"));
+const l27Vectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors-l27.json"), "utf8"));
+const vectors = {
+  modelCases: baseVectors.modelCases,
+  guardCases: [...baseVectors.guardCases, ...l27Vectors.guardCases],
+};
 
 function loadCanonicalPromptFragments(): { core: string; stacks: Record<string, string> } {
   const rules = loadRules() as {

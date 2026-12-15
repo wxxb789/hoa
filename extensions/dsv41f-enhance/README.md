@@ -22,7 +22,8 @@ extensions/dsv41f-enhance/
 │   ├── dsh.mjs                  # Native DeepSeek Harness (Cordis) plugin
 │   └── hermes/                  # Native Hermes Python plugin (plugin.yaml + __init__.py)
 └── tests/
-    ├── vectors.json             # Cross-language parity test vectors
+    ├── vectors.json             # Cross-language parity test vectors (model + L28/L34)
+    ├── vectors-l27.json         # Cross-language parity test vectors (L27 write guard)
     ├── dsv41f-enhance.test.ts   # Bun test suite (core + JS/TS adapters)
     ├── node-smoke.test.mjs      # Node 20+ built-in test runner smoke & parity suite
     └── test_hermes_parity.py    # Pytest parity & Hermes hook contract suite

@@ -77,6 +77,9 @@ export function inspectToolCall(toolName, args, opts = {}) {
 
   const nullTargets = new Set();
   const unquotedNullTargets = new Set();
+  for (const target of guardCfg.nullTargets) {
+    nullTargets.add(target);
+  }
   if (isPowerShellTool) {
     for (const target of guardCfg.powershellNullTargets ?? DEFAULT_POWERSHELL_NULL_TARGETS) {
       nullTargets.add(target);
@@ -85,14 +88,9 @@ export function inspectToolCall(toolName, args, opts = {}) {
       DEFAULT_POWERSHELL_UNQUOTED_NULL_TARGETS) {
       unquotedNullTargets.add(target);
     }
-  } else {
-    for (const target of guardCfg.nullTargets) {
+  } else if (isCmdTool) {
+    for (const target of guardCfg.cmdNullTargets ?? DEFAULT_CMD_NULL_TARGETS) {
       nullTargets.add(target);
-    }
-    if (isCmdTool) {
-      for (const target of guardCfg.cmdNullTargets ?? DEFAULT_CMD_NULL_TARGETS) {
-        nullTargets.add(target);
-      }
     }
   }
   const wrapperCommands = new Set(guardCfg.wrapperCommands);

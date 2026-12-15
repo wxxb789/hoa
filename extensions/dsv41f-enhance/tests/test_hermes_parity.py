@@ -14,7 +14,13 @@ import yaml
 PKG_ROOT = Path(__file__).resolve().parent.parent
 SPEC_DIR = PKG_ROOT / "spec"
 HERMES_DIR = PKG_ROOT / "adapters" / "hermes"
-VECTORS = json.loads((Path(__file__).resolve().parent / "vectors.json").read_text(encoding="utf-8"))
+TESTS_DIR = Path(__file__).resolve().parent
+_BASE_VECTORS = json.loads((TESTS_DIR / "vectors.json").read_text(encoding="utf-8"))
+_L27_VECTORS = json.loads((TESTS_DIR / "vectors-l27.json").read_text(encoding="utf-8"))
+VECTORS = {
+    "modelCases": _BASE_VECTORS["modelCases"],
+    "guardCases": [*_BASE_VECTORS["guardCases"], *_L27_VECTORS["guardCases"]],
+}
 
 
 def _load_hermes_plugin() -> Any:

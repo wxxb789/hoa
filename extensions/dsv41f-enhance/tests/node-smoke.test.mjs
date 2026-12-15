@@ -15,7 +15,12 @@ import {
 import * as dshPlugin from "../adapters/dsh.mjs";
 
 const TESTS_DIR = fileURLToPath(new URL(".", import.meta.url));
-const vectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors.json"), "utf8"));
+const baseVectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors.json"), "utf8"));
+const l27Vectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors-l27.json"), "utf8"));
+const vectors = {
+  modelCases: baseVectors.modelCases,
+  guardCases: [...baseVectors.guardCases, ...l27Vectors.guardCases],
+};
 
 describe("Node 20+ zero-dep ESM core parity", () => {
   it("matches all shared modelCases vectors", () => {
