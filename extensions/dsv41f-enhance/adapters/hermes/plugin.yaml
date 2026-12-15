@@ -1,0 +1,13 @@
+name: dsv41f-enhance
+label: DSv4.1F Enhance
+kind: standalone
+version: 0.1.0
+description: >
+  Model-gated prompt guidance and deterministic pre-tool shell guard for
+  DeepSeek V4.1 Flash sessions. Adds zero prompt tokens or tool overhead to
+  other models.
+author: hoa
+provides_hooks:
+  - pre_llm_call
+  - pre_api_request
+  - pre_tool_call
