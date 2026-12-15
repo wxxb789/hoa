@@ -661,6 +661,10 @@ def run(ctx: CheckContext) -> CheckResult:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         description="Check the unfettered-skills/ landing zone.")
     parser.add_argument("--root", type=Path, default=ROOT_DEFAULT,

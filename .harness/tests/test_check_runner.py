@@ -55,7 +55,14 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(
             payload["groups"],
-            ["core", "evals", "gdd-runner", "gdd-observer", "dsv41f-enhance"],
+            [
+                "core",
+                "evals",
+                "gdd-runner",
+                "gdd-observer",
+                "cli-harness",
+                "dsv41f-enhance",
+            ],
         )
         ids = [entry["id"] for entry in payload["checks"]]
         self.assertIn("eol", ids)
@@ -63,6 +70,8 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertIn("trigger-evals", ids)
         self.assertNotIn("gdd-runner-pytest", ids)
         self.assertNotIn("gdd-observer-test", ids)
+        self.assertNotIn("cli-harness-pytest", ids)
+        self.assertNotIn("dsv41f-enhance-js", ids)
 
         # Exercise an actual check execution from $TEMP to verify __file__ root resolution.
         real_run = subprocess.run(

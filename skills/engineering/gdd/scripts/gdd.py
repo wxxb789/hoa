@@ -42,10 +42,13 @@ Environment or operator config file:
                     JSON defaults `setup` merges under --plan-file
     GDD_MODEL, GDD_THINKING, GDD_MAX_TIME
                     passed to the launcher only when set; never defaulted here
+    GDD_OMP_STAGE_SKILLS
+                    OMP stage-scoped skill control (`all` opts out of default
+                    `--no-skills`; or `stage=skill` / JSON map for `--skill`)
 
-The keys above GDD_MODEL resolve through the shared resolver: flag, then environment,
-then $XDG_CONFIG_HOME/gdd/config.yaml (fallback ~/.config/...),
-then the default. The rule is owned by hoa-skill-port.
+All keys above resolve through the shared resolver: flag, then run plan role
+(where applicable), then environment, then $XDG_CONFIG_HOME/gdd/config.yaml
+(fallback ~/.config/...), then the default. The rule is owned by hoa-skill-port.
 
 Launcher contract (agent_run.py is the bundled implementation):
     <launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L]
@@ -495,16 +498,14 @@ def cmd_stage(args):
         return 0
 
     agent = resolve_field(args.agent, role.get("agent"), config("GDD_AGENT"))
-    model = resolve_field(
-        args.model, role.get("model"), os.environ.get("GDD_MODEL") or None
-    )
+    model = resolve_field(args.model, role.get("model"), config("GDD_MODEL"))
     thinking = resolve_field(
-        args.thinking, role.get("thinking"), os.environ.get("GDD_THINKING") or None
+        args.thinking, role.get("thinking"), config("GDD_THINKING")
     )
     max_time = resolve_field(
         args.max_time,
         role.get("max_time") or budgets.get("max_time"),
-        os.environ.get("GDD_MAX_TIME") or None,
+        config("GDD_MAX_TIME"),
     )
     profile_explicit = args.profile is not None or bool(role.get("profile"))
     profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE"))
@@ -523,6 +524,7 @@ def cmd_stage(args):
         profile = None
     if isinstance(max_time, (int, float)) and not isinstance(max_time, bool):
         max_time = forwarded_duration(max_time)
+    stage_omp_skills = using_bundled_runner and (not agent or agent == "omp")
     try:
         run_name, run_dir, launch_run_root = launch(
             launcher,
@@ -536,6 +538,9 @@ def cmd_stage(args):
             max_time,
             attempt=rounds_seen + 1 if plan is not None else None,
             profile=profile,
+            stage_omp_skills=stage_omp_skills,
+            with_skills=args.with_skills,
+            skills=args.skill,
         )
     except (LaunchError, OSError) as exc:
         message = str(exc).strip() or exc.__class__.__name__
@@ -727,11 +732,15 @@ Environment or operator config file:
                   JSON defaults `setup` merges under --plan-file
   GDD_MODEL, GDD_THINKING, GDD_MAX_TIME
                   passed to the launcher only when set; never defaulted here
+  GDD_OMP_STAGE_SKILLS
+                  OMP stage-scoped skill control (`all` opts out of default
+                  `--no-skills`; or `stage=skill` / JSON map for `--skill`)
 
-The keys above GDD_MODEL also resolve from
-$XDG_CONFIG_HOME/gdd/config.yaml (fallback ~/.config/...).
-Order: CLI flag, then environment variable, then that file, then the default.
-The shared rule is documented in hoa-skill-port.
+All keys above also resolve from $XDG_CONFIG_HOME/gdd/config.yaml
+(fallback ~/.config/...).
+Order: CLI flag, then run plan role (where applicable), then environment
+variable, then that file, then the default. The shared rule is documented
+in hoa-skill-port.
 
 Launcher contract:
   <launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L]
@@ -785,6 +794,17 @@ def build_parser():
         "--profile",
         default=None,
         help="OMP profile forwarded to the launcher (default: role, $GDD_PROFILE, or config file)",
+    )
+    stage.add_argument(
+        "--with-skills",
+        action="store_true",
+        help="opt out of OMP default --no-skills for this stage",
+    )
+    stage.add_argument(
+        "--skill",
+        action="append",
+        default=None,
+        help="exact skill name or path forwarded as --no-skills --skill <path> on OMP (repeatable)",
     )
     stage.add_argument("--templates", default=None, help="template directory")
     stage.add_argument(

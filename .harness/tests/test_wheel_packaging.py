@@ -70,6 +70,12 @@ class WheelPackagingExclusionTests(unittest.TestCase):
             any(name.startswith("hoa_cli/") and name.endswith(".py") for name in names),
             f"expected hoa_cli Python modules in wheel, got: {names[:15]}",
         )
+        for required_data in ("hoa_cli/data/presets.json", "hoa_cli/data/mining.json"):
+            self.assertIn(
+                required_data,
+                names,
+                f"expected bundled data file {required_data!r} in wheel",
+            )
         harness_entries = [
             name
             for name in names

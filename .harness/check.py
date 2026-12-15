@@ -71,14 +71,22 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     ".harness/lib/result.py",
     ".harness/lib/worktree.py",
     ".harness/checks/check_secrets.py",
+    ".harness/checks/check_skill_hygiene.py",
+    ".harness/tests/ci_parity_helpers.py",
     ".harness/tests/test_check_runner.py",
+    ".harness/tests/test_check_skill_hygiene.py",
     ".harness/tests/test_ci_parity.py",
+    ".harness/tests/test_wheel_packaging.py",
+    "src/hoa_cli/history/agy.py",
+    "src/hoa_cli/history/sources.py",
+    "tests/hoa_cli/test_history_agy.py",
 )
 GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "skills/engineering/gdd/scripts/tests/test_agent_run.py",
     "skills/engineering/gdd/scripts/tests/test_agent_run_mechanics.py",
     "skills/engineering/gdd/scripts/tests/test_detach_supervisors.py",
     "skills/engineering/gdd/scripts/tests/test_gdd.py",
+    "skills/engineering/gdd/scripts/tests/test_gdd_config_and_omp_skills.py",
     "skills/engineering/gdd/scripts/tests/test_no_window.py",
     "skills/engineering/gdd/scripts/tests/test_paseo_run_python.py",
     "skills/engineering/gdd/scripts/tests/test_orca_run_python.py",
@@ -323,6 +331,29 @@ def _check_gdd_runner_pytest(ctx: CheckContext) -> CheckResult:
     )
 
 
+def _check_cli_harness_pytest(ctx: CheckContext) -> CheckResult:
+    workers = "4" if sys.platform == "win32" else "auto"
+    outcome = _run_cmd(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-n",
+            workers,
+            "--dist",
+            "load",
+            "-q",
+            "tests/hoa_cli",
+            ".harness/tests",
+        ],
+        cwd=ctx.root,
+        timeout=PYTEST_CMD_TIMEOUT_SECS,
+    )
+    return _outcome_to_result(
+        outcome, ok_fallback="cli-harness pytest passed", tail=True
+    )
+
+
 def _check_gdd_observer_typecheck(ctx: CheckContext) -> CheckResult:
     observer_dir = ctx.root / GDD_OBSERVER_DIR
     if not observer_dir.is_dir():
@@ -549,6 +580,12 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
         "Paseo gdd-observer plugin tests",
         "gdd-observer",
         _check_gdd_observer_test,
+    ),
+    CheckSpec(
+        "cli-harness-pytest",
+        "hoa_cli and harness pytest suite",
+        "cli-harness",
+        _check_cli_harness_pytest,
     ),
     CheckSpec(
         "dsv41f-enhance-js",

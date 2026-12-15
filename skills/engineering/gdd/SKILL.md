@@ -5,7 +5,7 @@ description: >-
   resume a saved ledger. Also run a bounded CLI handoff in an isolated worktree and verify changes
   before integration. Not for one-line edits or ad-hoc exploration without acceptance criteria.
 metadata:
-  revision: "50"
+  revision: "51"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -102,7 +102,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_TASK_ROOT` | task/state root | `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks` |
 | `GDD_RUN_ROOT` | launcher run root | `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs` |
 | `GDD_SKILLS_ROOT` | override the headless runner's route discovery root | lexical sibling skills root |
-| `GDD_LAUNCHER`, `GDD_AGENT`, `GDD_PROFILE` | launcher/agent/OMP-profile selection (`GDD_PROFILE` applies only to `omp` unless passed explicitly) | bundled `scripts/agent_run.py`, agent `omp` (`gdd-route-omp`), no profile; opt-in orchestrator adapters live in `scripts/adapters/{orca,paseo}-run.py` and their transport docs are read only when selected |
+| `GDD_LAUNCHER`, `GDD_AGENT`, `GDD_PROFILE`, `GDD_MODEL`, `GDD_THINKING`, `GDD_MAX_TIME`, `GDD_OMP_STAGE_SKILLS` | launcher/agent/OMP-profile, model/thinking/max-time (`flag > plan > env > config.yaml`), and OMP stage-scoped skills (`all` opts out of default `--no-skills`; or `stage=skill` for `--skill <exact-path>`) | bundled `scripts/agent_run.py`, agent `omp` (`gdd-route-omp`), unset model/thinking/profile, `--no-skills` on staged OMP runs; opt-in orchestrator adapters in `scripts/adapters/{orca,paseo}-run.py` |
 | `GDD_RUN_DETACH` | detach mode: `auto`, `systemd`, `launchd`, `setsid`, `windows`, or environment-only `tmux` / `herdr` | `auto` (Linux user unit, macOS LaunchAgent, POSIX double fork, or native Windows) |
 | `GDD_TEMPLATES` | stage-template root | the bundled `references/stage-templates` |
 | `GDD_GOAL_GLOB` | goal-contract glob | `docs/goals/*<goal>*.md` |

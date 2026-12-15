@@ -146,8 +146,13 @@ def split_model_identity(provider: str, model: str) -> tuple[str, str]:
     return provider, model
 
 
+def is_abnormal_stop(stop_reason: str, error_message: str) -> bool:
+    """Return True when an assistant turn ended abnormally, without redacting text."""
+    return stop_reason.casefold() in ABNORMAL_STOP_REASONS or bool(error_message.strip())
+
+
 def stop_note(stop_reason: str, error_message: str, extra_redact: RegexPatterns | None) -> str:
-    if stop_reason.casefold() not in ABNORMAL_STOP_REASONS and not error_message.strip():
+    if not is_abnormal_stop(stop_reason, error_message):
         return ""
     note = f"stop={stop_reason or 'error'}"
     if detail := redact_text(error_message, extra_redact).replace("\n", " ").strip()[:160]:

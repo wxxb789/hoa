@@ -5,7 +5,11 @@ Set `S` to the installed `<skill-dir>/scripts/spin_breaker.py`, or to
 `skills/productivity/spin-breaker/scripts/spin_breaker.py` from a checkout of
 the skill repository. Invoke it with `uv` after operator confirmation.
 
-Parked records default to `<repo-root>/.tmp-artifacts/spin-breaker/parked-items.md`.
+Parked records default to `<artifacts-dir>/spin-breaker/parked-items.md`, where
+`<artifacts-dir>` resolves via `workspace_paths.py` (`--artifacts-dir`,
+`SPIN_BREAKER_ARTIFACTS_DIR`, `spin-breaker/config.yaml`, then `HOA_ARTIFACTS_DIR`,
+`hoa/workspace.yaml` `artifacts_dir`, and finally
+`${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/spin-breaker/artifacts` outside the Git working tree).
 Bundle names are single safe directory names: no separators, `:`, `..`, trailing
 dots, or Windows reserved device names.
 

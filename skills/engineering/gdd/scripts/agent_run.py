@@ -951,8 +951,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=epilog)
     sub = parser.add_subparsers(dest="command", required=True)
     start = sub.add_parser("start", help="start one detached run")
-    for flag in ("--cwd", "--agent", "--model", "--thinking", "--max-time", "--resume", "--schema", "--extra"):
+    for flag in ("--cwd", "--agent", "--model", "--thinking", "--max-time", "--resume", "--schema", "--extra", "--stage"):
         start.add_argument(flag)
+    start.add_argument("--with-skills", action="store_true")
+    start.add_argument("--skill", action="append", default=None)
     for compat in ("--backend", "--profile", "--session-id"):
         start.add_argument(compat, help=argparse.SUPPRESS)
     start.add_argument("--name", required=True)

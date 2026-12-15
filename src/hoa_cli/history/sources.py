@@ -1,6 +1,7 @@
-"""Shared source selection and numbered, tolerant transcript decoding."""
+"""Shared source selection and numbered, tolerant streaming transcript decoding."""
 
 import json
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from pathlib import Path
 from .cursor import CursorState, bytes_head_sha256
 from .redact import RegexPatterns, _dir_allowed, _modified_since
 from .steps import DEFAULT_BRIEF_CHARS, build_brief_excerpt
+
+_HEAD_PEEK_BYTES = 512
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,9 +37,14 @@ class Scope:
         if not self.models and not self.providers:
             return True
         for provider, model in meta.get("model_turns") or ():
-            if self.models and (not model or not any(pattern.search(model) for pattern in self.models)):
+            if self.models and (
+                not model or not any(pattern.search(model) for pattern in self.models)
+            ):
                 continue
-            if self.providers and (not provider or not any(pattern.search(provider) for pattern in self.providers)):
+            if self.providers and (
+                not provider
+                or not any(pattern.search(provider) for pattern in self.providers)
+            ):
                 continue
             return True
         return False
@@ -58,26 +66,42 @@ def json_object(raw: object) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def _read_snapshot_lines(path: Path, max_bytes: int) -> tuple[list[bytes], int, str]:
-    """Read up to ``max_bytes`` bytes once and return ``(complete_lines, consumed_bytes, head_sha256)``.
-
-    An unterminated invalid-JSON trailing line is withheld so a live writer
-    flushing mid-line is revisited on the next run instead of being skipped.
-    """
-    with path.open("rb") as stream:
-        data = stream.read(max_bytes)
-    if not data:
-        return [], 0, ""
-    lines = data.splitlines(keepends=True)
-    consumed = len(data)
-    if lines and not lines[-1].endswith(b"\n"):
-        try:
-            json.loads(lines[-1].decode("utf-8", errors="replace"))
-        except ValueError:
-            partial = lines.pop()
-            consumed -= len(partial)
-    head_hash = bytes_head_sha256(lines[0]) if lines else ""
-    return lines, consumed, head_hash
+def _iter_bounded_stream(
+    stream,
+    max_bytes: int,
+    stream_stats: dict[str, object] | None = None,
+) -> Iterator[tuple[int, dict]]:
+    consumed = 0
+    head_hash = ""
+    remaining = max_bytes
+    line_no = 0
+    try:
+        while remaining > 0:
+            raw_bytes = stream.readline(remaining)
+            if not raw_bytes:
+                break
+            remaining -= len(raw_bytes)
+            if not raw_bytes.endswith(b"\n"):
+                decoded = raw_bytes.decode("utf-8", errors="replace")
+                try:
+                    parsed = json.loads(decoded)
+                except ValueError:
+                    break
+                consumed += len(raw_bytes)
+                line_no += 1
+                if line_no == 1:
+                    head_hash = bytes_head_sha256(raw_bytes)
+                yield line_no, (parsed if isinstance(parsed, dict) else {})
+                break
+            consumed += len(raw_bytes)
+            line_no += 1
+            if line_no == 1:
+                head_hash = bytes_head_sha256(raw_bytes)
+            yield line_no, json_object(raw_bytes.decode("utf-8", errors="replace"))
+    finally:
+        if stream_stats is not None:
+            stream_stats["consumed_bytes"] = consumed
+            stream_stats["head_sha256"] = head_hash
 
 
 def numbered_records(
@@ -85,20 +109,39 @@ def numbered_records(
     *,
     max_bytes: int | None = None,
     prefetched_lines: list[bytes] | None = None,
+    stream_stats: dict[str, object] | None = None,
 ) -> Iterator[tuple[int, dict]]:
-    """Yield ``(1-based line, decoded_dict)`` from ``path``."""
+    """Stream ``(1-based line, decoded_dict)`` from ``path`` without buffering the full file.
+
+    When ``max_bytes`` is set, reads sequentially up to ``max_bytes`` bytes and withholds
+    any unterminated invalid-JSON trailing line so a live writer flushing mid-line is
+    revisited on the next run instead of skipped. If ``stream_stats`` is provided, it is
+    populated with ``consumed_bytes`` and ``head_sha256`` upon completion.
+    """
     if prefetched_lines is not None:
-        for line, raw_bytes in enumerate(prefetched_lines, start=1):
-            yield line, json_object(raw_bytes.decode("utf-8", errors="replace"))
+        consumed = 0
+        head_hash = bytes_head_sha256(prefetched_lines[0]) if prefetched_lines else ""
+        try:
+            for line, raw_bytes in enumerate(prefetched_lines, start=1):
+                consumed += len(raw_bytes)
+                yield line, json_object(raw_bytes.decode("utf-8", errors="replace"))
+        finally:
+            if stream_stats is not None:
+                stream_stats["consumed_bytes"] = consumed
+                stream_stats["head_sha256"] = head_hash
         return
     if max_bytes is None:
         with path.open(encoding="utf-8", errors="replace") as stream:
             for line, raw in enumerate(stream, start=1):
                 yield line, json_object(raw)
         return
-    lines, _, _ = _read_snapshot_lines(path, max_bytes)
-    for line, raw_bytes in enumerate(lines, start=1):
-        yield line, json_object(raw_bytes.decode("utf-8", errors="replace"))
+
+    borrowed = stream_stats.pop("_stream", None) if stream_stats is not None else None
+    if borrowed is not None:
+        yield from _iter_bounded_stream(borrowed, max_bytes, stream_stats)
+        return
+    with path.open("rb") as stream:
+        yield from _iter_bounded_stream(stream, max_bytes, stream_stats)
 
 
 def commit_cursor_update(meta: dict) -> None:
@@ -140,46 +183,97 @@ def parse_with_cursor(
 ) -> tuple[dict, list[dict]] | None:
     cursor = scope.cursor
     if cursor is not None and cursor.is_json:
-        stat_before = path.stat()
         prev = cursor.get(path)
-        if prev is not None and stat_before.st_size == prev.size and stat_before.st_mtime_ns == prev.mtime_ns:
-            return None
-        if check_mtime and scope.since is not None and stat_before.st_mtime < scope.since.timestamp():
-            return None
-        # Read one consistent snapshot up to stat_before.st_size bytes and derive lines + head_sha256 from it.
-        snapshot_lines, consumed_bytes, head_hash = _read_snapshot_lines(path, stat_before.st_size)
-        if prev is None or stat_before.st_size < prev.size or prev.lines <= 0 or stat_before.st_size == prev.size:
-            action, start_line, cached_brief = "full", 1, ""
-        elif prev.head_sha256 and head_hash != prev.head_sha256:
-            action, start_line, cached_brief = "full", 1, ""
-        else:
-            action, start_line, cached_brief = "incremental", prev.lines + 1, prev.brief_excerpt
-        meta, steps = parse(
-            path,
-            scope.redact,
-            scope.extra_high_signal,
-            strip_prefixes=scope.strip_prefixes,
-            start_line=start_line if action == "incremental" else 1,
-            prefetched_lines=snapshot_lines,
-        )
-        total_lines = int(meta.get("raw_lines") or 0)
-        if action == "incremental" and total_lines < start_line - 1:
-            # File shrank in line count (e.g. rotated/rewritten); re-parse from line 1.
+        with path.open("rb") as stream:
+            stat_before = os.fstat(stream.fileno())
+            if (
+                prev is not None
+                and stat_before.st_size == prev.size
+                and stat_before.st_mtime_ns == prev.mtime_ns
+            ):
+                if not prev.head_sha256:
+                    return None
+                first_check = (
+                    stream.readline(min(stat_before.st_size, _HEAD_PEEK_BYTES))
+                    if stat_before.st_size > 0
+                    else b""
+                )
+                if bytes_head_sha256(first_check) == prev.head_sha256:
+                    return None
+                stream.seek(0)
+            if (
+                check_mtime
+                and scope.since is not None
+                and stat_before.st_mtime < scope.since.timestamp()
+            ):
+                return None
+            # Probe only the first line (<=512 bytes) on the SAME open file handle,
+            # then rewind to byte 0 so file rotation between probe and parse cannot drop lines.
+            first = (
+                stream.readline(min(stat_before.st_size, _HEAD_PEEK_BYTES))
+                if stat_before.st_size > 0
+                else b""
+            )
+            probe_head_hash = bytes_head_sha256(first) if first else ""
+            stream.seek(0)
+            if (
+                prev is None
+                or stat_before.st_size < prev.size
+                or prev.lines <= 0
+                or stat_before.st_size == prev.size
+            ):
+                action, start_line, cached_brief = "full", 1, ""
+            elif prev.head_sha256 and probe_head_hash != prev.head_sha256:
+                action, start_line, cached_brief = "full", 1, ""
+            else:
+                action, start_line, cached_brief = (
+                    "incremental",
+                    prev.lines + 1,
+                    prev.brief_excerpt,
+                )
+            stream_stats: dict[str, object] = {"_stream": stream}
             meta, steps = parse(
                 path,
                 scope.redact,
                 scope.extra_high_signal,
                 strip_prefixes=scope.strip_prefixes,
-                start_line=1,
-                prefetched_lines=snapshot_lines,
+                start_line=start_line if action == "incremental" else 1,
+                max_bytes=stat_before.st_size,
+                stream_stats=stream_stats,
             )
             total_lines = int(meta.get("raw_lines") or 0)
-            action = "full"
-            cached_brief = ""
+            actual_head_hash = str(stream_stats.get("head_sha256") or "")
+            if action == "incremental" and (
+                total_lines < start_line - 1
+                or (
+                    prev is not None
+                    and prev.head_sha256
+                    and actual_head_hash != prev.head_sha256
+                )
+            ):
+                # File shrank in line count or was rewritten in place; re-parse from line 1.
+                stream.seek(0)
+                stream_stats = {"_stream": stream}
+                meta, steps = parse(
+                    path,
+                    scope.redact,
+                    scope.extra_high_signal,
+                    strip_prefixes=scope.strip_prefixes,
+                    start_line=1,
+                    max_bytes=stat_before.st_size,
+                    stream_stats=stream_stats,
+                )
+                total_lines = int(meta.get("raw_lines") or 0)
+                action = "full"
+                cached_brief = ""
+            consumed_bytes = int(stream_stats.get("consumed_bytes") or 0)
+            head_hash = str(stream_stats.get("head_sha256") or "")
         # If a partial trailing line was withheld (consumed_bytes < stat_before.st_size),
         # store consumed_bytes so the next run sees size > prev.size and picks up that line once flushed.
         recorded_size = consumed_bytes
-        recorded_mtime_ns = stat_before.st_mtime_ns if consumed_bytes == stat_before.st_size else 0
+        recorded_mtime_ns = (
+            stat_before.st_mtime_ns if consumed_bytes == stat_before.st_size else 0
+        )
         if action == "incremental" and total_lines == start_line - 1 and not steps:
             # Trailing bytes/whitespace only, no new JSONL lines added; record stat and skip emitting.
             cursor.record(
@@ -200,16 +294,26 @@ def parse_with_cursor(
             stored_brief = cached_brief
         elif action == "incremental":
             if pre_window_brief:
-                brief = build_brief_excerpt(pre_window_brief, max_chars=scope.brief_chars)
+                brief = build_brief_excerpt(
+                    pre_window_brief, max_chars=scope.brief_chars
+                )
             elif saw_pre_window_user:
                 # Pre-window user prompt was re-parsed under current strip/redact rules and reduced to empty:
                 # do NOT resurrect stale cached_brief; fall back to any new in-window user instruction.
                 brief = extracted_brief
             else:
-                brief = extracted_brief or (build_brief_excerpt(cached_brief, max_chars=scope.brief_chars) if cached_brief else "")
+                brief = extracted_brief or (
+                    build_brief_excerpt(cached_brief, max_chars=scope.brief_chars)
+                    if cached_brief
+                    else ""
+                )
             stored_brief = brief
         else:
-            brief = extracted_brief or (build_brief_excerpt(pre_window_brief, max_chars=scope.brief_chars) if pre_window_brief else "")
+            brief = extracted_brief or (
+                build_brief_excerpt(pre_window_brief, max_chars=scope.brief_chars)
+                if pre_window_brief
+                else ""
+            )
             stored_brief = brief
         meta["brief_excerpt"] = brief
         if (check_min_lines and total_lines <= scope.min_lines) or not steps:
@@ -251,11 +355,16 @@ def project_dirs(root: Path, scope: Scope) -> tuple[dict, list[Path]]:
         else:
             skipped += 1
     return {
-        "root": str(root), "status": "available", "included_dirs": len(included), "skipped_dirs": skipped,
+        "root": str(root),
+        "status": "available",
+        "included_dirs": len(included),
+        "skipped_dirs": skipped,
     }, included
 
 
-def compile_patterns(patterns: str | Iterable[str] | None) -> tuple[re.Pattern[str], ...]:
+def compile_patterns(
+    patterns: str | Iterable[str] | None,
+) -> tuple[re.Pattern[str], ...]:
     if patterns is None:
         return ()
     raw = (patterns,) if isinstance(patterns, str) else tuple(patterns)
@@ -263,7 +372,12 @@ def compile_patterns(patterns: str | Iterable[str] | None) -> tuple[re.Pattern[s
 
 
 def project_logs(
-    project: Path, scope: Scope, parse: ParseSteps, *, nested: bool = False, exclude: frozenset[str] = frozenset(),
+    project: Path,
+    scope: Scope,
+    parse: ParseSteps,
+    *,
+    nested: bool = False,
+    exclude: frozenset[str] = frozenset(),
 ) -> Iterator[tuple[Path, dict, list[dict]]]:
     candidates = project.rglob("*.jsonl") if nested else project.glob("*.jsonl")
     paths = [path for path in candidates if path.is_file() and path.name not in exclude]

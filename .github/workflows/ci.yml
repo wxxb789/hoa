@@ -48,6 +48,20 @@ jobs:
           PUSH_AFTER: ${{ github.event.after }}
         run: uv run --locked python .harness/check.py
 
+  # Fast Windows coverage for hoa_cli and .harness/tests on every PR/push.
+  windows-cli:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Harness gate (cli-harness on Windows)
+        run: uv run --locked python .harness/check.py --group cli-harness
+
   # Paseo gdd-observer plugin: Linux and Windows run on every PR/push.
   gdd-observer:
     strategy:

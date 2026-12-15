@@ -19,7 +19,7 @@ from .redact import redact_text
 from .sources import EmitSession, Scope, first_user_brief
 
 
-def _open_codex_db(stack: ExitStack, path: Path) -> sqlite3.Connection:
+def _open_codex_db(stack: ExitStack, path: Path) -> tuple[sqlite3.Connection, bool]:
     resolved = path.resolve()
     uri = resolved.as_uri() + "?mode=ro"
     with resolved.open("rb") as stream:
@@ -35,12 +35,12 @@ def _open_codex_db(stack: ExitStack, path: Path) -> sqlite3.Connection:
                 db.execute("BEGIN")
                 db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
                 stack.enter_context(opened.pop_all())
-                return db
+                return db, False
         except sqlite3.OperationalError as exc:
             if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
                 raise
     print(f"codex: {path}: using immutable read-only view; recent WAL changes may be unavailable", file=sys.stderr)
-    return stack.enter_context(closing(sqlite3.connect(uri + "&immutable=1", uri=True)))
+    return stack.enter_context(closing(sqlite3.connect(uri + "&immutable=1", uri=True))), True
 
 
 def _has_thread_turns(db: sqlite3.Connection) -> bool:
@@ -86,8 +86,12 @@ def extract_codex_root(root: Path, scope: Scope, emit: EmitSession, *, include_s
     history_path = root / "thread_history_1.sqlite"
     if state_path.is_file() and history_path.is_file():
         with ExitStack() as stack:
-            state = _open_codex_db(stack, state_path)
-            history = _open_codex_db(stack, history_path)
+            state, state_immutable = _open_codex_db(stack, state_path)
+            history, history_immutable = _open_codex_db(stack, history_path)
+            if state_immutable or history_immutable:
+                coverage["immutable_fallback"] = True
+                if scope.cursor is not None:
+                    scope.cursor.hold_watermark = True
             cols = {row[1] for row in state.execute("PRAGMA table_info(threads)")}
             model_expr = "model" if "model" in cols else "NULL"
             provider_expr = "model_provider" if "model_provider" in cols else "NULL"
@@ -219,8 +223,10 @@ def extract_codex_memories(root: Path, scope: Scope) -> tuple[dict, list[dict]]:
     memories: list[dict] = []
     skipped = 0
     with ExitStack() as stack:
-        mem_db = _open_codex_db(stack, mem_path)
-        state_db = _open_codex_db(stack, state_path)
+        mem_db, mem_immutable = _open_codex_db(stack, mem_path)
+        state_db, state_immutable = _open_codex_db(stack, state_path)
+        if (mem_immutable or state_immutable) and scope.cursor is not None:
+            scope.cursor.hold_watermark = True
         cwds = dict(state_db.execute("SELECT id, cwd FROM threads").fetchall())
         effective_db_since = scope.db_since if scope.db_since is not None else scope.since
         since_ts = effective_db_since.timestamp() if effective_db_since else None
@@ -263,7 +269,7 @@ def extract_codex_memories(root: Path, scope: Scope) -> tuple[dict, list[dict]]:
 
 def read_codex_evidence(path: Path, thread_id: str, start: int, end: int) -> Iterator[tuple[int, str, str]]:
     with ExitStack() as stack:
-        db = _open_codex_db(stack, path)
+        db, _ = _open_codex_db(stack, path)
         rows = list(db.execute(
             "SELECT rollout_ordinal, item_type, item_json FROM thread_items "
             "WHERE thread_id = ? AND rollout_ordinal BETWEEN ? AND ? ORDER BY rollout_ordinal",

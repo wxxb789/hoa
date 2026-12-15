@@ -272,7 +272,7 @@ def _read_codex_rollout(
     path: Path, extra_redact: RegexPatterns | None, extra_high_signal: RegexPatterns = (), *,
     scope: Scope | None = None, models: Iterable[str] = (), providers: Iterable[str] = (),
     strip_prefixes: RegexPatterns = (), start_line: int = 1, max_bytes: int | None = None,
-    prefetched_lines: list[bytes] | None = None,
+    prefetched_lines: list[bytes] | None = None, stream_stats: dict[str, object] | None = None,
 ) -> tuple[dict, list[dict]]:
     session = {}
     project = None
@@ -280,7 +280,9 @@ def _read_codex_rollout(
     calls: dict[str, tuple[str, dict]] = {}
     has_completed = False
     raw_lines = 0
-    for raw_lines, row in numbered_records(path, max_bytes=max_bytes, prefetched_lines=prefetched_lines):
+    for raw_lines, row in numbered_records(
+        path, max_bytes=max_bytes, prefetched_lines=prefetched_lines, stream_stats=stream_stats
+    ):
         record_type = row.get("type")
         payload = json_object(row.get("payload"))
         if record_type == "session_meta" and payload and not session:
@@ -355,6 +357,7 @@ def _read_codex_rollout_with_cursor(
         start_line: int = 1,
         max_bytes: int | None = None,
         prefetched_lines: list[bytes] | None = None,
+        stream_stats: dict[str, object] | None = None,
     ) -> tuple[dict, list[dict]]:
         return _read_codex_rollout(
             file_path,
@@ -367,6 +370,7 @@ def _read_codex_rollout_with_cursor(
             start_line=start_line,
             max_bytes=max_bytes,
             prefetched_lines=prefetched_lines,
+            stream_stats=stream_stats,
         )
 
     return parse_with_cursor(path, scope, _parse, check_min_lines=False, check_mtime=check_mtime)

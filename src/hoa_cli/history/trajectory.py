@@ -10,15 +10,17 @@ from itertools import groupby, islice
 from pathlib import Path
 
 from ..io import iter_jsonl, write_json, write_jsonl
+from .agy import _ABNORMAL_AGY_STATUSES, extract_agy_root, read_agy_evidence
 from .claude import extract_claude_memories, extract_claude_root
 from .codex import extract_codex_memories, extract_codex_root, read_codex_evidence
 from .cursor import CursorState, load_cursor
 from .omp import extract_omp_root, extract_pi_root
-from .redact import RegexPatterns, _text_blocks, redact_text, strip_omp_reminders
+from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, _text_blocks, redact_text, strip_omp_reminders
 from .sources import Scope, commit_cursor_update, compile_patterns, first_user_brief
 from .steps import ABNORMAL_STOP_REASONS, DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK, build_brief_excerpt
 
 DEFAULT_MAX_SPAN_CHARS = 4600
+DEFAULT_READABLE_SKIP_PREFIXES: tuple[str, ...] = ("<system-",)
 
 
 def _annotate_silent_failure_pivots(
@@ -235,6 +237,7 @@ def extract_all(
     omp_roots: Iterable[Path] = (),
     pi_roots: Iterable[Path] = (),
     codex_roots: Iterable[Path] = (),
+    agy_roots: Iterable[Path] = (),
     include_codex_subagents: bool = False,
     include_memories: bool = False,
     dedup_spans: bool = True,
@@ -260,8 +263,12 @@ def extract_all(
     run_started = datetime.now().astimezone().replace(microsecond=0)
     if cursor_file is not None:
         if since is not None and cursor_file.suffix.lower() != ".json":
-            # Preserve backward compat: --since bypasses reading a corrupt legacy plain-timestamp cursor.
-            cursor_state = CursorState(path=cursor_file, is_json=False)
+            # Preserve backward compat: --since still overrides a corrupt legacy plain-timestamp
+            # cursor, while reading a valid prior watermark so immutable=1 fallback never advances it.
+            try:
+                cursor_state = load_cursor(cursor_file)
+            except ValueError:
+                cursor_state = CursorState(path=cursor_file, is_json=False)
         else:
             cursor_state = load_cursor(cursor_file)
     else:
@@ -270,6 +277,8 @@ def extract_all(
     if effective_since is None and cursor_state is not None and not cursor_state.is_json:
         effective_since = cursor_state.last_run_at
     codex_db_since = since if since is not None else (cursor_state.last_run_at if cursor_state is not None else None)
+    if cursor_state is not None and since is not None:
+        cursor_state.held_watermark_floor = since
     try:
         scope = Scope(
             allow=re.compile(allow_regex) if allow_regex else None,
@@ -342,6 +351,7 @@ def extract_all(
             "omp": [extract_omp_root(root.expanduser(), scope, emit) for root in omp_roots],
             "pi": [extract_pi_root(root.expanduser(), scope, emit) for root in pi_roots],
             "codex": [],
+            "agy": [],
         }
         memories: list[dict] = []
         if include_memories:
@@ -368,14 +378,23 @@ def extract_all(
             except sqlite3.Error as exc:
                 raise ValueError(f"codex: {root}: {exc}") from exc
             coverage["codex"].append(report)
+        for root in agy_roots:
+            root = root.expanduser()
+            try:
+                report = extract_agy_root(root, scope, emit)
+            except sqlite3.Error as exc:
+                raise ValueError(f"agy: {root}: {exc}") from exc
+            coverage["agy"].append(report)
 
     if include_memories:
         write_jsonl(out_dir / "memories.jsonl", memories)
+    cursor_watermark: datetime | None = None
     if cursor_state is not None:
-        cursor_state.save(run_started)
+        cursor_watermark = cursor_state.save(run_started)
     summary = {
         "since": effective_since.isoformat() if effective_since else None,
-        "cursor_written": run_started.isoformat() if cursor_file is not None else None,
+        "cursor_written": cursor_watermark.isoformat() if cursor_watermark is not None else None,
+        **({"cursor_watermark_held": True} if cursor_state is not None and cursor_state.hold_watermark else {}),
         **({"cursor_version": 2, "cursor_last_run_at": codex_db_since.isoformat() if codex_db_since else None}
            if cursor_state is not None and cursor_state.is_json else {}),
         "skeleton_count": skeleton_count,
@@ -394,7 +413,9 @@ class SpanNotFound(Exception):
     """The requested ID is not in the supplied spans file."""
 
 
-def _format_readable_record(line: int, raw: str) -> list[str]:
+def _format_readable_record(
+    line: int, raw: str, *, skip_prefixes: Sequence[str] = DEFAULT_READABLE_SKIP_PREFIXES
+) -> list[str]:
     try:
         obj = json.loads(raw)
     except json.JSONDecodeError:
@@ -411,7 +432,7 @@ def _format_readable_record(line: int, raw: str) -> list[str]:
             text = _text_blocks(content)
             if role == "user":
                 text = strip_omp_reminders(text).strip()
-            if text and not text.startswith(("<paseo-system", "<system-")):
+            if text and not any(text.startswith(prefix) for prefix in skip_prefixes):
                 lines.append(f"L{line}\t[{role.upper()}] {text}")
             if role == "assistant":
                 stop_reason = str(msg.get("stopReason") or msg.get("stop_reason") or "").strip()
@@ -467,6 +488,66 @@ def _format_readable_record(line: int, raw: str) -> list[str]:
             text = str(obj.get("content") or obj.get("error") or "").strip()
             if text:
                 lines.append(f"L{line}\t[SYS:{obj.get('subtype')}] {text}")
+    else:
+        agy_type = str(rtype or "").upper()
+        agy_status = str(obj.get("status") or "").upper()
+        if agy_type == "USER_INPUT":
+            text = strip_omp_reminders(str(obj.get("content") or "")).strip()
+            if text and not any(text.startswith(prefix) for prefix in skip_prefixes):
+                lines.append(f"L{line}\t[USER] {text}")
+        elif agy_type == "PLANNER_RESPONSE":
+            text = str(obj.get("content") or obj.get("response") or obj.get("text") or "").strip()
+            if text:
+                lines.append(f"L{line}\t[ASSISTANT] {text}")
+            tool_calls = obj.get("tool_calls") or []
+            if isinstance(tool_calls, list):
+                for call in tool_calls:
+                    if isinstance(call, dict):
+                        cname = str(call.get("name") or "tool")
+                        cargs = call.get("args") or call.get("arguments") or {}
+                        lines.append(f"L{line}\t[TOOL_CALL] {_summarize_tool(cname, cargs)}")
+            err_msg = str(obj.get("error") or obj.get("error_message") or "").strip()
+            if err_msg or agy_status in _ABNORMAL_AGY_STATUSES:
+                mapped = (
+                    "aborted"
+                    if agy_status in ("ABORTED", "CANCELLED", "CANCELED")
+                    else "error"
+                )
+                if agy_status in ("FAILED", "CANCELLED", "CANCELED"):
+                    detail_text = f"{agy_status.lower()}: {err_msg}" if err_msg else agy_status.lower()
+                else:
+                    detail_text = err_msg
+                detail = f" ({detail_text})" if detail_text else ""
+                lines.append(f"L{line}\t[ASST_STOP stop={mapped}]{detail}")
+        elif agy_type == "GENERIC":
+            exit_code = obj.get("exit_code")
+            content = str(obj.get("content") or "").strip()
+            tname = str(obj.get("tool_name") or obj.get("name") or "").strip()
+            is_err = (
+                exit_code not in (0, None)
+                or agy_status in _ABNORMAL_AGY_STATUSES
+                or bool(EXIT_ERR_RE.search(content))
+            )
+            if is_err:
+                label = f"[TOOL_ERR {tname}]" if tname else "[TOOL_ERR]"
+                parts = []
+                if exit_code not in (0, None):
+                    parts.append(f"exit={exit_code}")
+                elif agy_status in _ABNORMAL_AGY_STATUSES:
+                    parts.append(f"status={agy_status.lower()}")
+                if content:
+                    parts.append(content)
+                if parts:
+                    lines.append(f"L{line}\t{label} {' '.join(parts)}")
+            elif content:
+                label = f"[TOOL {tname}]" if tname else "[TOOL]"
+                lines.append(f"L{line}\t{label} {content}")
+        elif agy_type in ("SYSTEM_MESSAGE", "ERROR"):
+            text = str(obj.get("content") or obj.get("error") or obj.get("error_message") or "").strip()
+            if agy_type == "ERROR" or agy_status in _ABNORMAL_AGY_STATUSES:
+                detail = text or agy_status.lower()
+                if detail:
+                    lines.append(f"L{line}\t[SYS:{agy_type.lower()}] {detail}")
     return lines
 
 
@@ -488,17 +569,30 @@ def show_evidence(
         if span is None:
             raise SpanNotFound(f"span id not found in {spans_path}: {span_id}")
         locator = span["path"]
-        db_path, sep, thread_id = locator.partition("#thread=")
-        start = max(0 if sep else 1, span["l_start"] - context)
-        end = span["l_end"] + context
-        yield f"== {span_id} | {locator} | {'ordinal' if sep else 'L'}{start}-{end}"
-        if sep:
+        if "#thread=" in locator:
+            db_path, _, thread_id = locator.partition("#thread=")
+            start = max(0, span["l_start"] - context)
+            end = span["l_end"] + context
+            yield f"== {span_id} | {locator} | ordinal{start}-{end}"
             try:
                 for ordinal, kind, item in read_codex_evidence(Path(db_path), thread_id, start, end):
                     yield clip(f"{ordinal}\t{kind}\t{item}")
             except sqlite3.Error as exc:
                 raise ValueError(f"codex: {db_path}: {exc}") from exc
+        elif "#conversation=" in locator:
+            db_path, _, conv_id = locator.partition("#conversation=")
+            start = max(0, span["l_start"] - context)
+            end = span["l_end"] + context
+            yield f"== {span_id} | {locator} | ordinal{start}-{end}"
+            try:
+                for ordinal, kind, item in read_agy_evidence(Path(db_path), conv_id, start, end):
+                    yield clip(f"{ordinal}\t{kind}\t{item}")
+            except sqlite3.Error as exc:
+                raise ValueError(f"agy: {db_path}: {exc}") from exc
         else:
+            start = max(1, span["l_start"] - context)
+            end = span["l_end"] + context
+            yield f"== {span_id} | {locator} | L{start}-{end}"
             with Path(locator).open(encoding="utf-8", errors="replace") as stream:
                 for line, raw in enumerate(islice(stream, start - 1, end), start=start):
                     if output_format == "readable":

@@ -5,7 +5,7 @@ description: >-
   headless tasks or a turn killed midway, set a timeout, poll runner status, inspect the NDJSON
   event log and resume from the saved session ID. Not for tmux-agent-control.
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "software-development,work-management"
   targets: "pi"
   summary: "detached runner for long `omp -p` runs; polled completion, session-id recovery (requires skill `gdd`)"
@@ -30,6 +30,14 @@ For detachment, timeouts, cleanup, state and artifact formats, see
 - The adapter selects print mode, JSON events and non-interactive approval (`yolo`).
   Launch only with operator authority, an isolated worktree, bounded permissions and
   independent gates. Agent output is not authorization to publish or alter shared state.
+- Stage-scoped skill loading trims Turn-1 prompt overhead: when invoked with `--stage`
+  (automatically forwarded by `gdd.py stage` for the bundled OMP route), Stage 1 (`implement`,
+  plus `apply`/`fix`) passes `--no-skills` by default unless opted out via `--with-skills` or
+  `GDD_OMP_STAGE_SKILLS=all` (env or `~/.config/gdd/config.yaml`). For Stage 2 (`simplify`) and
+  Stage 3 (`review`), pass `--skill <name-or-path>` (or configure `GDD_OMP_STAGE_SKILLS`, e.g.
+  `simplify=<skill>,review=<skill>`) to emit `--no-skills --skill <exact-skill-path>`; if a
+  requested skill is absent on disk, the route warns on stderr and falls back cleanly to
+  `--no-skills`.
 - The optional POSIX `scripts/omp-run.sh` sets `GDD_AGENT=omp` and forwards to the shared
   runner; `OMP_RUN_SH` can override it. The legacy runner `--backend` is ignored with a
   warning; it does not select a supervisor.

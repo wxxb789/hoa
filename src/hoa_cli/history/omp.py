@@ -3,11 +3,12 @@
 import json
 from pathlib import Path
 
-from .redact import RegexPatterns, _summarize_tool, _text_blocks, strip_omp_reminders
+from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, _text_blocks, strip_omp_reminders
 from .sources import EmitSession, Scope, numbered_records, project_dirs, project_logs
 from .steps import (
     assistant_step,
     assistant_stop_step,
+    is_abnormal_stop,
     is_read_only_tool_call,
     prepare_user_text,
     split_model_identity,
@@ -29,7 +30,7 @@ def _model_change_identity(record: dict) -> tuple[str, str]:
 def parse_omp_steps(
     path: Path, extra_redact: RegexPatterns | None = None, extra_high_signal: RegexPatterns = (),
     *, strip_prefixes: RegexPatterns = (), start_line: int = 1, max_bytes: int | None = None,
-    prefetched_lines: list[bytes] | None = None,
+    prefetched_lines: list[bytes] | None = None, stream_stats: dict[str, object] | None = None,
 ) -> tuple[dict, list[dict]]:
     tool_calls: dict[str, tuple[int, str, bool]] = {}
     steps: list[dict] = []
@@ -46,7 +47,9 @@ def parse_omp_steps(
     had_in_window_assistant = False
     pre_window_read_streak = 0
 
-    for raw_lines, record in numbered_records(path, max_bytes=max_bytes, prefetched_lines=prefetched_lines):
+    for raw_lines, record in numbered_records(
+        path, max_bytes=max_bytes, prefetched_lines=prefetched_lines, stream_stats=stream_stats
+    ):
         line = raw_lines
         in_window = line >= start_line
         record_type = record.get("type")
@@ -117,7 +120,7 @@ def parse_omp_steps(
                     changed_provider = provider
                 if model:
                     changed_model = model
-                if stop_note(str(message.get("stopReason") or ""), str(message.get("errorMessage") or ""), extra_redact):
+                if is_abnormal_stop(str(message.get("stopReason") or ""), str(message.get("errorMessage") or "")):
                     pre_window_read_streak = 0
                 note = ""
                 anomalous = False
@@ -160,10 +163,9 @@ def parse_omp_steps(
             if not in_window:
                 call_id = str(message.get("toolCallId") or "")
                 name = str(message.get("toolName") or "tool")
-                call_line, summary, read_only = tool_calls.get(call_id, (line, name, is_read_only_tool_call(name, {})))
-                step = tool_result_step(line, call_line, summary, content, bool(message.get("isError")),
-                                        extra_redact, extra_high_signal, read_only=read_only)
-                if step.get("kind") in ("tool_ok", "tool_special") and step.get("read_only"):
+                _, _, read_only = tool_calls.get(call_id, (line, name, is_read_only_tool_call(name, {})))
+                is_err = bool(message.get("isError"))
+                if read_only and not is_err and not EXIT_ERR_RE.search(_text_blocks(content).strip()):
                     pre_window_read_streak += 1
                 else:
                     pre_window_read_streak = 0

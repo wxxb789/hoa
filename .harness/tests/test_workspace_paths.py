@@ -33,7 +33,7 @@ class WorkspacePathsTests(unittest.TestCase):
 
     def test_defaults_and_template_expansion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             repo = root / "my-repo"
             repo.mkdir()
             cache = root / "cache"
@@ -60,7 +60,7 @@ class WorkspacePathsTests(unittest.TestCase):
 
     def test_precedence_flag_over_env_over_config_over_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             repo = root / "demo"
             repo.mkdir()
             cfg = root / "cfg"

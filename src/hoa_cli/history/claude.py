@@ -3,11 +3,12 @@
 from collections.abc import Iterator
 from pathlib import Path
 
-from .redact import RegexPatterns, _summarize_tool, redact_text
+from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, _text_blocks, redact_text
 from .sources import EmitSession, Scope, json_object, numbered_records, parse_with_cursor, project_dirs, project_logs
 from .steps import (
     assistant_step,
     assistant_stop_step,
+    is_abnormal_stop,
     is_read_only_tool_call,
     prepare_user_text,
     split_model_identity,
@@ -20,7 +21,7 @@ from .steps import (
 def parse_claude_steps(
     path: Path, extra_redact: RegexPatterns | None = None, extra_high_signal: RegexPatterns = (),
     *, strip_prefixes: RegexPatterns = (), start_line: int = 1, max_bytes: int | None = None,
-    prefetched_lines: list[bytes] | None = None,
+    prefetched_lines: list[bytes] | None = None, stream_stats: dict[str, object] | None = None,
 ) -> tuple[dict, list[dict]]:
     tool_uses: dict[str, tuple[int, str, bool]] = {}
     steps: list[dict] = []
@@ -34,7 +35,9 @@ def parse_claude_steps(
     had_in_window_assistant = False
     pre_window_read_streak = 0
 
-    for raw_lines, record in numbered_records(path, max_bytes=max_bytes, prefetched_lines=prefetched_lines):
+    for raw_lines, record in numbered_records(
+        path, max_bytes=max_bytes, prefetched_lines=prefetched_lines, stream_stats=stream_stats
+    ):
         line = raw_lines
         in_window = line >= start_line
         record_type = record.get("type")
@@ -95,13 +98,12 @@ def parse_claude_steps(
                     last_model = model
                 stop_reason = str(message.get("stop_reason") or message.get("stopReason") or "") if isinstance(message, dict) else ""
                 raw_error = record.get("error")
-                if stop_note(
-                    stop_reason,
+                raw_error_text = (
                     raw_error if isinstance(raw_error, str)
                     else str(raw_error.get("message") or raw_error.get("type") or "") if isinstance(raw_error, dict)
-                    else str(message.get("errorMessage") or "") if isinstance(message, dict) else "",
-                    extra_redact,
-                ):
+                    else str(message.get("errorMessage") or "") if isinstance(message, dict) else ""
+                )
+                if is_abnormal_stop(stop_reason, raw_error_text):
                     pre_window_read_streak = 0
                 note = ""
                 anomalous = False
@@ -155,10 +157,9 @@ def parse_claude_steps(
                     kind = block.get("type")
                     if kind == "tool_result":
                         tool_id = str(block.get("tool_use_id") or "")
-                        _, summary, read_only = tool_uses.get(tool_id, (line, "tool", False))
-                        step = tool_result_step(line, line, summary, block.get("content"), bool(block.get("is_error")),
-                                                extra_redact, extra_high_signal, read_only=read_only)
-                        if step.get("kind") in ("tool_ok", "tool_special") and step.get("read_only"):
+                        _, _, read_only = tool_uses.get(tool_id, (line, "tool", False))
+                        is_err = bool(block.get("is_error"))
+                        if read_only and not is_err and not EXIT_ERR_RE.search(_text_blocks(block.get("content")).strip()):
                             pre_window_read_streak += 1
                         else:
                             pre_window_read_streak = 0
