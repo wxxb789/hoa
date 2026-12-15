@@ -171,8 +171,10 @@ def filter_cases_for_catalog(
     eligible: list[dict] = []
     skipped: list[dict] = []
     for case in cases:
-        must_pick = case.get("must_pick")
-        if isinstance(must_pick, list) and any(pick == NO_MATCH or pick in catalog for pick in must_pick):
+        must_pick = case.get("must_pick") if isinstance(case, dict) else None
+        if isinstance(must_pick, list) and any(
+            isinstance(pick, str) and (pick == NO_MATCH or pick in catalog) for pick in must_pick
+        ):
             eligible.append(case)
         else:
             skipped.append(case)
@@ -305,19 +307,12 @@ def validate_cases(
     catalog = _catalog_names(include_external=include_external, root=root)
     repo_only = repo_only_artifact_names(root=root)
     routable_hoa = visible_routable_hoa_skill_names(root=root)
-    all_external = {name for name, _, _ in external_catalog_rows(root=root)} if not include_external else set()
-    raw_cases = data["cases"]
-    if not include_external:
-        valid_dicts = [case for case in raw_cases if isinstance(case, dict)]
-        non_dicts = [case for case in raw_cases if not isinstance(case, dict)]
-        eligible, _skipped = filter_cases_for_catalog(valid_dicts, catalog)
-        cases_to_validate = [*eligible, *non_dicts]
-    else:
-        cases_to_validate = raw_cases
+    external_names = {name for name, _, _ in external_catalog_rows(root=root)} if not include_external else set()
+    full_catalog = catalog | external_names
     covered_targets: set[str] = set()
     seen_ids: set[str] = set()
 
-    for i, case in enumerate(cases_to_validate):
+    for i, case in enumerate(data["cases"]):
         where = f"case[{i}]"
         if not isinstance(case, dict):
             errors.append(f"{where}: case must be an object")
@@ -335,6 +330,12 @@ def validate_cases(
             seen_ids.add(cid)
         if not isinstance(case["request"], str) or not case["request"].strip():
             errors.append(f"{where} ({cid}): request must be a non-empty string")
+        distractors = case["distractors"]
+        distractors_valid = (
+            isinstance(distractors, list)
+            and bool(distractors)
+            and all(isinstance(v, str) and v.strip() for v in distractors)
+        )
         must_pick = case["must_pick"]
         if not (isinstance(must_pick, list) and len(must_pick) == 1
                 and isinstance(must_pick[0], str) and must_pick[0].strip()):
@@ -343,15 +344,13 @@ def validate_cases(
             pick = must_pick[0]
             if pick in repo_only:
                 errors.append(f"{where} ({cid}): must_pick {pick!r} is a repo-only library doc, not a runtime skill")
-            elif pick != NO_MATCH and pick not in catalog:
+            elif pick != NO_MATCH and pick not in full_catalog:
                 errors.append(f"{where} ({cid}): must_pick names unknown/non-visible artifact {pick!r}")
-            elif isinstance(case["distractors"], list) and pick in case["distractors"]:
+            elif distractors_valid and pick in distractors:
                 errors.append(f"{where} ({cid}): must_pick {pick!r} is also a distractor")
-            else:
+            elif pick == NO_MATCH or pick in catalog:
                 covered_targets.add(pick)
-        distractors = case["distractors"]
-        if (not isinstance(distractors, list) or not distractors
-                or not all(isinstance(v, str) and v.strip() for v in distractors)):
+        if not distractors_valid:
             errors.append(f"{where} ({cid}): distractors must be a non-empty list of names")
         else:
             repo_only_distractors = [v for v in distractors if v in repo_only]
@@ -359,11 +358,7 @@ def validate_cases(
                 errors.append(
                     f"{where} ({cid}): distractors name repo-only library docs: {repo_only_distractors}"
                 )
-            unknown = [
-                v
-                for v in distractors
-                if v not in catalog and v not in repo_only and v not in all_external
-            ]
+            unknown = [v for v in distractors if v not in full_catalog and v not in repo_only]
             if unknown:
                 errors.append(
                     f"{where} ({cid}): distractors name unknown/non-visible artifacts: {unknown}"
@@ -395,26 +390,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"run_trigger_evals: unreadable trigger-cases.json: {exc}", file=sys.stderr)
         return 1
 
-    raw_cases = data.get("cases") if isinstance(data, dict) else None
-    active_cases = raw_cases if isinstance(raw_cases, list) else []
-    skipped_cases: list[dict] = []
-    if not args.include_external and isinstance(raw_cases, list):
-        hoa_catalog = _catalog_names(include_external=False, root=ROOT)
-        active_cases, skipped_cases = filter_cases_for_catalog(
-            [case for case in raw_cases if isinstance(case, dict)],
-            hoa_catalog,
-        )
+    errors, catalog = validate_cases(data, root=ROOT, include_external=args.include_external)
+    if errors:
+        for error in errors:
+            print(f"run_trigger_evals: {error}", file=sys.stderr)
+        return 1
+
+    active_cases = data["cases"]
+    if not args.include_external:
+        active_cases, skipped_cases = filter_cases_for_catalog(data["cases"], catalog)
         if skipped_cases:
             print(
                 f"run_trigger_evals: skipped {len(skipped_cases)} external-target case(s) "
                 "in HOA-only mode",
                 file=sys.stderr,
             )
-    errors, catalog = validate_cases(data, root=ROOT, include_external=args.include_external)
-    if errors:
-        for error in errors:
-            print(f"run_trigger_evals: {error}", file=sys.stderr)
-        return 1
 
     try:
         record = load_baseline()

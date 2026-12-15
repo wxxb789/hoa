@@ -48,12 +48,33 @@ _EXTRA_CRED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_-])"), "<REDACTED_AWS_KEY>"),
     (re.compile(r"(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_)[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])"), "<REDACTED_KEY>"),
     (re.compile(r"(?i)(https?://)[^/\s:@\"'<>]+:[^/\s@\"'<>]+@"), r"\1<REDACTED_CREDS>@"),
+    (re.compile(r"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----"), "<REDACTED_PEM_BLOCK>"),
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\r\n]*"), "<REDACTED_PEM_BLOCK>"),
+    (re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1<REDACTED_BEARER>"),
+    (
+        re.compile(
+            r"(?i)(\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\b"
+            r"\s*[:=]\s*)"
+            r"(?:\"[^\"\r\n]+\"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s,;\"'`<>]+)"
+        ),
+        r"\1<REDACTED_SECRET>",
+    ),
 )
-_IPV4_RE = re.compile(r"(?<![0-9A-Za-z_.-])((?:\d{1,3}\.){3}\d{1,3})(?::[0-9]{1,5})?(?![0-9A-Za-z_:.-])")
+_IPV4_RE = re.compile(
+    r"(?<![0-9A-Za-z_.-])((?:\d{1,3}\.){3}\d{1,3})(?::[0-9]{1,5})?(?![0-9A-Za-z_:-]|\.[0-9A-Za-z_])"
+)
+_IPV6_RE = re.compile(
+    r"(?<![0-9A-Fa-f:])(?:\[([0-9A-Fa-f:]+(?:%[A-Za-z0-9_.-]+)?)\](?::[0-9]{1,5})?"
+    r"|([0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]*:[0-9A-Fa-f]{0,4}(?:%[A-Za-z0-9_.-]+)?))(?![0-9A-Fa-f:])"
+)
 _PRIVATE_IPV4_NETS = (
     ipaddress.ip_network((10 << 24, 8)),
     ipaddress.ip_network(((172 << 24) | (16 << 16), 12)),
     ipaddress.ip_network(((192 << 24) | (168 << 16), 16)),
+)
+_PRIVATE_IPV6_NETS = (
+    ipaddress.ip_network((0xFC00 << 112, 7)),
+    ipaddress.ip_network((0xFE80 << 112, 10)),
 )
 _SSH_HOST_RE = re.compile(
     r"(?<![A-Za-z0-9._-])(?:[A-Za-z0-9._-]+@[A-Za-z0-9.-]+(?:\.local|\.internal|\.lan|\.home|\.corp)\b)"
@@ -353,6 +374,22 @@ def _sanitize_for_model(text: str) -> str:
         return match.group(0)
 
     out = _IPV4_RE.sub(_scrub_private_ip, out)
+
+    def _scrub_private_ipv6(match: re.Match[str]) -> str:
+        raw_addr = match.group(1) or match.group(2) or ""
+        try:
+            addr = ipaddress.ip_address(raw_addr.split("%", 1)[0])
+        except ValueError:
+            return match.group(0)
+        if (
+            isinstance(addr, ipaddress.IPv6Address)
+            and (addr.is_private or addr.is_link_local)
+            and any(addr in net for net in _PRIVATE_IPV6_NETS)
+        ):
+            return "<REDACTED_PRIVATE_IP>"
+        return match.group(0)
+
+    out = _IPV6_RE.sub(_scrub_private_ipv6, out)
     return out
 
 
@@ -667,13 +704,26 @@ def triage_unfettered(
                 choice = answer.get("value")
                 if answer.get("type") != "refusal" and choice in BUCKETS:
                     entry["bucket"] = choice
+                    confidence = answer.get("confidence")
                     entry["decision_model"] = {
                         "bucket": choice,
-                        "confidence": answer.get("confidence"),
+                        "confidence": confidence,
                         "probabilities": answer.get("probabilities"),
                         "model": result.get("model"),
                         "api": result.get("api"),
                     }
+                    if choice != entry["deterministic_bucket"]:
+                        model_label = result.get("model") or endpoint.model
+                        conf_note = (
+                            f", confidence={confidence:.2f}"
+                            if isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
+                            else ""
+                        )
+                        entry["rationale"] = (
+                            f"decision-model override ({model_label}{conf_note}): "
+                            f"{entry['deterministic_bucket']} -> {choice} "
+                            f"(deterministic baseline: {entry['rationale']})"
+                        )
                 else:
                     entry["decision_model"] = {
                         "error": "model_refusal" if answer.get("type") == "refusal" else f"invalid choice {choice!r}",

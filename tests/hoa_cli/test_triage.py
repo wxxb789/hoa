@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from hoa_cli.cli import main
-from hoa_cli.triage.unfettered import BUCKETS, SCHEMA_VERSION, triage_unfettered
+from hoa_cli.triage.unfettered import BUCKETS, SCHEMA_VERSION, render_markdown, triage_unfettered
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -434,6 +434,14 @@ class TriageUnfetteredTests(unittest.TestCase):
         self.assertEqual(by_name["brand-new-quantum-widget"]["deterministic_bucket"], "promote")
         self.assertEqual(by_name["brand-new-quantum-widget"]["bucket"], "harvest-merge")
         self.assertEqual(by_name["brand-new-quantum-widget"]["decision_model"]["bucket"], "harvest-merge")
+        override_rationale = by_name["brand-new-quantum-widget"]["rationale"]
+        self.assertIn("decision-model override (stub-decider, confidence=0.91): promote -> harvest-merge", override_rationale)
+        self.assertIn("deterministic baseline:", override_rationale)
+        # Non-overridden candidate keeps its deterministic rationale without override prefix.
+        self.assertNotIn("decision-model override", by_name["release-audit-dup"]["rationale"])
+        # Rendered Markdown surfaces the override rationale under the overridden bucket.
+        rendered = render_markdown(payload)
+        self.assertIn("decision-model override (stub-decider, confidence=0.91): promote -> harvest-merge", rendered)
         # Refusal falls back cleanly to deterministic_bucket and records the refusal honestly.
         self.assertEqual(by_name["refuse-candidate"]["bucket"], by_name["refuse-candidate"]["deterministic_bucket"])
         self.assertEqual(by_name["refuse-candidate"]["decision_model"]["error"], "model_refusal")
@@ -447,12 +455,27 @@ class TriageUnfetteredTests(unittest.TestCase):
         unix_home = "/home/" + "alice/projects/secret-app"
         win_home = r"C:\Users\bob\Documents\private.txt"
         private_ip = "192." + "168.42.17:8080"
+        sentence_ipv4 = "10." + "0.0.1."
+        ipv6_ula = "fd12:" + "3456::1"
+        ipv6_link_local = "fe80:" + ":1%eth0"
+        pem_block = (
+            "-----BEGIN " + "PRIVATE KEY-----\n"
+            "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
+            "-----END " + "PRIVATE KEY-----"
+        )
+        plain_pw_eq = "super" + "secret"
+        plain_pw_colon = "colon" + "pass99"
         _write(
             self.repo / "unfettered-skills" / "leaky-candidate" / "SKILL.md",
             (
                 "---\n"
                 "name: leaky-candidate\n"
-                f'description: "Deploy using {gh_token}, contact {email_addr}, and Authorization: Bearer {bearer_token}"\n'
+                "description: |\n"
+                f"  Deploy using {gh_token}, contact {email_addr}, and Authorization: Bearer {bearer_token}.\n"
+                f"  Connect to {sentence_ipv4} Also try {ipv6_ula} and [{ipv6_link_local}]:8443.\n"
+                f"  password={plain_pw_eq} password: {plain_pw_colon}\n"
+                + "\n".join(f"  {line}" for line in pem_block.splitlines())
+                + "\n"
                 "---\n"
                 f"# Setup with {sk_token}\n"
                 f"## Configure api_key={raw_secret}\n"
@@ -487,7 +510,23 @@ class TriageUnfetteredTests(unittest.TestCase):
         ]
         self.assertEqual(len(leaky_payloads), 1)
         sent = leaky_payloads[0]
-        for secret in (gh_token, sk_token, bearer_token, raw_secret, email_addr, unix_home, win_home, "192.168.42.17"):
+        for secret in (
+            gh_token,
+            sk_token,
+            bearer_token,
+            raw_secret,
+            email_addr,
+            unix_home,
+            win_home,
+            "192.168.42.17",
+            "10.0.0.1",
+            ipv6_ula,
+            "fe80::1",
+            "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+            "BEGIN PRIVATE KEY",
+            plain_pw_eq,
+            plain_pw_colon,
+        ):
             self.assertNotIn(secret, sent)
         self.assertNotIn("alice", sent)
         self.assertNotIn("bob", sent)
@@ -498,6 +537,8 @@ class TriageUnfetteredTests(unittest.TestCase):
         self.assertIn("<REDACTED_EMAIL>", sent)
         self.assertIn("<REDACTED_HOME_PATH>", sent)
         self.assertIn("<REDACTED_PRIVATE_IP>", sent)
+        self.assertIn("<REDACTED_PEM_BLOCK>", sent)
+        self.assertIn("Connect to <REDACTED_PRIVATE_IP>.", sent)
 
     def test_real_repo_read_only_smoke(self) -> None:
         report = triage_unfettered(REPO_ROOT, top_matches_limit=3)

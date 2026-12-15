@@ -944,6 +944,36 @@ class CombinedCatalogTests(unittest.TestCase):
         bad_errors, _ = gate.validate_cases(bad, root=ROOT, include_external=False, require_full_hoa_coverage=False)
         self.assertTrue(any("totally-unknown-skill" in err for err in bad_errors), bad_errors)
 
+    def test_hoa_only_validation_rejects_unknown_missing_and_unhashable_must_pick(self) -> None:
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        base = data["cases"][0]
+        cases = (
+            ("unknown", [{**base, "id": "bad-unknown", "must_pick": ["no-such-skill-xyz"]}], "unknown/non-visible"),
+            ("missing", [{k: v for k, v in base.items() if k != "must_pick"}], "missing keys"),
+            ("unhashable-list", [{**base, "id": "bad-list", "must_pick": [["nested"]]}], "must_pick must contain"),
+            ("unhashable-dict", [{**base, "id": "bad-dict", "must_pick": [{"x": 1}]}], "must_pick must contain"),
+        )
+        tmp_dir = Path(tempfile.mkdtemp(dir=ARTIFACTS))
+        self.addCleanup(shutil.rmtree, tmp_dir, ignore_errors=True)
+        for label, bad_cases, expected_msg in cases:
+            with self.subTest(label=label):
+                payload = {**data, "cases": [*data["cases"], *bad_cases]}
+                errors, _ = gate.validate_cases(payload, root=ROOT, include_external=False)
+                self.assertTrue(any(expected_msg in e for e in errors), errors)
+                (tmp_dir / "trigger-cases.json").write_text(json.dumps(payload), encoding="utf-8")
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with patch.object(gate, "EVALS", tmp_dir), \
+                        contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    code = gate.main(["--no-include-external"])
+                self.assertEqual(code, 1, stderr.getvalue())
+                self.assertIn(expected_msg, stderr.getvalue())
+        # filter_cases_for_catalog also tolerates unhashable must_pick entries without TypeError.
+        eligible, skipped = gate.filter_cases_for_catalog(
+            [{"id": "u", "must_pick": [["nested"], {"x": 1}]}], {"writing"}
+        )
+        self.assertEqual(eligible, [])
+        self.assertEqual(len(skipped), 1)
+
     def test_frontmatter_parser_accepts_trailing_spaces_and_tabs_when_enabled(self) -> None:
         text = "---  \t\nname: demo\ndescription: Handles trailing delimiter whitespace.\n---\t  \n# Body\n"
         _, fields = judge.sm.parse_frontmatter(text, allow_bom=True, allow_trailing_whitespace=True)
