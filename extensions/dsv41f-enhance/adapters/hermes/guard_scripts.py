@@ -27,7 +27,11 @@ _JS_REGEX_PREFIX_KEYWORDS = frozenset(
     }
 )
 _JS_REGEX_PREFIX_CHARS = frozenset("([{:;,=!?&|+-*~%^<>/")
-_ASCII_WHITESPACE = " \t\r\n"
+_JS_WHITESPACE_CHARS = frozenset(
+    "\t\v\f \u00a0\ufeff\r\n\u2028\u2029\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u202f\u205f\u3000"
+)
 DEFAULT_BUILD_TEST_SUBCOMMANDS: dict[str, list[str]] = {
     "go": ["test", "build", "vet", "run", "generate"],
     "cargo": ["test", "build", "check", "clippy", "bench", "run", "doc"],
@@ -58,9 +62,13 @@ def _is_js_ident_char(ch: str) -> bool:
     return ch == "_" or ch == "$" or (ch.isascii() and ch.isalnum())
 
 
+def _is_js_whitespace(ch: str) -> bool:
+    return ch in _JS_WHITESPACE_CHARS
+
+
 def _is_js_regex_start(code: str, slash_idx: int, segment_start: int) -> bool:
     j = slash_idx - 1
-    while j >= segment_start and code[j] in _ASCII_WHITESPACE:
+    while j >= segment_start and _is_js_whitespace(code[j]):
         j -= 1
     if j < segment_start:
         return True

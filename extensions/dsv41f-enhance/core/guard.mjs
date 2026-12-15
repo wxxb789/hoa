@@ -22,8 +22,10 @@ import { loadRules } from "./spec.mjs";
 const DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE";
 const DEFAULT_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
 const POWERSHELL_TOOLS = new Set(["pwsh", "powershell"]);
-const WINDOWS_SHELL_TOOLS = new Set(["pwsh", "powershell", "cmd"]);
-const DEFAULT_WINDOWS_NULL_TARGETS = ["nul", "$null"];
+const CMD_TOOLS = new Set(["cmd"]);
+const DEFAULT_CMD_NULL_TARGETS = ["nul"];
+const DEFAULT_POWERSHELL_NULL_TARGETS = ["nul"];
+const DEFAULT_POWERSHELL_UNQUOTED_NULL_TARGETS = ["$null"];
 
 /**
  * Inspect a tool call deterministically for DSv4.1F shell guard violations (L27, L28, L34).
@@ -69,14 +71,28 @@ export function inspectToolCall(toolName, args, opts = {}) {
   }
 
   const isPowerShellTool = POWERSHELL_TOOLS.has(normalizedTool);
-  const isWindowsShellTool = WINDOWS_SHELL_TOOLS.has(normalizedTool);
+  const isCmdTool = CMD_TOOLS.has(normalizedTool);
   const tokens = parseShellQuotes(command, { powershell: isPowerShellTool });
   const pipelines = splitPipelines(tokens);
 
-  const nullTargets = new Set(guardCfg.nullTargets);
-  if (isWindowsShellTool) {
-    for (const target of guardCfg.windowsNullTargets ?? DEFAULT_WINDOWS_NULL_TARGETS) {
+  const nullTargets = new Set();
+  const unquotedNullTargets = new Set();
+  if (isPowerShellTool) {
+    for (const target of guardCfg.powershellNullTargets ?? DEFAULT_POWERSHELL_NULL_TARGETS) {
       nullTargets.add(target);
+    }
+    for (const target of guardCfg.powershellUnquotedNullTargets ??
+      DEFAULT_POWERSHELL_UNQUOTED_NULL_TARGETS) {
+      unquotedNullTargets.add(target);
+    }
+  } else {
+    for (const target of guardCfg.nullTargets) {
+      nullTargets.add(target);
+    }
+    if (isCmdTool) {
+      for (const target of guardCfg.cmdNullTargets ?? DEFAULT_CMD_NULL_TARGETS) {
+        nullTargets.add(target);
+      }
     }
   }
   const wrapperCommands = new Set(guardCfg.wrapperCommands);
@@ -112,7 +128,7 @@ export function inspectToolCall(toolName, args, opts = {}) {
 
       if (fileWriteCommands.has(stage.cmdName)) {
         const hasNonNullWrite = stage.stdoutRedirectTargets.some(
-          (target) => !isNullTarget(target, nullTargets),
+          (target) => !isNullTarget(target, nullTargets, unquotedNullTargets),
         );
         if (hasNonNullWrite) {
           return { action: "block", ruleId: "L27", reason: l27.message };
@@ -124,9 +140,8 @@ export function inspectToolCall(toolName, args, opts = {}) {
             if (teeCommands.has(downstream.cmdName)) {
               const teeTargets = downstream.words
                 .slice(downstream.argStart)
-                .map((w) => w.value)
-                .filter((v) => !v.startsWith("-"));
-              if (teeTargets.some((t) => !isNullTarget(t, nullTargets))) {
+                .filter((w) => !w.value.startsWith("-"));
+              if (teeTargets.some((t) => !isNullTarget(t, nullTargets, unquotedNullTargets))) {
                 return { action: "block", ruleId: "L27", reason: l27.message };
               }
             }
@@ -142,7 +157,7 @@ export function inspectToolCall(toolName, args, opts = {}) {
             hasExecutableWriteCall(code, scriptWriteRes, isPython),
           );
           const writesViaRedirect = stage.stdoutRedirectTargets.some(
-            (target) => !isNullTarget(target, nullTargets),
+            (target) => !isNullTarget(target, nullTargets, unquotedNullTargets),
           );
           if (writesViaCode || writesViaRedirect) {
             return { action: "block", ruleId: "L27", reason: l27.message };

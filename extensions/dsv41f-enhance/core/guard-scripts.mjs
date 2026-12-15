@@ -54,7 +54,43 @@ const JS_REGEX_PREFIX_CHARS = new Set([
   ">",
   "/",
 ]);
-const ASCII_WHITESPACE = " \t\r\n";
+const JS_WHITESPACE_CHARS = new Set([
+  "\t",
+  "\v",
+  "\f",
+  " ",
+  "\u00a0",
+  "\ufeff",
+  "\r",
+  "\n",
+  "\u2028",
+  "\u2029",
+  "\u1680",
+  "\u2000",
+  "\u2001",
+  "\u2002",
+  "\u2003",
+  "\u2004",
+  "\u2005",
+  "\u2006",
+  "\u2007",
+  "\u2008",
+  "\u2009",
+  "\u200a",
+  "\u202f",
+  "\u205f",
+  "\u3000",
+]);
+
+/**
+ * Return true when `ch` is an ECMAScript WhiteSpace or LineTerminator code unit.
+ *
+ * @param {string} ch
+ * @returns {boolean}
+ */
+function isJsWhitespace(ch) {
+  return JS_WHITESPACE_CHARS.has(ch);
+}
 
 /**
  * Detect whether the quote at `quoteIdx` in Python source is preceded by an
@@ -91,7 +127,7 @@ function isPythonFStringPrefix(code, quoteIdx) {
  */
 function isJsRegexStart(code, slashIdx, segmentStart) {
   let j = slashIdx - 1;
-  while (j >= segmentStart && ASCII_WHITESPACE.includes(code[j])) {
+  while (j >= segmentStart && isJsWhitespace(code[j])) {
     j -= 1;
   }
   if (j < segmentStart) {

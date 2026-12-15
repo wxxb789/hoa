@@ -214,10 +214,10 @@ export function analyzeStage(stageTokens, wrapperCommands) {
       }
       if (ALL_REDIRECT_OPS.has(tok.text)) {
         if (idx + 1 < stageTokens.length && stageTokens[idx + 1].kind === "word") {
-          const target = stageTokens[idx + 1].value;
-          allRedirectTargets.push(target);
+          const targetToken = stageTokens[idx + 1];
+          allRedirectTargets.push(targetToken.value);
           if (STDOUT_REDIRECT_OPS.has(tok.text)) {
-            stdoutRedirectTargets.push(target);
+            stdoutRedirectTargets.push(targetToken);
           }
           idx += 1;
         }
@@ -305,11 +305,35 @@ export function analyzeStage(stageTokens, wrapperCommands) {
 }
 
 /**
- * @param {string} target
- * @param {Set<string>} nullTargets
+ * Return true when a word token represents an unquoted shell word with no
+ * escape-removed characters (so PowerShell `$null` expands as a variable
+ * rather than a literal filename like `'$null'`, `"$null"`, or `` `$null ``).
+ *
+ * @param {any} target
+ * @returns {boolean}
  */
-export function isNullTarget(target, nullTargets) {
-  return nullTargets.has(trimAscii(target).toLowerCase());
+function isUnquotedNullTargetToken(target) {
+  if (!target || typeof target !== "object" || !Array.isArray(target.spans) || target.spans.length === 0) {
+    return false;
+  }
+  return target.spans.every((span) => span.quote === "none" && span.raw === span.value);
+}
+
+/**
+ * @param {string | { value: string, spans?: Array<{ quote: string, raw: string, value: string }> }} target
+ * @param {Set<string>} nullTargets
+ * @param {Set<string>} [unquotedNullTargets]
+ */
+export function isNullTarget(target, nullTargets, unquotedNullTargets = undefined) {
+  const value = typeof target === "string" ? target : target.value;
+  const normalized = trimAscii(value).toLowerCase();
+  if (nullTargets.has(normalized)) {
+    return true;
+  }
+  if (unquotedNullTargets && unquotedNullTargets.has(normalized)) {
+    return isUnquotedNullTargetToken(target);
+  }
+  return false;
 }
 
 /**

@@ -31,8 +31,10 @@ from .model import DEFAULT_DISABLE_VAR, DEFAULT_TRUTHY_VALUES
 from .spec import load_rules
 
 _POWERSHELL_TOOLS = frozenset({"pwsh", "powershell"})
-_WINDOWS_SHELL_TOOLS = frozenset({"pwsh", "powershell", "cmd"})
-_DEFAULT_WINDOWS_NULL_TARGETS = ("nul", "$null")
+_CMD_TOOLS = frozenset({"cmd"})
+_DEFAULT_CMD_NULL_TARGETS = ("nul",)
+_DEFAULT_POWERSHELL_NULL_TARGETS = ("nul",)
+_DEFAULT_POWERSHELL_UNQUOTED_NULL_TARGETS = ("$null",)
 
 
 def inspect_tool_call(
@@ -73,13 +75,26 @@ def inspect_tool_call(
         return {"action": "allow"}
 
     is_powershell_tool = normalized_tool in _POWERSHELL_TOOLS
-    is_windows_shell_tool = normalized_tool in _WINDOWS_SHELL_TOOLS
+    is_cmd_tool = normalized_tool in _CMD_TOOLS
     tokens = parse_shell_quotes(command, powershell=is_powershell_tool)
     pipelines = split_pipelines(tokens)
 
-    null_targets = set(guard_cfg["nullTargets"])
-    if is_windows_shell_tool:
-        null_targets.update(guard_cfg.get("windowsNullTargets", _DEFAULT_WINDOWS_NULL_TARGETS))
+    null_targets: set[str] = set()
+    unquoted_null_targets: set[str] = set()
+    if is_powershell_tool:
+        null_targets.update(
+            guard_cfg.get("powershellNullTargets", _DEFAULT_POWERSHELL_NULL_TARGETS)
+        )
+        unquoted_null_targets.update(
+            guard_cfg.get(
+                "powershellUnquotedNullTargets",
+                _DEFAULT_POWERSHELL_UNQUOTED_NULL_TARGETS,
+            )
+        )
+    else:
+        null_targets.update(guard_cfg["nullTargets"])
+        if is_cmd_tool:
+            null_targets.update(guard_cfg.get("cmdNullTargets", _DEFAULT_CMD_NULL_TARGETS))
     wrapper_commands = set(guard_cfg["wrapperCommands"])
 
     l27 = guard_cfg["rules"]["L27"]
@@ -114,7 +129,7 @@ def inspect_tool_call(
         for s_idx, stage in enumerate(stages):
             if stage["cmdName"] in file_write_commands:
                 if any(
-                    not is_null_target(target, null_targets)
+                    not is_null_target(target, null_targets, unquoted_null_targets)
                     for target in stage["stdoutRedirectTargets"]
                 ):
                     return {"action": "block", "ruleId": "L27", "reason": l27["message"]}
@@ -123,11 +138,14 @@ def inspect_tool_call(
                     for downstream in stages[s_idx + 1 :]:
                         if downstream["cmdName"] in tee_commands:
                             tee_targets = [
-                                w["value"]
+                                w
                                 for w in downstream["words"][downstream["argStart"] :]
                                 if not w["value"].startswith("-")
                             ]
-                            if any(not is_null_target(t, null_targets) for t in tee_targets):
+                            if any(
+                                not is_null_target(t, null_targets, unquoted_null_targets)
+                                for t in tee_targets
+                            ):
                                 return {
                                     "action": "block",
                                     "ruleId": "L27",
@@ -143,7 +161,7 @@ def inspect_tool_call(
                         for code in payloads
                     )
                     writes_via_redirect = any(
-                        not is_null_target(target, null_targets)
+                        not is_null_target(target, null_targets, unquoted_null_targets)
                         for target in stage["stdoutRedirectTargets"]
                     )
                     if writes_via_code or writes_via_redirect:

@@ -885,9 +885,23 @@
       "ruleId": "L27"
     },
     {
-      "name": "L27 treats U+FEFF before JS slash identically in JS and Python",
+      "name": "L27 treats U+FEFF BOM whitespace before JS regex literal identically in JS and Python",
       "tool": "bash",
-      "args": { "command": "node -e 'const fs = require(\"fs\"); const a = 1 + \ufeff/ 2; fs.writeFileSync(\"a.txt\", String(a)) / 1'" },
+      "args": { "command": "node -e 'const fs = require(\"fs\"); console.log(`${(() => { return\ufeff/a}/; })() && fs.writeFileSync(\"a.txt\", \"x\")}`)'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 treats U+000B vertical tab whitespace before JS regex literal identically in JS and Python",
+      "tool": "bash",
+      "args": { "command": "node -e 'const fs = require(\"fs\"); console.log(`${(() => { return\u000b/a}/; })() && fs.writeFileSync(\"a.txt\", \"x\")}`)'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 treats U+00A0 NBSP whitespace before JS regex literal identically in JS and Python",
+      "tool": "bash",
+      "args": { "command": "node -e 'const fs = require(\"fs\"); console.log(`${(() => { return\u00a0/a}/; })() && fs.writeFileSync(\"a.txt\", \"x\")}`)'" },
       "action": "block",
       "ruleId": "L27"
     },
@@ -937,6 +951,34 @@
       "tool": "pwsh",
       "args": { "command": "echo hello > $null" },
       "action": "allow"
+    },
+    {
+      "name": "L27 blocks PowerShell redirect to single-quoted '$null'",
+      "tool": "pwsh",
+      "args": { "command": "echo hi > '$null'" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks PowerShell redirect to double-quoted \"$null\"",
+      "tool": "powershell",
+      "args": { "command": "echo hi > \"$null\"" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks PowerShell redirect to backtick-escaped `$null",
+      "tool": "pwsh",
+      "args": { "command": "echo hi > `$null" },
+      "action": "block",
+      "ruleId": "L27"
+    },
+    {
+      "name": "L27 blocks Windows cmd redirect to literal file named $null",
+      "tool": "cmd",
+      "args": { "command": "echo hi > $null" },
+      "action": "block",
+      "ruleId": "L27"
     },
     {
       "name": "L27 allows PowerShell pipe to Out-Null",

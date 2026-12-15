@@ -93,7 +93,9 @@
     ],
     "commandArgKeys": ["command", "cmd", "CommandLine", "script", "input"],
     "nullTargets": ["/dev/null"],
-    "windowsNullTargets": ["nul", "$null"],
+    "cmdNullTargets": ["nul"],
+    "powershellNullTargets": ["nul"],
+    "powershellUnquotedNullTargets": ["$null"],
     "wrapperCommands": ["env", "sudo", "command", "nohup", "time", "nice"],
     "rules": {
       "L27": {

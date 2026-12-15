@@ -137,7 +137,7 @@ def analyze_stage(
     wrapper_commands: set[str],
 ) -> dict[str, Any]:
     words: list[dict[str, Any]] = []
-    stdout_redirect_targets: list[str] = []
+    stdout_redirect_targets: list[dict[str, Any]] = []
     all_redirect_targets: list[str] = []
     heredoc_bodies: list[str] = []
     has_stderr_to_stdout = False
@@ -161,10 +161,10 @@ def analyze_stage(
                     continue
             elif text in _ALL_REDIRECT_OPS:
                 if idx + 1 < len(stage_tokens) and stage_tokens[idx + 1]["kind"] == "word":
-                    target = stage_tokens[idx + 1]["value"]
-                    all_redirect_targets.append(target)
+                    target_token = stage_tokens[idx + 1]
+                    all_redirect_targets.append(target_token["value"])
                     if text in _STDOUT_REDIRECT_OPS:
-                        stdout_redirect_targets.append(target)
+                        stdout_redirect_targets.append(target_token)
                     idx += 2
                     continue
             idx += 1
@@ -242,8 +242,30 @@ def analyze_stage(
     }
 
 
-def is_null_target(target: str, null_targets: set[str]) -> bool:
-    return strip_ascii(target).lower() in null_targets
+def _is_unquoted_null_target_token(target: Any) -> bool:
+    if not isinstance(target, Mapping):
+        return False
+    spans = target.get("spans")
+    if not isinstance(spans, list) or not spans:
+        return False
+    return all(
+        span.get("quote") == "none" and span.get("raw") == span.get("value")
+        for span in spans
+    )
+
+
+def is_null_target(
+    target: str | Mapping[str, Any],
+    null_targets: set[str],
+    unquoted_null_targets: set[str] | None = None,
+) -> bool:
+    value = target if isinstance(target, str) else target["value"]
+    normalized = strip_ascii(value).lower()
+    if normalized in null_targets:
+        return True
+    if unquoted_null_targets and normalized in unquoted_null_targets:
+        return _is_unquoted_null_target_token(target)
+    return False
 
 
 def contains_hardcoded_temp_path(value: str, prefix: str) -> bool:
