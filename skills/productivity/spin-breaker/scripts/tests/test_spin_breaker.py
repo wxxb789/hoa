@@ -239,6 +239,52 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(Path(json.loads(map_cli.stdout)["html_path"]),
                          cli_art / "cli-board" / "cli-board.html")
 
+    def test_explicit_artifacts_dir_overrides_stay_literal_and_bypass_workspace_yaml(self) -> None:
+        workspace_cfg = self.config_root / "hoa" / "workspace.yaml"
+        workspace_cfg.parent.mkdir(parents=True, exist_ok=True)
+        workspace_cfg.write_text('state_root: "{unknown_state_var}"\n', encoding="utf-8")
+
+        fallback = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
+                             "--title", "broken workspace fallback")
+        self.assertEqual(fallback.returncode, 2)
+        self.assertIn("unknown_state_var", fallback.stderr)
+
+        literal_repo = self.tmp / "demo-{repo}"
+        park_repo = self._run("park", "--repo-root", str(self.repo),
+                              "--artifacts-dir", str(literal_repo), "--kind", "side-quest",
+                              "--title", "literal repo placeholder")
+        self.assertEqual(park_repo.returncode, 0, park_repo.stderr)
+        self.assertEqual(Path(json.loads(park_repo.stdout)["local_path"]),
+                         literal_repo / "spin-breaker" / "parked-items.md")
+
+        literal_archive = self.tmp / "demo-{archive}"
+        map_archive = self._run("map", "--repo-root", str(self.repo),
+                                "--artifacts-dir", str(literal_archive), "--input", "-",
+                                "--bundle", "literal-board",
+                                stdin=json.dumps({"outcome": "literal map"}))
+        self.assertEqual(map_archive.returncode, 0, map_archive.stderr)
+        self.assertEqual(Path(json.loads(map_archive.stdout)["html_path"]),
+                         literal_archive / "literal-board" / "literal-board.html")
+
+        env_literal = self.tmp / "env-demo-{repo}"
+        park_env = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
+                             "--title", "env literal override",
+                             overrides={"SPIN_BREAKER_ARTIFACTS_DIR": str(env_literal)})
+        self.assertEqual(park_env.returncode, 0, park_env.stderr)
+        self.assertEqual(Path(json.loads(park_env.stdout)["local_path"]),
+                         env_literal / "spin-breaker" / "parked-items.md")
+
+        skill_cfg = self.config_root / "spin-breaker" / "config.yaml"
+        skill_cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg_literal = self.tmp / "cfg-demo-{archive}"
+        skill_cfg.write_text(f"artifacts_dir: {_yaml_string(str(cfg_literal))}\n",
+                             encoding="utf-8")
+        park_cfg = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
+                             "--title", "config literal override")
+        self.assertEqual(park_cfg.returncode, 0, park_cfg.stderr)
+        self.assertEqual(Path(json.loads(park_cfg.stdout)["local_path"]),
+                         cfg_literal / "spin-breaker" / "parked-items.md")
+
     def test_external_adapter_gate_text_stdin_and_failure(self) -> None:
         probe = self.tmp / "probe.txt"
         text_cmd = f'"{sys.executable}" -c "{STUB}" "{probe}"' + " {text}"

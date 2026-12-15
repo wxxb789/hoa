@@ -224,11 +224,11 @@ def _ensure_gitignore(bundle_dir: Path) -> None:
 
 def _resolve_artifacts_root(args: argparse.Namespace, repo_root: Path) -> Path:
     configured = sc.resolve(SKILL, KEY_ARTIFACTS_DIR, flag=args.artifacts_dir, default="")
-    override = str(configured).strip() if configured and str(configured).strip() else None
+    if configured and str(configured).strip():
+        return Path(str(configured).strip()).expanduser()
     resolved = wp.resolve_all(
         repo=repo_root,
         slug=SKILL,
-        flags={"artifacts": override},
     )
     return Path(resolved["artifacts"].value)
 
