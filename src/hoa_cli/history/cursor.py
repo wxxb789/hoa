@@ -71,7 +71,7 @@ class CursorState:
         if not self.hold_watermark:
             return run_started
         if self.last_run_at is None:
-            return self.held_watermark_floor
+            return None
         if self.held_watermark_floor is None:
             return self.last_run_at
         return (

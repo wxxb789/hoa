@@ -263,8 +263,12 @@ def extract_all(
     run_started = datetime.now().astimezone().replace(microsecond=0)
     if cursor_file is not None:
         if since is not None and cursor_file.suffix.lower() != ".json":
-            # Preserve backward compat: --since bypasses reading a corrupt legacy plain-timestamp cursor.
-            cursor_state = CursorState(path=cursor_file, is_json=False)
+            # Preserve backward compat: --since still overrides a corrupt legacy plain-timestamp
+            # cursor, while reading a valid prior watermark so immutable=1 fallback never advances it.
+            try:
+                cursor_state = load_cursor(cursor_file)
+            except ValueError:
+                cursor_state = CursorState(path=cursor_file, is_json=False)
         else:
             cursor_state = load_cursor(cursor_file)
     else:

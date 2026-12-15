@@ -397,55 +397,25 @@ def _sqlite_conversation_steps(
 ) -> tuple[dict, list[dict]]:
     steps: list[dict] = []
     user_turns = stop_anomalies = 0
-    ordinal = 0
-
-    if _has_table(db, "conversations_fts"):
-        rows = db.execute(
-            "SELECT chunk_index, chunk_first_step, user_body, agent_body "
-            "FROM conversations_fts WHERE conversation_id = ? ORDER BY chunk_index ASC",
-            (conversation_id,),
-        ).fetchall()
-        for chunk_idx, first_step, user_body, agent_body in rows:
-            line = (
-                int(first_step)
-                if isinstance(first_step, int) and first_step >= 0
-                else max(0, int(chunk_idx or 0))
+    evidence_rows = _sqlite_evidence_rows(db, conversation_id, title, preview, status)
+    for row_ord, kind, text in evidence_rows:
+        if kind in ("USER_BODY", "TITLE"):
+            step = user_step(
+                row_ord, text, scope.redact, strip_prefixes=scope.strip_prefixes
             )
-            if user_text := str(user_body or "").strip():
-                step = user_step(
-                    line, user_text, scope.redact, strip_prefixes=scope.strip_prefixes
-                )
-                if step is not None:
-                    steps.append(step)
-                    user_turns += 1
-                    ordinal += 1
-            if agent_text := str(agent_body or "").strip():
-                steps.append(assistant_step(line, agent_text, scope.redact))
-                ordinal += 1
-
-    if not steps:
-        for row_ord, kind, text in _sqlite_summary_rows(title, preview, status):
-            if kind == "TITLE":
-                step = user_step(
-                    row_ord, text, scope.redact, strip_prefixes=scope.strip_prefixes
-                )
-                if step is not None:
-                    steps.append(step)
-                    user_turns += 1
-                    ordinal = row_ord + 1
-            elif kind == "PREVIEW":
-                steps.append(assistant_step(row_ord, text, scope.redact))
-                ordinal = row_ord + 1
-            elif kind == "STATUS":
-                stop_anomalies += 1
-                steps.append(assistant_stop_step(row_ord, f"stop={text.lower()}"))
-                ordinal = row_ord + 1
-    elif status.strip().upper() in _ABNORMAL_AGY_STATUSES:
-        stop_anomalies += 1
-        steps.append(assistant_stop_step(ordinal, f"stop={status.strip().lower()}"))
+            if step is not None:
+                steps.append(step)
+                user_turns += 1
+        elif kind in ("AGENT_BODY", "PREVIEW"):
+            steps.append(assistant_step(row_ord, text, scope.redact))
+        elif kind == "STATUS":
+            stop_anomalies += 1
+            steps.append(assistant_stop_step(row_ord, f"stop={text.lower()}"))
 
     meta = {
-        "raw_lines": max(ordinal, len(steps)),
+        "raw_lines": max(
+            (row_ord + 1 for row_ord, _, _ in evidence_rows), default=len(steps)
+        ),
         "user_turns": user_turns,
         "tool_errors": 0,
         "hook_errors": 0,
@@ -478,37 +448,48 @@ def _sqlite_summary_rows(
     return rows
 
 
+def _sqlite_evidence_rows(
+    db: sqlite3.Connection,
+    conversation_id: str,
+    title: str,
+    preview: str,
+    status: str,
+) -> list[tuple[int, str, str]]:
+    """Build canonical (ordinal, kind, text) rows shared by extraction and ``show``."""
+    rows: list[tuple[int, str, str]] = []
+    fts_ordinal = 0
+    if _has_table(db, "conversations_fts"):
+        for chunk_idx, first_step, user_body, agent_body in db.execute(
+            "SELECT chunk_index, chunk_first_step, user_body, agent_body "
+            "FROM conversations_fts WHERE conversation_id = ? ORDER BY chunk_index ASC",
+            (conversation_id,),
+        ):
+            ordinal = (
+                int(first_step)
+                if isinstance(first_step, int) and first_step >= 0
+                else max(0, int(chunk_idx or 0))
+            )
+            if user_text := str(user_body or "").strip():
+                rows.append((ordinal, "USER_BODY", user_text))
+                fts_ordinal += 1
+            if agent_text := str(agent_body or "").strip():
+                rows.append((ordinal, "AGENT_BODY", agent_text))
+                fts_ordinal += 1
+    if fts_ordinal > 0:
+        status_text = (status or "").strip()
+        if status_text and status_text.upper() in _ABNORMAL_AGY_STATUSES:
+            rows.append((fts_ordinal, "STATUS", status_text))
+        return rows
+    return _sqlite_summary_rows(title, preview, status)
+
+
 def read_agy_evidence(
     db_path: Path, conversation_id: str, start: int, end: int
 ) -> Iterator[tuple[int, str, str]]:
     """Read SQLite-backed AGY evidence rows for ``hoa history show``."""
     with ExitStack() as stack:
         db, _ = _open_agy_db(stack, db_path)
-        yielded = False
-        fts_ordinal = 0
-        if _has_table(db, "conversations_fts"):
-            for chunk_idx, first_step, user_body, agent_body in db.execute(
-                "SELECT chunk_index, chunk_first_step, user_body, agent_body "
-                "FROM conversations_fts WHERE conversation_id = ? ORDER BY chunk_index ASC",
-                (conversation_id,),
-            ):
-                ordinal = (
-                    int(first_step)
-                    if isinstance(first_step, int) and first_step >= 0
-                    else max(0, int(chunk_idx or 0))
-                )
-                user_text = str(user_body or "").strip()
-                agent_text = str(agent_body or "").strip()
-                if user_text:
-                    fts_ordinal += 1
-                    if start <= ordinal <= end:
-                        yielded = True
-                        yield ordinal, "USER_BODY", user_text
-                if agent_text:
-                    fts_ordinal += 1
-                    if start <= ordinal <= end:
-                        yielded = True
-                        yield ordinal, "AGENT_BODY", agent_text
+        title = preview = status = ""
         if _has_table(db, "conversation_summaries"):
             projection = _summary_projection(db, ("title", "preview", "status"))
             row = db.execute(
@@ -517,20 +498,11 @@ def read_agy_evidence(
             ).fetchone()
             if row:
                 title, preview, status = (str(col or "") for col in row)
-                if fts_ordinal > 0:
-                    status_text = status.strip()
-                    if (
-                        status_text
-                        and status_text.upper() in _ABNORMAL_AGY_STATUSES
-                        and start <= fts_ordinal <= end
-                    ):
-                        yield fts_ordinal, "STATUS", status_text
-                elif not yielded:
-                    for ordinal, kind, value in _sqlite_summary_rows(
-                        title, preview, status
-                    ):
-                        if start <= ordinal <= end:
-                            yield ordinal, kind, value
+        for ordinal, kind, value in _sqlite_evidence_rows(
+            db, conversation_id, title, preview, status
+        ):
+            if start <= ordinal <= end:
+                yield ordinal, kind, value
 
 
 def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
