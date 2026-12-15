@@ -38,7 +38,7 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.config_root = self.tmp / "config"
         self.cache_root = self.tmp / "cache"
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith("SPIN_BREAKER_")}
+                    if not key.startswith(("SPIN_BREAKER_", "HOA_"))}
         self.env["XDG_CONFIG_HOME"] = str(self.config_root)
         self.env["XDG_CACHE_HOME"] = str(self.cache_root)
 
@@ -182,6 +182,62 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(flag_art.returncode, 0, flag_art.stderr)
         self.assertEqual(Path(json.loads(flag_art.stdout)["local_path"]),
                          custom_art / "spin-breaker" / "parked-items.md")
+
+    def test_park_and_map_honor_hoa_artifacts_dir_env_and_workspace_yaml(self) -> None:
+        workspace_cfg = self.config_root / "hoa" / "workspace.yaml"
+        workspace_cfg.parent.mkdir(parents=True, exist_ok=True)
+        yaml_base = self.tmp / "from-workspace-yaml"
+        workspace_cfg.write_text(
+            f"artifacts_dir: {_yaml_string(str(yaml_base) + '/{repo}/{slug}')}\n",
+            encoding="utf-8",
+        )
+        expected_yaml_art = yaml_base / self.repo.resolve().name / "spin-breaker"
+
+        park_yaml = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
+                              "--title", "workspace yaml")
+        self.assertEqual(park_yaml.returncode, 0, park_yaml.stderr)
+        self.assertEqual(Path(json.loads(park_yaml.stdout)["local_path"]),
+                         expected_yaml_art / "spin-breaker" / "parked-items.md")
+
+        map_yaml = self._run("map", "--repo-root", str(self.repo), "--input", "-",
+                             "--bundle", "yaml-board",
+                             stdin=json.dumps({"outcome": "yaml map"}))
+        self.assertEqual(map_yaml.returncode, 0, map_yaml.stderr)
+        self.assertEqual(Path(json.loads(map_yaml.stdout)["html_path"]),
+                         expected_yaml_art / "yaml-board" / "yaml-board.html")
+
+        env_base = self.tmp / "from-hoa-env"
+        hoa_env = {"HOA_ARTIFACTS_DIR": f"{env_base}/{{repo}}/{{slug}}"}
+        expected_env_art = env_base / self.repo.resolve().name / "spin-breaker"
+
+        park_env = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
+                             "--title", "hoa env", overrides=hoa_env)
+        self.assertEqual(park_env.returncode, 0, park_env.stderr)
+        self.assertEqual(Path(json.loads(park_env.stdout)["local_path"]),
+                         expected_env_art / "spin-breaker" / "parked-items.md")
+
+        map_env = self._run("map", "--repo-root", str(self.repo), "--input", "-",
+                            "--bundle", "env-board",
+                            stdin=json.dumps({"outcome": "env map"}), overrides=hoa_env)
+        self.assertEqual(map_env.returncode, 0, map_env.stderr)
+        self.assertEqual(Path(json.loads(map_env.stdout)["html_path"]),
+                         expected_env_art / "env-board" / "env-board.html")
+
+        cli_art = self.tmp / "cli-override"
+        park_cli = self._run("park", "--repo-root", str(self.repo),
+                             "--artifacts-dir", str(cli_art), "--kind", "side-quest",
+                             "--title", "cli beats hoa env", overrides=hoa_env)
+        self.assertEqual(park_cli.returncode, 0, park_cli.stderr)
+        self.assertEqual(Path(json.loads(park_cli.stdout)["local_path"]),
+                         cli_art / "spin-breaker" / "parked-items.md")
+
+        map_cli = self._run("map", "--repo-root", str(self.repo),
+                            "--artifacts-dir", str(cli_art), "--input", "-",
+                            "--bundle", "cli-board",
+                            stdin=json.dumps({"outcome": "cli map"}), overrides=hoa_env)
+        self.assertEqual(map_cli.returncode, 0, map_cli.stderr)
+        self.assertEqual(Path(json.loads(map_cli.stdout)["html_path"]),
+                         cli_art / "cli-board" / "cli-board.html")
 
     def test_external_adapter_gate_text_stdin_and_failure(self) -> None:
         probe = self.tmp / "probe.txt"

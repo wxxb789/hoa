@@ -34,7 +34,8 @@ SOURCES: dict[str, Path] = {}
 CONSUMERS: dict[str, list[str]] = {
     "skill_config.py": ["skills/engineering/gdd/scripts",
                         "skills/productivity/spin-breaker/scripts"],
-    "workspace_paths.py": ["skills/engineering/gdd/scripts"],
+    "workspace_paths.py": ["skills/engineering/gdd/scripts",
+                           "skills/productivity/spin-breaker/scripts"],
     "check_workspace_hygiene.py": ["skills/engineering/gdd/scripts"],
     "findings.py": ["skills/skill-authoring/hoa-practice-retro/scripts"],
     "panel.md": ["skills/skill-authoring/hoa-practice-retro/references"],

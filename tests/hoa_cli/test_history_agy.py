@@ -645,6 +645,120 @@ class StreamingAndAgyHistoryTests(unittest.TestCase):
                 Path.home() / ".gemini" / "antigravity-cli",
             )
 
+    def test_show_readable_formats_jsonl_backed_agy_transcript_records(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            store = tmp / "agy-store"
+            _create_agy_db(
+                store / "conversation_summaries.db",
+                summaries=[
+                    (
+                        "conv-readable",
+                        "Readable AGY span",
+                        "Readable preview",
+                        "2026-12-03T10:00:00Z",
+                        "file:///repos/demo",
+                        "IDLE",
+                        "proj-demo",
+                        "",
+                        0,
+                    ),
+                ],
+            )
+            transcript = (
+                store
+                / "brain"
+                / "conv-readable"
+                / ".system_generated"
+                / "logs"
+                / "transcript.jsonl"
+            )
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            transcript.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in [
+                        {
+                            "step_index": 0,
+                            "type": "USER_INPUT",
+                            "status": "DONE",
+                            "content": "Investigate AGY readable output",
+                        },
+                        {
+                            "step_index": 1,
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "model": "google/gemini-pro",
+                            "content": "Running targeted test suite.",
+                            "tool_calls": [
+                                {
+                                    "name": "run_command",
+                                    "args": {"command": "pytest -q tests/test_demo.py"},
+                                }
+                            ],
+                        },
+                        {
+                            "step_index": 2,
+                            "type": "GENERIC",
+                            "status": "DONE",
+                            "tool_name": "run_command",
+                            "exit_code": 1,
+                            "content": "FAILED tests/test_demo.py::test_case",
+                        },
+                        {
+                            "step_index": 3,
+                            "type": "ERROR",
+                            "status": "ERROR",
+                            "content": "Backend transport timeout",
+                        },
+                        {
+                            "step_index": 4,
+                            "type": "PLANNER_RESPONSE",
+                            "status": "ABORTED",
+                            "error": "interrupted by user",
+                            "content": "Stopping before retry.",
+                        },
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            out = tmp / "out"
+            self._run(
+                "history",
+                "extract",
+                "--agy-root",
+                str(store),
+                "--out-dir",
+                str(out),
+            )
+            spans = self._rows(out / "spans.jsonl")
+            agy_span = next(
+                sp for sp in spans if sp["session_id"].endswith(":conv-readable")
+            )
+            readable, _ = self._run(
+                "history",
+                "show",
+                "--spans",
+                str(out / "spans.jsonl"),
+                "--format",
+                "readable",
+                agy_span["id"],
+            )
+            self.assertIn("L1\t[USER] Investigate AGY readable output", readable)
+            self.assertIn("L2\t[ASSISTANT] Running targeted test suite.", readable)
+            self.assertIn("L2\t[TOOL_CALL] run_command(command)", readable)
+            self.assertIn(
+                "L3\t[TOOL_ERR run_command] exit=1 FAILED tests/test_demo.py::test_case",
+                readable,
+            )
+            self.assertIn("L4\t[SYS:error] Backend transport timeout", readable)
+            self.assertIn("L5\t[ASSISTANT] Stopping before retry.", readable)
+            self.assertIn(
+                "L5\t[ASST_STOP stop=aborted] (interrupted by user)", readable
+            )
+
     def test_readable_record_has_no_paseo_coupling_and_supports_custom_skip_prefixes(
         self,
     ) -> None:

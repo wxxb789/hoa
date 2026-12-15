@@ -76,7 +76,7 @@ variable, then `$XDG_CONFIG_HOME/spin-breaker/config.yaml` (falling back to
 | Key | Flag | Environment variable | Default |
 |---|---|---|---|
 | `repo_root` | `--repo-root` | `SPIN_BREAKER_REPO_ROOT` | `.` (current directory) |
-| `artifacts_dir` | `--artifacts-dir` | `SPIN_BREAKER_ARTIFACTS_DIR` | `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/spin-breaker/artifacts` |
+| `artifacts_dir` | `--artifacts-dir` | `SPIN_BREAKER_ARTIFACTS_DIR` (or `HOA_ARTIFACTS_DIR`) | resolved via `workspace_paths.py` (`hoa/workspace.yaml` `artifacts_dir`, else `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/spin-breaker/artifacts`) |
 | `parking_bundle` | `--parking-bundle` | `SPIN_BREAKER_PARKING_BUNDLE` | `spin-breaker` |
 | `external_cmd` | `--external-cmd` | `SPIN_BREAKER_EXTERNAL_CMD` | none (empty; local markdown only) |
 | `external_timeout` | `--external-timeout` | `SPIN_BREAKER_EXTERNAL_TIMEOUT` | `15` (seconds) |

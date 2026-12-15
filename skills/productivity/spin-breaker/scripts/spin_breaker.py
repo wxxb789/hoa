@@ -17,8 +17,6 @@ from __future__ import annotations
 import argparse
 import html
 import json
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import skill_config as sc
+import workspace_paths as wp
 
 SKILL = "spin-breaker"
 KEY_REPO_ROOT = "repo_root"
@@ -38,7 +37,6 @@ KEY_EXTERNAL_CMD = "external_cmd"
 KEY_EXTERNAL_TIMEOUT = "external_timeout"
 DEFAULT_PARKING_BUNDLE = "spin-breaker"
 DEFAULT_EXTERNAL_TIMEOUT = "15"
-_SLUG_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 PARKING_FILE = "parked-items.md"
 GITIGNORE_FILE = ".gitignore"
 GITIGNORE_CONTENT = "*\n"
@@ -224,24 +222,15 @@ def _ensure_gitignore(bundle_dir: Path) -> None:
     marker.write_text(GITIGNORE_CONTENT, encoding="utf-8", newline="\n")
 
 
-def _default_artifacts_dir(repo_root: Path) -> Path:
-    """Resolve the portable external artifacts_dir outside the repository working tree."""
-    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
-    if xdg_cache:
-        cache_base = Path(os.path.expanduser(xdg_cache))
-    elif os.name == "nt" and (local_app := os.environ.get("LOCALAPPDATA", "").strip()):
-        cache_base = Path(local_app) / "cache"
-    else:
-        cache_base = Path.home() / ".cache"
-    repo_slug = _SLUG_SAFE_RE.sub("-", repo_root.resolve().name).strip("-.") or "default"
-    return cache_base / "hoa" / "scratch" / repo_slug / "spin-breaker" / "artifacts"
-
-
 def _resolve_artifacts_root(args: argparse.Namespace, repo_root: Path) -> Path:
     configured = sc.resolve(SKILL, KEY_ARTIFACTS_DIR, flag=args.artifacts_dir, default="")
-    if configured and str(configured).strip():
-        return Path(os.path.expanduser(str(configured).strip()))
-    return _default_artifacts_dir(repo_root)
+    override = str(configured).strip() if configured and str(configured).strip() else None
+    resolved = wp.resolve_all(
+        repo=repo_root,
+        slug=SKILL,
+        flags={"artifacts": override},
+    )
+    return Path(resolved["artifacts"].value)
 
 
 def _resolve_bundle_dir(artifacts: Path, bundle: str) -> Path:
@@ -737,6 +726,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_park(args)
         return run_map(args)
     except sc.ConfigError as error:
+        return _fail(str(error))
+    except ValueError as error:
         return _fail(str(error))
     except OSError as error:
         return _fail(str(error))
