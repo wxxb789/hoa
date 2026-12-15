@@ -449,7 +449,7 @@ class TriageUnfetteredTests(unittest.TestCase):
     def test_decision_model_redacts_secrets_before_sending_candidate_signals(self) -> None:
         gh_token = "gh" + "p_" + ("a1b2c3d4e5" * 3)
         sk_token = "sk-" + "proj" + ("1234567890" * 3)
-        bearer_token = "tok" + ".example." + ("9876543210" * 2)
+        bearer_token = "abc+" + "def/" + "ghi=="
         raw_secret = "example" + "secretvalue123456"
         email_addr = "operator.person@" + "private-domain.org"
         unix_home = "/home/" + "alice/projects/secret-app"
@@ -457,14 +457,18 @@ class TriageUnfetteredTests(unittest.TestCase):
         private_ip = "192." + "168.42.17:8080"
         sentence_ipv4 = "10." + "0.0.1."
         ipv6_ula = "fd12:" + "3456::1"
+        ipv6_mixed_bracketed = "fd12:3456:789a:bcde:1234:5678:192.0.2.1"
+        ipv6_mixed_sentence = "fd12:3456::192.0.2.2"
         ipv6_link_local = "fe80:" + ":1%eth0"
         pem_block = (
             "-----BEGIN " + "PRIVATE KEY-----\n"
             "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
             "-----END " + "PRIVATE KEY-----"
         )
-        plain_pw_eq = "super" + "secret"
+        plain_pw_eq = "s3cr3t!@#" + "pass"
         plain_pw_colon = "colon" + "pass99"
+        json_pw = "my-json-" + "secret"
+        yaml_pw = "my-yaml-" + "secret"
         _write(
             self.repo / "unfettered-skills" / "leaky-candidate" / "SKILL.md",
             (
@@ -472,8 +476,10 @@ class TriageUnfetteredTests(unittest.TestCase):
                 "name: leaky-candidate\n"
                 "description: |\n"
                 f"  Deploy using {gh_token}, contact {email_addr}, and Authorization: Bearer {bearer_token}.\n"
-                f"  Connect to {sentence_ipv4} Also try {ipv6_ula} and [{ipv6_link_local}]:8443.\n"
-                f"  password={plain_pw_eq} password: {plain_pw_colon}\n"
+                f"  Connect to {sentence_ipv4} Also try {ipv6_ula}, [{ipv6_mixed_bracketed}]:443, "
+                f"{ipv6_mixed_sentence}. and [{ipv6_link_local}]:8443.\n"
+                f"  password={plain_pw_eq} password: {plain_pw_colon} "
+                f'{{"password": "{json_pw}"}} \'password\': {yaml_pw}\n'
                 + "\n".join(f"  {line}" for line in pem_block.splitlines())
                 + "\n"
                 "---\n"
@@ -514,6 +520,8 @@ class TriageUnfetteredTests(unittest.TestCase):
             gh_token,
             sk_token,
             bearer_token,
+            "def/ghi==",
+            "ghi==",
             raw_secret,
             email_addr,
             unix_home,
@@ -521,11 +529,18 @@ class TriageUnfetteredTests(unittest.TestCase):
             "192.168.42.17",
             "10.0.0.1",
             ipv6_ula,
+            ipv6_mixed_bracketed,
+            "192.0.2.1",
+            ipv6_mixed_sentence,
+            "192.0.2.2",
             "fe80::1",
             "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
             "BEGIN PRIVATE KEY",
             plain_pw_eq,
+            "!@#pass",
             plain_pw_colon,
+            json_pw,
+            yaml_pw,
         ):
             self.assertNotIn(secret, sent)
         self.assertNotIn("alice", sent)

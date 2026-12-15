@@ -43,29 +43,32 @@ _HOME_PATH_RE = re.compile(
     r"(?i:[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s\"'<>`]+(?:[\\/][^\\/\s\"'<>`]+)*)"
     r")"
 )
+_PRE_REDACT_CRED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----"), "<REDACTED_PEM_BLOCK>"),
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\r\n]*"), "<REDACTED_PEM_BLOCK>"),
+    (re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1<REDACTED_BEARER>"),
+    (
+        re.compile(
+            r"(?i)((?:(?<!\w)|['\"]|[A-Za-z0-9_-]*[_-])"
+            r"(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)"
+            r"['\"]?\s*[:=]\s*)"
+            r"(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|`[^`\r\n]*`|[^\s,;)\]}\"'`<>]+)"
+        ),
+        r"\1<REDACTED_SECRET>",
+    ),
+)
 _EXTRA_CRED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{20,}(?![A-Za-z0-9_-])"), "<REDACTED_TOKEN>"),
     (re.compile(r"(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_-])"), "<REDACTED_AWS_KEY>"),
     (re.compile(r"(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_)[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])"), "<REDACTED_KEY>"),
     (re.compile(r"(?i)(https?://)[^/\s:@\"'<>]+:[^/\s@\"'<>]+@"), r"\1<REDACTED_CREDS>@"),
-    (re.compile(r"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----"), "<REDACTED_PEM_BLOCK>"),
-    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\r\n]*"), "<REDACTED_PEM_BLOCK>"),
-    (re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1<REDACTED_BEARER>"),
-    (
-        re.compile(
-            r"(?i)(\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\b"
-            r"\s*[:=]\s*)"
-            r"(?:\"[^\"\r\n]+\"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s,;\"'`<>]+)"
-        ),
-        r"\1<REDACTED_SECRET>",
-    ),
 )
 _IPV4_RE = re.compile(
     r"(?<![0-9A-Za-z_.-])((?:\d{1,3}\.){3}\d{1,3})(?::[0-9]{1,5})?(?![0-9A-Za-z_:-]|\.[0-9A-Za-z_])"
 )
 _IPV6_RE = re.compile(
-    r"(?<![0-9A-Fa-f:])(?:\[([0-9A-Fa-f:]+(?:%[A-Za-z0-9_.-]+)?)\](?::[0-9]{1,5})?"
-    r"|([0-9A-Fa-f]{0,4}:[0-9A-Fa-f:]*:[0-9A-Fa-f]{0,4}(?:%[A-Za-z0-9_.-]+)?))(?![0-9A-Fa-f:])"
+    r"(?<![0-9A-Fa-f:.])(?:\[([0-9A-Fa-f:.]+(?:%[A-Za-z0-9_.-]+)?)\](?::[0-9]{1,5})?"
+    r"|([0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(?:%[A-Za-z0-9_.-]+)?))(?![0-9A-Fa-f:])"
 )
 _PRIVATE_IPV4_NETS = (
     ipaddress.ip_network((10 << 24, 8)),
@@ -357,7 +360,10 @@ def _sanitize_for_model(text: str) -> str:
     """Scrub secrets, emails, home paths, private IPs, and host identifiers before model calls."""
     if not text:
         return ""
-    out = redact_text(text)
+    out = text
+    for pattern, repl in _PRE_REDACT_CRED_PATTERNS:
+        out = pattern.sub(repl, out)
+    out = redact_text(out)
     for pattern, repl in _EXTRA_CRED_PATTERNS:
         out = pattern.sub(repl, out)
     out = _HOME_PATH_RE.sub("<REDACTED_HOME_PATH>", out)
@@ -376,9 +382,17 @@ def _sanitize_for_model(text: str) -> str:
     out = _IPV4_RE.sub(_scrub_private_ip, out)
 
     def _scrub_private_ipv6(match: re.Match[str]) -> str:
-        raw_addr = match.group(1) or match.group(2) or ""
+        bracketed = match.group(1) is not None
+        raw_addr = match.group(1) if bracketed else (match.group(2) or "")
+        trailing_dot = ""
+        if not bracketed and raw_addr.endswith("."):
+            raw_addr = raw_addr[:-1]
+            trailing_dot = "."
+        host = raw_addr.split("%", 1)[0]
+        if host.count(":") < 2:
+            return match.group(0)
         try:
-            addr = ipaddress.ip_address(raw_addr.split("%", 1)[0])
+            addr = ipaddress.ip_address(host)
         except ValueError:
             return match.group(0)
         if (
@@ -386,7 +400,7 @@ def _sanitize_for_model(text: str) -> str:
             and (addr.is_private or addr.is_link_local)
             and any(addr in net for net in _PRIVATE_IPV6_NETS)
         ):
-            return "<REDACTED_PRIVATE_IP>"
+            return f"<REDACTED_PRIVATE_IP>{trailing_dot}"
         return match.group(0)
 
     out = _IPV6_RE.sub(_scrub_private_ipv6, out)
