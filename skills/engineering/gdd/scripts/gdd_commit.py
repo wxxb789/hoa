@@ -280,7 +280,7 @@ def run_commit(args, repo, report):
 
     gates = []
     if not args.no_push:
-        gates = args.gate or configured_gates()
+        gates = args.gate or configured_gates(repo=repo)
         if not gates:
             raise CommitRefusal(
                 "NO_GATES", "supply --gate or configure GDD_GATES before pushing"

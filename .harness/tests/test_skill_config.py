@@ -82,6 +82,22 @@ class SkillConfigTests(unittest.TestCase):
             "from-default",
         )
 
+    def test_auto_discovers_repo_root_from_cwd_and_nested_subdir(self):
+        repo = self.tmp / "auto-repo"
+        nested = repo / "src" / "pkg"
+        nested.mkdir(parents=True)
+        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngates = ["user-gate"]\n')
+        write_repo_skills_file(repo, "skills.toml", '[gdd]\ngates = ["repo-gate"]\n')
+        prev_cwd = os.getcwd()
+        try:
+            os.chdir(nested)
+            self.assertEqual(
+                json.loads(sc.resolve("gdd", "GDD_GATES", env=self.env(XDG_CONFIG_HOME=self.tmp))),
+                ["repo-gate"],
+            )
+        finally:
+            os.chdir(prev_cwd)
+
     def test_formats_toml_json_yaml_and_yml(self):
         cases = [
             ("skills.toml", '[gdd]\nmodel = "toml-model"\nmax_mb = 256\nkeep_open = true\ngates = ["a", "b"]\n', "toml-model"),

@@ -334,10 +334,10 @@ def cmd_stage(args):
     role = ((plan or {}).get("roles") or {}).get(args.stage) or {}
 
     templates = os.path.expanduser(
-        config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES)
+        config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, repo=repo)
     )
     launcher = os.path.expanduser(
-        config("GDD_LAUNCHER", flag=args.launcher, default=DEFAULT_LAUNCHER)
+        config("GDD_LAUNCHER", flag=args.launcher, default=DEFAULT_LAUNCHER, repo=repo)
     )
     template_path = os.path.join(templates, args.stage + ".md")
     if not os.path.isfile(template_path):
@@ -442,7 +442,7 @@ def cmd_stage(args):
         gates = (
             legacy
             if legacy and not legacy.startswith("[")
-            else "\n".join(configured_gates()) or "-"
+            else "\n".join(configured_gates(repo=repo)) or "-"
         )
     findings = (
         os.path.abspath(os.path.expanduser(args.findings)) if args.findings else "-"
@@ -498,18 +498,18 @@ def cmd_stage(args):
                 print(line.rstrip("\n"))
         return 0
 
-    agent = resolve_field(args.agent, role.get("agent"), config("GDD_AGENT"))
-    model = resolve_field(args.model, role.get("model"), config("GDD_MODEL"))
+    agent = resolve_field(args.agent, role.get("agent"), config("GDD_AGENT", repo=repo))
+    model = resolve_field(args.model, role.get("model"), config("GDD_MODEL", repo=repo))
     thinking = resolve_field(
-        args.thinking, role.get("thinking"), config("GDD_THINKING")
+        args.thinking, role.get("thinking"), config("GDD_THINKING", repo=repo)
     )
     max_time = resolve_field(
         args.max_time,
         role.get("max_time") or budgets.get("max_time"),
-        config("GDD_MAX_TIME"),
+        config("GDD_MAX_TIME", repo=repo),
     )
     profile_explicit = args.profile is not None or bool(role.get("profile"))
-    profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE"))
+    profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE", repo=repo))
     # Ambient GDD_PROFILE (env/config) applies only when using the bundled headless runner
     # targeting omp (or omitted agent, which defaults to omp) — never for custom/external
     # launchers or non-omp routes. An explicit --profile flag or role.profile is always

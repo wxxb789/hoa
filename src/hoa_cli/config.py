@@ -173,6 +173,20 @@ def repo_config_path(repo_root: Path | str) -> Path | None:
     return find_stem_file(Path(os.fspath(repo_root)) / REPO_CONFIG_DIR, SKILLS_STEM)
 
 
+def discover_repo_root(start: Path | str | None = None) -> Path | None:
+    """Walk upward from ``start`` (default cwd) to locate the nearest repo root."""
+    try:
+        current = Path(os.fspath(start)).resolve() if start is not None else Path.cwd().resolve()
+    except OSError:
+        return None
+    if current.is_file():
+        current = current.parent
+    for candidate in (current, *current.parents):
+        if os.path.lexists(candidate / REPO_CONFIG_DIR) or os.path.lexists(candidate / ".git"):
+            return candidate
+    return None
+
+
 def shared_config_path(*, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
     """Return ``hoa/decision.{toml,json,yaml,yml}`` (defaulting to ``decision.toml``)."""
     return stem_path(hoa_config_dir(root=root, env=env), SHARED_STEM)
@@ -567,7 +581,8 @@ def resolve_endpoint(
     repo_root: Path | None = None,
 ) -> Endpoint:
     environ = os.environ if env is None else env
-    configs = _ConfigCache(root, environ, repo_root=repo_root)
+    effective_repo = discover_repo_root() if repo_root is None else repo_root
+    configs = _ConfigCache(root, environ, repo_root=effective_repo)
     provider_res = _resolve(skill, "provider", flag=flag_provider, configs=configs,
                             fallback_prefixes=fallback_prefixes, shared=shared, default=None)
     provider = _provider(provider_res.value) if provider_res.value else None

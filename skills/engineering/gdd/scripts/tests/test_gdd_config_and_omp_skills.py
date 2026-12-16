@@ -54,6 +54,17 @@ class GddConfigAndOmpSkillsTests(GddCase):
         self.assertEqual(argv[argv.index("--model") : argv.index("--model") + 2], ["--model", "flag-model"])
         self.assertEqual(argv[argv.index("--thinking") : argv.index("--thinking") + 2], ["--thinking", "low"])
 
+        # 4. Repo-level <repo>/.hoa/skills.toml overrides user skills.toml when --repo targets it.
+        write(
+            os.path.join(self.repo, ".hoa", "skills.toml"),
+            '[gdd]\nmodel = "repo-model"\nthinking = "high"\n',
+        )
+        done = self.stage("implement", "--wait", "--over-budget", "--force")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        argv = self._recorded_argv()
+        self.assertEqual(argv[argv.index("--model") : argv.index("--model") + 2], ["--model", "repo-model"])
+        self.assertEqual(argv[argv.index("--thinking") : argv.index("--thinking") + 2], ["--thinking", "high"])
+
     def test_omp_implement_passes_no_skills_by_default_and_honors_opt_outs(self):
         # Default Stage 1 (implement) passes --no-skills to OMP.
         done = self.stage("implement", "--wait")

@@ -175,6 +175,17 @@ class HoaCliTests(unittest.TestCase):
         ep = resolve_endpoint("custom", env={}, root=user_root, repo_root=repo_root)
         self.assertEqual((ep.base_url, ep.model), ("http://127.0.0.1:9/v1", "repo-m"))
 
+        # Auto-discovery from cwd when repo_root is omitted
+        nested = repo_root / "sub" / "dir"
+        nested.mkdir(parents=True)
+        prev_cwd = os.getcwd()
+        try:
+            os.chdir(nested)
+            ep_auto = resolve_endpoint("custom", env={}, root=user_root)
+            self.assertEqual((ep_auto.base_url, ep_auto.model), ("http://127.0.0.1:9/v1", "repo-m"))
+        finally:
+            os.chdir(prev_cwd)
+
         # Conflicting formats for decision.* or skills.* fail fast
         dup_root = self.root / "dup-root"
         (dup_root / "hoa").mkdir(parents=True)

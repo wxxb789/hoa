@@ -147,6 +147,24 @@ def repo_skills_config_path(repo_root: Path | str) -> Path | None:
     return find_stem_file(Path(os.fspath(repo_root)) / REPO_CONFIG_DIR, SKILLS_STEM)
 
 
+def discover_repo_root(start: Path | str | None = None) -> Path | None:
+    """Walk upward from ``start`` (default cwd) to locate the nearest repo root.
+
+    Stops at the nearest directory containing ``.hoa`` or ``.git`` (file or dir).
+    Returns None if neither marker is found or ``start`` cannot be inspected.
+    """
+    try:
+        current = Path(os.fspath(start)).resolve() if start is not None else Path.cwd().resolve()
+    except OSError:
+        return None
+    if current.is_file():
+        current = current.parent
+    for candidate in (current, *current.parents):
+        if os.path.lexists(candidate / REPO_CONFIG_DIR) or os.path.lexists(candidate / ".git"):
+            return candidate
+    return None
+
+
 def config_path(skill: str, *, root=None, env: Mapping[str, str] | None = None) -> Path:
     """Return the consolidated ``<root>/hoa/skills.{toml,json,yaml,yml}`` path (validating ``skill``)."""
     _validate_skill(skill)
@@ -502,8 +520,11 @@ def explain(
     if _supplied(value):
         return Resolved(str(value), "env", name)
 
-    if repo_root is not None:
-        repo_cfg = repo_skills_config_path(repo_root)
+    effective_repo = (
+        discover_repo_root() if repo_root is None else (Path(os.fspath(repo_root)) if repo_root else None)
+    )
+    if effective_repo is not None:
+        repo_cfg = repo_skills_config_path(effective_repo)
         if repo_cfg is not None:
             sections = read_skills_config(repo_cfg)
             section = sections.get(skill)

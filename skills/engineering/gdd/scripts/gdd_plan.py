@@ -47,14 +47,14 @@ def xdg_state_home():
     )
 
 
-def config(key, *, flag=None, default=None):
+def config(key, *, flag=None, default=None, repo=None):
     """Resolve one documented GDD key through the shared resolver."""
-    return skill_config.resolve(SKILL, key, flag=flag, default=default)
+    return skill_config.resolve(SKILL, key, flag=flag, default=default, repo_root=repo)
 
 
-def configured_gates():
+def configured_gates(repo=None):
     try:
-        gates = json.loads(config("GDD_GATES", default="[]"))
+        gates = json.loads(config("GDD_GATES", default="[]", repo=repo))
         if not isinstance(gates, list) or not all(
             isinstance(gate, str) and gate.strip() for gate in gates
         ):
@@ -84,7 +84,7 @@ def run_root():
 
 def base_branch(repo=None, remote="origin", flag=None):
     """Resolve the repo's default base branch: flag -> GDD_BASE_BRANCH -> config -> remote HEAD -> main."""
-    explicit = config("GDD_BASE_BRANCH", flag=flag, default=None)
+    explicit = config("GDD_BASE_BRANCH", flag=flag, default=None, repo=repo)
     if explicit:
         return explicit.strip()
     if repo:

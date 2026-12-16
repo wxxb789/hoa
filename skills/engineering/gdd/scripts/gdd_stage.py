@@ -102,7 +102,7 @@ def resolve_guidance_file(flag=None, *, repo=None):
         raise ValueError(
             "--guidance-file must not be blank (supply a file path or omit the flag)"
         )
-    resolved_cfg = skill_config.explain(SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag)
+    resolved_cfg = skill_config.explain(SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag, repo_root=repo)
     if resolved_cfg.value is None:
         return None
     origin = _guidance_origin(resolved_cfg)
@@ -202,7 +202,7 @@ def render_template(template_text, variables):
 
 def resolve_goal_file(repo, goal):
     """Contract file for a goal from GDD_GOAL_GLOB; '-' when nothing matches."""
-    pattern = config("GDD_GOAL_GLOB", default=DEFAULT_GOAL_GLOB)
+    pattern = config("GDD_GOAL_GLOB", default=DEFAULT_GOAL_GLOB, repo=repo)
     expanded = os.path.expanduser(pattern.replace("<goal>", goal))
     matches = sorted(glob.glob(os.path.join(repo, expanded)))
     if not matches and pattern == DEFAULT_GOAL_GLOB:
