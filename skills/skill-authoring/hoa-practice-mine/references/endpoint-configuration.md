@@ -5,13 +5,13 @@ Read before configuring or changing the decision endpoint for `judge` or `anchor
 See [configuration lookup](configuration.md) for the generic skill-local pattern;
 `hoa mine` resolves through `hoa_cli.config` with the `HOA_` names below. To prevent accidental data transfer
 of local session history to a generic eval endpoint, `hoa mine` resolves **only**
-`HOA_PRACTICE_MINE_*`, its `config.yaml`, and a provider shortcut from
+`HOA_PRACTICE_MINE_*`, `[hoa-practice-mine]` in `skills.{toml,json,yaml,yml}`, and a provider shortcut from
 `--provider`, `HOA_PRACTICE_MINE_PROVIDER`, or the config file's `provider` key.
 It does **not** fall back to `HOA_DECISION_*`, `HOA_RUBRIC_JUDGE_*`, or
 `HOA_EVALS_*` environment variables or to the shared
-`$XDG_CONFIG_HOME/hoa/decision.yaml` file. The config file is
-`$XDG_CONFIG_HOME/hoa-practice-mine/config.yaml` (fallback
-`~/.config/hoa-practice-mine/config.yaml`).
+`$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}` file. The user config file is
+`$XDG_CONFIG_HOME/hoa/skills.toml` (also `.json`/`.yaml`/`.yml`, fallback
+`~/.config/hoa/skills.toml`; optional repo override `<repo>/.hoa/skills.*`).
 
 | Key | Flag | Environment variable | Default |
 |---|---|---|---|

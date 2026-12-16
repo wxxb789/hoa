@@ -23,7 +23,7 @@ is the `GDD_STATE_FILE` file. The default path reads none of the orchestration
 transport documentation.
 
 Operators who maintain a concise worker guidance file may opt in via
-`GDD_WORKER_GUIDANCE_FILE` (in the environment or `gdd/config.yaml`, or
+`GDD_WORKER_GUIDANCE_FILE` (in the environment or `[gdd]` in `hoa/skills.toml`, or
 `--guidance-file` on `gdd.py stage`): when set, `gdd.py stage` validates that
 the file exists and is readable, and injects a `Read first` pointer into
 authoring prompts (`implement`, `apply`, `fix`); read-only stages (`review`,
@@ -71,8 +71,8 @@ reachability never changes the selected launcher automatically.
 | `HOA_ORCA_ITEM`, `HOA_ORCA_RUN` | Orca item or run to attach the worker to | none |
 | `HOA_ORCA_KEEP_OPEN` | Keep the worker terminal open (`1`, `true`, `yes`, `on`) | off |
 
-Each key resolves from the environment, then `$XDG_CONFIG_HOME/gdd/config.yaml`
-(or `~/.config/gdd/config.yaml`), then the default; `ORCA_BIN` is an
+Each key resolves from the environment, then `[gdd]` in `<repo>/.hoa/skills.*` or
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (fallback `~/.config/hoa/skills.toml`), then the default; `ORCA_BIN` is an
 environment-only alias for `HOA_ORCA_BIN`. The adapter records `cli.ndjson` and
 its state under `GDD_RUN_ROOT`; `--model` and `--thinking` (whose defaults are
 `GDD_MODEL` and `GDD_THINKING`) reach `worker-start` when supplied, and a

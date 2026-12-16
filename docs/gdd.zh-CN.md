@@ -19,7 +19,7 @@ ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的�
 编排器 transport 文档。
 
 如果操作者维护了一份精简的 worker 执行指南文件，可以通过
-`GDD_WORKER_GUIDANCE_FILE`（环境变量或 `gdd/config.yaml`，或 `gdd.py stage` 的
+`GDD_WORKER_GUIDANCE_FILE`（环境变量或 `hoa/skills.toml` 中的 `[gdd]`，或 `gdd.py stage` 的
 `--guidance-file`）按需启用：配置后，`gdd.py stage` 会校验文件存在且可读，并向
 authoring stage（`implement`、`apply`、`fix`）prompt 注入一条 `Read first` 指向；
 只读阶段（`review`、`simplify`）会忽略环境变量/配置文件中的该键并拒绝显式
@@ -61,8 +61,9 @@ authoring stage（`implement`、`apply`、`fix`）prompt 注入一条 `Read firs
 | `HOA_ORCA_ITEM`、`HOA_ORCA_RUN` | 把 worker 挂到的 Orca item 或 run | 无 |
 | `HOA_ORCA_KEEP_OPEN` | 保持 worker terminal 打开（`1`、`true`、`yes`、`on`） | 关闭 |
 
-每个配置项按环境变量、`$XDG_CONFIG_HOME/gdd/config.yaml`（或
-`~/.config/gdd/config.yaml`）、默认值的顺序解析；`ORCA_BIN` 是 `HOA_ORCA_BIN`
+每个配置项按环境变量、`<repo>/.hoa/skills.*` 或
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`（回退 `~/.config/hoa/skills.toml`）中
+`[gdd]`、默认值的顺序解析；`ORCA_BIN` 是 `HOA_ORCA_BIN`
 仅限环境变量的别名。适配器在 `GDD_RUN_ROOT` 下记录 `cli.ndjson` 和自身状态；
 提供时，`--model` 与 `--thinking`（默认取 `GDD_MODEL` 与 `GDD_THINKING`）会传给
 `worker-start`；因为没有 `--model` 时 Orca 拒绝 `--effort`，单独的 thinking level

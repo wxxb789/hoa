@@ -7,8 +7,8 @@ the skill repository. Invoke it with `uv` after operator confirmation.
 
 Parked records default to `<artifacts-dir>/spin-breaker/parked-items.md`, where
 `<artifacts-dir>` resolves via `workspace_paths.py` (`--artifacts-dir`,
-`SPIN_BREAKER_ARTIFACTS_DIR`, `spin-breaker/config.yaml`, then `HOA_ARTIFACTS_DIR`,
-`hoa/workspace.yaml` `artifacts_dir`, and finally
+`SPIN_BREAKER_ARTIFACTS_DIR`, `[spin-breaker]` in `hoa/skills.{toml,json,yaml,yml}`, then `HOA_ARTIFACTS_DIR`,
+`hoa/workspace.{toml,json,yaml,yml}` `artifacts_dir`, and finally
 `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/spin-breaker/artifacts` outside the Git working tree).
 Bundle names are single safe directory names: no separators, `:`, `..`, trailing
 dots, or Windows reserved device names.
@@ -59,6 +59,6 @@ receive the entry via stdin: a `{text}` argument is rejected (exit 2) because
 `cmd.exe` interprets the argument text.
 
 An empty `--external-cmd ""` or empty `SPIN_BREAKER_EXTERNAL_CMD` counts as not
-supplied and falls through to `config.yaml`. To disable a configured adapter
-permanently, remove or comment out `external_cmd` in `config.yaml`. To skip it
+supplied and falls through to `skills.toml`. To disable a configured adapter
+permanently, remove or comment out `external_cmd` under `[spin-breaker]` in `skills.toml`. To skip it
 once, omit `--confirm-external`.

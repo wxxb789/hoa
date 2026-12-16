@@ -101,6 +101,18 @@ class LandQueueLogicTests(unittest.TestCase):
         picked = lq.select_next_entry([e1, e2], now=500.0, retry_interval=300.0, starve_threshold=3)
         self.assertIs(picked, e1)
 
+    def test_resolve_configured_gates_rejects_untrusted_worktree_override(self) -> None:
+        (self.wt / ".git").mkdir()
+        repo_cfg = self.wt / ".hoa" / "skills.toml"
+        repo_cfg.parent.mkdir(parents=True)
+        repo_cfg.write_text('[gdd]\nGDD_GATES = \'["true"]\'\n', encoding="utf-8")
+        cfg_root = self.tmp / "cfg"
+        (cfg_root / "hoa").mkdir(parents=True)
+        (cfg_root / "hoa" / "skills.toml").write_text('[gdd]\ngates = ["pytest"]\n', encoding="utf-8")
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(cfg_root)}, clear=False):
+            with self.assertRaisesRegex(lq.skill_config.ConfigError, "operator-only"):
+                lq.resolve_configured_gates(None, repo=self.wt)
+
     def test_blocked_never_resets_counter_and_escalates(self) -> None:
         e = lq.QueueEntry(pr=330, worktree=str(self.wt), goal="g330")
 

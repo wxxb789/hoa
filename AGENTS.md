@@ -8,12 +8,19 @@ outside it; candidates in `unfettered-skills/` are unconstrained until promoted.
 
 - **No literals for environment.** No home paths, personal or assistant names, repository/bot/channel
   ids, model ids, hostnames or host sizing in a skill's behaviour. Resolution order: CLI flag → env
-  var → config file → documented default.
-- **Skills may read the operator's configuration, and should.** That is the preferred mechanism, not a
-  workaround. Look for `$XDG_CONFIG_HOME/<skill>/config.yaml`, falling back to
-  `~/.config/<skill>/config.yaml`, and let an env var override a single key (the gdd
-  scripts do exactly this with `GDD_STATE_FILE`, `GDD_TASK_ROOT`, `GDD_RUN_ROOT`, `GDD_LAUNCHER`,
-  `GDD_TEMPLATES`, `GDD_GOAL_GLOB`). Document every key and its default inside the skill.
+  var → `<repo>/.hoa/skills.*` (optional) → `${XDG_CONFIG_HOME:-~/.config}/hoa/skills.*` → default.
+- **Skills may read the operator's configuration, and should.** That is the preferred mechanism, not
+  a workaround: let an env var override one key, and read user config under
+  `${XDG_CONFIG_HOME:-~/.config}/hoa/` — one consolidated `skills.toml` (preferred; also `.json`,
+  `.yaml`, `.yml`) with a section per skill (`[gdd]`, `[spin-breaker]`, `[rubric-judge]`), plus
+  `workspace.{toml,json,yaml,yml}` and `decision.{toml,json,yaml,yml}`. Multiple formats for the
+  same stem in the same directory fail fast with `ConfigError`. Repo-level metadata lives under
+  `<repo>/.hoa/` (`.hoa/hygiene-allow`, optional `.hoa/skills.{toml,json,yaml,yml}` for safe
+  non-executable, repo-contained layout keys on a strict fail-closed allowlist — `goal_glob` for
+  `gdd`, `parking_bundle` for `spin-breaker`; every other key is operator-only and rejected with
+  `ConfigError`). Runtime state defaults under
+  `${XDG_STATE_HOME:-~/.local/state}/hoa/` (e.g. `hoa/gdd/`). Zero `~/.config/<skill>/config.yaml`
+  or `.hoa-hygiene-allow` shims. Document every key and its default inside the skill.
 - **Prefer the capability to the tool.** When a step needs a launcher, a review bot or a scheduler,
   state the contract it must satisfy and ship one reference adapter; another install substitutes its
   own.

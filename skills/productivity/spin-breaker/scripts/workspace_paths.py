@@ -6,8 +6,8 @@
 """Resolve HOA's configurable 4-way non-tracked workspace paths (temp, scratch, artifacts, worktree, state).
 
 Resolution order (matching scripts/skill_config.py):
-    CLI flag -> environment variable -> $XDG_CONFIG_HOME/hoa/workspace.yaml
-    (fallback ~/.config/hoa/workspace.yaml) -> portable OS/XDG default.
+    CLI flag -> environment variable -> $XDG_CONFIG_HOME/hoa/workspace.{toml,json,yaml,yml}
+    (fallback ~/.config/hoa/workspace.toml) -> portable OS/XDG default.
 
 Zero hardcoded personal paths or drive letters.
 
@@ -32,14 +32,15 @@ from pathlib import Path
 import skill_config
 
 CONFIG_DIR_NAME = "hoa"
-CONFIG_FILE_NAME = "workspace.yaml"
+CONFIG_STEM = "workspace"
+CONFIG_FILE_NAME = "workspace.toml"
 
 DEFAULT_TEMPLATES: dict[str, str] = {
     "temp_root": "{os_temp}/hoa/{repo}",
     "scratch_root": "{xdg_cache}/hoa/scratch/{repo}/{slug}",
     "artifacts_dir": "{scratch}/artifacts",
     "worktree_root": "{repo_parent}/.wt/{repo}/{slug}",
-    "state_root": "{xdg_state}/gdd",
+    "state_root": "{xdg_state}/hoa/gdd",
     "repo_internal_forbidden": ".tmp,tmp,temp,.scratch,scratch,.context,.tmp-artifacts,.claude/worktrees",
 }
 
@@ -102,14 +103,14 @@ def _expand_user(raw: str, env: Mapping[str, str]) -> Path:
 
 
 def workspace_config_path(*, root: Path | str | None = None, env: Mapping[str, str] | None = None) -> Path:
-    """Return `$XDG_CONFIG_HOME/hoa/workspace.yaml` (fallback `~/.config/hoa/workspace.yaml`)."""
+    """Return `$XDG_CONFIG_HOME/hoa/workspace.{toml,json,yaml,yml}` (defaulting to `workspace.toml`)."""
     env_map = os.environ if env is None else env
     if root is not None:
         base = _expand_user(os.fspath(root), env_map)
     else:
         xdg = env_map.get("XDG_CONFIG_HOME", "").strip()
         base = _expand_user(xdg, env_map) if xdg else _env_home(env_map) / ".config"
-    return base / CONFIG_DIR_NAME / CONFIG_FILE_NAME
+    return skill_config.stem_path(base / CONFIG_DIR_NAME, CONFIG_STEM)
 
 
 def _default_xdg_cache(env: Mapping[str, str]) -> Path:

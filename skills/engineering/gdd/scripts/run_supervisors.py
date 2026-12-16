@@ -33,7 +33,7 @@ SUPERVISOR_ENV = {
 
 def detach_config():
     try:
-        requested = skill_config.resolve("gdd", "GDD_RUN_DETACH", default="auto")
+        requested = skill_config.resolve("gdd", "GDD_RUN_DETACH", default="auto", allow_repo=False)
     except skill_config.ConfigError as exc:
         raise ValueError(f"GDD_RUN_DETACH: {exc}") from exc
     if requested in SUPERVISOR_ENV and os.environ.get("GDD_RUN_DETACH") != requested:

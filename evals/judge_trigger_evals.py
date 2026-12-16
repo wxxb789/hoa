@@ -15,9 +15,9 @@ Configuration
 No endpoint, model, effort, API mode or credential is compiled in. Every value
 is resolved through hoa_cli.config in the documented order:
 
-    CLI flag -> HOA_EVALS_* environment -> $XDG_CONFIG_HOME/evals/config.yaml
-             (fallback ~/.config/evals/config.yaml) -> HOA_DECISION_* environment
-             -> $XDG_CONFIG_HOME/hoa/decision.yaml -> provider shortcut
+    CLI flag -> HOA_EVALS_* environment -> [evals] in $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}
+             (fallback ~/.config/hoa/skills.toml) -> HOA_DECISION_* environment
+             -> $XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml} -> provider shortcut
              -> documented default
 
     key       flag         environment       default

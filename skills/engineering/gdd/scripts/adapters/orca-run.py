@@ -61,9 +61,9 @@ def parse_command(raw, key):
 
 
 def setting(key, default=None):
-    """Resolve one adapter setting: environment, then gdd/config.yaml, then default."""
+    """Resolve one adapter setting: environment, then [gdd] in hoa/skills.*, then default."""
     try:
-        return skill_config.resolve("gdd", key, default=default)
+        return skill_config.resolve("gdd", key, default=default, allow_repo=False)
     except skill_config.ConfigError as exc:
         raise RuntimeError(f"{key}: {exc}") from None
 

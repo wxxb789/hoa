@@ -9,7 +9,7 @@ description: >-
   root-cause debugging.
 disable-model-invocation: true
 metadata:
-  revision: "5"
+  revision: "6"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "halt pre-execution or mid-session spinning: 3-element execution lock, 5-line reckoning, parked side quests, restart breadcrumbs, static HTML decision board"
@@ -70,13 +70,14 @@ options; a decision to retire an approach is not permission to roll back Git.
 ## Configuration
 
 Resolution order for every key: CLI flag, then `SPIN_BREAKER_*` environment
-variable, then `$XDG_CONFIG_HOME/spin-breaker/config.yaml` (falling back to
-`~/.config/spin-breaker/config.yaml`), then the default.
+variable, then `[spin-breaker]` in `<repo>/.hoa/skills.{toml,json,yaml,yml}` or
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (falling back to
+`~/.config/hoa/skills.toml`), then the default.
 
 | Key | Flag | Environment variable | Default |
 |---|---|---|---|
 | `repo_root` | `--repo-root` | `SPIN_BREAKER_REPO_ROOT` | `.` (current directory) |
-| `artifacts_dir` | `--artifacts-dir` | `SPIN_BREAKER_ARTIFACTS_DIR` (or `HOA_ARTIFACTS_DIR`) | resolved via `workspace_paths.py` (`hoa/workspace.yaml` `artifacts_dir`, else `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/spin-breaker/artifacts`) |
+| `artifacts_dir` | `--artifacts-dir` | `SPIN_BREAKER_ARTIFACTS_DIR` (or `HOA_ARTIFACTS_DIR`) | resolved via `workspace_paths.py` (`hoa/workspace.{toml,json,yaml,yml}` `artifacts_dir`, else `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/spin-breaker/artifacts`) |
 | `parking_bundle` | `--parking-bundle` | `SPIN_BREAKER_PARKING_BUNDLE` | `spin-breaker` |
 | `external_cmd` | `--external-cmd` | `SPIN_BREAKER_EXTERNAL_CMD` | none (empty; local markdown only) |
 | `external_timeout` | `--external-timeout` | `SPIN_BREAKER_EXTERNAL_TIMEOUT` | `15` (seconds) |

@@ -31,9 +31,9 @@ The plugin reads only what a run writes. Run root resolution, in order:
 
 1. the plugin setting `runRoot`;
 2. `GDD_RUN_ROOT` in the daemon process environment;
-3. `$XDG_STATE_HOME/gdd/runs`;
-4. `$HOME/.local/state/gdd/runs` (the documented default);
-5. `%LOCALAPPDATA%\gdd\runs` on Windows.
+3. `$XDG_STATE_HOME/hoa/gdd/runs`;
+4. `$HOME/.local/state/hoa/gdd/runs` (the documented default);
+5. `%LOCALAPPDATA%\hoa\gdd\runs` on Windows.
 
 A setting or `GDD_RUN_ROOT` is authoritative: a missing path is reported as missing rather than
 silently replaced. Without either, the first path that exists on disk wins, and the UI always shows

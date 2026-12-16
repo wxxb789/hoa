@@ -4,8 +4,8 @@
 `judge_trigger_evals.py` runs the trigger suite against a configured
 `/chat/completions` endpoint by default, or against a native decision endpoint
 with `--api decisions` (OpenAI), `--api gemini-decisions`, or `--api systemone`
-(TypeSafe). Settings resolve from `HOA_EVALS_*`, `$XDG_CONFIG_HOME/evals/config.yaml`,
-`HOA_DECISION_*`, `$XDG_CONFIG_HOME/hoa/decision.yaml`, or a `--provider`
+(TypeSafe). Settings resolve from `HOA_EVALS_*`, `[evals]` in `$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`,
+`HOA_DECISION_*`, `$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}`, or a `--provider`
 shortcut (`openai`, `gemini`, `typesafe`). A non-loopback endpoint needs an API
 key; loopback gateways may stay unauthenticated.
 `run_necessity_eval.py` compares outcomes on the same task with no skill (`none`),

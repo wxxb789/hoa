@@ -4,7 +4,7 @@ description: >-
   Tune a classification rubric or taxonomy when you have labeled examples and need bounded, semi-supervised refinement with a blind holdout gate. Explicit invocation only. Use rubric-judge for one-shot classification and hoa-practice-mine for session/memory mining.
 disable-model-invocation: true
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "refine rubrics with bounded training trials, a blind promotion gate, and human labeling"
@@ -124,12 +124,14 @@ hoa() { uvx --from git+https://github.com/wxxb789/hoa hoa "$@"; }
 Use [references/configuration.md](references/configuration.md) for the generic
 skill-local pattern; `hoa hillclimb` resolves through `hoa_cli.config` with the
 `HOA_` names below. After the skill-specific lookup (`HOA_RUBRIC_TUNE_*`, then
-`$XDG_CONFIG_HOME/rubric-tune/config.yaml`), each unset key falls back to
+`[rubric-tune]` in `$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`), each unset key falls back to
 `HOA_RUBRIC_JUDGE_*`, then `HOA_DECISION_*` and
-`$XDG_CONFIG_HOME/hoa/decision.yaml`. Other skills' config files are not read.
+`$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}`. Other skills' sections are not read.
+Endpoint, credential, model, effort, and rate/worker keys are strictly operator-only and rejected
+if placed in `<repo>/.hoa/skills.*`.
 Skill-scoped `provider`, base URL, model, API, effort, and worker values always win
 over a provider default. The provider default outranks shared `HOA_DECISION_*` /
-`decision.yaml` values, except a shared value from the provider's own or a
+`decision.{toml,json,yaml,yml}` values, except a shared value from the provider's own or a
 higher-precedence shared layer. Vendor credential variables are read only when the
 base URL comes from the provider default; an explicit custom base URL needs
 `HOA_RUBRIC_TUNE_API_KEY` (or `HOA_RUBRIC_JUDGE_API_KEY`).

@@ -21,7 +21,7 @@ REFERENCES = os.path.normpath(os.path.join(SCRIPTS, os.pardir, "references"))
 
 class RunPlanCase(GddCase):
     def plan_path(self, goal="0001"):
-        return os.path.join(self.state_home, "gdd", "tasks", f"workrepo-{goal}", "run-plan.json")
+        return os.path.join(self.state_home, "hoa", "gdd", "tasks", f"workrepo-{goal}", "run-plan.json")
 
     def write_source(self, plan):
         source = os.path.join(self.tmp, "plan-source.json")
@@ -50,7 +50,7 @@ class RunPlanCase(GddCase):
         self.append_row(stage, f"run={run_name}", repo=repo, goal=goal)
 
     def craft_usage_run(self, name, *, usage=None, state="done", exit_code=0, cwd=None, extra=None):
-        run_dir = os.path.join(self.state_home, "gdd", "runs", "2024-01-01", name)
+        run_dir = os.path.join(self.state_home, "hoa", "gdd", "runs", "2024-01-01", name)
         payload = {
             "name": name, "agent": "omp", "state": state,
             "exit": None if state == "running" else exit_code,
@@ -111,8 +111,8 @@ class SetupTests(RunPlanCase):
                     "notes": ["default note"]}
         defaults_path = os.path.join(self.tmp, "defaults.json")
         write(defaults_path, json.dumps(defaults))
-        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"),
-              f"GDD_RUN_PLAN_DEFAULTS: {json.dumps(defaults_path)}\n")
+        write(os.path.join(self.tmp, "config", "hoa", "skills.toml"),
+              f"[gdd]\nrun_plan_defaults = {json.dumps(defaults_path)}\n")
         done = self.setup({"roles": {"implement": {"model": "pm"}},
                            "budgets": {"rounds": {"review": 1}},
                            "notes": ["file note"]})
@@ -196,7 +196,7 @@ class PrecedenceTests(InProcessRunPlanCase):
             "review": {"agent": "claude", "profile": "bad-prof"},
         }})
         # Role profile beats GDD_PROFILE env and config.
-        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"), "GDD_PROFILE: cfg-prof\n")
+        write(os.path.join(self.tmp, "config", "hoa", "skills.toml"), '[gdd]\nprofile = "cfg-prof"\n')
         done = self.stage("implement", "--wait", env={"GDD_PROFILE": "env-prof"})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         argv = json.loads(read(self.record))["argv"]
@@ -507,7 +507,7 @@ class AttemptNameTests(InProcessRunPlanCase):
         self.assertEqual(self.attempt_parts(first_name)["attempt"], "1")
         # Simulate a lost or hand-edited ledger: the round count starts over. The random
         # identity must keep the new a1 attempt out of the old attempt's run dir.
-        os.remove(os.path.join(self.state_home, "gdd", "ledger.tsv"))
+        os.remove(os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv"))
         second = self.stage("implement", "--wait")
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         second_name, second_dir = self.dispatched(second.stdout)

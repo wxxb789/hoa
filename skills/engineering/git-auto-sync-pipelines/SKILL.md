@@ -6,7 +6,7 @@ description: >-
   size cap and staged secret scan before rebase and push; add a heartbeat and deduplicated alerts.
   Not for gdd.
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "scheduled commit/push for hand-edited repos: ordered gates, allowlist and size caps, staged secret scan, heartbeat and deduped alerts"

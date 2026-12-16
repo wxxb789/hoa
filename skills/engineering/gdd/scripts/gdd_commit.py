@@ -72,6 +72,7 @@ def scope_tool():
         config(
             "GDD_WORKTREE_SCOPE",
             default="../delegated-work-acceptance/scripts/worktree-scope.py",
+            allow_repo=False,
         )
     )
     if not os.path.isabs(resolved):
@@ -280,7 +281,7 @@ def run_commit(args, repo, report):
 
     gates = []
     if not args.no_push:
-        gates = args.gate or configured_gates()
+        gates = args.gate or configured_gates(repo=repo)
         if not gates:
             raise CommitRefusal(
                 "NO_GATES", "supply --gate or configure GDD_GATES before pushing"

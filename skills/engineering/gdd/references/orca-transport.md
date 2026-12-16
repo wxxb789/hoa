@@ -18,7 +18,7 @@ resolved, never the remaining literal arguments. Every optional knob is
 | `HOA_ORCA_KEEP_OPEN` | `1`/`true`/`yes`/`on` keeps the worker's chat after it finishes | off |
 
 Each key resolves through the shared gdd chain: environment, then
-`$XDG_CONFIG_HOME/gdd/config.yaml` (fallback `~/.config/gdd/config.yaml`), then
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (fallback `~/.config/hoa/skills.toml`), then
 the default. `ORCA_BIN` is an environment-only legacy alias for `HOA_ORCA_BIN`.
 
 - **Dispatch:** `worker-start --environment <env> --spec-file prompt.md

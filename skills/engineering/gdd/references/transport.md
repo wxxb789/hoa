@@ -89,7 +89,7 @@ live run. Real agent CLI smoke is opt-in via `GDD_SMOKE_AGENTS`.
 - Keep `name`, `state`, `exit`, `cwd`, `started`, `ended` and `duration_s`
   current. States: `running|done|failed|killed|unknown`. Missing state is
   unknown. `GDD_RUN_ROOT` defaults to
-  `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs` (under the user profile,
+  `${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs` (under the user profile,
   not LocalAppData, on Windows).
 - Accept `--schema`. If checked, report `result: valid|invalid|missing` and
   write `result.json` only when valid. If bounding logs, report retained
@@ -174,7 +174,7 @@ Route documentation (configuration, input, and exit-0 success marker):
 Retired runner environment keys warn.
 
 After a successful headless or adapter start, a detached worker checks the run root.
-The cleanup settings resolve from the environment, then `gdd/config.yaml`, then the defaults above.
+The cleanup settings resolve from the environment, then `[gdd]` in `hoa/skills.{toml,json,yaml,yml}`, then the defaults above.
 Only when the total regular-file size exceeds the budget does it remove finalized runs, oldest first,
 until the root fits or no eligible runs remain. Both the `finalized` marker and the recorded `ended`
 time (or `started` when `ended` is unavailable) must be strictly older than retention. Unfinalized,

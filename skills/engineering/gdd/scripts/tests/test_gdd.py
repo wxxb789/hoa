@@ -114,16 +114,16 @@ class GddCase(unittest.TestCase):
                              env={"STUB_RECORD": self.record, **(env or {})})
 
     def ledger(self, path=None):
-        path = path or os.path.join(self.state_home, "gdd", "ledger.tsv")
+        path = path or os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv")
         lines = read(path).splitlines() if os.path.exists(path) else []
         header = lines[0].split("\t") if lines else []
         return [dict(zip(header, line.split("\t"))) for line in lines[1:]]
 
     def run_dirs(self, root=None):
-        return glob.glob(os.path.join(root or os.path.join(self.state_home, "gdd", "runs"), "*", "*"))
+        return glob.glob(os.path.join(root or os.path.join(self.state_home, "hoa", "gdd", "runs"), "*", "*"))
 
     def craft_run(self, name, *, date="2000-01-01", pid=None, pid_identity=None, **state):
-        run_dir = os.path.join(self.state_home, "gdd", "runs", date, name)
+        run_dir = os.path.join(self.state_home, "hoa", "gdd", "runs", date, name)
         write(os.path.join(run_dir, "state.json"), json.dumps(
             {"name": name, "agent": "omp", "state": "running", "exit": None, "cwd": self.repo,
              "started": datetime.now(timezone.utc).isoformat(), "pid": pid, "pid_identity": pid_identity,
@@ -153,7 +153,7 @@ class LedgerAndRenderTests(GddCase):
         dry = self.stage("implement", "--dry-run")
         self.assertEqual(dry.returncode, 0, dry.stderr)
         prompt = dry.stdout.splitlines()[0].removeprefix("prompt: ")
-        self.assertTrue(prompt.startswith(os.path.join(self.state_home, "gdd", "tasks")), prompt)
+        self.assertTrue(prompt.startswith(os.path.join(self.state_home, "hoa", "gdd", "tasks")), prompt)
         self.assertIn(self.head, read(prompt))
         self.assertIn("0001-first.md", read(prompt))
         missing = self.stage("apply", "--dry-run")
@@ -226,8 +226,8 @@ class LedgerAndRenderTests(GddCase):
         write(env_guide, "# Env guidance\n")
         write(cli_guide, "# CLI guidance\n")
         write(
-            os.path.join(self.tmp, "config", "gdd", "config.yaml"),
-            f"GDD_WORKER_GUIDANCE_FILE: {json.dumps(cfg_guide)}\n",
+            os.path.join(self.tmp, "config", "hoa", "skills.toml"),
+            f"[gdd]\nworker_guidance_file = {json.dumps(cfg_guide)}\n",
         )
 
         # Config file supplies guidance for implement.
@@ -401,17 +401,17 @@ class LedgerAndRenderTests(GddCase):
         self.assertIn("GDD_WORKER_GUIDANCE_FILE", bad_env.stderr)
         self.assertIn("does not exist", bad_env.stderr)
 
-        # Missing file via config.yaml fails closed on authoring stage.
+        # Missing file via skills.toml fails closed on authoring stage.
         write(
-            os.path.join(self.tmp, "config", "gdd", "config.yaml"),
-            f"GDD_WORKER_GUIDANCE_FILE: {json.dumps(missing)}\n",
+            os.path.join(self.tmp, "config", "hoa", "skills.toml"),
+            f"[gdd]\nworker_guidance_file = {json.dumps(missing)}\n",
         )
         bad_cfg = self.stage("implement", "--dry-run")
         self.assertEqual(bad_cfg.returncode, 2)
         self.assertIn("GDD_WORKER_GUIDANCE_FILE", bad_cfg.stderr)
-        self.assertIn("config.yaml", bad_cfg.stderr)
+        self.assertIn("skills.toml", bad_cfg.stderr)
 
-        # Whitespace-only env var fails closed rather than silently disabling config.yaml.
+        # Whitespace-only env var fails closed rather than silently disabling skills.toml.
         ws_env = self.stage(
             "implement", "--dry-run", env={"GDD_WORKER_GUIDANCE_FILE": "   "}
         )
@@ -520,8 +520,8 @@ class LaunchTests(GddCase):
         guide = os.path.realpath(os.path.join(self.tmp, "launched-guidance.md"))
         write(guide, "# Guidance\n")
         write(
-            os.path.join(self.tmp, "config", "gdd", "config.yaml"),
-            f"GDD_RUN_ROOT: {json.dumps(root)}\nGDD_AGENT: dsh\nGDD_WORKER_GUIDANCE_FILE: {json.dumps(guide)}\n",
+            os.path.join(self.tmp, "config", "hoa", "skills.toml"),
+            f"[gdd]\nrun_root = {json.dumps(root)}\nagent = \"dsh\"\nworker_guidance_file = {json.dumps(guide)}\n",
         )
         done = self.stage("implement", "--wait", env={"STUB_FIXTURE": route_fixture("dsh")})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -533,7 +533,7 @@ class LaunchTests(GddCase):
 
     def test_profile_resolves_from_config_env_and_flag_and_skips_non_omp_routes(self):
         # Config file supplies GDD_PROFILE for omp (including default omitted agent).
-        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"), "GDD_PROFILE: personal\n")
+        write(os.path.join(self.tmp, "config", "hoa", "skills.toml"), '[gdd]\nprofile = "personal"\n')
         done = self.stage("implement", "--wait")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         argv = json.loads(read(self.record))["argv"]
@@ -791,9 +791,9 @@ class LastRunAttributionTests(GddCase):
 
     def show(self, *, repo=True, env=None):
         command = [DELIVERY, "show", "--goal", "0001",
-                   "--state-file", os.path.join(self.state_home, "gdd", "ledger.tsv"),
-                   "--task-root", os.path.join(self.state_home, "gdd", "tasks"),
-                   "--run-root", os.path.join(self.state_home, "gdd", "runs")]
+                   "--state-file", os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv"),
+                   "--task-root", os.path.join(self.state_home, "hoa", "gdd", "tasks"),
+                   "--run-root", os.path.join(self.state_home, "hoa", "gdd", "runs")]
         if repo:
             command += ["--repo", self.repo if repo is True else repo]
         done = self.run_tool(*command, env=env)
@@ -808,7 +808,7 @@ class LastRunAttributionTests(GddCase):
     def attribute_run(self, name, *, date="2026-03-01", goal="0001", stage="implement",
                       started="2026-03-01T00:00:00+00:00", state="done", exit_code=0,
                       cwd=None, recorded_name=None, lineage="default", **extra):
-        run_dir = os.path.join(self.state_home, "gdd", "runs", date, name)
+        run_dir = os.path.join(self.state_home, "hoa", "gdd", "runs", date, name)
         payload = {"name": name if recorded_name is None else recorded_name,
                    "agent": "omp", "state": state, "exit": exit_code,
                    "cwd": self.repo if cwd is None else cwd, "started": started,
@@ -894,7 +894,7 @@ class LastRunAttributionTests(GddCase):
             ("archived", self.attribute_run("workrepo-0001-archive.prev-1234",
                                              date="2026-03-02")),
         ]
-        malformed_state = os.path.join(self.state_home, "gdd", "runs", "2026-03-02",
+        malformed_state = os.path.join(self.state_home, "hoa", "gdd", "runs", "2026-03-02",
                                        "workrepo-0001-bad-state")
         write(os.path.join(malformed_state, "state.json"), "{")
         cases.append(("malformed-state", malformed_state))
@@ -937,7 +937,7 @@ class LastRunAttributionTests(GddCase):
         self.attribute_run("workrepo-0001-implement", date="2026-03-01")
         line = self.last_run_line(self.show())
         self.assertEqual(line, "last_run: workrepo-0001-implement done exit=0 dur=60")
-        state_md = os.path.join(self.state_home, "gdd", "tasks",
+        state_md = os.path.join(self.state_home, "hoa", "gdd", "tasks",
                                 datetime.now().strftime("%Y-%m-%d"), "workrepo-0001", "state.md")
         self.assertIn(line, read(state_md).splitlines())
         status = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0001")

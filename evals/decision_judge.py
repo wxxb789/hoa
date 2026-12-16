@@ -1,7 +1,7 @@
 """Run an eval rubric with the HOA_EVALS_* endpoint configuration.
 
-Resolution order: flag, HOA_EVALS_* environment, evals/config.yaml, HOA_DECISION_*
-environment, ~/.config/hoa/decision.yaml, provider shortcut, default.
+Resolution order: flag, HOA_EVALS_* environment, [evals] in hoa/skills.{toml,json,yaml,yml},
+HOA_DECISION_* environment, ~/.config/hoa/decision.{toml,json,yaml,yml}, provider shortcut, default.
 Uses the presets and wire protocol shared with the hoa CLI.
 """
 from __future__ import annotations

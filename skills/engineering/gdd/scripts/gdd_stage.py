@@ -102,7 +102,9 @@ def resolve_guidance_file(flag=None, *, repo=None):
         raise ValueError(
             "--guidance-file must not be blank (supply a file path or omit the flag)"
         )
-    resolved_cfg = skill_config.explain(SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag)
+    resolved_cfg = skill_config.explain(
+        SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag, repo_root=None, allow_repo=False
+    )
     if resolved_cfg.value is None:
         return None
     origin = _guidance_origin(resolved_cfg)
@@ -200,14 +202,49 @@ def render_template(template_text, variables):
     return text
 
 
+def _validate_repo_relative_pattern(pattern: str, *, label: str) -> None:
+    """Fail closed when a repo-relative glob/path attempts traversal or absolute escape."""
+    if not pattern or not pattern.strip():
+        raise ValueError(f"{label} must not be empty")
+    if "\n" in pattern or "\r" in pattern or "\x00" in pattern:
+        raise ValueError(f"{label} must not contain control characters: {pattern!r}")
+    if pattern.startswith("~"):
+        raise ValueError(f"{label} must be a repo-relative path without '~': {pattern!r}")
+    drive, rest = os.path.splitdrive(pattern)
+    if drive or os.path.isabs(pattern) or rest.startswith(("/", "\\")):
+        raise ValueError(f"{label} must be a repo-relative path (not absolute): {pattern!r}")
+    parts = re.split(r"[/\\]+", pattern)
+    if any(part == ".." for part in parts):
+        raise ValueError(f"{label} must not contain '..' traversal components: {pattern!r}")
+
+
+def _path_within_repo(candidate: str, repo_real: str) -> bool:
+    resolved = os.path.realpath(candidate)
+    try:
+        return os.path.commonpath([repo_real, resolved]) == repo_real
+    except ValueError:
+        return False
+
+
 def resolve_goal_file(repo, goal):
     """Contract file for a goal from GDD_GOAL_GLOB; '-' when nothing matches."""
-    pattern = config("GDD_GOAL_GLOB", default=DEFAULT_GOAL_GLOB)
-    expanded = os.path.expanduser(pattern.replace("<goal>", goal))
-    matches = sorted(glob.glob(os.path.join(repo, expanded)))
+    pattern = config("GDD_GOAL_GLOB", default=DEFAULT_GOAL_GLOB, repo=repo, allow_repo=True)
+    _validate_repo_relative_pattern(pattern, label="GDD_GOAL_GLOB")
+    expanded = pattern.replace("<goal>", goal)
+    _validate_repo_relative_pattern(expanded, label="GDD_GOAL_GLOB")
+    repo_real = os.path.realpath(repo)
+    raw_matches = sorted(glob.glob(os.path.join(repo_real, expanded)))
+    matches = [m for m in raw_matches if _path_within_repo(m, repo_real)]
+    if raw_matches and not matches:
+        raise ValueError(
+            f"GDD_GOAL_GLOB resolved outside repository root {repo_real}: {raw_matches[0]!r}"
+        )
     if not matches and pattern == DEFAULT_GOAL_GLOB:
         archive = os.path.join("docs", "goals", "archive", os.path.basename(expanded))
-        matches = sorted(glob.glob(os.path.join(repo, archive)))
+        matches = [
+            m for m in sorted(glob.glob(os.path.join(repo_real, archive)))
+            if _path_within_repo(m, repo_real)
+        ]
     return matches[0] if matches else "-"
 
 

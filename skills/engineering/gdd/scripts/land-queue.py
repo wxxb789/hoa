@@ -106,7 +106,8 @@ def default_queue_file() -> Path:
     resolved = skill_config.resolve(
         "gdd",
         "GDD_LAND_QUEUE",
-        default=os.path.join(state_home, "gdd", "land-queue.json"),
+        default=os.path.join(state_home, "hoa", "gdd", "land-queue.json"),
+        allow_repo=False,
     )
     return Path(os.path.abspath(os.path.expanduser(resolved)))
 
@@ -257,10 +258,10 @@ def catchup_worktree(repo: str, remote: str, base_branch: str) -> tuple[str, str
     return "caught-up", new_head.strip()[:12]
 
 
-def resolve_configured_gates(cli_gates: list[str] | None) -> list[str]:
+def resolve_configured_gates(cli_gates: list[str] | None, *, repo: str | Path | None = None) -> list[str]:
     if cli_gates:
         return [g for g in cli_gates if g.strip()]
-    raw = skill_config.resolve("gdd", "GDD_GATES", default=None)
+    raw = skill_config.resolve("gdd", "GDD_GATES", default=None, repo_root=repo, allow_repo=False)
     if not raw:
         return []
     try:
@@ -643,7 +644,7 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
     findings: bool | None = None
     if args.findings is not None:
         findings = args.findings == "true"
-    gates = resolve_configured_gates(args.gate)
+    gates = resolve_configured_gates(args.gate, repo=worktree)
     verified_head = args.verified_head
     if args.gates_rc is not None and not verified_head:
         rc, head_out, err = _run(["git", "-C", worktree, "rev-parse", "HEAD"])

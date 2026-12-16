@@ -6,7 +6,7 @@ description: >-
   without inferring absence. Not for drafting net-new briefs (use evidence-backed-analytical-writing)
   or auditing counts.
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "state only what a dated source supports: tense to dateline, provenance-label parity, absence never escalates"

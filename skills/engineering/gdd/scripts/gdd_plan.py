@@ -47,14 +47,16 @@ def xdg_state_home():
     )
 
 
-def config(key, *, flag=None, default=None):
+def config(key, *, flag=None, default=None, repo=None, allow_repo=False):
     """Resolve one documented GDD key through the shared resolver."""
-    return skill_config.resolve(SKILL, key, flag=flag, default=default)
+    return skill_config.resolve(
+        SKILL, key, flag=flag, default=default, repo_root=repo, allow_repo=allow_repo
+    )
 
 
-def configured_gates():
+def configured_gates(repo=None):
     try:
-        gates = json.loads(config("GDD_GATES", default="[]"))
+        gates = json.loads(config("GDD_GATES", default="[]", repo=repo, allow_repo=False))
         if not isinstance(gates, list) or not all(
             isinstance(gate, str) and gate.strip() for gate in gates
         ):
@@ -66,25 +68,35 @@ def configured_gates():
 
 def state_file():
     return config(
-        "GDD_STATE_FILE", default=os.path.join(xdg_state_home(), "gdd", "ledger.tsv")
+        "GDD_STATE_FILE",
+        default=os.path.join(xdg_state_home(), "hoa", "gdd", "ledger.tsv"),
+        allow_repo=False,
     )
 
 
 def task_root():
     return os.path.expanduser(
-        config("GDD_TASK_ROOT", default=os.path.join(xdg_state_home(), "gdd", "tasks"))
+        config(
+            "GDD_TASK_ROOT",
+            default=os.path.join(xdg_state_home(), "hoa", "gdd", "tasks"),
+            allow_repo=False,
+        )
     )
 
 
 def run_root():
     return os.path.expanduser(
-        config("GDD_RUN_ROOT", default=os.path.join(xdg_state_home(), "gdd", "runs"))
+        config(
+            "GDD_RUN_ROOT",
+            default=os.path.join(xdg_state_home(), "hoa", "gdd", "runs"),
+            allow_repo=False,
+        )
     )
 
 
 def base_branch(repo=None, remote="origin", flag=None):
     """Resolve the repo's default base branch: flag -> GDD_BASE_BRANCH -> config -> remote HEAD -> main."""
-    explicit = config("GDD_BASE_BRANCH", flag=flag, default=None)
+    explicit = config("GDD_BASE_BRANCH", flag=flag, default=None, repo=repo, allow_repo=False)
     if explicit:
         return explicit.strip()
     if repo:

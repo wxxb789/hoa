@@ -23,7 +23,7 @@ whose process is gone without a finalize marker are flagged as stale rather than
 
 Setup is limited to pointing the plugin at the run root if the defaults do not match. It resolves
 the root from its own setting, then GDD_RUN_ROOT, then the documented state directory
-(`$XDG_STATE_HOME/gdd/runs` or `$HOME/.local/state/gdd/runs`), then `%LOCALAPPDATA%\gdd\runs` on
+(`$XDG_STATE_HOME/hoa/gdd/runs` or `$HOME/.local/state/hoa/gdd/runs`), then `%LOCALAPPDATA%\hoa\gdd\runs` on
 Windows. The settings screen always shows the resolved root, where it came from, and every
 candidate path, so a wrong path is visible instead of silent. The poll interval and tail limit are
 configurable; the defaults are two seconds and eighty activity items or answer lines. A host with no

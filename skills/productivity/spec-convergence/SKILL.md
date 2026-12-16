@@ -2,7 +2,7 @@
 name: spec-convergence
 description: Turn an ambiguous request into an agreed spec first.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "converge an unclear request into a confirmed spec: one root concern per round, a capped number of questions per round, every question backed by the fact that makes it real, explicit shared-understanding confirmation before writing"

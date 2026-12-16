@@ -21,11 +21,11 @@ mechanical and belongs to the orchestrator.
 
 Environment or operator config file:
     GDD_STATE_FILE  ledger path passed to delivery-state.py
-                    (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/ledger.tsv)
+                    (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/ledger.tsv)
     GDD_TASK_ROOT   prompt/state root
-                    (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks)
+                    (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/tasks)
     GDD_RUN_ROOT    run root exported to the launcher and used when it prints no
-                    run dir (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs)
+                    run dir (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs)
     GDD_LAUNCHER    launcher command (default <script dir>/agent_run.py)
     GDD_AGENT       agent CLI exported to the launcher when set
                     (agent_run.py: an installed route; default omp, claude uses gdd-route-cc)
@@ -47,8 +47,10 @@ Environment or operator config file:
                     `--no-skills`; or `stage=skill` / JSON map for `--skill`)
 
 All keys above resolve through the shared resolver: flag, then run plan role
-(where applicable), then environment, then $XDG_CONFIG_HOME/gdd/config.yaml
-(fallback ~/.config/...), then the default. The rule is owned by hoa-skill-port.
+(where applicable), then environment, then [gdd] in
+$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml} (fallback ~/.config/hoa/skills.toml),
+then the default (only GDD_GOAL_GLOB is allowlisted in <repo>/.hoa/skills.*).
+The rule is owned by hoa-skill-port.
 
 Launcher contract (agent_run.py is the bundled implementation):
     <launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L]
@@ -333,10 +335,10 @@ def cmd_stage(args):
     role = ((plan or {}).get("roles") or {}).get(args.stage) or {}
 
     templates = os.path.expanduser(
-        config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES)
+        config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, allow_repo=False)
     )
     launcher = os.path.expanduser(
-        config("GDD_LAUNCHER", flag=args.launcher, default=DEFAULT_LAUNCHER)
+        config("GDD_LAUNCHER", flag=args.launcher, default=DEFAULT_LAUNCHER, allow_repo=False)
     )
     template_path = os.path.join(templates, args.stage + ".md")
     if not os.path.isfile(template_path):
@@ -441,7 +443,7 @@ def cmd_stage(args):
         gates = (
             legacy
             if legacy and not legacy.startswith("[")
-            else "\n".join(configured_gates()) or "-"
+            else "\n".join(configured_gates(repo=repo)) or "-"
         )
     findings = (
         os.path.abspath(os.path.expanduser(args.findings)) if args.findings else "-"
@@ -497,18 +499,18 @@ def cmd_stage(args):
                 print(line.rstrip("\n"))
         return 0
 
-    agent = resolve_field(args.agent, role.get("agent"), config("GDD_AGENT"))
-    model = resolve_field(args.model, role.get("model"), config("GDD_MODEL"))
+    agent = resolve_field(args.agent, role.get("agent"), config("GDD_AGENT", repo=repo))
+    model = resolve_field(args.model, role.get("model"), config("GDD_MODEL", repo=repo))
     thinking = resolve_field(
-        args.thinking, role.get("thinking"), config("GDD_THINKING")
+        args.thinking, role.get("thinking"), config("GDD_THINKING", repo=repo)
     )
     max_time = resolve_field(
         args.max_time,
         role.get("max_time") or budgets.get("max_time"),
-        config("GDD_MAX_TIME"),
+        config("GDD_MAX_TIME", repo=repo),
     )
     profile_explicit = args.profile is not None or bool(role.get("profile"))
-    profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE"))
+    profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE", repo=repo))
     # Ambient GDD_PROFILE (env/config) applies only when using the bundled headless runner
     # targeting omp (or omitted agent, which defaults to omp) — never for custom/external
     # launchers or non-omp routes. An explicit --profile flag or role.profile is always
@@ -603,7 +605,7 @@ def cmd_setup(args):
     repo = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel"))
     repo_name = repo_key(args.repo)
     defaults = {}
-    defaults_path = config("GDD_RUN_PLAN_DEFAULTS")
+    defaults_path = config("GDD_RUN_PLAN_DEFAULTS", allow_repo=False)
     if defaults_path:
         defaults = read_plan_source(defaults_path, "GDD_RUN_PLAN_DEFAULTS")
     override = read_plan_source(args.plan_file, "--plan-file") if args.plan_file else {}
@@ -712,12 +714,12 @@ def cmd_status(args):
 EPILOG = """\
 Environment or operator config file:
   GDD_STATE_FILE  ledger path passed to delivery-state.py
-                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/ledger.tsv)
+                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/ledger.tsv)
   GDD_TASK_ROOT   prompt/state root
-                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks)
+                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/tasks)
   GDD_RUN_ROOT    run root exported to the launcher, and the fallback when it
                   prints no run dir
-                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs)
+                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs)
   GDD_LAUNCHER    launcher command (default <script dir>/agent_run.py)
   GDD_AGENT       agent CLI exported to the launcher when set
                   (agent_run.py: an installed route; default omp, claude uses gdd-route-cc)
@@ -736,8 +738,8 @@ Environment or operator config file:
                   OMP stage-scoped skill control (`all` opts out of default
                   `--no-skills`; or `stage=skill` / JSON map for `--skill`)
 
-All keys above also resolve from $XDG_CONFIG_HOME/gdd/config.yaml
-(fallback ~/.config/...).
+All keys above also resolve from [gdd] in $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}
+(fallback ~/.config/hoa/skills.toml); only GDD_GOAL_GLOB is allowlisted in <repo>/.hoa/skills.*.
 Order: CLI flag, then run plan role (where applicable), then environment
 variable, then that file, then the default. The shared rule is documented
 in hoa-skill-port.

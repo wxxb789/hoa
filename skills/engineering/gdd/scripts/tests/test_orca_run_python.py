@@ -263,15 +263,16 @@ class OrcaLauncherTests(unittest.TestCase):
 
     def test_settings_resolve_through_the_operator_config_file(self):
         stub = str(self.bin / ("orca.cmd" if os.name == "nt" else "orca"))
-        config = self.home / "config" / "gdd" / "config.yaml"
+        config = self.home / "config" / "hoa" / "skills.toml"
         config.parent.mkdir(parents=True)
         def save_config(binary):
             config.write_text("\n".join([
-                f"HOA_ORCA_BIN: {json.dumps(binary)}",
-                "HOA_ORCA_ENVIRONMENT: lab-config",
-                "HOA_ORCA_AGENT: cursor",
-                "HOA_ORCA_ITEM: 12",
-                "HOA_ORCA_KEEP_OPEN: '1'",
+                "[gdd]",
+                f"HOA_ORCA_BIN = {json.dumps(binary)}",
+                'HOA_ORCA_ENVIRONMENT = "lab-config"',
+                'HOA_ORCA_AGENT = "cursor"',
+                'HOA_ORCA_ITEM = "12"',
+                "HOA_ORCA_KEEP_OPEN = true",
             ]) + "\n", encoding="utf-8")
 
         save_config(str(self.home / "absent-orca"))

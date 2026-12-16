@@ -19,9 +19,9 @@ block. Facts in LIVE are measured (git/gh/run state), never inferred; a failing
 command prints `unknown (<reason>)`.
 
 Environment:
-    GDD_STATE_FILE  ledger path       (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/ledger.tsv)
-    GDD_TASK_ROOT   task/state root   (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks)
-    GDD_RUN_ROOT    launcher run root (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs)
+    GDD_STATE_FILE  ledger path       (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/ledger.tsv)
+    GDD_TASK_ROOT   task/state root   (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/tasks)
+    GDD_RUN_ROOT    launcher run root (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs)
     GDD_REPO_ROOT   optional root used to resolve a bare repo name
 
 Run discovery: a run dir is <run_root>/<date>/<name>/ holding state.json. A run
@@ -104,9 +104,9 @@ def env_path(name, *fallback):
     return os.path.join(xdg_state_home(), *fallback)
 
 
-DEFAULT_STATE = env_path("GDD_STATE_FILE", "gdd", "ledger.tsv")
-DEFAULT_TASK_ROOT = env_path("GDD_TASK_ROOT", "gdd", "tasks")
-DEFAULT_RUN_ROOT = env_path("GDD_RUN_ROOT", "gdd", "runs")
+DEFAULT_STATE = env_path("GDD_STATE_FILE", "hoa", "gdd", "ledger.tsv")
+DEFAULT_TASK_ROOT = env_path("GDD_TASK_ROOT", "hoa", "gdd", "tasks")
+DEFAULT_RUN_ROOT = env_path("GDD_RUN_ROOT", "hoa", "gdd", "runs")
 DEFAULT_REPO_ROOT = os.environ.get("GDD_REPO_ROOT") or ""
 normalize_repo = partial(_normalize_repo, default_root=DEFAULT_REPO_ROOT)
 
@@ -241,7 +241,9 @@ def attributable_lineage(run_dir, goal):
 
 def resolve_base_ref(path, explicit=None):
     """Resolve remote base ref: explicit flag -> GDD_BASE_BRANCH -> config -> origin/HEAD -> origin/main."""
-    branch = skill_config.resolve("gdd", "GDD_BASE_BRANCH", flag=explicit, default=None)
+    branch = skill_config.resolve(
+        "gdd", "GDD_BASE_BRANCH", flag=explicit, default=None, repo_root=path, allow_repo=False
+    )
     if branch:
         return f"origin/{branch.strip()}"
     ok, out, _ = run(["git", "-C", path, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
@@ -516,9 +518,9 @@ def cmd_list(args):
 
 EPILOG = """\
 Environment:
-  GDD_STATE_FILE  ledger path        (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/ledger.tsv)
-  GDD_TASK_ROOT   task/state root    (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks)
-  GDD_RUN_ROOT    launcher run root  (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs)
+  GDD_STATE_FILE  ledger path        (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/ledger.tsv)
+  GDD_TASK_ROOT   task/state root    (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/tasks)
+  GDD_RUN_ROOT    launcher run root  (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs)
   GDD_REPO_ROOT   optional root used to resolve a bare repo name
   GDD_BASE_BRANCH default base branch name (default: origin/HEAD, else main)
 

@@ -133,7 +133,7 @@ def test_mixed_layout_starts_from_lexical_and_configured_root(tmp_path, mode):
                OMP_BIN=str(stub), STUB_FIXTURE=str(fixture), PYTHONIOENCODING="utf-8")
     host = runner.parents[2]
     canonical = runner.resolve()
-    config = tmp_path / "config" / "gdd" / "config.yaml"
+    config = tmp_path / "config" / "hoa" / "skills.toml"
 
     def cli(path, *args, extra=None):
         return gdd_process.run([sys.executable, "-B", str(path), *args], cwd=work,
@@ -149,7 +149,7 @@ def test_mixed_layout_starts_from_lexical_and_configured_root(tmp_path, mode):
                                    ("config", canonical, {})):
             if label != "lexical":
                 config.parent.mkdir(parents=True, exist_ok=True)
-                config.write_text(f"GDD_SKILLS_ROOT: {json.dumps(str(host if label == 'config' else work))}\n",
+                config.write_text(f"[gdd]\nskills_root = {json.dumps(str(host if label == 'config' else work))}\n",
                                   encoding="utf-8")
             help_result = cli(path, "--help", extra=extra)
             assert help_result.returncode == 0 and "omp" in help_result.stdout

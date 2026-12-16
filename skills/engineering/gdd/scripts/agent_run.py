@@ -141,7 +141,7 @@ def now_iso():
 def run_root():
     home = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     try:
-        root = skill_config.resolve("gdd", "GDD_RUN_ROOT", default=os.path.join(home, "gdd", "runs"))
+        root = skill_config.resolve("gdd", "GDD_RUN_ROOT", default=os.path.join(home, "hoa", "gdd", "runs"), allow_repo=False)
     except skill_config.ConfigError as exc:
         die(f"GDD_RUN_ROOT: {exc}")
     return os.path.abspath(os.path.expanduser(root))
@@ -251,7 +251,7 @@ class RouteError(ValueError):
 
 
 def skills_root() -> Path:
-    value = skill_config.resolve("gdd", "GDD_SKILLS_ROOT", default=str(SKILLS_ROOT))
+    value = skill_config.resolve("gdd", "GDD_SKILLS_ROOT", default=str(SKILLS_ROOT), allow_repo=False)
     return Path(os.path.abspath(os.path.expanduser(value)))
 
 
@@ -606,7 +606,7 @@ def cmd_start(args):
         if os.environ.get(key):
             print(f"agent_run: warning: {key} is retired; use {replacement}", file=sys.stderr)
     try:
-        agent = skill_config.resolve("gdd", "GDD_AGENT", flag=args.agent, default="omp")
+        agent = skill_config.resolve("gdd", "GDD_AGENT", flag=args.agent, default="omp", allow_repo=False)
         route_root = skills_root()
         module = installed_route(agent, route_root)
         source = route_source(module)

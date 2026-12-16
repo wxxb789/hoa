@@ -9,7 +9,7 @@ silently downgrades every "max" pin. Inventory → migrate → verify against ev
 [fleet cutover](fleet-cutover.md).
 
 **A fleet cutover is one command, not 16 edits.** An adapter — resolved as
-`HERMES_MODELS_SWITCH_CMD` (env → `$XDG_CONFIG_HOME/hermes-models/config.yaml` → a `model-switch.py`
+`HERMES_MODELS_SWITCH_CMD` (env → `[hermes-models]` in `$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` → a `model-switch.py`
 the install ships) — applies a preset from `HERMES_MODELS_PRESETS` across Hermes root + every enumerated profile,
 `omp`, `omo` (settings + `thinkingLevelMap`), `opencode` (`model`, `agents.build.model`, effort
 variants), the OMP wrapper script defaults and the roster repo's bot bindings; `<preset> --check`

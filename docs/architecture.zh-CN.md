@@ -134,9 +134,10 @@ uv run --script evals/judge_trigger_evals.py --json \
   --base-url <openai-compatible-base> --model <judge-model> --effort low
 ```
 
-配置按 CLI flag、`HOA_EVALS_*`、`$XDG_CONFIG_HOME/evals/config.yaml`
-（回退到 `~/.config/evals/config.yaml`）、`HOA_DECISION_*`、
-`$XDG_CONFIG_HOME/hoa/decision.yaml`、`--provider` 默认值的次序解析。键为
+配置按 CLI flag、`HOA_EVALS_*`、`<repo>/.hoa/skills.*` 或
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`（回退到 `~/.config/hoa/skills.toml`）中的
+`[evals]`、`HOA_DECISION_*`、`$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}`、
+`--provider` 默认值的次序解析。键为
 `provider`、`base_url`、`model`、`api`、`effort` 和可选的 `api_key`；环境变量为对应的
 `HOA_EVALS_*` 名称（`HOA_EVALS_BASE_URL`、`HOA_EVALS_MODEL`、`HOA_EVALS_API`、
 `HOA_EVALS_EFFORT`、`HOA_EVALS_API_KEY`）。Endpoint 和 model 必填（缺失时退出码为 2），

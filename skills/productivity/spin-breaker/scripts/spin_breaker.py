@@ -223,7 +223,9 @@ def _ensure_gitignore(bundle_dir: Path) -> None:
 
 
 def _resolve_artifacts_root(args: argparse.Namespace, repo_root: Path) -> Path:
-    configured = sc.resolve(SKILL, KEY_ARTIFACTS_DIR, flag=args.artifacts_dir, default="")
+    configured = sc.resolve(
+        SKILL, KEY_ARTIFACTS_DIR, flag=args.artifacts_dir, default="", repo_root=None, allow_repo=False
+    )
     if configured and str(configured).strip():
         return Path(str(configured).strip()).expanduser()
     resolved = wp.resolve_all(
@@ -353,10 +355,12 @@ def _run_external(tokens: list[str], timeout: int, payload: str) -> tuple[str, d
 
 
 def run_park(args: argparse.Namespace) -> int:
-    repo_root = Path(str(sc.resolve(SKILL, KEY_REPO_ROOT, flag=args.repo_root, default=".")))
+    repo_root = Path(
+        str(sc.resolve(SKILL, KEY_REPO_ROOT, flag=args.repo_root, default=".", allow_repo=False))
+    )
     artifacts = _resolve_artifacts_root(args, repo_root)
     bundle = str(sc.resolve(SKILL, KEY_PARKING_BUNDLE, flag=args.parking_bundle,
-                            default=DEFAULT_PARKING_BUNDLE))
+                            default=DEFAULT_PARKING_BUNDLE, repo_root=repo_root, allow_repo=True))
     if not _safe_bundle(bundle):
         return _fail(f"invalid parking bundle {bundle!r}: use one directory name without "
                      f"'/', '\\', ':', '..', trailing dots, or a reserved device name")
@@ -379,7 +383,7 @@ def run_park(args: argparse.Namespace) -> int:
     except ValueError as error:
         return _fail(str(error))
     external_cmd = str(sc.resolve(SKILL, KEY_EXTERNAL_CMD, flag=args.external_cmd,
-                                  default="") or "")
+                                  default="", repo_root=None, allow_repo=False) or "")
     tokens: list[str] | None = None
     if external_cmd:
         if not external_cmd.strip():
@@ -396,7 +400,7 @@ def run_park(args: argparse.Namespace) -> int:
     timeout = 0
     if tokens is not None and args.confirm_external:
         raw_timeout = sc.resolve(SKILL, KEY_EXTERNAL_TIMEOUT, flag=args.external_timeout,
-                                 default=DEFAULT_EXTERNAL_TIMEOUT)
+                                 default=DEFAULT_EXTERNAL_TIMEOUT, repo_root=None, allow_repo=False)
         try:
             timeout = int(str(raw_timeout))
         except ValueError:
@@ -612,7 +616,9 @@ def _dump_json(payload: dict) -> str:
 
 
 def run_map(args: argparse.Namespace) -> int:
-    repo_root = Path(str(sc.resolve(SKILL, KEY_REPO_ROOT, flag=args.repo_root, default=".")))
+    repo_root = Path(
+        str(sc.resolve(SKILL, KEY_REPO_ROOT, flag=args.repo_root, default=".", allow_repo=False))
+    )
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     if args.bundle is not None and not _safe_bundle(args.bundle):
         return _fail(f"invalid bundle {args.bundle!r}: use one directory name without "

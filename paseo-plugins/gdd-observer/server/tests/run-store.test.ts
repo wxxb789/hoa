@@ -708,7 +708,20 @@ describe("run store", () => {
       expect(fromEnv.rootSource).toBe("env");
       expect(fromEnv.runs.map((run) => run.slug)).toEqual(["stage-implement"]);
 
-      const localAppRuns = join(stateDir, "gdd", "runs");
+      const xdgRuns = join(stateDir, "xdg", "hoa", "gdd", "runs");
+      await mkdir(join(xdgRuns, DATE, "from-xdg"), { recursive: true });
+      await writeFile(join(xdgRuns, DATE, "from-xdg", "state.json"), STATE_RUNNING, "utf8");
+      const fromXdg = await createRunStore({
+        probe: fakeProbe([222]),
+        config: () => ({ runRoot: "", tailLines: 20 }),
+        env: { XDG_STATE_HOME: join(stateDir, "xdg"), HOME: join(stateDir, "no-home"), LOCALAPPDATA: stateDir },
+        now: () => NOW,
+      }).listRuns();
+      expect(fromXdg.runRoot).toBe(xdgRuns);
+      expect(fromXdg.rootSource).toBe("xdg");
+      expect(fromXdg.runs.map((run) => run.slug)).toEqual(["from-xdg"]);
+
+      const localAppRuns = join(stateDir, "hoa", "gdd", "runs");
       await mkdir(join(localAppRuns, DATE, "from-localappdata"), { recursive: true });
       await writeFile(join(localAppRuns, DATE, "from-localappdata", "state.json"), STATE_RUNNING, "utf8");
       const fromLocal = await createRunStore({
@@ -729,7 +742,7 @@ describe("run store", () => {
       }).listRuns();
       expect(unresolved.rootExists).toBe(false);
       expect(unresolved.rootSource).toBe("default");
-      expect(unresolved.runRoot).toBe(join(stateDir, "empty-home", ".local", "state", "gdd", "runs"));
+      expect(unresolved.runRoot).toBe(join(stateDir, "empty-home", ".local", "state", "hoa", "gdd", "runs"));
     } finally {
       await rm(stateDir, { recursive: true, force: true });
     }

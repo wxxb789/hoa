@@ -329,6 +329,7 @@ class HillclimbTests(unittest.TestCase):
             flag_max_rps=0,
             env={},
             root=self.root,
+            repo_root=False,
         )
         seen: dict[str, int] = {}
 

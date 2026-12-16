@@ -192,9 +192,9 @@ class AutoGCTests(RunnerCase):
         self.assertTrue((root / "busy.start.lock").is_file() and (root / ".gc.lock").is_file())
 
     def test_config_settings_and_cooldown(self):
-        config = Path(self.env["XDG_CONFIG_HOME"], "gdd", "config.yaml")
+        config = Path(self.env["XDG_CONFIG_HOME"], "hoa", "skills.toml")
         config.parent.mkdir(parents=True)
-        write(config, "GDD_RUN_MAX_MB: 0.0001\nGDD_RUN_RETENTION_DAYS: 1\nGDD_RUN_GC_MIN_INTERVAL_SECONDS: 60\n")
+        write(config, "[gdd]\nrun_max_mb = 0.0001\nrun_retention_days = 1\nrun_gc_min_interval_seconds = 60\n")
         first = self.old_run("first", age=2)
         self.gc(GDD_RUN_MAX_MB="", GDD_RUN_RETENTION_DAYS="", GDD_RUN_GC_MIN_INTERVAL_SECONDS="")
         self.assertFalse(first.exists())
@@ -563,8 +563,8 @@ sys.exit(agent_run.main())
                 self.assertFalse(glob.glob(os.path.join(self.root, "*", "*")), "a refusal created a run dir")
 
     def test_t9_bad_config_file_is_one_line_error(self):
-        os.makedirs(os.path.join(self.tmp, "gdd"))
-        write(os.path.join(self.tmp, "gdd", "config.yaml"), "not a mapping\n")
+        os.makedirs(os.path.join(self.tmp, "hoa"))
+        write(os.path.join(self.tmp, "hoa", "skills.yaml"), "not a mapping\n")
         for command in (("list",), ("status", "x"), ("kill", "x")):
             with self.subTest(command=command[0]):
                 proc = self.cli(*command, env={"GDD_RUN_ROOT": "", "XDG_CONFIG_HOME": self.tmp})

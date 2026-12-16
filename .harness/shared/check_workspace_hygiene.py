@@ -8,7 +8,7 @@
 Checks:
   1. Forbidden repo-internal scratch/temp/worktree directories (default:
      `.tmp`, `tmp`, `temp`, `.scratch`, `scratch`, `.context`, `.tmp-artifacts`,
-     `.claude/worktrees`), honoring an optional `.hoa-hygiene-allow` file (one
+     `.claude/worktrees`), honoring an optional `.hoa/hygiene-allow` file (one
      relative path per line, `#` comments ignored) or `--allow` flags.
   2. With `--check-parent`: ad-hoc sibling directories in `{repo_parent}` matching
      `wt-*`, `scratch-*`, or `tmp-*`.
@@ -37,7 +37,7 @@ from pathlib import Path
 import skill_config
 import workspace_paths
 
-ALLOWLIST_FILE = ".hoa-hygiene-allow"
+ALLOWLIST_FILE = ".hoa/hygiene-allow"
 PARENT_CLUTTER_PATTERNS = ("wt-*", "scratch-*", "tmp-*")
 
 
@@ -53,7 +53,7 @@ class HygieneViolation:
 
 
 def load_allowlist(repo: Path, extra_allow: list[str] | None = None) -> set[str]:
-    """Read `.hoa-hygiene-allow` (if present) plus any CLI `--allow` entries."""
+    """Read `.hoa/hygiene-allow` (if present) plus any CLI `--allow` entries."""
     allowed: set[str] = set()
     allow_file = repo / ALLOWLIST_FILE
     if allow_file.is_file():

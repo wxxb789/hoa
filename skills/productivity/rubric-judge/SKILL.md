@@ -12,7 +12,7 @@ description: >-
   rubric optimization.
 disable-model-invocation: true
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "opt-in native decisions, Gemini Decisions, System One, and chat-completions rubric classifier with 10 bundled presets"
@@ -118,15 +118,17 @@ completely unreachable endpoint returns `{"skipped": true}` and exits `0`.
 
 ## Configuration
 
-Lookup order: flag → `HOA_RUBRIC_JUDGE_*` → `$XDG_CONFIG_HOME/rubric-judge/config.yaml`
-(`~/.config/rubric-judge/config.yaml`) → `HOA_DECISION_*` →
-`$XDG_CONFIG_HOME/hoa/decision.yaml` → documented default. A provider default is
+Lookup order: flag → `HOA_RUBRIC_JUDGE_*` → `[rubric-judge]` in
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (`~/.config/hoa/skills.toml`) →
+`HOA_DECISION_*` →
+`$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}` → documented default. A provider default is
 inserted after the skill-scoped and fallback layers and before the shared layers;
 a shared value from the provider's own or a higher-precedence shared layer still
 wins, and effort and workers always use the full chain.
 [references/configuration.md](references/configuration.md) describes the generic
 skill-local `skill_config.py` pattern; the decision commands resolve through
-`hoa_cli.config` with the `HOA_` names below.
+`hoa_cli.config` with the `HOA_` names below. Endpoint, credential, model, effort, and
+rate/worker keys are strictly operator-only and rejected if placed in `<repo>/.hoa/skills.*`.
 
 | Key | Flag | Environment variable | Default |
 |---|---|---|---|
@@ -142,7 +144,7 @@ skill-local `skill_config.py` pattern; the decision commands resolve through
 An explicit flag, environment value, or config value for `base_url`, `model`, `api`,
 or `api_key` always wins over the provider default. Skill-scoped flags, environment
 values, and config values also win. The provider default outranks the shared
-`HOA_DECISION_*` / `decision.yaml` defaults; a shared value from the provider's own
+`HOA_DECISION_*` / `decision.{toml,json,yaml,yml}` defaults; a shared value from the provider's own
 or a higher-precedence shared layer wins when the provider itself comes from that
 layer, so a stale lower-layer local endpoint cannot silently receive a vendor
 credential. Vendor credential variables (`OPENAI_API_KEY`,

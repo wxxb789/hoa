@@ -30,8 +30,8 @@ function key(path: string): string {
  *
  * An explicit plugin setting or `GDD_RUN_ROOT` is authoritative (a missing path is reported as
  * missing, never silently replaced). Without either, the documented default
- * `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs` wins, and the Windows-native
- * `%LOCALAPPDATA%/gdd/runs` is used when that default does not exist on disk.
+ * `${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs` wins, and the Windows-native
+ * `%LOCALAPPDATA%/hoa/gdd/runs` is used when that default does not exist on disk.
  */
 export function resolveRunRoot(
   override: string,
@@ -48,13 +48,13 @@ export function resolveRunRoot(
   const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
   const stateHome = env.XDG_STATE_HOME?.trim();
   const localAppData = env.LOCALAPPDATA?.trim();
-  const defaultRoot = join(home, ".local", "state", "gdd", "runs");
+  const defaultRoot = join(home, ".local", "state", "hoa", "gdd", "runs");
 
   add(override, "setting");
   add(env.GDD_RUN_ROOT, "env");
-  if (stateHome) add(join(stateHome, "gdd", "runs"), "xdg");
+  if (stateHome) add(join(stateHome, "hoa", "gdd", "runs"), "xdg");
   add(defaultRoot, "home");
-  add(localAppData ? join(localAppData, "gdd", "runs") : undefined, "localappdata");
+  add(localAppData ? join(localAppData, "hoa", "gdd", "runs") : undefined, "localappdata");
 
   const explicit = candidates.find(
     (candidate) => candidate.source === "setting" || candidate.source === "env",

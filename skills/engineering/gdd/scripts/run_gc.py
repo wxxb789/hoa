@@ -24,7 +24,7 @@ LEDGER_COLUMNS = (
 
 
 def gc_setting(key, default):
-    value = skill_config.resolve("gdd", key, default=default)
+    value = skill_config.resolve("gdd", key, default=default, allow_repo=False)
     if key == "GDD_RUN_MAX_MB" and str(value).strip().lower() == "off":
         return 0
     value = float(value)
@@ -86,7 +86,9 @@ def gc_claiming(root, slug):
 
 def gc_ledger_names(is_windows):
     home = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
-    ledger = skill_config.resolve("gdd", "GDD_STATE_FILE", default=os.path.join(home, "gdd", "ledger.tsv"))
+    ledger = skill_config.resolve(
+        "gdd", "GDD_STATE_FILE", default=os.path.join(home, "hoa", "gdd", "ledger.tsv"), allow_repo=False
+    )
     names = set()
     try:
         with Path(ledger).expanduser().open(encoding="utf-8-sig") as handle:

@@ -103,7 +103,7 @@ class ResumeAdviceTests(RunPlanCase):
             with self.subTest(plan=plan):
                 if plan:
                     self.setup({})
-                remove_tree(os.path.join(self.state_home, "gdd", "runs"))
+                remove_tree(os.path.join(self.state_home, "hoa", "gdd", "runs"))
                 payload = {"agent": "omp", "state": "running", "exit": None,
                            "started": "2026-03-01T00:00:00+00:00", "ended": None,
                            "duration_s": None, "session_id": "static-timeout-session",
@@ -183,9 +183,9 @@ class PlanPathTests(RunPlanCase):
 
     def test_status_with_an_unsafe_repo_selector_keeps_legacy_bytes(self):
         cmd = [DELIVERY, "show", "--repo", "../evil", "--goal", "0001",
-               "--state-file", os.path.join(self.state_home, "gdd", "ledger.tsv"),
-               "--task-root", os.path.join(self.state_home, "gdd", "tasks"),
-               "--run-root", os.path.join(self.state_home, "gdd", "runs")]
+               "--state-file", os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv"),
+               "--task-root", os.path.join(self.state_home, "hoa", "gdd", "tasks"),
+               "--run-root", os.path.join(self.state_home, "hoa", "gdd", "runs")]
         direct = self.run_tool(*cmd)
         self.assertEqual(direct.returncode, 0, direct.stderr)
         status = self.run_tool(GDD, "status", "--repo", "../evil", "--goal", "0001")
@@ -196,7 +196,7 @@ class PlanPathTests(RunPlanCase):
     def test_a_linked_goal_directory_cannot_escape_the_task_root(self):
         outside = os.path.join(self.tmp, "outside-target")
         os.makedirs(outside)
-        link = os.path.join(self.state_home, "gdd", "tasks", "workrepo-0001")
+        link = os.path.join(self.state_home, "hoa", "gdd", "tasks", "workrepo-0001")
         os.makedirs(os.path.dirname(link), exist_ok=True)
         reason = ""
         try:
@@ -254,9 +254,9 @@ class LedgerViewTests(RunPlanCase):
         done = self.setup_without_file()
         self.assertEqual(done.returncode, 0, done.stderr)
         show = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0001",
-                             "--state-file", os.path.join(self.state_home, "gdd", "ledger.tsv"),
-                             "--task-root", os.path.join(self.state_home, "gdd", "tasks"),
-                             "--run-root", os.path.join(self.state_home, "gdd", "runs"))
+                             "--state-file", os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv"),
+                             "--task-root", os.path.join(self.state_home, "hoa", "gdd", "tasks"),
+                             "--run-root", os.path.join(self.state_home, "hoa", "gdd", "runs"))
         self.assertEqual(show.returncode, 0, show.stderr)
         latest, _, history = show.stdout.partition("HISTORY")
         self.assertIn("stage: implement", latest)
@@ -264,7 +264,7 @@ class LedgerViewTests(RunPlanCase):
         self.assertNotIn("stage: setup", latest)
         self.assertIn("setup", history)
         listing = self.run_tool(DELIVERY, "list",
-                                "--state-file", os.path.join(self.state_home, "gdd", "ledger.tsv"))
+                                "--state-file", os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv"))
         self.assertEqual(listing.returncode, 0, listing.stderr)
         self.assertIn(" implement ", listing.stdout)
         self.assertNotIn(" setup ", listing.stdout)
@@ -273,9 +273,9 @@ class LedgerViewTests(RunPlanCase):
 class StatusTests(RunPlanCase):
     def legacy_show(self):
         return self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0001",
-                             "--state-file", os.path.join(self.state_home, "gdd", "ledger.tsv"),
-                             "--task-root", os.path.join(self.state_home, "gdd", "tasks"),
-                             "--run-root", os.path.join(self.state_home, "gdd", "runs"))
+                             "--state-file", os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv"),
+                             "--task-root", os.path.join(self.state_home, "hoa", "gdd", "tasks"),
+                             "--run-root", os.path.join(self.state_home, "hoa", "gdd", "runs"))
 
     def test_status_without_a_plan_matches_main_show_bytes(self):
         self.append_implement()
@@ -520,9 +520,9 @@ class GoalOnlyShowTests(RunPlanCase):
                                  "--stage", "setup")
         self.assertEqual(appended.returncode, 0, appended.stderr)
         show = self.run_tool(DELIVERY, "show", "--goal", "0001",
-                             "--state-file", os.path.join(self.state_home, "gdd", "ledger.tsv"),
-                             "--task-root", os.path.join(self.state_home, "gdd", "tasks"),
-                             "--run-root", os.path.join(self.state_home, "gdd", "runs"),
+                             "--state-file", os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv"),
+                             "--task-root", os.path.join(self.state_home, "hoa", "gdd", "tasks"),
+                             "--run-root", os.path.join(self.state_home, "hoa", "gdd", "runs"),
                              env={"GDD_REPO_ROOT": self.tmp})
         self.assertEqual(show.returncode, 0, show.stderr)
         latest, _, rest = show.stdout.partition("HISTORY")

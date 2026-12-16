@@ -8,7 +8,7 @@ only in the environment, not the config file. Other keys resolve from the enviro
 |---|---|---|
 | `GDD_AGENT` | the agent CLI (`--agent` wins) | `omp`; set `dsh` for this route |
 | `DSH_BIN` | the harness CLI the runner spawns | `dsh` resolved through `PATH` |
-| `GDD_RUN_ROOT` | run/artifact root, the one `gdd.py` exports | `${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs` |
+| `GDD_RUN_ROOT` | run/artifact root, the one `gdd.py` exports | `${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs` |
 | `GDD_RUN_DETACH` | shared runner detach mode; `tmux` needs 3.2a or newer | `auto` |
 | `DSH_RUN_PROFILE` | launcher `--profile` | `headless` |
 | `DSH_PERMISSION_MODE` | app `--permission-mode`; verify the resulting write boundary | `workspace-write` |
