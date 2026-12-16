@@ -292,6 +292,32 @@ class LandQueueLogicTests(unittest.TestCase):
         self.assertEqual(e.merge_commit, "c" * 40)
         self.assertFalse(any("pr-merge-check.py" in str(a) for cmd in seen for a in cmd))
 
+    def test_queued_auto_dry_run_skips_close_and_cleanup(self) -> None:
+        e = lq.QueueEntry(
+            pr=89,
+            worktree=str(self.wt),
+            goal="g89",
+            allow_no_machine_review=True,
+            state="queued_auto",
+            queued_head=HEAD_A,
+        )
+        merged_view = json.dumps({
+            "state": "MERGED",
+            "headRefOid": HEAD_A,
+            "mergeCommit": {"oid": "c" * 40},
+            "autoMergeRequest": None,
+        })
+
+        def fake_run(argv, cwd=None):
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, merged_view, ""
+            raise AssertionError(f"unexpected mutating call during dry-run: {argv}")
+
+        with mock.patch.object(lq, "_run", side_effect=fake_run):
+            outcome, detail = lq.attempt_land_entry(e, dry_run=True)
+        self.assertEqual(outcome, "dry_run")
+        self.assertIn("auto-merge completed cccccccccccc", detail)
+
     def test_classify_merge_check_distinguishes_pending_vs_hard_blocked(self) -> None:
         self.assertEqual(
             lq.classify_merge_check(1, {"reasons": ["checks pending"]}, "")[0],
@@ -620,6 +646,37 @@ class CatchupGitTests(unittest.TestCase):
         self.assertTrue(self.wt.is_dir())
         self.assertEqual(git(self.wt, "rev-parse", "HEAD"), local_head)
         self.assertIn("feat/pr1", git(self.main, "branch", "--list", "feat/pr1"))
+
+    def test_landing_preserves_remote_branch_that_advanced_past_merged_head(self) -> None:
+        merged_head = git(self.wt, "rev-parse", "HEAD")
+        # Another checkout pushes an extra commit onto the remote branch while local worktree stays at merged_head.
+        other = self.tmp / "other"
+        git(self.tmp, "clone", "-q", "-b", "feat/pr1", str(self.bare), str(other))
+        git(other, "config", "user.name", "Test")
+        git(other, "config", "user.email", "test@example.invalid")
+        git(other, "config", "commit.gpgsign", "false")
+        (other / "remote-extra.txt").write_text("do not delete\n", encoding="utf-8")
+        git(other, "add", "remote-extra.txt")
+        git(other, "commit", "-q", "-m", "remote advance")
+        git(other, "push", "-q", "origin", "feat/pr1")
+        advanced_remote_head = git(other, "rev-parse", "HEAD")
+
+        e = lq.QueueEntry(
+            pr=339,
+            worktree=str(self.wt),
+            goal="g339",
+            allow_no_machine_review=True,
+            verified_head=merged_head,
+            gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(merged_head, "4" * 40)),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed", detail)
+        remote_ref = git(self.main, "ls-remote", "--heads", "origin", "feat/pr1")
+        self.assertTrue(remote_ref.startswith(advanced_remote_head), remote_ref)
 
 
 if __name__ == "__main__":

@@ -271,7 +271,17 @@ def _cleanup_merged_branch_and_worktree(entry: QueueEntry, merged_head: str) -> 
     rc_b, b_out, _ = _run(["git", "-C", entry.worktree, "symbolic-ref", "--short", "HEAD"])
     branch = b_out.strip() if rc_b == 0 else ""
     if branch and branch != entry.base_branch:
-        _run(["git", "-C", entry.worktree, "push", entry.remote, "--delete", branch])
+        # Pin remote ref deletion to `merged_head` so a remote branch that advanced
+        # after the merge (from another checkout) is never deleted.
+        _run([
+            "git",
+            "-C",
+            entry.worktree,
+            "push",
+            f"--force-with-lease=refs/heads/{branch}:{merged_head}",
+            entry.remote,
+            f":refs/heads/{branch}",
+        ])
     # Only remove clean linked worktrees (where `.git` is a file pointing at the common gitdir),
     # never the primary checkout (where `.git` is a directory) and never with `--force` so
     # uncommitted changes or untracked files are preserved.
@@ -477,7 +487,7 @@ def _close_merged_pr(
     return "landed", f"merged {merge_oid[:12]}"
 
 
-def _poll_auto_merge(entry: QueueEntry) -> tuple[str, str]:
+def _poll_auto_merge(entry: QueueEntry, *, dry_run: bool = False) -> tuple[str, str]:
     """Confirm completion of a previously queued auto-merge without re-entering the open-PR gate."""
     rc_v, v_out, v_err = _run(
         [
@@ -502,6 +512,8 @@ def _poll_auto_merge(entry: QueueEntry) -> tuple[str, str]:
                 f"PR #{entry.pr} merged at {head[:12]}, expected queued head {entry.queued_head[:12]}",
             )
         merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
+        if dry_run:
+            return "dry_run", f"dry-run auto-merge completed {merge_oid[:12]}"
         return _close_merged_pr(entry, head or (entry.queued_head or ""), merge_oid)
     if state == "CLOSED":
         return "failed", f"PR #{entry.pr} closed without merging"
@@ -529,7 +541,7 @@ def attempt_land_entry(
     """
     validate_entry_preconditions(entry)
     if entry.state == "queued_auto":
-        return _poll_auto_merge(entry)
+        return _poll_auto_merge(entry, dry_run=dry_run)
 
     status, detail = catchup_worktree(entry.worktree, entry.remote, entry.base_branch)
     if status == "manual":
