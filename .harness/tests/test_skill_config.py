@@ -26,7 +26,7 @@ spec.loader.exec_module(sc)
 
 
 def make_temp_root() -> Path:
-    return Path(tempfile.mkdtemp(prefix="hoa-skill-config-"))
+    return Path(tempfile.mkdtemp(prefix="hoa-skill-config-")).resolve()
 
 
 def write_skills_file(root: Path, filename: str, text: str, *, encoding: str = "utf-8") -> Path:
