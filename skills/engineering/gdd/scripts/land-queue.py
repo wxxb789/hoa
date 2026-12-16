@@ -225,7 +225,7 @@ def _confirm_pr_merged(
     *,
     delays: tuple[float, ...] = MERGE_CONFIRM_DELAYS_S,
 ) -> tuple[bool, dict | None, str]:
-    """Re-query `gh pr view --json state,mergeCommit` with bounded backoff for eventual consistency.
+    """Re-query `gh pr view --json state,mergeCommit,headRefOid` with bounded backoff.
 
     Returns (is_merged, payload, detail).
     """
@@ -235,7 +235,7 @@ def _confirm_pr_merged(
         if delay > 0:
             time.sleep(delay)
         rc_v, v_out, v_err = _run(
-            ["gh", "pr", "view", str(entry.pr), "--json", "state,mergeCommit"],
+            ["gh", "pr", "view", str(entry.pr), "--json", "state,mergeCommit,headRefOid"],
             cwd=entry.worktree,
         )
         if rc_v != 0:
@@ -254,10 +254,19 @@ def _confirm_pr_merged(
     return False, last_payload, last_detail or "no response"
 
 
-def _cleanup_merged_branch_and_worktree(entry: QueueEntry) -> None:
-    """Best-effort local/remote branch and linked-worktree cleanup after confirming MERGED."""
+def _cleanup_merged_branch_and_worktree(entry: QueueEntry, merged_head: str) -> None:
+    """Best-effort local/remote branch and linked-worktree cleanup after confirming MERGED.
+
+    Only deletes when local HEAD matches `merged_head` and `git worktree remove` succeeds cleanly
+    (no `--force`), preserving any uncommitted work or post-merge local commits.
+    """
     wt = Path(entry.worktree)
     if not ((wt / ".git").is_file() or (wt / ".git").is_dir()):
+        return
+    if not merged_head:
+        return
+    rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
+    if rc_h != 0 or head_out.strip() != merged_head:
         return
     rc_b, b_out, _ = _run(["git", "-C", entry.worktree, "symbolic-ref", "--short", "HEAD"])
     branch = b_out.strip() if rc_b == 0 else ""
@@ -436,7 +445,13 @@ def classify_merge_check(rc: int, payload: dict | None, raw_out: str) -> tuple[s
     return "blocked", reason_text
 
 
-def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str) -> tuple[str, str]:
+def _close_merged_pr(
+    entry: QueueEntry,
+    head_sha: str,
+    merge_oid: str,
+    *,
+    cleanup: bool = True,
+) -> tuple[str, str]:
     entry.merge_commit = merge_oid
     rc_c, c_out, c_err = _run(
         [
@@ -457,7 +472,8 @@ def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str) -> tuple[
     )
     if rc_c != 0:
         return "failed", f"merged {merge_oid[:12]} but gdd close failed: {(c_err or c_out).strip()}"
-    _cleanup_merged_branch_and_worktree(entry)
+    if cleanup:
+        _cleanup_merged_branch_and_worktree(entry, head_sha)
     return "landed", f"merged {merge_oid[:12]}"
 
 
@@ -522,11 +538,24 @@ def attempt_land_entry(
         merged, view, _ = _confirm_pr_merged(entry, delays=(0.0, 1.0))
         if merged and isinstance(view, dict):
             rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
-            head_sha = head_out.strip() if rc_h == 0 else (entry.reviewed_head or "")
+            local_head = head_out.strip() if rc_h == 0 else ""
+            merged_head = view.get("headRefOid") or ""
             merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
             if dry_run:
                 return "dry_run", f"dry-run already merged {merge_oid[:12]}"
-            return _close_merged_pr(entry, head_sha, merge_oid)
+            if merged_head and local_head and local_head != merged_head:
+                return (
+                    "manual",
+                    f"PR #{entry.pr} merged at {merged_head[:12]}, but local worktree HEAD is "
+                    f"{local_head[:12]}; preserving worktree and branch",
+                )
+            recorded_head = merged_head or local_head or (entry.reviewed_head or "")
+            return _close_merged_pr(
+                entry,
+                recorded_head,
+                merge_oid,
+                cleanup=bool(merged_head and local_head == merged_head),
+            )
         return "manual", detail
 
     rc, head_out, err = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
@@ -654,6 +683,13 @@ def attempt_land_entry(
     # state=OPEN on the first read; always reconcile with short bounded backoff.
     merged, view, confirm_detail = _confirm_pr_merged(entry)
     if merged and isinstance(view, dict):
+        merged_head = view.get("headRefOid") or ""
+        if merged_head and merged_head != head_sha:
+            return (
+                "manual",
+                f"PR #{entry.pr} merged at {merged_head[:12]}, expected {head_sha[:12]}; "
+                "preserving worktree and branch",
+            )
         merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
         return _close_merged_pr(entry, head_sha, merge_oid)
     if rc_m != 0:
