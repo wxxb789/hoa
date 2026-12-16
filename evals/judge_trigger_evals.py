@@ -310,7 +310,7 @@ def record_baseline(record: dict, *, path=None, force: bool = False) -> Path:
     handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=".baseline-",
                                          suffix=".tmp")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)
         os.replace(temporary, target)
     except BaseException:
