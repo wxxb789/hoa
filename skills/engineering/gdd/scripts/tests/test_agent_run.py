@@ -189,7 +189,55 @@ class AutoGCTests(RunnerCase):
             self.assertTrue(slug.exists() and refresh.exists())
         self.gc(GDD_RUN_MAX_MB="0.0001")
         self.assertFalse(slug.exists() or refresh.exists())
-        self.assertTrue((root / "busy.start.lock").is_file() and (root / ".gc.lock").is_file())
+        # After slug is retired and busy.start.lock is past cutoff (real mtime < self.now - 7d),
+        # busy.start.lock is reaped while .gc.lock stays.
+        self.assertFalse((root / "busy.start.lock").exists())
+        self.assertTrue((root / ".gc.lock").is_file())
+
+    def test_gc_reaps_stale_start_locks_and_preserves_active_and_recent_locks(self):
+        root = Path(self.root)
+        root.mkdir(parents=True, exist_ok=True)
+        old_ts = self.now - 10 * 86400
+        recent_ts = self.now - 1 * 86400
+
+        def make_lock(name, ts):
+            lock = root / f"{name}.start.lock"
+            lock.touch()
+            os.utime(lock, (ts, ts))
+            return lock
+
+        # 1. Orphan lock (no owning run dir) past retention -> reaped even when run store is under budget.
+        orphan = make_lock("orphan-run", old_ts)
+        # 2. Finalized run past retention -> its lock is also reaped.
+        self.old_run("finalized-run", age=10, size=100)
+        finalized_lock = make_lock("finalized-run", old_ts)
+        # 3. Unfinalized / active run -> lock MUST be preserved even if lock mtime is old.
+        self.old_run("active-run", age=10, state="running", marker=False, size=100)
+        active_lock = make_lock("active-run", old_ts)
+        # 4. Live PID run (finalized marker exists but PID is still alive) -> lock MUST be preserved.
+        self.old_run("live-pid", age=10, pid=os.getpid(), size=100)
+        live_pid_lock = make_lock("live-pid", old_ts)
+        # 5. Recent lock within retention window -> preserved to avoid racing in-flight starts.
+        recent_lock = make_lock("recent-start", recent_ts)
+        # 6. Contended flock holder -> MUST be preserved even if old and no run dir exists.
+        held_lock = make_lock("held-flock", old_ts)
+
+        with held_lock.open("r+b") as handle:
+            self.assertTrue(gdd_process.try_file_lock(handle))
+            self.gc()
+            self.assertFalse(orphan.exists())
+            self.assertFalse(finalized_lock.exists())
+            self.assertTrue(active_lock.is_file())
+            self.assertTrue(live_pid_lock.is_file())
+            self.assertTrue(recent_lock.is_file())
+            self.assertTrue(held_lock.is_file())
+
+        # Once flock is released, the stale orphan lock is reaped on the next GC pass.
+        self.gc()
+        self.assertFalse(held_lock.exists())
+        self.assertTrue(active_lock.is_file())
+        self.assertTrue(live_pid_lock.is_file())
+        self.assertTrue(recent_lock.is_file())
 
     def test_config_settings_and_cooldown(self):
         config = Path(self.env["XDG_CONFIG_HOME"], "hoa", "skills.toml")

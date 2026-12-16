@@ -27,3 +27,11 @@ proof; a local pass proves nothing about the other platforms.
   emit relative segments that fold into an invalid drive-prefixed path. On Linux CI runners, host
   paths like `/bin/true` can be symlinks that fail `ELOOP` checks even when local WSL passes. Copy
   test fixtures into `t.TempDir()` and verify drive/symlink handling explicitly.
+- **`ubuntu-26.04` uutils `/usr/bin/test` ignores POSIX ACLs.** Runners using Rust/uutils coreutils
+  can disagree with GNU coreutils on ACL permission checks (`test -r`/`-w`/`-x`). When targeting
+  that environment locally, never brief a worker to use a nonexistent local WSL distro — name the
+  exact container image or chroot mechanism that reproduces the runner's coreutils.
+- **Setgid (`2770`) directories force GID inheritance on newly created files.** A regular file
+  created inside a `2770` directory unconditionally inherits the directory's group ID rather than
+  the process's primary GID; asserting `stat.Gid == creator_uid_gid` without an explicit `chgrp` is
+  a fixture defect, not a product bug.

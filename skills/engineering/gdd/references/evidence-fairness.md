@@ -99,3 +99,24 @@ silently-narrowed guarantee.
   policy heuristic rather than a proof.
 - **Derive audit file lists from the tree.** Build audit target sets from `git ls-files` minus
   explicit exclusions instead of hand-enumerating files, which silently misses newly added paths.
+- **Config-gate false-greens: UTF-8 BOM and quoting/whitespace equivalence.** Hand-rolled text
+  scanners exit 0 on a leading UTF-8 BOM (`EF BB BF`, because `encoding="utf-8"` preserves `U+FEFF`
+  and breaks literal key matches) and on equivalent syntax (`"registries"` vs `registries`, or
+  multi-space `"subject"  =>`). Decode with `utf-8-sig`, parse with a real parser, and ship
+  adversarial BOM and quote/whitespace fixtures in every gate's self-test.
+- **Hashed evidence records must be status-free, non-self-referential, and hashed post-write.**
+  Never embed mutable status text (such as "binding pending") or a record's own digest inside the
+  hashed bytes; compute SHA-256 over the final post-write frozen bytes. Editing an evidence
+  collector or witness script voids all prior receipts produced by the old collector — re-collect
+  before citing them.
+- **Published reproduction commands must allocate their own scratch directory.** Never publish a
+  repro snippet that takes a caller directory and runs `rm -rf "$1"`; create an isolated temp dir
+  with `mktemp -d` inside the command and clean only that handle.
+- **Preserve clause granularity, phase-level failure attribution, and privilege scope.**
+  - Never collapse multiple acceptance clauses into one summary sentence; map each clause to its own
+    check and verdict.
+  - Attribute acceptance failures by the **failing phase** in the run log, not the test row's name
+    (a setup timeout never reached the row's named assertion).
+  - Privilege-dependent mutant pins (for example assertions that only discriminate under `root`)
+    must declare which CI job and user (`root` vs non-root) reddens them so non-root runs do not
+    provide a hollow green.

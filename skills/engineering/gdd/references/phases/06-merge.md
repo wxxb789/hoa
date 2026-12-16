@@ -135,17 +135,21 @@ When multiple PRs are ready to land against the same base branch, serialize them
 `scripts/land-queue.py` (`enqueue`, `status`, `drain [--once] [--dry-run] [--auto]`) instead of
 racing parallel merges:
 
-- `enqueue` validates preconditions up front (worktree exists, review report is non-empty and free
-  of raw `\uXXXX` escapes, `model`/`provider`, full 40-hex `--reviewed-head`, and explicit
-  `--findings true|false` when a report is attached, plus `--gate` / `GDD_GATES` or pre-verified
-  `--gates-rc` bound to `--verified-head`).
+- `enqueue` validates preconditions up front (`--worktree` matches a registered root in
+  `git worktree list --porcelain`, review report is non-empty and free of raw `\uXXXX` escapes,
+  `model`/`provider`, full 40-hex `--reviewed-head`, and explicit `--findings true|false` when a
+  report is attached, plus `--gate` / `GDD_GATES` or pre-verified `--gates-rc` bound to
+  `--verified-head`).
 - `drain` catches up a behind PR onto `origin/<base>` only when the PR's own non-blank diff lines
   per touched file remain identical, refuses to stamp an attached report onto a moved HEAD
   (marking `manual` for fresh review), runs the configured local gates on the final HEAD (never
   fabricating `--gates-rc 0`), verifies `pr-merge-check.py --json`, squash-merges pinned to the
-  verified head, and runs `gdd.py close`. Under `--auto`, `queued_auto` entries poll live PR state
-  to confirm `MERGED` and close the goal. `--dry-run` never mutates persisted queue state, and
-  updates are lock-serialized and reconciled against the latest queue file.
+  verified head, and runs `gdd.py close`. On merge error or catch-up diff mismatch, it re-queries
+  `gh pr view --json state,mergeCommit` with bounded backoff so PRs already committed on GitHub
+  still close cleanly and remove their remote branch and linked worktree. Under `--auto`,
+  `queued_auto` entries poll live PR state to confirm `MERGED` and close the goal. `--dry-run`
+  never mutates persisted queue state, and updates are lock-serialized and reconciled against the
+  latest queue file.
 - A PR whose checks stay pending for 3 attempts holds the lane exclusively (starvation guard); a
   hard-blocked PR increments `blocked_attempts` without resetting and escalates to `blocked` after
   3 attempts.
@@ -167,3 +171,14 @@ racing parallel merges:
   marker text inside it reads as a malformed marker: it shadows older clean evidence and blocks — and
   the no-review opt-out cannot override it. Refer to the marker in prose ("the machine-review evidence
   comment") and never reproduce its literal text in a comment on the PR.
+- **`git apply -3` and union merges can silently drop reviewed hunks.** When `main` advances,
+  `git apply -3` can report conflicts resolved while leaving `main`'s bytes intact and dropping
+  reviewed changes. Always inspect and verify the exact `git diff` against the base before committing
+  and pushing any catch-up or conflict resolution.
+- **`CONFLICTING` PRs get zero CI merge-ref runs.** GitHub skips `pull_request` merge-ref workflows
+  while a PR has conflicts, so an unmonitored PR sits silently unchecked. After every landing, run
+  `gh pr list --json number,mergeable` and rebase any `CONFLICTING` PR immediately.
+- **Verify tree identity across squash merges.** When checking that a squash merge preserved the
+  verified head, compare `git diff <verified-head> <merge-commit>` against the exact diffs of the
+  intervening landings on `main` (tree identity modulo intervening landings' diffs) — never assume
+  identical content from commit subjects or a clean merge exit code.
