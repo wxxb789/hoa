@@ -241,7 +241,9 @@ def attributable_lineage(run_dir, goal):
 
 def resolve_base_ref(path, explicit=None):
     """Resolve remote base ref: explicit flag -> GDD_BASE_BRANCH -> config -> origin/HEAD -> origin/main."""
-    branch = skill_config.resolve("gdd", "GDD_BASE_BRANCH", flag=explicit, default=None, repo_root=path)
+    branch = skill_config.resolve(
+        "gdd", "GDD_BASE_BRANCH", flag=explicit, default=None, repo_root=path, allow_repo=False
+    )
     if branch:
         return f"origin/{branch.strip()}"
     ok, out, _ = run(["git", "-C", path, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])

@@ -124,9 +124,11 @@ hoa() { uvx --from git+https://github.com/wxxb789/hoa hoa "$@"; }
 Use [references/configuration.md](references/configuration.md) for the generic
 skill-local pattern; `hoa hillclimb` resolves through `hoa_cli.config` with the
 `HOA_` names below. After the skill-specific lookup (`HOA_RUBRIC_TUNE_*`, then
-`[rubric-tune]` in `<repo>/.hoa/skills.{toml,json,yaml,yml}` or `$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`), each unset key falls back to
+`[rubric-tune]` in `$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`), each unset key falls back to
 `HOA_RUBRIC_JUDGE_*`, then `HOA_DECISION_*` and
 `$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}`. Other skills' sections are not read.
+Endpoint, credential, model, effort, and rate/worker keys are strictly operator-only and rejected
+if placed in `<repo>/.hoa/skills.*`.
 Skill-scoped `provider`, base URL, model, API, effort, and worker values always win
 over a provider default. The provider default outranks shared `HOA_DECISION_*` /
 `decision.{toml,json,yaml,yml}` values, except a shared value from the provider's own or a

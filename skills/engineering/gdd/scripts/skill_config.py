@@ -47,36 +47,16 @@ SKILLS_STEM = "skills"
 SUPPORTED_EXTENSIONS = (".toml", ".json", ".yaml", ".yml")
 DEFAULT_EXTENSION = ".toml"
 
-# Security trust boundary: keys that control host execution, merge gates,
-# state/path escapes, credentials, or endpoint routing are operator-only and
-# MUST NOT be overridden by untrusted repository `.hoa/skills.*` files.
-REPO_FORBIDDEN_KEYS = frozenset({
-    # Endpoint & credential keys (prevent API-key exfiltration / SSRF)
-    "api",
-    "api_key",
-    "base_url",
-    "provider",
-    # GDD merge gates, launchers, binaries, templates, guidance, state & path roots
-    "agent_cmd",
-    "gates",
-    "hoa_orca_bin",
-    "land_queue",
-    "launcher",
-    "orca_bin",
-    "run_plan_defaults",
-    "run_root",
-    "skills_root",
-    "state_file",
-    "task_root",
-    "templates",
-    "worker_guidance_file",
-    "worktree_scope",
-    # spin-breaker external command execution & path escape
-    "artifacts_dir",
-    "external_cmd",
-    "external_timeout",
-    "repo_root",
-})
+# Security trust boundary (fail-closed allowlist): repository `.hoa/skills.*`
+# is untrusted project metadata and may ONLY supply explicitly vetted,
+# non-executable, repo-contained layout keys listed here per skill. Every other
+# key (execution, gates, launchers, templates, skills, base_branch, GC budgets,
+# agents/models/profiles/thinking, endpoints, credentials, state/path roots,
+# or unknown keys) is operator-only and MUST live in user `hoa/skills.*` or env.
+REPO_ALLOWED_KEYS: dict[str, frozenset[str]] = {
+    "gdd": frozenset({"goal_glob"}),
+    "spin-breaker": frozenset({"parking_bundle"}),
+}
 
 _ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
@@ -128,10 +108,13 @@ def _canonical_short_key(skill: str, key: str) -> str:
     return upper_key.lower()
 
 
-def is_repo_forbidden_key(skill: str, key: str) -> bool:
-    """Return True if ``(skill, key)`` is operator-only and forbidden in repo `.hoa/skills.*`."""
+def is_repo_allowed_key(skill: str, key: str) -> bool:
+    """Return True ONLY if ``(skill, key)`` is explicitly allowlisted for repo `.hoa/skills.*`."""
+    allowed = REPO_ALLOWED_KEYS.get(skill)
+    if not allowed:
+        return False
     short = _canonical_short_key(skill, key)
-    return short in REPO_FORBIDDEN_KEYS or _big_snake(key).lower() in REPO_FORBIDDEN_KEYS
+    return short in allowed
 
 
 def env_name(skill: str, key: str) -> str:
@@ -539,12 +522,20 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
 
 
 def _validate_repo_section(section: Mapping[str, str], skill: str, path: Path) -> None:
-    """Reject operator-only security/execution/credential keys in repo `.hoa/skills.*`."""
+    """Fail closed: reject any key in repo `.hoa/skills.*` not on REPO_ALLOWED_KEYS."""
+    allowed = REPO_ALLOWED_KEYS.get(skill, frozenset())
     for key in section:
-        if is_repo_forbidden_key(skill, key):
+        if not is_repo_allowed_key(skill, key):
+            allowed_hint = (
+                f" (allowed repo keys for [{skill}]: {', '.join(sorted(allowed))})"
+                if allowed
+                else f" (no keys are repo-overridable for [{skill}])"
+            )
             raise ConfigError(
                 f"{path}: key {key!r} in section [{skill}] is operator-only and not allowed in "
-                f"repository {REPO_CONFIG_DIR}/skills.* (configure it in user hoa/skills.* or env)"
+                f"repository {REPO_CONFIG_DIR}/skills.*{allowed_hint}; configure operator, "
+                f"execution, gate, credential, state, and budget settings in user "
+                f"hoa/skills.* or env"
             )
 
 
@@ -609,7 +600,7 @@ def explain(
     default=None,
     root=None,
     repo_root=None,
-    allow_repo=True,
+    allow_repo=False,
 ) -> Resolved:
     """Resolve one key and report which step supplied it."""
     _validate_skill(skill)
@@ -623,7 +614,7 @@ def explain(
     if _supplied(value):
         return Resolved(str(value), "env", name)
 
-    repo_allowed = allow_repo and not is_repo_forbidden_key(skill, key)
+    repo_allowed = allow_repo and is_repo_allowed_key(skill, key)
     effective_repo = (
         None
         if repo_root is False
@@ -666,7 +657,7 @@ def resolve(
     default=None,
     root=None,
     repo_root=None,
-    allow_repo=True,
+    allow_repo=False,
 ):
     """The value for one key: flag -> env -> repo .hoa/skills.* -> user hoa/skills.* -> default."""
     return explain(
@@ -713,6 +704,7 @@ def main(argv=None) -> int:
             default=args.default,
             root=args.root,
             repo_root=args.repo_root,
+            allow_repo=True,
         )
     except ConfigError as error:
         print(f"skill_config: {error}", file=sys.stderr)

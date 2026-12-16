@@ -24,10 +24,10 @@ DEFAULT_API = "decisions"
 DEFAULT_EFFORT = "low"
 DEFAULT_WORKERS = "6"
 DEFAULT_MAX_RPS = "4"
-# Security trust boundary: endpoint routing and credential keys MUST NOT be
-# supplied by untrusted repository `.hoa/skills.*` files (prevents API-key
-# exfiltration to attacker-controlled base_url / provider redirection).
-REPO_FORBIDDEN_KEYS = frozenset({"api", "api_key", "base_url", "provider"})
+# Security trust boundary (fail-closed allowlist): endpoint routing, credentials,
+# model selection, effort, and rate/concurrency budgets are strictly operator-only
+# and MUST NOT be supplied by untrusted repository `.hoa/skills.*` files.
+REPO_ALLOWED_KEYS: dict[str, frozenset[str]] = {}
 (
     _RANK_FLAG,
     _RANK_SKILL_ENV,
@@ -132,10 +132,12 @@ def _canonical_short_key(skill: str, key: str) -> str:
     return upper_key.lower()
 
 
-def is_repo_forbidden_key(skill: str, key: str) -> bool:
-    """Return True when ``(skill, key)`` is operator-only and forbidden in repo `.hoa/skills.*`."""
-    short = _canonical_short_key(skill, key)
-    return short in REPO_FORBIDDEN_KEYS or _big_snake(key).lower() in REPO_FORBIDDEN_KEYS
+def is_repo_allowed_key(skill: str, key: str) -> bool:
+    """Return True ONLY when ``(skill, key)`` is explicitly allowlisted for repo `.hoa/skills.*`."""
+    allowed = REPO_ALLOWED_KEYS.get(skill)
+    if not allowed:
+        return False
+    return _canonical_short_key(skill, key) in allowed
 
 
 def env_name(skill: str, key: str) -> str:
@@ -497,13 +499,20 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
 
 
 def _validate_repo_section(section: Mapping[str, str], skill: str, path: Path) -> None:
-    """Reject endpoint-routing and credential keys in repo `.hoa/skills.*`."""
+    """Fail closed: reject any key in repo `.hoa/skills.*` not on REPO_ALLOWED_KEYS."""
+    allowed = REPO_ALLOWED_KEYS.get(skill, frozenset())
     for key in section:
-        if is_repo_forbidden_key(skill, key):
+        if not is_repo_allowed_key(skill, key):
+            allowed_hint = (
+                f" (allowed repo keys for [{skill}]: {', '.join(sorted(allowed))})"
+                if allowed
+                else f" (no endpoint/budget keys are repo-overridable for [{skill}])"
+            )
             raise ConfigError(
                 f"{path}: key {key!r} in section [{skill}] is operator-only and not allowed in "
-                f"repository {REPO_CONFIG_DIR}/skills.* (configure it in user hoa/skills.*, "
-                f"hoa/decision.*, or env)"
+                f"repository {REPO_CONFIG_DIR}/skills.*{allowed_hint}; configure endpoint, "
+                f"credential, model, effort, and rate/worker settings in user hoa/skills.*, "
+                f"hoa/decision.*, or env"
             )
 
 
@@ -600,7 +609,7 @@ def _resolve(
             section = configs.read_skills(repo_cfg).get(skill)
             if section is not None:
                 _validate_repo_section(section, skill, repo_cfg)
-                if not is_repo_forbidden_key(skill, key):
+                if is_repo_allowed_key(skill, key):
                     hit, value = _lookup_section_key(section, skill, key, repo_cfg)
                     if hit and _supplied(value):
                         return Resolved(value, "config", str(repo_cfg), _RANK_REPO_SKILL_CONFIG)

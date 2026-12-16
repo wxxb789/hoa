@@ -16,8 +16,9 @@ outside it; candidates in `unfettered-skills/` are unconstrained until promoted.
   `workspace.{toml,json,yaml,yml}` and `decision.{toml,json,yaml,yml}`. Multiple formats for the
   same stem in the same directory fail fast with `ConfigError`. Repo-level metadata lives under
   `<repo>/.hoa/` (`.hoa/hygiene-allow`, optional `.hoa/skills.{toml,json,yaml,yml}` for safe
-  non-executable project settings; operator-only gate, launcher, command, state/path, endpoint, and
-  credential keys are rejected with `ConfigError`). Runtime state defaults under
+  non-executable, repo-contained layout keys on a strict fail-closed allowlist — `goal_glob` for
+  `gdd`, `parking_bundle` for `spin-breaker`; every other key is operator-only and rejected with
+  `ConfigError`). Runtime state defaults under
   `${XDG_STATE_HOME:-~/.local/state}/hoa/` (e.g. `hoa/gdd/`). Zero `~/.config/<skill>/config.yaml`
   or `.hoa-hygiene-allow` shims. Document every key and its default inside the skill.
 - **Prefer the capability to the tool.** When a step needs a launcher, a review bot or a scheduler,

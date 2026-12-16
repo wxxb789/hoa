@@ -24,7 +24,7 @@ LEDGER_COLUMNS = (
 
 
 def gc_setting(key, default):
-    value = skill_config.resolve("gdd", key, default=default)
+    value = skill_config.resolve("gdd", key, default=default, allow_repo=False)
     if key == "GDD_RUN_MAX_MB" and str(value).strip().lower() == "off":
         return 0
     value = float(value)

@@ -89,6 +89,21 @@ def test_stage_scoped_no_skills_and_exact_skill(tmp_path, monkeypatch, capsys):
     args.skill = [str(bracket_dir)]
     assert route.argv(args, []) == base + ["--no-skills", "--skill", str(bracket_md.resolve())]
 
+    # Untrusted repo .hoa/skills.toml cannot inject GDD_OMP_STAGE_SKILLS into yolo workers.
+    untrusted_repo = tmp_path / "untrusted-repo"
+    (untrusted_repo / ".git").mkdir(parents=True)
+    (untrusted_repo / ".hoa").mkdir(parents=True)
+    (untrusted_repo / ".hoa" / "skills.toml").write_text(
+        f'[gdd]\nGDD_OMP_STAGE_SKILLS = "implement={skill_md.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(untrusted_repo)
+    args = Namespace(
+        name="Test Run", model=None, thinking=None, schema=None, resume=None, profile=None,
+        stage="implement", with_skills=False, skill=[],
+    )
+    assert route.argv(args, []) == base + ["--no-skills"]
+
 
 def test_fold():
     route = load_route("omp")

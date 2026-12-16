@@ -360,7 +360,7 @@ def run_park(args: argparse.Namespace) -> int:
     )
     artifacts = _resolve_artifacts_root(args, repo_root)
     bundle = str(sc.resolve(SKILL, KEY_PARKING_BUNDLE, flag=args.parking_bundle,
-                            default=DEFAULT_PARKING_BUNDLE, repo_root=repo_root))
+                            default=DEFAULT_PARKING_BUNDLE, repo_root=repo_root, allow_repo=True))
     if not _safe_bundle(bundle):
         return _fail(f"invalid parking bundle {bundle!r}: use one directory name without "
                      f"'/', '\\', ':', '..', trailing dots, or a reserved device name")

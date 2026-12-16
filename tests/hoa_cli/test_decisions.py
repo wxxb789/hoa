@@ -196,21 +196,22 @@ class DecisionsBackendTests(unittest.TestCase):
 
     def test_cloud_endpoints_require_a_key_and_loopback_does_not(self):
         endpoint = resolve_endpoint("rubric-judge", flag_base_url=f"http://127.0.0.1:{self.port}/v1",
-                                    flag_model="fixture", env={})
+                                    flag_model="fixture", env={}, repo_root=False)
         self.assertIsNone(endpoint.api_key)
         with self.assertRaisesRegex(ConfigError, "HOA_RUBRIC_JUDGE_API_KEY"):
-            resolve_endpoint("rubric-judge", flag_base_url="https://example.test/v1", flag_model="fixture", env={})
+            resolve_endpoint("rubric-judge", flag_base_url="https://example.test/v1", flag_model="fixture",
+                             env={}, repo_root=False)
         with self.assertRaisesRegex(ConfigError, "OPENAI_API_KEY"):
-            resolve_endpoint("rubric-judge", flag_provider="openai", env={})
+            resolve_endpoint("rubric-judge", flag_provider="openai", env={}, repo_root=False)
         endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
-                                    env={"OPENAI_API_KEY": "provider-key"})
+                                    env={"OPENAI_API_KEY": "provider-key"}, repo_root=False)
         self.assertEqual((endpoint.api_key, endpoint.api, endpoint.model),
                          ("provider-key", "decisions", "gpt-6-luna"))
         self.assertNotIn("provider-key", repr(endpoint))
 
     def test_provider_defaults_and_explicit_overrides(self):
         env = {"OPENAI_API_KEY": "provider-key"}
-        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai", env=env)
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="openai", env=env, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.api, endpoint.model, endpoint.api_key),
                          ("https://api.openai.com/v1", "decisions", "gpt-6-luna", "provider-key"))
         self.assertEqual(endpoint.sources["base_url"].source, "provider")
@@ -218,51 +219,57 @@ class DecisionsBackendTests(unittest.TestCase):
 
         endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
                                     flag_base_url="https://override.test/v1", flag_api="chat-completions",
-                                    flag_model="override-model", flag_api_key="explicit-key", env=env)
+                                    flag_model="override-model", flag_api_key="explicit-key", env=env,
+                                    repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.api, endpoint.model, endpoint.api_key),
                          ("https://override.test/v1", "chat-completions", "override-model", "explicit-key"))
         self.assertEqual(endpoint.sources["api_key"].source, "flag")
 
-        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini", env={"GOOGLE_API_KEY": "google-key"})
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
+                                    env={"GOOGLE_API_KEY": "google-key"}, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.api, endpoint.model),
                          ("https://generativelanguage.googleapis.com/v1beta",
                           "gemini-decisions", "gemini-decision-1"))
-        endpoint = resolve_endpoint("rubric-judge", flag_provider="typesafe", env={"TYPESAFE_API_KEY": "ts-key"})
+        endpoint = resolve_endpoint("rubric-judge", flag_provider="typesafe",
+                                    env={"TYPESAFE_API_KEY": "ts-key"}, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.api, endpoint.model),
                          ("https://api.typesafe.ai/v1", "systemone", "jev-latest"))
         with self.assertRaisesRegex(ConfigError, "provider must be one of"):
-            resolve_endpoint("rubric-judge", flag_provider="nope", env=env)
+            resolve_endpoint("rubric-judge", flag_provider="nope", env=env, repo_root=False)
         with self.assertRaisesRegex(ConfigError, "HOA_RUBRIC_JUDGE_API_KEY"):
             resolve_endpoint("rubric-judge", flag_provider="openai",
-                             flag_base_url="https://proxy.example/v1", flag_model="proxy-model", env=env)
+                             flag_base_url="https://proxy.example/v1", flag_model="proxy-model",
+                             env=env, repo_root=False)
 
     def test_shared_decision_scope_and_skill_fallbacks(self):
         shared = self.root / "hoa" / "decision.toml"
         shared.parent.mkdir(parents=True)
         shared.write_text('base_url = "http://127.0.0.1:9/v1"\nmodel = "shared-model"\n', encoding="utf-8")
-        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["model"].detail),
                          ("http://127.0.0.1:9/v1", "shared-model", str(shared)))
         endpoint = resolve_endpoint("rubric-judge",
                                     env={"HOA_DECISION_BASE_URL": "http://127.0.0.1:6/v1",
-                                         "HOA_DECISION_MODEL": "shared-env-model"}, root=self.root)
+                                         "HOA_DECISION_MODEL": "shared-env-model"}, root=self.root,
+                                    repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["model"].detail),
                          ("http://127.0.0.1:6/v1", "shared-env-model", "HOA_DECISION_MODEL"))
         endpoint = resolve_endpoint("rubric-tune",
                                     env={"HOA_RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:8/v1",
                                          "HOA_RUBRIC_JUDGE_MODEL": "judge-model"}, root=self.root,
-                                    fallback_prefixes=("HOA_RUBRIC_JUDGE",))
+                                    fallback_prefixes=("HOA_RUBRIC_JUDGE",), repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model), ("http://127.0.0.1:8/v1", "judge-model"))
         endpoint = resolve_endpoint("hoa-practice-mine",
                                     env={"HOA_PRACTICE_MINE_BASE_URL": "http://127.0.0.1:7/v1",
                                          "HOA_PRACTICE_MINE_MODEL": "mine-model",
                                          "HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
-                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root, shared=False)
+                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root,
+                                    shared=False, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model), ("http://127.0.0.1:7/v1", "mine-model"))
         with self.assertRaises(EndpointNotConfigured):
             resolve_endpoint("hoa-practice-mine", env={"HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
                                                        "HOA_DECISION_MODEL": "shared-model"},
-                             root=self.root, shared=False)
+                             root=self.root, shared=False, repo_root=False)
         self.assertEqual(config.env_name("hoa-practice-mine", "base_url"), "HOA_PRACTICE_MINE_BASE_URL")
         self.assertEqual(config.env_name("evals", "base_url"), "HOA_EVALS_BASE_URL")
 
@@ -281,52 +288,53 @@ class DecisionsBackendTests(unittest.TestCase):
         endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
                                     env={"GEMINI_API_KEY": "gemini-key",
                                          "HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
-                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root)
+                                         "HOA_DECISION_MODEL": "shared-model"}, root=self.root,
+                                    repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.api, endpoint.api_key),
                          ("https://generativelanguage.googleapis.com/v1beta",
                           "gemini-decision-1", "gemini-decisions", "gemini-key"))
         self.assertEqual(endpoint.sources["base_url"].source, "provider")
         endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
                                     flag_base_url="http://127.0.0.1:5/v1",
-                                    env={"GEMINI_API_KEY": "gemini-key"}, root=self.root)
+                                    env={"GEMINI_API_KEY": "gemini-key"}, root=self.root, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.api_key), ("http://127.0.0.1:5/v1", None))
         self.assertEqual(endpoint.sources["base_url"].source, "flag")
         self.assertEqual(endpoint.sources["api_key"].source, "none")
         with self.assertRaisesRegex(ConfigError, "HOA_RUBRIC_JUDGE_API_KEY"):
             resolve_endpoint("rubric-judge", flag_provider="gemini",
                              flag_base_url="https://proxy.example/v1", flag_model="proxy-model",
-                             env={"GEMINI_API_KEY": "gemini-key"}, root=self.root)
+                             env={"GEMINI_API_KEY": "gemini-key"}, root=self.root, repo_root=False)
         with self.assertRaises(ConfigError):
             resolve_endpoint("rubric-judge", flag_provider="gemini",
-                             env={"HOA_DECISION_API_KEY": "shared-key"}, root=self.root)
+                             env={"HOA_DECISION_API_KEY": "shared-key"}, root=self.root, repo_root=False)
         shared.write_text('provider = "openai"\nbase_url = "http://127.0.0.1:4/v1"\nmodel = "file-model"\n',
                           encoding="utf-8")
-        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["base_url"].source),
                          ("http://127.0.0.1:4/v1", "file-model", "config"))
         shared.write_text('provider = "openai"\napi_key = "shared-file-key"\n', encoding="utf-8")
-        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.api_key), ("https://api.openai.com/v1", "shared-file-key"))
         shared.write_text('provider = "openai"\napi_key = "shared-file-key"\nbase_url = "https://gw.example/v1"\n',
                           encoding="utf-8")
-        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
+        endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.api_key, endpoint.sources["base_url"].source),
                          ("https://gw.example/v1", "shared-file-key", "config"))
         shared.write_text('base_url = "http://127.0.0.1:9/v1"\nmodel = "shared-model"\n', encoding="utf-8")
         endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
                                     env={"HOA_RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:1/v1",
                                          "HOA_RUBRIC_JUDGE_MODEL": "skill-model",
-                                         "OPENAI_API_KEY": "provider-key"}, root=self.root)
+                                         "OPENAI_API_KEY": "provider-key"}, root=self.root, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.api_key),
                          ("http://127.0.0.1:1/v1", "skill-model", None))
         endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
                                     env={"HOA_RUBRIC_JUDGE_API_KEY": "skill-key",
-                                         "GEMINI_API_KEY": "gemini-key"}, root=self.root)
+                                         "GEMINI_API_KEY": "gemini-key"}, root=self.root, repo_root=False)
         self.assertEqual(endpoint.api_key, "skill-key")
         endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
                                     env={"OPENAI_API_KEY": "provider-key",
                                          "HOA_RUBRIC_JUDGE_WORKERS": "7",
-                                         "HOA_RUBRIC_JUDGE_EFFORT": "high"}, root=self.root)
+                                         "HOA_RUBRIC_JUDGE_EFFORT": "high"}, root=self.root, repo_root=False)
         self.assertEqual((endpoint.workers, endpoint.effort), (7, "high"))
 
     def test_legacy_aliases_are_gone(self):
@@ -340,10 +348,11 @@ class DecisionsBackendTests(unittest.TestCase):
                     resolve_endpoint(skill, env={f"{prefix}_BASE_URL": "http://127.0.0.1:1/v1",
                                                  f"{prefix}_MODEL": "legacy"}, root=self.root,
                                      shared=skill != "hoa-practice-mine",
-                                     fallback_prefixes=("HOA_RUBRIC_JUDGE",) if skill == "rubric-tune" else ())
+                                     fallback_prefixes=("HOA_RUBRIC_JUDGE",) if skill == "rubric-tune" else (),
+                                     repo_root=False)
         with self.assertRaises(EndpointNotConfigured):
             resolve_endpoint("rubric-judge", env={"RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:1/v1"},
-                             root=self.root)
+                             root=self.root, repo_root=False)
 
     def test_check_reports_provenance_without_secrets_and_can_probe(self):
         env = {"HOA_RUBRIC_JUDGE_API_KEY": "secret-value"}
@@ -510,7 +519,7 @@ class DecisionsBackendTests(unittest.TestCase):
 
         # anchor_check validates min_per_class >= 1
         endpoint = resolve_endpoint("rubric-judge", flag_base_url=f"http://127.0.0.1:{self.port}/v1",
-                                    flag_model="fixture", env={})
+                                    flag_model="fixture", env={}, repo_root=False)
         with self.assertRaisesRegex(ValueError, "min_per_class"):
             anchor_check(stage, stage, [{"id": "a", "text": "x", "expected": True}], endpoint, min_per_class=0)
 
@@ -530,6 +539,7 @@ class DecisionsBackendTests(unittest.TestCase):
             flag_model="fixture",
             env={},
             root=self.root,
+            repo_root=False,
         )
         self.assertEqual(endpoint.workers, 6)
         self.assertEqual(DEFAULT_WORKERS, 6)
@@ -544,6 +554,7 @@ class DecisionsBackendTests(unittest.TestCase):
             flag_max_rps=0,
             env={},
             root=self.root,
+            repo_root=False,
         )
         self.assertIsNone(disabled.max_rps)
         self.assertEqual(disabled.sources["max_rps"].source, "flag")
@@ -554,6 +565,7 @@ class DecisionsBackendTests(unittest.TestCase):
             flag_model="fixture",
             env={"HOA_RUBRIC_JUDGE_MAX_RPS": "2.5"},
             root=self.root,
+            repo_root=False,
         )
         self.assertEqual(from_env.max_rps, 2.5)
         self.assertEqual(from_env.sources["max_rps"].detail, "HOA_RUBRIC_JUDGE_MAX_RPS")
@@ -567,6 +579,7 @@ class DecisionsBackendTests(unittest.TestCase):
                     flag_max_rps=bad,
                     env={},
                     root=self.root,
+                    repo_root=False,
                 )
 
     def test_parse_retry_after_seconds_and_http_date(self):

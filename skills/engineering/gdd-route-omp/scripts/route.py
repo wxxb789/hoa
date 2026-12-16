@@ -126,7 +126,7 @@ def _stage_skill_flags(args, extra) -> list[str]:
         return []
 
     try:
-        cfg_raw = skill_config.resolve("gdd", "GDD_OMP_STAGE_SKILLS", default=None)
+        cfg_raw = skill_config.resolve("gdd", "GDD_OMP_STAGE_SKILLS", default=None, allow_repo=False)
     except skill_config.ConfigError:
         cfg_raw = None
     cfg_opt_out, stage_map = _parse_stage_skills_config(cfg_raw)

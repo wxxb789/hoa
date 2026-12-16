@@ -119,15 +119,16 @@ completely unreachable endpoint returns `{"skipped": true}` and exits `0`.
 ## Configuration
 
 Lookup order: flag → `HOA_RUBRIC_JUDGE_*` → `[rubric-judge]` in
-`<repo>/.hoa/skills.{toml,json,yaml,yml}` or `$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`
-(`~/.config/hoa/skills.toml`) → `HOA_DECISION_*` →
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (`~/.config/hoa/skills.toml`) →
+`HOA_DECISION_*` →
 `$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}` → documented default. A provider default is
 inserted after the skill-scoped and fallback layers and before the shared layers;
 a shared value from the provider's own or a higher-precedence shared layer still
 wins, and effort and workers always use the full chain.
 [references/configuration.md](references/configuration.md) describes the generic
 skill-local `skill_config.py` pattern; the decision commands resolve through
-`hoa_cli.config` with the `HOA_` names below.
+`hoa_cli.config` with the `HOA_` names below. Endpoint, credential, model, effort, and
+rate/worker keys are strictly operator-only and rejected if placed in `<repo>/.hoa/skills.*`.
 
 | Key | Flag | Environment variable | Default |
 |---|---|---|---|

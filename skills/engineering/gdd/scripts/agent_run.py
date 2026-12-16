@@ -606,7 +606,7 @@ def cmd_start(args):
         if os.environ.get(key):
             print(f"agent_run: warning: {key} is retired; use {replacement}", file=sys.stderr)
     try:
-        agent = skill_config.resolve("gdd", "GDD_AGENT", flag=args.agent, default="omp")
+        agent = skill_config.resolve("gdd", "GDD_AGENT", flag=args.agent, default="omp", allow_repo=False)
         route_root = skills_root()
         module = installed_route(agent, route_root)
         source = route_source(module)

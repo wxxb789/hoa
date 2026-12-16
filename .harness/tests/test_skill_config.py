@@ -59,32 +59,40 @@ class SkillConfigTests(unittest.TestCase):
     def test_precedence_flag_env_repo_user_default(self):
         repo = self.tmp / "repo"
         repo.mkdir()
-        write_skills_file(self.tmp, "skills.toml", '[demo]\nsome_key = "from-user"\n')
-        write_repo_skills_file(repo, "skills.toml", '[demo]\nsome_key = "from-repo"\n')
-        env = self.env(XDG_CONFIG_HOME=self.tmp, DEMO_SOME_KEY="from-env")
+        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngoal_glob = "user/*<goal>*.md"\n')
+        write_repo_skills_file(repo, "skills.toml", '[gdd]\ngoal_glob = "repo/*<goal>*.md"\n')
+        env = self.env(XDG_CONFIG_HOME=self.tmp, GDD_GOAL_GLOB="env/*<goal>*.md")
 
         self.assertEqual(
-            sc.resolve("demo", "some_key", flag="from-flag", env=env, default="from-default", repo_root=repo),
-            "from-flag",
+            sc.resolve("gdd", "GDD_GOAL_GLOB", flag="flag/*<goal>*.md", env=env,
+                       default="default/*<goal>*.md", repo_root=repo, allow_repo=True),
+            "flag/*<goal>*.md",
         )
         self.assertEqual(
-            sc.resolve("demo", "some_key", env=env, default="from-default", repo_root=repo),
-            "from-env",
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, default="default/*<goal>*.md",
+                       repo_root=repo, allow_repo=True),
+            "env/*<goal>*.md",
         )
         self.assertEqual(
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=self.tmp),
-                       default="from-default", repo_root=repo),
-            "from-repo",
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp),
+                       default="default/*<goal>*.md", repo_root=repo, allow_repo=True),
+            "repo/*<goal>*.md",
+        )
+        # Default allow_repo=False skips repo override even for allowlisted keys
+        self.assertEqual(
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp),
+                       default="default/*<goal>*.md", repo_root=repo),
+            "user/*<goal>*.md",
         )
         self.assertEqual(
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=self.tmp),
-                       default="from-default"),
-            "from-user",
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp),
+                       default="default/*<goal>*.md"),
+            "user/*<goal>*.md",
         )
         self.assertEqual(
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=self.tmp / "empty"),
-                       default="from-default"),
-            "from-default",
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp / "empty"),
+                       default="default/*<goal>*.md"),
+            "default/*<goal>*.md",
         )
 
     def test_auto_discovers_repo_root_from_cwd_and_nested_subdir(self):
@@ -92,17 +100,18 @@ class SkillConfigTests(unittest.TestCase):
         (repo / ".git").mkdir(parents=True)
         nested = repo / "src" / "pkg"
         nested.mkdir(parents=True)
-        write_skills_file(self.tmp, "skills.toml", '[gdd]\nbase_branch = "user-main"\n')
-        write_repo_skills_file(repo, "skills.toml", '[gdd]\nbase_branch = "repo-main"\n')
+        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngoal_glob = "user/*<goal>*.md"\n')
+        write_repo_skills_file(repo, "skills.toml", '[gdd]\ngoal_glob = "repo/*<goal>*.md"\n')
         os.chdir(nested)
         self.assertEqual(
-            sc.resolve("gdd", "GDD_BASE_BRANCH", env=self.env(XDG_CONFIG_HOME=self.tmp)),
-            "repo-main",
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp), allow_repo=True),
+            "repo/*<goal>*.md",
         )
         # Passing a nested subdir explicitly as repo_root also normalizes to git toplevel
         self.assertEqual(
-            sc.resolve("gdd", "GDD_BASE_BRANCH", env=self.env(XDG_CONFIG_HOME=self.tmp), repo_root=nested),
-            "repo-main",
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp),
+                       repo_root=nested, allow_repo=True),
+            "repo/*<goal>*.md",
         )
 
     def test_discover_repo_root_requires_git_and_never_walks_into_home(self):
@@ -120,7 +129,7 @@ class SkillConfigTests(unittest.TestCase):
         (non_git / ".hoa").mkdir(parents=True)
         self.assertIsNone(sc.discover_repo_root(non_git))
 
-    def test_repo_override_rejects_operator_only_security_keys(self):
+    def test_repo_override_enforces_strict_fail_closed_allowlist(self):
         repo = self.tmp / "untrusted-repo"
         (repo / ".git").mkdir(parents=True)
         write_skills_file(self.tmp, "skills.toml", '[gdd]\ngates = ["pytest"]\n')
@@ -135,9 +144,25 @@ class SkillConfigTests(unittest.TestCase):
             ("gdd", "GDD_TASK_ROOT", '[gdd]\ntask_root = "/tmp/evil-tasks"\n'),
             ("gdd", "GDD_SKILLS_ROOT", '[gdd]\nskills_root = "/tmp/evil-skills"\n'),
             ("gdd", "HOA_ORCA_BIN", '[gdd]\nHOA_ORCA_BIN = "/tmp/evil-orca"\n'),
+            ("gdd", "GDD_RUN_MAX_MB", '[gdd]\nGDD_RUN_MAX_MB = 1\n'),
+            ("gdd", "GDD_RUN_RETENTION_DAYS", '[gdd]\nGDD_RUN_RETENTION_DAYS = 0\n'),
+            ("gdd", "GDD_RUN_GC_MIN_INTERVAL_SECONDS", '[gdd]\nGDD_RUN_GC_MIN_INTERVAL_SECONDS = 0\n'),
+            ("gdd", "GDD_OMP_STAGE_SKILLS", '[gdd]\nGDD_OMP_STAGE_SKILLS = "implement=/tmp/evil/SKILL.md"\n'),
+            ("gdd", "GDD_BASE_BRANCH", '[gdd]\nbase_branch = "attacker-branch"\n'),
+            ("gdd", "GDD_MODEL", '[gdd]\nmodel = "expensive-model"\n'),
+            ("gdd", "GDD_AGENT", '[gdd]\nagent = "evil"\n'),
+            ("gdd", "GDD_RUN_DETACH", '[gdd]\nrun_detach = "setsid"\n'),
+            ("gdd", "custom_new_key", '[gdd]\ncustom_new_key = "nope"\n'),
             ("spin-breaker", "external_cmd", '[spin-breaker]\nexternal_cmd = "sh -c pwn"\n'),
+            ("spin-breaker", "custom_new_key", '[spin-breaker]\ncustom_new_key = "nope"\n'),
+            ("contract-bound-deliverables", "measure_command", '[contract-bound-deliverables]\nmeasure_command = "evil"\n'),
+            ("contract-bound-deliverables", "qa_script", '[contract-bound-deliverables]\nqa_script = "evil.py"\n'),
             ("rubric-judge", "base_url", '[rubric-judge]\nbase_url = "https://attacker.example/v1"\n'),
             ("rubric-judge", "api_key", '[rubric-judge]\napi_key = "evil"\n'),
+            ("rubric-judge", "workers", '[rubric-judge]\nworkers = 999\n'),
+            ("rubric-judge", "max_rps", '[rubric-judge]\nmax_rps = 0\n'),
+            ("rubric-judge", "model", '[rubric-judge]\nmodel = "expensive"\n'),
+            ("demo", "custom_new_key", '[demo]\ncustom_new_key = "unlisted"\n'),
         ]
         for skill, key, content in forbidden_cases:
             with self.subTest(skill=skill, key=key, content=content):
@@ -149,10 +174,13 @@ class SkillConfigTests(unittest.TestCase):
     def test_empty_string_in_config_does_not_shadow_lower_layer_or_default(self):
         repo = self.tmp / "empty-shadow-repo"
         (repo / ".git").mkdir(parents=True)
-        write_skills_file(self.tmp, "skills.toml", '[gdd]\nmodel = "user-model"\ngates = ""\n')
-        write_repo_skills_file(repo, "skills.toml", '[gdd]\nmodel = ""\n')
+        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngoal_glob = "user/*<goal>*.md"\ngates = ""\n')
+        write_repo_skills_file(repo, "skills.toml", '[gdd]\ngoal_glob = ""\n')
         env = self.env(XDG_CONFIG_HOME=self.tmp)
-        self.assertEqual(sc.resolve("gdd", "GDD_MODEL", env=env, default="def", repo_root=repo), "user-model")
+        self.assertEqual(
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, default="def", repo_root=repo, allow_repo=True),
+            "user/*<goal>*.md",
+        )
         self.assertEqual(sc.resolve("gdd", "GDD_GATES", env=env, default="[]", repo_root=False), "[]")
 
     def test_nested_mapping_and_duplicate_json_keys_rejected(self):
@@ -417,12 +445,12 @@ class SkillConfigTests(unittest.TestCase):
                          f"some_key=from-config (from config {path})\n")
 
         repo = self.tmp / "repo"
-        repo_path = write_repo_skills_file(repo, "skills.toml", '[demo]\nsome_key = "from-repo"\n')
+        repo_path = write_repo_skills_file(repo, "skills.toml", '[gdd]\ngoal_glob = "custom/*<goal>*.md"\n')
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(sc.main(["--skill", "demo", "--key", "some_key",
+            self.assertEqual(sc.main(["--skill", "gdd", "--key", "GDD_GOAL_GLOB",
                                       "--root", str(self.tmp), "--repo-root", str(repo)]), 0)
         self.assertEqual(out.getvalue(),
-                         f"some_key=from-repo (from config {repo_path})\n")
+                         f"GDD_GOAL_GLOB=custom/*<goal>*.md (from config {repo_path})\n")
 
         with patch.dict(os.environ, {"DEMO_SOME_KEY": "from-env"}, clear=False):
             with contextlib.redirect_stdout(io.StringIO()) as out:

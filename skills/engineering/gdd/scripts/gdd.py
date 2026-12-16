@@ -47,9 +47,10 @@ Environment or operator config file:
                     `--no-skills`; or `stage=skill` / JSON map for `--skill`)
 
 All keys above resolve through the shared resolver: flag, then run plan role
-(where applicable), then environment, then [gdd] in <repo>/.hoa/skills.{toml,json,yaml,yml}
-or $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml} (fallback ~/.config/hoa/skills.toml),
-then the default. The rule is owned by hoa-skill-port.
+(where applicable), then environment, then [gdd] in
+$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml} (fallback ~/.config/hoa/skills.toml),
+then the default (only GDD_GOAL_GLOB is allowlisted in <repo>/.hoa/skills.*).
+The rule is owned by hoa-skill-port.
 
 Launcher contract (agent_run.py is the bundled implementation):
     <launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L]
@@ -737,8 +738,8 @@ Environment or operator config file:
                   OMP stage-scoped skill control (`all` opts out of default
                   `--no-skills`; or `stage=skill` / JSON map for `--skill`)
 
-All keys above also resolve from [gdd] in <repo>/.hoa/skills.{toml,json,yaml,yml}
-or $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml} (fallback ~/.config/hoa/skills.toml).
+All keys above also resolve from [gdd] in $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}
+(fallback ~/.config/hoa/skills.toml); only GDD_GOAL_GLOB is allowlisted in <repo>/.hoa/skills.*.
 Order: CLI flag, then run plan role (where applicable), then environment
 variable, then that file, then the default. The shared rule is documented
 in hoa-skill-port.
