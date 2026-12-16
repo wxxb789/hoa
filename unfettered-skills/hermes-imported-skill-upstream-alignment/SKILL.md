@@ -37,7 +37,7 @@ For the target skill(s), determine:
 Use:
 - `skill_view(name)` to inspect the skill contract
 - `search_files()` for references in `~/.hermes/skills`
-- `search_files()` in `~/claw` task docs (`tasks/*/status.md`, `references/agents/`) and top-level `AGENTS.md` for active docs
+- `search_files()` in `~/claw` task docs (`tasks/*/status.md`, `~/claw/references/agents/`) and top-level `AGENTS.md` for active docs
 - terminal/git only for repo-backed skills
 
 ### 2) Separate active vs archived references

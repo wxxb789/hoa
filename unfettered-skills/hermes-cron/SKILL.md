@@ -55,7 +55,14 @@ Create, audit, and repair scheduled jobs — including watchdogs that must stay 
    nobody. Set the failure target (`failure_deliver`) and confirm it — together with `deliver`,
    `no_agent`, `script` and `timezone` — by reading the job's own record back out of `jobs.json`:
    `cron list` prints a subset of the definition, and the field your create/edit never mentioned is the
-   one that costs you (rules 4, 32).
+   one that costs you (rules 4, 32).   **`hermes cron doctor` does not flag a missing failure target
+   either**, so a fleet audit is a `jobs.json` scan over root and every `profiles/*/cron/jobs.json`: an
+   active job with `deliver: local`/empty and no `failure_deliver` is a silent failure; assign a target
+   by audience and read the record back. **A profile-owned job's failure target must resolve in that
+   profile's own `.env`**: a bare platform target (`failure_deliver: discord`) on a profile that has no
+   platform credential is refused by the preflight as `blocked_config` — the job then never runs at all
+   (`last_status: blocked_config`, no output, no error notice) — so use `bot-chat:<profile>` (or `local`)
+   there, the same target its sibling bots carry.
    **A wrapper that drops the child's exit code converts a crash into `ok`.** A launcher (or a lane script
    that shells out to the real work) which returns 0 regardless of what the child did reports a healthy run
    while the child died: the child's traceback went into a discarded pipe, so the run's own output is empty
@@ -122,7 +129,10 @@ Create, audit, and repair scheduled jobs — including watchdogs that must stay 
     archived record, read it back, diff field by field, and state every delta instead of calling the
     restore exact. Any checker that requires the job by name (`required_jobs` in
     `post-update-check.py`) is edited in the same change as the re-add or the removal, or the next health
-    run reports red for a decision the owner already made.
+    run reports red for a decision the owner already made. On a chezmoi-synced install the declarative
+    cron set lives in the cockpit source (`.chezmoidata/cron-jobs.json`): a live create/remove is half
+    the change — run the autosync in the same pass, or the next `apply` restores the old job or drops
+    the new one.
 11. **`no_agent` scripts exit 0 whenever stdout is the alert.** A non-zero exit adds a cron failure
     incident plus a duplicate failure notice on top of the message you already printed. Reserve
     non-zero for a broken harness (crash), never for "found drift". This holds for aggregators too:
@@ -181,7 +191,9 @@ Create, audit, and repair scheduled jobs — including watchdogs that must stay 
     the job then never posts noise, and the agent decides whether anything is owner-facing.
 17. **`hermes cron remove <id>`** is the removal command (not `delete`). When reconciling generated job
     sets, remove stale `[bot:<profile>]` ids instead of leaving them paused — a paused orphan still
-    appears in audits as coverage that does not exist.
+    appears in audits as coverage that does not exist. A one-shot that has fired is spent
+    (`repeat.completed`); remove it in the same sweep rather than leaving a completed record that
+    reads as coverage.
 18. **Reconcile frozen audit coverage with live scheduler state.** Finish with a backup-vs-live diff;
     keep frozen review totals, current totals and projected endpoints separate. Classify concurrent
     additions by exact owning home/id, independent authorization and verified payload; fail closed on
@@ -200,7 +212,11 @@ Create, audit, and repair scheduled jobs — including watchdogs that must stay 
     `hermes cron edit <id> --name` relabels a job without moving it, so use it to attribute an existing
     job, never to fake a migration. **Exception:** install-level maintenance scripts resolve paths from
     their own `HERMES_HOME`/`scripts/`, so moving such a job into another profile yields `script not
-    found` or the wrong home — leave them on the profile that runs them and attribute by prefix instead.
+    found` or the wrong home — leave them on the profile that runs them and attribute by prefix instead. Moving a job between
+    profiles also moves its delivery resolution: `origin` and bare-platform targets read the destination
+    profile's `.env`, so a destination with no home channel silently drops the message while the job
+    reports `ok` (rules 4–5). Verify the target resolves in the destination before moving, and remove
+    the old id.
 
 20. **Machine-check ownership, don't eyeball it.** A ledger script that walks every `cron/jobs.json`
     (root + `profiles/*`) catches what `cron list` cannot: `[bot:X]` naming a profile that no longer
@@ -553,7 +569,14 @@ mirror duty: every pause, resume and retirement you perform gets its dated ledge
 because the next audit reads the schedule, not your memory of the reason.
 
 `hermes cron status` → `cron list --all` → `cron doctor` → `cron incidents` (resolved ≠ ongoing) →
-`cron runs <id>` → inspect the matching output and payload implementation. Check payload side effects
+`cron runs <id>` → inspect the matching output and payload implementation.
+**A `resolved` incident does not mean the job is scheduled again.** An execution whose admission could
+not be verified (`Cron execution unverified … Gateway connection failed`, or the restart-safe worker
+exiting without a durable terminal state) leaves the job `state: paused` + `enabled: false` with a
+`paused_reason` — the incident resolves, the job stays off, and nothing else reports it. Read
+`state` / `enabled` / `paused_reason` from the job record before calling a family healthy, and resume
+with `hermes cron resume <id>` once the cause is cleared (a burst of jobs firing on the same minute
+contends on the `state.db` writer mutex and is the usual trigger). Check payload side effects
 before any manual trigger: `deliver: local` suppresses external delivery, not memory/sync/delete actions.
 After an authorized repair, confirm the durable run, actual result/effects, and relevant delivery state;
 compare `last_run_at` with the fix time. Silence or artifact size alone does not establish correctness.

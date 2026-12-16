@@ -7,7 +7,10 @@ When the owner asks whether their cron jobs still work, use the built-in tooling
 verdict from `hermes cron list` alone.
 
 1. `hermes cron status` (scheduler host, ticker heartbeat, next run) and `hermes cron list --all`
-   (per job: schedule, deliver target, last-run status, execution id).
+   (per job: schedule, deliver target, last-run status, execution id). `cron list` prints a subset of
+   the definition: `failure_deliver`, `no_agent`, `script` and prompt live only in `jobs.json`. For an
+   alarm-coverage audit, parse root and every `profiles/*/cron/jobs.json` and flag active jobs with
+   `deliver: local`/empty and no `failure_deliver` — `cron doctor` does not flag that gap.
 2. `hermes cron doctor` — the official health check. It flags last-run failures and results that were
    never delivered, and prints the repair command. `✓ Cron doctor found no issues` is the pass line.
 3. `hermes cron incidents` — durable incidents (`detected` / `resolved` / `closed`; they auto-resolve
@@ -56,6 +59,10 @@ Command reference, delivery-target resolution and verification matrix: `referenc
   (`load_dotenv(~/.hermes/.env)` or a shell that sources it): invoked from a bare interpreter it reads
   no secrets, reports `home_target_set: False` for every platform and silently omits platforms whose
   home var it cannot see — which reads exactly like "home channel missing" and invites a false report.
+- A profile with no `<PLATFORM>_HOME_CHANNEL` cannot resolve `origin`/bare-platform delivery; a job
+  moved there falls back to local-only while still reporting `ok`. Check the destination's target
+  resolution before moving a job, and prefer an explicit `discord`/`discord:<id>` target or a profile
+  that owns the channel.
 
 ### Route ops/system output to a dedicated channel
 

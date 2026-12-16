@@ -75,5 +75,12 @@ that is the correct behaviour, not a bug to suppress.
   nightly consolidations on one store race each other.
 - **`no_agent` jobs cannot host a wake gate** — the gate works on agent jobs (`script` output
   feeds the prompt and can suppress the turn).
+- **A plugin upgrade leaves every profile's gate script stale.** The copies under
+  `profiles/<p>/scripts/` are written once by `install.py` and never refreshed by the upgrade — diff
+  them against the plugin's `skills/<skill>/scripts/` (or run `install.py --check` per home) and re-run
+  `install.py` after any plugin upgrade, or the gates keep running the old logic silently.
+- **A profile-owned job's `failure_deliver` must resolve in that profile's own `.env`.** A bare platform
+  target (`discord`) on a profile with no platform credential is refused by the preflight as
+  `blocked_config` and the job never runs; use `bot-chat:<profile>` (or `local`).
 - **Count gate skips, not just runs.** A fleet where every gate says `wakeAgent: false` for a
   week is telling you the bots are idle, not that the routine works.

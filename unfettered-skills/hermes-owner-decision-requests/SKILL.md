@@ -402,8 +402,17 @@ unanswered, and moot if an artifact shows the default already delivered. Send on
 ones; report the moot ones in one line each with the reason, so the owner sees the audit, not a
 resurrection of dead questions. Two open items that turn out to be the same ground are one slot, not two:
 name the answer that covers the redundant one and list it in the closed block, so the round spends its letters
-on live choices. Recipe, queries and the evidence order →
+on live choices. A re-ask also carries a `已定不再问` block for items already decided (closed/deferred), one
+clause each, and re-measures the numbers inside each option's cost line before sending — the full shape for
+a rich-context re-ask is in the reference below. Recipe, queries and the evidence order →
 [`references/recovering-open-decisions.md`](references/recovering-open-decisions.md).
+
+**A letter that comes back as "我没看懂，这是要干什么" re-asks that one question, not the round.** The
+other letters stand as answered; re-ask the unclear one alone and open with what the mechanism does in one
+plain sentence plus a concrete worked example (what would be set up, what would trigger, what the owner
+would see), then the same options with `优`/`劣` and your recommendation. A question priced in the
+mechanism's own vocabulary — queue, sentinel, hash — assumes knowledge the owner has not been given; a
+re-ask that repeats the option labels without that explanation gets the same reply twice.
 
 ### 6. Record the answer, not just the chat
 

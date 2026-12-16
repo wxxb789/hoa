@@ -102,3 +102,26 @@ The reply the owner reads has three parts and nothing else:
 
 Land the round in a decision artifact (`decision ledger` shape: option, consequence, reversal) rather
 than leaving it in chat, so a later session can tell an answered round from a timed-out one.
+
+## 6. Re-ask round shape (owner asks for rich context + pros/cons)
+
+When he says "re-ask me everything, with context and the pros/cons of every option", the reply is ONE
+numbered in-thread message grouped by root, not a form:
+
+- Header: count, answer syntax with a sample token (`1b 2B 3a …`), and the artifact path holding the
+  same text. Write the artifact first, then send the same text in chat — the Discord adapter splits long
+  messages itself (`splits_long_messages`), so no manual `(1/2)` chunking.
+- One section per root (`A. …`, `B. …`), questions numbered continuously `Q1..Qn` so every letter is
+  quotable. A question never asked before is labelled as new (`顺带一问（之前没问过）`); an item already
+  decided (closed/deferred) goes in a final `已定不再问` block, one clause each — never silently dropped,
+  so the count is only live choices.
+- Each question: 现状 (facts with paths/numbers) → options, recommended first, each with `优` and `劣` →
+  one-line recommendation.
+- A question subsumed by another option keeps its number and states the dependency inline (`Q2 选 B/C
+  已含，选 A 则单独做`) instead of being dropped or duplicated.
+- **Re-measure the numbers inside every option's cost line before sending.** A re-ask lands days after
+  the first ask; a file-size headroom, a count or a config entry quoted then can be stale (verify with
+  `wc -c`, config grep, `ls`). An option priced on a stale bound is an option he prices twice.
+- When the open set lives in a Discord task thread, `discord-forum-post.py read` caps each message at
+  1200 chars — a truncated message looks complete; pull the full text via `session_search` scroll
+  around the message id before quoting it.

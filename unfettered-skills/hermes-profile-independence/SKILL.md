@@ -204,9 +204,11 @@ cd ~/repos/<research-repo> && python3 bots/bindings/hermes/materialize.py --chec
    `*-nrs` SOUL.md are drift and will be overwritten. It also calls the host materializer itself, so a
    binding change is enough — do not run the two scripts by hand. `host_reconcile_hook.py`'s reverse
    skill policy (`skills.disabled` complement, NRS managed block) is retired: expect no writes there.
-6. **Config-ization already has a canonical contract — do not invent one.** `hoa` owns it:
-   `skills/skill-porting-and-publishing` (five de-coupling axes, "configuration is a gate" section) and
-   `scripts/skill_config.py` (`resolve(skill, key, flag=, env=, default=)`). The chain is
+   A model retirement is a binding edit too: the NRS binding carries the model id, and
+   `materialize.py --check` only proves the profile matches the binding — not that the binding is
+   current. Grep the bindings for the retired id whenever the model catalog changes, then materialize.
+6. **Config-ization already has a canonical contract — do not invent one.** `hoa` owns it: the `hoa-skill-port` skill (five de-coupling axes, "configuration is a gate" section) and
+   the `gdd` skill's `scripts/skill_config.py` (`resolve(skill, key, flag=, env=, default=)`). The chain is
    `CLI flag → env → $XDG_CONFIG_HOME/<skill>/config.yaml → documented default`, and a key already shaped
    like an env var (`SKILLS_HUB`) keeps that name. A skill documents the knobs in a `## Configuration`
    table pointing at that section — a private scheme such as `skills.globals.*` in Hermes `config.yaml`
@@ -377,7 +379,9 @@ cd ~/repos/<research-repo> && python3 bots/bindings/hermes/materialize.py --chec
     - Recover through the curator's own path — `hermes curator restore <name>` — then
       `profile-skill-materialize.py --apply` + `--check` and `contract-drift-check.py`. It lands at the pool
       **root** (flat); the materializer resolves by name, so a category is not required. Do **not** delete the
-      declarations: the capability was never revoked, the archive entry was the accident.
+      declarations: the capability was never revoked, the archive entry was the accident. If the name also
+      sits in the curator's `.curator_suppressed` record, clear that entry; a restore that leaves it
+      suppressed stays hidden from the catalogue.
     - `hermes curator pin <name>` stops the recurrence for an agent-created skill. It **refuses** for a
       bundled/hub-installed one (`is bundled or hub-installed — cannot pin`), so a restored bundled skill
       stays exposed to `curator.prune_builtins`: report that flag as the owner's config decision (turning it
