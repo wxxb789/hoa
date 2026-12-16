@@ -422,3 +422,8 @@ cd ~/repos/<research-repo> && python3 bots/bindings/hermes/materialize.py --chec
 Every trap that cost a session — read `references/pitfalls.md` **before** touching a live
 home, deleting a rollback tree, or renaming a profile. Adding a new one: extend that file,
 keep this section a pointer.
+
+## Supporting files
+
+- `references/skill-publication-gate.md` — ordered procedure for publishing a skill into a public catalog.
+- `scripts/audit-profile-lines.py` — inventory every Hermes home's instruction surface and profile setup.

@@ -376,7 +376,7 @@ deliverable is a PR on someone else's repo, so the order is: reproduce → fix �
 6. **Before blaming your change for a failure**, `git stash -u`, re-run that one test on a clean tree,
    then `git stash pop`. Call it pre-existing only with that evidence, and name it in the PR body.
 7. **Run what CI runs**: the affected test files first, the full suite in the background (minutes, not
-   seconds), and the repo's own gate (`scripts/check`, `make lint`, ...). Quote real output.
+   seconds), and the repo's own gate (`make lint`, its documented check command, ...). Quote real output.
 8. **Fork → push → open**, then verify the state you claim:
 
    ```bash
@@ -404,3 +404,8 @@ Full command recipe, body skeleton and failure modes → `references/upstream-co
 | Request review | `gh pr edit N --add-reviewer user` | `curl -X POST .../pulls/N/requested_reviewers -d '{"reviewers":["user"]}'` |
 | Close PR | `gh pr close N` | `curl -X PATCH .../pulls/N -d '{"state":"closed"}'` |
 | Check out someone's PR | `gh pr checkout N` | `git fetch origin pull/N/head:pr-N && git checkout pr-N` |
+
+## Supporting files
+
+- `references/ci-troubleshooting.md` — common CI failure patterns and how to read them from logs.
+- `references/conventional-commits.md` — commit type reference.

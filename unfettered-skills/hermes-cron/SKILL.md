@@ -635,3 +635,7 @@ receipt when available, or request owner confirmation. Never claim channel readb
   scripts, `wakeAgent: false`) on many profiles: the five pieces, staggering, per-profile cost model.
 - `references/cases.md` — historical case: watchdog silent dependency fallback.
 - `scripts/audit-cron-health.py` — runnable probe.
+
+## Supporting files
+
+- `assets/rollback/` — pre-change snapshots kept for rollback (`context-and-inventory-before.md`, `cron-audit.md`, `portfolio-review.json`).

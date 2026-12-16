@@ -47,6 +47,27 @@ Report both `out/latency` (what the user feels per call, prefill included) and `
 decode); they move together only when `F` is flat, so print `F` too and let the reader see which one
 moved. A fit whose `R` swings between adjacent periods is noise — quote the bucket instead.
 
+## Short-window comparison (minutes–hours)
+
+When the ask is "the last 30 minutes vs before", the window is smaller than any single band cell, so
+normalize harder:
+
+- **Pin the cut to the last observed call**, not wall-clock now (the log lags; recent buckets come
+  back empty otherwise). Windows are `[cut-30m, cut]` and the preceding 30m.
+- **A minutes-scale p90 is a few dozen calls.** Count the long generations (`out > 10k`) and read the
+  largest `out`/`latency` pair — one 40k-token generation moves the p90 by seconds and is not a
+  serving regression. Report the count and the max, not just the percentile.
+- **Read the input band before blaming decode.** If the window's input p50 is materially higher than
+  the comparison window's, the latency and `out/latency` deltas are mostly `F` (prefill/queue), not a
+  slower model. Print input p50 per window next to the latency columns.
+- **Compare one fixed `input × output` cell** across both windows when both sides are populated. When
+  a side is empty (an idle or differently-sized stretch), fit `latency ≈ F + out/R` over the whole
+  input band for each side and compare `R` and `F` separately: `R` flat + `F` up = length/queue moved,
+  not decode. Also fit **per input band** to show `F` climbing with input while `R` stays flat — that
+  pair is the clean statement of "the model is not slower, the contexts are longer".
+- Cross-day drift in the same fixed cell (p50 latency up, throughput down, `R` roughly flat) is the
+  background contention signal, not a within-window change. Say which is which.
+
 ## Reasoning accounting
 
 `total_decode_volume = out × (1 + reasoning/out)`, so a content-only rate understates throughput by

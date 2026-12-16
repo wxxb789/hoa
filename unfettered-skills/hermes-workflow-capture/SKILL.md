@@ -1,6 +1,6 @@
 ---
 name: hermes-workflow-capture
-description: Capture a workflow the owner just taught into a durable, publishable skill.
+description: Capture a workflow the owner taught into a durable skill.
 metadata:
   summary: "turn a taught workflow into a draft, confirm it, publish it, then track its use"
   summary_zh: "把 owner 教的一次性流程固化成草案→确认→发布→跟踪使用的 skill"

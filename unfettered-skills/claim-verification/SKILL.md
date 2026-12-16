@@ -22,7 +22,7 @@ metadata:
 
 ### 1. 一手口径先落地，并记清事实落在哪一层
 
-- 每个被核的说法都要有一手页面：厂商文档、官方 changelog、原始 issue/PR 正文。取法（raw markdown 出口、GitHub API 取纯文本、changelog）：`references/primary-source-fetching.md`。
+- 每个被核的说法都要有一手页面：厂商文档、官方 changelog、原始 issue/PR 正文。取法：文档页的 raw markdown 出口、GitHub API 取纯文本、官方 changelog 页。
 - **有日期的 changelog 是判定「policy change 还是 regression」的唯一硬证据**：发布当天就写了 = 不是暗中回归。二手 bug 报告常把「两份文档都没提」当论据，而 changelog 已写 → 该前提当场失效，笔记里要这么写，别跟着它的叙述走。
 - **「事实写在哪一层」本身就是发现**：指南 + changelog 常先改，**字段级 API reference 会滞后**（同一字段仍挂着旧描述）。这个不对称解释了「为什么下游客户端继续按旧形状发请求、问题为什么扩散」—— 只写「官方已写明」等于漏掉最有用的那条。
 - 引文逐字切片落地（见 `read-later-pipeline` 的引文核验规则），不手抄、不转述。

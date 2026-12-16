@@ -110,8 +110,3 @@ whether the document was ever filed as four separate questions.
   into your commit and its publication.
 - Dropping a lint/report artifact into another role's report directory just to read it.
 - Declaring "no active leases" without quoting the emptied `status` output.
-
-## Supporting files
-
-- `references/landing-commands.md` — the ordered command recipe for gates, lease, apply, checks, path-limited
-  commit, ref comparison, and lease release.

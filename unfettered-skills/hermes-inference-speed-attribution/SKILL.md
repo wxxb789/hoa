@@ -25,12 +25,15 @@ moved before measuring anything — a raw mean across a changing mix measures th
 | You hear / see | Do |
 |---|---|
 | "这个模型是不是变慢了" / "过去一周 inference 速度下降了吗" / a speed report request | §1 → §3, then §5 |
+| "过去 30 分钟 / 近几小时该模型变慢了吗" | §1 (short-window recipe) → §5; probe only if the absolute is asked for |
 | a latency number moved and someone blamed the provider | the three-claim split above first, then §1 |
 | a relay's effort→cost ladder, wire shape, or a stream that returns nothing | skill `hermes-models`, its `model-endpoint-matrix` reference |
 | a browser / site perf number moved | skill `web-performance-attribution` |
 
-A verdict needs **period-over-period data from real calls** *and* a **probe you control** for the
-current absolute. Neither alone answers "did it get slower".
+A verdict needs **period-over-period data from real calls**. A probe you control adds the current
+*absolute*; without one the verdict is relative-only and must say so. A log-only answer is a valid
+deliverable when the user asks for it (`只从 log 拿数据，不用 probe`) — then state plainly that no
+absolute decode rate was measured, and still answer the relative question in the same §1→§5 shape.
 
 ## 1. Production first: mine the real calls
 
@@ -104,6 +107,11 @@ field, so total decode volume is `out × (1 + reasoning/out)` — commonly 1.6�
 ## Pitfalls
 
 - Comparing two periods' raw means while the workload changed — bucket or fit first.
+- Calling a minutes-scale window slower without counting its long generations: a 30-minute p90 is set
+  by a few dozen calls, so a single 40k-token generation reads as a tail regression. Count `out > 10k`
+  calls and read the window's input band first (recipe: `references/production-log-mining.md`).
+- Pinning a "last N minutes" window to wall-clock *now* while the log lags: recent buckets come back
+  empty. Pin the cut to the **last observed call timestamp**.
 - Reading the log's output-token field as total decode volume; reasoning tokens are separate and may
   be the majority of it.
 - Declaring a week-over-week change from a log window shorter than the week. Read each file's own

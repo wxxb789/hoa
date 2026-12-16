@@ -59,7 +59,7 @@ verbatim, silence when clean) running `~/.hermes/scripts/hoa-catalog-sweep.sh`:
 
 ```bash
 PY=~/.hermes/hermes-agent/venv/bin/python          # a bare python3 may lack PyYAML
-$PY ~/repos/hoa/scripts/generate_index.py --check  # index.md / index.zh-CN.md byte-fresh
+$PY ~/repos/hoa/.harness/generate_index.py --check  # index.md / index.zh-CN.md byte-fresh
 $PY ~/.hermes/scripts/skill-applyback-guard.py schema
 $PY ~/.hermes/scripts/skill-applyback-guard.py check
 ```
@@ -71,7 +71,7 @@ invoked with the wrong interpreter fails closed with `ModuleNotFoundError`, whic
 
 **Catalog admission has its own paperwork.** A new file under `~/repos/hoa/rules/` must open with an
 `<!-- index: areas=…; targets=…; summary="…"; summary_zh="…" -->` comment, `areas` drawn only from the
-tuple inside `scripts/generate_index.py` (unknown area ⇒ hard failure), and both `index.md` /
+tuple inside `~/repos/hoa/.harness/generate_index.py` (unknown area ⇒ hard failure), and both `index.md` /
 `index.zh-CN.md` regenerated in the same commit — `--check` compares them byte-for-byte.
 
 ## Apply-back guard (the part that actually rots)
@@ -230,7 +230,7 @@ Editing the catalog is a normal PR with a paperwork gate of its own:
   required; the moment it moves, the same command demands one, so add `## [<version>] — <date>` with a
   `### Changed` bullet in the same commit.
 - **Run the repo's whole PR gate set locally before pushing** — it is the workflow's own step list, and it
-  is cheap (use an interpreter that has `scripts/requirements.txt`; see the interpreter note above):
+  is cheap (use an interpreter that has the repo's dependencies, PyYAML; see the interpreter note above):
   `vendor_shared.py --check`, `generate_index.py --check`, `check_frontmatter.py`,
   `check_contract_graph.py`, `version.py check`, `version.py check-bump`,
   `version.py check-revisions`, `check_changelog.py --base origin/main`. `check_public_privacy.py` and

@@ -1,6 +1,6 @@
 ---
 name: hermes-forget
-description: Forget a topic from long-term memory — explicit, snapshotted, tombstoned.
+description: Forget a memory topic with snapshot and tombstone.
 metadata:
   summary: "remove a topic from the fact store and MEMORY/USER after a pre-delete snapshot"
   summary_zh: "经事前快照，把某个主题从事实库与 MEMORY/USER 中删除"

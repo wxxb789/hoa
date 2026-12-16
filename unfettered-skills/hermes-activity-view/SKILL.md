@@ -1,6 +1,6 @@
 ---
 name: hermes-activity-view
-description: Show what this install has been doing, from the post_tool_call audit trail.
+description: Show what this install has been doing from its audit trail.
 metadata:
   summary: "render $HERMES_HOME/logs/activity.jsonl as a ZH per-profile / per-session view"
   summary_zh: "把 activity.jsonl 审计轨迹渲染成按 profile/会话聚合的中文视图"

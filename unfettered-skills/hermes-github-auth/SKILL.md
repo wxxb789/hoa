@@ -314,3 +314,7 @@ fi
 | Credentials not persisting | Check `git config --global credential.helper` — must be `store` or `cache` |
 | Multiple GitHub accounts | Use SSH with different keys per host alias in `~/.ssh/config`, or per-repo credential URLs |
 | `gh: command not found` + no sudo | Use git-only Method 1 above — no installation needed |
+
+## Supporting files
+
+- `scripts/gh-env.sh` — source it to export `GITHUB_TOKEN`, `GH_OWNER`, `GH_REPO` for the other GitHub skills.
