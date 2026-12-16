@@ -72,6 +72,7 @@ def scope_tool():
         config(
             "GDD_WORKTREE_SCOPE",
             default="../delegated-work-acceptance/scripts/worktree-scope.py",
+            allow_repo=False,
         )
     )
     if not os.path.isabs(resolved):

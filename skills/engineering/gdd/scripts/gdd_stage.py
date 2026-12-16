@@ -102,7 +102,9 @@ def resolve_guidance_file(flag=None, *, repo=None):
         raise ValueError(
             "--guidance-file must not be blank (supply a file path or omit the flag)"
         )
-    resolved_cfg = skill_config.explain(SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag, repo_root=repo)
+    resolved_cfg = skill_config.explain(
+        SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag, repo_root=None, allow_repo=False
+    )
     if resolved_cfg.value is None:
         return None
     origin = _guidance_origin(resolved_cfg)

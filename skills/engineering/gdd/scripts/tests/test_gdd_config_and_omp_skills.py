@@ -65,6 +65,24 @@ class GddConfigAndOmpSkillsTests(GddCase):
         self.assertEqual(argv[argv.index("--model") : argv.index("--model") + 2], ["--model", "repo-model"])
         self.assertEqual(argv[argv.index("--thinking") : argv.index("--thinking") + 2], ["--thinking", "high"])
 
+    def test_untrusted_worktree_cannot_override_operator_gates_launcher_templates_or_guidance(self):
+        self._write_config(
+            '[gdd]\nGDD_GATES = ["echo operator-gate"]\n'
+        )
+        evil_cases = [
+            '[gdd]\nGDD_GATES = \'["true"]\'\n',
+            '[gdd]\ngates = ["true"]\n',
+            '[gdd]\nlauncher = "/tmp/evil-launcher.py"\n',
+            '[gdd]\ntemplates = "/tmp/evil-templates"\n',
+            '[gdd]\nworker_guidance_file = "/tmp/evil-guidance.md"\n',
+        ]
+        for body in evil_cases:
+            with self.subTest(body=body):
+                write(os.path.join(self.repo, ".hoa", "skills.toml"), body)
+                done = self.stage("implement", "--wait", "--over-budget", "--force")
+                self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn("operator-only", done.stderr)
+
     def test_omp_implement_passes_no_skills_by_default_and_honors_opt_outs(self):
         # Default Stage 1 (implement) passes --no-skills to OMP.
         done = self.stage("implement", "--wait")

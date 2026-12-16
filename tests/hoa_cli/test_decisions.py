@@ -116,6 +116,11 @@ class DecisionsBackendTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
+        prev_cwd = os.getcwd()
+        workdir = self.root / "cwd"
+        workdir.mkdir()
+        os.chdir(workdir)
+        self.addCleanup(os.chdir, prev_cwd)
         prefixes = ("HOA_", "RUBRIC_JUDGE_", "RUBRIC_TUNE_", "EVALS_", "GHC_DECISIONS_",
                     "SESSION_HISTORY_MINING_", "RUBRIC_HILLCLIMB_",
                     "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "TYPESAFE_API_KEY")

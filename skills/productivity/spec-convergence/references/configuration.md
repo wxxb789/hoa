@@ -13,7 +13,13 @@ CLI flag → environment variable → <repo>/.hoa/skills.{toml,json,yaml,yml} (o
   per skill (e.g. `[gdd]`, `[spin-breaker]`, `[rubric-judge]`). Keeping multiple formats for the
   same stem in the same directory raises `ConfigError`.
 - **Optional repo override:** `<repo>/.hoa/skills.{toml,json,yaml,yml}` overrides user config for
-  that repository when present.
+  that repository when present, for safe non-executable project settings (e.g. `base_branch`,
+  `goal_glob`, `model`, `thinking`, `parking_bundle`). Operator-only security, execution,
+  gate, state/path, endpoint, and credential keys (`gates`, `launcher`, `templates`, `state_file`,
+  `run_root`, `task_root`, `skills_root`, `worker_guidance_file`, `worktree_scope`, `land_queue`,
+  `run_plan_defaults`, `hoa_orca_bin`, `orca_bin`, `agent_cmd`, `external_cmd`,
+  `external_timeout`, `artifacts_dir`, `repo_root`, `base_url`, `api_key`, `provider`, `api`)
+  are rejected in repository `.hoa/skills.*` with `ConfigError`.
 - **Key names:** inside `[<skill>]`, clean lowercase keys (e.g. `model`, `thinking`) and
   uppercase env-style keys (e.g. `GDD_MODEL`, `GDD_THINKING`) both resolve cleanly; specifying both
   aliases in the same section raises `ConfigError`.

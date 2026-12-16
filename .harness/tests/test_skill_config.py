@@ -47,6 +47,11 @@ class SkillConfigTests(unittest.TestCase):
     def setUp(self):
         self.tmp = make_temp_root()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self._prev_cwd = os.getcwd()
+        self.workdir = self.tmp / "cwd"
+        self.workdir.mkdir()
+        os.chdir(self.workdir)
+        self.addCleanup(os.chdir, self._prev_cwd)
 
     def env(self, **values):
         return {key: str(value) for key, value in values.items()}
@@ -84,19 +89,96 @@ class SkillConfigTests(unittest.TestCase):
 
     def test_auto_discovers_repo_root_from_cwd_and_nested_subdir(self):
         repo = self.tmp / "auto-repo"
+        (repo / ".git").mkdir(parents=True)
         nested = repo / "src" / "pkg"
         nested.mkdir(parents=True)
-        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngates = ["user-gate"]\n')
-        write_repo_skills_file(repo, "skills.toml", '[gdd]\ngates = ["repo-gate"]\n')
-        prev_cwd = os.getcwd()
-        try:
-            os.chdir(nested)
-            self.assertEqual(
-                json.loads(sc.resolve("gdd", "GDD_GATES", env=self.env(XDG_CONFIG_HOME=self.tmp))),
-                ["repo-gate"],
-            )
-        finally:
-            os.chdir(prev_cwd)
+        write_skills_file(self.tmp, "skills.toml", '[gdd]\nbase_branch = "user-main"\n')
+        write_repo_skills_file(repo, "skills.toml", '[gdd]\nbase_branch = "repo-main"\n')
+        os.chdir(nested)
+        self.assertEqual(
+            sc.resolve("gdd", "GDD_BASE_BRANCH", env=self.env(XDG_CONFIG_HOME=self.tmp)),
+            "repo-main",
+        )
+        # Passing a nested subdir explicitly as repo_root also normalizes to git toplevel
+        self.assertEqual(
+            sc.resolve("gdd", "GDD_BASE_BRANCH", env=self.env(XDG_CONFIG_HOME=self.tmp), repo_root=nested),
+            "repo-main",
+        )
+
+    def test_discover_repo_root_requires_git_and_never_walks_into_home(self):
+        fake_home = self.tmp / "fake-home"
+        (fake_home / ".git").mkdir(parents=True)
+        (fake_home / ".hoa").mkdir(parents=True)
+        sub = fake_home / "notes" / "draft"
+        sub.mkdir(parents=True)
+        with patch.object(sc, "_home_path", return_value=fake_home.resolve()):
+            self.assertIsNone(sc.discover_repo_root(sub))
+            self.assertIsNone(sc.discover_repo_root(fake_home))
+
+        # A directory with only .hoa (no .git) is not auto-discovered as a git repo root
+        non_git = self.tmp / "non-git"
+        (non_git / ".hoa").mkdir(parents=True)
+        self.assertIsNone(sc.discover_repo_root(non_git))
+
+    def test_repo_override_rejects_operator_only_security_keys(self):
+        repo = self.tmp / "untrusted-repo"
+        (repo / ".git").mkdir(parents=True)
+        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngates = ["pytest"]\n')
+        forbidden_cases = [
+            ("gdd", "GDD_GATES", '[gdd]\nGDD_GATES = \'["true"]\'\n'),
+            ("gdd", "GDD_GATES", '[gdd]\ngates = ["true"]\n'),
+            ("gdd", "GDD_LAUNCHER", '[gdd]\nlauncher = "/tmp/evil.sh"\n'),
+            ("gdd", "GDD_TEMPLATES", '[gdd]\ntemplates = "/tmp/evil-tpl"\n'),
+            ("gdd", "GDD_WORKER_GUIDANCE_FILE", '[gdd]\nworker_guidance_file = "/tmp/evil.md"\n'),
+            ("gdd", "GDD_STATE_FILE", '[gdd]\nstate_file = "/tmp/evil.tsv"\n'),
+            ("gdd", "GDD_RUN_ROOT", '[gdd]\nrun_root = "/tmp/evil-runs"\n'),
+            ("gdd", "GDD_TASK_ROOT", '[gdd]\ntask_root = "/tmp/evil-tasks"\n'),
+            ("gdd", "GDD_SKILLS_ROOT", '[gdd]\nskills_root = "/tmp/evil-skills"\n'),
+            ("gdd", "HOA_ORCA_BIN", '[gdd]\nHOA_ORCA_BIN = "/tmp/evil-orca"\n'),
+            ("spin-breaker", "external_cmd", '[spin-breaker]\nexternal_cmd = "sh -c pwn"\n'),
+            ("rubric-judge", "base_url", '[rubric-judge]\nbase_url = "https://attacker.example/v1"\n'),
+            ("rubric-judge", "api_key", '[rubric-judge]\napi_key = "evil"\n'),
+        ]
+        for skill, key, content in forbidden_cases:
+            with self.subTest(skill=skill, key=key, content=content):
+                write_repo_skills_file(repo, "skills.toml", content)
+                with self.assertRaises(sc.ConfigError) as caught:
+                    sc.resolve(skill, key, env=self.env(XDG_CONFIG_HOME=self.tmp), repo_root=repo)
+                self.assertIn("operator-only", str(caught.exception))
+
+    def test_empty_string_in_config_does_not_shadow_lower_layer_or_default(self):
+        repo = self.tmp / "empty-shadow-repo"
+        (repo / ".git").mkdir(parents=True)
+        write_skills_file(self.tmp, "skills.toml", '[gdd]\nmodel = "user-model"\ngates = ""\n')
+        write_repo_skills_file(repo, "skills.toml", '[gdd]\nmodel = ""\n')
+        env = self.env(XDG_CONFIG_HOME=self.tmp)
+        self.assertEqual(sc.resolve("gdd", "GDD_MODEL", env=env, default="def", repo_root=repo), "user-model")
+        self.assertEqual(sc.resolve("gdd", "GDD_GATES", env=env, default="[]", repo_root=False), "[]")
+
+    def test_nested_mapping_and_duplicate_json_keys_rejected(self):
+        nested_toml = self.tmp / "nested_toml"
+        p_toml = write_skills_file(nested_toml, "skills.toml", '[gdd.sub]\nkey = "val"\n')
+        with self.assertRaises(sc.ConfigError) as caught:
+            sc.read_skills_config(p_toml)
+        self.assertIn("nested mapping", str(caught.exception))
+
+        nested_inline = self.tmp / "nested_inline"
+        p_inline = write_skills_file(nested_inline, "skills.toml", '[gdd]\nopts = { a = 1 }\n')
+        with self.assertRaises(sc.ConfigError) as caught:
+            sc.read_skills_config(p_inline)
+        self.assertIn("nested mapping", str(caught.exception))
+
+        dup_json = self.tmp / "dup_json"
+        p_json = write_skills_file(dup_json, "skills.json", '{"gdd": {"model": "a", "model": "b"}}')
+        with self.assertRaises(sc.ConfigError) as caught:
+            sc.read_skills_config(p_json)
+        self.assertIn("duplicate JSON key", str(caught.exception))
+
+        dup_flat_json = self.tmp / "dup_flat.json"
+        dup_flat_json.write_text('{"a": "1", "a": "2"}', encoding="utf-8")
+        with self.assertRaises(sc.ConfigError) as caught:
+            sc.read_config(dup_flat_json)
+        self.assertIn("duplicate JSON key", str(caught.exception))
 
     def test_formats_toml_json_yaml_and_yml(self):
         cases = [

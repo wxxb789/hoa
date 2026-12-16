@@ -47,14 +47,16 @@ def xdg_state_home():
     )
 
 
-def config(key, *, flag=None, default=None, repo=None):
+def config(key, *, flag=None, default=None, repo=None, allow_repo=True):
     """Resolve one documented GDD key through the shared resolver."""
-    return skill_config.resolve(SKILL, key, flag=flag, default=default, repo_root=repo)
+    return skill_config.resolve(
+        SKILL, key, flag=flag, default=default, repo_root=repo, allow_repo=allow_repo
+    )
 
 
 def configured_gates(repo=None):
     try:
-        gates = json.loads(config("GDD_GATES", default="[]", repo=repo))
+        gates = json.loads(config("GDD_GATES", default="[]", repo=repo, allow_repo=False))
         if not isinstance(gates, list) or not all(
             isinstance(gate, str) and gate.strip() for gate in gates
         ):
@@ -66,19 +68,29 @@ def configured_gates(repo=None):
 
 def state_file():
     return config(
-        "GDD_STATE_FILE", default=os.path.join(xdg_state_home(), "hoa", "gdd", "ledger.tsv")
+        "GDD_STATE_FILE",
+        default=os.path.join(xdg_state_home(), "hoa", "gdd", "ledger.tsv"),
+        allow_repo=False,
     )
 
 
 def task_root():
     return os.path.expanduser(
-        config("GDD_TASK_ROOT", default=os.path.join(xdg_state_home(), "hoa", "gdd", "tasks"))
+        config(
+            "GDD_TASK_ROOT",
+            default=os.path.join(xdg_state_home(), "hoa", "gdd", "tasks"),
+            allow_repo=False,
+        )
     )
 
 
 def run_root():
     return os.path.expanduser(
-        config("GDD_RUN_ROOT", default=os.path.join(xdg_state_home(), "hoa", "gdd", "runs"))
+        config(
+            "GDD_RUN_ROOT",
+            default=os.path.join(xdg_state_home(), "hoa", "gdd", "runs"),
+            allow_repo=False,
+        )
     )
 
 

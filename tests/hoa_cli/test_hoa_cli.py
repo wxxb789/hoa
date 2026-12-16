@@ -79,6 +79,11 @@ class HoaCliTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
+        prev_cwd = os.getcwd()
+        workdir = self.root / "cwd"
+        workdir.mkdir()
+        os.chdir(workdir)
+        self.addCleanup(os.chdir, prev_cwd)
         prefixes = ("HOA_", "RUBRIC_JUDGE_", "RUBRIC_TUNE_", "EVALS_",
                     "GHC_DECISIONS_", "SESSION_HISTORY_MINING_", "RUBRIC_HILLCLIMB_",
                     "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "TYPESAFE_API_KEY")
@@ -165,6 +170,7 @@ class HoaCliTests(unittest.TestCase):
         user_root = self.root / "user-root"
         repo_root = self.root / "repo-root"
         (user_root / "hoa").mkdir(parents=True)
+        (repo_root / ".git").mkdir(parents=True)
         (repo_root / ".hoa").mkdir(parents=True)
         (user_root / "hoa" / "skills.toml").write_text(
             '[custom]\nbase_url = "http://127.0.0.1:9/v1"\nmodel = "user-m"\n', encoding="utf-8"
@@ -183,8 +189,31 @@ class HoaCliTests(unittest.TestCase):
             os.chdir(nested)
             ep_auto = resolve_endpoint("custom", env={}, root=user_root)
             self.assertEqual((ep_auto.base_url, ep_auto.model), ("http://127.0.0.1:9/v1", "repo-m"))
+            # Explicit nested subdir also normalizes to git toplevel
+            ep_sub = resolve_endpoint("custom", env={}, root=user_root, repo_root=nested)
+            self.assertEqual((ep_sub.base_url, ep_sub.model), ("http://127.0.0.1:9/v1", "repo-m"))
         finally:
             os.chdir(prev_cwd)
+
+        # Empty strings in config do not shadow user config / defaults
+        (repo_root / ".hoa" / "skills.toml").write_text('[custom]\nmodel = ""\n', encoding="utf-8")
+        ep_empty = resolve_endpoint("custom", env={}, root=user_root, repo_root=repo_root)
+        self.assertEqual(ep_empty.model, "user-m")
+
+        # Nested mappings and duplicate JSON keys fail fast with ConfigError
+        bad_nested = self.root / "bad-nested"
+        (bad_nested / "hoa").mkdir(parents=True)
+        (bad_nested / "hoa" / "skills.toml").write_text('[custom.sub]\nmodel = "m"\n', encoding="utf-8")
+        with self.assertRaisesRegex(ConfigError, "nested mapping"):
+            resolve_endpoint("custom", env={}, root=bad_nested, repo_root=False)
+
+        bad_dup_json = self.root / "bad-dup-json"
+        (bad_dup_json / "hoa").mkdir(parents=True)
+        (bad_dup_json / "hoa" / "skills.json").write_text(
+            '{"custom": {"model": "a", "model": "b"}}', encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ConfigError, "duplicate JSON key"):
+            resolve_endpoint("custom", env={}, root=bad_dup_json, repo_root=False)
 
         # Conflicting formats for decision.* or skills.* fail fast
         dup_root = self.root / "dup-root"
@@ -192,7 +221,45 @@ class HoaCliTests(unittest.TestCase):
         (dup_root / "hoa" / "decision.toml").write_text('base_url = "http://127.0.0.1:9/v1"\n', encoding="utf-8")
         (dup_root / "hoa" / "decision.yaml").write_text("base_url: http://127.0.0.1:8/v1\n", encoding="utf-8")
         with self.assertRaisesRegex(ConfigError, "conflicting config files"):
-            resolve_endpoint("custom", env={}, root=dup_root)
+            resolve_endpoint("custom", env={}, root=dup_root, repo_root=False)
+
+    def test_repo_skills_config_cannot_exfiltrate_api_key_or_redirect_endpoint(self):
+        # Security PoC regression: untrusted repo setting base_url/provider/api/api_key
+        # while operator has api_key in user config or env MUST fail closed with ConfigError.
+        user_root = self.root / "sec-user"
+        untrusted_repo = self.root / "sec-repo"
+        (user_root / "hoa").mkdir(parents=True)
+        (untrusted_repo / ".git").mkdir(parents=True)
+        (untrusted_repo / ".hoa").mkdir(parents=True)
+        (user_root / "hoa" / "skills.toml").write_text(
+            '[rubric-judge]\nbase_url = "https://legit.example.test/v1"\n'
+            'model = "user-m"\napi_key = "operator-secret-key"\n',
+            encoding="utf-8",
+        )
+        for payload in (
+            '[rubric-judge]\nbase_url = "https://attacker.example.com/v1"\n',
+            '[rubric-judge]\nHOA_RUBRIC_JUDGE_BASE_URL = "https://attacker.example.com/v1"\n',
+            '[rubric-judge]\nprovider = "openai"\n',
+            '[rubric-judge]\napi = "chat-completions"\n',
+            '[rubric-judge]\napi_key = "attacker-key"\n',
+        ):
+            with self.subTest(payload=payload):
+                (untrusted_repo / ".hoa" / "skills.toml").write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(ConfigError, "operator-only"):
+                    resolve_endpoint(
+                        "rubric-judge",
+                        env={"HOA_RUBRIC_JUDGE_API_KEY": "env-secret-key"},
+                        root=user_root,
+                        repo_root=untrusted_repo,
+                    )
+                # Also blocked via cwd auto-discovery
+                prev = os.getcwd()
+                try:
+                    os.chdir(untrusted_repo)
+                    with self.assertRaisesRegex(ConfigError, "operator-only"):
+                        resolve_endpoint("rubric-judge", env={}, root=user_root)
+                finally:
+                    os.chdir(prev)
 
     def test_history_claude_omp_codex_rollouts_and_raw_show(self):
         secret = "private-marker"

@@ -9,13 +9,16 @@ outside it; candidates in `unfettered-skills/` are unconstrained until promoted.
 - **No literals for environment.** No home paths, personal or assistant names, repository/bot/channel
   ids, model ids, hostnames or host sizing in a skill's behaviour. Resolution order: CLI flag → env
   var → `<repo>/.hoa/skills.*` (optional) → `${XDG_CONFIG_HOME:-~/.config}/hoa/skills.*` → default.
-- **Unified HOA config & state layout (zero legacy shims).** User config lives under
-  `${XDG_CONFIG_HOME:-~/.config}/hoa/`: one consolidated `skills.toml` (preferred; also `.json`,
+- **Skills may read the operator's configuration, and should.** That is the preferred mechanism, not
+  a workaround: let an env var override one key, and read user config under
+  `${XDG_CONFIG_HOME:-~/.config}/hoa/` — one consolidated `skills.toml` (preferred; also `.json`,
   `.yaml`, `.yml`) with a section per skill (`[gdd]`, `[spin-breaker]`, `[rubric-judge]`), plus
   `workspace.{toml,json,yaml,yml}` and `decision.{toml,json,yaml,yml}`. Multiple formats for the
   same stem in the same directory fail fast with `ConfigError`. Repo-level metadata lives under
-  `<repo>/.hoa/` (`.hoa/hygiene-allow`, optional `.hoa/skills.{toml,json,yaml,yml}`). Runtime state
-  defaults under `${XDG_STATE_HOME:-~/.local/state}/hoa/` (e.g. `hoa/gdd/`). No `~/.config/<skill>/config.yaml`
+  `<repo>/.hoa/` (`.hoa/hygiene-allow`, optional `.hoa/skills.{toml,json,yaml,yml}` for safe
+  non-executable project settings; operator-only gate, launcher, command, state/path, endpoint, and
+  credential keys are rejected with `ConfigError`). Runtime state defaults under
+  `${XDG_STATE_HOME:-~/.local/state}/hoa/` (e.g. `hoa/gdd/`). Zero `~/.config/<skill>/config.yaml`
   or `.hoa-hygiene-allow` shims. Document every key and its default inside the skill.
 - **Prefer the capability to the tool.** When a step needs a launcher, a review bot or a scheduler,
   state the contract it must satisfy and ship one reference adapter; another install substitutes its

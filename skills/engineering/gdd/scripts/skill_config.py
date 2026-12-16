@@ -47,6 +47,37 @@ SKILLS_STEM = "skills"
 SUPPORTED_EXTENSIONS = (".toml", ".json", ".yaml", ".yml")
 DEFAULT_EXTENSION = ".toml"
 
+# Security trust boundary: keys that control host execution, merge gates,
+# state/path escapes, credentials, or endpoint routing are operator-only and
+# MUST NOT be overridden by untrusted repository `.hoa/skills.*` files.
+REPO_FORBIDDEN_KEYS = frozenset({
+    # Endpoint & credential keys (prevent API-key exfiltration / SSRF)
+    "api",
+    "api_key",
+    "base_url",
+    "provider",
+    # GDD merge gates, launchers, binaries, templates, guidance, state & path roots
+    "agent_cmd",
+    "gates",
+    "hoa_orca_bin",
+    "land_queue",
+    "launcher",
+    "orca_bin",
+    "run_plan_defaults",
+    "run_root",
+    "skills_root",
+    "state_file",
+    "task_root",
+    "templates",
+    "worker_guidance_file",
+    "worktree_scope",
+    # spin-breaker external command execution & path escape
+    "artifacts_dir",
+    "external_cmd",
+    "external_timeout",
+    "repo_root",
+})
+
 _ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 _SKILL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
@@ -83,6 +114,24 @@ def _validate_key(key: str) -> None:
 
 def _big_snake(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", value).strip("_").upper()
+
+
+def _canonical_short_key(skill: str, key: str) -> str:
+    """Normalize a key (e.g. 'GDD_GATES', 'gates', 'HOA_ORCA_BIN') to its lowercase logical name."""
+    upper_key = _big_snake(key)
+    skill_prefix = f"{_big_snake(skill)}_"
+    if upper_key.startswith(skill_prefix) and len(upper_key) > len(skill_prefix):
+        return upper_key[len(skill_prefix):].lower()
+    hoa_skill_prefix = f"HOA_{skill_prefix}"
+    if upper_key.startswith(hoa_skill_prefix) and len(upper_key) > len(hoa_skill_prefix):
+        return upper_key[len(hoa_skill_prefix):].lower()
+    return upper_key.lower()
+
+
+def is_repo_forbidden_key(skill: str, key: str) -> bool:
+    """Return True if ``(skill, key)`` is operator-only and forbidden in repo `.hoa/skills.*`."""
+    short = _canonical_short_key(skill, key)
+    return short in REPO_FORBIDDEN_KEYS or _big_snake(key).lower() in REPO_FORBIDDEN_KEYS
 
 
 def env_name(skill: str, key: str) -> str:
@@ -144,14 +193,39 @@ def skills_config_path(*, root=None, env: Mapping[str, str] | None = None) -> Pa
 
 def repo_skills_config_path(repo_root: Path | str) -> Path | None:
     """Return ``<repo_root>/.hoa/skills.{toml,json,yaml,yml}`` if present, else None."""
-    return find_stem_file(Path(os.fspath(repo_root)) / REPO_CONFIG_DIR, SKILLS_STEM)
+    root = _normalize_repo_root(repo_root)
+    if root is None:
+        return None
+    return find_stem_file(root / REPO_CONFIG_DIR, SKILLS_STEM)
+
+
+def _home_path() -> Path | None:
+    try:
+        return Path.home().resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _normalize_repo_root(repo_root: Path | str) -> Path | None:
+    """Normalize an explicit ``repo_root`` (mapping a subdir inside a git repo to its toplevel)."""
+    try:
+        target = Path(os.fspath(repo_root)).resolve()
+    except OSError:
+        return None
+    if target.is_file():
+        target = target.parent
+    if os.path.lexists(target / ".git") or os.path.lexists(target / REPO_CONFIG_DIR):
+        return target
+    discovered = discover_repo_root(target)
+    return discovered if discovered is not None else target
 
 
 def discover_repo_root(start: Path | str | None = None) -> Path | None:
-    """Walk upward from ``start`` (default cwd) to locate the nearest repo root.
+    """Walk upward from ``start`` (default cwd) to locate the enclosing git repo toplevel.
 
-    Stops at the nearest directory containing ``.hoa`` or ``.git`` (file or dir).
-    Returns None if neither marker is found or ``start`` cannot be inspected.
+    Stops at the nearest enclosing directory containing ``.git`` (file or dir) and
+    refuses to walk up to or treat the user's home directory (``$HOME``) as a repo root.
+    Returns None when outside a git repository or when ``start`` cannot be inspected.
     """
     try:
         current = Path(os.fspath(start)).resolve() if start is not None else Path.cwd().resolve()
@@ -159,8 +233,11 @@ def discover_repo_root(start: Path | str | None = None) -> Path | None:
         return None
     if current.is_file():
         current = current.parent
+    home = _home_path()
     for candidate in (current, *current.parents):
-        if os.path.lexists(candidate / REPO_CONFIG_DIR) or os.path.lexists(candidate / ".git"):
+        if home is not None and candidate == home:
+            return None
+        if os.path.lexists(candidate / ".git"):
             return candidate
     return None
 
@@ -247,15 +324,19 @@ def _scalar(raw: str, path: Path, number: int) -> str:
 
 
 def _stringify_value(value: object, path: Path, label: str) -> str:
-    """Convert a TOML/JSON scalar (or list/dict) into the string representation callers expect."""
+    """Convert a TOML/JSON scalar (or simple scalar list) into the string representation callers expect."""
     if isinstance(value, str):
         return value
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return str(value)
-    if isinstance(value, (list, dict)):
+    if isinstance(value, list):
+        if any(isinstance(item, (dict, list)) or item is None for item in value):
+            raise ConfigError(f"{path}: nested structures inside list are not supported for {label!r}")
         return json.dumps(value)
+    if isinstance(value, dict):
+        raise ConfigError(f"{path}: nested mapping is not supported for {label!r}")
     raise ConfigError(f"{path}: unsupported value type {type(value).__name__} for {label!r}")
 
 
@@ -361,9 +442,18 @@ def _parse_sectioned_yaml(text: str, path: Path) -> dict[str, dict[str, str]]:
     return sections
 
 
+def _json_no_duplicate_keys(pairs: list[tuple[str, object]], path: Path) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ConfigError(f"{path}: duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
 def _parse_json_object(text: str, path: Path) -> dict[str, object]:
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=lambda pairs: _json_no_duplicate_keys(pairs, path))
     except json.JSONDecodeError as error:
         raise ConfigError(f"{path}:{error.lineno}: invalid JSON: {error.msg}") from error
     if not isinstance(data, dict):
@@ -441,9 +531,21 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
                 raise ConfigError(f"{path}: invalid key {key!r} in section {skill!r}")
             if val is None:
                 raise ConfigError(f"{path}: null value is not supported for {skill}.{key}")
+            if isinstance(val, dict):
+                raise ConfigError(f"{path}: nested mapping is not supported for {skill}.{key}")
             entries[key] = _stringify_value(val, path, f"{skill}.{key}")
         sections[skill] = entries
     return sections
+
+
+def _validate_repo_section(section: Mapping[str, str], skill: str, path: Path) -> None:
+    """Reject operator-only security/execution/credential keys in repo `.hoa/skills.*`."""
+    for key in section:
+        if is_repo_forbidden_key(skill, key):
+            raise ConfigError(
+                f"{path}: key {key!r} in section [{skill}] is operator-only and not allowed in "
+                f"repository {REPO_CONFIG_DIR}/skills.* (configure it in user hoa/skills.* or env)"
+            )
 
 
 def _key_aliases(skill: str, key: str) -> tuple[str, ...]:
@@ -507,6 +609,7 @@ def explain(
     default=None,
     root=None,
     repo_root=None,
+    allow_repo=True,
 ) -> Resolved:
     """Resolve one key and report which step supplied it."""
     _validate_skill(skill)
@@ -520,8 +623,15 @@ def explain(
     if _supplied(value):
         return Resolved(str(value), "env", name)
 
+    repo_allowed = allow_repo and not is_repo_forbidden_key(skill, key)
     effective_repo = (
-        discover_repo_root() if repo_root is None else (Path(os.fspath(repo_root)) if repo_root else None)
+        None
+        if repo_root is False
+        else (
+            discover_repo_root()
+            if repo_root is None
+            else (_normalize_repo_root(repo_root) if repo_root else None)
+        )
     )
     if effective_repo is not None:
         repo_cfg = repo_skills_config_path(effective_repo)
@@ -529,9 +639,11 @@ def explain(
             sections = read_skills_config(repo_cfg)
             section = sections.get(skill)
             if section is not None:
-                hit, val = lookup_section_key(section, skill, key, path=repo_cfg)
-                if hit:
-                    return Resolved(val, "config", str(repo_cfg))
+                _validate_repo_section(section, skill, repo_cfg)
+                if repo_allowed:
+                    hit, val = lookup_section_key(section, skill, key, path=repo_cfg)
+                    if hit and _supplied(val):
+                        return Resolved(val, "config", str(repo_cfg))
 
     user_cfg = find_stem_file(hoa_config_dir(root=root, env=environ), SKILLS_STEM)
     if user_cfg is not None:
@@ -539,7 +651,7 @@ def explain(
         section = sections.get(skill)
         if section is not None:
             hit, val = lookup_section_key(section, skill, key, path=user_cfg)
-            if hit:
+            if hit and _supplied(val):
                 return Resolved(val, "config", str(user_cfg))
 
     return Resolved(default, "default", None)
@@ -554,10 +666,18 @@ def resolve(
     default=None,
     root=None,
     repo_root=None,
+    allow_repo=True,
 ):
     """The value for one key: flag -> env -> repo .hoa/skills.* -> user hoa/skills.* -> default."""
     return explain(
-        skill, key, flag=flag, env=env, default=default, root=root, repo_root=repo_root
+        skill,
+        key,
+        flag=flag,
+        env=env,
+        default=default,
+        root=root,
+        repo_root=repo_root,
+        allow_repo=allow_repo,
     ).value
 
 

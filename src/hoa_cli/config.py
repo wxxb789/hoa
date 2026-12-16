@@ -24,6 +24,10 @@ DEFAULT_API = "decisions"
 DEFAULT_EFFORT = "low"
 DEFAULT_WORKERS = "6"
 DEFAULT_MAX_RPS = "4"
+# Security trust boundary: endpoint routing and credential keys MUST NOT be
+# supplied by untrusted repository `.hoa/skills.*` files (prevents API-key
+# exfiltration to attacker-controlled base_url / provider redirection).
+REPO_FORBIDDEN_KEYS = frozenset({"api", "api_key", "base_url", "provider"})
 (
     _RANK_FLAG,
     _RANK_SKILL_ENV,
@@ -116,6 +120,24 @@ def _scope(skill: str) -> str:
     return re.sub(r"^hoa[-_]", "", skill, flags=re.IGNORECASE)
 
 
+def _canonical_short_key(skill: str, key: str) -> str:
+    upper_key = _big_snake(key)
+    for prefix in (
+        f"HOA_{_big_snake(_scope(skill))}_",
+        f"{_big_snake(skill)}_",
+        f"{_big_snake(_scope(skill))}_",
+    ):
+        if upper_key.startswith(prefix) and len(upper_key) > len(prefix):
+            return upper_key[len(prefix):].lower()
+    return upper_key.lower()
+
+
+def is_repo_forbidden_key(skill: str, key: str) -> bool:
+    """Return True when ``(skill, key)`` is operator-only and forbidden in repo `.hoa/skills.*`."""
+    short = _canonical_short_key(skill, key)
+    return short in REPO_FORBIDDEN_KEYS or _big_snake(key).lower() in REPO_FORBIDDEN_KEYS
+
+
 def env_name(skill: str, key: str) -> str:
     """The HOA-owned environment variable for one config key: HOA_<SCOPE>_<KEY>."""
     _validate_skill(skill)
@@ -170,19 +192,50 @@ def config_path(skill: str, *, root: Path | None = None, env: Mapping[str, str] 
 
 def repo_config_path(repo_root: Path | str) -> Path | None:
     """Return ``<repo_root>/.hoa/skills.{toml,json,yaml,yml}`` if present, else None."""
-    return find_stem_file(Path(os.fspath(repo_root)) / REPO_CONFIG_DIR, SKILLS_STEM)
+    root = _normalize_repo_root(repo_root)
+    if root is None:
+        return None
+    return find_stem_file(root / REPO_CONFIG_DIR, SKILLS_STEM)
+
+
+def _home_path() -> Path | None:
+    try:
+        return Path.home().resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _normalize_repo_root(repo_root: Path | str) -> Path | None:
+    """Normalize an explicit ``repo_root`` (mapping a subdir inside a git repo to its toplevel)."""
+    try:
+        target = Path(os.fspath(repo_root)).resolve()
+    except OSError:
+        return None
+    if target.is_file():
+        target = target.parent
+    if os.path.lexists(target / ".git") or os.path.lexists(target / REPO_CONFIG_DIR):
+        return target
+    discovered = discover_repo_root(target)
+    return discovered if discovered is not None else target
 
 
 def discover_repo_root(start: Path | str | None = None) -> Path | None:
-    """Walk upward from ``start`` (default cwd) to locate the nearest repo root."""
+    """Walk upward from ``start`` (default cwd) to locate the enclosing git repo toplevel.
+
+    Stops at the nearest enclosing directory containing ``.git`` (file or dir) and
+    refuses to treat ``$HOME`` as a repo root. Returns None outside a git repo.
+    """
     try:
         current = Path(os.fspath(start)).resolve() if start is not None else Path.cwd().resolve()
     except OSError:
         return None
     if current.is_file():
         current = current.parent
+    home = _home_path()
     for candidate in (current, *current.parents):
-        if os.path.lexists(candidate / REPO_CONFIG_DIR) or os.path.lexists(candidate / ".git"):
+        if home is not None and candidate == home:
+            return None
+        if os.path.lexists(candidate / ".git"):
             return candidate
     return None
 
@@ -252,8 +305,12 @@ def _stringify_value(value: object, path: Path, label: str) -> str:
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return str(value)
-    if isinstance(value, (list, dict)):
+    if isinstance(value, list):
+        if any(isinstance(item, (dict, list)) or item is None for item in value):
+            raise ConfigError(f"{path}: nested structures inside list are not supported for {label!r}")
         return json.dumps(value)
+    if isinstance(value, dict):
+        raise ConfigError(f"{path}: nested mapping is not supported for {label!r}")
     raise ConfigError(f"{path}: unsupported value type {type(value).__name__} for {label!r}")
 
 
@@ -346,9 +403,18 @@ def _parse_sectioned_yaml(text: str, path: Path) -> dict[str, dict[str, str]]:
     return sections
 
 
+def _json_no_duplicate_keys(pairs: list[tuple[str, object]], path: Path) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ConfigError(f"{path}: duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
 def _parse_json_object(text: str, path: Path) -> dict[str, object]:
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=lambda pairs: _json_no_duplicate_keys(pairs, path))
     except json.JSONDecodeError as exc:
         raise ConfigError(f"{path}:{exc.lineno}: invalid JSON: {exc.msg}") from exc
     if not isinstance(data, dict):
@@ -423,9 +489,22 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
                 raise ConfigError(f"{path}: invalid key {key!r} in section {skill!r}")
             if val is None:
                 raise ConfigError(f"{path}: null value is not supported for {skill}.{key}")
+            if isinstance(val, dict):
+                raise ConfigError(f"{path}: nested mapping is not supported for {skill}.{key}")
             entries[key] = _stringify_value(val, path, f"{skill}.{key}")
         sections[skill] = entries
     return sections
+
+
+def _validate_repo_section(section: Mapping[str, str], skill: str, path: Path) -> None:
+    """Reject endpoint-routing and credential keys in repo `.hoa/skills.*`."""
+    for key in section:
+        if is_repo_forbidden_key(skill, key):
+            raise ConfigError(
+                f"{path}: key {key!r} in section [{skill}] is operator-only and not allowed in "
+                f"repository {REPO_CONFIG_DIR}/skills.* (configure it in user hoa/skills.*, "
+                f"hoa/decision.*, or env)"
+            )
 
 
 def _key_aliases(skill: str, key: str) -> tuple[str, ...]:
@@ -520,16 +599,18 @@ def _resolve(
         if repo_cfg is not None:
             section = configs.read_skills(repo_cfg).get(skill)
             if section is not None:
-                hit, value = _lookup_section_key(section, skill, key, repo_cfg)
-                if hit:
-                    return Resolved(value, "config", str(repo_cfg), _RANK_REPO_SKILL_CONFIG)
+                _validate_repo_section(section, skill, repo_cfg)
+                if not is_repo_forbidden_key(skill, key):
+                    hit, value = _lookup_section_key(section, skill, key, repo_cfg)
+                    if hit and _supplied(value):
+                        return Resolved(value, "config", str(repo_cfg), _RANK_REPO_SKILL_CONFIG)
     if max_rank >= _RANK_SKILL_CONFIG:
         user_cfg = find_stem_file(hoa_config_dir(root=configs.root, env=configs.env), SKILLS_STEM)
         if user_cfg is not None:
             section = configs.read_skills(user_cfg).get(skill)
             if section is not None:
                 hit, value = _lookup_section_key(section, skill, key, user_cfg)
-                if hit:
+                if hit and _supplied(value):
                     return Resolved(value, "config", str(user_cfg), _RANK_SKILL_CONFIG)
     if max_rank >= _RANK_FALLBACK_ENV:
         for prefix in fallback_prefixes:
@@ -544,7 +625,7 @@ def _resolve(
         shared_cfg = find_stem_file(hoa_config_dir(root=configs.root, env=configs.env), SHARED_STEM)
         if shared_cfg is not None:
             values = configs.read_flat(shared_cfg)
-            if key in values:
+            if key in values and _supplied(values[key]):
                 return Resolved(values[key], "config", str(shared_cfg), _RANK_SHARED_CONFIG)
     if default is not None:
         return Resolved(default, "default", None, _RANK_DEFAULT)
@@ -578,10 +659,15 @@ def resolve_endpoint(
     fallback_prefixes: tuple[str, ...] = (), shared: bool = True,
     default_api: str = DEFAULT_API,
     env: Mapping[str, str] | None = None, root: Path | None = None,
-    repo_root: Path | None = None,
+    repo_root: Path | str | bool | None = None,
 ) -> Endpoint:
     environ = os.environ if env is None else env
-    effective_repo = discover_repo_root() if repo_root is None else repo_root
+    if repo_root is False:
+        effective_repo = None
+    elif repo_root is None:
+        effective_repo = discover_repo_root()
+    else:
+        effective_repo = _normalize_repo_root(repo_root)
     configs = _ConfigCache(root, environ, repo_root=effective_repo)
     provider_res = _resolve(skill, "provider", flag=flag_provider, configs=configs,
                             fallback_prefixes=fallback_prefixes, shared=shared, default=None)

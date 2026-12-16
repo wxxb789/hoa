@@ -107,6 +107,7 @@ def default_queue_file() -> Path:
         "gdd",
         "GDD_LAND_QUEUE",
         default=os.path.join(state_home, "hoa", "gdd", "land-queue.json"),
+        allow_repo=False,
     )
     return Path(os.path.abspath(os.path.expanduser(resolved)))
 
@@ -260,7 +261,7 @@ def catchup_worktree(repo: str, remote: str, base_branch: str) -> tuple[str, str
 def resolve_configured_gates(cli_gates: list[str] | None, *, repo: str | Path | None = None) -> list[str]:
     if cli_gates:
         return [g for g in cli_gates if g.strip()]
-    raw = skill_config.resolve("gdd", "GDD_GATES", default=None, repo_root=repo)
+    raw = skill_config.resolve("gdd", "GDD_GATES", default=None, repo_root=repo, allow_repo=False)
     if not raw:
         return []
     try:

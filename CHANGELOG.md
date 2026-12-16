@@ -4,6 +4,21 @@ Entries are dated and optional; no CI gate requires one. There is no project ver
 counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
 `VERSION` numbers and historical per-skill versions.
 
+## 2026-12-16
+
+- **Breaking — unified HOA configuration & state layout (zero legacy shims):**
+  consolidate all user skill configuration under `${XDG_CONFIG_HOME:-~/.config}/hoa/`
+  in one sectioned `skills.toml` (also supporting `.json`, `.yaml`, `.yml`, plus
+  `workspace.{toml,json,yaml,yml}` and `decision.{toml,json,yaml,yml}`) instead of
+  per-skill `~/.config/<skill>/config.yaml`; duplicate formats for the same stem in
+  one directory fail fast with `ConfigError`. Move repository hygiene allowlists
+  from `<repo>/.hoa-hygiene-allow` to `<repo>/.hoa/hygiene-allow` and add optional
+  `<repo>/.hoa/skills.{toml,json,yaml,yml}` overrides for safe non-executable
+  project settings (rejecting operator-only gate, launcher, external-command,
+  state/path, endpoint, and credential keys with `ConfigError`). Move default GDD
+  runtime state paths from `~/.local/state/gdd/` (and `~/gdd/`) to
+  `${XDG_STATE_HOME:-~/.local/state}/hoa/gdd/`.
+
 ## 2026-12-08
 
 - `hoa history enrich`: add external outcome enrichment (`--spans`,

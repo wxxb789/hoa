@@ -334,10 +334,10 @@ def cmd_stage(args):
     role = ((plan or {}).get("roles") or {}).get(args.stage) or {}
 
     templates = os.path.expanduser(
-        config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, repo=repo)
+        config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, allow_repo=False)
     )
     launcher = os.path.expanduser(
-        config("GDD_LAUNCHER", flag=args.launcher, default=DEFAULT_LAUNCHER, repo=repo)
+        config("GDD_LAUNCHER", flag=args.launcher, default=DEFAULT_LAUNCHER, allow_repo=False)
     )
     template_path = os.path.join(templates, args.stage + ".md")
     if not os.path.isfile(template_path):
@@ -604,7 +604,7 @@ def cmd_setup(args):
     repo = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel"))
     repo_name = repo_key(args.repo)
     defaults = {}
-    defaults_path = config("GDD_RUN_PLAN_DEFAULTS")
+    defaults_path = config("GDD_RUN_PLAN_DEFAULTS", allow_repo=False)
     if defaults_path:
         defaults = read_plan_source(defaults_path, "GDD_RUN_PLAN_DEFAULTS")
     override = read_plan_source(args.plan_file, "--plan-file") if args.plan_file else {}

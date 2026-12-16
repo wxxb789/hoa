@@ -345,6 +345,23 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(via_config.returncode, 0, via_config.stderr)
         self.assertEqual(json.loads(via_config.stdout)["external_status"], "skipped_unconfirmed")
 
+    def test_untrusted_repo_cannot_supply_external_cmd_or_artifacts_dir(self) -> None:
+        (self.repo / ".git").mkdir(exist_ok=True)
+        repo_cfg = self.repo / ".hoa" / "skills.toml"
+        repo_cfg.parent.mkdir(parents=True, exist_ok=True)
+        for body in (
+            '[spin-breaker]\nexternal_cmd = "python -c print(1)"\n',
+            '[spin-breaker]\nartifacts_dir = "/tmp/evil-artifacts"\n',
+        ):
+            with self.subTest(body=body):
+                repo_cfg.write_text(body, encoding="utf-8")
+                result = self._run(
+                    "park", "--repo-root", str(self.repo), "--kind", "side-quest",
+                    "--title", "Blocked repo override", "--confirm-external",
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("operator-only", result.stderr)
+
     def test_map_writes_self_contained_bundle_and_escapes_payloads(self) -> None:
         payload = {
             "outcome": f"Ship {HOSTILE} on the live surface",
