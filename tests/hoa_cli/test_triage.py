@@ -15,7 +15,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from hoa_cli.cli import main
-from hoa_cli.triage.unfettered import BUCKETS, SCHEMA_VERSION, render_markdown, triage_unfettered
+from hoa_cli.triage.unfettered import (
+    BUCKETS,
+    SCHEMA_VERSION,
+    render_markdown,
+    triage_unfettered,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,9 +55,14 @@ class _DecisionStubHandler(BaseHTTPRequestHandler):
         state = json.loads(body["input"])
         name = state["candidate"]["name"]
         if name == "refuse-candidate":
-            reply = {"model": "stub-decider", "answers": [{"type": "refusal", "name": "triage_bucket"}]}
+            reply = {
+                "model": "stub-decider",
+                "answers": [{"type": "refusal", "name": "triage_bucket"}],
+            }
         else:
-            choice = "harvest-merge" if name == "brand-new-quantum-widget" else "superseded"
+            choice = (
+                "harvest-merge" if name == "brand-new-quantum-widget" else "superseded"
+            )
             reply = {
                 "model": "stub-decider",
                 "answers": [
@@ -82,12 +92,24 @@ class TriageUnfetteredTests(unittest.TestCase):
         env = {
             k: v
             for k, v in os.environ.items()
-            if not k.startswith(("HOA_", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "TYPESAFE_API_KEY"))
+            if not k.startswith(
+                (
+                    "HOA_",
+                    "OPENAI_API_KEY",
+                    "GEMINI_API_KEY",
+                    "GOOGLE_API_KEY",
+                    "TYPESAFE_API_KEY",
+                )
+            )
         }
         self.enterContext(
             patch.dict(
                 os.environ,
-                {**env, "XDG_CONFIG_HOME": str(self.tmp / "xdg"), "HOA_TRIAGE_MAX_RPS": "0"},
+                {
+                    **env,
+                    "XDG_CONFIG_HOME": str(self.tmp / "xdg"),
+                    "HOA_TRIAGE_MAX_RPS": "0",
+                },
                 clear=True,
             )
         )
@@ -232,9 +254,18 @@ class TriageUnfetteredTests(unittest.TestCase):
 
         out_file = self.tmp / "reports" / "triage.json"
         stdout_a, _ = self._invoke(
-            "triage", "unfettered", "--repo", str(self.repo), "--format", "json", "--out", str(out_file)
+            "triage",
+            "unfettered",
+            "--repo",
+            str(self.repo),
+            "--format",
+            "json",
+            "--out",
+            str(out_file),
         )
-        stdout_b, _ = self._invoke("triage", "unfettered", "--repo", str(self.repo), "--format", "json")
+        stdout_b, _ = self._invoke(
+            "triage", "unfettered", "--repo", str(self.repo), "--format", "json"
+        )
 
         # Strict determinism and exact file-to-stdout parity.
         self.assertEqual(stdout_a, stdout_b)
@@ -245,7 +276,14 @@ class TriageUnfetteredTests(unittest.TestCase):
         payload = json.loads(stdout_a)
         self.assertEqual(
             set(payload),
-            {"schema_version", "mode", "read_only", "summary", "candidates"},
+            {
+                "schema_version",
+                "mode",
+                "read_only",
+                "summary",
+                "duplicate_clusters",
+                "candidates",
+            },
         )
         self.assertEqual(payload["schema_version"], SCHEMA_VERSION)
         self.assertEqual(payload["mode"], "deterministic")
@@ -253,6 +291,9 @@ class TriageUnfetteredTests(unittest.TestCase):
 
         summary = payload["summary"]
         self.assertEqual(summary["total_candidates"], 4)
+        self.assertEqual(summary["duplicate_cluster_count"], 0)
+        self.assertEqual(summary["harvest_check_count"], 0)
+        self.assertEqual(payload["duplicate_clusters"], [])
         self.assertEqual(
             summary["reference_counts"],
             {"curated_skills": 1, "curated_hermes": 1, "external_included": 2},
@@ -262,13 +303,23 @@ class TriageUnfetteredTests(unittest.TestCase):
 
         by_name = {row["name"]: row for row in payload["candidates"]}
         self.assertEqual(by_name["brand-new-quantum-widget"]["bucket"], "promote")
-        self.assertEqual(by_name["hermes-model-relay-failover"]["bucket"], "harvest-merge")
+        self.assertEqual(
+            by_name["hermes-model-relay-failover"]["bucket"], "harvest-merge"
+        )
         self.assertEqual(by_name["release-audit-dup"]["bucket"], "superseded")
         self.assertEqual(by_name["code-review-duplicate"]["bucket"], "superseded")
-        self.assertEqual(by_name["code-review-duplicate"]["top_matches"][0]["name"], "ce-code-review")
-        self.assertEqual(by_name["code-review-duplicate"]["top_matches"][0]["source"], "external:ce")
-        self.assertTrue(by_name["hermes-model-relay-failover"]["signals"]["is_hermes_coupled"])
-        self.assertFalse(by_name["brand-new-quantum-widget"]["signals"]["is_hermes_coupled"])
+        self.assertEqual(
+            by_name["code-review-duplicate"]["top_matches"][0]["name"], "ce-code-review"
+        )
+        self.assertEqual(
+            by_name["code-review-duplicate"]["top_matches"][0]["source"], "external:ce"
+        )
+        self.assertTrue(
+            by_name["hermes-model-relay-failover"]["signals"]["is_hermes_coupled"]
+        )
+        self.assertFalse(
+            by_name["brand-new-quantum-widget"]["signals"]["is_hermes_coupled"]
+        )
 
         expected_candidate_keys = {
             "name",
@@ -278,6 +329,7 @@ class TriageUnfetteredTests(unittest.TestCase):
             "rationale",
             "signals",
             "top_matches",
+            "candidate_overlaps",
         }
         expected_signal_keys = {
             "lines",
@@ -287,6 +339,7 @@ class TriageUnfetteredTests(unittest.TestCase):
             "heading_count",
             "novel_headings_ratio",
             "top_overlap_score",
+            "harvest_check_required",
         }
         expected_match_keys = {
             "name",
@@ -311,7 +364,14 @@ class TriageUnfetteredTests(unittest.TestCase):
 
         md_out = self.tmp / "triage.md"
         stdout, _ = self._invoke(
-            "triage", "unfettered", "--repo", str(self.repo), "--format", "markdown", "--out", str(md_out)
+            "triage",
+            "unfettered",
+            "--repo",
+            str(self.repo),
+            "--format",
+            "markdown",
+            "--out",
+            str(md_out),
         )
         self.assertIn("# Unfettered Skills Triage Report", stdout)
         self.assertIn("`promote`", stdout)
@@ -409,13 +469,22 @@ class TriageUnfetteredTests(unittest.TestCase):
         )
         server = ThreadingHTTPServer(("127.0.0.1", 0), _DecisionStubHandler)
         server.requests = []
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         thread.start()
-        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=5)))
+        self.addCleanup(
+            lambda: (server.shutdown(), server.server_close(), thread.join(timeout=5))
+        )
 
         # Unconfigured --use-decision-model exits 2 cleanly.
         _, err = self._invoke(
-            "triage", "unfettered", "--repo", str(self.repo), "--use-decision-model", expected_rc=2
+            "triage",
+            "unfettered",
+            "--repo",
+            str(self.repo),
+            "--use-decision-model",
+            expected_rc=2,
         )
         self.assertIn("HOA_TRIAGE_BASE_URL", err)
 
@@ -437,22 +506,42 @@ class TriageUnfetteredTests(unittest.TestCase):
         self.assertEqual(len(server.requests), 5)
         by_name = {row["name"]: row for row in payload["candidates"]}
         # Stub overrode brand-new-quantum-widget -> harvest-merge while preserving deterministic_bucket.
-        self.assertEqual(by_name["brand-new-quantum-widget"]["deterministic_bucket"], "promote")
+        self.assertEqual(
+            by_name["brand-new-quantum-widget"]["deterministic_bucket"], "promote"
+        )
         self.assertEqual(by_name["brand-new-quantum-widget"]["bucket"], "harvest-merge")
-        self.assertEqual(by_name["brand-new-quantum-widget"]["decision_model"]["bucket"], "harvest-merge")
+        self.assertEqual(
+            by_name["brand-new-quantum-widget"]["decision_model"]["bucket"],
+            "harvest-merge",
+        )
         override_rationale = by_name["brand-new-quantum-widget"]["rationale"]
-        self.assertIn("decision-model override (stub-decider, confidence=0.91): promote -> harvest-merge", override_rationale)
+        self.assertIn(
+            "decision-model override (stub-decider, confidence=0.91): promote -> harvest-merge",
+            override_rationale,
+        )
         self.assertIn("deterministic baseline:", override_rationale)
         # Non-overridden candidate keeps its deterministic rationale without override prefix.
-        self.assertNotIn("decision-model override", by_name["release-audit-dup"]["rationale"])
+        self.assertNotIn(
+            "decision-model override", by_name["release-audit-dup"]["rationale"]
+        )
         # Rendered Markdown surfaces the override rationale under the overridden bucket.
         rendered = render_markdown(payload)
-        self.assertIn("decision-model override (stub-decider, confidence=0.91): promote -> harvest-merge", rendered)
+        self.assertIn(
+            "decision-model override (stub-decider, confidence=0.91): promote -> harvest-merge",
+            rendered,
+        )
         # Refusal falls back cleanly to deterministic_bucket and records the refusal honestly.
-        self.assertEqual(by_name["refuse-candidate"]["bucket"], by_name["refuse-candidate"]["deterministic_bucket"])
-        self.assertEqual(by_name["refuse-candidate"]["decision_model"]["error"], "model_refusal")
+        self.assertEqual(
+            by_name["refuse-candidate"]["bucket"],
+            by_name["refuse-candidate"]["deterministic_bucket"],
+        )
+        self.assertEqual(
+            by_name["refuse-candidate"]["decision_model"]["error"], "model_refusal"
+        )
 
-    def test_decision_model_redacts_secrets_before_sending_candidate_signals(self) -> None:
+    def test_decision_model_redacts_secrets_before_sending_candidate_signals(
+        self,
+    ) -> None:
         gh_token = "gh" + "p_" + ("a1b2c3d4e5" * 3)
         sk_token = "sk-" + "proj" + ("1234567890" * 3)
         bearer_token = "abc+" + "def/" + "ghi=="
@@ -498,9 +587,13 @@ class TriageUnfetteredTests(unittest.TestCase):
         )
         server = ThreadingHTTPServer(("127.0.0.1", 0), _DecisionStubHandler)
         server.requests = []
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         thread.start()
-        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=5)))
+        self.addCleanup(
+            lambda: (server.shutdown(), server.server_close(), thread.join(timeout=5))
+        )
 
         self._invoke(
             "triage",
@@ -567,13 +660,128 @@ class TriageUnfetteredTests(unittest.TestCase):
         self.assertEqual(report["mode"], "deterministic")
         self.assertIs(report["read_only"], True)
         self.assertGreaterEqual(report["summary"]["total_candidates"], 0)
-        self.assertEqual(report["summary"]["total_candidates"], len(report["candidates"]))
-        self.assertEqual(sum(report["summary"]["buckets"].values()), report["summary"]["total_candidates"])
+        self.assertEqual(
+            report["summary"]["total_candidates"], len(report["candidates"])
+        )
+        self.assertEqual(
+            sum(report["summary"]["buckets"].values()),
+            report["summary"]["total_candidates"],
+        )
         self.assertGreater(report["summary"]["reference_counts"]["curated_skills"], 0)
-        self.assertGreater(report["summary"]["reference_counts"]["external_included"], 0)
+        self.assertGreater(
+            report["summary"]["reference_counts"]["external_included"], 0
+        )
+        self.assertEqual(
+            report["summary"]["duplicate_cluster_count"],
+            len(report["duplicate_clusters"]),
+        )
         for item in report["candidates"]:
             self.assertIn(item["bucket"], BUCKETS)
             self.assertIn(item["deterministic_bucket"], BUCKETS)
+            self.assertIn("harvest_check_required", item["signals"])
+            self.assertIn("candidate_overlaps", item)
+
+    def test_candidate_vs_candidate_dedup_clusters_json_and_markdown(self) -> None:
+        _write(
+            self.repo / "unfettered-skills" / "bounded-candidate-landing" / "SKILL.md",
+            (
+                "---\n"
+                "name: bounded-candidate-landing\n"
+                "description: Land an accepted candidate patch safely with lease, verification, and receipt.\n"
+                "metadata:\n"
+                "  hermes:\n"
+                "    tags: [landing, patch, lease, verify, receipt]\n"
+                "---\n"
+                "# Bounded candidate landing\n"
+                "## Pre-apply gate\n"
+                "## Lease the exact paths\n"
+                "## Apply and read back\n"
+                "## Commit and push\n"
+            ),
+        )
+        _write(
+            self.repo / "unfettered-skills" / "nrs-bounded-landing" / "SKILL.md",
+            (
+                "---\n"
+                "name: nrs-bounded-landing\n"
+                "description: Land an accepted candidate patch into repo with lease, verification, and commit receipt.\n"
+                "metadata:\n"
+                "  hermes:\n"
+                "    tags: [landing, patch, lease, verify, commit]\n"
+                "---\n"
+                "# Bounded landing of an accepted candidate\n"
+                "## Pre-apply gate\n"
+                "## Lease the exact paths\n"
+                "## Apply and read back\n"
+                "## Commit and push\n"
+            ),
+        )
+        report = triage_unfettered(self.repo, top_matches_limit=3)
+        self.assertEqual(report["summary"]["duplicate_cluster_count"], 1)
+        cluster = report["duplicate_clusters"][0]
+        self.assertEqual(
+            cluster["members"], ["bounded-candidate-landing", "nrs-bounded-landing"]
+        )
+        self.assertGreaterEqual(cluster["max_overlap_score"], 0.32)
+        self.assertEqual(len(cluster["pairs"]), 1)
+        self.assertEqual(cluster["pairs"][0]["left"], "bounded-candidate-landing")
+        self.assertEqual(cluster["pairs"][0]["right"], "nrs-bounded-landing")
+
+        by_name = {row["name"]: row for row in report["candidates"]}
+        self.assertEqual(
+            by_name["bounded-candidate-landing"]["candidate_overlaps"][0]["name"],
+            "nrs-bounded-landing",
+        )
+        self.assertEqual(
+            by_name["nrs-bounded-landing"]["candidate_overlaps"][0]["name"],
+            "bounded-candidate-landing",
+        )
+        self.assertEqual(by_name["brand-new-quantum-widget"]["candidate_overlaps"], [])
+
+        rendered = render_markdown(report)
+        self.assertIn("## Candidate-vs-Candidate Overlap Clusters (1)", rendered)
+        self.assertIn("`bounded-candidate-landing` <-> `nrs-bounded-landing`", rendered)
+        self.assertIn("[Peer overlap:", rendered)
+
+    def test_high_novelty_name_superseded_candidate_flagged_for_harvest_check(
+        self,
+    ) -> None:
+        # Matches external ce-code-review by name similarity + moderate overlap, but has >=150 lines
+        # and high novel_headings_ratio so it must not be silently bucketed as superseded.
+        body_sections = "\n".join(
+            f"## Unique Governance Clause {idx} Telemetry Audit\n"
+            + ("Detailed protocol invariant line.\n" * 16)
+            for idx in range(1, 12)
+        )
+        _write(
+            self.repo / "unfettered-skills" / "code-review-gates" / "SKILL.md",
+            (
+                "---\n"
+                "name: code-review-gates\n"
+                "description: Structured multi-lens code review gates before shipping.\n"
+                "metadata:\n"
+                "  hermes:\n"
+                "    tags: [review, gates, shipping]\n"
+                "---\n"
+                "# Code review gates\n" + body_sections
+            ),
+        )
+        report = triage_unfettered(self.repo, top_matches_limit=3)
+        by_name = {row["name"]: row for row in report["candidates"]}
+        item = by_name["code-review-gates"]
+        self.assertEqual(item["top_matches"][0]["name"], "ce-code-review")
+        self.assertGreaterEqual(item["top_matches"][0]["name_similarity"], 0.72)
+        self.assertGreaterEqual(item["signals"]["novel_headings_ratio"], 0.70)
+        self.assertGreaterEqual(item["signals"]["lines"], 150)
+        self.assertEqual(item["deterministic_bucket"], "harvest-merge")
+        self.assertEqual(item["bucket"], "harvest-merge")
+        self.assertTrue(item["signals"]["harvest_check_required"])
+        self.assertIn("harvest-check required", item["rationale"])
+        self.assertEqual(report["summary"]["harvest_check_count"], 1)
+
+        rendered = render_markdown(report)
+        self.assertIn("## High-Novelty Harvest-Check Warnings (1)", rendered)
+        self.assertIn("[Harvest-check required]", rendered)
 
 
 if __name__ == "__main__":

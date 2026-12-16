@@ -1,8 +1,12 @@
 ---
 name: agent-operating-contract-evolution
-description: Use when rewriting an agent's standing instructions or role.
+description: >-
+  Rewrite an assistant's standing instructions, persona and permissions across its identity file,
+  AGENTS.md and memory when its role or authority changes, ensuring delegation boundaries stick
+  across handoffs with behavioral evals. Not for prose-only AGENTS.md tightening (use
+  writing-for-agents) or tracing Hermes file loading.
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "evolve an agent's identity file and operating protocol by layer, with coverage markers, behavioral evals, and load-scope probes"
