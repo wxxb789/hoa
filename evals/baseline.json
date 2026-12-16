@@ -1,0 +1,267 @@
+{
+  "case_count": 51,
+  "model": "recorded-judge",
+  "api": "decisions",
+  "effort": "n/a",
+  "passed": 51,
+  "total": 51,
+  "judge_endpoint_host": "127.0.0.1:4141",
+  "generated_at": "2026-12-16T13:18:37Z",
+  "per_case": [
+    {
+      "id": "route-to-search",
+      "pick": "ghc-search",
+      "passed": true
+    },
+    {
+      "id": "route-to-goal-definition",
+      "pick": "define-goal",
+      "passed": true
+    },
+    {
+      "id": "route-to-goal-refinement",
+      "pick": "define-goal",
+      "passed": true
+    },
+    {
+      "id": "route-recurring-pattern-direct-create",
+      "pick": "hoa-skill-create",
+      "passed": true
+    },
+    {
+      "id": "route-to-skill-review",
+      "pick": "hoa-skill-review",
+      "passed": true
+    },
+    {
+      "id": "route-to-skill-judgment",
+      "pick": "hoa-skill-review",
+      "passed": true
+    },
+    {
+      "id": "route-to-skill-creation",
+      "pick": "hoa-skill-create",
+      "passed": true
+    },
+    {
+      "id": "route-to-skill-evolution",
+      "pick": "hoa-skill-create",
+      "passed": true
+    },
+    {
+      "id": "route-to-writing-for-agents-vs-hoa-skill-create",
+      "pick": "writing-for-agents",
+      "passed": true
+    },
+    {
+      "id": "route-to-hoa-skill-curate",
+      "pick": "hoa-skill-curate",
+      "passed": true
+    },
+    {
+      "id": "route-to-hoa-skill-port",
+      "pick": "hoa-skill-port",
+      "passed": true
+    },
+    {
+      "id": "route-to-harness-restructure",
+      "pick": "harness-engineering",
+      "passed": true
+    },
+    {
+      "id": "route-to-agent-harness-settings-parity",
+      "pick": "agent-harness-settings-parity",
+      "passed": true
+    },
+    {
+      "id": "route-to-agent-operating-contract-evolution",
+      "pick": "agent-operating-contract-evolution",
+      "passed": true
+    },
+    {
+      "id": "route-to-contract-bound-deliverables",
+      "pick": "contract-bound-deliverables",
+      "passed": true
+    },
+    {
+      "id": "route-to-dotnet-repo-workflow",
+      "pick": "dotnet-repo-workflow",
+      "passed": true
+    },
+    {
+      "id": "route-to-gdd-route-omp",
+      "pick": "gdd-route-omp",
+      "passed": true
+    },
+    {
+      "id": "route-to-git-auto-sync-pipelines",
+      "pick": "git-auto-sync-pipelines",
+      "passed": true
+    },
+    {
+      "id": "route-to-package-release-verification",
+      "pick": "package-release-verification",
+      "passed": true
+    },
+    {
+      "id": "route-to-reverse-alignment-loop",
+      "pick": "reverse-alignment-loop",
+      "passed": true
+    },
+    {
+      "id": "route-to-tmux-agent-control",
+      "pick": "tmux-agent-control",
+      "passed": true
+    },
+    {
+      "id": "route-to-writing",
+      "pick": "writing",
+      "passed": true
+    },
+    {
+      "id": "route-to-hermes-context-file-loading",
+      "pick": "hermes-context-file-loading",
+      "passed": true
+    },
+    {
+      "id": "route-to-hermes-kanban",
+      "pick": "hermes-kanban",
+      "passed": true
+    },
+    {
+      "id": "route-to-hermes-models",
+      "pick": "hermes-models",
+      "passed": true
+    },
+    {
+      "id": "route-to-hermes-runtime-repairs",
+      "pick": "hermes-runtime-repairs",
+      "passed": true
+    },
+    {
+      "id": "route-to-hermes-updates",
+      "pick": "hermes-updates",
+      "passed": true
+    },
+    {
+      "id": "route-to-spec-convergence",
+      "pick": "spec-convergence",
+      "passed": true
+    },
+    {
+      "id": "route-to-grilling-vs-spec-convergence",
+      "pick": "grilling",
+      "passed": true
+    },
+    {
+      "id": "route-contract-increment-to-gdd",
+      "pick": "gdd",
+      "passed": true
+    },
+    {
+      "id": "route-explicit-gdd",
+      "pick": "gdd",
+      "passed": true
+    },
+    {
+      "id": "route-lightweight-delegation-to-gdd",
+      "pick": "gdd",
+      "passed": true
+    },
+    {
+      "id": "route-out-of-scope-defect-to-delegated-work-acceptance",
+      "pick": "delegated-work-acceptance",
+      "passed": true
+    },
+    {
+      "id": "route-to-delegated-work-acceptance-vs-ce-code-review",
+      "pick": "delegated-work-acceptance",
+      "passed": true
+    },
+    {
+      "id": "route-to-ce-code-review-vs-delegated-work-acceptance",
+      "pick": "ce-code-review",
+      "passed": true
+    },
+    {
+      "id": "route-milestone-closeout-to-report-claim-audit",
+      "pick": "report-claim-audit",
+      "passed": true
+    },
+    {
+      "id": "route-boundaryless-goal-to-spec-first",
+      "pick": "spec-convergence",
+      "passed": true
+    },
+    {
+      "id": "route-to-report-claim-audit",
+      "pick": "report-claim-audit",
+      "passed": true
+    },
+    {
+      "id": "route-to-evidence-boundary-discipline",
+      "pick": "evidence-boundary-discipline",
+      "passed": true
+    },
+    {
+      "id": "route-to-measurement-campaign-evidence",
+      "pick": "measurement-campaign-evidence",
+      "passed": true
+    },
+    {
+      "id": "route-to-ce-optimize-vs-measurement-campaign-evidence",
+      "pick": "ce-optimize",
+      "passed": true
+    },
+    {
+      "id": "route-to-research-stream-consolidation",
+      "pick": "research-stream-consolidation",
+      "passed": true
+    },
+    {
+      "id": "route-to-review-revision-candidates",
+      "pick": "review-revision-candidates",
+      "passed": true
+    },
+    {
+      "id": "route-to-evidence-backed-analytical-writing",
+      "pick": "evidence-backed-analytical-writing",
+      "passed": true
+    },
+    {
+      "id": "route-to-hermes-ops-claim-verification",
+      "pick": "hermes-ops-claim-verification",
+      "passed": true
+    },
+    {
+      "id": "route-to-privileged-host-handoff",
+      "pick": "privileged-host-handoff",
+      "passed": true
+    },
+    {
+      "id": "no-trigger-evidence-terminology",
+      "pick": "none",
+      "passed": true
+    },
+    {
+      "id": "no-trigger-python-expression",
+      "pick": "none",
+      "passed": true
+    },
+    {
+      "id": "no-trigger-unit-conversion",
+      "pick": "none",
+      "passed": true
+    },
+    {
+      "id": "no-trigger-translation",
+      "pick": "none",
+      "passed": true
+    },
+    {
+      "id": "no-handoff-for-local-command",
+      "pick": "none",
+      "passed": true
+    }
+  ]
+}

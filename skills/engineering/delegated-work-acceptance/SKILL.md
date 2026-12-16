@@ -1,8 +1,12 @@
 ---
 name: delegated-work-acceptance
-description: Accept or send back a subagent handoff after inspection.
+description: >-
+  Accept or send back a subagent handoff: inspect artifacts and diff, recount repairs and check
+  patches against assigned folders. For an out-of-scope defect in another worker's directory,
+  reproduce the failure under the reporter's PATH and cwd, route it to the path owner, and escalate
+  one scoped landing decision. Not for dispatch.
 metadata:
-  revision: "20"
+  revision: "21"
   areas: "work-management,software-development"
   targets: "runtime-agnostic"
   summary: "verify delegated work against artifacts and write scope; route rejected or out-of-scope fixes to their owner"

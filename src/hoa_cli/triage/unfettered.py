@@ -7,7 +7,6 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -16,19 +15,26 @@ import yaml
 from ..config import Endpoint
 from ..decisions.client import evaluate_batch
 from ..history.redact import redact_text
+from .scoring import (
+    BUCKETS,
+    CANDIDATE_OVERLAP_THRESHOLD as CANDIDATE_OVERLAP_THRESHOLD,
+    HARVEST_THRESHOLD as HARVEST_THRESHOLD,
+    HIGH_NOVELTY_HARVEST_RATIO,
+    HIGH_NOVELTY_MIN_LINES,
+    NAME_SUPERSEDED_MIN_OVERLAP as NAME_SUPERSEDED_MIN_OVERLAP,
+    NAME_SUPERSEDED_RATIO as NAME_SUPERSEDED_RATIO,
+    NOVEL_HEADINGS_PROTECT_RATIO as NOVEL_HEADINGS_PROTECT_RATIO,
+    SUPERSEDED_THRESHOLD as SUPERSEDED_THRESHOLD,
+    classify_deterministic as _classify_deterministic,
+    find_candidate_duplicates as _find_candidate_duplicates,
+    score_pair as _score_pair,
+)
 
 SCHEMA_VERSION = 1
-BUCKETS = ("promote", "harvest-merge", "superseded")
-SUPERSEDED_THRESHOLD = 0.50
-HARVEST_THRESHOLD = 0.25
-NOVEL_HEADINGS_PROTECT_RATIO = 0.55
-NAME_SUPERSEDED_RATIO = 0.72
-NAME_SUPERSEDED_MIN_OVERLAP = 0.42
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,4}\s+(.+?)\s*#*\s*$")
-_TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+")
 _EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~@-])"
     r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
@@ -44,8 +50,14 @@ _HOME_PATH_RE = re.compile(
     r")"
 )
 _PRE_REDACT_CRED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----"), "<REDACTED_PEM_BLOCK>"),
-    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\r\n]*"), "<REDACTED_PEM_BLOCK>"),
+    (
+        re.compile(r"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----"),
+        "<REDACTED_PEM_BLOCK>",
+    ),
+    (
+        re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\r\n]*"),
+        "<REDACTED_PEM_BLOCK>",
+    ),
     (re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1<REDACTED_BEARER>"),
     (
         re.compile(
@@ -58,10 +70,24 @@ _PRE_REDACT_CRED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
 )
 _EXTRA_CRED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{20,}(?![A-Za-z0-9_-])"), "<REDACTED_TOKEN>"),
-    (re.compile(r"(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_-])"), "<REDACTED_AWS_KEY>"),
-    (re.compile(r"(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_)[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])"), "<REDACTED_KEY>"),
-    (re.compile(r"(?i)(https?://)[^/\s:@\"'<>]+:[^/\s@\"'<>]+@"), r"\1<REDACTED_CREDS>@"),
+    (
+        re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{20,}(?![A-Za-z0-9_-])"),
+        "<REDACTED_TOKEN>",
+    ),
+    (
+        re.compile(r"(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_-])"),
+        "<REDACTED_AWS_KEY>",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_)[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])"
+        ),
+        "<REDACTED_KEY>",
+    ),
+    (
+        re.compile(r"(?i)(https?://)[^/\s:@\"'<>]+:[^/\s@\"'<>]+@"),
+        r"\1<REDACTED_CREDS>@",
+    ),
 )
 _IPV4_RE = re.compile(
     r"(?<![0-9A-Za-z_.-])((?:\d{1,3}\.){3}\d{1,3})(?::[0-9]{1,5})?(?![0-9A-Za-z_:-]|\.[0-9A-Za-z_])"
@@ -81,74 +107,6 @@ _PRIVATE_IPV6_NETS = (
 )
 _SSH_HOST_RE = re.compile(
     r"(?<![A-Za-z0-9._-])(?:[A-Za-z0-9._-]+@[A-Za-z0-9.-]+(?:\.local|\.internal|\.lan|\.home|\.corp)\b)"
-)
-_STOPWORDS = frozenset(
-    {
-        "a",
-        "an",
-        "and",
-        "any",
-        "are",
-        "as",
-        "at",
-        "be",
-        "by",
-        "can",
-        "do",
-        "for",
-        "from",
-        "has",
-        "have",
-        "how",
-        "if",
-        "in",
-        "into",
-        "is",
-        "it",
-        "its",
-        "more",
-        "must",
-        "no",
-        "not",
-        "of",
-        "on",
-        "one",
-        "only",
-        "or",
-        "our",
-        "out",
-        "over",
-        "per",
-        "run",
-        "set",
-        "should",
-        "skill",
-        "skills",
-        "so",
-        "than",
-        "that",
-        "the",
-        "their",
-        "them",
-        "then",
-        "this",
-        "to",
-        "use",
-        "used",
-        "using",
-        "via",
-        "when",
-        "where",
-        "which",
-        "who",
-        "why",
-        "will",
-        "with",
-        "without",
-        "work",
-        "you",
-        "your",
-    }
 )
 
 TRIAGE_QUESTIONS = [
@@ -242,11 +200,17 @@ def _as_str_list(value: object) -> list[str]:
     if isinstance(value, str):
         return [part.strip() for part in value.split(",") if part.strip()]
     if isinstance(value, list):
-        return [str(item).strip() for item in value if isinstance(item, (str, int, float)) and str(item).strip()]
+        return [
+            str(item).strip()
+            for item in value
+            if isinstance(item, (str, int, float)) and str(item).strip()
+        ]
     return []
 
 
-def _extract_triggers_and_related(frontmatter: dict[str, Any], body: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _extract_triggers_and_related(
+    frontmatter: dict[str, Any], body: str
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     triggers: list[str] = []
     related: list[str] = []
     triggers.extend(_as_str_list(frontmatter.get("triggers")))
@@ -271,7 +235,9 @@ def _extract_triggers_and_related(frontmatter: dict[str, Any], body: str) -> tup
             heading_match = _HEADING_RE.match(line)
             if heading_match:
                 title = heading_match.group(1).lower()
-                in_trigger_section = any(cue in title for cue in ("when to use", "trigger", "use when"))
+                in_trigger_section = any(
+                    cue in title for cue in ("when to use", "trigger", "use when")
+                )
                 continue
             if in_trigger_section:
                 stripped = line.strip()
@@ -313,14 +279,25 @@ def _load_skill_doc(
     )
 
 
-def _git_last_modified_map(repo_root: Path, subdir: str = "unfettered-skills") -> dict[str, str]:
+def _git_last_modified_map(
+    repo_root: Path, subdir: str = "unfettered-skills"
+) -> dict[str, str]:
     """Return candidate_name -> ISO date (YYYY-MM-DD) from a single read-only git log pass."""
     target = repo_root / subdir
     if not target.is_dir():
         return {}
     try:
         proc = subprocess.run(
-            ["git", "-C", str(repo_root), "log", "--format=__COMMIT__%cs", "--name-only", "--", subdir],
+            [
+                "git",
+                "-C",
+                str(repo_root),
+                "log",
+                "--format=__COMMIT__%cs",
+                "--name-only",
+                "--",
+                subdir,
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -447,22 +424,44 @@ def load_reference_catalog(repo_root: Path) -> tuple[list[SkillDoc], dict[str, i
 
     skills_root = repo_root / "skills"
     if skills_root.is_dir():
-        for category in sorted(p for p in skills_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
-            for pkg in sorted(p for p in category.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        for category in sorted(
+            p
+            for p in skills_root.iterdir()
+            if p.is_dir() and not p.name.startswith(".")
+        ):
+            for pkg in sorted(
+                p
+                for p in category.iterdir()
+                if p.is_dir() and not p.name.startswith(".")
+            ):
                 skill_md = pkg / "SKILL.md"
                 if skill_md.is_file():
                     refs.append(
-                        _load_skill_doc(skill_md, name=pkg.name, source="curated-skill", repo_root=repo_root)
+                        _load_skill_doc(
+                            skill_md,
+                            name=pkg.name,
+                            source="curated-skill",
+                            repo_root=repo_root,
+                        )
                     )
                     counts["curated_skills"] += 1
 
     hermes_root = repo_root / "hermes-skills"
     if hermes_root.is_dir():
-        for pkg in sorted(p for p in hermes_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        for pkg in sorted(
+            p
+            for p in hermes_root.iterdir()
+            if p.is_dir() and not p.name.startswith(".")
+        ):
             skill_md = pkg / "SKILL.md"
             if skill_md.is_file():
                 refs.append(
-                    _load_skill_doc(skill_md, name=pkg.name, source="curated-hermes", repo_root=repo_root)
+                    _load_skill_doc(
+                        skill_md,
+                        name=pkg.name,
+                        source="curated-hermes",
+                        repo_root=repo_root,
+                    )
                 )
                 counts["curated_hermes"] += 1
 
@@ -485,7 +484,11 @@ def load_reference_catalog(repo_root: Path) -> tuple[list[SkillDoc], dict[str, i
                 for rel_skill, reason in sorted(include_map.items()):
                     leaf = Path(str(rel_skill)).name
                     reason_text = str(reason).strip() if isinstance(reason, str) else ""
-                    local_md = repo_root / submodule / skill_root / str(rel_skill) / "SKILL.md" if submodule else None
+                    local_md = (
+                        repo_root / submodule / skill_root / str(rel_skill) / "SKILL.md"
+                        if submodule
+                        else None
+                    )
                     if local_md is not None and local_md.is_file():
                         doc = _load_skill_doc(
                             local_md,
@@ -503,7 +506,9 @@ def load_reference_catalog(repo_root: Path) -> tuple[list[SkillDoc], dict[str, i
                             SkillDoc(
                                 name=leaf,
                                 source=f"external:{src_name}",
-                                path=f"{submodule}/{skill_root}/{rel_skill}" if submodule else f"external:{src_name}/{rel_skill}",
+                                path=f"{submodule}/{skill_root}/{rel_skill}"
+                                if submodule
+                                else f"external:{src_name}/{rel_skill}",
                                 description=reason_text,
                                 headings=(),
                                 triggers=(),
@@ -519,124 +524,6 @@ def load_reference_catalog(repo_root: Path) -> tuple[list[SkillDoc], dict[str, i
     return refs, counts
 
 
-def _normalize_token(tok: str) -> str:
-    if len(tok) >= 4 and tok.endswith("s") and not tok.endswith(("ss", "us", "is")):
-        return tok[:-1]
-    return tok
-
-
-def _tokenize(text: str) -> set[str]:
-    result: set[str] = set()
-    for raw in _TOKEN_RE.findall(text.lower()):
-        if len(raw) < 2 or raw in _STOPWORDS:
-            continue
-        norm = _normalize_token(raw)
-        if len(norm) >= 2 and norm not in _STOPWORDS:
-            result.add(norm)
-    return result
-
-
-def _jaccard(left: set[str], right: set[str]) -> float:
-    if not left or not right:
-        return 0.0
-    return len(left & right) / len(left | right)
-
-
-def _containment(left: set[str], right: set[str]) -> float:
-    if not left or not right:
-        return 0.0
-    return len(left & right) / min(len(left), len(right))
-
-
-def _bare_name(name: str) -> str:
-    stripped = name.lower()
-    for prefix in ("hermes-", "hoa-", "ce-", "gdd-"):
-        if stripped.startswith(prefix) and len(stripped) > len(prefix):
-            return stripped[len(prefix) :]
-    return stripped
-
-
-def _name_similarity(cand_name: str, ref_name: str) -> float:
-    left_bare, right_bare = _bare_name(cand_name), _bare_name(ref_name)
-    left_tokens = {_normalize_token(t) for t in re.split(r"[-_]+", left_bare) if t}
-    right_tokens = {_normalize_token(t) for t in re.split(r"[-_]+", right_bare) if t}
-    tok_jac = _jaccard(left_tokens, right_tokens)
-    tok_contain = _containment(left_tokens, right_tokens)
-    seq_ratio = SequenceMatcher(None, left_bare, right_bare).ratio()
-    return round(max(tok_jac, 0.45 * tok_jac + 0.25 * tok_contain + 0.30 * seq_ratio), 4)
-
-
-def _summary_tokens(doc: SkillDoc) -> set[str]:
-    parts = [doc.name.replace("-", " "), doc.description, *doc.triggers]
-    return _tokenize(" ".join(parts))
-
-
-def _heading_tokens(doc: SkillDoc) -> set[str]:
-    return _tokenize(" ".join(doc.headings))
-
-
-def _score_pair(cand: SkillDoc, ref: SkillDoc) -> dict[str, Any]:
-    name_sim = _name_similarity(cand.name, ref.name)
-    cand_kw = _summary_tokens(cand)
-    ref_kw = _summary_tokens(ref)
-    kw_jac = round(_jaccard(cand_kw, ref_kw), 4)
-    contain = round(_containment(cand_kw, ref_kw), 4)
-    cand_hd = _heading_tokens(cand)
-    ref_hd = _heading_tokens(ref)
-    hd_jac = round(_jaccard(cand_hd, ref_hd), 4) if ref_hd else 0.0
-    related_hit = 1.0 if ref.name in cand.related_skills else 0.0
-    if ref_hd:
-        raw_score = 0.28 * name_sim + 0.30 * kw_jac + 0.27 * contain + 0.15 * hd_jac + 0.18 * related_hit
-    else:
-        raw_score = 0.32 * name_sim + 0.33 * kw_jac + 0.35 * contain + 0.18 * related_hit
-    overlap = round(min(1.0, raw_score), 4)
-    return {
-        "name": ref.name,
-        "source": ref.source,
-        "path": ref.path,
-        "overlap_score": overlap,
-        "name_similarity": name_sim,
-        "keyword_jaccard": kw_jac,
-        "heading_jaccard": hd_jac,
-        "containment": contain,
-    }
-
-
-def _classify_deterministic(
-    cand: SkillDoc,
-    top_matches: list[dict[str, Any]],
-    refs_by_key: dict[tuple[str, str], SkillDoc],
-) -> tuple[str, float, str]:
-    if not top_matches:
-        return "promote", 1.0, "No curated or external reference catalog entries to compare against."
-    best = top_matches[0]
-    best_ref = refs_by_key[(best["source"], best["name"])]
-    cand_hd = _heading_tokens(cand)
-    ref_surface = _heading_tokens(best_ref) | _summary_tokens(best_ref)
-    novel_ratio = round(len(cand_hd - ref_surface) / len(cand_hd), 4) if cand_hd else 0.0
-    score = best["overlap_score"]
-    name_sim = best["name_similarity"]
-    if (score >= SUPERSEDED_THRESHOLD and novel_ratio < NOVEL_HEADINGS_PROTECT_RATIO) or (
-        score >= NAME_SUPERSEDED_MIN_OVERLAP and name_sim >= NAME_SUPERSEDED_RATIO
-    ):
-        rationale = (
-            f"High overlap ({score:.2f}) with {best['name']} ({best['source']}); "
-            f"novel headings ratio {novel_ratio:.2f}; candidate for owner-approved archival."
-        )
-        return "superseded", novel_ratio, rationale
-    if score >= HARVEST_THRESHOLD:
-        rationale = (
-            f"Moderate/high overlap ({score:.2f}) with {best['name']} ({best['source']}) "
-            f"with novel headings ratio {novel_ratio:.2f}; inspect for clauses to harvest-merge."
-        )
-        return "harvest-merge", novel_ratio, rationale
-    rationale = (
-        f"Low overlap (top {score:.2f} vs {best['name']} in {best['source']}); "
-        f"appears net-new for port review."
-    )
-    return "promote", novel_ratio, rationale
-
-
 def triage_unfettered(
     repo_root: Path,
     *,
@@ -650,13 +537,24 @@ def triage_unfettered(
     candidates = load_unfettered_candidates(resolved_root)
     refs, ref_counts = load_reference_catalog(resolved_root)
     refs_by_key = {(ref.source, ref.name): ref for ref in refs}
+    duplicate_clusters, peer_matches = _find_candidate_duplicates(candidates)
 
     entries: list[dict[str, Any]] = []
     for cand in candidates:
         scored = [_score_pair(cand, ref) for ref in refs]
-        scored.sort(key=lambda m: (-m["overlap_score"], -m["keyword_jaccard"], m["source"], m["name"]))
+        scored.sort(
+            key=lambda m: (
+                -m["overlap_score"],
+                -m["keyword_jaccard"],
+                m["source"],
+                m["name"],
+            )
+        )
         top = scored[:top_matches_limit]
-        det_bucket, novel_ratio, rationale = _classify_deterministic(cand, top, refs_by_key)
+        det_bucket, novel_ratio, rationale, harvest_check = _classify_deterministic(
+            cand, top, refs_by_key
+        )
+        cand_overlaps = peer_matches.get(cand.name, [])
         entries.append(
             {
                 "name": cand.name,
@@ -672,8 +570,10 @@ def triage_unfettered(
                     "heading_count": len(cand.headings),
                     "novel_headings_ratio": novel_ratio,
                     "top_overlap_score": top[0]["overlap_score"] if top else 0.0,
+                    "harvest_check_required": harvest_check,
                 },
                 "top_matches": top,
+                "candidate_overlaps": cand_overlaps,
             }
         )
 
@@ -689,7 +589,9 @@ def triage_unfettered(
                     "candidate": {
                         "name": _sanitize_for_model(entry["name"]),
                         "description": _sanitize_for_model(cand.description),
-                        "headings": [_sanitize_for_model(h) for h in cand.headings[:12]],
+                        "headings": [
+                            _sanitize_for_model(h) for h in cand.headings[:12]
+                        ],
                         "signals": entry["signals"],
                     },
                     "deterministic_bucket": entry["deterministic_bucket"],
@@ -727,11 +629,19 @@ def triage_unfettered(
                         "model": result.get("model"),
                         "api": result.get("api"),
                     }
+                    if (
+                        choice == "superseded"
+                        and entry["signals"]["novel_headings_ratio"]
+                        >= HIGH_NOVELTY_HARVEST_RATIO
+                        and entry["signals"]["lines"] >= HIGH_NOVELTY_MIN_LINES
+                    ):
+                        entry["signals"]["harvest_check_required"] = True
                     if choice != entry["deterministic_bucket"]:
                         model_label = result.get("model") or endpoint.model
                         conf_note = (
                             f", confidence={confidence:.2f}"
-                            if isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
+                            if isinstance(confidence, (int, float))
+                            and not isinstance(confidence, bool)
                             else ""
                         )
                         entry["rationale"] = (
@@ -741,14 +651,24 @@ def triage_unfettered(
                         )
                 else:
                     entry["decision_model"] = {
-                        "error": "model_refusal" if answer.get("type") == "refusal" else f"invalid choice {choice!r}",
+                        "error": "model_refusal"
+                        if answer.get("type") == "refusal"
+                        else f"invalid choice {choice!r}",
                         "model": result.get("model"),
                         "api": result.get("api"),
                     }
             else:
-                entry["decision_model"] = {"error": result.get("error") or "request_failed"}
+                entry["decision_model"] = {
+                    "error": result.get("error") or "request_failed"
+                }
 
-    bucket_counts = {bucket: sum(1 for item in entries if item["bucket"] == bucket) for bucket in BUCKETS}
+    bucket_counts = {
+        bucket: sum(1 for item in entries if item["bucket"] == bucket)
+        for bucket in BUCKETS
+    }
+    harvest_check_count = sum(
+        1 for item in entries if item["signals"]["harvest_check_required"]
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "mode": mode,
@@ -757,7 +677,10 @@ def triage_unfettered(
             "total_candidates": len(entries),
             "reference_counts": ref_counts,
             "buckets": bucket_counts,
+            "duplicate_cluster_count": len(duplicate_clusters),
+            "harvest_check_count": harvest_check_count,
         },
+        "duplicate_clusters": duplicate_clusters,
         "candidates": entries,
     }
 
@@ -787,6 +710,51 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"| `superseded` | {buckets['superseded']} | Covered by existing skill; candidate for owner-approved archival |",
     ]
 
+    duplicate_clusters = report.get("duplicate_clusters") or []
+    if duplicate_clusters:
+        lines.extend(
+            [
+                "",
+                f"## Candidate-vs-Candidate Overlap Clusters ({len(duplicate_clusters)})",
+                "",
+                "| Cluster Members | Max Overlap | Top Overlapping Pairs |",
+                "|---|---:|---|",
+            ]
+        )
+        for cluster in duplicate_clusters:
+            members_col = ", ".join(f"`{m}`" for m in cluster["members"])
+            pairs_col = "; ".join(
+                f"`{p['left']}` <-> `{p['right']}` ({p['overlap_score']:.2f})"
+                for p in cluster["pairs"][:3]
+            )
+            lines.append(
+                f"| {members_col} | {cluster['max_overlap_score']:.2f} | {pairs_col} |"
+            )
+
+    harvest_flagged = [
+        item
+        for item in report["candidates"]
+        if item["signals"].get("harvest_check_required")
+    ]
+    if harvest_flagged:
+        lines.extend(
+            [
+                "",
+                f"## High-Novelty Harvest-Check Warnings ({len(harvest_flagged)})",
+                "",
+                "| Candidate | Bucket | Lines | Novel Headings | Top Match | Overlap |",
+                "|---|---|---:|---:|---|---:|",
+            ]
+        )
+        for item in harvest_flagged:
+            sig = item["signals"]
+            top = item["top_matches"][0] if item["top_matches"] else None
+            match_col = f"`{top['name']}` ({top['source']})" if top else "none"
+            lines.append(
+                f"| `{item['name']}` | `{item['bucket']}` | {sig['lines']} | "
+                f"{sig['novel_headings_ratio']:.2f} | {match_col} | {sig['top_overlap_score']:.2f} |"
+            )
+
     for bucket in BUCKETS:
         rows = [item for item in report["candidates"] if item["bucket"] == bucket]
         lines.extend(["", f"## `{bucket}` ({len(rows)})", ""])
@@ -807,6 +775,14 @@ def render_markdown(report: dict[str, Any]) -> str:
             match_col = f"`{top['name']}` ({top['source']})" if top else "none"
             score_col = f"{sig['top_overlap_score']:.2f}"
             rationale = item["rationale"].replace("|", "/")
+            peers = item.get("candidate_overlaps") or []
+            if peers:
+                peer_note = ", ".join(
+                    f"`{p['name']}` ({p['overlap_score']:.2f})" for p in peers[:2]
+                )
+                rationale = f"{rationale} [Peer overlap: {peer_note}]"
+            if sig.get("harvest_check_required"):
+                rationale = f"{rationale} [Harvest-check required]"
             lines.append(
                 f"| `{item['name']}` | `{tier}` | {sig['lines']} | {modified} | {match_col} | {score_col} | {rationale} |"
             )

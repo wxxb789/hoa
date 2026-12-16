@@ -519,7 +519,8 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(record["case_count"], len(_cases()))
         self.assertEqual(record["total"], record["case_count"])
         self.assertEqual(record["passed"], record["case_count"])
-        self.assertEqual(record["model"], "stub-model")
+        self.assertEqual(record["model"], judge.RECORDED_MODEL_LABEL)
+        self.assertNotEqual(record["model"], "stub-model")
         self.assertEqual(record["effort"], "low")
         self.assertEqual(record["judge_endpoint_host"],
                          f"127.0.0.1:{stub.server.server_port}")
