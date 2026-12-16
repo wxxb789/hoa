@@ -120,24 +120,12 @@ def _scope(skill: str) -> str:
     return re.sub(r"^hoa[-_]", "", skill, flags=re.IGNORECASE)
 
 
-def _canonical_short_key(skill: str, key: str) -> str:
-    upper_key = _big_snake(key)
-    for prefix in (
-        f"HOA_{_big_snake(_scope(skill))}_",
-        f"{_big_snake(skill)}_",
-        f"{_big_snake(_scope(skill))}_",
-    ):
-        if upper_key.startswith(prefix) and len(upper_key) > len(prefix):
-            return upper_key[len(prefix):].lower()
-    return upper_key.lower()
-
-
 def is_repo_allowed_key(skill: str, key: str) -> bool:
-    """Return True ONLY when ``(skill, key)`` is explicitly allowlisted for repo `.hoa/skills.*`."""
+    """Return True ONLY when ``key`` is an exact lookup alias of a repo-allowlisted key for ``skill``."""
     allowed = REPO_ALLOWED_KEYS.get(skill)
     if not allowed:
         return False
-    return _canonical_short_key(skill, key) in allowed
+    return any(key in _key_aliases(skill, canonical) for canonical in allowed)
 
 
 def env_name(skill: str, key: str) -> str:

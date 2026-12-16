@@ -96,25 +96,12 @@ def _big_snake(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", value).strip("_").upper()
 
 
-def _canonical_short_key(skill: str, key: str) -> str:
-    """Normalize a key (e.g. 'GDD_GATES', 'gates', 'HOA_ORCA_BIN') to its lowercase logical name."""
-    upper_key = _big_snake(key)
-    skill_prefix = f"{_big_snake(skill)}_"
-    if upper_key.startswith(skill_prefix) and len(upper_key) > len(skill_prefix):
-        return upper_key[len(skill_prefix):].lower()
-    hoa_skill_prefix = f"HOA_{skill_prefix}"
-    if upper_key.startswith(hoa_skill_prefix) and len(upper_key) > len(hoa_skill_prefix):
-        return upper_key[len(hoa_skill_prefix):].lower()
-    return upper_key.lower()
-
-
 def is_repo_allowed_key(skill: str, key: str) -> bool:
-    """Return True ONLY if ``(skill, key)`` is explicitly allowlisted for repo `.hoa/skills.*`."""
+    """Return True ONLY if ``key`` is an exact lookup alias of a repo-allowlisted key for ``skill``."""
     allowed = REPO_ALLOWED_KEYS.get(skill)
     if not allowed:
         return False
-    short = _canonical_short_key(skill, key)
-    return short in allowed
+    return any(key in _key_aliases(skill, canonical) for canonical in allowed)
 
 
 def env_name(skill: str, key: str) -> str:
@@ -552,6 +539,9 @@ def _key_aliases(skill: str, key: str) -> tuple[str, ...]:
         short = upper_key[len(prefix):].lower()
         if short not in candidates:
             candidates.append(short)
+        short_upper = short.upper()
+        if short_upper not in candidates:
+            candidates.append(short_upper)
     elif not _ENV_KEY.fullmatch(key):
         prefixed = f"{prefix}{upper_key}"
         if prefixed not in candidates:

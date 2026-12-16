@@ -171,6 +171,47 @@ class SkillConfigTests(unittest.TestCase):
                     sc.resolve(skill, key, env=self.env(XDG_CONFIG_HOME=self.tmp), repo_root=repo)
                 self.assertIn("operator-only", str(caught.exception))
 
+    def test_repo_allowlist_matches_lookup_aliases_exactly(self):
+        repo = self.tmp / "alias-parity-repo"
+        (repo / ".git").mkdir(parents=True)
+        env = self.env(XDG_CONFIG_HOME=self.tmp)
+
+        # Every alias accepted by is_repo_allowed_key must also resolve cleanly via lookup.
+        for key_in_file in ("goal_glob", "GDD_GOAL_GLOB", "GOAL_GLOB"):
+            with self.subTest(valid_gdd_key=key_in_file):
+                write_repo_skills_file(repo, "skills.toml", f'[gdd]\n{key_in_file} = "custom/*<goal>*.md"\n')
+                self.assertTrue(sc.is_repo_allowed_key("gdd", key_in_file))
+                self.assertEqual(
+                    sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, repo_root=repo, allow_repo=True),
+                    "custom/*<goal>*.md",
+                )
+                self.assertEqual(
+                    sc.resolve("gdd", "goal_glob", env=env, repo_root=repo, allow_repo=True),
+                    "custom/*<goal>*.md",
+                )
+
+        for key_in_file in ("parking_bundle", "SPIN_BREAKER_PARKING_BUNDLE", "PARKING_BUNDLE"):
+            with self.subTest(valid_sb_key=key_in_file):
+                write_repo_skills_file(repo, "skills.toml", f'[spin-breaker]\n{key_in_file} = "team-bundle"\n')
+                self.assertTrue(sc.is_repo_allowed_key("spin-breaker", key_in_file))
+                self.assertEqual(
+                    sc.resolve("spin-breaker", "parking_bundle", env=env, repo_root=repo, allow_repo=True),
+                    "team-bundle",
+                )
+                self.assertEqual(
+                    sc.resolve("spin-breaker", "SPIN_BREAKER_PARKING_BUNDLE", env=env, repo_root=repo, allow_repo=True),
+                    "team-bundle",
+                )
+
+        # Forms that lookup does NOT recognize must NOT pass the allowlist (no silent ignore).
+        for rejected_key in ("HOA_GDD_GOAL_GLOB", "goal-glob", "Goal_Glob", "gdd_goal_glob"):
+            with self.subTest(rejected_key=rejected_key):
+                self.assertFalse(sc.is_repo_allowed_key("gdd", rejected_key))
+                write_repo_skills_file(repo, "skills.toml", f'[gdd]\n{rejected_key} = "custom/*<goal>*.md"\n')
+                with self.assertRaises(sc.ConfigError) as caught:
+                    sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, repo_root=repo, allow_repo=True)
+                self.assertIn("operator-only", str(caught.exception))
+
     def test_empty_string_in_config_does_not_shadow_lower_layer_or_default(self):
         repo = self.tmp / "empty-shadow-repo"
         (repo / ".git").mkdir(parents=True)

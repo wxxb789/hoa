@@ -39,9 +39,9 @@ The plugin does not read HOA's YAML configuration. Its own resolution order, imp
 
 1. Non-empty plugin setting `runRoot`.
 2. Non-empty `GDD_RUN_ROOT` in the daemon process environment.
-3. `$XDG_STATE_HOME/gdd/runs`, when `XDG_STATE_HOME` is set.
-4. `$HOME/.local/state/gdd/runs` (using `USERPROFILE` or the OS home directory if `HOME` is unset).
-5. `%LOCALAPPDATA%/gdd/runs`, when `LOCALAPPDATA` is set.
+3. `$XDG_STATE_HOME/hoa/gdd/runs`, when `XDG_STATE_HOME` is set.
+4. `$HOME/.local/state/hoa/gdd/runs` (using `USERPROFILE` or the OS home directory if `HOME` is unset).
+5. `%LOCALAPPDATA%/hoa/gdd/runs`, when `LOCALAPPDATA` is set.
 
 An explicit setting or environment root is authoritative even when missing. Otherwise the first
 existing candidate wins; if none exists, the home-based default is reported missing. The settings
