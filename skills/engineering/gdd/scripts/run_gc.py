@@ -221,6 +221,47 @@ class RunGC:
                 temp_claim.unlink(missing_ok=True)
                 claim.unlink(missing_ok=True)
 
+    def _slugs_for_run(self, name):
+        raw = (name.rsplit(".prev-", 1)[0], name)
+        return tuple(dict.fromkeys(
+            start_lock_slug(slug, self.runtime.IS_WINDOWS)
+            for slug in raw if slug and slug == sanitize(slug)
+        ))
+
+    def _reap_stale_start_locks(self, root, live_slugs, cutoff):
+        """Unlink top-level *.start.lock files with no active run, no flock holder, and older than cutoff."""
+        suffix = ".start.lock"
+        claim = gc_regular_path(root / ".gc.claim")
+        temp_claim = gc_regular_path(root / f".gc.claim.{os.getpid()}.tmp")
+        for path, info in gc_entries(root):
+            if not path.name.endswith(suffix) or not gc_stat(info, stat.S_ISREG):
+                continue
+            if info.st_mtime >= cutoff:
+                continue
+            slug = path.name[:-len(suffix)]
+            if not slug or slug in live_slugs:
+                continue
+            with suppress(OSError):
+                temp_claim.write_text(slug, encoding="utf-8", newline="\n")
+                os.replace(temp_claim, claim)
+                try:
+                    with path.open("r+b") as handle:
+                        if not gdd_process.try_file_lock(handle):
+                            continue
+                        current = path.lstat()
+                        if not gc_stat(current, stat.S_ISREG) or current.st_mtime >= cutoff:
+                            continue
+                        if not self.runtime.IS_WINDOWS:
+                            path.unlink(missing_ok=True)
+                    if self.runtime.IS_WINDOWS:
+                        # Windows rejects unlinking a file with an open handle; .gc.claim serialized
+                        # starts while the lock was held, and only absent/finalized runs past cutoff reach here.
+                        path.unlink(missing_ok=True)
+                finally:
+                    with suppress(OSError):
+                        temp_claim.unlink(missing_ok=True)
+                        claim.unlink(missing_ok=True)
+
     def _prune(self, root, budget, cutoff):
         total, runs = 0, []
         for date, info in gc_entries(root):
@@ -240,28 +281,51 @@ class RunGC:
                             size = gc_size(run)
                             total += size
                             runs.append((run, info, size))
+        live_slugs = set()
+        remaining_runs = list(runs)
         if total <= budget:
+            for run, _info, _size in remaining_runs:
+                if self._run_keeps_lock(run):
+                    live_slugs.update(self._slugs_for_run(run.name))
+            self._reap_stale_start_locks(root, live_slugs, cutoff)
             return
         protected = gc_ledger_names(self.runtime.IS_WINDOWS)
         if protected is None:
             return
         candidates = []
         for run, info, size in runs:
-            slugs = (run.name.rsplit(".prev-", 1)[0], run.name)
-            slugs = tuple(dict.fromkeys(start_lock_slug(slug, self.runtime.IS_WINDOWS)
-                                        for slug in slugs if slug and slug == sanitize(slug)))
+            slugs = self._slugs_for_run(run.name)
             if not slugs or protected.intersection(slugs):
                 continue
             with suppress(OSError):
                 if (settled := self._settled_at(run, cutoff)) is not None:
                     candidates.append((settled, run, info, slugs, size))
+        removed = set()
         for _, run, info, slugs, size in sorted(candidates):
             with suppress(OSError):
                 if retired := self._retire(root, run, info, slugs, cutoff):
                     shutil.rmtree(retired)
+                    removed.add(run)
                     total -= size
                     if run.parent.name != datetime.now().strftime("%Y-%m-%d"):
                         with suppress(OSError):
                             run.parent.rmdir()
                     if total <= budget:
                         break
+        for run, _info, _size in remaining_runs:
+            if run not in removed and self._run_keeps_lock(run):
+                live_slugs.update(self._slugs_for_run(run.name))
+        self._reap_stale_start_locks(root, live_slugs, cutoff)
+
+    def _run_keeps_lock(self, run):
+        """True when a run directory is unfinalized or still alive (its start lock must stay)."""
+        try:
+            if not gc_stat((run / "finalized").lstat(), stat.S_ISREG):
+                return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return True
+        state = read_state(run)
+        return (not state or state.get("state") in ("running", "unknown")
+                or self.runtime.run_alive(run, state))

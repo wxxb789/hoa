@@ -61,6 +61,7 @@ DEFAULT_STARVE_THRESHOLD = 3
 DEFAULT_MAX_BLOCKED_ATTEMPTS = 3
 LOCK_STALE_SECONDS = 300.0
 LOCK_WAIT_SECONDS = 15.0
+MERGE_CONFIRM_DELAYS_S = (0.0, 1.0, 2.0, 4.0)
 
 
 class QueueError(RuntimeError):
@@ -189,6 +190,112 @@ def reconcile_and_save_entry(path: Path, updated: QueueEntry) -> None:
 def _run(argv: list[str], cwd: str | None = None) -> tuple[int, str, str]:
     proc = gdd_process.run(argv, cwd=cwd, capture_output=True, text=True)
     return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def _canonical_path(path: str | Path) -> str:
+    return os.path.normcase(os.path.realpath(os.path.abspath(os.path.expanduser(str(path)))))
+
+
+def validate_git_worktree(worktree: str) -> str:
+    """Verify `worktree` is a registered git worktree via `git worktree list --porcelain`."""
+    expanded = os.path.abspath(os.path.expanduser(worktree))
+    if not Path(expanded).is_dir():
+        raise QueueError(f"worktree does not exist: {worktree}")
+    rc, out, err = _run(["git", "-C", expanded, "worktree", "list", "--porcelain"])
+    if rc != 0:
+        detail = (err or out).strip() or f"exit {rc}"
+        raise QueueError(f"worktree is not a valid git worktree ({worktree}): {detail}")
+    registered = [
+        line[len("worktree "):].strip()
+        for line in out.splitlines()
+        if line.startswith("worktree ")
+    ]
+    target = _canonical_path(expanded)
+    for candidate in registered:
+        if _canonical_path(candidate) == target:
+            return expanded
+    raise QueueError(
+        f"worktree path {worktree!r} is not a registered git worktree root "
+        f"(registered: {', '.join(registered) or 'none'})"
+    )
+
+
+def _confirm_pr_merged(
+    entry: QueueEntry,
+    *,
+    delays: tuple[float, ...] = MERGE_CONFIRM_DELAYS_S,
+) -> tuple[bool, dict | None, str]:
+    """Re-query `gh pr view --json state,mergeCommit,headRefOid` with bounded backoff.
+
+    Returns (is_merged, payload, detail).
+    """
+    last_payload: dict | None = None
+    last_detail = ""
+    for delay in delays:
+        if delay > 0:
+            time.sleep(delay)
+        rc_v, v_out, v_err = _run(
+            ["gh", "pr", "view", str(entry.pr), "--json", "state,mergeCommit,headRefOid"],
+            cwd=entry.worktree,
+        )
+        if rc_v != 0:
+            last_detail = f"gh pr view failed: {(v_err or v_out).strip()}"
+            continue
+        try:
+            view = json.loads(v_out)
+        except ValueError as exc:
+            last_detail = f"gh pr view returned invalid JSON: {exc}"
+            continue
+        last_payload = view
+        state = view.get("state")
+        if state == "MERGED":
+            return True, view, "MERGED"
+        last_detail = f"state={state!r}"
+    return False, last_payload, last_detail or "no response"
+
+
+def _cleanup_merged_branch_and_worktree(entry: QueueEntry, merged_head: str) -> None:
+    """Best-effort local/remote branch and linked-worktree cleanup after confirming MERGED.
+
+    Only deletes when local HEAD matches `merged_head` and `git worktree remove` succeeds cleanly
+    (no `--force`), preserving any uncommitted work or post-merge local commits.
+    """
+    wt = Path(entry.worktree)
+    if not ((wt / ".git").is_file() or (wt / ".git").is_dir()):
+        return
+    if not merged_head:
+        return
+    rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
+    if rc_h != 0 or head_out.strip() != merged_head:
+        return
+    rc_b, b_out, _ = _run(["git", "-C", entry.worktree, "symbolic-ref", "--short", "HEAD"])
+    branch = b_out.strip() if rc_b == 0 else ""
+    if branch and branch != entry.base_branch:
+        # Pin remote ref deletion to `merged_head` so a remote branch that advanced
+        # after the merge (from another checkout) is never deleted.
+        _run([
+            "git",
+            "-C",
+            entry.worktree,
+            "push",
+            f"--force-with-lease=refs/heads/{branch}:{merged_head}",
+            entry.remote,
+            f":refs/heads/{branch}",
+        ])
+    # Only remove clean linked worktrees (where `.git` is a file pointing at the common gitdir),
+    # never the primary checkout (where `.git` is a directory) and never with `--force` so
+    # uncommitted changes or untracked files are preserved.
+    if (wt / ".git").is_file():
+        rc_c, common_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "--git-common-dir"])
+        if rc_c == 0 and common_out.strip():
+            common = Path(common_out.strip())
+            if not common.is_absolute():
+                common = (wt / common).resolve()
+            primary = common.parent
+            if primary.is_dir() and _canonical_path(primary) != _canonical_path(wt):
+                rc_rm, _, _ = _run(["git", "-C", str(primary), "worktree", "remove", str(wt)])
+                if rc_rm == 0 and branch and branch != entry.base_branch:
+                    _run(["git", "-C", str(primary), "branch", "-D", branch])
 
 
 def _own_diff_signature(repo: str, rev_a: str, rev_b: str, path: str) -> list[str]:
@@ -348,7 +455,13 @@ def classify_merge_check(rc: int, payload: dict | None, raw_out: str) -> tuple[s
     return "blocked", reason_text
 
 
-def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str) -> tuple[str, str]:
+def _close_merged_pr(
+    entry: QueueEntry,
+    head_sha: str,
+    merge_oid: str,
+    *,
+    cleanup: bool = True,
+) -> tuple[str, str]:
     entry.merge_commit = merge_oid
     rc_c, c_out, c_err = _run(
         [
@@ -369,10 +482,12 @@ def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str) -> tuple[
     )
     if rc_c != 0:
         return "failed", f"merged {merge_oid[:12]} but gdd close failed: {(c_err or c_out).strip()}"
+    if cleanup:
+        _cleanup_merged_branch_and_worktree(entry, head_sha)
     return "landed", f"merged {merge_oid[:12]}"
 
 
-def _poll_auto_merge(entry: QueueEntry) -> tuple[str, str]:
+def _poll_auto_merge(entry: QueueEntry, *, dry_run: bool = False) -> tuple[str, str]:
     """Confirm completion of a previously queued auto-merge without re-entering the open-PR gate."""
     rc_v, v_out, v_err = _run(
         [
@@ -397,6 +512,8 @@ def _poll_auto_merge(entry: QueueEntry) -> tuple[str, str]:
                 f"PR #{entry.pr} merged at {head[:12]}, expected queued head {entry.queued_head[:12]}",
             )
         merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
+        if dry_run:
+            return "dry_run", f"dry-run auto-merge completed {merge_oid[:12]}"
         return _close_merged_pr(entry, head or (entry.queued_head or ""), merge_oid)
     if state == "CLOSED":
         return "failed", f"PR #{entry.pr} closed without merging"
@@ -424,10 +541,33 @@ def attempt_land_entry(
     """
     validate_entry_preconditions(entry)
     if entry.state == "queued_auto":
-        return _poll_auto_merge(entry)
+        return _poll_auto_merge(entry, dry_run=dry_run)
 
     status, detail = catchup_worktree(entry.worktree, entry.remote, entry.base_branch)
     if status == "manual":
+        # A PR that already merged on GitHub can look like a conflict or own-diff change
+        # when catching up against the updated base branch; reconcile before escalating.
+        merged, view, _ = _confirm_pr_merged(entry, delays=(0.0, 1.0))
+        if merged and isinstance(view, dict):
+            rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
+            local_head = head_out.strip() if rc_h == 0 else ""
+            merged_head = view.get("headRefOid") or ""
+            merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
+            if dry_run:
+                return "dry_run", f"dry-run already merged {merge_oid[:12]}"
+            if merged_head and local_head and local_head != merged_head:
+                return (
+                    "manual",
+                    f"PR #{entry.pr} merged at {merged_head[:12]}, but local worktree HEAD is "
+                    f"{local_head[:12]}; preserving worktree and branch",
+                )
+            recorded_head = merged_head or local_head or (entry.reviewed_head or "")
+            return _close_merged_pr(
+                entry,
+                recorded_head,
+                merge_oid,
+                cleanup=bool(merged_head and local_head == merged_head),
+            )
         return "manual", detail
 
     rc, head_out, err = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
@@ -551,20 +691,22 @@ def attempt_land_entry(
         ],
         cwd=entry.worktree,
     )
+    # GitHub can commit the squash merge yet still return an error or transiently report
+    # state=OPEN on the first read; always reconcile with short bounded backoff.
+    merged, view, confirm_detail = _confirm_pr_merged(entry)
+    if merged and isinstance(view, dict):
+        merged_head = view.get("headRefOid") or ""
+        if merged_head and merged_head != head_sha:
+            return (
+                "manual",
+                f"PR #{entry.pr} merged at {merged_head[:12]}, expected {head_sha[:12]}; "
+                "preserving worktree and branch",
+            )
+        merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
+        return _close_merged_pr(entry, head_sha, merge_oid)
     if rc_m != 0:
         return "failed", f"gh pr merge failed: {(m_err or m_out).strip()}"
-
-    rc_v, v_out, v_err = _run(
-        ["gh", "pr", "view", str(entry.pr), "--json", "state,mergeCommit"],
-        cwd=entry.worktree,
-    )
-    if rc_v != 0:
-        return "failed", f"gh pr view after merge failed: {(v_err or v_out).strip()}"
-    view = json.loads(v_out)
-    if view.get("state") != "MERGED":
-        return "failed", f"PR #{entry.pr} state after merge is {view.get('state')!r}"
-    merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
-    return _close_merged_pr(entry, head_sha, merge_oid)
+    return "failed", f"PR #{entry.pr} did not reach MERGED after merge ({confirm_detail})"
 
 
 def process_one_cycle(
@@ -634,7 +776,7 @@ def process_one_cycle(
 
 def cmd_enqueue(args: argparse.Namespace) -> int:
     qpath = Path(args.queue) if args.queue else default_queue_file()
-    worktree = os.path.abspath(os.path.expanduser(args.worktree))
+    worktree = validate_git_worktree(args.worktree)
     reviewed_head = args.reviewed_head
     if args.report and not reviewed_head:
         rc, head_out, err = _run(["git", "-C", worktree, "rev-parse", "HEAD"])

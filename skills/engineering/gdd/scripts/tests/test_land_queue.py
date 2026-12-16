@@ -292,6 +292,32 @@ class LandQueueLogicTests(unittest.TestCase):
         self.assertEqual(e.merge_commit, "c" * 40)
         self.assertFalse(any("pr-merge-check.py" in str(a) for cmd in seen for a in cmd))
 
+    def test_queued_auto_dry_run_skips_close_and_cleanup(self) -> None:
+        e = lq.QueueEntry(
+            pr=89,
+            worktree=str(self.wt),
+            goal="g89",
+            allow_no_machine_review=True,
+            state="queued_auto",
+            queued_head=HEAD_A,
+        )
+        merged_view = json.dumps({
+            "state": "MERGED",
+            "headRefOid": HEAD_A,
+            "mergeCommit": {"oid": "c" * 40},
+            "autoMergeRequest": None,
+        })
+
+        def fake_run(argv, cwd=None):
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, merged_view, ""
+            raise AssertionError(f"unexpected mutating call during dry-run: {argv}")
+
+        with mock.patch.object(lq, "_run", side_effect=fake_run):
+            outcome, detail = lq.attempt_land_entry(e, dry_run=True)
+        self.assertEqual(outcome, "dry_run")
+        self.assertIn("auto-merge completed cccccccccccc", detail)
+
     def test_classify_merge_check_distinguishes_pending_vs_hard_blocked(self) -> None:
         self.assertEqual(
             lq.classify_merge_check(1, {"reasons": ["checks pending"]}, "")[0],
@@ -316,19 +342,20 @@ class LandQueueLogicTests(unittest.TestCase):
 
     def test_enqueue_and_status_cli_roundtrip(self) -> None:
         qfile = self.tmp / "q.json"
-        rc = lq.main([
-            "--queue", str(qfile),
-            "enqueue",
-            "--pr", "42",
-            "--worktree", str(self.wt),
-            "--goal", "0042",
-            "--report", str(self.report),
-            "--reviewed-head", HEAD_A,
-            "--findings", "false",
-            "--model", "m1",
-            "--provider", "p1",
-            "--gate", "python -c pass",
-        ])
+        with mock.patch.object(lq, "validate_git_worktree", return_value=str(self.wt)):
+            rc = lq.main([
+                "--queue", str(qfile),
+                "enqueue",
+                "--pr", "42",
+                "--worktree", str(self.wt),
+                "--goal", "0042",
+                "--report", str(self.report),
+                "--reviewed-head", HEAD_A,
+                "--findings", "false",
+                "--model", "m1",
+                "--provider", "p1",
+                "--gate", "python -c pass",
+            ])
         self.assertEqual(rc, 0)
         entries = lq.load_queue(qfile)
         self.assertEqual(len(entries), 1)
@@ -336,20 +363,120 @@ class LandQueueLogicTests(unittest.TestCase):
         self.assertEqual(entries[0].findings, False)
         self.assertEqual(entries[0].reviewed_head, HEAD_A)
         # Duplicate active PR is refused.
-        rc_dup = lq.main([
-            "--queue", str(qfile),
-            "enqueue",
-            "--pr", "42",
-            "--worktree", str(self.wt),
-            "--goal", "0042",
-            "--report", str(self.report),
-            "--reviewed-head", HEAD_A,
-            "--findings", "false",
-            "--model", "m1",
-            "--provider", "p1",
-            "--gate", "python -c pass",
-        ])
+        with mock.patch.object(lq, "validate_git_worktree", return_value=str(self.wt)):
+            rc_dup = lq.main([
+                "--queue", str(qfile),
+                "enqueue",
+                "--pr", "42",
+                "--worktree", str(self.wt),
+                "--goal", "0042",
+                "--report", str(self.report),
+                "--reviewed-head", HEAD_A,
+                "--findings", "false",
+                "--model", "m1",
+                "--provider", "p1",
+                "--gate", "python -c pass",
+            ])
         self.assertEqual(rc_dup, 2)
+
+    def test_post_merge_eventual_consistency_reconciles_open_then_merged(self) -> None:
+        e = lq.QueueEntry(
+            pr=333,
+            worktree=str(self.wt),
+            goal="g333",
+            allow_no_machine_review=True,
+            verified_head=HEAD_A,
+            gates_rc=0,
+        )
+        view_responses = iter([
+            (0, json.dumps({"state": "OPEN", "mergeCommit": None}), ""),
+            (0, json.dumps({"state": "MERGED", "headRefOid": HEAD_A, "mergeCommit": {"oid": "d" * 40}}), ""),
+        ])
+
+        def fake_run(argv, cwd=None):
+            if argv[:3] == ["git", "-C", str(self.wt)] and argv[3:5] == ["rev-parse", "HEAD"]:
+                return 0, HEAD_A + "\n", ""
+            if any("pr-merge-check.py" in str(a) for a in argv):
+                return 0, json.dumps({"verdict": "MERGE-OK"}), ""
+            if argv[:3] == ["gh", "pr", "merge"]:
+                # Simulate GitHub returning an error despite committing the merge.
+                return 1, "", "GraphQL: Pull request is not mergeable"
+            if argv[:3] == ["gh", "pr", "view"]:
+                return next(view_responses)
+            if any("gdd.py" in str(a) for a in argv):
+                return 0, "closed", ""
+            raise AssertionError(f"unexpected call: {argv}")
+
+        with (
+            mock.patch.object(lq, "catchup_worktree", return_value=("clean", "up to date")),
+            mock.patch.object(lq, "_run", side_effect=fake_run),
+            mock.patch.object(lq.time, "sleep") as sleep_mock,
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed")
+        self.assertIn("merged dddddddddddd", detail)
+        self.assertEqual(e.merge_commit, "d" * 40)
+        sleep_mock.assert_called()
+
+    def test_catchup_own_diff_mismatch_reconciles_when_pr_already_merged(self) -> None:
+        e = lq.QueueEntry(
+            pr=334,
+            worktree=str(self.wt),
+            goal="g334",
+            allow_no_machine_review=True,
+            verified_head=HEAD_A,
+            gates_rc=0,
+        )
+        closed_calls = []
+
+        def fake_run(argv, cwd=None):
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, json.dumps({"state": "MERGED", "headRefOid": HEAD_A, "mergeCommit": {"oid": "e" * 40}}), ""
+            if argv[:3] == ["git", "-C", str(self.wt)] and argv[3:5] == ["rev-parse", "HEAD"]:
+                return 0, HEAD_A + "\n", ""
+            if any("gdd.py" in str(a) for a in argv):
+                closed_calls.append(argv)
+                return 0, "closed", ""
+            raise AssertionError(f"unexpected call: {argv}")
+
+        with (
+            mock.patch.object(lq, "catchup_worktree", return_value=("manual", "own-diff changed after catch-up merge on a.txt")),
+            mock.patch.object(lq, "_run", side_effect=fake_run),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed")
+        self.assertIn("merged eeeeeeeeeeee", detail)
+        self.assertEqual(len(closed_calls), 1)
+
+    def test_catchup_already_merged_respects_dry_run_without_closing_or_cleanup(self) -> None:
+        e = lq.QueueEntry(
+            pr=336,
+            worktree=str(self.wt),
+            goal="g336",
+            allow_no_machine_review=True,
+            verified_head=HEAD_A,
+            gates_rc=0,
+        )
+        calls = []
+
+        def fake_run(argv, cwd=None):
+            calls.append(argv)
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, json.dumps({"state": "MERGED", "headRefOid": HEAD_A, "mergeCommit": {"oid": "f" * 40}}), ""
+            if argv[:3] == ["git", "-C", str(self.wt)] and argv[3:5] == ["rev-parse", "HEAD"]:
+                return 0, HEAD_A + "\n", ""
+            raise AssertionError(f"unexpected mutating call during dry-run: {argv}")
+
+        with (
+            mock.patch.object(lq, "catchup_worktree", return_value=("manual", "own-diff changed")),
+            mock.patch.object(lq, "_run", side_effect=fake_run),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e, dry_run=True)
+        self.assertEqual(outcome, "dry_run")
+        self.assertIn("already merged ffffffffffff", detail)
+        self.assertFalse(any("gdd.py" in str(a) for cmd in calls for a in cmd))
 
 
 class CatchupGitTests(unittest.TestCase):
@@ -403,6 +530,153 @@ class CatchupGitTests(unittest.TestCase):
         self.assertEqual(status, "manual")
         self.assertIn("conflict", detail)
         self.assertEqual(git(self.wt, "rev-parse", "HEAD"), old_head)
+
+    def test_validate_git_worktree_accepts_registered_and_rejects_non_worktree_or_subdir(self) -> None:
+        self.assertEqual(lq.validate_git_worktree(str(self.wt)), os.path.abspath(str(self.wt)))
+        self.assertEqual(lq.validate_git_worktree(str(self.main)), os.path.abspath(str(self.main)))
+
+        # Subdirectory inside a worktree is NOT a worktree root -> rejected.
+        sub = self.wt / "sub"
+        sub.mkdir()
+        with self.assertRaisesRegex(lq.QueueError, "not a registered git worktree root"):
+            lq.validate_git_worktree(str(sub))
+
+        # Non-git directory (e.g., hallucinated path from agent prose) -> rejected.
+        bogus = self.tmp / "prose-path"
+        bogus.mkdir()
+        with self.assertRaisesRegex(lq.QueueError, "not a valid git worktree"):
+            lq.validate_git_worktree(str(bogus))
+
+        # Missing directory -> rejected.
+        with self.assertRaisesRegex(lq.QueueError, "worktree does not exist"):
+            lq.validate_git_worktree(str(self.tmp / "missing-wt"))
+
+    def _run_with_stubbed_gh_and_close(self, pr_head: str, merge_oid: str):
+        real_run = lq._run
+
+        def fake_run(argv, cwd=None):
+            if any("pr-merge-check.py" in str(a) for a in argv):
+                return 0, json.dumps({"verdict": "MERGE-OK"}), ""
+            if argv[:3] == ["gh", "pr", "merge"]:
+                return 0, "", ""
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, json.dumps({
+                    "state": "MERGED",
+                    "headRefOid": pr_head,
+                    "mergeCommit": {"oid": merge_oid},
+                }), ""
+            if any("gdd.py" in str(a) for a in argv):
+                return 0, "closed", ""
+            return real_run(argv, cwd=cwd)
+
+        return fake_run
+
+    def test_landing_removes_clean_linked_worktree_and_branch_after_merge(self) -> None:
+        pr_head = git(self.wt, "rev-parse", "HEAD")
+        e = lq.QueueEntry(
+            pr=335,
+            worktree=str(self.wt),
+            goal="g335",
+            allow_no_machine_review=True,
+            verified_head=pr_head,
+            gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(pr_head, "1" * 40)),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed", detail)
+        self.assertFalse(self.wt.exists())
+        self.assertEqual(git(self.main, "branch", "--list", "feat/pr1"), "")
+        self.assertEqual(git(self.main, "ls-remote", "--heads", "origin", "feat/pr1"), "")
+
+    def test_landing_preserves_dirty_linked_worktree_and_local_branch(self) -> None:
+        pr_head = git(self.wt, "rev-parse", "HEAD")
+        untracked = self.wt / "untracked-note.txt"
+        untracked.write_text("keep me\n", encoding="utf-8")
+        e = lq.QueueEntry(
+            pr=337,
+            worktree=str(self.wt),
+            goal="g337",
+            allow_no_machine_review=True,
+            verified_head=pr_head,
+            gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(pr_head, "2" * 40)),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed", detail)
+        self.assertTrue(self.wt.is_dir())
+        self.assertTrue(untracked.is_file())
+        self.assertEqual(untracked.read_text(encoding="utf-8"), "keep me\n")
+        self.assertIn("feat/pr1", git(self.main, "branch", "--list", "feat/pr1"))
+
+    def test_already_merged_pr_preserves_worktree_when_local_head_has_extra_commits(self) -> None:
+        merged_head = git(self.wt, "rev-parse", "HEAD")
+        # Simulate squash merge landing on origin/main and a subsequent local commit in the worktree.
+        (self.main / "a.txt").write_text("line1\npr1\n", encoding="utf-8")
+        git(self.main, "add", "a.txt")
+        git(self.main, "commit", "-q", "-m", "squash pr1")
+        git(self.main, "push", "-q", "origin", "main")
+
+        (self.wt / "extra.txt").write_text("post-merge local commit\n", encoding="utf-8")
+        git(self.wt, "add", "extra.txt")
+        git(self.wt, "commit", "-q", "-m", "post-merge local work")
+        local_head = git(self.wt, "rev-parse", "HEAD")
+        self.assertNotEqual(local_head, merged_head)
+
+        e = lq.QueueEntry(
+            pr=338,
+            worktree=str(self.wt),
+            goal="g338",
+            allow_no_machine_review=True,
+            verified_head=merged_head,
+            gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(merged_head, "3" * 40)),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "manual")
+        self.assertIn("preserving worktree and branch", detail)
+        self.assertTrue(self.wt.is_dir())
+        self.assertEqual(git(self.wt, "rev-parse", "HEAD"), local_head)
+        self.assertIn("feat/pr1", git(self.main, "branch", "--list", "feat/pr1"))
+
+    def test_landing_preserves_remote_branch_that_advanced_past_merged_head(self) -> None:
+        merged_head = git(self.wt, "rev-parse", "HEAD")
+        # Another checkout pushes an extra commit onto the remote branch while local worktree stays at merged_head.
+        other = self.tmp / "other"
+        git(self.tmp, "clone", "-q", "-b", "feat/pr1", str(self.bare), str(other))
+        git(other, "config", "user.name", "Test")
+        git(other, "config", "user.email", "test@example.invalid")
+        git(other, "config", "commit.gpgsign", "false")
+        (other / "remote-extra.txt").write_text("do not delete\n", encoding="utf-8")
+        git(other, "add", "remote-extra.txt")
+        git(other, "commit", "-q", "-m", "remote advance")
+        git(other, "push", "-q", "origin", "feat/pr1")
+        advanced_remote_head = git(other, "rev-parse", "HEAD")
+
+        e = lq.QueueEntry(
+            pr=339,
+            worktree=str(self.wt),
+            goal="g339",
+            allow_no_machine_review=True,
+            verified_head=merged_head,
+            gates_rc=0,
+        )
+        with (
+            mock.patch.object(lq, "_run", side_effect=self._run_with_stubbed_gh_and_close(merged_head, "4" * 40)),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e)
+        self.assertEqual(outcome, "landed", detail)
+        remote_ref = git(self.main, "ls-remote", "--heads", "origin", "feat/pr1")
+        self.assertTrue(remote_ref.startswith(advanced_remote_head), remote_ref)
 
 
 if __name__ == "__main__":

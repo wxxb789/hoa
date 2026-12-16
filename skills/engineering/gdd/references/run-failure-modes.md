@@ -149,3 +149,19 @@ not against a real macOS/BSD service restart.
 - **Run a live census instead of trusting notification inboxes alone.** Completion notifications can
   drop or lag in long sessions; check active agent/process lists and the ledger before declaring
   "no new progress".
+
+## 11. Host restarts, Windows WSL-bash traps, ephemeral `local://` URIs, and incomplete agent listings
+
+- **An OMP host restart kills all background jobs and adopted services.** Any backgrounded shell job
+  or adopted service tied to the host session dies silently on restart without writing a completion
+  receipt; re-verify live state after any host reconnect instead of waiting on dead handles.
+- **Windows bare `bash` can resolve to WSL `/bin/bash`, which breaks `C:/...` paths.** Background
+  scripts launched via bare `bash` on Windows fail with exit 127 or missing-path errors when WSL
+  inherits `PATH` ahead of Git Bash. Pin the Git Bash executable explicitly or write the helper in
+  Python (`sys.executable`) so path handling stays native.
+- **`local://...` spill URIs are ephemeral, never durable evidence receipts.** Tool-output spill
+  handles disappear across sessions and cannot be read by reviewers or downstream stages; demand a
+  real filesystem path for any artifact cited in a ledger row, PR comment, or review receipt.
+- **`list_agents` omits `task` children.** External agent listings (such as Paseo's `list_agents`)
+  do not enumerate in-session `task` subagents; inspect `proc://` and live child/run directories
+  before declaring a session idle.
