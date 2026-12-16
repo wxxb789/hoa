@@ -85,7 +85,7 @@ contract → implement → verify → [simplify → apply] → review → fix �
 [`.harness/shared/skill_config.py`](../.harness/shared/skill_config.py) 链条：
 
 ```
-CLI 参数  →  环境变量  →  $XDG_CONFIG_HOME/hoa/workspace.yaml（回退 ~/.config/hoa/workspace.yaml）  →  可移植 OS/XDG 默认值
+CLI 参数  →  环境变量  →  $XDG_CONFIG_HOME/hoa/workspace.{toml,json,yaml,yml}（回退 ~/.config/hoa/workspace.toml）  →  可移植 OS/XDG 默认值
 ```
 
 支持的配置键（可通过 `uv run --locked python .harness/shared/workspace_paths.py` 解析）：
@@ -96,7 +96,7 @@ CLI 参数  →  环境变量  →  $XDG_CONFIG_HOME/hoa/workspace.yaml（回退
 | `scratch_root` | `HOA_SCRATCH_ROOT` | 同上 | `{xdg_cache}/hoa/scratch/{repo}/{slug}` |
 | `artifacts_dir` | `HOA_ARTIFACTS_DIR` | 同上（额外支持 `{scratch}`） | `{scratch}/artifacts` |
 | `worktree_root` | `HOA_WORKTREE_ROOT` | 同上 | `{repo_parent}/.wt/{repo}/{slug}` |
-| `state_root` | `HOA_STATE_ROOT` | 同上 | `{xdg_state}/gdd` |
+| `state_root` | `HOA_STATE_ROOT` | 同上 | `{xdg_state}/hoa/gdd` |
 | `repo_internal_forbidden` | `HOA_REPO_INTERNAL_FORBIDDEN` | 逗号分隔的相对路径 | `.tmp,tmp,temp,.scratch,scratch,.context,.tmp-artifacts,.claude/worktrees` |
 
 ### 命令行工具

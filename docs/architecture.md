@@ -146,9 +146,9 @@ uv run --script evals/judge_trigger_evals.py --json \
   --base-url <openai-compatible-base> --model <judge-model> --effort low
 ```
 
-Settings resolve from CLI flag, `HOA_EVALS_*`, `$XDG_CONFIG_HOME/evals/config.yaml`
-(fallback `~/.config/evals/config.yaml`), `HOA_DECISION_*`,
-`$XDG_CONFIG_HOME/hoa/decision.yaml`, then a `--provider` default. Keys are
+Settings resolve from CLI flag, `HOA_EVALS_*`, `[evals]` in `<repo>/.hoa/skills.*` or
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (fallback `~/.config/hoa/skills.toml`),
+`HOA_DECISION_*`, `$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}`, then a `--provider` default. Keys are
 `provider`, `base_url`, `model`, `api`, `effort`, and optional `api_key`; env
 vars are the matching `HOA_EVALS_*` names (`HOA_EVALS_BASE_URL`,
 `HOA_EVALS_MODEL`, `HOA_EVALS_API`, `HOA_EVALS_EFFORT`, `HOA_EVALS_API_KEY`).

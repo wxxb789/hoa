@@ -6,7 +6,7 @@ description: >-
   packet, combine drafts and verify the final document with the brief's counting rule. Not for
   report-claim-audit.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "work-management,software-development"
   targets: "runtime-agnostic"
   summary: "meet a measurable brief: freeze the evidence packet, draft in parallel, assemble to the number, verify with the contract's own metric"

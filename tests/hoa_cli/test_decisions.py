@@ -232,9 +232,9 @@ class DecisionsBackendTests(unittest.TestCase):
                              flag_base_url="https://proxy.example/v1", flag_model="proxy-model", env=env)
 
     def test_shared_decision_scope_and_skill_fallbacks(self):
-        shared = self.root / "hoa" / "decision.yaml"
+        shared = self.root / "hoa" / "decision.toml"
         shared.parent.mkdir(parents=True)
-        shared.write_text("base_url: http://127.0.0.1:9/v1\nmodel: shared-model\n", encoding="utf-8")
+        shared.write_text('base_url = "http://127.0.0.1:9/v1"\nmodel = "shared-model"\n', encoding="utf-8")
         endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["model"].detail),
                          ("http://127.0.0.1:9/v1", "shared-model", str(shared)))
@@ -270,9 +270,9 @@ class DecisionsBackendTests(unittest.TestCase):
                     status=2, raw=True)
 
     def test_provider_shortcut_outranks_shared_defaults(self):
-        shared = self.root / "hoa" / "decision.yaml"
+        shared = self.root / "hoa" / "decision.toml"
         shared.parent.mkdir(parents=True)
-        shared.write_text("base_url: http://127.0.0.1:9/v1\nmodel: shared-model\n", encoding="utf-8")
+        shared.write_text('base_url = "http://127.0.0.1:9/v1"\nmodel = "shared-model"\n', encoding="utf-8")
         endpoint = resolve_endpoint("rubric-judge", flag_provider="gemini",
                                     env={"GEMINI_API_KEY": "gemini-key",
                                          "HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
@@ -294,20 +294,20 @@ class DecisionsBackendTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             resolve_endpoint("rubric-judge", flag_provider="gemini",
                              env={"HOA_DECISION_API_KEY": "shared-key"}, root=self.root)
-        shared.write_text("provider: openai\nbase_url: http://127.0.0.1:4/v1\nmodel: file-model\n",
+        shared.write_text('provider = "openai"\nbase_url = "http://127.0.0.1:4/v1"\nmodel = "file-model"\n',
                           encoding="utf-8")
         endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.sources["base_url"].source),
                          ("http://127.0.0.1:4/v1", "file-model", "config"))
-        shared.write_text("provider: openai\napi_key: shared-file-key\n", encoding="utf-8")
+        shared.write_text('provider = "openai"\napi_key = "shared-file-key"\n', encoding="utf-8")
         endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
         self.assertEqual((endpoint.base_url, endpoint.api_key), ("https://api.openai.com/v1", "shared-file-key"))
-        shared.write_text("provider: openai\napi_key: shared-file-key\nbase_url: https://gw.example/v1\n",
+        shared.write_text('provider = "openai"\napi_key = "shared-file-key"\nbase_url = "https://gw.example/v1"\n',
                           encoding="utf-8")
         endpoint = resolve_endpoint("rubric-judge", env={}, root=self.root)
         self.assertEqual((endpoint.base_url, endpoint.api_key, endpoint.sources["base_url"].source),
                          ("https://gw.example/v1", "shared-file-key", "config"))
-        shared.write_text("base_url: http://127.0.0.1:9/v1\nmodel: shared-model\n", encoding="utf-8")
+        shared.write_text('base_url = "http://127.0.0.1:9/v1"\nmodel = "shared-model"\n', encoding="utf-8")
         endpoint = resolve_endpoint("rubric-judge", flag_provider="openai",
                                     env={"HOA_RUBRIC_JUDGE_BASE_URL": "http://127.0.0.1:1/v1",
                                          "HOA_RUBRIC_JUDGE_MODEL": "skill-model",
@@ -513,7 +513,7 @@ class DecisionsBackendTests(unittest.TestCase):
         fake_profile = self.root / "winprofile"
         self.assertEqual(
             config.config_path("rubric-judge", env={"USERPROFILE": str(fake_profile)}),
-            fake_profile / ".config" / "rubric-judge" / "config.yaml",
+            fake_profile / ".config" / "hoa" / "skills.toml",
         )
 
     def test_default_workers_and_max_rps_config_resolution(self):

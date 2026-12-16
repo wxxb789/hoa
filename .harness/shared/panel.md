@@ -5,14 +5,14 @@ The retro is read-only on its subject. Its SKILL.md supplies the dimensions, inp
 
 ## Run directory (outside the subject; never committed)
 
-`--state-dir` flag → `AUDIT_STATE_DIR` → `state_dir` in `${XDG_CONFIG_HOME:-~/.config}/audits/config.yaml`
-→ `${XDG_STATE_HOME:-~/.local/state}/audits`. A practice retro run is
+`--state-dir` flag → `AUDIT_STATE_DIR` → `[audits].state_dir` in `${XDG_CONFIG_HOME:-~/.config}/hoa/skills.toml`
+(also `.json`/`.yaml`/`.yml`) → `${XDG_STATE_HOME:-~/.local/state}/hoa/audits`. A practice retro run is
 `<root>/practice/<YYYY-MM-DD>/` (use the session date). For follow-through, use the newest prior
 practice-retro run in that directory. The same config file may set `lens_file` (replaces the lens below).
 
 For `hoa-practice-retro`, `HOA_PRACTICE_RETRO_ROOTS` (JSON array of workspace paths) overrides
 `roots`, and `HOA_PRACTICE_RETRO_REPORT_LANGUAGE` overrides `report_language` in
-`${XDG_CONFIG_HOME:-~/.config}/hoa-practice-retro/config.yaml`. The usual order applies:
+`[hoa-practice-retro]` of `${XDG_CONFIG_HOME:-~/.config}/hoa/skills.toml` (also `.json`/`.yaml`/`.yml`). The usual order applies:
 CLI flag (if available), environment variable, config file, then the skill's documented default.
 
 | File | Writer |

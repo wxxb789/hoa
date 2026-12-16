@@ -104,7 +104,7 @@ Every path is 100% configurable with zero hardcoded personal paths. Resolution o
 standard [`.harness/shared/skill_config.py`](../.harness/shared/skill_config.py) chain:
 
 ```
-CLI flag  →  environment variable  →  $XDG_CONFIG_HOME/hoa/workspace.yaml (fallback ~/.config/hoa/workspace.yaml)  →  portable OS/XDG default
+CLI flag  →  environment variable  →  $XDG_CONFIG_HOME/hoa/workspace.{toml,json,yaml,yml} (fallback ~/.config/hoa/workspace.toml)  →  portable OS/XDG default
 ```
 
 Supported keys (also resolvable via `uv run --locked python .harness/shared/workspace_paths.py`):
@@ -115,15 +115,15 @@ Supported keys (also resolvable via `uv run --locked python .harness/shared/work
 | `scratch_root` | `HOA_SCRATCH_ROOT` | same | `{xdg_cache}/hoa/scratch/{repo}/{slug}` |
 | `artifacts_dir` | `HOA_ARTIFACTS_DIR` | same (plus `{scratch}`) | `{scratch}/artifacts` |
 | `worktree_root` | `HOA_WORKTREE_ROOT` | same | `{repo_parent}/.wt/{repo}/{slug}` |
-| `state_root` | `HOA_STATE_ROOT` | same | `{xdg_state}/gdd` |
+| `state_root` | `HOA_STATE_ROOT` | same | `{xdg_state}/hoa/gdd` |
 | `repo_internal_forbidden` | `HOA_REPO_INTERNAL_FORBIDDEN` | comma-separated relative paths | `.tmp,tmp,temp,.scratch,scratch,.context,.tmp-artifacts,.claude/worktrees` |
 
-Example `~/.config/hoa/workspace.yaml`:
+Example `~/.config/hoa/workspace.toml` (also `.json`, `.yaml`, `.yml`; keep only one format per directory):
 
-```yaml
-scratch_root: "{xdg_cache}/hoa/scratch/{repo}/{slug}"
-worktree_root: "{repo_parent}/.wt/{repo}/{slug}"
-artifacts_dir: "{scratch}/artifacts"
+```toml
+scratch_root = "{xdg_cache}/hoa/scratch/{repo}/{slug}"
+worktree_root = "{repo_parent}/.wt/{repo}/{slug}"
+artifacts_dir = "{scratch}/artifacts"
 ```
 
 ### CLI Tooling

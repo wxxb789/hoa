@@ -2,7 +2,7 @@
 name: hoa-skill-port
 description: Port a private runtime skill into a shared repository.
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "make a shared repo canonical for a private skill: externalize environment values, verify destination gates, and separate live swap from publication"

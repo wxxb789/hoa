@@ -1,4 +1,4 @@
-"""Unit tests for gdd.py config.yaml resolution precedence and OMP stage-scoped --no-skills / --skill."""
+"""Unit tests for gdd.py skills.toml resolution precedence and OMP stage-scoped --no-skills / --skill."""
 
 import json
 import os
@@ -17,14 +17,14 @@ from test_gdd import GddCase, read, write  # noqa: E402
 
 class GddConfigAndOmpSkillsTests(GddCase):
     def _write_config(self, body: str) -> None:
-        write(os.path.join(self.tmp, "config", "gdd", "config.yaml"), body)
+        write(os.path.join(self.tmp, "config", "hoa", "skills.toml"), body)
 
     def _recorded_argv(self) -> list[str]:
         return json.loads(read(self.record))["argv"]
 
     def test_thinking_and_model_resolve_from_config_env_and_flag_precedence(self):
-        # 1. config.yaml supplies GDD_THINKING and GDD_MODEL when env and flags are unset.
-        self._write_config("GDD_MODEL: cfg-model\nGDD_THINKING: max\nGDD_MAX_TIME: 12m\n")
+        # 1. skills.toml supplies model/thinking/max_time when env and flags are unset.
+        self._write_config('[gdd]\nmodel = "cfg-model"\nthinking = "max"\nmax_time = "12m"\n')
         done = self.stage("implement", "--wait")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         argv = self._recorded_argv()
@@ -33,7 +33,7 @@ class GddConfigAndOmpSkillsTests(GddCase):
         impl_dir = [d for d in self.run_dirs() if d.endswith("-implement")][0]
         self.assertEqual(json.loads(read(os.path.join(impl_dir, "state.json")))["max_time"], "12m")
 
-        # 2. Environment variables override config.yaml.
+        # 2. Environment variables override skills.toml.
         done = self.stage(
             "review", "--base", self.base, "--wait",
             env={"GDD_MODEL": "env-model", "GDD_THINKING": "high"},
@@ -43,7 +43,7 @@ class GddConfigAndOmpSkillsTests(GddCase):
         self.assertEqual(argv[argv.index("--model") : argv.index("--model") + 2], ["--model", "env-model"])
         self.assertEqual(argv[argv.index("--thinking") : argv.index("--thinking") + 2], ["--thinking", "high"])
 
-        # 3. CLI flags override both env vars and config.yaml.
+        # 3. CLI flags override both env vars and skills.toml.
         done = self.stage(
             "simplify", "--base", self.base, "--wait",
             "--model", "flag-model", "--thinking", "low",
@@ -67,8 +67,8 @@ class GddConfigAndOmpSkillsTests(GddCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn("--no-skills", self._recorded_argv())
 
-        # config.yaml GDD_OMP_STAGE_SKILLS=all opts out of --no-skills.
-        self._write_config("GDD_OMP_STAGE_SKILLS: all\n")
+        # skills.toml omp_stage_skills = "all" opts out of --no-skills.
+        self._write_config('[gdd]\nomp_stage_skills = "all"\n')
         done = self.stage("implement", "--wait", "--over-budget")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn("--no-skills", self._recorded_argv())

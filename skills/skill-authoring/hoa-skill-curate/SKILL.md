@@ -2,7 +2,7 @@
 name: hoa-skill-curate
 description: Trace installed skill provenance and upstream freshness.
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "software-development,self-management"
   targets: "runtime-agnostic"
   summary: "trace installer provenance, separate content drift from upstream activity, and execute only owner-confirmed library changes"

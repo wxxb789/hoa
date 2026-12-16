@@ -1,23 +1,41 @@
 import ipaddress
+import json
 import math
 import os
 import re
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypedDict
 from urllib.parse import urlsplit
 
-CONFIG_NAME = "config.yaml"
-SHARED_CONFIG_NAME = "decision.yaml"
+HOA_DIR = "hoa"
+REPO_CONFIG_DIR = ".hoa"
+SKILLS_STEM = "skills"
+SHARED_STEM = "decision"
+SUPPORTED_EXTENSIONS = (".toml", ".json", ".yaml", ".yml")
+DEFAULT_EXTENSION = ".toml"
+CONFIG_NAME = "skills.toml"
+SHARED_CONFIG_NAME = "decision.toml"
 SHARED_PREFIX = "HOA_DECISION"
 SUPPORTED_APIS = ("decisions", "chat-completions", "gemini-decisions", "systemone")
 DEFAULT_API = "decisions"
 DEFAULT_EFFORT = "low"
 DEFAULT_WORKERS = "6"
 DEFAULT_MAX_RPS = "4"
-_RANK_FLAG, _RANK_SKILL_ENV, _RANK_SKILL_CONFIG, _RANK_FALLBACK_ENV, _RANK_SHARED_ENV, \
-    _RANK_SHARED_CONFIG, _RANK_DEFAULT, _RANK_NONE = range(8)
+(
+    _RANK_FLAG,
+    _RANK_SKILL_ENV,
+    _RANK_REPO_SKILL_CONFIG,
+    _RANK_SKILL_CONFIG,
+    _RANK_FALLBACK_ENV,
+    _RANK_SHARED_ENV,
+    _RANK_SHARED_CONFIG,
+    _RANK_DEFAULT,
+    _RANK_NONE,
+) = range(9)
+_ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 _SKILL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _ESCAPES = {"\\": "\\", '"': '"', "/": "/", "n": "\n", "t": "\t", "r": "\r"}
@@ -86,7 +104,7 @@ class Endpoint:
 
 
 def _validate_skill(skill: str) -> None:
-    if not isinstance(skill, str) or not _SKILL.fullmatch(skill):
+    if not isinstance(skill, str) or not _SKILL.fullmatch(skill) or skill in (".", ".."):
         raise ConfigError(f"invalid skill name {skill!r}")
 
 
@@ -114,16 +132,50 @@ def _config_root(env: Mapping[str, str]) -> Path:
     return (Path(home) if home else Path.home()) / ".config"
 
 
-def config_path(skill: str, *, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
-    _validate_skill(skill)
+def hoa_config_dir(*, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
     environ = os.environ if env is None else env
-    return Path(root) / skill / CONFIG_NAME if root is not None else _config_root(environ) / skill / CONFIG_NAME
+    base = Path(root) if root is not None else _config_root(environ)
+    return base / HOA_DIR
+
+
+def find_stem_file(directory: Path, stem: str) -> Path | None:
+    """Return the single existing ``<directory>/<stem>.{toml,json,yaml,yml}`` file, or None.
+
+    Raises ConfigError when more than one supported extension exists for the same stem.
+    """
+    matches = [
+        directory / f"{stem}{ext}"
+        for ext in SUPPORTED_EXTENSIONS
+        if os.path.lexists(directory / f"{stem}{ext}")
+    ]
+    if len(matches) > 1:
+        names = ", ".join(str(p) for p in matches)
+        raise ConfigError(
+            f"conflicting config files for {stem!r} in {directory}: {names} "
+            f"(keep only one format)"
+        )
+    return matches[0] if matches else None
+
+
+def stem_path(directory: Path, stem: str) -> Path:
+    found = find_stem_file(directory, stem)
+    return found if found is not None else directory / f"{stem}{DEFAULT_EXTENSION}"
+
+
+def config_path(skill: str, *, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
+    """Return the consolidated user ``hoa/skills.{toml,json,yaml,yml}`` path (validating ``skill``)."""
+    _validate_skill(skill)
+    return stem_path(hoa_config_dir(root=root, env=env), SKILLS_STEM)
+
+
+def repo_config_path(repo_root: Path | str) -> Path | None:
+    """Return ``<repo_root>/.hoa/skills.{toml,json,yaml,yml}`` if present, else None."""
+    return find_stem_file(Path(os.fspath(repo_root)) / REPO_CONFIG_DIR, SKILLS_STEM)
 
 
 def shared_config_path(*, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
-    environ = os.environ if env is None else env
-    base = Path(root) if root is not None else _config_root(environ)
-    return base / "hoa" / SHARED_CONFIG_NAME
+    """Return ``hoa/decision.{toml,json,yaml,yml}`` (defaulting to ``decision.toml``)."""
+    return stem_path(hoa_config_dir(root=root, env=env), SHARED_STEM)
 
 
 def _line_error(path: Path, number: int, reason: str) -> ConfigError:
@@ -157,6 +209,13 @@ def _quoted(raw: str, path: Path, number: int) -> str:
     raise _line_error(path, number, "unterminated quoted value")
 
 
+def _comment_stripped(raw: str) -> str:
+    for index, char in enumerate(raw):
+        if char == "#" and (index == 0 or raw[index - 1] in " \t"):
+            return raw[:index]
+    return raw
+
+
 def _scalar(raw: str, path: Path, number: int) -> str:
     first = raw[0]
     kind = {"*": "&", "{": "[", ">": "|"}.get(first, first)
@@ -166,21 +225,34 @@ def _scalar(raw: str, path: Path, number: int) -> str:
         raise _line_error(path, number, f"{first!r} is not supported in a flat value")
     if first in "'\"":
         return _quoted(raw, path, number)
-    value = re.split(r"[ \t]+#", raw, maxsplit=1)[0].strip()
+    value = _comment_stripped(raw).strip()
     if any(ord(char) < 0x20 for char in value):
         raise _line_error(path, number, "control characters are not supported in a value")
     return value
 
 
-def read_config(path: Path) -> dict[str, str]:
-    if not os.path.lexists(path):
-        return {}
+def _stringify_value(value: object, path: Path, label: str) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, (list, dict)):
+        return json.dumps(value)
+    raise ConfigError(f"{path}: unsupported value type {type(value).__name__} for {label!r}")
+
+
+def _read_text(path: Path) -> str:
     if not path.is_file():
         raise ConfigError(f"{path}: not a regular file")
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        return path.read_text(encoding="utf-8-sig")
     except (UnicodeError, OSError) as exc:
         raise ConfigError(f"{path}: cannot read UTF-8 config file: {exc}") from exc
+
+
+def _parse_flat_yaml(text: str, path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
@@ -204,36 +276,247 @@ def read_config(path: Path) -> dict[str, str]:
     return values
 
 
+def _parse_sectioned_yaml(text: str, path: Path) -> dict[str, dict[str, str]]:
+    sections: dict[str, dict[str, str]] = {}
+    current_skill: str | None = None
+    section_indent: int | None = None
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped in ("---", "..."):
+            raise _line_error(path, number, "document markers are not supported; write one document")
+        if "\t" in line[: len(line) - len(line.lstrip(" \t"))]:
+            raise _line_error(path, number, "tabs are not supported for indentation; use spaces")
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            skill_raw, sep, remainder = line.partition(":")
+            if not sep:
+                raise _line_error(path, number, "expected '<skill>:' section header")
+            skill = skill_raw.strip()
+            if not _SKILL.fullmatch(skill) or skill in (".", ".."):
+                raise _line_error(path, number, f"invalid skill section {skill!r}")
+            rest = _comment_stripped(remainder).strip()
+            if rest:
+                raise _line_error(
+                    path, number,
+                    f"top-level entry {skill!r} must be a section header ('{skill}:'), not a scalar",
+                )
+            if skill in sections:
+                raise _line_error(path, number, f"duplicate skill section {skill!r}")
+            sections[skill] = {}
+            current_skill = skill
+            section_indent = None
+            continue
+
+        if current_skill is None:
+            raise _line_error(path, number, "indented key before any '<skill>:' section header")
+        if section_indent is None:
+            section_indent = indent
+        elif indent != section_indent:
+            raise _line_error(
+                path, number,
+                f"inconsistent indentation (expected {section_indent} spaces inside {current_skill!r})",
+            )
+        key, sep, raw_value = stripped.partition(":")
+        if not sep:
+            raise _line_error(path, number, "expected 'key: value'")
+        key, raw_value = key.strip(), raw_value.strip()
+        if not _KEY.fullmatch(key):
+            raise _line_error(path, number, f"invalid key {key!r}")
+        if key in sections[current_skill]:
+            raise _line_error(path, number, f"duplicate key {key!r} in section {current_skill!r}")
+        if not raw_value:
+            raise _line_error(path, number, f"missing value for {key!r} in section {current_skill!r}")
+        sections[current_skill][key] = _scalar(raw_value, path, number)
+    return sections
+
+
+def _parse_json_object(text: str, path: Path) -> dict[str, object]:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"{path}:{exc.lineno}: invalid JSON: {exc.msg}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: expected a JSON object at top level")
+    return data
+
+
+def _parse_toml_table(text: str, path: Path) -> dict[str, object]:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
+
+
+def read_config(path: Path) -> dict[str, str]:
+    """Read a flat config file (`.toml`, `.json`, `.yaml`, `.yml`). Missing file -> `{}`."""
+    if not os.path.lexists(path):
+        return {}
+    text = _read_text(path)
+    ext = path.suffix.lower()
+    if ext == ".toml":
+        raw = _parse_toml_table(text, path)
+    elif ext == ".json":
+        raw = _parse_json_object(text, path)
+    elif ext in (".yaml", ".yml"):
+        return _parse_flat_yaml(text, path)
+    else:
+        raise ConfigError(
+            f"{path}: unsupported config extension {ext!r} "
+            f"(expected one of {', '.join(SUPPORTED_EXTENSIONS)})"
+        )
+    values: dict[str, str] = {}
+    for key, val in raw.items():
+        if not isinstance(key, str) or not _KEY.fullmatch(key):
+            raise ConfigError(f"{path}: invalid key {key!r}")
+        if val is None:
+            raise ConfigError(f"{path}: null value is not supported for key {key!r}")
+        if isinstance(val, dict):
+            raise ConfigError(f"{path}: nested mapping is not supported for key {key!r}")
+        values[key] = _stringify_value(val, path, key)
+    return values
+
+
+def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
+    """Read a sectioned `skills.{toml,json,yaml,yml}` file. Missing file -> `{}`."""
+    if not os.path.lexists(path):
+        return {}
+    text = _read_text(path)
+    ext = path.suffix.lower()
+    if ext == ".toml":
+        raw = _parse_toml_table(text, path)
+    elif ext == ".json":
+        raw = _parse_json_object(text, path)
+    elif ext in (".yaml", ".yml"):
+        return _parse_sectioned_yaml(text, path)
+    else:
+        raise ConfigError(
+            f"{path}: unsupported config extension {ext!r} "
+            f"(expected one of {', '.join(SUPPORTED_EXTENSIONS)})"
+        )
+    sections: dict[str, dict[str, str]] = {}
+    for skill, section in raw.items():
+        if not isinstance(skill, str) or not _SKILL.fullmatch(skill) or skill in (".", ".."):
+            raise ConfigError(f"{path}: invalid skill section {skill!r}")
+        if not isinstance(section, dict):
+            raise ConfigError(
+                f"{path}: section {skill!r} must be a table/object mapping keys to values"
+            )
+        entries: dict[str, str] = {}
+        for key, val in section.items():
+            if not isinstance(key, str) or not _KEY.fullmatch(key):
+                raise ConfigError(f"{path}: invalid key {key!r} in section {skill!r}")
+            if val is None:
+                raise ConfigError(f"{path}: null value is not supported for {skill}.{key}")
+            entries[key] = _stringify_value(val, path, f"{skill}.{key}")
+        sections[skill] = entries
+    return sections
+
+
+def _key_aliases(skill: str, key: str) -> tuple[str, ...]:
+    candidates: list[str] = [key]
+    env_alias = env_name(skill, key)
+    if env_alias not in candidates:
+        candidates.append(env_alias)
+    prefix = f"{_big_snake(skill)}_"
+    upper_key = _big_snake(key)
+    if upper_key.startswith(prefix) and len(upper_key) > len(prefix):
+        short = upper_key[len(prefix):].lower()
+        if short not in candidates:
+            candidates.append(short)
+    elif not _ENV_KEY.fullmatch(key):
+        prefixed = f"{prefix}{upper_key}"
+        if prefixed not in candidates:
+            candidates.append(prefixed)
+        if upper_key not in candidates:
+            candidates.append(upper_key)
+    else:
+        lower = key.lower()
+        if lower not in candidates:
+            candidates.append(lower)
+    return tuple(candidates)
+
+
+def _lookup_section_key(
+    section: Mapping[str, str],
+    skill: str,
+    key: str,
+    path: Path,
+) -> tuple[bool, str | None]:
+    found = [alias for alias in _key_aliases(skill, key) if alias in section]
+    if len(found) > 1:
+        names = ", ".join(repr(k) for k in found)
+        raise ConfigError(
+            f"{path}: conflicting aliases for {key!r} in section [{skill}]: {names} "
+            f"(keep only one)"
+        )
+    if found:
+        return True, section[found[0]]
+    return False, None
+
+
 def _supplied(value: object) -> bool:
     return value is not None and value != ""
 
 
 class _ConfigCache:
-    def __init__(self, root: Path | None, env: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        root: Path | None,
+        env: Mapping[str, str],
+        repo_root: Path | None = None,
+    ) -> None:
         self.root: Path | None = root
         self.env: Mapping[str, str] = env
-        self._values: dict[Path, dict[str, str]] = {}
+        self.repo_root: Path | None = repo_root
+        self._flat: dict[Path, dict[str, str]] = {}
+        self._skills: dict[Path, dict[str, dict[str, str]]] = {}
 
-    def read(self, path: Path) -> dict[str, str]:
-        if path not in self._values:
-            self._values[path] = read_config(path)
-        return self._values[path]
+    def read_flat(self, path: Path) -> dict[str, str]:
+        if path not in self._flat:
+            self._flat[path] = read_config(path)
+        return self._flat[path]
+
+    def read_skills(self, path: Path) -> dict[str, dict[str, str]]:
+        if path not in self._skills:
+            self._skills[path] = read_skills_config(path)
+        return self._skills[path]
 
 
-def _resolve(skill: str, key: str, *, flag: object, configs: _ConfigCache,
-             fallback_prefixes: tuple[str, ...], shared: bool, default: str | None,
-             max_rank: int = _RANK_SHARED_CONFIG) -> Resolved:
+def _resolve(
+    skill: str,
+    key: str,
+    *,
+    flag: object,
+    configs: _ConfigCache,
+    fallback_prefixes: tuple[str, ...],
+    shared: bool,
+    default: str | None,
+    max_rank: int = _RANK_SHARED_CONFIG,
+) -> Resolved:
     if _supplied(flag):
         return Resolved(str(flag), "flag", None, _RANK_FLAG)
     if max_rank >= _RANK_SKILL_ENV:
         name = env_name(skill, key)
         if value := configs.env.get(name):
             return Resolved(value, "env", name, _RANK_SKILL_ENV)
+    if max_rank >= _RANK_REPO_SKILL_CONFIG and configs.repo_root is not None:
+        repo_cfg = repo_config_path(configs.repo_root)
+        if repo_cfg is not None:
+            section = configs.read_skills(repo_cfg).get(skill)
+            if section is not None:
+                hit, value = _lookup_section_key(section, skill, key, repo_cfg)
+                if hit:
+                    return Resolved(value, "config", str(repo_cfg), _RANK_REPO_SKILL_CONFIG)
     if max_rank >= _RANK_SKILL_CONFIG:
-        path = config_path(skill, root=configs.root, env=configs.env)
-        values = configs.read(path)
-        if key in values:
-            return Resolved(values[key], "config", str(path), _RANK_SKILL_CONFIG)
+        user_cfg = find_stem_file(hoa_config_dir(root=configs.root, env=configs.env), SKILLS_STEM)
+        if user_cfg is not None:
+            section = configs.read_skills(user_cfg).get(skill)
+            if section is not None:
+                hit, value = _lookup_section_key(section, skill, key, user_cfg)
+                if hit:
+                    return Resolved(value, "config", str(user_cfg), _RANK_SKILL_CONFIG)
     if max_rank >= _RANK_FALLBACK_ENV:
         for prefix in fallback_prefixes:
             alias = f"{prefix}_{key.upper()}"
@@ -244,10 +527,11 @@ def _resolve(skill: str, key: str, *, flag: object, configs: _ConfigCache,
         if value := configs.env.get(alias):
             return Resolved(value, "env", alias, _RANK_SHARED_ENV)
     if shared and max_rank >= _RANK_SHARED_CONFIG:
-        path = shared_config_path(root=configs.root, env=configs.env)
-        values = configs.read(path)
-        if key in values:
-            return Resolved(values[key], "config", str(path), _RANK_SHARED_CONFIG)
+        shared_cfg = find_stem_file(hoa_config_dir(root=configs.root, env=configs.env), SHARED_STEM)
+        if shared_cfg is not None:
+            values = configs.read_flat(shared_cfg)
+            if key in values:
+                return Resolved(values[key], "config", str(shared_cfg), _RANK_SHARED_CONFIG)
     if default is not None:
         return Resolved(default, "default", None, _RANK_DEFAULT)
     return Resolved(None, "none", None, _RANK_NONE)
@@ -280,9 +564,10 @@ def resolve_endpoint(
     fallback_prefixes: tuple[str, ...] = (), shared: bool = True,
     default_api: str = DEFAULT_API,
     env: Mapping[str, str] | None = None, root: Path | None = None,
+    repo_root: Path | None = None,
 ) -> Endpoint:
     environ = os.environ if env is None else env
-    configs = _ConfigCache(root, environ)
+    configs = _ConfigCache(root, environ, repo_root=repo_root)
     provider_res = _resolve(skill, "provider", flag=flag_provider, configs=configs,
                             fallback_prefixes=fallback_prefixes, shared=shared, default=None)
     provider = _provider(provider_res.value) if provider_res.value else None
@@ -322,8 +607,8 @@ def resolve_endpoint(
     if not base_url or not model:
         raise EndpointNotConfigured(
             f"base_url and model are required: set --base-url/--model, {env_name(skill, 'base_url')}/"
-            f"{env_name(skill, 'model')}, a skill config file, or a provider shortcut (--provider "
-            f"{'|'.join(PROVIDERS)})"
+            f"{env_name(skill, 'model')}, section [{skill}] in {config_path(skill, root=root, env=environ)}, "
+            f"or a provider shortcut (--provider {'|'.join(PROVIDERS)})"
         )
     api = api_res.value or default_api
     if api not in SUPPORTED_APIS:
@@ -354,7 +639,7 @@ def resolve_endpoint(
             expected.extend(provider.api_key_env)
         raise ConfigError(
             f"api_key is required for non-loopback base_url {base_url}: set {' or '.join(expected)} "
-            f"or add api_key to {config_path(skill, root=root, env=environ)}"
+            f"or add api_key under [{skill}] in {config_path(skill, root=root, env=environ)}"
         )
     effort = effort_res.value or DEFAULT_EFFORT
     sources: dict[str, Resolved] = {

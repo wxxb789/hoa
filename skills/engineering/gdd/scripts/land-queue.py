@@ -106,7 +106,7 @@ def default_queue_file() -> Path:
     resolved = skill_config.resolve(
         "gdd",
         "GDD_LAND_QUEUE",
-        default=os.path.join(state_home, "gdd", "land-queue.json"),
+        default=os.path.join(state_home, "hoa", "gdd", "land-queue.json"),
     )
     return Path(os.path.abspath(os.path.expanduser(resolved)))
 

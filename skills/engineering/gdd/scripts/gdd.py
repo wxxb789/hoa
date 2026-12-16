@@ -21,11 +21,11 @@ mechanical and belongs to the orchestrator.
 
 Environment or operator config file:
     GDD_STATE_FILE  ledger path passed to delivery-state.py
-                    (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/ledger.tsv)
+                    (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/ledger.tsv)
     GDD_TASK_ROOT   prompt/state root
-                    (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks)
+                    (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/tasks)
     GDD_RUN_ROOT    run root exported to the launcher and used when it prints no
-                    run dir (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs)
+                    run dir (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs)
     GDD_LAUNCHER    launcher command (default <script dir>/agent_run.py)
     GDD_AGENT       agent CLI exported to the launcher when set
                     (agent_run.py: an installed route; default omp, claude uses gdd-route-cc)
@@ -47,8 +47,9 @@ Environment or operator config file:
                     `--no-skills`; or `stage=skill` / JSON map for `--skill`)
 
 All keys above resolve through the shared resolver: flag, then run plan role
-(where applicable), then environment, then $XDG_CONFIG_HOME/gdd/config.yaml
-(fallback ~/.config/...), then the default. The rule is owned by hoa-skill-port.
+(where applicable), then environment, then [gdd] in <repo>/.hoa/skills.{toml,json,yaml,yml}
+or $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml} (fallback ~/.config/hoa/skills.toml),
+then the default. The rule is owned by hoa-skill-port.
 
 Launcher contract (agent_run.py is the bundled implementation):
     <launcher> start --name SLUG --prompt FILE --schema FILE [--cwd DIR] [--model M] [--thinking L]
@@ -712,12 +713,12 @@ def cmd_status(args):
 EPILOG = """\
 Environment or operator config file:
   GDD_STATE_FILE  ledger path passed to delivery-state.py
-                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/ledger.tsv)
+                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/ledger.tsv)
   GDD_TASK_ROOT   prompt/state root
-                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/tasks)
+                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/tasks)
   GDD_RUN_ROOT    run root exported to the launcher, and the fallback when it
                   prints no run dir
-                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/gdd/runs)
+                  (default ${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs)
   GDD_LAUNCHER    launcher command (default <script dir>/agent_run.py)
   GDD_AGENT       agent CLI exported to the launcher when set
                   (agent_run.py: an installed route; default omp, claude uses gdd-route-cc)
@@ -736,8 +737,8 @@ Environment or operator config file:
                   OMP stage-scoped skill control (`all` opts out of default
                   `--no-skills`; or `stage=skill` / JSON map for `--skill`)
 
-All keys above also resolve from $XDG_CONFIG_HOME/gdd/config.yaml
-(fallback ~/.config/...).
+All keys above also resolve from [gdd] in <repo>/.hoa/skills.{toml,json,yaml,yml}
+or $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml} (fallback ~/.config/hoa/skills.toml).
 Order: CLI flag, then run plan role (where applicable), then environment
 variable, then that file, then the default. The shared rule is documented
 in hoa-skill-port.

@@ -80,7 +80,8 @@ class CheckWorkspaceHygieneTests(unittest.TestCase):
             repo = root / "demo"
             (repo / "tmp").mkdir(parents=True)
             (repo / ".context").mkdir(parents=True)
-            (repo / ".hoa-hygiene-allow").write_text("# benchmark fixture\ntmp\n", encoding="utf-8")
+            (repo / ".hoa").mkdir(parents=True)
+            (repo / ".hoa" / "hygiene-allow").write_text("# benchmark fixture\ntmp\n", encoding="utf-8")
 
             # .context still fails
             fail = self.run_cli("--repo", str(repo), "--config-root", str(root / "cfg"))
@@ -91,6 +92,13 @@ class CheckWorkspaceHygieneTests(unittest.TestCase):
             # Adding --allow .context makes it pass
             ok = self.run_cli("--repo", str(repo), "--allow", ".context", "--config-root", str(root / "cfg"))
             self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            # Legacy root .hoa-hygiene-allow is NOT honored (clean cutover)
+            (repo / ".hoa" / "hygiene-allow").unlink()
+            (repo / ".hoa-hygiene-allow").write_text("tmp\n.context\n", encoding="utf-8")
+            legacy_ignored = self.run_cli("--repo", str(repo), "--config-root", str(root / "cfg"))
+            self.assertEqual(legacy_ignored.returncode, 1)
+            self.assertIn("'tmp'", legacy_ignored.stderr)
 
     def test_check_parent_flags_sibling_clutter(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

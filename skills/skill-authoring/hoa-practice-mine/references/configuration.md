@@ -5,11 +5,18 @@ How every value that differs between installs is supplied to this skill.
 Resolution order, everywhere:
 
 ```
-CLI flag → environment variable → operator config file → documented default
+CLI flag → environment variable → <repo>/.hoa/skills.{toml,json,yaml,yml} (optional) → $XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml} (fallback ~/.config/hoa/) → documented default
 ```
 
-- **Config file:** `$XDG_CONFIG_HOME/<skill>/config.yaml`, falling back to
-  `~/.config/<skill>/config.yaml`; a flat `key: value` document.
+- **User config file:** `$XDG_CONFIG_HOME/hoa/skills.toml` (preferred; also `.json`, `.yaml`, or
+  `.yml`), falling back to `~/.config/hoa/skills.toml`. All skills share one file with a section
+  per skill (e.g. `[gdd]`, `[spin-breaker]`, `[rubric-judge]`). Keeping multiple formats for the
+  same stem in the same directory raises `ConfigError`.
+- **Optional repo override:** `<repo>/.hoa/skills.{toml,json,yaml,yml}` overrides user config for
+  that repository when present.
+- **Key names:** inside `[<skill>]`, clean lowercase keys (e.g. `model`, `thinking`) and
+  uppercase env-style keys (e.g. `GDD_MODEL`, `GDD_THINKING`) both resolve cleanly; specifying both
+  aliases in the same section raises `ConfigError`.
 - **Environment variable:** one variable overrides one key. Its name is
   `<SKILL_BIG_SNAKE>_<KEY_BIG_SNAKE>`, except that a key already shaped like an environment variable
   (`GDD_STATE_FILE`) is used verbatim.
@@ -20,6 +27,6 @@ A skill may, and should, read that file to customise itself. What it may not do 
 machine's answer as the only answer.
 
 A skill whose scripts resolve values ships its own copy of `skill_config.py`:
-`resolve(skill, key, *, flag=None, env=None, default=None, root=None)` returns the value, and
+`resolve(skill, key, *, flag=None, env=None, default=None, root=None, repo_root=None)` returns the value, and
 `explain(...)` also returns which step supplied it; run with `--skill <name> --key <KEY>` it prints the
 value and its provenance.

@@ -131,18 +131,57 @@ class HoaCliTests(unittest.TestCase):
             parse_decisions_response({"error": {"message": "bad"}, "answers": []}, questions)
 
     def test_endpoint_config_precedence_and_flat_yaml(self):
-        config = self.root / "custom" / "config.yaml"
+        config = self.root / "hoa" / "skills.yaml"
         config.parent.mkdir()
-        config.write_text('base_url: "https://example.test/v1" # endpoint\nmodel: \'two\'\'words\'\nworkers: 7\n', encoding="utf-8")
+        config.write_text(
+            'custom:\n  base_url: "https://example.test/v1" # endpoint\n  model: \'two\'\'words\'\n  workers: 7\n',
+            encoding="utf-8",
+        )
         env = {"HOA_CUSTOM_BASE_URL": "https://override.test/v1", "HOA_CUSTOM_API_KEY": "fixture",
                "HOA_DECISION_EFFORT": "medium", "GHC_DECISIONS_MODEL": "legacy-ignored", "EVALS_EFFORT": "legacy-ignored"}
         endpoint = resolve_endpoint("custom", flag_workers=2, env=env, root=self.root)
         self.assertEqual((endpoint.base_url, endpoint.model, endpoint.workers, endpoint.effort, endpoint.api_key),
                          ("https://override.test/v1", "two'words", 2, "medium", "fixture"))
         self.assertEqual(endpoint.sources["effort"].source, "env")
-        config.write_text("model: a\nmodel: b\n", encoding="utf-8")
+        config.write_text("custom:\n  model: a\n  model: b\n", encoding="utf-8")
         with self.assertRaisesRegex(ConfigError, "duplicate key"):
             resolve_endpoint("custom", env=env, root=self.root)
+
+    def test_endpoint_config_formats_repo_override_and_conflict_guard(self):
+        # TOML, JSON, YAML for both skills.* and decision.*
+        for fmt, skills_body, dec_body in (
+            ("toml", '[custom]\nmodel = "toml-m"\n', 'base_url = "http://127.0.0.1:9/v1"\n'),
+            ("json", json.dumps({"custom": {"model": "json-m"}}), json.dumps({"base_url": "http://127.0.0.1:9/v1"})),
+            ("yaml", "custom:\n  model: yaml-m\n", "base_url: http://127.0.0.1:9/v1\n"),
+        ):
+            cfg_root = self.root / f"fmt-{fmt}"
+            (cfg_root / "hoa").mkdir(parents=True)
+            (cfg_root / "hoa" / f"skills.{fmt}").write_text(skills_body, encoding="utf-8")
+            (cfg_root / "hoa" / f"decision.{fmt}").write_text(dec_body, encoding="utf-8")
+            ep = resolve_endpoint("custom", env={}, root=cfg_root)
+            self.assertEqual((ep.base_url, ep.model), ("http://127.0.0.1:9/v1", f"{fmt}-m"))
+
+        # Repo-level .hoa/skills.toml overrides user skills.toml
+        user_root = self.root / "user-root"
+        repo_root = self.root / "repo-root"
+        (user_root / "hoa").mkdir(parents=True)
+        (repo_root / ".hoa").mkdir(parents=True)
+        (user_root / "hoa" / "skills.toml").write_text(
+            '[custom]\nbase_url = "http://127.0.0.1:9/v1"\nmodel = "user-m"\n', encoding="utf-8"
+        )
+        (repo_root / ".hoa" / "skills.toml").write_text(
+            '[custom]\nmodel = "repo-m"\n', encoding="utf-8"
+        )
+        ep = resolve_endpoint("custom", env={}, root=user_root, repo_root=repo_root)
+        self.assertEqual((ep.base_url, ep.model), ("http://127.0.0.1:9/v1", "repo-m"))
+
+        # Conflicting formats for decision.* or skills.* fail fast
+        dup_root = self.root / "dup-root"
+        (dup_root / "hoa").mkdir(parents=True)
+        (dup_root / "hoa" / "decision.toml").write_text('base_url = "http://127.0.0.1:9/v1"\n', encoding="utf-8")
+        (dup_root / "hoa" / "decision.yaml").write_text("base_url: http://127.0.0.1:8/v1\n", encoding="utf-8")
+        with self.assertRaisesRegex(ConfigError, "conflicting config files"):
+            resolve_endpoint("custom", env={}, root=dup_root)
 
     def test_history_claude_omp_codex_rollouts_and_raw_show(self):
         secret = "private-marker"
@@ -535,9 +574,9 @@ class HoaCliTests(unittest.TestCase):
         with patch.dict(os.environ, legacy):
             _, err = self.invoke("mine", "judge", "--stage", "l0", "--input", spans, "--output", self.root / "o.jsonl", status=2, raw=True)
             self.assertIn("HOA_PRACTICE_MINE_BASE_URL", err)
-        shared_config = self.root / "config" / "hoa" / "decision.yaml"
+        shared_config = self.root / "config" / "hoa" / "decision.toml"
         shared_config.parent.mkdir(parents=True)
-        shared_config.write_text(f"base_url: {self.endpoint[1]}\nmodel: fixture\n", encoding="utf-8")
+        shared_config.write_text(f'base_url = "{self.endpoint[1]}"\nmodel = "fixture"\n', encoding="utf-8")
         _, err = self.invoke("mine", "judge", "--stage", "l0", "--input", spans,
                              "--output", self.root / "o.jsonl", status=2, raw=True)
         self.assertIn("HOA_PRACTICE_MINE_BASE_URL", err)

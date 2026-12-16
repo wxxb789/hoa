@@ -66,19 +66,19 @@ def configured_gates():
 
 def state_file():
     return config(
-        "GDD_STATE_FILE", default=os.path.join(xdg_state_home(), "gdd", "ledger.tsv")
+        "GDD_STATE_FILE", default=os.path.join(xdg_state_home(), "hoa", "gdd", "ledger.tsv")
     )
 
 
 def task_root():
     return os.path.expanduser(
-        config("GDD_TASK_ROOT", default=os.path.join(xdg_state_home(), "gdd", "tasks"))
+        config("GDD_TASK_ROOT", default=os.path.join(xdg_state_home(), "hoa", "gdd", "tasks"))
     )
 
 
 def run_root():
     return os.path.expanduser(
-        config("GDD_RUN_ROOT", default=os.path.join(xdg_state_home(), "gdd", "runs"))
+        config("GDD_RUN_ROOT", default=os.path.join(xdg_state_home(), "hoa", "gdd", "runs"))
     )
 
 

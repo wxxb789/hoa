@@ -55,7 +55,7 @@ class WorkspacePathsTests(unittest.TestCase):
             self.assertEqual(Path(data["scratch"]["value"]), cache / "hoa" / "scratch" / "my-repo" / "pr-42")
             self.assertEqual(Path(data["artifacts"]["value"]), cache / "hoa" / "scratch" / "my-repo" / "pr-42" / "artifacts")
             self.assertEqual(Path(data["worktree"]["value"]), root / ".wt" / "my-repo" / "pr-42")
-            self.assertEqual(Path(data["state"]["value"]), state / "gdd")
+            self.assertEqual(Path(data["state"]["value"]), state / "hoa" / "gdd")
             self.assertEqual(data["scratch"]["source"], "default")
 
     def test_precedence_flag_over_env_over_config_over_default(self) -> None:
@@ -65,9 +65,9 @@ class WorkspacePathsTests(unittest.TestCase):
             repo.mkdir()
             cfg = root / "cfg"
             (cfg / "hoa").mkdir(parents=True)
-            (cfg / "hoa" / "workspace.yaml").write_text(
-                'scratch_root: "{repo_parent}/from-config/{slug}"\n'
-                'worktree_root: "{repo_parent}/wt-config/{slug}"\n',
+            (cfg / "hoa" / "workspace.toml").write_text(
+                'scratch_root = "{repo_parent}/from-config/{slug}"\n'
+                'worktree_root = "{repo_parent}/wt-config/{slug}"\n',
                 encoding="utf-8",
             )
 
@@ -147,6 +147,36 @@ class WorkspacePathsTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 2)
             self.assertIn("unknown template variable", proc.stderr)
 
+    def test_workspace_formats_and_conflict_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "demo"
+            repo.mkdir()
+
+            for name, content in (
+                ("workspace.toml", 'scratch_root = "{repo_parent}/toml/{slug}"\n'),
+                ("workspace.json", json.dumps({"scratch_root": "{repo_parent}/json/{slug}"})),
+                ("workspace.yaml", 'scratch_root: "{repo_parent}/yaml/{slug}"\n'),
+                ("workspace.yml", 'scratch_root: "{repo_parent}/yml/{slug}"\n'),
+            ):
+                cfg = root / f"cfg-{name}"
+                (cfg / "hoa").mkdir(parents=True)
+                (cfg / "hoa" / name).write_text(content, encoding="utf-8")
+                proc = self.run_cli("--repo", str(repo), "--slug", "s1", "--config-root", str(cfg), "--json")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                data = json.loads(proc.stdout)
+                ext = name.split(".")[1]
+                self.assertEqual(Path(data["scratch"]["value"]), root / ext / "s1")
+
+            # Duplicate formats in same dir fail fast
+            dup_cfg = root / "cfg-dup"
+            (dup_cfg / "hoa").mkdir(parents=True)
+            (dup_cfg / "hoa" / "workspace.toml").write_text('scratch_root = "{repo_parent}/a/{slug}"\n', encoding="utf-8")
+            (dup_cfg / "hoa" / "workspace.yaml").write_text('scratch_root: "{repo_parent}/b/{slug}"\n', encoding="utf-8")
+            proc = self.run_cli("--repo", str(repo), "--slug", "s1", "--config-root", str(dup_cfg))
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("conflicting config files", proc.stderr)
+
     def test_env_isolation_and_windows_cache_state_separation(self) -> None:
         sys.path.insert(0, str(HARNESS_DIR / "shared"))
         import workspace_paths  # noqa: E402
@@ -160,11 +190,11 @@ class WorkspacePathsTests(unittest.TestCase):
 
             # Injected HOME is respected without reading process Path.home()
             cfg_home = workspace_paths.workspace_config_path(env={"HOME": str(fake_home)})
-            self.assertEqual(cfg_home, fake_home / ".config" / "hoa" / "workspace.yaml")
+            self.assertEqual(cfg_home, fake_home / ".config" / "hoa" / "workspace.toml")
 
             # Injected USERPROFILE fallback is respected when HOME is absent
             cfg_up = workspace_paths.workspace_config_path(env={"USERPROFILE": str(fake_home)})
-            self.assertEqual(cfg_up, fake_home / ".config" / "hoa" / "workspace.yaml")
+            self.assertEqual(cfg_up, fake_home / ".config" / "hoa" / "workspace.toml")
 
             # On Windows with LOCALAPPDATA, cache and state resolve to distinct subdirectories
             resolved = workspace_paths.resolve_all(
@@ -178,7 +208,7 @@ class WorkspacePathsTests(unittest.TestCase):
                     Path(resolved["scratch"].value),
                     local_app / "cache" / "hoa" / "scratch" / "demo" / "s1",
                 )
-                self.assertEqual(Path(resolved["state"].value), local_app / "state" / "gdd")
+                self.assertEqual(Path(resolved["state"].value), local_app / "state" / "hoa" / "gdd")
             else:
                 self.assertEqual(
                     Path(resolved["scratch"].value),
@@ -186,7 +216,7 @@ class WorkspacePathsTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     Path(resolved["state"].value),
-                    fake_home / ".local" / "state" / "gdd",
+                    fake_home / ".local" / "state" / "hoa" / "gdd",
                 )
 
 

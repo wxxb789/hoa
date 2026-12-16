@@ -2,7 +2,7 @@
 name: gdd-route-omp
 description: Launch a detached OMP print-mode job for a GDD stage.
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "software-development,work-management"
   targets: "pi"
   summary: "detached runner for long `omp -p` runs; polled completion, session-id recovery (requires skill `gdd`)"
@@ -30,7 +30,7 @@ For detachment, timeouts, cleanup, state and artifact formats, see
 - Stage-scoped skill loading trims Turn-1 prompt overhead: when invoked with `--stage`
   (automatically forwarded by `gdd.py stage` for the bundled OMP route), Stage 1 (`implement`,
   plus `apply`/`fix`) passes `--no-skills` by default unless opted out via `--with-skills` or
-  `GDD_OMP_STAGE_SKILLS=all` (env or `~/.config/gdd/config.yaml`). For Stage 2 (`simplify`) and
+  `GDD_OMP_STAGE_SKILLS=all` (env or `[gdd]` in `~/.config/hoa/skills.toml`). For Stage 2 (`simplify`) and
   Stage 3 (`review`), pass `--skill <name-or-path>` (or configure `GDD_OMP_STAGE_SKILLS`, e.g.
   `simplify=<skill>,review=<skill>`) to emit `--no-skills --skill <exact-skill-path>`; if a
   requested skill is absent on disk, the route warns on stderr and falls back cleanly to

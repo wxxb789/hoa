@@ -141,7 +141,7 @@ def now_iso():
 def run_root():
     home = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     try:
-        root = skill_config.resolve("gdd", "GDD_RUN_ROOT", default=os.path.join(home, "gdd", "runs"))
+        root = skill_config.resolve("gdd", "GDD_RUN_ROOT", default=os.path.join(home, "hoa", "gdd", "runs"))
     except skill_config.ConfigError as exc:
         die(f"GDD_RUN_ROOT: {exc}")
     return os.path.abspath(os.path.expanduser(root))

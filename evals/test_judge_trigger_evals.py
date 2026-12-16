@@ -193,7 +193,7 @@ class JudgeCliTests(unittest.TestCase):
         return env
 
     def write_config(self, text: str) -> Path:
-        path = self.xdg / "evals" / "config.yaml"
+        path = self.xdg / "hoa" / "skills.yaml"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
@@ -266,19 +266,19 @@ class JudgeCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         for key in ("base_url", "model", "effort"):
             self.assertIn(key, result.stderr)
-        self.assertIn(str(self.xdg / "evals" / "config.yaml"), result.stderr)
+        self.assertIn(str(self.xdg / "hoa" / "skills.toml"), result.stderr)
         self.assertEqual("", result.stdout)
 
     def test_malformed_config_exits_two_naming_path_and_line(self) -> None:
-        config = self.write_config("base_url:\n")
+        config = self.write_config("evals:\n  base_url:\n")
         result = self.run_judge()
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn(f"{config}:1:", result.stderr)
+        self.assertIn(f"{config}:2:", result.stderr)
 
     def test_flag_beats_env_beats_config_and_effort_has_a_default(self) -> None:
         flag, env_stub, config = self.stub(), self.stub(), self.stub()
         self.write_config(
-            f"base_url: {config.base_url}\nmodel: config-model\neffort: high\n")
+            f"evals:\n  base_url: {config.base_url}\n  model: config-model\n  effort: high\n")
 
         result = self.run_judge(
             "--limit", "1", "--base-url", flag.base_url,
@@ -306,7 +306,7 @@ class JudgeCliTests(unittest.TestCase):
         self.assertEqual(config.requests[0]["body"]["model"], "config-model")
         self.assertEqual(config.requests[0]["body"]["reasoning_effort"], "high")
 
-        self.write_config(f"base_url: {config.base_url}\nmodel: config-model\n")
+        self.write_config(f"evals:\n  base_url: {config.base_url}\n  model: config-model\n")
         result = self.run_judge("--limit", "1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(config.requests), 2)
@@ -315,7 +315,7 @@ class JudgeCliTests(unittest.TestCase):
     def test_api_key_env_beats_config_and_is_sent_as_bearer(self) -> None:
         stub = self.stub()
         self.write_config(
-            f"base_url: {stub.base_url}\nmodel: config-model\napi_key: config-secret\n")
+            f"evals:\n  base_url: {stub.base_url}\n  model: config-model\n  api_key: config-secret\n")
         result = self.run_judge(
             "--limit", "1", env=self.env(HOA_EVALS_API_KEY="env-secret"))
         self.assertEqual(result.returncode, 0, result.stderr)

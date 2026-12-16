@@ -202,9 +202,9 @@ class CommitTests(unittest.TestCase):
                              code=4, error="GATE_FAILED")
         self.assertEqual([gate["exit_code"] for gate in failed["gates"]], [7])
         self.assertNotEqual(self.remote_topic().returncode, 0)
-        config = Path(self.env["XDG_CONFIG_HOME"]) / "gdd" / "config.yaml"
+        config = Path(self.env["XDG_CONFIG_HOME"]) / "hoa" / "skills.toml"
         config.parent.mkdir(parents=True)
-        config.write_text("GDD_GATES: '" + json.dumps([self.gate]).replace("'", "''") + "'\n", encoding="utf-8")
+        config.write_text("[gdd]\ngates = " + json.dumps([self.gate]) + "\n", encoding="utf-8")
         pushed = self.commit()
         self.assertEqual(self.remote_topic().stdout.strip(), pushed["oid"])
         self.assertFalse(pushed["committed"])

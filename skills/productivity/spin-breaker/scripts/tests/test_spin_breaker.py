@@ -140,9 +140,9 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(store.read_text(encoding="utf-8"), text)
 
     def test_config_resolution_precedence_flag_env_config_default(self) -> None:
-        config = self.config_root / "spin-breaker" / "config.yaml"
+        config = self.config_root / "hoa" / "skills.toml"
         config.parent.mkdir(parents=True)
-        config.write_text("parking_bundle: from-config\n", encoding="utf-8")
+        config.write_text('[spin-breaker]\nparking_bundle = "from-config"\n', encoding="utf-8")
 
         def bundle_of(completed: subprocess.CompletedProcess[str]) -> str:
             self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -184,11 +184,11 @@ class SpinBreakerCliTests(unittest.TestCase):
                          custom_art / "spin-breaker" / "parked-items.md")
 
     def test_park_and_map_honor_hoa_artifacts_dir_env_and_workspace_yaml(self) -> None:
-        workspace_cfg = self.config_root / "hoa" / "workspace.yaml"
+        workspace_cfg = self.config_root / "hoa" / "workspace.toml"
         workspace_cfg.parent.mkdir(parents=True, exist_ok=True)
         yaml_base = self.tmp / "from-workspace-yaml"
         workspace_cfg.write_text(
-            f"artifacts_dir: {_yaml_string(str(yaml_base) + '/{repo}/{slug}')}\n",
+            f"artifacts_dir = {json.dumps(str(yaml_base) + '/{repo}/{slug}')}\n",
             encoding="utf-8",
         )
         expected_yaml_art = yaml_base / self.repo.resolve().name / "spin-breaker"
@@ -240,9 +240,9 @@ class SpinBreakerCliTests(unittest.TestCase):
                          cli_art / "cli-board" / "cli-board.html")
 
     def test_explicit_artifacts_dir_overrides_stay_literal_and_bypass_workspace_yaml(self) -> None:
-        workspace_cfg = self.config_root / "hoa" / "workspace.yaml"
+        workspace_cfg = self.config_root / "hoa" / "workspace.toml"
         workspace_cfg.parent.mkdir(parents=True, exist_ok=True)
-        workspace_cfg.write_text('state_root: "{unknown_state_var}"\n', encoding="utf-8")
+        workspace_cfg.write_text('state_root = "{unknown_state_var}"\n', encoding="utf-8")
 
         fallback = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
                              "--title", "broken workspace fallback")
@@ -274,10 +274,10 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertEqual(Path(json.loads(park_env.stdout)["local_path"]),
                          env_literal / "spin-breaker" / "parked-items.md")
 
-        skill_cfg = self.config_root / "spin-breaker" / "config.yaml"
+        skill_cfg = self.config_root / "hoa" / "skills.toml"
         skill_cfg.parent.mkdir(parents=True, exist_ok=True)
         cfg_literal = self.tmp / "cfg-demo-{archive}"
-        skill_cfg.write_text(f"artifacts_dir: {_yaml_string(str(cfg_literal))}\n",
+        skill_cfg.write_text(f"[spin-breaker]\nartifacts_dir = {json.dumps(str(cfg_literal))}\n",
                              encoding="utf-8")
         park_cfg = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
                              "--title", "config literal override")
@@ -337,9 +337,9 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertIn("external_timeout", bad_timeout.stderr)
         self.assertFalse((self._artifacts_root() / "b-timeout").exists())
 
-        config = self.config_root / "spin-breaker" / "config.yaml"
+        config = self.config_root / "hoa" / "skills.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text(f"external_cmd: {_yaml_string(fail_cmd)}\n", encoding="utf-8")
+        config.write_text(f"[spin-breaker]\nexternal_cmd = {json.dumps(fail_cmd)}\n", encoding="utf-8")
         via_config = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
                                "--title", "config adapter", "--parking-bundle", "b-config")
         self.assertEqual(via_config.returncode, 0, via_config.stderr)
@@ -536,9 +536,9 @@ class SpinBreakerCliTests(unittest.TestCase):
         self.assertFalse(self._artifacts_root().exists())
 
     def test_malformed_config_yaml_is_a_usage_error(self) -> None:
-        config = self.config_root / "spin-breaker" / "config.yaml"
+        config = self.config_root / "hoa" / "skills.yaml"
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text("parking_bundle: [nested\n", encoding="utf-8")
+        config.write_text("spin-breaker:\n  parking_bundle: [nested\n", encoding="utf-8")
         failed = self._run("park", "--repo-root", str(self.repo), "--kind", "side-quest",
                            "--title", "config typo")
         self.assertEqual(failed.returncode, 2)

@@ -3,7 +3,7 @@ name: hermes-models-cutover
 description: Cut over Hermes fleet provider routes with rollback.
 disable-model-invocation: true
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development"
   targets: "hermes"
   summary: "cut over provider routes across Hermes homes and harnesses with live proof and rollback"
