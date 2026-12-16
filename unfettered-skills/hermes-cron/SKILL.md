@@ -235,8 +235,11 @@ Create, audit, and repair scheduled jobs — including watchdogs that must stay 
     `plugins.enabled` entry, gate script copied into `profiles/<p>/scripts/`, the job's
     `agent-plugin-<name>-<hash>:<skill>` reference, and `enabled_toolsets` (not settable from
     `cron create` — patch `jobs.json`). Stagger the fleet and finish before the daily auto-update
-    restart, or the update aborts a run mid-flight. Full recipe and the free-when-idle wake gate:
-    `references/fleet-routine-wiring.md`.
+    restart, or the update aborts a run mid-flight. The `<hash>` in that reference is derived from the
+    plugin install, so **upgrading the plugin invalidates every job's binding** (`install.py --check`
+    then reports `stale skill binding`); rebind through the plugin's own `install_cron.py --rebind`
+    (back up `jobs.json` first) instead of hand-editing the field. Full recipe and the free-when-idle
+    wake gate: `references/fleet-routine-wiring.md`.
 
 22. **Pin a job's model on the job itself; there is no per-job fallback.** A job's `model`, `provider` and
     `reasoning_effort` are read straight from the job record, so setting them is what makes a routine
@@ -576,7 +579,9 @@ exiting without a durable terminal state) leaves the job `state: paused` + `enab
 `paused_reason` — the incident resolves, the job stays off, and nothing else reports it. Read
 `state` / `enabled` / `paused_reason` from the job record before calling a family healthy, and resume
 with `hermes cron resume <id>` once the cause is cleared (a burst of jobs firing on the same minute
-contends on the `state.db` writer mutex and is the usual trigger). Check payload side effects
+contends on the `state.db` writer mutex and is the usual trigger). Prevent the burst rather than
+resuming into it: no job shares a minute with another job or with a `*/15`/`*/30` schedule — a nightly
+at `0 3` sits on the same minute as every quarter-hour job; pick an off-boundary minute (`5 3`). Check payload side effects
 before any manual trigger: `deliver: local` suppresses external delivery, not memory/sync/delete actions.
 After an authorized repair, confirm the durable run, actual result/effects, and relevant delivery state;
 compare `last_run_at` with the fix time. Silence or artifact size alone does not establish correctness.
