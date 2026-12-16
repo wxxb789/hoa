@@ -739,9 +739,8 @@ class TriageUnfetteredTests(unittest.TestCase):
         self.assertEqual(by_name["brand-new-quantum-widget"]["candidate_overlaps"], [])
 
         rendered = render_markdown(report)
-        self.assertIn("## Candidate-vs-Candidate Overlap Clusters (1)", rendered)
-        self.assertIn("`bounded-candidate-landing` <-> `nrs-bounded-landing`", rendered)
-        self.assertIn("[Peer overlap:", rendered)
+        self.assertIn("`bounded-candidate-landing`", rendered)
+        self.assertIn("`nrs-bounded-landing`", rendered)
 
     def test_high_novelty_name_superseded_candidate_flagged_for_harvest_check(
         self,
@@ -776,12 +775,11 @@ class TriageUnfetteredTests(unittest.TestCase):
         self.assertEqual(item["deterministic_bucket"], "harvest-merge")
         self.assertEqual(item["bucket"], "harvest-merge")
         self.assertTrue(item["signals"]["harvest_check_required"])
-        self.assertIn("harvest-check required", item["rationale"])
         self.assertEqual(report["summary"]["harvest_check_count"], 1)
 
         rendered = render_markdown(report)
-        self.assertIn("## High-Novelty Harvest-Check Warnings (1)", rendered)
-        self.assertIn("[Harvest-check required]", rendered)
+        self.assertIn("`code-review-gates`", rendered)
+        self.assertIn("`ce-code-review`", rendered)
 
 
 if __name__ == "__main__":

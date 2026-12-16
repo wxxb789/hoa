@@ -1,6 +1,6 @@
 {
   "case_count": 51,
-  "model": "gpt-6-luna-decisions",
+  "model": "recorded-judge",
   "api": "decisions",
   "effort": "n/a",
   "passed": 51,

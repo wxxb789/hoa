@@ -108,6 +108,7 @@ MAX_WORKERS = 5
 MAX_TOKENS = 2048
 TIMEOUT = 120.0
 BASELINE_PATH = EVALS / "baseline.json"
+RECORDED_MODEL_LABEL = "recorded-judge"
 
 
 class RecordError(ValueError):
@@ -287,7 +288,7 @@ def unconfigured_message(env=None) -> str:
 def baseline_record(cases, model, effort, base_url, results, *, api: str = DEFAULT_API) -> dict:
     return {
         "case_count": len(cases),
-        "model": model,
+        "model": RECORDED_MODEL_LABEL,
         "api": api,
         "effort": effort if api == API_CHAT_COMPLETIONS else "n/a",
         "passed": sum(1 for result in results if result["passed"]),
