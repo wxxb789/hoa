@@ -263,8 +263,9 @@ def _cleanup_merged_branch_and_worktree(entry: QueueEntry) -> None:
     branch = b_out.strip() if rc_b == 0 else ""
     if branch and branch != entry.base_branch:
         _run(["git", "-C", entry.worktree, "push", entry.remote, "--delete", branch])
-    # Only remove linked worktrees (where `.git` is a file pointing at the common gitdir),
-    # never the primary checkout (where `.git` is a directory).
+    # Only remove clean linked worktrees (where `.git` is a file pointing at the common gitdir),
+    # never the primary checkout (where `.git` is a directory) and never with `--force` so
+    # uncommitted changes or untracked files are preserved.
     if (wt / ".git").is_file():
         rc_c, common_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "--git-common-dir"])
         if rc_c == 0 and common_out.strip():
@@ -273,8 +274,8 @@ def _cleanup_merged_branch_and_worktree(entry: QueueEntry) -> None:
                 common = (wt / common).resolve()
             primary = common.parent
             if primary.is_dir() and _canonical_path(primary) != _canonical_path(wt):
-                _run(["git", "-C", str(primary), "worktree", "remove", "--force", str(wt)])
-                if branch and branch != entry.base_branch:
+                rc_rm, _, _ = _run(["git", "-C", str(primary), "worktree", "remove", str(wt)])
+                if rc_rm == 0 and branch and branch != entry.base_branch:
                     _run(["git", "-C", str(primary), "branch", "-D", branch])
 
 
@@ -523,6 +524,8 @@ def attempt_land_entry(
             rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
             head_sha = head_out.strip() if rc_h == 0 else (entry.reviewed_head or "")
             merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
+            if dry_run:
+                return "dry_run", f"dry-run already merged {merge_oid[:12]}"
             return _close_merged_pr(entry, head_sha, merge_oid)
         return "manual", detail
 

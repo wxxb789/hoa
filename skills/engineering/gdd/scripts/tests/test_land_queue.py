@@ -423,6 +423,35 @@ class LandQueueLogicTests(unittest.TestCase):
         self.assertIn("merged eeeeeeeeeeee", detail)
         self.assertEqual(len(closed_calls), 1)
 
+    def test_catchup_already_merged_respects_dry_run_without_closing_or_cleanup(self) -> None:
+        e = lq.QueueEntry(
+            pr=336,
+            worktree=str(self.wt),
+            goal="g336",
+            allow_no_machine_review=True,
+            verified_head=HEAD_A,
+            gates_rc=0,
+        )
+        calls = []
+
+        def fake_run(argv, cwd=None):
+            calls.append(argv)
+            if argv[:3] == ["gh", "pr", "view"]:
+                return 0, json.dumps({"state": "MERGED", "mergeCommit": {"oid": "f" * 40}}), ""
+            if argv[:3] == ["git", "-C", str(self.wt)] and argv[3:5] == ["rev-parse", "HEAD"]:
+                return 0, HEAD_A + "\n", ""
+            raise AssertionError(f"unexpected mutating call during dry-run: {argv}")
+
+        with (
+            mock.patch.object(lq, "catchup_worktree", return_value=("manual", "own-diff changed")),
+            mock.patch.object(lq, "_run", side_effect=fake_run),
+            mock.patch.object(lq.time, "sleep"),
+        ):
+            outcome, detail = lq.attempt_land_entry(e, dry_run=True)
+        self.assertEqual(outcome, "dry_run")
+        self.assertIn("already merged ffffffffffff", detail)
+        self.assertFalse(any("gdd.py" in str(a) for cmd in calls for a in cmd))
+
 
 class CatchupGitTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -510,6 +539,22 @@ class CatchupGitTests(unittest.TestCase):
         self.assertEqual(branches, "")
         remote_refs = git(self.main, "ls-remote", "--heads", "origin", "feat/pr1")
         self.assertEqual(remote_refs, "")
+
+    def test_cleanup_preserves_dirty_linked_worktree_and_local_branch(self) -> None:
+        untracked = self.wt / "untracked-note.txt"
+        untracked.write_text("keep me\n", encoding="utf-8")
+        e = lq.QueueEntry(
+            pr=337,
+            worktree=str(self.wt),
+            goal="g337",
+            allow_no_machine_review=True,
+        )
+        lq._cleanup_merged_branch_and_worktree(e)
+        self.assertTrue(self.wt.is_dir())
+        self.assertTrue(untracked.is_file())
+        self.assertEqual(untracked.read_text(encoding="utf-8"), "keep me\n")
+        branches = git(self.main, "branch", "--list", "feat/pr1")
+        self.assertIn("feat/pr1", branches)
 
 
 if __name__ == "__main__":

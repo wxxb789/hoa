@@ -239,6 +239,44 @@ class AutoGCTests(RunnerCase):
         self.assertTrue(live_pid_lock.is_file())
         self.assertTrue(recent_lock.is_file())
 
+    def test_slug_start_lock_reopens_after_gc_unlinks_claimed_lock(self):
+        root = Path(self.root)
+        root.mkdir(parents=True, exist_ok=True)
+        lock_path = root / "reaped.start.lock"
+        (root / ".gc.claim").write_text("reaped\n", encoding="utf-8", newline="\n")
+        gc_lock = (root / ".gc.lock").open("a+b")
+        slug_lock = lock_path.open("a+b")
+        try:
+            self.assertTrue(gdd_process.try_file_lock(gc_lock))
+            self.assertTrue(gdd_process.try_file_lock(slug_lock))
+
+            def unlink_and_release():
+                time.sleep(0.08)
+                if not IS_WINDOWS:
+                    lock_path.unlink(missing_ok=True)
+                slug_lock.close()
+                if IS_WINDOWS:
+                    retry_windows(lambda: lock_path.unlink(missing_ok=True), time.monotonic() + 2)
+                retry_windows(lambda: (root / ".gc.claim").unlink(missing_ok=True), time.monotonic() + 2)
+                gc_lock.close()
+
+            import threading
+            worker = threading.Thread(target=unlink_and_release)
+            worker.start()
+            try:
+                with agent_run.slug_start_lock(root, "reaped"):
+                    # While held, lock_path must exist and a second opener must observe contention.
+                    self.assertTrue(lock_path.is_file())
+                    with lock_path.open("a+b") as contender:
+                        self.assertFalse(gdd_process.try_file_lock(contender))
+            finally:
+                worker.join(timeout=5)
+        finally:
+            if not slug_lock.closed:
+                slug_lock.close()
+            if not gc_lock.closed:
+                gc_lock.close()
+
     def test_config_settings_and_cooldown(self):
         config = Path(self.env["XDG_CONFIG_HOME"], "hoa", "skills.toml")
         config.parent.mkdir(parents=True)

@@ -164,15 +164,35 @@ class RunProcess:
         root.mkdir(parents=True, exist_ok=True)
         lock_slug = start_lock_slug(slug, self.runtime.IS_WINDOWS)
         deadline = time.monotonic() + knob("GDD_RUN_STOP_WAIT_SECONDS", STOP_WAIT_SECONDS)
-        # Keep the lock file: unlinking would allow another process to lock a different inode.
-        with (root / f"{lock_slug}.start.lock").open("a+b") as handle:
-            while not gdd_process.try_file_lock(handle):
-                if time.monotonic() >= deadline or not self.runtime.gc_claiming(root, lock_slug):
-                    if not gdd_process.try_file_lock(handle):
-                        self.runtime.die(f"start: run '{slug}' is already starting")
-                    break
-                time.sleep(0.01)
-            yield  # closing the file releases the kernel lock on both platforms
+        lock_path = root / f"{lock_slug}.start.lock"
+        # Reopen-and-verify loop: GC may reap an idle stale lock while holding it; checking
+        # os.path.samestat(fstat(fd), stat(path)) guarantees every holder shares the live inode.
+        while True:
+            handle = lock_path.open("a+b")
+            try:
+                while not gdd_process.try_file_lock(handle):
+                    if time.monotonic() >= deadline or not self.runtime.gc_claiming(root, lock_slug):
+                        if not gdd_process.try_file_lock(handle):
+                            self.runtime.die(f"start: run '{slug}' is already starting")
+                        break
+                    time.sleep(0.01)
+                try:
+                    on_disk = lock_path.stat()
+                    opened = os.fstat(handle.fileno())
+                    same_inode = os.path.samestat(opened, on_disk)
+                except FileNotFoundError:
+                    same_inode = False
+                if not same_inode:
+                    handle.close()
+                    continue
+            except BaseException:
+                handle.close()
+                raise
+            try:
+                yield  # closing the file releases the kernel lock on both platforms
+            finally:
+                handle.close()
+            return
 
     def write_json(self, path, payload, *, progress_tick=False):
         """Retry WinError 5 from a poller before sacrificing atomicity, not the run."""
