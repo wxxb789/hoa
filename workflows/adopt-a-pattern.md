@@ -8,8 +8,9 @@ sequence.
 
 ## Steps
 
-1. **Pick one row** from `ref/README.md` whose *what-to-steal* column names a
-   concrete pattern (not a vague "nice ideas").
+1. **Pick one row** from
+   [`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills) whose
+   *what-to-steal* column names a concrete pattern (not a vague "nice ideas").
 2. **Read the upstream source** for that pattern — the actual file, not the
    map's one-liner. Confirm the pattern is what the map claims.
 3. **Classify the target** with the README's table: where does the adapted

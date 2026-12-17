@@ -28,10 +28,13 @@ SHARED = HARNESS_DIR / "shared"
 
 # A root-level script that must be vendored like a shared one.
 # Optional overrides when a canonical vendored source lives outside .harness/shared/.
-SOURCES: dict[str, Path] = {}
+SOURCES: dict[str, Path] = {
+    "external-skills.yaml": ROOT / "catalog" / "external-skills.yaml",
+}
 
 # shared file name → destination skill dirs
 CONSUMERS: dict[str, list[str]] = {
+    "external-skills.yaml": ["src/hoa_cli/data"],
     "skill_config.py": ["skills/engineering/gdd/scripts",
                         "skills/productivity/spin-breaker/scripts"],
     "workspace_paths.py": ["skills/engineering/gdd/scripts",
@@ -82,7 +85,11 @@ def run(ctx: CheckContext) -> CheckResult:
     errors: list[str] = []
     checked = 0
     for name, consumers in sorted(CONSUMERS.items()):
-        source = SOURCES.get(name, shared_dir / name)
+        source = (
+            ctx.root / SOURCES[name].relative_to(ROOT)
+            if name in SOURCES
+            else shared_dir / name
+        )
         if not source.is_file():
             return CheckResult(
                 "FAIL",

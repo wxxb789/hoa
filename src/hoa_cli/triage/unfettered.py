@@ -479,46 +479,24 @@ def load_reference_catalog(repo_root: Path) -> tuple[list[SkillDoc], dict[str, i
                 include_map = spec.get("include") or {}
                 if not isinstance(include_map, dict):
                     continue
-                submodule = str(spec.get("submodule") or "")
-                skill_root = str(spec.get("skill_root") or "skills")
                 for rel_skill, reason in sorted(include_map.items()):
                     leaf = Path(str(rel_skill)).name
                     reason_text = str(reason).strip() if isinstance(reason, str) else ""
-                    local_md = (
-                        repo_root / submodule / skill_root / str(rel_skill) / "SKILL.md"
-                        if submodule
-                        else None
-                    )
-                    if local_md is not None and local_md.is_file():
-                        doc = _load_skill_doc(
-                            local_md,
+                    refs.append(
+                        SkillDoc(
                             name=leaf,
                             source=f"external:{src_name}",
-                            repo_root=repo_root,
+                            path=f"external:{src_name}/{rel_skill}",
+                            description=reason_text,
+                            headings=(),
+                            triggers=(),
+                            related_skills=(),
+                            lines=0,
+                            size_bytes=len(reason_text.encode("utf-8")),
+                            is_hermes_coupled=False,
+                            last_modified=None,
                         )
-                        if not doc.description and reason_text:
-                            doc = SkillDoc(
-                                **{**doc.__dict__, "description": reason_text},
-                            )
-                        refs.append(doc)
-                    else:
-                        refs.append(
-                            SkillDoc(
-                                name=leaf,
-                                source=f"external:{src_name}",
-                                path=f"{submodule}/{skill_root}/{rel_skill}"
-                                if submodule
-                                else f"external:{src_name}/{rel_skill}",
-                                description=reason_text,
-                                headings=(),
-                                triggers=(),
-                                related_skills=(),
-                                lines=0,
-                                size_bytes=len(reason_text.encode("utf-8")),
-                                is_hermes_coupled=False,
-                                last_modified=None,
-                            )
-                        )
+                    )
                     counts["external_included"] += 1
 
     return refs, counts

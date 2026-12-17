@@ -29,7 +29,7 @@ EXPECTED_WINDOWS_STRESS_CMD = [
     "skills/engineering/gdd/scripts/tests/stress_windows.py",
     "${{ runner.temp }}/gdd-stress",
 ]
-EXPECTED_WORKFLOW_FILES = ["ci.yml", "ref-sync.yml"]
+EXPECTED_WORKFLOW_FILES = ["ci.yml", "external-skills-drift.yml"]
 EXPECTED_MACOS_IF = "github.event_name == 'workflow_dispatch' && inputs.run_macos"
 EXPECTED_WINDOWS_STRESS_IF = (
     "github.event_name == 'workflow_dispatch' && inputs.run_windows_stress"
@@ -719,11 +719,6 @@ def _validate_workflow_hygiene(
             if cancel != "${{ github.event_name == 'pull_request' }}":
                 problems.append(
                     f"{wf_name} concurrency.cancel-in-progress must guard pull_request only, got {cancel!r}"
-                )
-        elif wf_name == "ref-sync.yml":
-            if cancel is not False:
-                problems.append(
-                    f"{wf_name} concurrency.cancel-in-progress must be false, got {cancel!r}"
                 )
     jobs = workflow.get("jobs")
     if isinstance(jobs, dict):

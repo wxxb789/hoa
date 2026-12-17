@@ -6,6 +6,17 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-16
 
+- **External references & automated external skill dependencies:** migrated all 27
+  `ref/` git submodules out of `wxxb789/hoa` into the standalone manifest-driven
+  [`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills) repository
+  (removing `.gitmodules`, `ref/`, and `ref-sync.yml`). Reorganized
+  `catalog/external-skills.yaml` without local submodule fields, added
+  `hoa deps list|status|install` backed by vendored package data
+  (`src/hoa_cli/data/external-skills.yaml`), updated
+  `.harness/checks/check_external_skills.py` to check upstream drift via GitHub API
+  (or an optional local `--awesome-skills-dir`), and added the scheduled
+  `.github/workflows/external-skills-drift.yml` check.
+
 - **Breaking — unified HOA configuration & state layout (zero legacy shims):**
   consolidate all user skill configuration under `${XDG_CONFIG_HOME:-~/.config}/hoa/`
   in one sectioned `skills.toml` (also supporting `.json`, `.yaml`, `.yml`, plus

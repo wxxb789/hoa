@@ -8,16 +8,11 @@
 git clone https://github.com/wxxb789/hoa
 ```
 
-使用 skill 和运行仓库测试只需普通克隆。[外部参考地图](../ref/README.zh-CN.md)供研究
-上游项目、复用模式并保留归属。所有子模块设为 `update = none`，普通克隆和
-`npx skills add` 都会跳过它们。按需以 depth 1 获取（省略路径则获取全部）：
-
-```sh
-git submodule update --init --checkout --depth 1 ref/<name>
-```
-
-[ref 同步 workflow](../.github/workflows/ref-sync.yml) 每日把所有指针推进到上游
-默认分支最新提交，直接推送到 `main`。
+使用 skill 和运行仓库测试只需普通克隆。
+[外部参考地图（`wxxb789/awesome-skills`）](https://github.com/wxxb789/awesome-skills)
+通过 `catalog.yaml` 清单与 `scripts/sync.py`（按需浅克隆至 `.repos/<name>`，无 git 子模块）
+维护上游参考目录，供研究上游项目、复用模式并保留归属，
+让 `wxxb789/hoa` 保持无子模块。
 [Dependabot 配置](../.github/dependabot.yml)按组每周更新 Actions 和 GDD Observer 的
 npm 依赖。仓库已启用 Dependabot alerts 和 security updates。
 

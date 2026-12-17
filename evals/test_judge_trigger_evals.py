@@ -228,22 +228,9 @@ class JudgeCliTests(unittest.TestCase):
                 f"---\ndescription: {description}\n{visibility}---\n", encoding="utf-8")
         (self.tmp / "catalog").mkdir()
         (self.tmp / "catalog" / "external-skills.yaml").write_text(
-            "schema_version: 1\nsources:\n  demo:\n    submodule: ref/demo\n    skill_root: skills\n"
+            "schema_version: 1\nsources:\n  demo:\n    repo: example/demo\n    branch: main\n    skill_root: skills\n    install_source: example/demo\n"
             "    include:\n      ext-fallback: 'Offline external reason.'\n"
-            "      ext-local: 'Fallback overridden by local SKILL.md.'\n"
-            "      ext-hidden: 'Hidden external skill.'\n",
-            encoding="utf-8",
-        )
-        local_dir = self.tmp / "ref" / "demo" / "skills" / "ext-local"
-        local_dir.mkdir(parents=True)
-        (local_dir / "SKILL.md").write_text(
-            "---\nname: ext-local\ndescription: Local submodule description.\n---\n",
-            encoding="utf-8",
-        )
-        hidden_ext = self.tmp / "ref" / "demo" / "skills" / "ext-hidden"
-        hidden_ext.mkdir(parents=True)
-        (hidden_ext / "SKILL.md").write_text(
-            "---\nname: ext-hidden\ndescription: Should be skipped.\ndisable-model-invocation: true\n---\n",
+            "      nested/ext-nested: 'Nested skill leaf name.'\n",
             encoding="utf-8",
         )
 
@@ -256,8 +243,7 @@ class JudgeCliTests(unittest.TestCase):
         self.assertNotIn("hidden-skill", combined)
         self.assertNotIn("repo-doc", combined)
         self.assertIn("ext-fallback (external-skill): Offline external reason.", combined)
-        self.assertIn("ext-local (external-skill): Local submodule description.", combined)
-        self.assertNotIn("ext-hidden", combined)
+        self.assertIn("ext-nested (external-skill): Nested skill leaf name.", combined)
         self.assertNotIn("ext-fallback", hoa_only)
         self.assertIn("sample-skill", hoa_only)
 

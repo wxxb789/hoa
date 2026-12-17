@@ -21,7 +21,7 @@
 | [`workflows/`](../workflows/) | 达成结果的有限步骤 | 控制重试、继续运行或 agent 调度的机制 |
 | [`evals/`](../evals/README.md) | 可重复评分的案例、fixture 和 rubric | 对结果的文章式分析 |
 | [`reflections/`](../reflections/) | 观察、决策、对比及复盘 | Runtime 使用的 fixture、配置或数据集 |
-| [`ref/`](../ref/README.zh-CN.md) | 供研究的外部子模块 | Runtime 代码或安装依赖 |
+| [`catalog/`](../catalog/external-skills.yaml) | 精选外部 skill 依赖清单（`hoa deps` 与漂移检查的单一事实来源；上游参考目录与同步脚本位于 [`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills)） | Vendor 的第三方 skill 代码 |
 | [`.harness/`](../.harness/README.md) | 统一验证入口、目录生成、vendoring、验证及共享工具 | 机器专属的设置和 hook |
 | [`docs/goals/`](goals/README.md)、[`docs/plans/`](plans/) | 交付契约及规划记录 | Runtime 输入 |
 

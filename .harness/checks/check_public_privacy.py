@@ -49,7 +49,6 @@ DEFAULT_LOCAL_DENYLIST = Path(".harness") / "local-privacy-denylist.txt"
 # addresses or home paths to test redaction/isolation logic.
 _EXEMPT_PATH_RE = re.compile(
     r"^(?:"
-    r"ref/|"
     r"unfettered-skills/|"
     r"evals/tasks/|"
     r".*/tests?/|"

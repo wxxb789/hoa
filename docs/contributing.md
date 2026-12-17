@@ -9,17 +9,10 @@ git clone https://github.com/wxxb789/hoa
 ```
 
 A plain clone is enough for skills and repo tests. The
-[external reference map](../ref/README.md) is for studying upstream projects
-and reusing attributed patterns. Every submodule sets `update = none`, so plain
-clones and `npx skills add` skip them. Fetch one on demand at depth 1 (omit the
-path for all):
-
-```sh
-git submodule update --init --checkout --depth 1 ref/<name>
-```
-
-The [ref sync workflow](../.github/workflows/ref-sync.yml) pushes every pointer
-to its upstream default-branch head daily, straight to `main`. The
+[external reference map (`wxxb789/awesome-skills`)](https://github.com/wxxb789/awesome-skills)
+maintains a curated `catalog.yaml` manifest plus `scripts/sync.py` (shallow on-demand
+clones into `.repos/<name>`, zero git submodules) for studying upstream projects and
+reusing attributed patterns, keeping `wxxb789/hoa` free of git submodules. The
 [Dependabot config](../.github/dependabot.yml) groups weekly Actions and GDD
 Observer npm updates. Dependabot alerts and security updates are enabled.
 
