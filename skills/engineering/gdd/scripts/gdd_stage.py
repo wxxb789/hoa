@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 from datetime import datetime
@@ -190,6 +191,37 @@ def inject_worker_guidance(stage, rendered, guidance_file):
             block = f"## Read first{nl}{nl}{pointer}{nl}{nl}"
             return "".join(lines[:index]) + block + "".join(lines[index:])
     return f"## Read first{nl}{nl}{pointer}{nl}{nl}" + rendered
+
+
+def inject_probe_report(stage, rendered, probe_report_path):
+    """Inject a compact diff-triggered probe mandate summary into read-only review prompts.
+
+    When `probe_report_path` is None or `stage != "review"`, returns `rendered` unchanged.
+    Zero overhead when the report has `triggered: False`.
+    """
+    if not probe_report_path or stage != "review":
+        return rendered
+    resolved = os.path.realpath(os.path.expanduser(str(probe_report_path)))
+    if not os.path.isfile(resolved):
+        raise ValueError(f"--probe-report does not exist or is not a file: {resolved}")
+    try:
+        with open(resolved, encoding="utf-8-sig") as handle:
+            data = json.loads(handle.read())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"--probe-report is not valid JSON ({resolved}): {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"--probe-report must contain a JSON object: {resolved}")
+    if not data.get("triggered"):
+        return rendered
+    import probe_mandate
+
+    block = probe_mandate.format_review_probe_block(data)
+    if not block:
+        return rendered
+    nl = "\r\n" if "\r\n" in rendered else "\n"
+    block_norm = block.replace("\n", nl)
+    pointer = f"Probe receipt: {_markdown_code_span(resolved)}{nl}{nl}"
+    return rendered + ("" if rendered.endswith(nl) else nl) + nl + block_norm + pointer
 
 
 def render_template(template_text, variables):

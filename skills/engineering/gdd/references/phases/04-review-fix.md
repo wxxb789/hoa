@@ -53,3 +53,13 @@
     consumers or parsers test against real producer output (never only fixtures hand-built from the
     consumer's own schema), and scan all-PASS or minor-only verdicts for hidden hard-rule breaches
     (deleted/weakened assertions, non-`ENOENT` error skips, missing vendored-package notices).
+11. **Diff-triggered Probe Mandate (Pilot Classes C1, C2, C6).** Before dispatching read-only `review`,
+    run `scripts/probe_mandate.py --repo <path> --base <base> --head <head> --output <report.json>`
+    and pass `--probe-report <report.json>` to `gdd.py stage --stage review`. Unrelated diffs incur
+    zero overhead (`triggered: false`, prompt unchanged). When triggered:
+    - **C1 (Assertion / Oracle / Fixture Regression):** require old-guarantee mapping, valid input
+      precondition, and a targeted predicate mutant proving a named test row turns red on the new bytes.
+    - **C2 (Parser / Config / Static Guard / Classifier):** require UTF-8 BOM (`\xef\xbb\xbf`),
+      quoting/whitespace variants, and an explicit unknown/unclassified fail-closed check.
+    - **C6 (Queue / Merge / Runner / Evidence State Machine):** require missing-precondition,
+      bad-exit-code, head-drift, delayed-merge, and repeated-recovery state transition checks.

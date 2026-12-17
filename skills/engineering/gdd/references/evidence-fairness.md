@@ -109,6 +109,11 @@ silently-narrowed guarantee.
   hashed bytes; compute SHA-256 over the final post-write frozen bytes. Editing an evidence
   collector or witness script voids all prior receipts produced by the old collector — re-collect
   before citing them.
+- **Prefer immutable out-of-branch JSON receipts over in-branch SHA tables.** Write candidate
+  freeze and verification receipts outside the git working tree (`scripts/freeze_gate.py --write-receipt`,
+  default `${XDG_STATE_HOME:-~/.local/state}/hoa/gdd/receipts/`), and keep committed repo documents
+  status-free (contract clauses, symbol names, and decisions — never hand-copied SHA-256 tables or
+  floating line ranges that invalidate `HEAD` on reflow).
 - **Published reproduction commands must allocate their own scratch directory.** Never publish a
   repro snippet that takes a caller directory and runs `rm -rf "$1"`; create an isolated temp dir
   with `mktemp -d` inside the command and clean only that handle.

@@ -148,12 +148,14 @@ from gdd_stage import (
     dispatch_problems,
     final_head_for,
     goal_state_header,
+    inject_probe_report,
     inject_worker_guidance,
     render_template,
     resolve_goal_file,
     resolve_guidance_file,
     write_stage_prompt,
 )
+import freeze_gate
 from repo_identity import normalize_repo as repo_key
 
 STAGES = [
@@ -321,6 +323,8 @@ def cmd_stage(args):
             f"--guidance-file is only consumed by authoring stages "
             f"({', '.join(AUTHORING_STAGES)}), not {args.stage}"
         )
+    if getattr(args, "probe_report", None) is not None and args.stage != "review":
+        fail(f"--probe-report is only consumed by the read-only review stage, not {args.stage}")
 
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
@@ -463,6 +467,7 @@ def cmd_stage(args):
     }
     rendered = render_template(template_text, variables)
     rendered = inject_worker_guidance(args.stage, rendered, guidance_file)
+    rendered = inject_probe_report(args.stage, rendered, getattr(args, "probe_report", None))
     notes = (plan or {}).get("notes") or []
     prompt_path = write_stage_prompt(
         task_root(), repo_name, args.goal, args.stage, rendered, notes
@@ -619,6 +624,39 @@ def cmd_setup(args):
 def cmd_scope(args):
     print(scope_tool())
     return 0
+
+
+def cmd_freeze(args):
+    """Evaluate mechanical FROZEN eligibility before expensive Bind/acceptance runs."""
+    fast_gates = args.fast_gate
+    if fast_gates is None and not args.no_fast_gates:
+        fast_gates = configured_gates(repo=args.repo)
+    result = freeze_gate.evaluate_freeze(
+        args.repo,
+        goal=args.goal,
+        findings_file=args.findings_file,
+        open_findings=args.open_findings,
+        fast_gates=fast_gates or [],
+        remote=args.remote,
+        base_branch=args.base_branch,
+        fetch=not args.no_fetch,
+    )
+    receipt_path = None
+    if args.write_receipt:
+        receipt_path = freeze_gate.write_immutable_receipt(
+            result, repo=args.repo, receipt_dir=args.receipt_dir
+        )
+        result["receipt_path"] = str(receipt_path)
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
+    else:
+        status = "FROZEN" if result["frozen"] else "NOT-FROZEN"
+        print(f"{status} head={(result['head_sha'] or '-')[:12]} base={result['base_ref']}")
+        for reason in result["reasons"]:
+            print(f"  - {reason}")
+        if receipt_path is not None:
+            print(f"receipt: {receipt_path}")
+    return 0 if result["frozen"] else 1
 
 
 def cmd_commit(args):
@@ -815,6 +853,11 @@ def build_parser():
         help="optional worker guidance file injected as a Read-first pointer into "
         "implement/apply/fix prompts (default: $GDD_WORKER_GUIDANCE_FILE or config file; unset = off)",
     )
+    stage.add_argument(
+        "--probe-report",
+        default=None,
+        help="optional JSON report from probe_mandate.py passed into read-only review prompts (ignored when untriggered)",
+    )
     stage.add_argument("--dry-run", action="store_true", help="render only")
     stage.add_argument("--wait", action="store_true", help="poll until the run ends")
     stage.add_argument("--force", action="store_true", help="ignore active-run guard")
@@ -839,6 +882,24 @@ def build_parser():
         "scope", help="print the resolved worktree-scope.py path (GDD_WORKTREE_SCOPE)"
     )
     scope.set_defaults(func=cmd_scope)
+
+    freeze = sub.add_parser(
+        "freeze",
+        help="check mechanical FROZEN eligibility before expensive Bind/acceptance runs and optionally write an out-of-branch receipt",
+    )
+    freeze.add_argument("--repo", required=True)
+    freeze.add_argument("--goal", default="")
+    freeze.add_argument("--findings-file", default=None, help="JSON file containing open_findings or findings[]")
+    freeze.add_argument("--open-findings", type=int, default=None, help="explicit open findings count")
+    freeze.add_argument("--fast-gate", action="append", default=None, help="fast gate command (repeatable; defaults to configured GDD_GATES unless --no-fast-gates)")
+    freeze.add_argument("--no-fast-gates", action="store_true", help="skip fast gate execution during freeze check")
+    freeze.add_argument("--remote", default="origin")
+    freeze.add_argument("--base-branch", default=None)
+    freeze.add_argument("--no-fetch", action="store_true", help="skip git fetch before ancestry check")
+    freeze.add_argument("--write-receipt", action="store_true", help="persist immutable status-free JSON receipt outside the repo")
+    freeze.add_argument("--receipt-dir", default=None, help="override out-of-branch receipt directory")
+    freeze.add_argument("--json", action="store_true")
+    freeze.set_defaults(func=cmd_freeze)
 
     commit = sub.add_parser(
         "commit", help="seal, verify and optionally push a goal's increment"
@@ -894,7 +955,7 @@ def main():
     args = build_parser().parse_args()
     try:
         return args.func(args)
-    except (skill_config.ConfigError, OSError, ValueError) as error:
+    except (skill_config.ConfigError, freeze_gate.FreezeError, OSError, ValueError) as error:
         fail(str(error))
     except CalledProcessError as error:
         fail(process_detail(error))

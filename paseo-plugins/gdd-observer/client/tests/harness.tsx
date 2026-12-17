@@ -11,7 +11,7 @@ import {
   PluginTranslationRuntime,
   type PluginSubscribe,
 } from "@getpaseo/plugin/client/host";
-import type { PluginHostProps } from "@getpaseo/plugin/client";
+import type { PluginHostProps, PluginScreenProps } from "@getpaseo/plugin/client";
 import type {
   FollowRunOutput,
   ListRunsOutput,
@@ -35,6 +35,11 @@ export const hostProps: PluginHostProps = {
       statusSuccess: "#00cc00", statusWarning: "#ffcc00", statusDanger: "#ff0000",
     },
   },
+};
+
+export const screenProps: Omit<PluginScreenProps, "params"> = {
+  ...hostProps,
+  openScreen: vi.fn(),
 };
 
 export function makeRun(overrides: Partial<RunSummary> = {}): RunSummary {

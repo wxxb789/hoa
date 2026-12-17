@@ -3,6 +3,13 @@
 1. **Run `gdd.py commit` with explicit publication authority.** Probe the branch, push target,
    and open PR as described below before invoking it.
 
+   Before running expensive acceptance or Bind suites, verify mechanical **`FROZEN`** eligibility
+   with `gdd.py freeze --repo <path> --goal <id> [--findings-file <json>] [--write-receipt] --json`
+   (requires 0 open findings, clean worktree with no active writer lock, fast gates passing, and
+   HEAD up to date with `origin/<base>`). Persist receipts out-of-branch via `--write-receipt`
+   (default `${XDG_STATE_HOME:-~/.local/state}/hoa/gdd/receipts/`) rather than committing mutable
+   status text or hand-maintained SHA-256 tables into code branches.
+
    ```text
    uv run scripts/gdd.py commit --repo <path> --goal <id> -m "<subject>" --result <result.json> --gate "<command>" --json
    ```
