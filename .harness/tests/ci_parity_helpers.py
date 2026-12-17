@@ -29,7 +29,7 @@ EXPECTED_WINDOWS_STRESS_CMD = [
     "skills/engineering/gdd/scripts/tests/stress_windows.py",
     "${{ runner.temp }}/gdd-stress",
 ]
-EXPECTED_WORKFLOW_FILES = ["ci.yml"]
+EXPECTED_WORKFLOW_FILES = ["ci.yml", "external-skills-drift.yml"]
 EXPECTED_MACOS_IF = "github.event_name == 'workflow_dispatch' && inputs.run_macos"
 EXPECTED_WINDOWS_STRESS_IF = (
     "github.event_name == 'workflow_dispatch' && inputs.run_windows_stress"

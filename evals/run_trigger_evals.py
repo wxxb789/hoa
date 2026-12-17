@@ -99,12 +99,7 @@ def visible_routable_hoa_skill_names(root: Path = ROOT) -> set[str]:
 
 
 def external_catalog_rows(root: Path = ROOT) -> list[tuple[str, str, str]]:
-    """Return (name, 'external-skill', description) for visible included external skills.
-
-    Reads curated reasons offline from catalog/external-skills.yaml, optionally
-    enriching from a local checkout when an explicit `submodule` override is
-    supplied in test fixtures.
-    """
+    """Return (name, 'external-skill', description) for curated external skills from catalog/external-skills.yaml."""
     manifest_path = root / "catalog" / "external-skills.yaml"
     if not manifest_path.is_file():
         return []
@@ -120,27 +115,11 @@ def external_catalog_rows(root: Path = ROOT) -> list[tuple[str, str, str]]:
         include_map = spec.get("include") or {}
         if not isinstance(include_map, dict):
             continue
-        submodule = str(spec.get("submodule") or "")
-        skill_root = str(spec.get("skill_root") or "skills")
         for rel_skill, reason in sorted(include_map.items()):
             leaf = Path(str(rel_skill)).name
             if leaf in seen:
                 continue
             description = str(reason).strip() if isinstance(reason, str) else ""
-            local_md = root / submodule / skill_root / str(rel_skill) / "SKILL.md" if submodule else None
-            if local_md is not None and local_md.is_file():
-                try:
-                    _, fields = sm.parse_frontmatter(
-                        local_md.read_text(encoding="utf-8"), allow_bom=True, allow_trailing_whitespace=True
-                    )
-                except (OSError, ValueError, yaml.YAMLError):
-                    fields = None
-                if isinstance(fields, dict):
-                    if fields.get("disable-model-invocation") is True:
-                        continue
-                    fm_desc = fields.get("description")
-                    if isinstance(fm_desc, str) and fm_desc.strip():
-                        description = fm_desc.strip()
             if not description:
                 continue
             seen.add(leaf)

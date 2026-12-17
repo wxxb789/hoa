@@ -120,6 +120,7 @@ def _run_install(args: argparse.Namespace) -> int:
         global_install=_scope_global(args),
         yes=args.yes,
         dry_run=args.dry_run,
+        json_output=args.json,
     )
     if args.json:
         print(json.dumps({"ok": rc == 0, "results": results}, indent=2))
@@ -143,16 +144,19 @@ def _add_scope_flags(parser: argparse.ArgumentParser) -> None:
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument(
         "--global",
-        dest="global_scope",
-        action="store_true",
-        default=True,
+        dest="project",
+        action="store_false",
+        default=argparse.SUPPRESS,
         help="use global skills scope (default)",
     )
     scope.add_argument(
         "--project",
+        dest="project",
         action="store_true",
+        default=argparse.SUPPRESS,
         help="use current project skills scope (omit -g)",
     )
+    parser.set_defaults(project=False)
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

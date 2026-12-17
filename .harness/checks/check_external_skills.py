@@ -3,9 +3,9 @@
 Modes:
     uv run python .harness/checks/check_external_skills.py
         Validate schema, disjointness (include ∩ exclude == ∅), non-empty reasons,
-        optional metadata fields (`group`, `role`, `used_by`), packaged data sync
-        with `src/hoa_cli/data/external-skills.yaml`, and render-install determinism.
-        Runs with zero local `ref/` submodules required.
+        optional metadata fields (`group`, `role`, `used_by`), and render-install
+        determinism. Runs with zero local `ref/` submodules required.
+        (Packaged data sync is enforced by `.harness/vendor_shared.py`.)
 
     uv run python .harness/checks/check_external_skills.py --check-upstream
         Diff the manifest against upstream skill repositories. Uses the GitHub API
@@ -22,11 +22,9 @@ Exit codes: 0 clean, 1 validation or drift failure, 2 CLI/IO error.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import urllib.request
@@ -36,16 +34,17 @@ from typing import Any
 import yaml
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
+ROOT = HARNESS_DIR.parent
+for _p in (HARNESS_DIR / "lib", HARNESS_DIR, ROOT / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
 from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
-ROOT = HARNESS_DIR.parent
+from hoa_cli.deps.manager import build_npx_skills_add_argv, format_command  # noqa: E402
+
 DEFAULT_MANIFEST = ROOT / "catalog" / "external-skills.yaml"
-PACKAGED_MANIFEST_REL = Path("src") / "hoa_cli" / "data" / "external-skills.yaml"
 REQUIRED_SOURCE_KEYS = ("repo", "branch", "skill_root", "install_source")
 _SIBLING_REF_RE = re.compile(
     r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)"
@@ -199,13 +198,10 @@ def validate_manifest(data: dict[str, Any]) -> list[str]:
 
 
 def resolve_local_source_dir(awesome_skills_dir: Path, source_name: str) -> Path:
-    """Resolve a source directory inside a local awesome-skills checkout (`.repos/<name>`, `repos/<name>`, or `<name>`)."""
+    """Resolve a source directory inside a local awesome-skills checkout (`.repos/<name>` or `<name>`)."""
     dot_repos_candidate = awesome_skills_dir / ".repos" / source_name
     if dot_repos_candidate.is_dir():
         return dot_repos_candidate
-    repos_candidate = awesome_skills_dir / "repos" / source_name
-    if repos_candidate.is_dir():
-        return repos_candidate
     return awesome_skills_dir / source_name
 
 
@@ -386,44 +382,16 @@ def render_install_commands(
         if not included:
             continue
         install_source = spec["install_source"]
-        # Use leaf skill name for `npx skills add -s <name>` (matching flat install identity).
-        leaf_names = sorted({Path(skill).name for skill in included})
-        cmd = ["npx", "skills", "add", install_source]
-        if global_install:
-            cmd.append("-g")
-        if agent:
-            cmd.extend(["-a", agent])
-        for name in leaf_names:
-            cmd.extend(["-s", name])
-        cmd.append("-y")
-        commands.append(" ".join(shlex.quote(part) for part in cmd))
+        argv = build_npx_skills_add_argv(
+            install_source,
+            included,
+            agent=agent,
+            global_install=global_install,
+            yes=True,
+        )
+        if argv:
+            commands.append(format_command(argv))
     return commands
-
-
-def check_packaged_manifest_sync(root: Path, manifest_path: Path) -> list[str]:
-    """Ensure packaged src/hoa_cli/data/external-skills.yaml matches catalog/external-skills.yaml when present."""
-    packaged = root / PACKAGED_MANIFEST_REL
-    if not (root / "src" / "hoa_cli").is_dir():
-        return []
-    if packaged.is_symlink():
-        return [
-            f"packaged manifest {PACKAGED_MANIFEST_REL.as_posix()} is a symlink; "
-            "run `uv run --locked python .harness/vendor_shared.py` to copy it cleanly"
-        ]
-    if not packaged.is_file():
-        return [
-            f"missing packaged manifest {PACKAGED_MANIFEST_REL.as_posix()}; "
-            "run `uv run --locked python .harness/vendor_shared.py`"
-        ]
-    src_hash = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
-    dst_hash = hashlib.sha256(packaged.read_bytes()).hexdigest()
-    if src_hash != dst_hash:
-        return [
-            f"packaged manifest {PACKAGED_MANIFEST_REL.as_posix()} is out of sync with "
-            f"{manifest_path.name}; run `uv run --locked python .harness/vendor_shared.py`"
-        ]
-    return []
-
 
 def format_triage_table(drift: dict[str, tuple[list[str], list[str]]]) -> str:
     """Format an actionable markdown/plain triage table for upstream drift."""
@@ -523,18 +491,22 @@ def main(argv: list[str] | None = None) -> int:
 
     # Verify render-install determinism on every check run.
     sources_filter = selected if args.source else None
-    cmds_a = render_install_commands(
-        data,
-        sources_filter=sources_filter,
-        agent=args.agent,
-        global_install=not args.local,
-    )
-    cmds_b = render_install_commands(
-        data,
-        sources_filter=sources_filter,
-        agent=args.agent,
-        global_install=not args.local,
-    )
+    try:
+        cmds_a = render_install_commands(
+            data,
+            sources_filter=sources_filter,
+            agent=args.agent,
+            global_install=not args.local,
+        )
+        cmds_b = render_install_commands(
+            data,
+            sources_filter=sources_filter,
+            agent=args.agent,
+            global_install=not args.local,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if cmds_a != cmds_b:
         print("manifest error: render-install output is non-deterministic", file=sys.stderr)
         return 1
@@ -656,8 +628,6 @@ def run(ctx: CheckContext) -> CheckResult:
     except ManifestError as exc:
         return CheckResult("FAIL", f"error: {exc}", setup_error=True)
     errors = validate_manifest(data)
-    if not errors:
-        errors.extend(check_packaged_manifest_sync(ctx.root, manifest_path))
     sources = data.get("sources") or {}
     if errors:
         return CheckResult(

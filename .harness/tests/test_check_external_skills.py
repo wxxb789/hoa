@@ -328,39 +328,10 @@ sources:
             self.assertIn("../keep-two/missing.md", joined)
             self.assertNotIn("../keep-two/SKILL.md", joined)
 
-    def test_run_detects_packaged_manifest_drift_and_passes_when_synced(self) -> None:
-        sys.path.insert(0, str(HARNESS_DIR))
-        try:
-            from checks import check_external_skills as mod
-            from lib.result import CheckContext
-        finally:
-            sys.path.pop(0)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "catalog").mkdir(parents=True)
-            (root / "src" / "hoa_cli" / "data").mkdir(parents=True)
-            _write_manifest(root / "catalog", VALID_MANIFEST)
-
-            res_missing = mod.run(CheckContext(root=root))
-            self.assertEqual(res_missing.status, "FAIL")
-            self.assertIn("missing packaged manifest", "\n".join(res_missing.lines))
-
-            (root / "src" / "hoa_cli" / "data" / "external-skills.yaml").write_text(
-                VALID_MANIFEST + "\n# drift\n",
-                encoding="utf-8",
-            )
-            res_drift = mod.run(CheckContext(root=root))
-            self.assertEqual(res_drift.status, "FAIL")
-            self.assertIn("out of sync", "\n".join(res_drift.lines))
-
-            (root / "src" / "hoa_cli" / "data" / "external-skills.yaml").write_text(
-                VALID_MANIFEST,
-                encoding="utf-8",
-            )
-            res_ok = mod.run(CheckContext(root=root))
-            self.assertEqual(res_ok.status, "PASS")
-            self.assertIn("alpha=1in/1ex", res_ok.detail)
+    def test_render_install_rejects_unsupported_agent(self) -> None:
+        proc = self.run_cli("render-install", "--agent", "omp")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("unsupported agent", proc.stderr)
 
 
 if __name__ == "__main__":

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import os
+import re
 import shlex
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,31 +14,103 @@ from typing import Any
 import yaml
 
 _DATA_MANIFEST = Path(__file__).resolve().parents[1] / "data" / "external-skills.yaml"
-_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
-# Known agent skill directories matching `npx skills` conventions.
-# Keys accept common runtime aliases; values are (global_subpath, project_subpath).
-AGENT_SKILL_DIRS: dict[str, tuple[str, str]] = {
-    "agents": (".agents/skills", ".agents/skills"),
-    "default": (".agents/skills", ".agents/skills"),
+# Strict safe token regexes preventing Windows `npx.CMD` / `cmd.exe` metacharacter injection.
+_SAFE_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_SAFE_INSTALL_SOURCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+_SAFE_AGENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+# Universal agents from upstream `vercel-labs/skills` (`docs/agents.md`):
+# project path `.agents/skills`, global path `~/.agents/skills`.
+_UNIVERSAL_AGENTS: tuple[str, ...] = (
+    "amp",
+    "antigravity-cli",
+    "autohand-code",
+    "augment",
+    "cline",
+    "codestudio",
+    "codex",
+    "command-code",
+    "crush",
+    "cursor",
+    "deepagents",
+    "devin",
+    "dexto",
+    "droid",
+    "firebender",
+    "fx",
+    "gemini-cli",
+    "github-copilot",
+    "goose",
+    "grok",
+    "junie",
+    "kilo",
+    "kimchi",
+    "kimi-code-cli",
+    "kiro-cli",
+    "loaf",
+    "mcpjam",
+    "minimax-code",
+    "mistral-vibe",
+    "mux",
+    "opencode",
+    "openhands",
+    "pi",
+    "pochi",
+    "posit-assistant",
+    "qoder",
+    "qoder-cn",
+    "qwen-code",
+    "reasonix",
+    "roo",
+    "rovodev",
+    "sarvam-code",
+    "tabnine-cli",
+    "warp",
+    "windsurf",
+    "zcode",
+    "zed",
+    "zencoder",
+    "zenflow",
+)
+
+# Canonical `npx skills add -a <agent>` identifiers mapped to (global_subpath, project_subpath).
+# `None` means the upstream runtime does not support global installs (project-only).
+# Strictly aligned with upstream `vercel-labs/skills` (`docs/agents.md`).
+AGENT_SKILL_DIRS: dict[str, tuple[str | None, str]] = {
+    **{agent_id: (".agents/skills", ".agents/skills") for agent_id in _UNIVERSAL_AGENTS},
+    "adal": (".adal/skills", ".adal/skills"),
+    "aider-desk": (".aider-desk/skills", ".aider-desk/skills"),
+    "antigravity": (".gemini/config/skills", ".agents/skills"),
+    "astrbot": (".astrbot/data/skills", "data/skills"),
+    "bob": (".bob/skills", ".bob/skills"),
     "claude-code": (".claude/skills", ".claude/skills"),
-    "claude": (".claude/skills", ".claude/skills"),
-    "codex": (".codex/skills", ".codex/skills"),
-    "opencode": (".config/opencode/skills", ".opencode/skills"),
-    "pi": (".pi/agent/skills", ".pi/skills"),
-    "omp": (".omp/agent/skills", ".omp/skills"),
-    "cursor": (".cursor/skills", ".cursor/skills"),
-    "kimi-code": (".kimi/skills", ".kimi/skills"),
-    "hermes": (".hermes/skills", ".hermes/skills"),
-    "github-copilot": (".copilot/skills", ".github/skills"),
-    "copilot": (".copilot/skills", ".github/skills"),
+    "codearts-agent": (".codeartsdoer/skills", ".codeartsdoer/skills"),
+    "codebuddy": (".codebuddy/skills", ".codebuddy/skills"),
+    "codemaker": (".codemaker/skills", ".codemaker/skills"),
+    "continue": (".continue/skills", ".continue/skills"),
+    "cortex": (".snowflake/cortex/skills", ".agents/skills"),
+    "eve": (None, "agent/skills"),
+    "forgecode": (".agents/skills", ".forge/skills"),
+    "hermes-agent": (".hermes/skills", ".agents/skills"),
+    "inference-sh": (".inferencesh/skills", ".inferencesh/skills"),
+    "jazz": (".agents/skills", ".jazz/skills"),
+    "kode": (".kode/skills", ".kode/skills"),
+    "lingma": (".lingma/skills", ".lingma/skills"),
+    "moxby": (".moxby/skills", ".moxby/skills"),
+    "neovate": (".neovate/skills", ".neovate/skills"),
+    "ona": (".ona/skills", ".agents/skills"),
+    "openclaw": (".openclaw/skills", ".agents/skills"),
+    "promptscript": (None, ".agents/skills"),
+    "replit": (None, ".agents/skills"),
+    "terramind": (".terramind/skills", ".terramind/skills"),
+    "tinycloud": (".tinycloud/skills", ".tinycloud/skills"),
+    "trae": (".trae/skills", ".trae/skills"),
+    "trae-cn": (".trae-cn/skills", ".trae/skills"),
+    "universal": (".config/agents/skills", ".agents/skills"),
 }
 
-# Canonical `npx skills add -a <agent>` identifiers for shorthand aliases.
-_AGENT_CLI_ALIAS: dict[str, str] = {
-    "claude": "claude-code",
-    "copilot": "github-copilot",
-}
+_DEFAULT_SKILL_SUBDIRS: tuple[str, str] = (".agents/skills", ".agents/skills")
 
 
 @dataclass(frozen=True)
@@ -66,38 +139,24 @@ class ExternalSource:
     excluded_count: int
 
 
-def resolve_manifest_path(
-    manifest: Path | None = None,
-    *,
-    cwd: Path | None = None,
-) -> Path:
-    """Resolve external-skills.yaml: explicit flag -> repo catalog/ -> bundled package data."""
+def resolve_manifest_path(manifest: Path | None = None) -> Path:
+    """Resolve external-skills.yaml: explicit --manifest override, else bundled package data."""
     if manifest is not None:
         if not manifest.is_file():
             raise ValueError(f"manifest not found: {manifest}")
         return manifest
 
-    base = (cwd or Path.cwd()).resolve()
-    for candidate_root in (base, *base.parents):
-        repo_manifest = candidate_root / "catalog" / "external-skills.yaml"
-        if repo_manifest.is_file():
-            return repo_manifest
-
     if _DATA_MANIFEST.is_file():
         return _DATA_MANIFEST
 
     raise ValueError(
-        "external-skills.yaml not found in repository catalog/ or bundled package data"
+        f"bundled external-skills.yaml not found at {_DATA_MANIFEST}"
     )
 
 
-def load_sources(
-    manifest: Path | None = None,
-    *,
-    cwd: Path | None = None,
-) -> list[ExternalSource]:
+def load_sources(manifest: Path | None = None) -> list[ExternalSource]:
     """Parse external-skills.yaml into structured ExternalSource entries."""
-    path = resolve_manifest_path(manifest, cwd=cwd)
+    path = resolve_manifest_path(manifest)
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
@@ -175,14 +234,55 @@ def filter_sources(
     return chosen
 
 
-def normalize_agent_flag(agent: str | None) -> str | None:
-    """Normalize shorthand agent names for `npx skills add -a <agent>`."""
+def validate_agent_id(agent: str | None) -> str | None:
+    """Validate `--agent` against the upstream `vercel-labs/skills` canonical table."""
     if agent is None:
         return None
-    cleaned = agent.strip()
+    cleaned = agent.strip().lower()
     if not cleaned:
         return None
-    return _AGENT_CLI_ALIAS.get(cleaned.lower(), cleaned)
+    if not _SAFE_AGENT_ID_RE.match(cleaned) or cleaned not in AGENT_SKILL_DIRS:
+        supported = ", ".join(sorted(AGENT_SKILL_DIRS))
+        raise ValueError(
+            f"unsupported agent {agent!r}; must be a canonical `npx skills` agent ID "
+            f"(supported: {supported})"
+        )
+    return cleaned
+
+
+def build_npx_skills_add_argv(
+    install_source: str,
+    skill_names: list[str] | tuple[str, ...],
+    *,
+    agent: str | None = None,
+    global_install: bool = True,
+    yes: bool = True,
+) -> list[str]:
+    """Single shared `npx skills add` argv builder with strict token validation."""
+    clean_source = install_source.strip()
+    if not _SAFE_INSTALL_SOURCE_RE.match(clean_source) or ".." in clean_source.split("/"):
+        raise ValueError(f"invalid install_source token: {install_source!r}")
+    leaf_names = sorted({Path(str(name)).name for name in skill_names})
+    if not leaf_names:
+        return []
+    for name in leaf_names:
+        if not _SAFE_SKILL_NAME_RE.match(name):
+            raise ValueError(f"invalid skill name token: {name!r}")
+    norm_agent = validate_agent_id(agent)
+    if norm_agent and global_install and AGENT_SKILL_DIRS[norm_agent][0] is None:
+        raise ValueError(
+            f"agent {norm_agent!r} only supports project-local installs (pass --project)"
+        )
+    cmd = ["npx", "skills", "add", clean_source]
+    if global_install:
+        cmd.append("-g")
+    if norm_agent:
+        cmd.extend(["-a", norm_agent])
+    for name in leaf_names:
+        cmd.extend(["-s", name])
+    if yes:
+        cmd.append("-y")
+    return cmd
 
 
 def build_install_argv(
@@ -193,20 +293,13 @@ def build_install_argv(
     yes: bool = True,
 ) -> list[str]:
     """Build the deterministic `npx skills add` argv list for one source."""
-    leaf_names = sorted({skill.name for skill in source.included})
-    if not leaf_names:
-        return []
-    cmd = ["npx", "skills", "add", source.install_source]
-    if global_install:
-        cmd.append("-g")
-    norm_agent = normalize_agent_flag(agent)
-    if norm_agent:
-        cmd.extend(["-a", norm_agent])
-    for name in leaf_names:
-        cmd.extend(["-s", name])
-    if yes:
-        cmd.append("-y")
-    return cmd
+    return build_npx_skills_add_argv(
+        source.install_source,
+        [skill.name for skill in source.included],
+        agent=agent,
+        global_install=global_install,
+        yes=yes,
+    )
 
 
 def format_command(argv: list[str]) -> str:
@@ -226,20 +319,23 @@ def resolve_skills_dir(
     if skills_dir is not None:
         return skills_dir.expanduser().resolve()
 
+    norm_agent = validate_agent_id(agent)
     base = (home or Path.home()).expanduser() if global_install else (cwd or Path.cwd())
-    key = (agent or "default").strip().lower()
-    if key in AGENT_SKILL_DIRS:
-        global_rel, project_rel = AGENT_SKILL_DIRS[key]
-        rel = global_rel if global_install else project_rel
-        return (base / rel).resolve()
-
-    # Unknown custom runtime name: follow standard ~/.<agent>/skills / .<agent>/skills layout.
-    return (base / f".{key}" / "skills").resolve()
+    if norm_agent is None:
+        global_rel, project_rel = _DEFAULT_SKILL_SUBDIRS
+    else:
+        global_rel, project_rel = AGENT_SKILL_DIRS[norm_agent]
+    rel = global_rel if global_install else project_rel
+    if rel is None:
+        raise ValueError(
+            f"agent {norm_agent!r} only supports project-local skills directories (pass --project)"
+        )
+    return (base / rel).resolve()
 
 
 def _is_skill_installed(skills_dir: Path, skill_name: str) -> bool:
     candidate = skills_dir / skill_name
-    return (candidate / "SKILL.md").is_file() or candidate.is_dir()
+    return (candidate / "SKILL.md").is_file()
 
 
 def compute_status(
@@ -280,6 +376,7 @@ def run_install(
     global_install: bool = True,
     yes: bool = True,
     dry_run: bool = False,
+    json_output: bool = False,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Execute (or print under dry_run) `npx skills add` for each selected source."""
     plan: list[tuple[ExternalSource, list[str]]] = []
@@ -314,7 +411,12 @@ def run_install(
     overall_rc = 0
     for src, argv in plan:
         exec_argv = [npx_exe, *argv[1:]]
-        proc = subprocess.run(exec_argv, check=False, creationflags=_NO_WINDOW)
+        # Keep stdout strictly reserved for JSON when `--json` is requested.
+        proc = subprocess.run(
+            exec_argv,
+            check=False,
+            stdout=sys.stderr if json_output else None,
+        )
         ok = proc.returncode == 0
         if not ok and overall_rc == 0:
             overall_rc = proc.returncode

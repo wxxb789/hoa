@@ -126,7 +126,8 @@ External references moved to
 [`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills) (a curated `catalog.yaml`
 manifest + `scripts/sync.py` clone/pin-sync repo with zero git submodules). Before brainstorming,
 researching, or porting a pattern from an upstream listed there, clone the target repo via
-`scripts/sync.py clone <name>` (into `.repos/<name>`) or read upstream directly rather than recalling it.
+`scripts/sync.py clone <name>` inside a `wxxb789/awesome-skills` checkout (into `.repos/<name>`)
+or read upstream directly rather than recalling it.
 Curated external skill dependencies installed alongside HOA live in `catalog/external-skills.yaml`
 and are managed via `hoa deps list|status|install`.
 
