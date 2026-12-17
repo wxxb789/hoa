@@ -193,11 +193,13 @@ def inject_worker_guidance(stage, rendered, guidance_file):
     return f"## Read first{nl}{nl}{pointer}{nl}{nl}" + rendered
 
 
-def inject_probe_report(stage, rendered, probe_report_path):
+def inject_probe_report(stage, rendered, probe_report_path, *, expected_head=None):
     """Inject a compact diff-triggered probe mandate summary into read-only review prompts.
 
     When `probe_report_path` is None or `stage != "review"`, returns `rendered` unchanged.
     Zero overhead when the report has `triggered: False`.
+    When `expected_head` is provided, rejects stale probe reports whose `head_sha` does not
+    match `expected_head`.
     """
     if not probe_report_path or stage != "review":
         return rendered
@@ -211,6 +213,13 @@ def inject_probe_report(stage, rendered, probe_report_path):
         raise ValueError(f"--probe-report is not valid JSON ({resolved}): {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"--probe-report must contain a JSON object: {resolved}")
+    if expected_head:
+        report_head = data.get("head_sha")
+        if not report_head or str(report_head).strip() != str(expected_head).strip():
+            raise ValueError(
+                f"--probe-report head_sha {report_head!r} does not match review head {expected_head!r} "
+                "(re-run probe_mandate.py on the current head)"
+            )
     if not data.get("triggered"):
         return rendered
     import probe_mandate

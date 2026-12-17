@@ -467,7 +467,9 @@ def cmd_stage(args):
     }
     rendered = render_template(template_text, variables)
     rendered = inject_worker_guidance(args.stage, rendered, guidance_file)
-    rendered = inject_probe_report(args.stage, rendered, getattr(args, "probe_report", None))
+    rendered = inject_probe_report(
+        args.stage, rendered, getattr(args, "probe_report", None), expected_head=head
+    )
     notes = (plan or {}).get("notes") or []
     prompt_path = write_stage_prompt(
         task_root(), repo_name, args.goal, args.stage, rendered, notes
@@ -628,35 +630,7 @@ def cmd_scope(args):
 
 def cmd_freeze(args):
     """Evaluate mechanical FROZEN eligibility before expensive Bind/acceptance runs."""
-    fast_gates = args.fast_gate
-    if fast_gates is None and not args.no_fast_gates:
-        fast_gates = configured_gates(repo=args.repo)
-    result = freeze_gate.evaluate_freeze(
-        args.repo,
-        goal=args.goal,
-        findings_file=args.findings_file,
-        open_findings=args.open_findings,
-        fast_gates=fast_gates or [],
-        remote=args.remote,
-        base_branch=args.base_branch,
-        fetch=not args.no_fetch,
-    )
-    receipt_path = None
-    if args.write_receipt:
-        receipt_path = freeze_gate.write_immutable_receipt(
-            result, repo=args.repo, receipt_dir=args.receipt_dir
-        )
-        result["receipt_path"] = str(receipt_path)
-    if args.json:
-        print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
-    else:
-        status = "FROZEN" if result["frozen"] else "NOT-FROZEN"
-        print(f"{status} head={(result['head_sha'] or '-')[:12]} base={result['base_ref']}")
-        for reason in result["reasons"]:
-            print(f"  - {reason}")
-        if receipt_path is not None:
-            print(f"receipt: {receipt_path}")
-    return 0 if result["frozen"] else 1
+    return freeze_gate.run_freeze_cli(args)
 
 
 def cmd_commit(args):
@@ -887,18 +861,7 @@ def build_parser():
         "freeze",
         help="check mechanical FROZEN eligibility before expensive Bind/acceptance runs and optionally write an out-of-branch receipt",
     )
-    freeze.add_argument("--repo", required=True)
-    freeze.add_argument("--goal", default="")
-    freeze.add_argument("--findings-file", default=None, help="JSON file containing open_findings or findings[]")
-    freeze.add_argument("--open-findings", type=int, default=None, help="explicit open findings count")
-    freeze.add_argument("--fast-gate", action="append", default=None, help="fast gate command (repeatable; defaults to configured GDD_GATES unless --no-fast-gates)")
-    freeze.add_argument("--no-fast-gates", action="store_true", help="skip fast gate execution during freeze check")
-    freeze.add_argument("--remote", default="origin")
-    freeze.add_argument("--base-branch", default=None)
-    freeze.add_argument("--no-fetch", action="store_true", help="skip git fetch before ancestry check")
-    freeze.add_argument("--write-receipt", action="store_true", help="persist immutable status-free JSON receipt outside the repo")
-    freeze.add_argument("--receipt-dir", default=None, help="override out-of-branch receipt directory")
-    freeze.add_argument("--json", action="store_true")
+    freeze_gate.add_freeze_arguments(freeze)
     freeze.set_defaults(func=cmd_freeze)
 
     commit = sub.add_parser(

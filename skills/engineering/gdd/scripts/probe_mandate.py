@@ -12,29 +12,27 @@ risk-relevant falsification probes with zero overhead on unrelated diffs:
     Triggered when a diff deletes or modifies assertions, expectations, or table-driven
     test/fixture lines in existing test files (not pure new-test additions).
     Requires: old-guarantee -> valid-input -> mutant -> named test row that turns red on
-    new bytes (prevents PR #309 M8 missed-pin regressions).
+    new bytes (catches weakened or bypassed regression pins).
 
   Class 2 (C2 — Parser / Config / Static Guard / Classifier):
-    Triggered when a diff touches parser, config, guard, or classifier code (e.g.,
-    `.harness/checks/**`, `scripts/ci/**`, `*parse*`, `*scan*`, `*guard*`, `*config*`,
-    or code reading TOML/YAML/JSON/AST/encoding).
+    Triggered when a diff touches parser, config-parser, static guard, or classifier
+    code (excluding docs, markdown, and lockfiles).
     Requires: UTF-8 BOM (`\\xef\\xbb\\xbf`) variant, quoting/whitespace equivalence
     variants, and an explicit unknown/unclassified input fail-closed check.
 
   Class 6 (C6 — Queue / Merge / Runner / Evidence State Machine):
     Triggered when a diff touches landing queues, merge gates, runners, or evidence
-    state machines (`land-queue`, `pr-merge-check`, `freeze_gate`, `gdd.py`,
-    `agent_run`, `delivery-state`, `review-evidence`, `machine_review`).
+    state machines (queue/merge/runner/state-machine/receipt/evidence scripts).
     Requires: missing-precondition, bad-exit-code, head-drift, delayed-merge, and
     repeated-recovery state transition checks.
 
 Outputs a compact JSON report (zero overhead when no class triggers) suitable for
 attaching to read-only `review` stage prompts via `gdd.py stage --stage review --probe-report <file>`
-without modifying `deepseek-worker-guidance.md`.
+without modifying `deepseek-workers.md`.
 
 Exit codes:
   0  selection completed (triggered or empty)
-  1  when `--fail-on-unverified` is set and any triggered class lacks a verified probe result
+  1  when `--verify-c1 <file>` fails any C1 mutant proof check
   2  usage / git / IO error
 """
 from __future__ import annotations
@@ -61,7 +59,13 @@ DIFF_FILE_RE = re.compile(r"^diff --git a/(.+?) b/(.+?)$")
 
 TEST_PATH_RE = re.compile(
     r"(?:^|/)(?:tests?|__tests__|testdata|fixtures)(?:/|$)"
-    r"|(?:_test\.[^/]+$|\.test\.[^/]+$|\.spec\.[^/]+$|test_[^/]+\.py$|test-[^/]+\.py$)",
+    r"|(?:_test\.[^/]+$|\.test\.[^/]+$|\.spec\.[^/]+$|test_[^/]+\.py$|test-[^/]+\.py$|\.golden$)",
+    re.IGNORECASE,
+)
+
+# Recognized fixture / golden / snapshot paths where any removed/modified data line changes the test oracle.
+FIXTURE_DATA_PATH_RE = re.compile(
+    r"(?:^|/)(?:testdata|fixtures|__snapshots__)(?:/|$)|(?:\.golden$|\.snap$)",
     re.IGNORECASE,
 )
 
@@ -71,18 +75,44 @@ ASSERTION_REMOVED_RE = re.compile(
     r"|==|!=|<=|>=|\breturn\s+(?:true|false|nil|None)\b",
 )
 
+# Table-driven test row removals (Go struct literals, Python tuple/dict rows, JS/TS object rows).
+TABLE_ROW_REMOVED_RE = re.compile(
+    r"^\s*\{[^}]*(?:name|want|expect|input|case|err|status|verdict|code)\s*[:=]"
+    r"|^\s*\(\s*[\"'][^\"']+[\"']\s*,",
+    re.IGNORECASE,
+)
+
+# Docs, markdown, prose, and dependency lockfiles are excluded from C2 code-parser triggers.
+NON_CODE_PATH_RE = re.compile(
+    r"(?:\.(?:md|markdown|mdx|txt|rst|lock|svg|png|jpg|jpeg|gif|ico|woff2?)$)"
+    r"|(?:^|/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|uv\.lock|Cargo\.lock|poetry\.lock|go\.sum|composer\.lock)$"
+    r"|(?:^|/)docs/",
+    re.IGNORECASE,
+)
+
+CODE_EXT_RE = re.compile(
+    r"\.(?:py|pyi|sh|bash|zsh|ps1|js|mjs|cjs|ts|tsx|go|rs|rb|pl|java|kt|cs|c|cc|cpp|h|hpp)$",
+    re.IGNORECASE,
+)
+
 PARSER_GUARD_PATH_RE = re.compile(
     r"(?:^|/)(?:\.harness/checks/|scripts/ci/)"
-    r"|(?:parse|parser|scanner|scan|guard|classifier|classify|config|hygiene|lint|schema|frontmatter|manifest|toml|yaml|lockfile)",
+    r"|(?:^|/|[-_])(?:parse|parser|scanner|guard|classifier|classify|frontmatter|skill[-_]config)(?:[-_./]|$)",
     re.IGNORECASE,
 )
 
 PARSER_GUARD_CONTENT_RE = re.compile(
-    r"\b(?:tomllib|yaml\.safe_load|json\.loads|ast\.parse|utf-8-sig|re\.compile|classify_|evaluate_|parse_)\b"
+    r"\b(?:tomllib|yaml\.safe_load|ast\.parse|utf-8-sig)\b"
+    r"|\bdef\s+(?:classify|evaluate|parse)_(?!args\b|known_args\b)\w+"
 )
 
 STATE_MACHINE_PATH_RE = re.compile(
-    r"(?:land[-_]queue|pr[-_]merge[-_]check|freeze[-_]gate|delivery[-_]state|review[-_]evidence|machine[-_]review|agent[-_]run|gdd\.py|gdd_commit\.py|gdd_stage\.py|watch[-_]pr[-_]checks)",
+    r"(?:^|/|[-_])(?:"
+    r"land[-_]queue|merge[-_](?:check|gate|queue)|freeze[-_]gate|delivery[-_]state|"
+    r"review[-_]evidence|machine[-_]review|state[-_]machine|receipts?|"
+    r"agent[-_]run|gdd(?:[-_](?:commit|stage|launch))?\.py|watch[-_]pr[-_]checks|"
+    r"queue[-_](?:runner|worker|manager)|job[-_]runner"
+    r")(?:[-_./]|$)",
     re.IGNORECASE,
 )
 
@@ -186,12 +216,19 @@ def select_probes_from_diff(
     for rec in records:
         path = rec["path"]
         is_test = bool(TEST_PATH_RE.search(path))
+        is_fixture_data = bool(FIXTURE_DATA_PATH_RE.search(path))
+        is_code = bool(CODE_EXT_RE.search(path)) and not bool(NON_CODE_PATH_RE.search(path))
 
         # Class 1: Assertion deletion/relaxation or test oracle/fixture modification on existing test files
         if is_test and not rec["is_new"]:
-            matching_removed = [
-                ln.strip() for ln in rec["removed"] if ln.strip() and ASSERTION_REMOVED_RE.search(ln)
-            ]
+            if is_fixture_data:
+                matching_removed = [ln.strip() for ln in rec["removed"] if ln.strip()]
+            else:
+                matching_removed = [
+                    ln.strip()
+                    for ln in rec["removed"]
+                    if ln.strip() and (ASSERTION_REMOVED_RE.search(ln) or TABLE_ROW_REMOVED_RE.search(ln))
+                ]
             if matching_removed or rec["is_deleted"]:
                 c1_files.append(path)
                 for sample in matching_removed[:3]:
@@ -199,8 +236,8 @@ def select_probes_from_diff(
                 if rec["is_deleted"] and not matching_removed:
                     c1_evidence.append(f"{path}: deleted test/fixture file")
 
-        # Class 2: Parser / config / static guard / classifier changes (non-test production/harness code)
-        if not is_test:
+        # Class 2: Parser / config-parser / static guard / classifier changes (code/script files only)
+        if not is_test and is_code:
             path_hit = bool(PARSER_GUARD_PATH_RE.search(path))
             changed_lines = rec["added"] + rec["removed"]
             content_hits = [ln.strip() for ln in changed_lines if PARSER_GUARD_CONTENT_RE.search(ln)]
@@ -212,7 +249,7 @@ def select_probes_from_diff(
                     c2_evidence.append(f"{path}: {sample[:120]}")
 
         # Class 6: Queue / merge / runner / evidence state machine changes
-        if not is_test and STATE_MACHINE_PATH_RE.search(path):
+        if not is_test and is_code and STATE_MACHINE_PATH_RE.search(path):
             c6_files.append(path)
             c6_evidence.append(f"{path}: state-machine path")
 
@@ -261,7 +298,7 @@ def evaluate_c1_mutant_proof(
     named_test_row: str,
     failure_phase: str = "assertion",
 ) -> dict:
-    """Mechanically judge a Class 1 (assertion refactor) mutant proof (prevents PR #309 M8 misses).
+    """Mechanically judge a Class 1 (assertion refactor) mutant proof.
 
     A valid proof requires:
       - The input satisfies the production entry validator (`valid_input_verified=True`).
@@ -323,15 +360,49 @@ def format_review_probe_block(report: dict) -> str:
 
 
 def load_git_diff(repo: str | Path, base: str, head: str) -> str:
+    rev_range = f"{base}...{head}"
     proc = gdd_process.run(
-        ["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", f"{base}..{head}"],
+        ["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", rev_range],
         capture_output=True,
         text=True,
     )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-        raise RuntimeError(f"git diff {base}..{head} failed: {detail}")
+        raise RuntimeError(f"git diff {rev_range} failed: {detail}")
     return proc.stdout or ""
+
+
+def _resolve_git_sha(repo: str | Path, ref: str) -> str:
+    proc = gdd_process.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", ref],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return ref
+    return (proc.stdout or "").strip() or ref
+
+
+def verify_c1_proof_file(path: str | Path) -> tuple[bool, list[dict]]:
+    """Validate one C1 mutant proof JSON object or array via `evaluate_c1_mutant_proof`."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    items = raw if isinstance(raw, list) else [raw]
+    if not items or not all(isinstance(item, dict) for item in items):
+        raise ValueError(f"--verify-c1 expects a JSON object or non-empty array of objects: {path}")
+    results = [
+        evaluate_c1_mutant_proof(
+            guarantee=str(item.get("guarantee") or ""),
+            valid_input_verified=bool(item.get("valid_input_verified")),
+            base_normal_rc=int(item["base_normal_rc"]),
+            base_mutant_rc=int(item["base_mutant_rc"]),
+            head_normal_rc=int(item["head_normal_rc"]),
+            head_mutant_rc=int(item["head_mutant_rc"]),
+            named_test_row=str(item.get("named_test_row") or ""),
+            failure_phase=str(item.get("failure_phase") or "assertion"),
+        )
+        for item in items
+    ]
+    return all(r["passed"] for r in results), results
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -340,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base", default=None, help="base commit/ref for git diff")
     parser.add_argument("--head", default="HEAD", help="head commit/ref for git diff (default: HEAD)")
     parser.add_argument("--diff-file", default=None, help="read unified diff from file instead of git")
+    parser.add_argument(
+        "--verify-c1",
+        default=None,
+        help="verify a JSON C1 mutant proof record (or array) and exit 1 if any proof fails",
+    )
     parser.add_argument("--output", default=None, help="write JSON report to file path")
     parser.add_argument("--json", action="store_true", help="print JSON report to stdout")
     return parser
@@ -348,16 +424,28 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.verify_c1:
+            ok, results = verify_c1_proof_file(args.verify_c1)
+            payload = {"schema": "gdd-c1-proof-check:v1", "passed": ok, "results": results}
+            encoded = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+            if args.output:
+                out_path = Path(os.path.abspath(os.path.expanduser(args.output)))
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(encoded, encoding="utf-8", newline="\n")
+            if args.json or not args.output:
+                sys.stdout.write(encoded)
+            return 0 if ok else 1
+
         if args.diff_file:
             diff_text = Path(args.diff_file).read_text(encoding="utf-8-sig")
             base_sha = args.base
             head_sha = args.head if args.head != "HEAD" else None
         elif args.repo and args.base:
             diff_text = load_git_diff(args.repo, args.base, args.head)
-            base_sha = args.base
-            head_sha = args.head
+            base_sha = _resolve_git_sha(args.repo, args.base)
+            head_sha = _resolve_git_sha(args.repo, args.head)
         else:
-            raise ValueError("supply either --diff-file PATH or both --repo PATH and --base REF")
+            raise ValueError("supply --verify-c1 PATH, --diff-file PATH, or both --repo PATH and --base REF")
 
         report = select_probes_from_diff(diff_text, base_sha=base_sha, head_sha=head_sha)
         encoded = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
@@ -367,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
             out_path.write_text(encoded, encoding="utf-8", newline="\n")
         if args.json or not args.output:
             sys.stdout.write(encoded)
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
         print(f"probe-mandate: {exc}", file=sys.stderr)
         return 2
     return 0

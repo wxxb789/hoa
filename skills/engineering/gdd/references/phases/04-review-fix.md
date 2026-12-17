@@ -56,9 +56,11 @@
 11. **Diff-triggered Probe Mandate (Pilot Classes C1, C2, C6).** Before dispatching read-only `review`,
     run `scripts/probe_mandate.py --repo <path> --base <base> --head <head> --output <report.json>`
     and pass `--probe-report <report.json>` to `gdd.py stage --stage review`. Unrelated diffs incur
-    zero overhead (`triggered: false`, prompt unchanged). When triggered:
+    zero overhead (`triggered: false`, prompt unchanged), and `gdd.py stage` rejects stale probe
+    reports whose `head_sha` does not match the review head. When triggered:
     - **C1 (Assertion / Oracle / Fixture Regression):** require old-guarantee mapping, valid input
-      precondition, and a targeted predicate mutant proving a named test row turns red on the new bytes.
+      precondition, and a targeted predicate mutant proving a named test row turns red on the new bytes
+      (verify mechanically with `scripts/probe_mandate.py --verify-c1 <proof.json>`).
     - **C2 (Parser / Config / Static Guard / Classifier):** require UTF-8 BOM (`\xef\xbb\xbf`),
       quoting/whitespace variants, and an explicit unknown/unclassified fail-closed check.
     - **C6 (Queue / Merge / Runner / Evidence State Machine):** require missing-precondition,

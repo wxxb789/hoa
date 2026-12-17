@@ -149,14 +149,17 @@ racing parallel merges:
   squash-merges pinned to the verified head, and runs `gdd.py close`. On merge error or catch-up
   diff mismatch, it re-queries `gh pr view --json state,mergeCommit` with bounded backoff; if GitHub
   confirmed `MERGED` but `gdd.py close` fails, it persists `close_pending` so subsequent passes retry
-  close/cleanup only without re-merging. Under `--auto`, `queued_auto` entries poll live PR state to
-  confirm `MERGED` and close the goal. `--dry-run` is strictly read-only (skips `catchup_worktree`,
-  comments, merges, and queue mutations), and updates are lock-serialized and reconciled against the
-  latest queue file.
+  close/cleanup only without re-merging (bounded by `--max-blocked-attempts`, escalating to `failed`
+  when exhausted). Under `--auto`, `queued_auto` entries poll live PR state to confirm `MERGED` and
+  close the goal. `--dry-run` skips remote/worktree mutations (`catchup_worktree`, comments, merges,
+  and queue writes) while still executing local read-only gate and merge-check probes; queue updates
+  are lock-serialized and reconciled against the latest queue file.
 - Only genuine `checks pending` holds the lane exclusively after 3 attempts (bounded by
-  `--no-progress-deadline`); `no checks` and `base behind` are classified separately so they never
-  claim the starvation lock. Hard-blocked PRs increment `blocked_attempts` without resetting and
-  escalate to `blocked` after 3 attempts.
+  `--no-progress-deadline`, which resets whenever `HEAD` changes and releases the lane hold without
+  false-blocking long CI); `no checks` and `base behind` (and pure retryable combinations) stay
+  retryable without claiming the starvation lock, with a one-pass grace for `no checks` right after
+  a `HEAD` change. Hard-blocked PRs increment `blocked_attempts` without resetting and escalate to
+  `blocked` after 3 attempts.
 
 ## Pitfalls this phase answers
 

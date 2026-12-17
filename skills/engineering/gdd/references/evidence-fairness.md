@@ -110,7 +110,7 @@ silently-narrowed guarantee.
   collector or witness script voids all prior receipts produced by the old collector — re-collect
   before citing them.
 - **Prefer immutable out-of-branch JSON receipts over in-branch SHA tables.** Write candidate
-  freeze and verification receipts outside the git working tree (`scripts/freeze_gate.py --write-receipt`,
+  freeze and verification receipts outside the git working tree (`scripts/gdd.py freeze --write-receipt`,
   default `${XDG_STATE_HOME:-~/.local/state}/hoa/gdd/receipts/`), and keep committed repo documents
   status-free (contract clauses, symbol names, and decisions — never hand-copied SHA-256 tables or
   floating line ranges that invalidate `HEAD` on reflow).

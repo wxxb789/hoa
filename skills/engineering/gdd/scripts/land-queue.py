@@ -25,7 +25,8 @@ Design invariants (learned from production landing daemons):
     is never fabricated.
   - Auto-merged PRs (`queued_auto`) poll live PR state to confirm `MERGED` and
     run `gdd.py close` instead of re-entering the open-PR merge gate.
-  - `--dry-run` never mutates or persists terminal queue state.
+  - `--dry-run` skips remote/worktree mutations (`catchup_worktree`, marker comments,
+    merge, queue writes) while still executing local read-only gate/merge checks.
   - Queue file updates are lock-serialized and reconciled against the latest
     on-disk queue after each landing attempt so concurrent enqueues are never lost.
 """
@@ -55,8 +56,9 @@ import skill_config
 
 RAW_UNICODE_ESCAPE = re.compile(r"\\u[0-9a-fA-F]{4}")
 FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-TERMINAL_STATES = {"landed", "closed", "manual", "blocked", "failed"}
+TERMINAL_STATES = {"landed", "manual", "blocked", "failed"}
 VALID_OK_VERDICTS = {"MERGE-OK", "MERGE-QUEUED"}
+RETRYABLE_REASONS = {"checks pending", "no checks", "base behind"}
 DEFAULT_RETRY_INTERVAL_S = 300.0
 DEFAULT_POLL_INTERVAL_S = 30.0
 DEFAULT_STARVE_THRESHOLD = 3
@@ -93,6 +95,8 @@ class QueueEntry:
     state: str = "queued"
     queued_head: str | None = None
     marker_posted_head: str | None = None
+    last_evaluated_head: str | None = None
+    no_checks_grace_head: str | None = None
     pending_attempts: int = 0
     pending_since: float = 0.0
     blocked_attempts: int = 0
@@ -150,10 +154,7 @@ def queue_lock(path: Path, timeout: float = LOCK_WAIT_SECONDS):
     try:
         yield
     finally:
-        try:
-            lock_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        lock_path.unlink(missing_ok=True)
 
 
 def load_queue(path: Path) -> list[QueueEntry]:
@@ -174,10 +175,7 @@ def save_queue(path: Path, entries: list[QueueEntry]) -> None:
             handle.write(payload)
         os.replace(tmp, path)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        Path(tmp).unlink(missing_ok=True)
         raise
 
 
@@ -214,11 +212,7 @@ def validate_git_worktree(worktree: str) -> str:
     if rc != 0:
         detail = (err or out).strip() or f"exit {rc}"
         raise QueueError(f"worktree is not a valid git worktree ({worktree}): {detail}")
-    registered = [
-        line[len("worktree "):].strip()
-        for line in out.splitlines()
-        if line.startswith("worktree ")
-    ]
+    registered = [line[9:].strip() for line in out.splitlines() if line.startswith("worktree ")]
     target = _canonical_path(expanded)
     for candidate in registered:
         if _canonical_path(candidate) == target:
@@ -230,14 +224,9 @@ def validate_git_worktree(worktree: str) -> str:
 
 
 def _confirm_pr_merged(
-    entry: QueueEntry,
-    *,
-    delays: tuple[float, ...] = MERGE_CONFIRM_DELAYS_S,
+    entry: QueueEntry, *, delays: tuple[float, ...] = MERGE_CONFIRM_DELAYS_S
 ) -> tuple[bool, dict | None, str]:
-    """Re-query `gh pr view --json state,mergeCommit,headRefOid` with bounded backoff.
-
-    Returns (is_merged, payload, detail).
-    """
+    """Re-query `gh pr view` with bounded backoff; returns (is_merged, payload, detail)."""
     last_payload: dict | None = None
     last_detail = ""
     for delay in delays:
@@ -270,9 +259,7 @@ def _cleanup_merged_branch_and_worktree(entry: QueueEntry, merged_head: str) -> 
     (no `--force`), preserving any uncommitted work or post-merge local commits.
     """
     wt = Path(entry.worktree)
-    if not ((wt / ".git").is_file() or (wt / ".git").is_dir()):
-        return
-    if not merged_head:
+    if not merged_head or not (wt / ".git").exists():
         return
     rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
     if rc_h != 0 or head_out.strip() != merged_head:
@@ -280,16 +267,11 @@ def _cleanup_merged_branch_and_worktree(entry: QueueEntry, merged_head: str) -> 
     rc_b, b_out, _ = _run(["git", "-C", entry.worktree, "symbolic-ref", "--short", "HEAD"])
     branch = b_out.strip() if rc_b == 0 else ""
     if branch and branch != entry.base_branch:
-        # Pin remote ref deletion to `merged_head` so a remote branch that advanced
-        # after the merge (from another checkout) is never deleted.
+        # Pin remote ref deletion to merged_head so post-merge remote pushes are preserved.
         _run([
-            "git",
-            "-C",
-            entry.worktree,
-            "push",
+            "git", "-C", entry.worktree, "push",
             f"--force-with-lease=refs/heads/{branch}:{merged_head}",
-            entry.remote,
-            f":refs/heads/{branch}",
+            entry.remote, f":refs/heads/{branch}",
         ])
     # Only remove clean linked worktrees (where `.git` is a file pointing at the common gitdir),
     # never the primary checkout (where `.git` is a directory) and never with `--force` so
@@ -413,12 +395,7 @@ def gate_execution_context(worktree: str) -> str:
     return f"wt={_canonical_path(worktree)}|py={sys.version_info.major}.{sys.version_info.minor}|os={sys.platform}"
 
 
-def has_cached_gate_receipt(
-    entry: QueueEntry,
-    head_sha: str,
-    cfg_hash: str,
-    context: str,
-) -> bool:
+def has_cached_gate_receipt(entry: QueueEntry, head_sha: str, cfg_hash: str, context: str) -> bool:
     """True iff a passing local gate receipt is cached for the exact (head, config, context)."""
     return (
         entry.gate_receipt_head == head_sha
@@ -454,12 +431,8 @@ def validate_entry_preconditions(entry: QueueEntry) -> None:
 
 
 def select_next_entry(
-    entries: list[QueueEntry],
-    *,
-    now: float,
-    retry_interval: float,
-    starve_threshold: int,
-    no_progress_deadline: float = DEFAULT_NO_PROGRESS_DEADLINE_S,
+    entries: list[QueueEntry], *, now: float, retry_interval: float,
+    starve_threshold: int, no_progress_deadline: float = DEFAULT_NO_PROGRESS_DEADLINE_S,
 ) -> QueueEntry | None:
     """Pick the next eligible active entry, honoring close recovery and starvation hold.
 
@@ -474,15 +447,9 @@ def select_next_entry(
             continue
         return entry
     held = [
-        e
-        for e in active
-        if e.state in {"pending", "queued_auto"}
-        and e.pending_attempts >= starve_threshold
-        and (
-            no_progress_deadline <= 0
-            or not e.pending_since
-            or (now - e.pending_since) < no_progress_deadline
-        )
+        e for e in active
+        if e.state in {"pending", "queued_auto"} and e.pending_attempts >= starve_threshold
+        and (no_progress_deadline <= 0 or not e.pending_since or (now - e.pending_since) < no_progress_deadline)
     ]
     candidates = [held[0]] if held else [e for e in active if e.state != "close_pending"]
     for entry in candidates:
@@ -498,6 +465,9 @@ def classify_merge_check(rc: int, payload: dict | None, raw_out: str) -> tuple[s
     Outcomes: 'ok', 'pending', 'no_checks', 'base_behind', 'blocked', 'error'.
     Fail closed: rc == 0 requires a valid parsed JSON dict carrying an allowed
     verdict ('MERGE-OK' or 'MERGE-QUEUED'); missing or malformed JSON is 'error'.
+    Multi-reason sets where EVERY reason is retryable ('checks pending', 'no checks',
+    'base behind') stay retryable ('pending' if 'checks pending' is present, else
+    'base_behind' if 'base behind' is present, else 'no_checks').
     """
     if rc == 0:
         if not isinstance(payload, dict):
@@ -512,46 +482,26 @@ def classify_merge_check(rc: int, payload: dict | None, raw_out: str) -> tuple[s
         return "error", first
     reasons = [str(r) for r in (payload.get("reasons") or [])]
     reason_text = ", ".join(reasons) if reasons else str(payload.get("verdict") or "BLOCKED")
-    if reasons == ["checks pending"]:
-        return "pending", reason_text
-    if reasons == ["no checks"]:
+    if reasons and all(r in RETRYABLE_REASONS for r in reasons):
+        if "checks pending" in reasons:
+            return "pending", reason_text
+        if "base behind" in reasons:
+            return "base_behind", reason_text
         return "no_checks", reason_text
-    if reasons == ["base behind"]:
-        return "base_behind", reason_text
     return "blocked", reason_text
 
 
-def _close_merged_pr(
-    entry: QueueEntry,
-    head_sha: str,
-    merge_oid: str,
-    *,
-    cleanup: bool = True,
-) -> tuple[str, str]:
+def _close_merged_pr(entry: QueueEntry, head_sha: str, merge_oid: str, *, cleanup: bool = True) -> tuple[str, str]:
     entry.merge_commit = merge_oid
     entry.merged_head = head_sha
-    rc_c, c_out, c_err = _run(
-        [
-            sys.executable,
-            "-B",
-            str(SCRIPT_DIR / "gdd.py"),
-            "close",
-            "--repo",
-            entry.worktree,
-            "--goal",
-            entry.goal,
-            "--pr",
-            str(entry.pr),
-            "--head",
-            head_sha,
-        ],
-        cwd=entry.worktree,
-    )
+    close_cmd = [
+        sys.executable, "-B", str(SCRIPT_DIR / "gdd.py"), "close",
+        "--repo", entry.worktree, "--goal", entry.goal,
+        "--pr", str(entry.pr), "--head", head_sha,
+    ]
+    rc_c, c_out, c_err = _run(close_cmd, cwd=entry.worktree)
     if rc_c != 0:
-        return (
-            "close_pending",
-            f"merged {merge_oid[:12]} but gdd close failed: {(c_err or c_out).strip()}",
-        )
+        return "close_pending", f"merged {merge_oid[:12]} but gdd close failed: {(c_err or c_out).strip()}"
     if cleanup:
         _cleanup_merged_branch_and_worktree(entry, head_sha)
     return "landed", f"merged {merge_oid[:12]}"
@@ -560,14 +510,7 @@ def _close_merged_pr(
 def _poll_auto_merge(entry: QueueEntry, *, dry_run: bool = False) -> tuple[str, str]:
     """Confirm completion of a previously queued auto-merge without re-entering the open-PR gate."""
     rc_v, v_out, v_err = _run(
-        [
-            "gh",
-            "pr",
-            "view",
-            str(entry.pr),
-            "--json",
-            "state,headRefOid,mergeCommit,autoMergeRequest",
-        ],
+        ["gh", "pr", "view", str(entry.pr), "--json", "state,headRefOid,mergeCommit,autoMergeRequest"],
         cwd=entry.worktree,
     )
     if rc_v != 0:
@@ -597,6 +540,91 @@ def _poll_auto_merge(entry: QueueEntry, *, dry_run: bool = False) -> tuple[str, 
     return "manual", f"auto-merge request cleared while PR #{entry.pr} is still open"
 
 
+def _gate_and_check(
+    entry: QueueEntry,
+    head_sha: str,
+    *,
+    dry_run: bool,
+    auto_merge: bool,
+    allowed_review_authors: list[str] | None,
+) -> tuple[str, str]:
+    """Verify review head binding, run/reuse local gates, and run pr-merge-check.py."""
+    if entry.report and entry.model and entry.provider:
+        if entry.reviewed_head != head_sha:
+            return (
+                "manual",
+                f"HEAD {head_sha[:12]} differs from reviewed_head {(entry.reviewed_head or '')[:12]}; rerun review",
+            )
+        if not dry_run and entry.marker_posted_head != head_sha:
+            with tempfile.NamedTemporaryFile(
+                mode="w", prefix=f"gdd-marker-{entry.pr}-", suffix=".md", delete=False
+            ) as tmp:
+                marker_file = tmp.name
+            try:
+                ev_cmd = [
+                    sys.executable, "-B", str(SCRIPT_DIR / "review-evidence.py"),
+                    "--report", entry.report, "--head", head_sha,
+                    "--model", entry.model, "--provider", entry.provider,
+                    "--findings", "true" if entry.findings else "false",
+                    "--output", marker_file,
+                ]
+                rc_ev, ev_out, ev_err = _run(ev_cmd)
+                if rc_ev != 0:
+                    return "failed", f"review-evidence failed: {(ev_err or ev_out).strip()}"
+                rc_cm, cm_out, cm_err = _run(
+                    ["gh", "pr", "comment", str(entry.pr), "--body-file", marker_file],
+                    cwd=entry.worktree,
+                )
+                if rc_cm != 0:
+                    return "failed", f"gh pr comment failed: {(cm_err or cm_out).strip()}"
+                entry.marker_posted_head = head_sha
+            finally:
+                Path(marker_file).unlink(missing_ok=True)
+
+    gates_rc: int | None
+    if entry.gates:
+        cfg_hash = gate_config_hash(entry.gates)
+        ctx = gate_execution_context(entry.worktree)
+        if has_cached_gate_receipt(entry, head_sha, cfg_hash, ctx):
+            gates_rc = 0
+        else:
+            gates_rc, gate_detail = run_local_gates(entry.worktree, entry.gates)
+            if gates_rc != 0:
+                return "blocked", gate_detail
+            if not dry_run:
+                entry.gate_receipt_head = head_sha
+                entry.gate_receipt_config_hash = cfg_hash
+                entry.gate_receipt_context = ctx
+    elif entry.verified_head == head_sha and entry.gates_rc is not None:
+        gates_rc = entry.gates_rc
+    else:
+        return (
+            "manual",
+            f"no local gate commands or verified gate result for HEAD {head_sha[:12]}",
+        )
+
+    gate_cmd = [
+        sys.executable, "-B", str(SCRIPT_DIR / "pr-merge-check.py"), str(entry.pr),
+        "--repo", entry.worktree, "--verified-head", head_sha,
+        "--gates-rc", str(gates_rc), "--json",
+    ]
+    if entry.allow_no_machine_review:
+        gate_cmd.append("--allow-no-machine-review")
+    if auto_merge and not dry_run:
+        gate_cmd.append("--auto")
+    for author in allowed_review_authors or []:
+        gate_cmd.extend(["--allowed-review-authors", author])
+
+    rc_gate, gate_out, gate_err = _run(gate_cmd, cwd=entry.worktree)
+    payload = None
+    if gate_out.strip():
+        try:
+            payload = json.loads(gate_out)
+        except ValueError:
+            payload = None
+    return classify_merge_check(rc_gate, payload, gate_err or gate_out)
+
+
 def attempt_land_entry(
     entry: QueueEntry,
     *,
@@ -620,223 +648,44 @@ def attempt_land_entry(
             return "dry_run", f"dry-run close_pending retry for {merge_oid[:12]}"
         rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
         local_head = head_out.strip() if rc_h == 0 else ""
-        return _close_merged_pr(
-            entry,
-            recorded_head or local_head,
-            merge_oid,
-            cleanup=bool(recorded_head and local_head == recorded_head),
-        )
+        return _close_merged_pr(entry, recorded_head or local_head, merge_oid, cleanup=bool(recorded_head and local_head == recorded_head))
 
-    if dry_run:
-        # Strict read-only plan path: never fetch/merge/push, comment, or mutate worktree/remote.
-        rc, head_out, err = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
-        if rc != 0:
-            return "failed", f"git rev-parse HEAD failed: {err.strip()}"
-        head_sha = head_out.strip()
-        if entry.report and entry.model and entry.provider and entry.reviewed_head != head_sha:
-            return (
-                "manual",
-                f"HEAD {head_sha[:12]} differs from reviewed_head {(entry.reviewed_head or '')[:12]}; rerun review",
-            )
-        gates_rc_dry: int | None
-        if entry.gates:
-            cfg_hash = gate_config_hash(entry.gates)
-            ctx = gate_execution_context(entry.worktree)
-            if has_cached_gate_receipt(entry, head_sha, cfg_hash, ctx):
-                gates_rc_dry = 0
-            else:
-                gates_rc_dry, gate_detail = run_local_gates(entry.worktree, entry.gates)
-                if gates_rc_dry != 0:
-                    return "blocked", gate_detail
-        elif entry.verified_head == head_sha and entry.gates_rc is not None:
-            gates_rc_dry = entry.gates_rc
-        else:
-            return (
-                "manual",
-                f"no local gate commands or verified gate result for HEAD {head_sha[:12]}",
-            )
-        dry_gate_cmd = [
-            sys.executable,
-            "-B",
-            str(SCRIPT_DIR / "pr-merge-check.py"),
-            str(entry.pr),
-            "--repo",
-            entry.worktree,
-            "--verified-head",
-            head_sha,
-            "--gates-rc",
-            str(gates_rc_dry),
-            "--json",
-        ]
-        if entry.allow_no_machine_review:
-            dry_gate_cmd.append("--allow-no-machine-review")
-        for author in allowed_review_authors or []:
-            dry_gate_cmd.extend(["--allowed-review-authors", author])
-        rc_gate, gate_out, gate_err = _run(dry_gate_cmd, cwd=entry.worktree)
-        payload = None
-        if gate_out.strip():
-            try:
-                payload = json.loads(gate_out)
-            except ValueError:
-                payload = None
-        outcome, reason = classify_merge_check(rc_gate, payload, gate_err or gate_out)
-        if outcome in {"pending", "no_checks", "base_behind"}:
-            return outcome, reason
-        if outcome == "blocked":
-            return "blocked", reason
-        if outcome != "ok":
-            return "failed", reason
-        return "dry_run", f"dry-run {reason} at {head_sha[:12]}"
-
-    status, detail = catchup_worktree(entry.worktree, entry.remote, entry.base_branch)
-    if status == "manual":
-        # A PR that already merged on GitHub can look like a conflict or own-diff change
-        # when catching up against the updated base branch; reconcile before escalating.
-        merged, view, _ = _confirm_pr_merged(entry, delays=(0.0, 1.0))
-        if merged and isinstance(view, dict):
-            rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
-            local_head = head_out.strip() if rc_h == 0 else ""
-            merged_head = view.get("headRefOid") or ""
-            merge_oid = (view.get("mergeCommit") or {}).get("oid") or ""
-            if merged_head and local_head and local_head != merged_head:
-                return (
-                    "manual",
-                    f"PR #{entry.pr} merged at {merged_head[:12]}, but local worktree HEAD is "
-                    f"{local_head[:12]}; preserving worktree and branch",
-                )
-            recorded_head = merged_head or local_head or (entry.reviewed_head or "")
-            return _close_merged_pr(
-                entry,
-                recorded_head,
-                merge_oid,
-                cleanup=bool(merged_head and local_head == merged_head),
-            )
-        return "manual", detail
+    if not dry_run:
+        status, detail = catchup_worktree(entry.worktree, entry.remote, entry.base_branch)
+        if status == "manual":
+            merged, view, _ = _confirm_pr_merged(entry, delays=(0.0, 1.0))
+            if merged and isinstance(view, dict):
+                rc_h, head_out, _ = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
+                local_head = head_out.strip() if rc_h == 0 else ""
+                merged_head, merge_oid = view.get("headRefOid") or "", (view.get("mergeCommit") or {}).get("oid") or ""
+                if merged_head and local_head and local_head != merged_head:
+                    return "manual", f"PR #{entry.pr} merged at {merged_head[:12]}, but local worktree HEAD is {local_head[:12]}; preserving worktree and branch"
+                return _close_merged_pr(entry, merged_head or local_head or (entry.reviewed_head or ""), merge_oid, cleanup=bool(merged_head and local_head == merged_head))
+            return "manual", detail
 
     rc, head_out, err = _run(["git", "-C", entry.worktree, "rev-parse", "HEAD"])
     if rc != 0:
         return "failed", f"git rev-parse HEAD failed: {err.strip()}"
     head_sha = head_out.strip()
+    if not dry_run and entry.last_evaluated_head != head_sha:
+        entry.last_evaluated_head = head_sha
+        entry.pending_since = 0.0
+        entry.no_checks_grace_head = None
 
-    # Bind review evidence strictly to reviewed_head: never stamp an old report onto a new HEAD.
-    if entry.report and entry.model and entry.provider:
-        if entry.reviewed_head != head_sha:
-            return (
-                "manual",
-                f"HEAD {head_sha[:12]} differs from reviewed_head {(entry.reviewed_head or '')[:12]}; rerun review",
-            )
-        if entry.marker_posted_head != head_sha:
-            with tempfile.NamedTemporaryFile(
-                mode="w", prefix=f"gdd-marker-{entry.pr}-", suffix=".md", delete=False
-            ) as tmp:
-                marker_file = tmp.name
-            try:
-                rc_ev, ev_out, ev_err = _run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(SCRIPT_DIR / "review-evidence.py"),
-                        "--report",
-                        entry.report,
-                        "--head",
-                        head_sha,
-                        "--model",
-                        entry.model,
-                        "--provider",
-                        entry.provider,
-                        "--findings",
-                        "true" if entry.findings else "false",
-                        "--output",
-                        marker_file,
-                    ]
-                )
-                if rc_ev != 0:
-                    return "failed", f"review-evidence failed: {(ev_err or ev_out).strip()}"
-                rc_cm, cm_out, cm_err = _run(
-                    ["gh", "pr", "comment", str(entry.pr), "--body-file", marker_file],
-                    cwd=entry.worktree,
-                )
-                if rc_cm != 0:
-                    return "failed", f"gh pr comment failed: {(cm_err or cm_out).strip()}"
-                entry.marker_posted_head = head_sha
-            finally:
-                try:
-                    os.unlink(marker_file)
-                except OSError:
-                    pass
-
-    # Local gates must be executed on the exact HEAD or match pre-verified evidence for that HEAD.
-    gates_rc: int | None
-    if entry.gates:
-        cfg_hash = gate_config_hash(entry.gates)
-        ctx = gate_execution_context(entry.worktree)
-        if has_cached_gate_receipt(entry, head_sha, cfg_hash, ctx):
-            gates_rc = 0
-        else:
-            gates_rc, gate_detail = run_local_gates(entry.worktree, entry.gates)
-            if gates_rc != 0:
-                return "blocked", gate_detail
-            entry.gate_receipt_head = head_sha
-            entry.gate_receipt_config_hash = cfg_hash
-            entry.gate_receipt_context = ctx
-    elif entry.verified_head == head_sha and entry.gates_rc is not None:
-        gates_rc = entry.gates_rc
-    else:
-        return (
-            "manual",
-            f"no local gate commands or verified gate result for HEAD {head_sha[:12]}",
-        )
-
-    gate_cmd = [
-        sys.executable,
-        "-B",
-        str(SCRIPT_DIR / "pr-merge-check.py"),
-        str(entry.pr),
-        "--repo",
-        entry.worktree,
-        "--verified-head",
-        head_sha,
-        "--gates-rc",
-        str(gates_rc),
-        "--json",
-    ]
-    if entry.allow_no_machine_review:
-        gate_cmd.append("--allow-no-machine-review")
-    if auto_merge:
-        gate_cmd.append("--auto")
-    for author in allowed_review_authors or []:
-        gate_cmd.extend(["--allowed-review-authors", author])
-
-    rc_gate, gate_out, gate_err = _run(gate_cmd, cwd=entry.worktree)
-    payload = None
-    if gate_out.strip():
-        try:
-            payload = json.loads(gate_out)
-        except ValueError:
-            payload = None
-    outcome, reason = classify_merge_check(rc_gate, payload, gate_err or gate_out)
-    if outcome in {"pending", "no_checks", "base_behind"}:
+    outcome, reason = _gate_and_check(entry, head_sha, dry_run=dry_run, auto_merge=auto_merge, allowed_review_authors=allowed_review_authors)
+    if outcome in {"pending", "no_checks", "base_behind", "blocked", "manual"}:
         return outcome, reason
-    if outcome == "blocked":
-        return "blocked", reason
     if outcome != "ok":
         return "failed", reason
+    if dry_run:
+        return "dry_run", f"dry-run {reason} at {head_sha[:12]}"
 
     if auto_merge and reason == "MERGE-QUEUED":
         entry.queued_head = head_sha
         return "queued_auto", f"auto-merge queued at {head_sha[:12]}"
 
     rc_m, m_out, m_err = _run(
-        [
-            "gh",
-            "pr",
-            "merge",
-            str(entry.pr),
-            "--squash",
-            "--delete-branch",
-            "--match-head-commit",
-            head_sha,
-        ],
+        ["gh", "pr", "merge", str(entry.pr), "--squash", "--delete-branch", "--match-head-commit", head_sha],
         cwd=entry.worktree,
     )
     # GitHub can commit the squash merge yet still return an error or transiently report
@@ -879,6 +728,7 @@ def process_one_cycle(
     if entry is None:
         return None, "idle", False
 
+    prev_head = entry.last_evaluated_head
     try:
         outcome, detail = attempter(entry, **attempt_kwargs)
     except QueueError as exc:
@@ -887,6 +737,7 @@ def process_one_cycle(
     if outcome == "dry_run" or attempt_kwargs.get("dry_run"):
         return entry, f"DRY-RUN #{entry.pr} ({outcome}: {detail})", False
 
+    head_changed = bool(entry.last_evaluated_head and entry.last_evaluated_head != prev_head)
     entry.last_attempt_at = now
     entry.updated_at = now_iso()
     entry.last_reason = detail
@@ -894,8 +745,15 @@ def process_one_cycle(
         entry.state = "landed"
         return entry, f"LANDED #{entry.pr} ({detail})", True
     if outcome == "close_pending":
-        entry.state = "close_pending"
         entry.close_attempts += 1
+        if entry.close_attempts >= max_blocked_attempts:
+            entry.state = "failed"
+            return (
+                entry,
+                f"FAILED #{entry.pr} (close_pending exhausted after {entry.close_attempts} attempts: {detail})",
+                True,
+            )
+        entry.state = "close_pending"
         return entry, f"CLOSE-PENDING #{entry.pr} (attempt {entry.close_attempts}: {detail})", True
     if outcome == "queued_auto":
         entry.state = "queued_auto"
@@ -910,48 +768,32 @@ def process_one_cycle(
         if not entry.pending_since:
             entry.pending_since = now
         entry.pending_attempts += 1
-        if no_progress_deadline > 0 and (now - entry.pending_since) >= no_progress_deadline:
-            entry.state = "blocked"
-            return (
-                entry,
-                f"BLOCKED #{entry.pr} (no-progress deadline {int(no_progress_deadline)}s exceeded: {detail})",
-                True,
-            )
         entry.state = "pending"
+        if no_progress_deadline > 0 and (now - entry.pending_since) >= no_progress_deadline:
+            return (
+                entry,
+                f"RETRY #{entry.pr} (pending {entry.pending_attempts}, lane hold released after {int(no_progress_deadline)}s: {detail})",
+                True,
+            )
         return entry, f"RETRY #{entry.pr} (pending {entry.pending_attempts}: {detail})", True
-    if outcome in {"no_checks", "base_behind"}:
-        # Non-pending retryable preconditions never increment pending_attempts or claim
-        # the exclusive starvation hold; they escalate under max_blocked_attempts.
+    if outcome in {"no_checks", "base_behind", "blocked"}:
+        # Grace pass for `no_checks` immediately after HEAD changed (GitHub check registration lag).
+        if (
+            outcome == "no_checks"
+            and head_changed
+            and entry.no_checks_grace_head != entry.last_evaluated_head
+        ):
+            entry.no_checks_grace_head = entry.last_evaluated_head
+            entry.state = "queued"
+            return entry, f"RETRY #{entry.pr} (no_checks grace after head change: {detail})", True
+        # Non-pending retryable preconditions and hard blocks share blocked_attempts escalation
+        # without ever incrementing pending_attempts or claiming the starvation hold.
         entry.blocked_attempts += 1
         if entry.blocked_attempts >= max_blocked_attempts:
             entry.state = "blocked"
-            return (
-                entry,
-                f"BLOCKED #{entry.pr} (escalated after {entry.blocked_attempts} attempts: {detail})",
-                True,
-            )
+            return entry, f"BLOCKED #{entry.pr} (escalated after {entry.blocked_attempts} attempts: {detail})", True
         entry.state = "queued"
-        return (
-            entry,
-            f"RETRY #{entry.pr} ({outcome} {entry.blocked_attempts}/{max_blocked_attempts}: {detail})",
-            True,
-        )
-    if outcome == "blocked":
-        # Never reset retry counters on BLOCKED: escalate once max_blocked_attempts is reached.
-        entry.blocked_attempts += 1
-        if entry.blocked_attempts >= max_blocked_attempts:
-            entry.state = "blocked"
-            return (
-                entry,
-                f"BLOCKED #{entry.pr} (escalated after {entry.blocked_attempts} attempts: {detail})",
-                True,
-            )
-        entry.state = "queued"
-        return (
-            entry,
-            f"RETRY #{entry.pr} (blocked {entry.blocked_attempts}/{max_blocked_attempts}: {detail})",
-            True,
-        )
+        return entry, f"RETRY #{entry.pr} ({outcome} {entry.blocked_attempts}/{max_blocked_attempts}: {detail})", True
     entry.state = "failed"
     return entry, f"FAILED #{entry.pr}: {detail}", True
 

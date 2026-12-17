@@ -7,9 +7,9 @@
 
 Verifies that a candidate branch is eligible for expensive acceptance/Bind execution
 before any acceptance runner starts:
-  1. 0 open findings (from a supplied stage-result/findings JSON, or explicit --open-findings 0).
-  2. Clean working tree with no active GDD writer lock in the repo/worktree.
-  3. Fast gates passing (executed on HEAD unless skipped via --no-fast-gates when none configured).
+  1. 0 open findings (requires explicit --findings-file or --open-findings <n>; never defaults to 0).
+  2. Clean working tree (verified both before AND after fast gates) with no active GDD writer lock.
+  3. Non-empty fast gates passing (defaults to configured GDD_GATES; requires explicit --no-fast-gates to skip).
   4. HEAD up to date with base (remote/<base> is an ancestor of HEAD).
 
 Also emits status-free, immutable out-of-branch JSON receipts under
@@ -68,13 +68,15 @@ def default_receipt_dir() -> Path:
 
 
 def count_open_findings(findings_file: str | Path | None, explicit_count: int | None) -> tuple[int, str]:
-    """Return (open_findings_count, source_detail). Fail closed on invalid files."""
+    """Return (open_findings_count, source_detail). Fail closed on invalid files or missing evidence."""
     if explicit_count is not None:
         if explicit_count < 0:
             raise FreezeError(f"--open-findings must be >= 0, got {explicit_count}")
         return explicit_count, "flag"
     if findings_file is None:
-        return 0, "default(0)"
+        raise FreezeError(
+            "review findings evidence is required: pass --findings-file <json> or explicit --open-findings <n>"
+        )
     path = Path(findings_file)
     if not path.is_file():
         raise FreezeError(f"findings file not found: {findings_file}")
@@ -160,6 +162,7 @@ def evaluate_freeze(
     findings_file: str | Path | None = None,
     open_findings: int | None = None,
     fast_gates: list[str] | None = None,
+    no_fast_gates: bool = False,
     remote: str = "origin",
     base_branch: str | None = None,
     fetch: bool = True,
@@ -199,18 +202,37 @@ def evaluate_freeze(
     if not up_to_date:
         reasons.append(base_detail)
 
-    # 4. Fast gates passing (only run if provided, or pass trivially when none given)
-    gates_list = [g for g in (fast_gates or []) if g.strip()]
-    gates_ok, gate_records = run_fast_gates(repo_real, gates_list)
-    if not gates_ok:
-        failed = [r["command"] for r in gate_records if r["exit_code"] != 0]
-        reasons.append(f"fast gate failed: {', '.join(failed)}")
+    # 4. Fast gates passing (require non-empty gates unless explicit --no-fast-gates)
+    if no_fast_gates:
+        gates_list: list[str] = []
+        gates_ok, gate_records = True, []
+    else:
+        resolved_gates = (
+            list(fast_gates) if fast_gates is not None else gdd_plan.configured_gates(repo=repo_real)
+        )
+        gates_list = [g for g in resolved_gates if g.strip()]
+        if not gates_list:
+            gates_ok, gate_records = False, []
+            reasons.append(
+                "no fast gates configured (pass --fast-gate <cmd>, configure GDD_GATES, or pass --no-fast-gates)"
+            )
+        else:
+            gates_ok, gate_records = run_fast_gates(repo_real, gates_list)
+            if not gates_ok:
+                failed = [r["command"] for r in gate_records if r["exit_code"] != 0]
+                reasons.append(f"fast gate failed: {', '.join(failed)}")
 
-    # Confirm HEAD did not move while fast gates ran
+    # Confirm HEAD did not move and worktree remained clean while fast gates ran
+    post_clean = clean
+    post_dirty_paths = list(dirty_paths)
     if head_sha and gates_list:
         rc_post, post_out, _ = _run(["git", "-C", repo_real, "rev-parse", "HEAD"])
         if rc_post == 0 and post_out.strip() != head_sha:
             reasons.append(f"HEAD moved during fast gates ({head_sha[:12]} -> {post_out.strip()[:12]})")
+        post_clean, post_dirty_paths = check_clean_worktree(repo_real)
+        if not post_clean:
+            reasons.append(f"worktree dirtied during fast gates ({len(post_dirty_paths)} path(s))")
+    clean_overall = clean and post_clean
 
     frozen = len(reasons) == 0
     return {
@@ -222,10 +244,13 @@ def evaluate_freeze(
         "frozen": frozen,
         "checks": {
             "open_findings": {"pass": findings_ok, "count": open_count, "source": findings_src},
-            "clean_worktree": {"pass": clean, "dirty_paths": dirty_paths},
+            "clean_worktree": {
+                "pass": clean_overall,
+                "dirty_paths": post_dirty_paths if not post_clean else dirty_paths,
+            },
             "no_active_writer": {"pass": no_active_writer, "active_runs": active_names},
             "up_to_date_with_base": {"pass": up_to_date, "detail": base_detail},
-            "fast_gates": {"pass": gates_ok, "commands": gate_records},
+            "fast_gates": {"pass": gates_ok, "skipped": no_fast_gates, "commands": gate_records},
         },
         "reasons": reasons,
     }
@@ -239,6 +264,13 @@ def _path_inside(candidate: Path, root: Path) -> bool:
         return False
 
 
+def _git_toplevel(repo: str | Path) -> Path:
+    rc, out, _ = _run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"])
+    if rc == 0 and out.strip():
+        return Path(os.path.realpath(out.strip()))
+    return Path(os.path.realpath(str(repo)))
+
+
 def write_immutable_receipt(
     receipt: dict,
     *,
@@ -248,15 +280,15 @@ def write_immutable_receipt(
 ) -> Path:
     """Write a status-free, content-addressed JSON receipt OUTSIDE the git working tree.
 
-    Refuses to write inside `repo` so receipts never couple into code commits or
+    Refuses to write inside the git worktree root so receipts never couple into code commits or
     invalidate commit SHAs.
     """
     out_dir = Path(os.path.abspath(os.path.expanduser(str(receipt_dir)))) if receipt_dir else default_receipt_dir()
     if repo is not None:
-        repo_path = Path(os.path.realpath(str(repo)))
-        if _path_inside(out_dir, repo_path):
+        toplevel = _git_toplevel(repo)
+        if _path_inside(out_dir, toplevel):
             raise FreezeError(
-                f"receipt directory {out_dir} must be outside git working tree {repo_path} "
+                f"receipt directory {out_dir} must be outside git working tree {toplevel} "
                 "(status-free receipts are out-of-branch artifacts)"
             )
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -288,45 +320,56 @@ def write_immutable_receipt(
     return target
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_freeze_arguments(parser: argparse.ArgumentParser) -> None:
+    """Attach the shared freeze CLI flags to `parser` (used by both freeze_gate.py and gdd.py freeze)."""
     parser.add_argument("--repo", required=True, help="git repository/worktree path")
     parser.add_argument("--goal", default="", help="goal identifier")
     parser.add_argument("--findings-file", default=None, help="JSON file with open_findings or findings[]")
     parser.add_argument("--open-findings", type=int, default=None, help="explicit open findings count")
-    parser.add_argument("--fast-gate", action="append", default=None, help="fast gate command to run (repeatable)")
+    parser.add_argument(
+        "--fast-gate",
+        action="append",
+        default=None,
+        help="fast gate command (repeatable; defaults to configured GDD_GATES unless --no-fast-gates)",
+    )
+    parser.add_argument(
+        "--no-fast-gates",
+        action="store_true",
+        help="explicitly opt out of fast gate execution (recorded in receipt)",
+    )
     parser.add_argument("--remote", default="origin", help="git remote name (default: origin)")
     parser.add_argument("--base-branch", default=None, help="base branch name (default: repo base)")
     parser.add_argument("--no-fetch", action="store_true", help="skip git fetch before ancestry check")
     parser.add_argument("--write-receipt", action="store_true", help="persist immutable JSON receipt out-of-branch")
     parser.add_argument("--receipt-dir", default=None, help="override out-of-branch receipt directory")
     parser.add_argument("--json", action="store_true", help="print JSON result")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_freeze_arguments(parser)
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    try:
-        result = evaluate_freeze(
-            args.repo,
-            goal=args.goal,
-            findings_file=args.findings_file,
-            open_findings=args.open_findings,
-            fast_gates=args.fast_gate,
-            remote=args.remote,
-            base_branch=args.base_branch,
-            fetch=not args.no_fetch,
+def run_freeze_cli(args: argparse.Namespace) -> int:
+    """Single shared CLI handler for both `gdd.py freeze` and standalone `freeze_gate.py`."""
+    result = evaluate_freeze(
+        args.repo,
+        goal=args.goal,
+        findings_file=args.findings_file,
+        open_findings=args.open_findings,
+        fast_gates=args.fast_gate,
+        no_fast_gates=bool(getattr(args, "no_fast_gates", False)),
+        remote=args.remote,
+        base_branch=args.base_branch,
+        fetch=not args.no_fetch,
+    )
+    receipt_path: Path | None = None
+    if args.write_receipt:
+        receipt_path = write_immutable_receipt(
+            result, repo=args.repo, receipt_dir=args.receipt_dir
         )
-        receipt_path: Path | None = None
-        if args.write_receipt:
-            receipt_path = write_immutable_receipt(
-                result, repo=args.repo, receipt_dir=args.receipt_dir
-            )
-            result["receipt_path"] = str(receipt_path)
-    except (FreezeError, skill_config.ConfigError, OSError, ValueError) as exc:
-        print(f"gdd-freeze: {exc}", file=sys.stderr)
-        return 2
-
+        result["receipt_path"] = str(receipt_path)
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
     else:
@@ -337,6 +380,15 @@ def main(argv: list[str] | None = None) -> int:
         if receipt_path is not None:
             print(f"receipt: {receipt_path}")
     return 0 if result["frozen"] else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return run_freeze_cli(args)
+    except (FreezeError, skill_config.ConfigError, OSError, ValueError) as exc:
+        print(f"gdd-freeze: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

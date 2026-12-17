@@ -70,6 +70,19 @@ class LandQueueOuterloopFixesTests(unittest.TestCase):
         self.assertEqual(lq.classify_merge_check(1, {"reasons": ["checks pending"]}, "")[0], "pending")
         self.assertEqual(lq.classify_merge_check(1, {"reasons": ["no checks"]}, "")[0], "no_checks")
         self.assertEqual(lq.classify_merge_check(1, {"reasons": ["base behind"]}, "")[0], "base_behind")
+        # Mixed retryable reasons stay retryable instead of hard blocked.
+        self.assertEqual(
+            lq.classify_merge_check(1, {"reasons": ["base behind", "checks pending"]}, "")[0],
+            "pending",
+        )
+        self.assertEqual(
+            lq.classify_merge_check(1, {"reasons": ["base behind", "no checks"]}, "")[0],
+            "base_behind",
+        )
+        self.assertEqual(
+            lq.classify_merge_check(1, {"reasons": ["checks pending", "marker unknown"]}, "")[0],
+            "blocked",
+        )
 
         # Repeated `no_checks` and `base_behind` must NOT increment pending_attempts or lock out e2.
         e1 = lq.QueueEntry(pr=101, worktree=str(self.wt), goal="g101")
@@ -105,6 +118,96 @@ class LandQueueOuterloopFixesTests(unittest.TestCase):
         self.assertEqual(e3.pending_attempts, 0)
         self.assertEqual(e3.blocked_attempts, 1)
 
+    def test_p2_close_pending_bounded_and_no_dead_closed_state(self) -> None:
+        self.assertNotIn("closed", lq.TERMINAL_STATES)
+        e = lq.QueueEntry(
+            pr=502,
+            worktree=str(self.wt),
+            goal="g502",
+            state="close_pending",
+            merge_commit=MERGE_OID,
+            merged_head=HEAD_A,
+            allow_no_machine_review=True,
+        )
+        for attempt in range(1, 3):
+            lq.process_one_cycle(
+                [e],
+                now=float(attempt * 400),
+                retry_interval=300.0,
+                starve_threshold=3,
+                max_blocked_attempts=3,
+                attempter=lambda _e, **_kw: ("close_pending", "ledger busy"),
+            )
+            self.assertEqual(e.state, "close_pending")
+            self.assertEqual(e.close_attempts, attempt)
+        # Third failure exhausts max_blocked_attempts and transitions to terminal failed.
+        _, line, _ = lq.process_one_cycle(
+            [e],
+            now=1200.0,
+            retry_interval=300.0,
+            starve_threshold=3,
+            max_blocked_attempts=3,
+            attempter=lambda _e, **_kw: ("close_pending", "ledger busy"),
+        )
+        self.assertEqual(e.state, "failed")
+        self.assertEqual(e.close_attempts, 3)
+        self.assertIn("exhausted", line)
+
+    def test_p2_pending_since_resets_on_head_change_and_no_checks_grace_after_head_change(self) -> None:
+        e = lq.QueueEntry(
+            pr=503,
+            worktree=str(self.wt),
+            goal="g503",
+            allow_no_machine_review=True,
+            gates=["pytest -q"],
+            last_evaluated_head=HEAD_A,
+            pending_since=100.0,
+            pending_attempts=3,
+        )
+        current_head = HEAD_B
+        merge_reasons = ["no checks"]
+
+        def fake_run(argv, cwd=None):
+            if argv[:3] == ["git", "-C", str(self.wt)] and argv[3:5] == ["rev-parse", "HEAD"]:
+                return 0, current_head + "\n", ""
+            if argv == ["pytest", "-q"]:
+                return 0, "ok", ""
+            if any("pr-merge-check.py" in str(a) for a in argv):
+                return 1, json.dumps({"reasons": merge_reasons}), ""
+            raise AssertionError(f"unexpected call: {argv}")
+
+        with (
+            mock.patch.object(lq, "catchup_worktree", return_value=("clean", "up to date")),
+            mock.patch.object(lq, "_run", side_effect=fake_run),
+        ):
+            # HEAD changed A -> B: pending_since resets, and first no_checks gets a grace pass (blocked_attempts stays 0).
+            _, msg1, _ = lq.process_one_cycle(
+                [e], now=5000.0, retry_interval=300.0, starve_threshold=3, max_blocked_attempts=3
+            )
+            self.assertEqual(e.last_evaluated_head, HEAD_B)
+            self.assertEqual(e.pending_since, 0.0)
+            self.assertEqual(e.blocked_attempts, 0)
+            self.assertIn("grace", msg1)
+
+            # Second no_checks on the same HEAD_B burns blocked_attempts.
+            lq.process_one_cycle(
+                [e], now=5500.0, retry_interval=300.0, starve_threshold=3, max_blocked_attempts=3
+            )
+            self.assertEqual(e.blocked_attempts, 1)
+
+            # Long pending CI beyond deadline releases lane hold without marking entry blocked.
+            merge_reasons[:] = ["checks pending"]
+            e.pending_since = 100.0
+            _, msg_long, _ = lq.process_one_cycle(
+                [e],
+                now=6000.0,
+                retry_interval=300.0,
+                starve_threshold=3,
+                max_blocked_attempts=3,
+                no_progress_deadline=1800.0,
+            )
+            self.assertEqual(e.state, "pending")
+            self.assertIn("lane hold released", msg_long)
     # Bug 2: Cache passing local gate receipts per (head_sha, gate_config_hash, context)
     def test_bug2_caches_local_gate_receipt_across_ci_poll_retries(self) -> None:
         e = lq.QueueEntry(
@@ -372,16 +475,59 @@ class FrozenBindPreGateTests(unittest.TestCase):
         with self.assertRaisesRegex(freeze_gate.FreezeError, "outside git working tree"):
             freeze_gate.write_immutable_receipt(res, repo=self.repo, receipt_dir=self.repo / "docs")
 
+        # Even when --repo points at a subdirectory, receipt check compares against git toplevel.
+        sub = self.repo / "sub"
+        sub.mkdir()
+        with self.assertRaisesRegex(freeze_gate.FreezeError, "outside git working tree"):
+            freeze_gate.write_immutable_receipt(res, repo=sub, receipt_dir=self.repo / "other")
+        sub.rmdir()
+
+    def test_frozen_fails_closed_without_findings_or_gates_and_rechecks_post_gate_dirt(self) -> None:
+        # 0. Missing both --findings-file and --open-findings fails closed (never defaults to 0).
+        with mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[]):
+            with self.assertRaisesRegex(freeze_gate.FreezeError, "review findings evidence is required"):
+                freeze_gate.evaluate_freeze(self.repo, no_fast_gates=True, fetch=False)
+
+        # 1. Empty fast gates without --no-fast-gates fails NOT-FROZEN.
+        with (
+            mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[]),
+            mock.patch.object(freeze_gate.gdd_plan, "configured_gates", return_value=[]),
+        ):
+            r_no_gates = freeze_gate.evaluate_freeze(self.repo, open_findings=0, fetch=False)
+        self.assertFalse(r_no_gates["frozen"])
+        self.assertFalse(r_no_gates["checks"]["fast_gates"]["pass"])
+        self.assertFalse(r_no_gates["checks"]["fast_gates"]["skipped"])
+
+        # 2. Explicit --no-fast-gates succeeds and records skipped=True in receipt.
+        with mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[]):
+            r_skip = freeze_gate.evaluate_freeze(
+                self.repo, open_findings=0, no_fast_gates=True, fetch=False
+            )
+        self.assertTrue(r_skip["frozen"], r_skip["reasons"])
+        self.assertTrue(r_skip["checks"]["fast_gates"]["skipped"])
+
+        # 3. Fast gate that creates an untracked file fails post-gate cleanliness check.
+        py_cmd = sys.executable.replace("\\", "/")
+        dirty_cmd = f"{py_cmd} -c \"open('gate_artifact.tmp', 'w').write('x')\""
+        with mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[]):
+            r_post_dirty = freeze_gate.evaluate_freeze(
+                self.repo, open_findings=0, fast_gates=[dirty_cmd], fetch=False
+            )
+        self.assertFalse(r_post_dirty["frozen"])
+        self.assertFalse(r_post_dirty["checks"]["clean_worktree"]["pass"])
+        self.assertTrue(any("dirtied during fast gates" in r for r in r_post_dirty["reasons"]))
+        (self.repo / "gate_artifact.tmp").unlink()
+
     def test_frozen_rejects_open_findings_dirty_tree_active_writer_behind_base_and_failed_gate(self) -> None:
         # 1. Open findings
         with mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[]):
-            r_find = freeze_gate.evaluate_freeze(self.repo, open_findings=2, fetch=False)
+            r_find = freeze_gate.evaluate_freeze(self.repo, open_findings=2, no_fast_gates=True, fetch=False)
         self.assertFalse(r_find["frozen"])
         self.assertFalse(r_find["checks"]["open_findings"]["pass"])
 
         # 2. Active writer lock
         with mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[("run-1", {})]):
-            r_lock = freeze_gate.evaluate_freeze(self.repo, open_findings=0, fetch=False)
+            r_lock = freeze_gate.evaluate_freeze(self.repo, open_findings=0, no_fast_gates=True, fetch=False)
         self.assertFalse(r_lock["frozen"])
         self.assertFalse(r_lock["checks"]["no_active_writer"]["pass"])
 
@@ -397,7 +543,7 @@ class FrozenBindPreGateTests(unittest.TestCase):
         # 4. Dirty worktree
         (self.repo / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
         with mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[]):
-            r_dirty = freeze_gate.evaluate_freeze(self.repo, open_findings=0, fetch=False)
+            r_dirty = freeze_gate.evaluate_freeze(self.repo, open_findings=0, no_fast_gates=True, fetch=False)
         self.assertFalse(r_dirty["frozen"])
         self.assertFalse(r_dirty["checks"]["clean_worktree"]["pass"])
         (self.repo / "dirty.txt").unlink()
@@ -411,7 +557,7 @@ class FrozenBindPreGateTests(unittest.TestCase):
         _git(self.repo, "update-ref", "refs/remotes/origin/main", new_main)
         _git(self.repo, "reset", "--hard", "-q", head_before)
         with mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[]):
-            r_behind = freeze_gate.evaluate_freeze(self.repo, open_findings=0, fetch=False)
+            r_behind = freeze_gate.evaluate_freeze(self.repo, open_findings=0, no_fast_gates=True, fetch=False)
         self.assertFalse(r_behind["frozen"])
         self.assertFalse(r_behind["checks"]["up_to_date_with_base"]["pass"])
 
@@ -425,6 +571,16 @@ class ProbeMandatePilotTests(unittest.TestCase):
             "@@ -1,2 +1,3 @@\n"
             " # Title\n"
             "+Added one prose line.\n"
+            "diff --git a/docs/configuration.md b/docs/configuration.md\n"
+            "--- a/docs/configuration.md\n"
+            "+++ b/docs/configuration.md\n"
+            "@@ -1,2 +1,3 @@\n"
+            "+Updated config documentation.\n"
+            "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n"
+            "--- a/pnpm-lock.yaml\n"
+            "+++ b/pnpm-lock.yaml\n"
+            "@@ -1,2 +1,3 @@\n"
+            "+lockfileVersion: '9.0'\n"
         )
         report = probe_mandate.select_probes_from_diff(diff)
         self.assertFalse(report["triggered"])
@@ -433,19 +589,41 @@ class ProbeMandatePilotTests(unittest.TestCase):
         self.assertEqual(probe_mandate.format_review_probe_block(report), "")
 
     def test_c1_c2_c6_triggers_and_review_injection(self) -> None:
-        # C1: PR #309 style assertion / fixture table modification in existing test file
+        # C1: Assertion modification in an existing test file
         diff_c1 = (
-            "diff --git a/daemon/internal/authority/cgroup_test.go b/daemon/internal/authority/cgroup_test.go\n"
-            "--- a/daemon/internal/authority/cgroup_test.go\n"
-            "+++ b/daemon/internal/authority/cgroup_test.go\n"
+            "diff --git a/pkg/policy/guard_test.go b/pkg/policy/guard_test.go\n"
+            "--- a/pkg/policy/guard_test.go\n"
+            "+++ b/pkg/policy/guard_test.go\n"
             "@@ -40,4 +40,5 @@\n"
             "-    assert.True(t, postCreateCheck(true, true))\n"
             "+    assert.True(t, postCreateCheck(true, false))\n"
             "+    assert.True(t, postCreateCheck(false, true))\n"
         )
-        rep_c1 = probe_mandate.select_probes_from_diff(diff_c1)
+        rep_c1 = probe_mandate.select_probes_from_diff(diff_c1, head_sha=HEAD_A)
         self.assertTrue(rep_c1["triggered"])
         self.assertEqual(rep_c1["triggered_classes"], ["C1"])
+
+        # C1 also triggers on fixture/golden oracle edits lacking assert/expect keywords
+        diff_fixture = (
+            "diff --git a/tests/fixtures/expected_verdict.json b/tests/fixtures/expected_verdict.json\n"
+            "--- a/tests/fixtures/expected_verdict.json\n"
+            "+++ b/tests/fixtures/expected_verdict.json\n"
+            "@@ -1,3 +1,3 @@\n"
+            '-  "allow": false\n'
+            '+  "allow": true\n'
+        )
+        self.assertEqual(probe_mandate.select_probes_from_diff(diff_fixture)["triggered_classes"], ["C1"])
+
+        # C1 triggers on table-driven test row modifications without assert keywords
+        diff_table = (
+            "diff --git a/pkg/policy/table_test.go b/pkg/policy/table_test.go\n"
+            "--- a/pkg/policy/table_test.go\n"
+            "+++ b/pkg/policy/table_test.go\n"
+            "@@ -10,3 +10,3 @@\n"
+            '-    {name: "dual-flag", input: "ab", code: 2},\n'
+            '+    {name: "single-flag", input: "a", code: 2},\n'
+        )
+        self.assertEqual(probe_mandate.select_probes_from_diff(diff_table)["triggered_classes"], ["C1"])
 
         # C2: parser / config / static guard change
         diff_c2 = (
@@ -458,11 +636,11 @@ class ProbeMandatePilotTests(unittest.TestCase):
         rep_c2 = probe_mandate.select_probes_from_diff(diff_c2)
         self.assertEqual(rep_c2["triggered_classes"], ["C2"])
 
-        # C6: queue / merge / runner state machine change
+        # C6: queue / merge / runner / state-machine change (both GDD and generic repos)
         diff_c6 = (
-            "diff --git a/skills/engineering/gdd/scripts/land-queue.py b/skills/engineering/gdd/scripts/land-queue.py\n"
-            "--- a/skills/engineering/gdd/scripts/land-queue.py\n"
-            "+++ b/skills/engineering/gdd/scripts/land-queue.py\n"
+            "diff --git a/src/service/merge_queue.py b/src/service/merge_queue.py\n"
+            "--- a/src/service/merge_queue.py\n"
+            "+++ b/src/service/merge_queue.py\n"
             "@@ -1,2 +1,3 @@\n"
             "+    entry.state = 'close_pending'\n"
         )
@@ -474,75 +652,123 @@ class ProbeMandatePilotTests(unittest.TestCase):
             rpath = Path(td) / "probe.json"
             rpath.write_text(json.dumps(rep_c1), encoding="utf-8")
             base_prompt = "# Review\n\nBody.\n"
-            injected = gdd_stage.inject_probe_report("review", base_prompt, str(rpath))
+            injected = gdd_stage.inject_probe_report(
+                "review", base_prompt, str(rpath), expected_head=HEAD_A
+            )
             self.assertIn("Diff-triggered probe mandate", injected)
             self.assertIn("C1", injected)
+            # Stale probe report (head_sha mismatch) is rejected fail-closed.
+            with self.assertRaisesRegex(ValueError, "does not match review head"):
+                gdd_stage.inject_probe_report(
+                    "review", base_prompt, str(rpath), expected_head=HEAD_B
+                )
             # Non-review stages remain byte-identical.
             self.assertEqual(gdd_stage.inject_probe_report("implement", base_prompt, str(rpath)), base_prompt)
 
             # Untriggered report leaves review prompt byte-identical (zero overhead).
             untrig = Path(td) / "untrig.json"
-            untrig.write_text(json.dumps({"triggered": False, "probes": []}), encoding="utf-8")
-            self.assertEqual(gdd_stage.inject_probe_report("review", base_prompt, str(untrig)), base_prompt)
+            untrig.write_text(
+                json.dumps({"triggered": False, "probes": [], "head_sha": HEAD_A}), encoding="utf-8"
+            )
+            self.assertEqual(
+                gdd_stage.inject_probe_report("review", base_prompt, str(untrig), expected_head=HEAD_A),
+                base_prompt,
+            )
 
-    def test_pr309_m8_missed_pin_regression_is_caught_by_c1_proof(self) -> None:
-        """Regression modeled on PR #309 M8:
-        Splitting (true, true) into two single-field inputs failed entry validation on the
-        new bytes, leaving the post-create `|| -> !=` mutant (M8) green on head (rc == 0)
-        even though 7 other mutants still passed. C1 mechanical proof must catch both the
-        invalid input precondition and the surviving M8 mutant.
+    def test_c1_mutant_proof_catches_missed_regression_pin_and_cli_verifies(self) -> None:
+        """Regression test for weakened assertion refactors:
+        Splitting a dual-flag pin (true, true) into two single-field inputs can fail entry
+        validation on the new bytes, leaving a predicate mutant green on head (rc == 0).
+        C1 mechanical proof and `--verify-c1` CLI must catch invalid preconditions,
+        non-assertion failure phases, and surviving mutants.
         """
-        # Case A: M8 kills base (rc=1) but survives on head (rc=0) -> caught as regression.
-        m8_regression = probe_mandate.evaluate_c1_mutant_proof(
-            guarantee="post-create cgroup authority check rejects mismatched dual flags",
+        # Case A: Mutant kills base (rc=1) but survives on head (rc=0) -> caught as regression.
+        regression = probe_mandate.evaluate_c1_mutant_proof(
+            guarantee="dual-flag policy guard rejects mismatched flags",
             valid_input_verified=True,
             base_normal_rc=0,
             base_mutant_rc=1,
             head_normal_rc=0,
             head_mutant_rc=0,
-            named_test_row="TestPostCreateAuthority/dual_flag_pin",
+            named_test_row="TestDualFlagPolicy/dual_flag_pin",
         )
-        self.assertFalse(m8_regression["passed"])
-        self.assertTrue(any("REGRESSION" in p for p in m8_regression["problems"]))
+        self.assertFalse(regression["passed"])
+        self.assertTrue(any("REGRESSION" in p for p in regression["problems"]))
 
         # Case B: Input rejected by Validate() before reaching mutated predicate -> rejected.
         invalid_precond = probe_mandate.evaluate_c1_mutant_proof(
-            guarantee="post-create cgroup authority check",
+            guarantee="dual-flag policy guard",
             valid_input_verified=False,
             base_normal_rc=0,
             base_mutant_rc=1,
             head_normal_rc=0,
             head_mutant_rc=1,
-            named_test_row="TestPostCreateAuthority/single_flag",
+            named_test_row="TestDualFlagPolicy/single_flag",
         )
         self.assertFalse(invalid_precond["passed"])
         self.assertTrue(any("entry precondition" in p for p in invalid_precond["problems"]))
 
         # Case C: Build/setup failure does NOT count as killing mutant.
         setup_fail = probe_mandate.evaluate_c1_mutant_proof(
-            guarantee="post-create cgroup authority check",
+            guarantee="dual-flag policy guard",
             valid_input_verified=True,
             base_normal_rc=0,
             base_mutant_rc=1,
             head_normal_rc=0,
             head_mutant_rc=1,
-            named_test_row="TestPostCreateAuthority/dual_flag_pin",
+            named_test_row="TestDualFlagPolicy/dual_flag_pin",
             failure_phase="setup",
         )
         self.assertFalse(setup_fail["passed"])
 
-        # Case D: Restored valid (true, true) pin kills M8 on both base and head at assertion phase.
-        m8_restored = probe_mandate.evaluate_c1_mutant_proof(
-            guarantee="post-create cgroup authority check rejects mismatched dual flags",
+        # Case D: Restored valid (true, true) pin kills mutant on both base and head at assertion phase.
+        restored = probe_mandate.evaluate_c1_mutant_proof(
+            guarantee="dual-flag policy guard rejects mismatched flags",
             valid_input_verified=True,
             base_normal_rc=0,
             base_mutant_rc=1,
             head_normal_rc=0,
             head_mutant_rc=1,
-            named_test_row="TestPostCreateAuthority/dual_flag_pin",
+            named_test_row="TestDualFlagPolicy/dual_flag_pin",
             failure_phase="assertion",
         )
-        self.assertTrue(m8_restored["passed"], m8_restored["problems"])
+        self.assertTrue(restored["passed"], restored["problems"])
+
+        # CLI --verify-c1 returns 0 on passing proof and 1 on failing proof.
+        with tempfile.TemporaryDirectory(prefix="hoa-c1-cli-") as td:
+            ok_file = Path(td) / "ok.json"
+            ok_file.write_text(json.dumps({
+                "guarantee": "dual-flag policy guard rejects mismatched flags",
+                "valid_input_verified": True,
+                "base_normal_rc": 0,
+                "base_mutant_rc": 1,
+                "head_normal_rc": 0,
+                "head_mutant_rc": 1,
+                "named_test_row": "TestDualFlagPolicy/dual_flag_pin",
+                "failure_phase": "assertion",
+            }), encoding="utf-8")
+            bad_file = Path(td) / "bad.json"
+            bad_file.write_text(json.dumps({
+                "guarantee": "dual-flag policy guard rejects mismatched flags",
+                "valid_input_verified": True,
+                "base_normal_rc": 0,
+                "base_mutant_rc": 1,
+                "head_normal_rc": 0,
+                "head_mutant_rc": 0,
+                "named_test_row": "TestDualFlagPolicy/dual_flag_pin",
+            }), encoding="utf-8")
+            self.assertEqual(probe_mandate.main(["--verify-c1", str(ok_file)]), 0)
+            self.assertEqual(probe_mandate.main(["--verify-c1", str(bad_file)]), 1)
+
+    def test_load_git_diff_uses_three_dot_merge_base_range(self) -> None:
+        with mock.patch.object(
+            probe_mandate.gdd_process,
+            "run",
+            return_value=subprocess.CompletedProcess(["git"], 0, stdout="", stderr=""),
+        ) as run_mock:
+            probe_mandate.load_git_diff("/tmp/repo", "origin/main", "HEAD")
+        argv = run_mock.call_args[0][0]
+        self.assertIn("origin/main...HEAD", argv)
 
 
 if __name__ == "__main__":
