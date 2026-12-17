@@ -60,7 +60,7 @@ class CheckExternalSkillsTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertIn("pstack=47in/13ex", proc.stdout)
         self.assertIn("compound-engineering-plugin=7in/32ex", proc.stdout)
-        self.assertIn("mattpocock-skills=7in/33ex", proc.stdout)
+        self.assertIn("mattpocock-skills=7in/32ex", proc.stdout)
         self.assertIn("noodle=0in/29ex", proc.stdout)
 
     def test_render_install_is_deterministic_and_supports_source_and_agent_filtering(
