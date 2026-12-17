@@ -506,6 +506,13 @@ class FrozenBindPreGateTests(unittest.TestCase):
         self.assertTrue(r_skip["frozen"], r_skip["reasons"])
         self.assertTrue(r_skip["checks"]["fast_gates"]["skipped"])
 
+        # 2b. Combining --no-fast-gates with --fast-gate is rejected as mutually exclusive.
+        with mock.patch.object(freeze_gate.gdd_launch, "active_runs", return_value=[]):
+            with self.assertRaisesRegex(freeze_gate.FreezeError, "cannot be combined"):
+                freeze_gate.evaluate_freeze(
+                    self.repo, open_findings=0, fast_gates=["true"], no_fast_gates=True, fetch=False
+                )
+
         # 3. Fast gate that creates an untracked file fails post-gate cleanliness check.
         py_cmd = sys.executable.replace("\\", "/")
         dirty_cmd = f"{py_cmd} -c \"open('gate_artifact.tmp', 'w').write('x')\""
@@ -756,9 +763,46 @@ class ProbeMandatePilotTests(unittest.TestCase):
                 "head_normal_rc": 0,
                 "head_mutant_rc": 0,
                 "named_test_row": "TestDualFlagPolicy/dual_flag_pin",
+                "failure_phase": "assertion",
             }), encoding="utf-8")
             self.assertEqual(probe_mandate.main(["--verify-c1", str(ok_file)]), 0)
             self.assertEqual(probe_mandate.main(["--verify-c1", str(bad_file)]), 1)
+
+    def test_verify_c1_proof_file_strict_types_and_required_failure_phase(self) -> None:
+        base_valid = {
+            "guarantee": "dual-flag policy guard rejects mismatched flags",
+            "valid_input_verified": True,
+            "base_normal_rc": 0,
+            "base_mutant_rc": 1,
+            "head_normal_rc": 0,
+            "head_mutant_rc": 1,
+            "named_test_row": "TestDualFlagPolicy/dual_flag_pin",
+            "failure_phase": "assertion",
+        }
+        with tempfile.TemporaryDirectory(prefix="hoa-c1-strict-") as td:
+            p = Path(td) / "proof.json"
+
+            # String "false" for valid_input_verified must NOT be coerced as truthy.
+            p.write_text(json.dumps({**base_valid, "valid_input_verified": "false"}), encoding="utf-8")
+            ok, results = probe_mandate.verify_c1_proof_file(p)
+            self.assertFalse(ok)
+            self.assertTrue(any("entry precondition" in msg for msg in results[0]["problems"]))
+            self.assertEqual(probe_mandate.main(["--verify-c1", str(p)]), 1)
+
+            # Missing failure_phase must NOT default to "assertion".
+            no_phase = {k: v for k, v in base_valid.items() if k != "failure_phase"}
+            p.write_text(json.dumps(no_phase), encoding="utf-8")
+            ok, results = probe_mandate.verify_c1_proof_file(p)
+            self.assertFalse(ok)
+            self.assertTrue(any("failure phase" in msg for msg in results[0]["problems"]))
+            self.assertEqual(probe_mandate.main(["--verify-c1", str(p)]), 1)
+
+            # Boolean or string *_rc fields must be rejected (ValueError / exit 2).
+            for bad_rc in (True, "0"):
+                p.write_text(json.dumps({**base_valid, "base_normal_rc": bad_rc}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "must be an int"):
+                    probe_mandate.verify_c1_proof_file(p)
+                self.assertEqual(probe_mandate.main(["--verify-c1", str(p)]), 2)
 
     def test_load_git_diff_uses_three_dot_merge_base_range(self) -> None:
         with mock.patch.object(

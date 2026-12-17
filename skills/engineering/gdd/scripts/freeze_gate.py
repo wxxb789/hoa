@@ -203,6 +203,8 @@ def evaluate_freeze(
         reasons.append(base_detail)
 
     # 4. Fast gates passing (require non-empty gates unless explicit --no-fast-gates)
+    if no_fast_gates and fast_gates:
+        raise FreezeError("--no-fast-gates cannot be combined with --fast-gate")
     if no_fast_gates:
         gates_list: list[str] = []
         gates_ok, gate_records = True, []

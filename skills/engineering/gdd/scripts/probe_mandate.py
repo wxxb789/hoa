@@ -383,25 +383,36 @@ def _resolve_git_sha(repo: str | Path, ref: str) -> str:
     return (proc.stdout or "").strip() or ref
 
 
+def _require_int_rc(item: dict, key: str) -> int:
+    if key not in item:
+        raise ValueError(f"missing required integer field {key!r}")
+    val = item[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"field {key!r} must be an int (not bool/str), got {val!r}")
+    return val
+
+
 def verify_c1_proof_file(path: str | Path) -> tuple[bool, list[dict]]:
     """Validate one C1 mutant proof JSON object or array via `evaluate_c1_mutant_proof`."""
     raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     items = raw if isinstance(raw, list) else [raw]
     if not items or not all(isinstance(item, dict) for item in items):
         raise ValueError(f"--verify-c1 expects a JSON object or non-empty array of objects: {path}")
-    results = [
-        evaluate_c1_mutant_proof(
-            guarantee=str(item.get("guarantee") or ""),
-            valid_input_verified=bool(item.get("valid_input_verified")),
-            base_normal_rc=int(item["base_normal_rc"]),
-            base_mutant_rc=int(item["base_mutant_rc"]),
-            head_normal_rc=int(item["head_normal_rc"]),
-            head_mutant_rc=int(item["head_mutant_rc"]),
-            named_test_row=str(item.get("named_test_row") or ""),
-            failure_phase=str(item.get("failure_phase") or "assertion"),
+    results = []
+    for item in items:
+        phase = item.get("failure_phase")
+        results.append(
+            evaluate_c1_mutant_proof(
+                guarantee=str(item.get("guarantee") or ""),
+                valid_input_verified=item.get("valid_input_verified") is True,
+                base_normal_rc=_require_int_rc(item, "base_normal_rc"),
+                base_mutant_rc=_require_int_rc(item, "base_mutant_rc"),
+                head_normal_rc=_require_int_rc(item, "head_normal_rc"),
+                head_mutant_rc=_require_int_rc(item, "head_mutant_rc"),
+                named_test_row=str(item.get("named_test_row") or ""),
+                failure_phase=phase if isinstance(phase, str) else "",
+            )
         )
-        for item in items
-    ]
     return all(r["passed"] for r in results), results
 
 
