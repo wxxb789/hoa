@@ -17,6 +17,9 @@ Pi 等 runtime，也可使用 [gdd 做 goal-driven delivery](docs/gdd.zh-CN.md)�
 2. **安装 skill 与 CLI。**`npx skills add wxxb789/hoa -g -s '*' -y` 安装全部通用
    skill（`-s <name>` 只装一个）；`uv tool install git+https://github.com/wxxb789/hoa`
    安装 `hoa` CLI（`uvx --from git+https://github.com/wxxb789/hoa hoa` 可免安装运行）。
+   接着一条命令安装 HOA 精选的外部 skill 依赖（`ce-*`、`mattpocock/skills`、`backnotprop/pstack`）：
+   `hoa deps install`（或 `uvx --from git+https://github.com/wxxb789/hoa hoa deps install`；
+   加 `--dry-run` 预览命令，用 `hoa deps status` 查看已装/缺失状态）。
 3. **配置一个决策模型。**设置 `HOA_DECISION_PROVIDER=openai`、`gemini` 或 `typesafe`，
    以及对应的 `OPENAI_API_KEY`、`GEMINI_API_KEY` 或 `TYPESAFE_API_KEY`；
    用 `hoa decide --check`（或
@@ -48,6 +51,38 @@ npx skills add wxxb789/hoa -g -s report-claim-audit
 源码树中通用 skill 位于 `skills/<category>/<name>/`，Hermes 专用 skill 扁平位于
 `hermes-skills/<name>/`；分类只是 checkout 的组织方式，安装仍保持扁平的
 `<skills-root>/<name>/` 布局，所有命令都按名称执行。
+
+### 外部 skill 依赖（`ce-*`、`mattpocock/skills`、`pstack`）
+
+HOA 的半自动（Semi-Auto）与全自动（Full-Auto GDD）工作流配合精选外部 skill 包使用，
+全部登记在 [`catalog/external-skills.yaml`](catalog/external-skills.yaml) 中（不 vendor 上游代码）：
+
+- **Compound Engineering（`EveryInc/compound-engineering-plugin`）**：`ce-code-review`、`ce-debug`、
+  `ce-optimize`、`ce-pov`、`ce-simplify-code`、`ce-babysit-pr`、`ce-resolve-pr-feedback`（Semi-Auto + Full-Auto GDD）。
+- **Matt Pocock（`mattpocock/skills`）**：`grilling`、`codebase-design`、`domain-modeling`、
+  `improve-codebase-architecture`、`wizard`、`perfect-docs`、`writing-for-agents`（Semi-Auto）。
+- **Poteto（`backnotprop/pstack`）**：工程原则集、`architect`、`arena`、`tdd`、
+  `interrogate`、`correct`、`sharpen`、`reframe` 与验证 skill 生成器（Semi-Auto + Full-Auto GDD）。
+
+一条命令自动安装全部精选外部依赖：
+
+```sh
+# 已安装 hoa CLI 时
+hoa deps list            # 分组查看外部 skill 包、收录理由与适用模式
+hoa deps status          # 检查当前 skills 目录中已安装与缺失的外部 skill
+hoa deps install         # 通过 npx skills add 自动安装全部精选外部依赖
+
+# 或免安装直接运行
+uvx --from git+https://github.com/wxxb789/hoa hoa deps install
+
+# 仅打印精确的手动 `npx skills add ...` 命令而不执行
+hoa deps install --dry-run
+```
+
+可用 `--source <name>` 指定单个包（如 `compound-engineering-plugin`、`mattpocock-skills`、
+`pstack`），用 `--agent <agent>` 指定 runtime，或用 `--project` 安装到当前项目。
+手动安装可直接运行 `hoa deps install --dry-run`（或
+`uv run --locked python .harness/checks/check_external_skills.py render-install`）输出的命令。
 
 ## 仓库内容
 
@@ -111,11 +146,12 @@ Codex、Claude Code、Pi、OpenCode、Omo 和 GitHub Copilot route 均隐藏。
 
 请从[参考库指南](docs/library.zh-CN.md)开始。
 
-### 外部参考子模块
+### 外部参考目录（`awesome-skills`）
 
-面向研究上游 agent、skill 和 harness 项目的读者：[`ref/`](ref/README.zh-CN.md)
-将外部仓库与值得学习的模式对应起来。所有子模块设为 `update = none`，任何克隆和安装都不会拉取它们；
-每日 workflow 把指针推进到上游默认分支最新提交。只在研究时以 depth 1 检出。
+面向研究上游 agent、skill 和 harness 项目的读者，精选外部参考目录（`catalog.yaml` 清单 +
+按需克隆/同步脚本 `scripts/sync.py`，不含 git 子模块）已迁移至独立配套仓库
+[`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills)，让 `wxxb789/hoa`
+保持轻量且无子模块噪声。
 
 ### 复盘、目标与计划
 

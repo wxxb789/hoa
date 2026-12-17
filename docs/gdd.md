@@ -13,6 +13,23 @@ For a written, bounded task handed to one external coding CLI, use
 Run it in an isolated worktree and verify the result independently; it needs
 no stage ledger, PR, merge gate, or merge.
 
+## External skill dependencies
+
+GDD's review, simplification, and quality-gate stages pair cleanly with HOA's curated
+external skill packs (`EveryInc/compound-engineering-plugin` `ce-*` and
+`backnotprop/pstack`, declared in [`catalog/external-skills.yaml`](../catalog/external-skills.yaml)).
+Install them alongside `gdd` in one command:
+
+```sh
+hoa deps install --source compound-engineering-plugin --source pstack
+# Or without installing hoa globally:
+uvx --from git+https://github.com/wxxb789/hoa hoa deps install --source compound-engineering-plugin --source pstack
+# Preview manual `npx skills add ...` commands:
+hoa deps install --source compound-engineering-plugin --source pstack --dry-run
+```
+
+Check installed vs missing external skills at any time with `hoa deps status`.
+
 ## Local-first headless runs
 
 The default transport is local headless: the bundled

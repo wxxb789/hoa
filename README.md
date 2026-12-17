@@ -19,6 +19,10 @@ with [`npx skills`](https://github.com/vercel-labs/skills), or use
    every general skill (`-s <name>` installs one). `uv tool install
    git+https://github.com/wxxb789/hoa` installs the `hoa` CLI
    (`uvx --from git+https://github.com/wxxb789/hoa hoa` runs it without installing).
+   Then install HOA's curated external skill dependencies (`ce-*`, `mattpocock/skills`,
+   `backnotprop/pstack`) in one command:
+   `hoa deps install` (or `uvx --from git+https://github.com/wxxb789/hoa hoa deps install`;
+   use `--dry-run` to preview commands and `hoa deps status` to check installed vs missing).
 3. **Configure one decision model.** Set `HOA_DECISION_PROVIDER=openai`, `gemini`, or
    `typesafe` and the matching `OPENAI_API_KEY`, `GEMINI_API_KEY`, or
    `TYPESAFE_API_KEY`; verify with `hoa decide --check` (or
@@ -51,6 +55,38 @@ Hermes operators can install `hermes-skills/` separately.
 In the source tree general skills live at `skills/<category>/<name>/` (and Hermes-only
 skills live flat at `hermes-skills/<name>/`); categories are a checkout convenience only —
 installs keep the flat `<skills-root>/<name>/` layout and every command stays name-based.
+
+### External skill dependencies (`ce-*`, `mattpocock/skills`, `pstack`)
+
+HOA's Semi-Auto and Full-Auto GDD workflows pair HOA's own skills with curated external skill
+packs declared in [`catalog/external-skills.yaml`](catalog/external-skills.yaml) (never vendored):
+
+- **Compound Engineering (`EveryInc/compound-engineering-plugin`)**: `ce-code-review`, `ce-debug`,
+  `ce-optimize`, `ce-pov`, `ce-simplify-code`, `ce-babysit-pr`, `ce-resolve-pr-feedback` (Semi-Auto + Full-Auto GDD).
+- **Matt Pocock (`mattpocock/skills`)**: `grilling`, `codebase-design`, `domain-modeling`,
+  `improve-codebase-architecture`, `wizard`, `perfect-docs`, `writing-for-agents` (Semi-Auto).
+- **Poteto (`backnotprop/pstack`)**: engineering principles, `architect`, `arena`, `tdd`,
+  `interrogate`, `correct`, `sharpen`, `reframe`, and verification-skill builders (Semi-Auto + Full-Auto GDD).
+
+Install all curated external dependencies in one command:
+
+```sh
+# With hoa CLI installed
+hoa deps list            # inspect grouped external packs, reasons, and modes
+hoa deps status          # check installed vs missing skills in your skills directory
+hoa deps install         # install all curated external dependencies via npx skills add
+
+# Or run directly without installing hoa
+uvx --from git+https://github.com/wxxb789/hoa hoa deps install
+
+# Preview exact manual `npx skills add ...` commands without executing them
+hoa deps install --dry-run
+```
+
+Add `--source <name>` to install one pack (e.g. `compound-engineering-plugin`, `mattpocock-skills`,
+`pstack`), `--agent <agent>` to target a specific runtime, or `--project` for project-local scope.
+For manual installation without the CLI, run the commands printed by `hoa deps install --dry-run`
+(or `uv run --locked python .harness/checks/check_external_skills.py render-install`).
 
 ## What's inside
 
@@ -126,13 +162,13 @@ recipe. This is a small reference library for manual reuse, not a package.
 
 Start with the [library guide](docs/library.md).
 
-### External reference submodules
+### External references (`awesome-skills`)
 
-For people studying upstream agent, skill, and harness projects:
-[`ref/`](ref/README.md) maps external repos to patterns worth studying.
-The submodules are skipped by every clone (`update = none`), so installs never
-fetch them; a daily workflow pushes their pointers to upstream default-branch
-heads. Check one out with depth 1 only when you study it.
+For people studying upstream agent, skill, and harness projects, the curated
+reference directory (`catalog.yaml` + on-demand `scripts/sync.py` clone/pin sync,
+no git submodules) lives in the companion repository
+[`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills), keeping
+`wxxb789/hoa` lean and submodule-free.
 
 ### Reflections, goals, and plans
 

@@ -17,7 +17,6 @@ paths = [
   '''\.test\.[tj]sx?$''',
   '''^evals/tasks/''',
   '''^evals/results/''',
-  '''^ref/''',
   '''^unfettered-skills/''',
 ]
 regexes = [

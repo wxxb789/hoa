@@ -479,14 +479,14 @@ def load_reference_catalog(repo_root: Path) -> tuple[list[SkillDoc], dict[str, i
                 include_map = spec.get("include") or {}
                 if not isinstance(include_map, dict):
                     continue
-                submodule = str(spec.get("submodule") or "")
+                local_checkout = str(spec.get("local_checkout") or spec.get("submodule") or "")
                 skill_root = str(spec.get("skill_root") or "skills")
                 for rel_skill, reason in sorted(include_map.items()):
                     leaf = Path(str(rel_skill)).name
                     reason_text = str(reason).strip() if isinstance(reason, str) else ""
                     local_md = (
-                        repo_root / submodule / skill_root / str(rel_skill) / "SKILL.md"
-                        if submodule
+                        repo_root / local_checkout / skill_root / str(rel_skill) / "SKILL.md"
+                        if local_checkout
                         else None
                     )
                     if local_md is not None and local_md.is_file():
@@ -506,9 +506,7 @@ def load_reference_catalog(repo_root: Path) -> tuple[list[SkillDoc], dict[str, i
                             SkillDoc(
                                 name=leaf,
                                 source=f"external:{src_name}",
-                                path=f"{submodule}/{skill_root}/{rel_skill}"
-                                if submodule
-                                else f"external:{src_name}/{rel_skill}",
+                                path=f"external:{src_name}/{rel_skill}",
                                 description=reason_text,
                                 headings=(),
                                 triggers=(),

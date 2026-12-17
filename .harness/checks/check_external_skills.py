@@ -3,26 +3,26 @@
 Modes:
     uv run python .harness/checks/check_external_skills.py
         Validate schema, disjointness (include ∩ exclude == ∅), non-empty reasons,
-        and render-install determinism. Also diffs any checked-out ref/<name>
-        submodules when --check-upstream is supplied (or skips uninitialized ones
-        unless --require-checked-out is set).
+        optional metadata fields (`group`, `role`, `used_by`), packaged data sync
+        with `src/hoa_cli/data/external-skills.yaml`, and render-install determinism.
+        Runs with zero local `ref/` submodules required.
 
-    uv run python .harness/checks/check_external_skills.py --check-upstream [--require-checked-out]
-        Discover skills under each source's submodule/<skill_root> and fail if any
-        upstream skill is unclassified (new) or stale (removed/renamed).
+    uv run python .harness/checks/check_external_skills.py --check-upstream
+        Diff the manifest against upstream skill repositories. Uses the GitHub API
+        by default (same as `--github`), or diffs against a local
+        `wxxb789/awesome-skills` checkout when `--awesome-skills-dir <path>` is
+        supplied (also verifying included-skill sibling closures when checked out).
 
-    uv run python .harness/checks/check_external_skills.py --github
-        Fetch live upstream git trees via `gh api` (or GitHub REST API) and diff
-        against the manifest.
-
-    uv run python .harness/checks/check_external_skills.py render-install [--agent <agent>]
-        Print deterministic `npx skills add` commands for all included skills.
+    uv run python .harness/checks/check_external_skills.py render-install [--source <name>] [--agent <agent>] [--local]
+        Print deterministic `npx skills add` commands for included external skills.
 
 Exit codes: 0 clean, 1 validation or drift failure, 2 CLI/IO error.
 """
+
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -45,7 +45,8 @@ from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ROOT = HARNESS_DIR.parent
 DEFAULT_MANIFEST = ROOT / "catalog" / "external-skills.yaml"
-REQUIRED_SOURCE_KEYS = ("repo", "branch", "submodule", "skill_root", "install_source")
+PACKAGED_MANIFEST_REL = Path("src") / "hoa_cli" / "data" / "external-skills.yaml"
+REQUIRED_SOURCE_KEYS = ("repo", "branch", "skill_root", "install_source")
 _SIBLING_REF_RE = re.compile(
     r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)"
 )
@@ -72,12 +73,16 @@ class _UniqueKeyLoader(yaml.SafeLoader):
     """YAML SafeLoader that rejects duplicate mapping keys."""
 
 
-def _construct_mapping_unique(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+def _construct_mapping_unique(
+    loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False
+) -> dict[Any, Any]:
     mapping: dict[Any, Any] = {}
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=deep)
         if key in mapping:
-            raise ManifestError(f"duplicate YAML key {key!r} at line {key_node.start_mark.line + 1}")
+            raise ManifestError(
+                f"duplicate YAML key {key!r} at line {key_node.start_mark.line + 1}"
+            )
         mapping[key] = loader.construct_object(value_node, deep=deep)
     return mapping
 
@@ -106,24 +111,34 @@ def _validate_skill_map(source_name: str, field: str, raw: Any) -> dict[str, str
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise ManifestError(f"sources.{source_name}.{field} must be a mapping of skill -> reason")
+        raise ManifestError(
+            f"sources.{source_name}.{field} must be a mapping of skill -> reason"
+        )
     out: dict[str, str] = {}
     for skill, reason in raw.items():
         if not isinstance(skill, str) or not skill.strip():
-            raise ManifestError(f"sources.{source_name}.{field} contains invalid skill name {skill!r}")
+            raise ManifestError(
+                f"sources.{source_name}.{field} contains invalid skill name {skill!r}"
+            )
         if skill.startswith("/") or skill.endswith("/") or ".." in Path(skill).parts:
-            raise ManifestError(f"sources.{source_name}.{field}.{skill!r} must be a clean relative skill path")
+            raise ManifestError(
+                f"sources.{source_name}.{field}.{skill!r} must be a clean relative skill path"
+            )
         if not isinstance(reason, str) or not reason.strip():
-            raise ManifestError(f"sources.{source_name}.{field}.{skill} must have a non-empty reason")
+            raise ManifestError(
+                f"sources.{source_name}.{field}.{skill} must have a non-empty reason"
+            )
         out[skill] = reason.strip()
     return out
 
 
 def validate_manifest(data: dict[str, Any]) -> list[str]:
-    """Validate schema, required fields, non-empty reasons, and include/exclude disjointness."""
+    """Validate schema, required fields, optional metadata, and include/exclude disjointness."""
     errors: list[str] = []
     if data.get("schema_version") != 1:
-        errors.append(f"schema_version must be 1, got {data.get('schema_version')!r}")
+        errors.append(
+            f"schema_version must be 1, got {data.get('schema_version')!r}"
+        )
     sources = data.get("sources")
     if not isinstance(sources, dict) or not sources:
         errors.append("sources must be a non-empty mapping")
@@ -136,10 +151,31 @@ def validate_manifest(data: dict[str, Any]) -> list[str]:
         if not isinstance(spec, dict):
             errors.append(f"sources.{source_name} must be a mapping")
             continue
+        if "submodule" in spec:
+            errors.append(
+                f"sources.{source_name}.submodule is deprecated; HOA no longer tracks local ref/ submodules"
+            )
         for req in REQUIRED_SOURCE_KEYS:
             val = spec.get(req)
             if not isinstance(val, str) or not val.strip():
-                errors.append(f"sources.{source_name}.{req} must be a non-empty string")
+                errors.append(
+                    f"sources.{source_name}.{req} must be a non-empty string"
+                )
+        for opt_str in ("group", "role"):
+            if opt_str in spec and spec[opt_str] is not None:
+                val = spec[opt_str]
+                if not isinstance(val, str) or not val.strip():
+                    errors.append(
+                        f"sources.{source_name}.{opt_str} must be a non-empty string when present"
+                    )
+        if "used_by" in spec and spec["used_by"] is not None:
+            used_by = spec["used_by"]
+            if not isinstance(used_by, list) or any(
+                not isinstance(item, str) or not item.strip() for item in used_by
+            ):
+                errors.append(
+                    f"sources.{source_name}.used_by must be a list of non-empty strings"
+                )
         try:
             inc = _validate_skill_map(source_name, "include", spec.get("include"))
         except ManifestError as exc:
@@ -162,14 +198,24 @@ def validate_manifest(data: dict[str, Any]) -> list[str]:
     return errors
 
 
-def discover_local_skills(submodule_dir: Path, skill_root: str) -> list[str] | None:
-    """Return sorted relative skill paths under submodule_dir/skill_root, or None if not checked out."""
-    if not submodule_dir.is_dir():
+def resolve_local_source_dir(awesome_skills_dir: Path, source_name: str) -> Path:
+    """Resolve a source directory inside a local awesome-skills checkout (`.repos/<name>`, `repos/<name>`, or `<name>`)."""
+    dot_repos_candidate = awesome_skills_dir / ".repos" / source_name
+    if dot_repos_candidate.is_dir():
+        return dot_repos_candidate
+    repos_candidate = awesome_skills_dir / "repos" / source_name
+    if repos_candidate.is_dir():
+        return repos_candidate
+    return awesome_skills_dir / source_name
+
+
+def discover_local_skills(source_dir: Path, skill_root: str) -> list[str] | None:
+    """Return sorted relative skill paths under source_dir/skill_root, or None if not checked out."""
+    if not source_dir.is_dir():
         return None
-    # Uninitialized git submodule directories exist as empty directories.
-    if not any(submodule_dir.iterdir()):
+    if not any(source_dir.iterdir()):
         return None
-    base = submodule_dir / skill_root
+    base = source_dir / skill_root
     if not base.is_dir():
         return []
     found: list[str] = []
@@ -194,7 +240,10 @@ def discover_github_skills(repo: str, branch: str, skill_root: str) -> list[str]
         data = json.loads(out)
     except (FileNotFoundError, subprocess.CalledProcessError):
         url = f"https://api.github.com/{endpoint}"
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "hoa-external-skills-check"}
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "hoa-external-skills-check",
+        }
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -226,17 +275,19 @@ def diff_source(
     return new_skills, stale_skills
 
 
-def is_submodule_checked_out(submodule_dir: Path, skill_root: str) -> bool:
-    """Return True when the pinned upstream submodule is initialized and contains skill_root."""
+def is_source_checked_out(source_dir: Path, skill_root: str) -> bool:
+    """Return True when a local upstream checkout is initialized and contains skill_root."""
     return (
-        submodule_dir.is_dir()
-        and any(submodule_dir.iterdir())
-        and (submodule_dir / skill_root).is_dir()
+        source_dir.is_dir()
+        and any(source_dir.iterdir())
+        and (source_dir / skill_root).is_dir()
     )
 
 
 def _format_closure_coverage(checked: list[str], skipped: list[str]) -> str:
     total = len(checked) + len(skipped)
+    if total == 0:
+        return "closures: n/a (no local --awesome-skills-dir supplied)"
     if not skipped:
         return f"closures verified: {len(checked)}/{total}"
     return (
@@ -246,12 +297,12 @@ def _format_closure_coverage(checked: list[str], skipped: list[str]) -> str:
 
 
 def check_include_closures(
-    submodule_dir: Path, source_name: str, spec: dict[str, Any]
+    source_dir: Path, source_name: str, spec: dict[str, Any]
 ) -> list[str]:
     """Verify every `../<sibling>/<target>` in included skills resolves to an included sibling and existing target."""
-    if not is_submodule_checked_out(submodule_dir, spec["skill_root"]):
+    if not is_source_checked_out(source_dir, spec["skill_root"]):
         return []
-    base = submodule_dir / spec["skill_root"]
+    base = source_dir / spec["skill_root"]
     included = spec.get("include") or {}
     included_dirs = {Path(skill).name: (base / skill) for skill in included}
     errors: list[str] = []
@@ -317,11 +368,19 @@ def check_include_closures(
     return errors
 
 
-def render_install_commands(data: dict[str, Any], *, agent: str | None = None, global_install: bool = True) -> list[str]:
-    """Render deterministic `npx skills add` commands for all included skills."""
+def render_install_commands(
+    data: dict[str, Any],
+    *,
+    sources_filter: set[str] | None = None,
+    agent: str | None = None,
+    global_install: bool = True,
+) -> list[str]:
+    """Render deterministic `npx skills add` commands for included skills."""
     commands: list[str] = []
     sources = data.get("sources") or {}
     for source_name in sorted(sources):
+        if sources_filter is not None and source_name not in sources_filter:
+            continue
         spec = sources[source_name]
         included = sorted((spec.get("include") or {}).keys())
         if not included:
@@ -341,15 +400,44 @@ def render_install_commands(data: dict[str, Any], *, agent: str | None = None, g
     return commands
 
 
+def check_packaged_manifest_sync(root: Path, manifest_path: Path) -> list[str]:
+    """Ensure packaged src/hoa_cli/data/external-skills.yaml matches catalog/external-skills.yaml when present."""
+    packaged = root / PACKAGED_MANIFEST_REL
+    if not (root / "src" / "hoa_cli").is_dir():
+        return []
+    if packaged.is_symlink():
+        return [
+            f"packaged manifest {PACKAGED_MANIFEST_REL.as_posix()} is a symlink; "
+            "run `uv run --locked python .harness/vendor_shared.py` to copy it cleanly"
+        ]
+    if not packaged.is_file():
+        return [
+            f"missing packaged manifest {PACKAGED_MANIFEST_REL.as_posix()}; "
+            "run `uv run --locked python .harness/vendor_shared.py`"
+        ]
+    src_hash = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    dst_hash = hashlib.sha256(packaged.read_bytes()).hexdigest()
+    if src_hash != dst_hash:
+        return [
+            f"packaged manifest {PACKAGED_MANIFEST_REL.as_posix()} is out of sync with "
+            f"{manifest_path.name}; run `uv run --locked python .harness/vendor_shared.py`"
+        ]
+    return []
+
+
 def format_triage_table(drift: dict[str, tuple[list[str], list[str]]]) -> str:
     """Format an actionable markdown/plain triage table for upstream drift."""
     lines = ["| Source | Status | Skill | Action |", "|---|---|---|---|"]
     for source_name in sorted(drift):
         new_skills, stale_skills = drift[source_name]
         for skill in new_skills:
-            lines.append(f"| {source_name} | NEW (unclassified) | `{skill}` | Add to `include` or `exclude` with reason |")
+            lines.append(
+                f"| {source_name} | NEW (unclassified) | `{skill}` | Add to `include` or `exclude` with reason |"
+            )
         for skill in stale_skills:
-            lines.append(f"| {source_name} | STALE (removed/moved) | `{skill}` | Remove or update path in manifest |")
+            lines.append(
+                f"| {source_name} | STALE (removed/moved) | `{skill}` | Remove or update path in manifest |"
+            )
     return "\n".join(lines)
 
 
@@ -362,14 +450,49 @@ def build_parser() -> argparse.ArgumentParser:
         default="check",
         help="Subcommand: check (default) or render-install",
     )
-    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST, help="Path to external-skills.yaml")
-    parser.add_argument("--root", type=Path, default=ROOT, help="Repository root containing ref/ submodules")
-    parser.add_argument("--check-upstream", action="store_true", help="Diff manifest against checked-out ref/ submodules")
-    parser.add_argument("--require-checked-out", action="store_true", help="Fail if any ref/ submodule is not checked out")
-    parser.add_argument("--github", action="store_true", help="Diff manifest against live GitHub API trees")
-    parser.add_argument("--source", action="append", default=[], help="Limit upstream check to specific source(s)")
-    parser.add_argument("--agent", default=None, help="Target agent for render-install (-a <agent>)")
-    parser.add_argument("--local", action="store_true", help="Omit -g in render-install")
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=DEFAULT_MANIFEST,
+        help="Path to external-skills.yaml",
+    )
+    parser.add_argument(
+        "--awesome-skills-dir",
+        type=Path,
+        default=None,
+        help="Optional local wxxb789/awesome-skills checkout containing .repos/<source> (or <source>) clones",
+    )
+    parser.add_argument(
+        "--check-upstream",
+        action="store_true",
+        help="Diff manifest against upstream repos (GitHub API by default, or --awesome-skills-dir when supplied)",
+    )
+    parser.add_argument(
+        "--require-checked-out",
+        action="store_true",
+        help="With --awesome-skills-dir, fail if any target source repo is not checked out",
+    )
+    parser.add_argument(
+        "--github",
+        action="store_true",
+        help="Diff manifest against live GitHub API trees (default for --check-upstream without --awesome-skills-dir)",
+    )
+    parser.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        help="Limit check or render-install to specific source(s)",
+    )
+    parser.add_argument(
+        "--agent",
+        default=None,
+        help="Target agent for render-install (-a <agent>)",
+    )
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Omit -g in render-install",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON summary")
     return parser
 
@@ -388,9 +511,30 @@ def main(argv: list[str] | None = None) -> int:
             print(f"manifest error: {err}", file=sys.stderr)
         return 1
 
+    sources = data["sources"]
+    selected = set(args.source) if args.source else set(sources)
+    unknown_selected = sorted(selected - set(sources))
+    if unknown_selected:
+        print(
+            f"error: unknown --source value(s): {', '.join(unknown_selected)}",
+            file=sys.stderr,
+        )
+        return 2
+
     # Verify render-install determinism on every check run.
-    cmds_a = render_install_commands(data, agent=args.agent, global_install=not args.local)
-    cmds_b = render_install_commands(data, agent=args.agent, global_install=not args.local)
+    sources_filter = selected if args.source else None
+    cmds_a = render_install_commands(
+        data,
+        sources_filter=sources_filter,
+        agent=args.agent,
+        global_install=not args.local,
+    )
+    cmds_b = render_install_commands(
+        data,
+        sources_filter=sources_filter,
+        agent=args.agent,
+        global_install=not args.local,
+    )
     if cmds_a != cmds_b:
         print("manifest error: render-install output is non-deterministic", file=sys.stderr)
         return 1
@@ -400,13 +544,6 @@ def main(argv: list[str] | None = None) -> int:
             print(line)
         return 0
 
-    sources = data["sources"]
-    selected = set(args.source) if args.source else set(sources)
-    unknown_selected = sorted(selected - set(sources))
-    if unknown_selected:
-        print(f"error: unknown --source value(s): {', '.join(unknown_selected)}", file=sys.stderr)
-        return 2
-
     drift: dict[str, tuple[list[str], list[str]]] = {}
     closure_errors: list[str] = []
     checked: list[str] = []
@@ -414,32 +551,52 @@ def main(argv: list[str] | None = None) -> int:
     checked_closures: list[str] = []
     skipped_closures: list[str] = []
 
-    for source_name in sorted(selected):
-        spec = sources[source_name]
-        sub_dir = args.root / spec["submodule"]
-        if is_submodule_checked_out(sub_dir, spec["skill_root"]):
-            checked_closures.append(source_name)
-            closure_errors.extend(check_include_closures(sub_dir, source_name, spec))
-        else:
-            skipped_closures.append(source_name)
-
-    if args.check_upstream or args.github or args.require_checked_out:
+    if args.awesome_skills_dir is not None:
         for source_name in sorted(selected):
             spec = sources[source_name]
-            if args.github:
+            sub_dir = resolve_local_source_dir(args.awesome_skills_dir, source_name)
+            if is_source_checked_out(sub_dir, spec["skill_root"]):
+                checked_closures.append(source_name)
+                closure_errors.extend(
+                    check_include_closures(sub_dir, source_name, spec)
+                )
+            else:
+                skipped_closures.append(source_name)
+
+    use_github = args.github or (
+        args.check_upstream and args.awesome_skills_dir is None
+    )
+    if args.check_upstream or args.github or args.require_checked_out:
+        if args.require_checked_out and args.awesome_skills_dir is None and not args.github:
+            print(
+                "error: --require-checked-out requires --awesome-skills-dir <path>",
+                file=sys.stderr,
+            )
+            return 2
+        for source_name in sorted(selected):
+            spec = sources[source_name]
+            if use_github:
                 try:
-                    upstream = discover_github_skills(spec["repo"], spec["branch"], spec["skill_root"])
+                    upstream = discover_github_skills(
+                        spec["repo"], spec["branch"], spec["skill_root"]
+                    )
                 except Exception as exc:
-                    print(f"error: failed to fetch {spec['repo']}@{spec['branch']}: {exc}", file=sys.stderr)
+                    print(
+                        f"error: failed to fetch {spec['repo']}@{spec['branch']}: {exc}",
+                        file=sys.stderr,
+                    )
                     return 2
             else:
-                sub_dir = args.root / spec["submodule"]
+                assert args.awesome_skills_dir is not None
+                sub_dir = resolve_local_source_dir(
+                    args.awesome_skills_dir, source_name
+                )
                 upstream = discover_local_skills(sub_dir, spec["skill_root"])
                 if upstream is None:
                     if args.require_checked_out:
                         print(
-                            f"error: submodule {spec['submodule']} is not checked out "
-                            f"(run: git submodule update --init --checkout --remote --depth 1 {spec['submodule']})",
+                            f"error: local source {sub_dir} is not checked out "
+                            f"(run: python {args.awesome_skills_dir / 'scripts' / 'sync.py'} clone {source_name})",
                             file=sys.stderr,
                         )
                         return 1
@@ -480,7 +637,7 @@ def main(argv: list[str] | None = None) -> int:
         coverage = _format_closure_coverage(checked_closures, skipped_closures)
         print(f"external-skills manifest valid: {totals}; {coverage}")
         if skipped:
-            print(f"notice: skipped uninitialized submodules: {', '.join(skipped)}")
+            print(f"notice: skipped uninitialized sources: {', '.join(skipped)}")
         if drift:
             print("\nUpstream skill drift detected:")
             print(format_triage_table(drift))
@@ -499,17 +656,9 @@ def run(ctx: CheckContext) -> CheckResult:
     except ManifestError as exc:
         return CheckResult("FAIL", f"error: {exc}", setup_error=True)
     errors = validate_manifest(data)
-    sources = data.get("sources") or {}
-    checked_closures: list[str] = []
-    skipped_closures: list[str] = []
     if not errors:
-        for source_name, spec in sorted(sources.items()):
-            sub_dir = ctx.root / spec["submodule"]
-            if not is_submodule_checked_out(sub_dir, spec["skill_root"]):
-                skipped_closures.append(source_name)
-                continue
-            checked_closures.append(source_name)
-            errors.extend(check_include_closures(sub_dir, source_name, spec))
+        errors.extend(check_packaged_manifest_sync(ctx.root, manifest_path))
+    sources = data.get("sources") or {}
     if errors:
         return CheckResult(
             "FAIL",
@@ -520,8 +669,7 @@ def run(ctx: CheckContext) -> CheckResult:
         f"{name}={len(spec.get('include') or {})}in/{len(spec.get('exclude') or {})}ex"
         for name, spec in sorted(sources.items())
     )
-    coverage = _format_closure_coverage(checked_closures, skipped_closures)
-    return CheckResult("PASS", f"external-skills manifest valid: {totals}; {coverage}")
+    return CheckResult("PASS", f"external-skills manifest valid: {totals}")
 
 
 if __name__ == "__main__":

@@ -147,7 +147,6 @@ class TriageUnfetteredTests(unittest.TestCase):
                 "  ce:\n"
                 "    repo: example/ce\n"
                 "    branch: main\n"
-                "    submodule: ref/ce\n"
                 "    skill_root: skills\n"
                 "    install_source: example/ce\n"
                 "    include:\n"
@@ -155,22 +154,10 @@ class TriageUnfetteredTests(unittest.TestCase):
                 "  checked:\n"
                 "    repo: example/checked\n"
                 "    branch: main\n"
-                "    submodule: ref/checked\n"
                 "    skill_root: skills\n"
                 "    install_source: example/checked\n"
                 "    include:\n"
                 "      grilling: 'Relentless pre-build interview to stress-test plans.'\n"
-            ),
-        )
-        _write(
-            repo / "ref" / "checked" / "skills" / "grilling" / "SKILL.md",
-            (
-                "---\n"
-                "name: grilling\n"
-                "description: Relentless pre-build interview to stress-test plans and surface hidden edge cases.\n"
-                "---\n"
-                "# Grilling\n"
-                "## Interview Loop\n"
             ),
         )
         # 1. Superseded: nearly identical to curated package-release-audit (same headings & description).

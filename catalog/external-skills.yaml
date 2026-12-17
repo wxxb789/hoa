@@ -9,9 +9,15 @@ sources:
     repo: backnotprop/pstack
     upstream_mirror_of: cursor/plugins/pstack
     branch: main
-    submodule: ref/pstack
     skill_root: skills
     install_source: backnotprop/pstack
+    group: Engineering Principles & Design (Poteto pstack)
+    role: >-
+      Core engineering principles, architecture design, empirical verification,
+      and adversarial interrogation for daily Semi-Auto work and GDD quality gates.
+    used_by:
+      - Semi-Auto
+      - Full-Auto GDD
     include:
       architect: "System architecture design and trade-off analysis for Semi-Auto mode."
       arena: "Competing independent design exploration before committing to one approach."
@@ -78,9 +84,15 @@ sources:
   compound-engineering-plugin:
     repo: EveryInc/compound-engineering-plugin
     branch: main
-    submodule: ref/compound-engineering-plugin
     skill_root: skills
     install_source: EveryInc/compound-engineering-plugin
+    group: Compound Engineering Workflow (EveryInc ce-*)
+    role: >-
+      Structured code review, root-cause debugging, measured optimization,
+      simplification, and PR babysit/feedback loops for Semi-Auto and GDD review stages.
+    used_by:
+      - Semi-Auto
+      - Full-Auto GDD
     include:
       ce-babysit-pr: "Watch open PRs through CI and review feedback until merge-ready."
       ce-code-review: "Structured multi-lens code review before shipping."
@@ -126,9 +138,14 @@ sources:
   mattpocock-skills:
     repo: mattpocock/skills
     branch: main
-    submodule: ref/mattpocock-skills
     skill_root: skills
     install_source: mattpocock/skills
+    group: Architecture, Grilling & Docs (Matt Pocock)
+    role: >-
+      Pre-build grilling interviews, deep-module codebase design, type-driven
+      domain modeling, interactive wizards, and CI-checked documentation patterns.
+    used_by:
+      - Semi-Auto
     include:
       engineering/codebase-design: "Deep-module vocabulary and interface boundary design."
       engineering/domain-modeling: "Type-driven domain modeling to make invalid states unrepresentable."
@@ -175,9 +192,13 @@ sources:
   noodle:
     repo: poteto/noodle
     branch: main
-    submodule: ref/noodle
     skill_root: .agents/skills
     install_source: poteto/noodle
+    group: Reference-Only Orchestration (Poteto noodle)
+    role: >-
+      Tracked for upstream drift auditing only; ideology is absorbed into HOA/GDD
+      and runtime-coupled skills are intentionally excluded.
+    used_by: []
     include: {}
     exclude:
       adversarial-review: "Ideology absorbed into HOA/GDD and pstack interrogate; noodle runtime not installed."

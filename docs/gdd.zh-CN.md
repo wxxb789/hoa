@@ -10,6 +10,23 @@ ledger。[目标契约目录](goals/README.md)是本仓库存放活跃契约的�
 [轻量委派](../skills/engineering/gdd/SKILL.md#lightweight-delegation)。
 在隔离的 worktree 中运行，再独立验收结果；无需阶段 ledger、PR、合并门禁或合并。
 
+## 外部 skill 依赖
+
+GDD 的评审、精简与质量门禁阶段与 HOA 精选的外部 skill 包配合使用
+（`EveryInc/compound-engineering-plugin` 的 `ce-*` 与 `backnotprop/pstack`，
+登记在 [`catalog/external-skills.yaml`](../catalog/external-skills.yaml) 中）。
+可用一条命令随 `gdd` 一并安装：
+
+```sh
+hoa deps install --source compound-engineering-plugin --source pstack
+# 或免安装运行：
+uvx --from git+https://github.com/wxxb789/hoa hoa deps install --source compound-engineering-plugin --source pstack
+# 预览手动 `npx skills add ...` 命令：
+hoa deps install --source compound-engineering-plugin --source pstack --dry-run
+```
+
+随时可用 `hoa deps status` 检查已安装与缺失的外部 skill。
+
 ## 本地优先的 headless run
 
 默认 transport 为本地 headless：随附的

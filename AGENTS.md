@@ -122,11 +122,13 @@ Binding detail:
 
 ## External references
 
-`ref/` submodules set `update = none`, so clones and `npx skills add` skip them. Before
-brainstorming, researching, or porting a pattern from an upstream in [ref/README.md](ref/README.md),
-check out the ones in scope and read their source rather than recalling it:
-`git submodule update --init --checkout --remote --depth 1 ref/<name>`. Leave pointer moves out of
-commits; the daily [ref sync workflow](.github/workflows/ref-sync.yml) owns them.
+External references moved to
+[`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills) (a curated `catalog.yaml`
+manifest + `scripts/sync.py` clone/pin-sync repo with zero git submodules). Before brainstorming,
+researching, or porting a pattern from an upstream listed there, clone the target repo via
+`scripts/sync.py clone <name>` (into `.repos/<name>`) or read upstream directly rather than recalling it.
+Curated external skill dependencies installed alongside HOA live in `catalog/external-skills.yaml`
+and are managed via `hoa deps list|status|install`.
 
 ## Generated Artifacts Output
 

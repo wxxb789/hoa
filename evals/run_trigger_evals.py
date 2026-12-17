@@ -101,8 +101,9 @@ def visible_routable_hoa_skill_names(root: Path = ROOT) -> set[str]:
 def external_catalog_rows(root: Path = ROOT) -> list[tuple[str, str, str]]:
     """Return (name, 'external-skill', description) for visible included external skills.
 
-    Reads local SKILL.md frontmatter when the pinned ref/* submodule is checked out,
-    and falls back cleanly offline to the curated reason in catalog/external-skills.yaml.
+    Reads curated reasons offline from catalog/external-skills.yaml, optionally
+    enriching from a local checkout when an explicit `submodule` override is
+    supplied in test fixtures.
     """
     manifest_path = root / "catalog" / "external-skills.yaml"
     if not manifest_path.is_file():

@@ -122,17 +122,35 @@ uv run --locked python .harness/checks/check_doc_hygiene.py --repo .
 
 HOA 在 [`catalog/external-skills.yaml`](../catalog/external-skills.yaml) 中统一登记四个外部上游
 （`pstack`、`compound-engineering-plugin`、`mattpocock-skills`、`noodle`）。上游的每一个 skill
-都明确归入 `include` 或 `exclude` 并附简明理由。
+都明确归入 `include` 或 `exclude` 并附简明理由，并标注 `group`、`role` 与适用模式
+（`Semi-Auto`、`Full-Auto GDD`）。精选上游参考目录（`catalog.yaml` + `scripts/sync.py`，无 git 子模块）
+已独立维护在配套仓库
+[`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills) 中，`hoa` 主仓不再携带子模块。
+
+### 安装外部 skill 依赖
 
 ```sh
-# 校验清单 schema、include/exclude 互斥与 render-install 确定性
+# 一条命令自动安装（或 `uvx --from git+https://github.com/wxxb789/hoa hoa deps install`）
+hoa deps list
+hoa deps status
+hoa deps install
+
+# 预览精确的手动 `npx skills add ...` 命令而不执行
+hoa deps install --dry-run --agent codex
+```
+
+### 清单校验与漂移检查
+
+```sh
+# 校验清单 schema、include/exclude 互斥、打包数据同步与 render-install 确定性
 uv run --locked python .harness/checks/check_external_skills.py
 
-# 对照已检出的 ref/<name> 子模块（或加 --github 对照 GitHub 实时 API）检查漂移
+# 默认对照 GitHub 实时 API 检查漂移，或通过 --awesome-skills-dir 对照本地 awesome-skills 检出
 uv run --locked python .harness/checks/check_external_skills.py --check-upstream
+uv run --locked python .harness/checks/check_external_skills.py --check-upstream --awesome-skills-dir /path/to/awesome-skills
 
-# 输出所有已收录外部 skill 的精确安装命令
-uv run --locked python .harness/checks/check_external_skills.py render-install
+# 输出精确的手动安装命令（支持按 --source 和 --agent 过滤）
+uv run --locked python .harness/checks/check_external_skills.py render-install --source compound-engineering-plugin --agent codex
 ```
 
 延伸阅读：[生成制品输出规范](generated-artifacts.md) · [仓库架构](architecture.md) · [GDD 指南](gdd.zh-CN.md)

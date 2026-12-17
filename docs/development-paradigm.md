@@ -151,17 +151,35 @@ target/metric, and concrete fix.
 HOA tracks all four curated external skill upstreams in
 [`catalog/external-skills.yaml`](../catalog/external-skills.yaml) (`pstack`,
 `compound-engineering-plugin`, `mattpocock-skills`, and `noodle`). Every upstream skill is
-explicitly classified as either `include` or `exclude` with a crisp reason.
+explicitly classified as either `include` or `exclude` with a crisp reason, and tagged with
+`group`, `role`, and `used_by` modes (`Semi-Auto`, `Full-Auto GDD`). The curated upstream reference
+catalog (`catalog.yaml` + `scripts/sync.py`, no git submodules) lives in the companion repository
+[`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills) rather than inside `hoa`.
+
+### Installing external skill dependencies
 
 ```sh
-# Validate manifest schema, disjointness, and render-install determinism
+# Automated one-command install (or `uvx --from git+https://github.com/wxxb789/hoa hoa deps install`)
+hoa deps list
+hoa deps status
+hoa deps install
+
+# Preview manual `npx skills add ...` commands without running them
+hoa deps install --dry-run --agent codex
+```
+
+### Manifest validation & drift checks
+
+```sh
+# Validate manifest schema, disjointness, packaged data sync, and render-install determinism
 uv run --locked python .harness/checks/check_external_skills.py
 
-# Diff against checked-out ref/<name> submodules (or live GitHub API with --github)
+# Diff against live GitHub API (default) or a local wxxb789/awesome-skills checkout
 uv run --locked python .harness/checks/check_external_skills.py --check-upstream
+uv run --locked python .harness/checks/check_external_skills.py --check-upstream --awesome-skills-dir /path/to/awesome-skills
 
-# Print exact install commands for all included external skills
-uv run --locked python .harness/checks/check_external_skills.py render-install
+# Print exact manual install commands (optionally filtered by --source and --agent)
+uv run --locked python .harness/checks/check_external_skills.py render-install --source compound-engineering-plugin --agent codex
 ```
 
 See also: [Generated Artifacts Output](generated-artifacts.md) · [Repository Architecture](architecture.md) · [GDD Guide](gdd.md)

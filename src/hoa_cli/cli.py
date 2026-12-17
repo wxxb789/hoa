@@ -5,6 +5,7 @@ import sys
 
 from . import __version__
 from .decisions import commands as decisions
+from .deps import commands as deps
 from .history import commands as history
 from .rubrics import hillclimb_commands as hillclimb
 from .rubrics import mining_commands as mining
@@ -15,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hoa", description="Decision rubrics, history mining, and rubric evaluation")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     groups = parser.add_subparsers(dest="group", required=True)
-    for module in (decisions, history, mining, hillclimb, triage):
+    for module in (decisions, deps, history, mining, hillclimb, triage):
         module.register(groups)
     return parser
 
