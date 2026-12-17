@@ -14,6 +14,7 @@ import {
   mountedRowCount,
   nodes,
   renderClient,
+  screenProps,
   testListViewport,
   type RenderedClient,
 } from "./harness";
@@ -23,7 +24,7 @@ import { testHost } from "./setup";
 // rendering tests drive the simulated host viewport from `testListViewport`; the polling tests
 // drive the real React Query timers with fake time and count the RPCs the surfaces actually send.
 
-const compactProps = { ...hostProps, layout: { ...hostProps.layout, compact: true } };
+const compactProps = { ...screenProps, layout: { ...screenProps.layout, compact: true } };
 
 /** Run browser and settings over one test QueryClient, so the polling election is shared. */
 function Surfaces({ list, settings }: { list: boolean; settings: boolean }) {
@@ -89,7 +90,7 @@ describe("windowed run list", () => {
     // adapter's own windowSize 21 would leave the viewport plus one 10-row batch — 14 rows —
     // unclipped.
     testListViewport.setRows(4);
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, {
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, {
       scan: populationScan(2000),
       queryDefaults: { staleTime: 0 },
     });
@@ -117,7 +118,7 @@ describe("windowed run list", () => {
 
   it("keys mounted rows by run id so a new head run does not remount the visible window", async () => {
     testListViewport.setRows(10);
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, {
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, {
       scan: populationScan(30),
       queryDefaults: { staleTime: 0 },
     });
@@ -141,7 +142,7 @@ describe("windowed run list", () => {
     testListViewport.setRows(4);
     const population = populationScan(2000);
     const target = population.runs[1003];
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, {
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, {
       scan: population,
       follow: { found: true, summary: target, events: [], answerTail: null },
       queryDefaults: { staleTime: 0 },
@@ -406,7 +407,7 @@ describe("versioned run scan", () => {
     const settled = makeRun({ id: a.id, slug: a.slug, name: a.name, state: "done", liveness: "settled" });
     const fresh = makeRun({ id: "2026-11-14/fresh", slug: "fresh", name: "fresh" });
     const inputs: unknown[] = [];
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, {
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, {
       queryDefaults: { staleTime: 0 },
       invoke: async (method, input) => {
         if (method !== "runs.list") throw new Error(`Unexpected RPC: ${method}`);
@@ -441,7 +442,7 @@ describe("versioned run scan", () => {
     readySettings({ pollIntervalMs: 30_000 });
     const population = populationScan(3);
     const inputs: unknown[] = [];
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, {
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, {
       queryDefaults: { staleTime: 0 },
       invoke: async (method, input) => {
         if (method !== "runs.list") throw new Error(`Unexpected RPC: ${method}`);
@@ -477,7 +478,7 @@ describe("versioned run scan", () => {
     readySettings({ pollIntervalMs: 30_000 });
     const [a, b] = populationScan(2).runs;
     const inputs: unknown[] = [];
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, {
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, {
       queryDefaults: { staleTime: 0 },
       invoke: async (method, input) => {
         if (method !== "runs.list") throw new Error(`Unexpected RPC: ${method}`);

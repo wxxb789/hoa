@@ -11,12 +11,13 @@ import {
   mountedListRows,
   nodes,
   renderClient,
+  screenProps,
   textOf,
   type RenderedClient,
 } from "./harness";
 import { testHost } from "./setup";
 
-const compactProps = { ...hostProps, layout: { ...hostProps.layout, compact: true } };
+const compactProps = { ...screenProps, layout: { ...screenProps.layout, compact: true } };
 
 async function selectRun(run: RunSummary, options: Parameters<typeof renderClient>[1] = {}) {
   const view = await renderClient(<RunsScreen {...compactProps} params={{}} />, {
@@ -108,7 +109,7 @@ describe("run browser surfaces", () => {
   });
 
   it("shows the global screen's empty scan and wide no-selection guidance without a host", async () => {
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />);
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />);
     expect(view.texts()).toContain("No runs yet");
     expect(view.texts()).toContain("No run selected");
   });
@@ -120,7 +121,7 @@ describe("run browser surfaces", () => {
     const fresh = makeRun({ id: "d", name: "d" });
     const settled = makeRun({ id: "a", name: "a", state: "done", liveness: "settled" });
     const calls: unknown[] = [];
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, {
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, {
       queryDefaults: { staleTime: 0 },
       invoke: async (method, input) => {
         if (method !== "runs.list") throw new Error(`Unexpected RPC: ${method}`);
@@ -162,7 +163,7 @@ describe("run browser surfaces", () => {
     { locale: "en" as const, missing: "Run root not found on the daemon host", empty: "No runs found under /missing", hint: "Set the run root in this plugin's settings, or export GDD_RUN_ROOT for the daemon host." },
     { locale: "zh-CN" as const, missing: "守护进程主机上未找到运行根目录", empty: "/missing 下没有找到任何运行", hint: "在此插件设置中填写运行根目录，或为守护进程主机设置 GDD_RUN_ROOT。" },
   ])("shows missing-root diagnosis and setup guidance in $locale", async ({ locale, missing, empty, hint }) => {
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, {
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, {
       locale, scan: makeScan({ rootExists: false, runRoot: "/missing", warnings: ["fixture scan warning"] }),
     });
     expect(view.texts()).toEqual(expect.arrayContaining([missing, empty, hint, "fixture scan warning"]));
@@ -191,7 +192,7 @@ describe("run browser surfaces", () => {
     ["localappdata", "Resolved from LOCALAPPDATA · Liveness probe: unavailable"],
     ["default", "Resolved from the documented default · Liveness probe: unavailable"],
   ] as const)("names the %s root source independently of process liveness", async (rootSource, expected) => {
-    const view = await renderClient(<RunsScreen {...hostProps} params={{}} />, { scan: makeScan({ rootSource }) });
+    const view = await renderClient(<RunsScreen {...screenProps} params={{}} />, { scan: makeScan({ rootSource }) });
     expect(view.texts()).toContain(expected);
   });
 

@@ -148,12 +148,14 @@ from gdd_stage import (
     dispatch_problems,
     final_head_for,
     goal_state_header,
+    inject_probe_report,
     inject_worker_guidance,
     render_template,
     resolve_goal_file,
     resolve_guidance_file,
     write_stage_prompt,
 )
+import freeze_gate
 from repo_identity import normalize_repo as repo_key
 
 STAGES = [
@@ -321,6 +323,8 @@ def cmd_stage(args):
             f"--guidance-file is only consumed by authoring stages "
             f"({', '.join(AUTHORING_STAGES)}), not {args.stage}"
         )
+    if getattr(args, "probe_report", None) is not None and args.stage != "review":
+        fail(f"--probe-report is only consumed by the read-only review stage, not {args.stage}")
 
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
@@ -463,6 +467,9 @@ def cmd_stage(args):
     }
     rendered = render_template(template_text, variables)
     rendered = inject_worker_guidance(args.stage, rendered, guidance_file)
+    rendered = inject_probe_report(
+        args.stage, rendered, getattr(args, "probe_report", None), expected_head=head
+    )
     notes = (plan or {}).get("notes") or []
     prompt_path = write_stage_prompt(
         task_root(), repo_name, args.goal, args.stage, rendered, notes
@@ -619,6 +626,11 @@ def cmd_setup(args):
 def cmd_scope(args):
     print(scope_tool())
     return 0
+
+
+def cmd_freeze(args):
+    """Evaluate mechanical FROZEN eligibility before expensive Bind/acceptance runs."""
+    return freeze_gate.run_freeze_cli(args)
 
 
 def cmd_commit(args):
@@ -815,6 +827,11 @@ def build_parser():
         help="optional worker guidance file injected as a Read-first pointer into "
         "implement/apply/fix prompts (default: $GDD_WORKER_GUIDANCE_FILE or config file; unset = off)",
     )
+    stage.add_argument(
+        "--probe-report",
+        default=None,
+        help="optional JSON report from probe_mandate.py passed into read-only review prompts (ignored when untriggered)",
+    )
     stage.add_argument("--dry-run", action="store_true", help="render only")
     stage.add_argument("--wait", action="store_true", help="poll until the run ends")
     stage.add_argument("--force", action="store_true", help="ignore active-run guard")
@@ -839,6 +856,13 @@ def build_parser():
         "scope", help="print the resolved worktree-scope.py path (GDD_WORKTREE_SCOPE)"
     )
     scope.set_defaults(func=cmd_scope)
+
+    freeze = sub.add_parser(
+        "freeze",
+        help="check mechanical FROZEN eligibility before expensive Bind/acceptance runs and optionally write an out-of-branch receipt",
+    )
+    freeze_gate.add_freeze_arguments(freeze)
+    freeze.set_defaults(func=cmd_freeze)
 
     commit = sub.add_parser(
         "commit", help="seal, verify and optionally push a goal's increment"
@@ -894,7 +918,7 @@ def main():
     args = build_parser().parse_args()
     try:
         return args.func(args)
-    except (skill_config.ConfigError, OSError, ValueError) as error:
+    except (skill_config.ConfigError, freeze_gate.FreezeError, OSError, ValueError) as error:
         fail(str(error))
     except CalledProcessError as error:
         fail(process_detail(error))

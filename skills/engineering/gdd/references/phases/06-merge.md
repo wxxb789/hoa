@@ -139,20 +139,27 @@ racing parallel merges:
   `git worktree list --porcelain`, review report is non-empty and free of raw `\uXXXX` escapes,
   `model`/`provider`, full 40-hex `--reviewed-head`, and explicit `--findings true|false` when a
   report is attached, plus `--gate` / `GDD_GATES` or pre-verified `--gates-rc` bound to
-  `--verified-head`).
+  `--verified-head` — silent `HEAD` inference is forbidden).
 - `drain` catches up a behind PR onto `origin/<base>` only when the PR's own non-blank diff lines
   per touched file remain identical, refuses to stamp an attached report onto a moved HEAD
   (marking `manual` for fresh review), runs the configured local gates on the final HEAD (never
-  fabricating `--gates-rc 0`), verifies `pr-merge-check.py --json`, squash-merges pinned to the
-  verified head, and runs `gdd.py close`. On merge error or catch-up diff mismatch, it re-queries
-  `gh pr view --json state,mergeCommit` with bounded backoff so PRs already committed on GitHub
-  still close cleanly and remove their remote branch and linked worktree. Under `--auto`,
-  `queued_auto` entries poll live PR state to confirm `MERGED` and close the goal. `--dry-run`
-  never mutates persisted queue state, and updates are lock-serialized and reconciled against the
-  latest queue file.
-- A PR whose checks stay pending for 3 attempts holds the lane exclusively (starvation guard); a
-  hard-blocked PR increments `blocked_attempts` without resetting and escalates to `blocked` after
-  3 attempts.
+  fabricating `--gates-rc 0`, caching passing receipts per `(head_sha, gate_config_hash, context)`
+  so CI poll retries do not re-run gates on the same head), verifies `pr-merge-check.py --json`
+  (failing closed unless exit 0 AND a valid JSON verdict `MERGE-OK`/`MERGE-QUEUED` are returned),
+  squash-merges pinned to the verified head, and runs `gdd.py close`. On merge error or catch-up
+  diff mismatch, it re-queries `gh pr view --json state,mergeCommit` with bounded backoff; if GitHub
+  confirmed `MERGED` but `gdd.py close` fails, it persists `close_pending` so subsequent passes retry
+  close/cleanup only without re-merging (bounded by `--max-blocked-attempts`, escalating to `failed`
+  when exhausted). Under `--auto`, `queued_auto` entries poll live PR state to confirm `MERGED` and
+  close the goal. `--dry-run` skips remote/worktree mutations (`catchup_worktree`, comments, merges,
+  and queue writes) while still executing local read-only gate and merge-check probes; queue updates
+  are lock-serialized and reconciled against the latest queue file.
+- Only genuine `checks pending` holds the lane exclusively after 3 attempts (bounded by
+  `--no-progress-deadline`, which resets whenever `HEAD` changes and releases the lane hold without
+  false-blocking long CI); `no checks` and `base behind` (and pure retryable combinations) stay
+  retryable without claiming the starvation lock, with a one-pass grace for `no checks` right after
+  a `HEAD` change. Hard-blocked PRs increment `blocked_attempts` without resetting and escalate to
+  `blocked` after 3 attempts.
 
 ## Pitfalls this phase answers
 

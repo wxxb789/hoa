@@ -93,13 +93,31 @@ class LandQueueLogicTests(unittest.TestCase):
         lq.validate_entry_preconditions(base)
 
     def test_starvation_hold_gives_exclusive_lane_to_pending_pr(self) -> None:
-        e1 = lq.QueueEntry(pr=1, worktree=str(self.wt), goal="g1", pending_attempts=3, last_attempt_at=100.0)
+        e1 = lq.QueueEntry(
+            pr=1,
+            worktree=str(self.wt),
+            goal="g1",
+            state="pending",
+            pending_attempts=3,
+            pending_since=100.0,
+            last_attempt_at=100.0,
+        )
         e2 = lq.QueueEntry(pr=2, worktree=str(self.wt), goal="g2", pending_attempts=0, last_attempt_at=0.0)
         self.assertIsNone(
             lq.select_next_entry([e1, e2], now=200.0, retry_interval=300.0, starve_threshold=3)
         )
         picked = lq.select_next_entry([e1, e2], now=500.0, retry_interval=300.0, starve_threshold=3)
         self.assertIs(picked, e1)
+        # Once no-progress deadline is exceeded and e1 is in cooldown, the lane is released to e2.
+        e1.last_attempt_at = 1900.0
+        released = lq.select_next_entry(
+            [e1, e2],
+            now=2000.0,
+            retry_interval=300.0,
+            starve_threshold=3,
+            no_progress_deadline=1800.0,
+        )
+        self.assertIs(released, e2)
 
     def test_resolve_configured_gates_rejects_untrusted_worktree_override(self) -> None:
         (self.wt / ".git").mkdir()
@@ -462,20 +480,20 @@ class LandQueueLogicTests(unittest.TestCase):
 
         def fake_run(argv, cwd=None):
             calls.append(argv)
-            if argv[:3] == ["gh", "pr", "view"]:
-                return 0, json.dumps({"state": "MERGED", "headRefOid": HEAD_A, "mergeCommit": {"oid": "f" * 40}}), ""
             if argv[:3] == ["git", "-C", str(self.wt)] and argv[3:5] == ["rev-parse", "HEAD"]:
                 return 0, HEAD_A + "\n", ""
+            if any("pr-merge-check.py" in str(a) for a in argv):
+                return 1, json.dumps({"reasons": ["pr not open"]}), ""
             raise AssertionError(f"unexpected mutating call during dry-run: {argv}")
 
         with (
-            mock.patch.object(lq, "catchup_worktree", return_value=("manual", "own-diff changed")),
+            mock.patch.object(lq, "catchup_worktree", side_effect=AssertionError("catchup_worktree must not run during dry-run")),
             mock.patch.object(lq, "_run", side_effect=fake_run),
             mock.patch.object(lq.time, "sleep"),
         ):
             outcome, detail = lq.attempt_land_entry(e, dry_run=True)
-        self.assertEqual(outcome, "dry_run")
-        self.assertIn("already merged ffffffffffff", detail)
+        self.assertEqual(outcome, "blocked")
+        self.assertIn("pr not open", detail)
         self.assertFalse(any("gdd.py" in str(a) for cmd in calls for a in cmd))
 
 
