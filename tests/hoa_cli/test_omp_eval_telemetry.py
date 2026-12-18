@@ -86,6 +86,26 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                 # 1. Plain eval (neither PTC nor commit)
                 _assistant_tool_call("c1", "eval", {"language": "py", "code": "print(1 + 2)"}),
                 _tool_result("c1", "eval", "3"),
+                # 1b. Plain Python eval with method `.read()` and bridge name inside string literal (must NOT count as PTC)
+                _assistant_tool_call(
+                    "c1b",
+                    "eval",
+                    {
+                        "language": "py",
+                        "code": "with open('x.txt') as f:\n    print(f.read(), 'read(x) tool.grep commit.draft')",
+                    },
+                ),
+                _tool_result("c1b", "eval", "contents"),
+                # 1c. Plain JS eval with method `.read()` and comment/string mentioning `tool.grep` (must NOT count as PTC)
+                _assistant_tool_call(
+                    "c1c",
+                    "eval",
+                    {
+                        "language": "js",
+                        "code": "const s = 'read(x) tool.grep'; // sh('ls')\nconsole.log(stream.read());",
+                    },
+                ),
+                _tool_result("c1c", "eval", "ok"),
                 # 2. Eval with tool.* PTC bridge
                 _assistant_tool_call("c2", "eval", {"language": "py", "code": "res = await tool.grep({'pattern': 'foo'})"}),
                 _tool_result("c2", "eval", "matches"),
@@ -102,6 +122,9 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                 # 4. Eval with JS host bridge helper (read / judgeBatch / workpool)
                 _assistant_tool_call("c4", "eval", {"language": "js", "code": "const txt = await read('a.txt'); await workpool(jobs);"}),
                 _tool_result("c4", "eval", "done"),
+                # 4b. Eval with JS tagged template `sh` host bridge call
+                _assistant_tool_call("c4b", "eval", {"language": "js", "code": "const out = await sh`git status`;"}),
+                _tool_result("c4b", "eval", "clean"),
                 # 5. Bash bypass: python -c
                 _assistant_tool_call("c5", "bash", {"command": "python -c \"import json; print(json.dumps({'a': 1}))\""}),
                 _tool_result("c5", "bash", '{"a": 1}'),
@@ -131,16 +154,17 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
             manifest = json.loads(stdout)
             skeleton, = self._rows(out / "skeletons.jsonl")
 
-            # 4 eval calls (3 PTC: c2, c3, c4; 1 commit: c3), 5 bash bypasses (c5..c8b), 11 total tool calls.
+            # 7 eval calls (4 PTC: c2, c3, c4, c4b; 1 commit: c3; 3 plain: c1, c1b, c1c),
+            # 5 bash bypasses (c5..c8b), 14 total tool calls.
             expected = {
-                "eval_bypass_ratio": round(5 / 9, 4),  # 5 / (4 + 5)
-                "ptc_adoption": round(3 / 11, 4),      # 3 / 11
-                "ptc_eval_share": 0.75,                # 3 / 4
-                "eval_calls": 4,
-                "eval_ptc_calls": 3,
+                "eval_bypass_ratio": round(5 / 12, 4),  # 5 / (7 + 5)
+                "ptc_adoption": round(4 / 14, 4),       # 4 / 14
+                "ptc_eval_share": round(4 / 7, 4),      # 4 / 7
+                "eval_calls": 7,
+                "eval_ptc_calls": 4,
                 "eval_commit_calls": 1,
                 "bash_inline_bypass_calls": 5,
-                "total_tool_calls": 11,
+                "total_tool_calls": 14,
             }
             self.assertEqual(skeleton["omp_eval_telemetry"], expected)
             self.assertEqual(

@@ -1,8 +1,11 @@
 """Extract OMP and Pi sessions, retaining parent links, models, and stop anomalies."""
 
+import ast
 import json
 import re
+import tokenize
 from collections.abc import Mapping
+from io import StringIO
 from pathlib import Path
 
 from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, _text_blocks, strip_omp_reminders
@@ -31,12 +34,92 @@ _BASH_INLINE_SCRIPT_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
-# Host bridge / PTC primitives inside OMP eval tool calls.
-_EVAL_PTC_RE = re.compile(
-    r"\b(?:tool\.[A-Za-z_][A-Za-z0-9_]*|"
-    r"(?:read|write|sh|judge|judge_batch|judgeBatch|completion|agent|workpool)\s*\()"
+_EVAL_PTC_CALL_NAMES = frozenset({
+    "read", "write", "sh", "judge", "judge_batch", "judgeBatch",
+    "completion", "agent", "workpool",
+})
+# JS/fallback regex: strip string literals & comments first (preserving tagged template `sh\`...\``
+# calls), and exclude attribute access (`obj.read(`) or function declarations (`function read(`).
+_JS_NOISE_RE = re.compile(
+    r"//[^\n]*|/\*[\s\S]*?\*/|`(?:\\.|[^`\\])*`|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"
 )
-_EVAL_COMMIT_RE = re.compile(r"\bcommit\.[A-Za-z_][A-Za-z0-9_]*")
+_EVAL_PTC_JS_RE = re.compile(
+    r"(?<![.\w$])(?:tool\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*|"
+    r"(?<!function\s)(?:read|write|sh|judge|judge_batch|judgeBatch|completion|agent|workpool)\s*\()"
+)
+_EVAL_PTC_JS_TAGGED_SH_RE = re.compile(r"(?<![.\w$])sh\s*`")
+_EVAL_COMMIT_JS_RE = re.compile(r"(?<![.\w$])commit\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*")
+
+
+def _detect_eval_features_py(code: str) -> tuple[bool, bool]:
+    """Detect OMP PTC host-bridge and `commit.*` usage in Python eval code via AST / tokenizer."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        # Top-level `await` or `%` magics may fail bare `ast.parse`; wrap in `async def` first.
+        indented = "\n".join(f"    {line}" for line in code.splitlines())
+        try:
+            tree = ast.parse(f"async def _omp_eval():\n{indented or '    pass'}\n")
+        except SyntaxError:
+            tree = None
+    if tree is not None:
+        has_ptc = has_commit = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                if isinstance(func, ast.Name) and func.id in _EVAL_PTC_CALL_NAMES:
+                    has_ptc = True
+                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                    if func.value.id == "tool":
+                        has_ptc = True
+                    elif func.value.id == "commit":
+                        has_commit = True
+            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id == "tool":
+                    has_ptc = True
+                elif node.value.id == "commit":
+                    has_commit = True
+            if has_ptc and has_commit:
+                break
+        return has_ptc, has_commit
+
+    # Fallback for unparseable Python snippets (e.g. `%pip` / `!cmd` magics): scan real NAME tokens only.
+    tokens: list[tuple[int, str]] = []
+    try:
+        for tok in tokenize.generate_tokens(StringIO(code).readline):
+            if tok.type not in (
+                tokenize.COMMENT, tokenize.STRING, tokenize.NL, tokenize.NEWLINE,
+                tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER,
+            ):
+                tokens.append((tok.type, tok.string))
+    except (tokenize.TokenError, IndentationError):
+        pass
+    has_ptc = has_commit = False
+    for i, (ttype, tstr) in enumerate(tokens):
+        if ttype != tokenize.NAME:
+            continue
+        prev = tokens[i - 1][1] if i > 0 else ""
+        nxt = tokens[i + 1][1] if i + 1 < len(tokens) else ""
+        if prev == ".":
+            continue
+        if tstr == "tool" and nxt == "." and i + 2 < len(tokens) and tokens[i + 2][0] == tokenize.NAME:
+            has_ptc = True
+        elif tstr == "commit" and nxt == "." and i + 2 < len(tokens) and tokens[i + 2][0] == tokenize.NAME:
+            has_commit = True
+        elif tstr in _EVAL_PTC_CALL_NAMES and nxt == "(" and prev != "def":
+            has_ptc = True
+    return has_ptc, has_commit
+
+
+def _detect_eval_features(code: str, language: str) -> tuple[bool, bool]:
+    """Return `(has_ptc, has_commit)` for an OMP `eval` tool call."""
+    lang = language.strip().lower()
+    if lang in ("", "py", "python"):
+        return _detect_eval_features_py(code)
+    # Strip string literals and comments for JS/TS before matching standalone bridge expressions.
+    stripped = _JS_NOISE_RE.sub(lambda m: "` `" if m.group(0).startswith("`") else " ", code)
+    has_ptc = bool(_EVAL_PTC_JS_RE.search(stripped) or _EVAL_PTC_JS_TAGGED_SH_RE.search(stripped))
+    return has_ptc, bool(_EVAL_COMMIT_JS_RE.search(stripped))
 
 
 def empty_omp_eval_counts() -> dict[str, int]:
@@ -80,10 +163,12 @@ def _classify_omp_tool_call(name: str, args: object, counts: dict[str, int]) -> 
     if low == "eval":
         counts["eval_calls"] += 1
         code = str(args.get("code") or "") if isinstance(args, Mapping) else ""
+        language = str(args.get("language") or "") if isinstance(args, Mapping) else ""
         if code:
-            if _EVAL_PTC_RE.search(code):
+            has_ptc, has_commit = _detect_eval_features(code, language)
+            if has_ptc:
                 counts["eval_ptc_calls"] += 1
-            if _EVAL_COMMIT_RE.search(code):
+            if has_commit:
                 counts["eval_commit_calls"] += 1
     elif low in _BASH_TOOL_NAMES and isinstance(args, Mapping):
         cmd = str(args.get("command") or args.get("cmd") or "")
