@@ -143,6 +143,20 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                 # 9. Normal bash (NOT a bypass: script file, pytest, python -m)
                 _assistant_tool_call("c9", "bash", {"command": "python -m pytest -q && python scripts/check.py"}),
                 _tool_result("c9", "bash", "10 passed"),
+                # 9b. Normal bash mentioning `python -c` in quoted arg / comment / cat heredoc (NOT a bypass)
+                _assistant_tool_call(
+                    "c9b",
+                    "bash",
+                    {"command": "# use python -c for this task\nrg 'use python -c' README.md && git status"},
+                ),
+                _tool_result("c9b", "bash", "clean"),
+                # 9c. Normal bash heredoc into cat containing `python -c` text (NOT a bypass)
+                _assistant_tool_call(
+                    "c9c",
+                    "bash",
+                    {"command": "cat <<'EOF'\npython -c 'print(1)'\nnode -e 'console.log(2)'\nEOF"},
+                ),
+                _tool_result("c9c", "bash", "printed"),
                 # 10. Non-bash/non-eval tool call (read)
                 _assistant_tool_call("c10", "read", {"path": "README.md"}),
                 _tool_result("c10", "read", "# readme"),
@@ -155,16 +169,16 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
             skeleton, = self._rows(out / "skeletons.jsonl")
 
             # 7 eval calls (4 PTC: c2, c3, c4, c4b; 1 commit: c3; 3 plain: c1, c1b, c1c),
-            # 5 bash bypasses (c5..c8b), 14 total tool calls.
+            # 5 bash bypasses (c5..c8b), 3 normal bash (c9, c9b, c9c), 1 read (c10) = 16 total tool calls.
             expected = {
                 "eval_bypass_ratio": round(5 / 12, 4),  # 5 / (7 + 5)
-                "ptc_adoption": round(4 / 14, 4),       # 4 / 14
+                "ptc_adoption": round(4 / 16, 4),       # 4 / 16
                 "ptc_eval_share": round(4 / 7, 4),      # 4 / 7
                 "eval_calls": 7,
                 "eval_ptc_calls": 4,
                 "eval_commit_calls": 1,
                 "bash_inline_bypass_calls": 5,
-                "total_tool_calls": 14,
+                "total_tool_calls": 16,
             }
             self.assertEqual(skeleton["omp_eval_telemetry"], expected)
             self.assertEqual(

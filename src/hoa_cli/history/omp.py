@@ -25,15 +25,198 @@ from .steps import (
 OMP_NON_SESSION_FILES = frozenset({"changes.jsonl"})
 
 _BASH_TOOL_NAMES = frozenset({"bash", "exec", "shell"})
-# Inline ad-hoc script invocation in bash that could have used OMP's eval kernel:
-# e.g. `python -c`, `python3 -c`, `python - <<'PY'`, `python3 - <<EOF`, `bun -e`, `node -e`.
-_BASH_INLINE_SCRIPT_RE = re.compile(
-    r"(?:^|[\s;&|()])(?:(?:[A-Za-z]:)?[^\s'\"]*[\\/])?(?:"
-    r"python3?(?:\.exe)?(?:\s+-[a-zA-Z0-9]+)*\s+(?:-c\b|-\s*<<)"
-    r"|(?:bun|node)(?:\.exe)?(?:\s+-[a-zA-Z0-9]+)*\s+-e\b"
-    r")",
-    re.IGNORECASE,
-)
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SHELL_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "!", "time"})
+_PYTHON_BINS = frozenset({"python", "python3", "python.exe", "python3.exe"})
+_JS_INLINE_BINS = frozenset({"bun", "node", "bun.exe", "node.exe"})
+
+def _split_shell_commands(cmd: str) -> list[list[str]]:
+    """Split a shell snippet into command token lists, ignoring comments and quoted literal args."""
+    commands: list[list[str]] = []
+    current: list[str] = []
+    buf: list[str] = []
+    in_single = in_double = False
+    pending_heredocs: list[tuple[str, bool]] = []
+    i, n = 0, len(cmd)
+
+    def flush_tok() -> None:
+        if buf:
+            current.append("".join(buf))
+            buf.clear()
+
+    def flush_cmd() -> None:
+        flush_tok()
+        if current:
+            commands.append(current.copy())
+            current.clear()
+
+    def _read_heredoc_delim(pos: int) -> tuple[str, int]:
+        while pos < n and cmd[pos] in " \t":
+            pos += 1
+        chars: list[str] = []
+        q: str | None = None
+        while pos < n:
+            c = cmd[pos]
+            if q is not None:
+                if c == q:
+                    q = None
+                else:
+                    chars.append(c)
+                pos += 1
+                continue
+            if c in ("'", '"'):
+                q = c
+                pos += 1
+                continue
+            if c == "\\" and pos + 1 < n and cmd[pos + 1] != "\n":
+                chars.append(cmd[pos + 1])
+                pos += 2
+                continue
+            if c in " \t\r\n;|&()<>#":
+                break
+            chars.append(c)
+            pos += 1
+        return "".join(chars), pos
+
+    while i < n:
+        ch = cmd[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+        if in_double:
+            if ch == "\\" and i + 1 < n and cmd[i + 1] in ('"', "\\", "$", "`", "\n"):
+                buf.append(cmd[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+        # Unquoted context
+        if ch == "#" and not buf:
+            while i < n and cmd[i] != "\n":
+                i += 1
+            continue
+        if ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            i += 1
+            continue
+        if ch in " \t\r":
+            flush_tok()
+            i += 1
+            continue
+        if ch == "\n":
+            flush_cmd()
+            i += 1
+            # Skip any queued heredoc bodies so lines inside `<<EOF ... EOF` are not parsed as shell commands.
+            while pending_heredocs and i < n:
+                delim, strip_tabs = pending_heredocs.pop(0)
+                while i < n:
+                    nl = cmd.find("\n", i)
+                    line_end = n if nl == -1 else nl
+                    raw_line = cmd[i:line_end].rstrip("\r")
+                    candidate = raw_line.lstrip("\t") if strip_tabs else raw_line
+                    i = n if nl == -1 else nl + 1
+                    if candidate == delim:
+                        break
+            continue
+        if ch in ";|&()":
+            flush_cmd()
+            if i + 1 < n and cmd[i : i + 2] in ("&&", "||", "|&", ";;"):
+                i += 2
+            else:
+                i += 1
+            continue
+        if ch == "<" and i + 1 < n and cmd[i + 1] == "<":
+            flush_tok()
+            if i + 2 < n and cmd[i + 2] == "<":
+                current.append("<<<")
+                i += 3
+                continue
+            current.append("<<")
+            i += 2
+            strip_tabs = False
+            if i < n and cmd[i] == "-":
+                strip_tabs = True
+                i += 1
+            delim, i = _read_heredoc_delim(i)
+            if delim:
+                pending_heredocs.append((delim, strip_tabs))
+            continue
+        if ch == "\\" and i + 1 < n and cmd[i + 1] in (" ", "\t", "\n", ";", "|", "&", "'", '"', "#"):
+            if cmd[i + 1] != "\n":
+                buf.append(cmd[i + 1])
+            i += 2
+            continue
+        buf.append(ch)
+        i += 1
+    flush_cmd()
+    return commands
+
+
+def _is_bash_inline_script(cmd: str) -> bool:
+    """Return True when a shell snippet actually executes an inline python/bun/node script."""
+    for tokens in _split_shell_commands(cmd):
+        idx = 0
+        # Skip leading shell keywords, env assignments (`FOO=1`), and `env` / `command` prefixes.
+        while idx < len(tokens):
+            tok = tokens[idx]
+            low = tok.lower()
+            if low in _SHELL_KEYWORDS or _ENV_ASSIGN_RE.match(tok):
+                idx += 1
+                continue
+            if low in ("env", "command", "nohup"):
+                idx += 1
+                while idx < len(tokens) and tokens[idx].startswith("-"):
+                    idx += 1
+                continue
+            break
+        if idx >= len(tokens):
+            continue
+        exe = re.split(r"[\\/]", tokens[idx])[-1].lower()
+        args = tokens[idx + 1 :]
+        if exe in _PYTHON_BINS:
+            j = 0
+            while j < len(args):
+                arg = args[j]
+                if arg == "-c":
+                    return True
+                if arg == "-" and "<<" in args[j + 1 :]:
+                    return True
+                if arg == "-" and "<<<" in args[j + 1 :]:
+                    return True
+                if arg == "-m":
+                    break
+                if arg.startswith("-"):
+                    if arg in ("-W", "-X") and j + 1 < len(args):
+                        j += 2
+                        continue
+                    j += 1
+                    continue
+                break
+        elif exe in _JS_INLINE_BINS:
+            j = 0
+            while j < len(args):
+                arg = args[j]
+                if arg in ("-e", "--eval"):
+                    return True
+                if arg.startswith("-"):
+                    j += 1
+                    continue
+                break
+    return False
+
+
 _EVAL_PTC_CALL_NAMES = frozenset({
     "read", "write", "sh", "judge", "judge_batch", "judgeBatch",
     "completion", "agent", "workpool",
@@ -172,7 +355,7 @@ def _classify_omp_tool_call(name: str, args: object, counts: dict[str, int]) -> 
                 counts["eval_commit_calls"] += 1
     elif low in _BASH_TOOL_NAMES and isinstance(args, Mapping):
         cmd = str(args.get("command") or args.get("cmd") or "")
-        if cmd and _BASH_INLINE_SCRIPT_RE.search(cmd):
+        if cmd and _is_bash_inline_script(cmd):
             counts["bash_inline_bypass_calls"] += 1
 
 
