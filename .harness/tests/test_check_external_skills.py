@@ -273,6 +273,7 @@ sources:
             )
             self.assertEqual(fail.returncode, 1)
             self.assertIn("is not checked out", fail.stderr)
+            self.assertIn("clone-upstream --dest", fail.stderr)
 
     def test_upstream_check_flags_broken_sibling_closure_on_included_skill(
         self,
@@ -485,6 +486,84 @@ sources:
             self.assertIn("../poteto-mode/playbooks/deleted.md", err)
             self.assertNotIn("../poteto-mode/playbooks/eval.md", err)
 
+    def test_redundant_closure_waiver_fails_when_sibling_is_included_and_target_exists(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = _write_manifest(
+                root,
+                """\
+schema_version: 1
+sources:
+  pstack:
+    repo: backnotprop/pstack
+    branch: main
+    skill_root: skills
+    install_source: backnotprop/pstack
+    include:
+      no-prose: "Audit agent-facing prose."
+      poteto-mode: "Now included."
+    exclude: {}
+    closure_waivers:
+      no-prose:
+        ../poteto-mode/playbooks/eval.md: "Previously excluded, now included."
+""",
+            )
+            awesome = root / "awesome-skills"
+            _make_skill(awesome, ".repos/pstack", "skills", "no-prose")
+            _make_skill(awesome, ".repos/pstack", "skills", "poteto-mode")
+            target = awesome / ".repos/pstack/skills/poteto-mode/playbooks/eval.md"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("# Eval playbook\n", encoding="utf-8")
+            (awesome / ".repos/pstack/skills/no-prose/SKILL.md").write_text(
+                "---\nname: no-prose\n---\n"
+                "Follow [Eval](../poteto-mode/playbooks/eval.md).\n",
+                encoding="utf-8",
+            )
+            proc = self.run_cli(
+                "--manifest",
+                str(manifest),
+                "--awesome-skills-dir",
+                str(awesome),
+                "--check-upstream",
+                "--json",
+            )
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout)
+            self.assertFalse(payload["ok"])
+            self.assertEqual(len(payload["closure_errors"]), 1, payload["closure_errors"])
+            err = payload["closure_errors"][0]
+            self.assertIn(
+                "sources.pstack.closure_waivers.no-prose (../poteto-mode/playbooks/eval.md)",
+                err,
+            )
+            self.assertIn("redundant/unnecessary closure waiver", err)
+
+    def test_validate_manifest_rejects_path_traversal_or_separator_source_names(
+        self,
+    ) -> None:
+        for bad_name in ("..", ".", "foo/bar", "foo\\bar"):
+            with self.subTest(source_name=bad_name), tempfile.TemporaryDirectory() as tmp:
+                manifest = _write_manifest(
+                    Path(tmp),
+                    f"""\
+schema_version: 1
+sources:
+  {json.dumps(bad_name)}:
+    repo: example/alpha
+    branch: main
+    skill_root: skills
+    install_source: example/alpha
+    include:
+      keep-one: "Used."
+    exclude: {{}}
+""",
+                )
+                proc = self.run_cli("--manifest", str(manifest))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("invalid source key", proc.stderr)
+
     def test_clone_upstream_requires_dest_and_runs_sparse_shallow_clone(self) -> None:
         missing_dest = self.run_cli("clone-upstream")
         self.assertEqual(missing_dest.returncode, 2)
@@ -512,7 +591,7 @@ sources:
                 )
             self.assertEqual(rc, 0)
             self.assertEqual(len(calls), 2)
-            self.assertEqual(calls[0][:9], [
+            self.assertEqual(calls[0][:10], [
                 "git",
                 "clone",
                 "--depth",
@@ -522,9 +601,10 @@ sources:
                 "--branch",
                 "main",
                 "--single-branch",
+                "--",
             ])
-            self.assertEqual(calls[0][9], "https://github.com/example/alpha.git")
-            self.assertEqual(Path(calls[0][10]), dest / ".repos" / "alpha")
+            self.assertEqual(calls[0][10], "https://github.com/example/alpha.git")
+            self.assertEqual(Path(calls[0][11]), dest / ".repos" / "alpha")
             self.assertEqual(
                 calls[1],
                 [

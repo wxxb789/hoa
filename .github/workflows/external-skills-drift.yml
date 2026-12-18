@@ -28,6 +28,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run --locked python .harness/checks/check_external_skills.py --check-upstream
       - name: Shallow-clone upstream repos and verify sibling closures
+        if: ${{ !cancelled() }}
         run: |
           UPSTREAM_DIR="${{ runner.temp }}/external-skills-upstream"
           rm -rf "${UPSTREAM_DIR}"

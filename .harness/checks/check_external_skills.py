@@ -208,7 +208,15 @@ def validate_manifest(data: dict[str, Any]) -> list[str]:
         return errors
 
     for source_name, spec in sources.items():
-        if not isinstance(source_name, str) or not source_name.strip():
+        if (
+            not isinstance(source_name, str)
+            or not source_name.strip()
+            or source_name != source_name.strip()
+            or source_name in (".", "..")
+            or "/" in source_name
+            or "\\" in source_name
+            or Path(source_name).name != source_name
+        ):
             errors.append(f"invalid source key: {source_name!r}")
             continue
         if not isinstance(spec, dict):
@@ -375,6 +383,7 @@ def check_include_closures(
     included_dirs = {Path(skill).name: (base / skill) for skill in included}
     closure_waivers = spec.get("closure_waivers") or {}
     matched_waivers: set[tuple[str, str]] = set()
+    redundant_waivers: dict[tuple[str, str], str] = {}
     errors: list[str] = []
     for skill in sorted(included):
         skill_dir = base / skill
@@ -415,35 +424,53 @@ def check_include_closures(
                     ):
                         continue
                     canonical_ref = f"../{sibling}/{tail}" if tail else f"../{sibling}"
-                    if canonical_ref in waived_refs:
-                        matched_waivers.add((skill, canonical_ref))
-                        continue
                     rel_md = md.relative_to(skill_dir).as_posix()
+                    ref_error: str | None = None
                     if sibling not in included_dirs:
-                        errors.append(
+                        ref_error = (
                             f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
                             f"broken sibling closure references excluded/missing '../{sibling}/'"
                         )
-                        continue
-                    sibling_root = included_dirs[sibling].resolve()
-                    target = (sibling_root / tail).resolve() if tail else sibling_root
-                    try:
-                        target.relative_to(sibling_root)
-                    except ValueError:
-                        errors.append(
-                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
-                            f"broken sibling target '../{sibling}/{tail}' escapes sibling directory"
+                    else:
+                        sibling_root = included_dirs[sibling].resolve()
+                        target = (
+                            (sibling_root / tail).resolve() if tail else sibling_root
                         )
+                        try:
+                            target.relative_to(sibling_root)
+                        except ValueError:
+                            ref_error = (
+                                f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                                f"broken sibling target '../{sibling}/{tail}' escapes sibling directory"
+                            )
+                        else:
+                            if not target.exists():
+                                ref_error = (
+                                    f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                                    f"broken sibling target '../{sibling}/{tail}' not found"
+                                )
+
+                    if canonical_ref in waived_refs:
+                        if ref_error is not None:
+                            matched_waivers.add((skill, canonical_ref))
+                        else:
+                            redundant_waivers.setdefault(
+                                (skill, canonical_ref), f"{rel_md}:{lineno}"
+                            )
                         continue
-                    if not target.exists():
-                        errors.append(
-                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
-                            f"broken sibling target '../{sibling}/{tail}' not found"
-                        )
+                    if ref_error is not None:
+                        errors.append(ref_error)
     for skill in sorted(closure_waivers):
         refs = closure_waivers.get(skill) or {}
         for ref in sorted(refs):
-            if (skill, ref) not in matched_waivers:
+            if (skill, ref) in redundant_waivers:
+                loc = redundant_waivers[(skill, ref)]
+                errors.append(
+                    f"sources.{source_name}.closure_waivers.{skill} ({ref}) at {loc}: "
+                    "redundant/unnecessary closure waiver — sibling is included and target exists; "
+                    "remove it from catalog/external-skills.yaml"
+                )
+            elif (skill, ref) not in matched_waivers:
                 errors.append(
                     f"sources.{source_name}.closure_waivers.{skill} ({ref}): "
                     "unused/stale closure waiver was not matched by any included skill markdown; "
@@ -486,6 +513,7 @@ def clone_upstream_sources(
             "--branch",
             branch,
             "--single-branch",
+            "--",
             url,
             str(target),
         ]
@@ -732,7 +760,9 @@ def main(argv: list[str] | None = None) -> int:
                     if args.require_checked_out:
                         print(
                             f"error: local source {sub_dir} is not checked out "
-                            f"(run: python {args.awesome_skills_dir / 'scripts' / 'sync.py'} clone {source_name})",
+                            f"(run: uv run --locked python .harness/checks/check_external_skills.py "
+                            f"clone-upstream --dest {args.awesome_skills_dir} --source {source_name} "
+                            f"or python {args.awesome_skills_dir / 'scripts' / 'sync.py'} clone {source_name})",
                             file=sys.stderr,
                         )
                         return 1
