@@ -19,8 +19,8 @@ def _assistant_tool_call(call_id: str, name: str, arguments: dict) -> dict:
         "type": "message",
         "message": {
             "role": "assistant",
-            "provider": "opendesign",
-            "model": "deepseek-v4.1-flash",
+            "provider": "acme",
+            "model": "fixture-model",
             "content": [{"type": "toolCall", "id": call_id, "name": name, "arguments": arguments}],
         },
     }
