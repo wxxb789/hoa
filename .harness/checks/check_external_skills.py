@@ -11,7 +11,12 @@ Modes:
         Diff the manifest against upstream skill repositories. Uses the GitHub API
         by default (same as `--github`), or diffs against a local
         `wxxb789/awesome-skills` checkout when `--awesome-skills-dir <path>` is
-        supplied (also verifying included-skill sibling closures when checked out).
+        supplied (also verifying included-skill sibling closures and unused
+        `closure_waivers` when checked out).
+
+    uv run python .harness/checks/check_external_skills.py clone-upstream --dest <dir>
+        Shallow-clone configured upstream repositories into `<dir>/.repos/<source>`
+        (sparse checkout of each source's `skill_root`) for local or CI closure checks.
 
     uv run python .harness/checks/check_external_skills.py render-install [--source <name>] [--agent <agent>] [--local]
         Print deterministic `npx skills add` commands for included external skills.
@@ -25,6 +30,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -202,7 +208,15 @@ def validate_manifest(data: dict[str, Any]) -> list[str]:
         return errors
 
     for source_name, spec in sources.items():
-        if not isinstance(source_name, str) or not source_name.strip():
+        if (
+            not isinstance(source_name, str)
+            or not source_name.strip()
+            or source_name != source_name.strip()
+            or source_name in (".", "..")
+            or "/" in source_name
+            or "\\" in source_name
+            or Path(source_name).name != source_name
+        ):
             errors.append(f"invalid source key: {source_name!r}")
             continue
         if not isinstance(spec, dict):
@@ -361,13 +375,15 @@ def _format_closure_coverage(checked: list[str], skipped: list[str]) -> str:
 def check_include_closures(
     source_dir: Path, source_name: str, spec: dict[str, Any]
 ) -> list[str]:
-    """Verify every `../<sibling>/<target>` in included skills resolves to an included sibling and existing target."""
+    """Verify every `../<sibling>/<target>` in included skills resolves to an included sibling and existing target, and that every configured `closure_waivers` entry is matched."""
     if not is_source_checked_out(source_dir, spec["skill_root"]):
         return []
     base = source_dir / spec["skill_root"]
     included = spec.get("include") or {}
     included_dirs = {Path(skill).name: (base / skill) for skill in included}
     closure_waivers = spec.get("closure_waivers") or {}
+    matched_waivers: set[tuple[str, str]] = set()
+    redundant_waivers: dict[tuple[str, str], str] = {}
     errors: list[str] = []
     for skill in sorted(included):
         skill_dir = base / skill
@@ -408,31 +424,113 @@ def check_include_closures(
                     ):
                         continue
                     canonical_ref = f"../{sibling}/{tail}" if tail else f"../{sibling}"
-                    if canonical_ref in waived_refs:
-                        continue
                     rel_md = md.relative_to(skill_dir).as_posix()
+                    ref_error: str | None = None
                     if sibling not in included_dirs:
-                        errors.append(
+                        ref_error = (
                             f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
                             f"broken sibling closure references excluded/missing '../{sibling}/'"
                         )
-                        continue
-                    sibling_root = included_dirs[sibling].resolve()
-                    target = (sibling_root / tail).resolve() if tail else sibling_root
-                    try:
-                        target.relative_to(sibling_root)
-                    except ValueError:
-                        errors.append(
-                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
-                            f"broken sibling target '../{sibling}/{tail}' escapes sibling directory"
+                    else:
+                        sibling_root = included_dirs[sibling].resolve()
+                        target = (
+                            (sibling_root / tail).resolve() if tail else sibling_root
                         )
+                        try:
+                            target.relative_to(sibling_root)
+                        except ValueError:
+                            ref_error = (
+                                f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                                f"broken sibling target '../{sibling}/{tail}' escapes sibling directory"
+                            )
+                        else:
+                            if not target.exists():
+                                ref_error = (
+                                    f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
+                                    f"broken sibling target '../{sibling}/{tail}' not found"
+                                )
+
+                    if canonical_ref in waived_refs:
+                        if ref_error is not None:
+                            matched_waivers.add((skill, canonical_ref))
+                        else:
+                            redundant_waivers.setdefault(
+                                (skill, canonical_ref), f"{rel_md}:{lineno}"
+                            )
                         continue
-                    if not target.exists():
-                        errors.append(
-                            f"sources.{source_name}.include.{skill} ({rel_md}:{lineno}): "
-                            f"broken sibling target '../{sibling}/{tail}' not found"
-                        )
+                    if ref_error is not None:
+                        errors.append(ref_error)
+    for skill in sorted(closure_waivers):
+        refs = closure_waivers.get(skill) or {}
+        for ref in sorted(refs):
+            if (skill, ref) in redundant_waivers:
+                loc = redundant_waivers[(skill, ref)]
+                errors.append(
+                    f"sources.{source_name}.closure_waivers.{skill} ({ref}) at {loc}: "
+                    "redundant/unnecessary closure waiver — sibling is included and target exists; "
+                    "remove it from catalog/external-skills.yaml"
+                )
+            elif (skill, ref) not in matched_waivers:
+                errors.append(
+                    f"sources.{source_name}.closure_waivers.{skill} ({ref}): "
+                    "unused/stale closure waiver was not matched by any included skill markdown; "
+                    "remove it from catalog/external-skills.yaml"
+                )
     return errors
+
+
+def clone_upstream_sources(
+    data: dict[str, Any],
+    dest_dir: Path,
+    *,
+    sources_filter: set[str] | None = None,
+) -> list[tuple[str, Path]]:
+    """Shallow sparse-clone configured upstream sources into `<dest_dir>/.repos/<source>`."""
+    sources = data.get("sources") or {}
+    repos_root = dest_dir / ".repos"
+    repos_root.mkdir(parents=True, exist_ok=True)
+    cloned: list[tuple[str, Path]] = []
+    for source_name in sorted(sources):
+        if sources_filter is not None and source_name not in sources_filter:
+            continue
+        spec = sources[source_name]
+        repo = spec["repo"]
+        branch = spec["branch"]
+        skill_root = spec["skill_root"].strip("/")
+        target = repos_root / source_name
+        if target.exists():
+            shutil.rmtree(target)
+        url = f"https://github.com/{repo}.git"
+        env = os.environ.copy()
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        clone_cmd = [
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            "--filter=blob:none",
+            "--sparse",
+            "--branch",
+            branch,
+            "--single-branch",
+            "--",
+            url,
+            str(target),
+        ]
+        subprocess.run(
+            clone_cmd,
+            check=True,
+            env=env,
+            creationflags=NO_WINDOW,
+        )
+        subprocess.run(
+            ["git", "-C", str(target), "sparse-checkout", "set", "--no-cone", f"/{skill_root}/"],
+            check=True,
+            env=env,
+            creationflags=NO_WINDOW,
+        )
+        cloned.append((source_name, target))
+    return cloned
 
 
 def render_install_commands(
@@ -485,9 +583,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=("check", "render-install"),
+        choices=("check", "render-install", "clone-upstream"),
         default="check",
-        help="Subcommand: check (default) or render-install",
+        help="Subcommand: check (default), render-install, or clone-upstream",
     )
     parser.add_argument(
         "--manifest",
@@ -500,6 +598,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Optional local wxxb789/awesome-skills checkout containing .repos/<source> (or <source>) clones",
+    )
+    parser.add_argument(
+        "--dest",
+        type=Path,
+        default=None,
+        help="Destination directory for clone-upstream (clones into <dest>/.repos/<source>)",
     )
     parser.add_argument(
         "--check-upstream",
@@ -587,6 +691,23 @@ def main(argv: list[str] | None = None) -> int:
             print(line)
         return 0
 
+    if args.command == "clone-upstream":
+        if args.dest is None:
+            print("error: clone-upstream requires --dest <dir>", file=sys.stderr)
+            return 2
+        try:
+            cloned = clone_upstream_sources(
+                data,
+                args.dest,
+                sources_filter=sources_filter,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"error: clone-upstream failed: {exc}", file=sys.stderr)
+            return 2
+        for source_name, target in cloned:
+            print(f"cloned {source_name} -> {target}")
+        return 0
+
     drift: dict[str, tuple[list[str], list[str]]] = {}
     closure_errors: list[str] = []
     checked: list[str] = []
@@ -639,7 +760,9 @@ def main(argv: list[str] | None = None) -> int:
                     if args.require_checked_out:
                         print(
                             f"error: local source {sub_dir} is not checked out "
-                            f"(run: python {args.awesome_skills_dir / 'scripts' / 'sync.py'} clone {source_name})",
+                            f"(run: uv run --locked python .harness/checks/check_external_skills.py "
+                            f"clone-upstream --dest {args.awesome_skills_dir} --source {source_name} "
+                            f"or python {args.awesome_skills_dir / 'scripts' / 'sync.py'} clone {source_name})",
                             file=sys.stderr,
                         )
                         return 1
