@@ -175,6 +175,18 @@ def _extract_manifest_counts(manifest: Mapping[str, object] | None, label: str) 
     return sessions, turns
 
 
+def _extract_manifest_omp_eval(manifest: Mapping[str, object] | None) -> dict[str, object] | None:
+    if not isinstance(manifest, Mapping):
+        return None
+    raw = manifest.get("omp_eval_telemetry")
+    if not isinstance(raw, Mapping):
+        return None
+    sessions = raw.get("omp_sessions")
+    if isinstance(sessions, bool) or not isinstance(sessions, int) or sessions <= 0:
+        return None
+    return dict(raw)
+
+
 def _unique_session_count(rows: list[dict]) -> int:
     sessions: set[tuple[str, str]] = set()
     for idx, row in enumerate(rows, start=1):
@@ -491,6 +503,18 @@ def compute_contrast(
     )
 
     summary_counts = Counter(str(b["enrichment_class"]) for b in buckets)
+    focal_omp_eval = _extract_manifest_omp_eval(focal_manifest)
+    control_omp_eval = _extract_manifest_omp_eval(control_manifest)
+    omp_eval_section = (
+        {
+            "omp_eval_telemetry": {
+                **({"focal": focal_omp_eval} if focal_omp_eval is not None else {}),
+                **({"control": control_omp_eval} if control_omp_eval is not None else {}),
+            }
+        }
+        if (focal_omp_eval is not None or control_omp_eval is not None)
+        else {}
+    )
     return {
         "labels": {"focal": focal_label, "control": control_label},
         "policy": {
@@ -532,6 +556,7 @@ def compute_contrast(
             key: summary_counts.get(key, 0)
             for key in ("focal_only", "focal_amplified", "parity_or_shared", "control_higher", "low_support")
         },
+        **omp_eval_section,
         "buckets": buckets,
     }
 
@@ -567,6 +592,24 @@ def format_contrast_markdown(report: Mapping[str, object]) -> str:
                 f"control `{coverage.get('control_valid')}/{coverage.get('control_total')}` valid "
                 f"(`{coverage.get('control_refusals')}` refused, `{coverage.get('control_failed')}` failed)"
             )
+    omp_eval_lines: list[str] = []
+    omp_eval = report.get("omp_eval_telemetry")
+    if isinstance(omp_eval, Mapping):
+        def _fmt_ratio(val: object) -> str:
+            return f"{float(val) * 100:.1f}%" if isinstance(val, (int, float)) and not isinstance(val, bool) else "n/a"
+
+        for side_key, side_label in (("focal", focal_lbl), ("control", control_lbl)):
+            entry = omp_eval.get(side_key)
+            if not isinstance(entry, Mapping):
+                continue
+            omp_eval_lines.append(
+                f"- OMP eval/PTC ({side_label}, `{entry.get('omp_sessions', 0)}` OMP sessions): "
+                f"`eval_bypass_ratio={_fmt_ratio(entry.get('eval_bypass_ratio'))}` "
+                f"(`{entry.get('bash_inline_bypass_calls', 0)}` bypass / `{entry.get('eval_calls', 0)}` eval), "
+                f"`ptc_adoption={_fmt_ratio(entry.get('ptc_adoption'))}` "
+                f"(`{entry.get('eval_ptc_calls', 0)}` ptc, `{entry.get('eval_commit_calls', 0)}` commit / "
+                f"`{entry.get('total_tool_calls', 0)}` tools; `ptc_eval_share={_fmt_ratio(entry.get('ptc_eval_share'))}`)"
+            )
 
     lines = [
         f"# Cohort Contrast: {focal_lbl} vs {control_lbl}",
@@ -577,6 +620,7 @@ def format_contrast_markdown(report: Mapping[str, object]) -> str:
         f"- Control denominator: `{c_den['sessions']}` sessions (basis: `{c_den['sessions_basis']}`)"
         + (f", `{c_den['turns']}` turns (basis: `{c_den['turns_basis']}`)" if c_den.get("turns") else ""),
         *([cov_line] if cov_line else []),
+        *omp_eval_lines,
         "",
     ]
     buckets = report["buckets"]
