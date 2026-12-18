@@ -545,12 +545,12 @@ def parse_omp_steps(
 def _extract_agent_root(
     root: Path, scope: Scope, emit: EmitSession, *, runtime: str, prefix: str,
     nested: bool, exclude: frozenset[str],
+    collect_eval_telemetry: bool = False,
 ) -> dict:
     coverage, projects = project_dirs(root, scope)
-    collect_eval_telemetry = runtime == "omp"
     parse_fn = (
         (lambda *args, **kwargs: parse_omp_steps(*args, **kwargs, collect_eval_telemetry=True))
-        if collect_eval_telemetry
+        if collect_eval_telemetry and runtime == "omp"
         else parse_omp_steps
     )
     for project in projects:
@@ -568,9 +568,12 @@ def _extract_agent_root(
     return coverage
 
 
-def extract_omp_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
+def extract_omp_root(
+    root: Path, scope: Scope, emit: EmitSession, *, omp_eval_telemetry: bool = False,
+) -> dict:
     return _extract_agent_root(
         root, scope, emit, runtime="omp", prefix="omp", nested=True, exclude=OMP_NON_SESSION_FILES,
+        collect_eval_telemetry=omp_eval_telemetry,
     )
 
 

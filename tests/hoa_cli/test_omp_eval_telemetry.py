@@ -12,6 +12,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hoa_cli.cli import main
+from hoa_cli.history import omp as omp_mod
+from hoa_cli.history.sources import Scope
+from hoa_cli.history.trajectory import extract_all
 
 
 def _assistant_tool_call(call_id: str, name: str, arguments: dict) -> dict:
@@ -75,6 +78,134 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
 
     def _rows(self, path: Path) -> list[dict]:
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def test_default_off_omits_telemetry_and_skips_classifiers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            _write_jsonl(
+                tmp / "omp" / "proj-default" / "sess1.jsonl",
+                [
+                    {"type": "session", "version": 3, "id": "omp-default-1"},
+                    {"type": "message", "message": {"role": "user", "content": "Run eval and bash"}},
+                    _assistant_tool_call("e1", "eval", {"language": "py", "code": "await tool.grep({'pattern': 'x'})"}),
+                    _tool_result("e1", "eval", "ok"),
+                    _assistant_tool_call("e2", "eval", {"language": "js", "code": "const out = await sh`git status`;"}),
+                    _tool_result("e2", "eval", "clean"),
+                    _assistant_tool_call("b1", "bash", {"command": "python -c 'print(1)'"}),
+                    _tool_result("b1", "bash", "1"),
+                ],
+            )
+
+            with (
+                patch.object(omp_mod, "_classify_omp_tool_call") as m_classify,
+                patch.object(omp_mod, "_split_shell_commands") as m_split,
+                patch.object(omp_mod, "_detect_eval_features_py") as m_py,
+                patch.object(omp_mod, "_detect_eval_features") as m_eval,
+            ):
+                # 1. Direct extract_omp_root default (omp_eval_telemetry=False)
+                emitted_metas: list[dict] = []
+                omp_mod.extract_omp_root(
+                    tmp / "omp",
+                    Scope(),
+                    lambda _sid, _rt, _proj, _path, meta, _steps: emitted_metas.append(meta) or True,
+                )
+                self.assertEqual(len(emitted_metas), 1)
+                self.assertNotIn("omp_eval_telemetry", emitted_metas[0])
+
+                # 2. Direct extract_all default (omp_eval_telemetry=False)
+                out_api = tmp / "out_api"
+                summary = extract_all(out_api, omp_roots=(tmp / "omp",))
+                self.assertNotIn("omp_eval_telemetry", summary)
+                manifest_api = json.loads((out_api / "extract-manifest.json").read_text(encoding="utf-8"))
+                self.assertNotIn("omp_eval_telemetry", manifest_api)
+                skeletons_api = self._rows(out_api / "skeletons.jsonl")
+                self.assertEqual(len(skeletons_api), 1)
+                self.assertNotIn("omp_eval_telemetry", skeletons_api[0])
+
+                # 3. CLI default without --omp-eval-telemetry
+                out_cli = tmp / "out_cli"
+                stdout, _ = self._run("history", "extract", "--omp-root", str(tmp / "omp"), "--out-dir", str(out_cli))
+                manifest_cli = json.loads(stdout)
+                self.assertNotIn("omp_eval_telemetry", manifest_cli)
+                skeleton_cli, = self._rows(out_cli / "skeletons.jsonl")
+                self.assertNotIn("omp_eval_telemetry", skeleton_cli)
+                self.assertTrue(all("omp_eval_telemetry" not in sp for sp in self._rows(out_cli / "spans.jsonl")))
+
+                # Zero-overhead proof: none of the classifiers ran in any default path
+                m_classify.assert_not_called()
+                m_split.assert_not_called()
+                m_py.assert_not_called()
+                m_eval.assert_not_called()
+
+            # 4. Contrast against default manifests produces zero OMP telemetry noise
+            def _scored_row(row_id: str) -> dict:
+                return {
+                    "id": row_id,
+                    "session_id": row_id.split("@")[0],
+                    "judgment": {
+                        "ok": True,
+                        "answers": {
+                            "anomaly_probe": {"type": "predicate", "probability": 0.9},
+                            "failure_mechanism": {"type": "choice", "choice": "patch_thrash"},
+                        },
+                    },
+                }
+
+            focal_scored = tmp / "focal.jsonl"
+            control_scored = tmp / "control.jsonl"
+            _write_jsonl(focal_scored, [_scored_row("omp:proj-default:sess1@L1-8")])
+            _write_jsonl(control_scored, [_scored_row("omp:proj-default:sess1@L1-8")])
+            contrast_json, _ = self._run(
+                "mine", "contrast",
+                "--focal", str(focal_scored),
+                "--control", str(control_scored),
+                "--focal-manifest", str(out_cli / "extract-manifest.json"),
+                "--control-manifest", str(out_api / "extract-manifest.json"),
+            )
+            self.assertNotIn("omp_eval_telemetry", json.loads(contrast_json))
+            contrast_md, _ = self._run(
+                "mine", "contrast",
+                "--focal", str(focal_scored),
+                "--control", str(control_scored),
+                "--focal-manifest", str(out_cli / "extract-manifest.json"),
+                "--control-manifest", str(out_api / "extract-manifest.json"),
+                "--format", "markdown",
+            )
+            self.assertNotIn("OMP eval/PTC", contrast_md)
+
+    def test_opt_in_python_api_enables_telemetry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            _write_jsonl(
+                tmp / "omp" / "proj-optin" / "sess1.jsonl",
+                [
+                    {"type": "session", "version": 3, "id": "omp-optin-1"},
+                    {"type": "message", "message": {"role": "user", "content": "Check opt-in"}},
+                    _assistant_tool_call("e1", "eval", {"language": "py", "code": "await tool.read({'path': 'a.py'})"}),
+                    _tool_result("e1", "eval", "ok"),
+                    _assistant_tool_call("b1", "bash", {"command": "python -c 'print(1)'"}),
+                    _tool_result("b1", "bash", "1"),
+                ],
+            )
+
+            emitted_metas: list[dict] = []
+            omp_mod.extract_omp_root(
+                tmp / "omp",
+                Scope(),
+                lambda _sid, _rt, _proj, _path, meta, _steps: emitted_metas.append(meta) or True,
+                omp_eval_telemetry=True,
+            )
+            self.assertEqual(len(emitted_metas), 1)
+            self.assertEqual(emitted_metas[0]["omp_eval_telemetry"]["eval_ptc_calls"], 1)
+            self.assertEqual(emitted_metas[0]["omp_eval_telemetry"]["bash_inline_bypass_calls"], 1)
+
+            out_api = tmp / "out_api"
+            summary = extract_all(out_api, omp_roots=(tmp / "omp",), omp_eval_telemetry=True)
+            self.assertEqual(summary["omp_eval_telemetry"]["omp_sessions"], 1)
+            self.assertEqual(summary["omp_eval_telemetry"]["eval_bypass_ratio"], 0.5)
+            self.assertEqual(summary["omp_eval_telemetry"]["ptc_adoption"], 0.5)
+            skeleton, = self._rows(out_api / "skeletons.jsonl")
+            self.assertEqual(skeleton["omp_eval_telemetry"]["eval_calls"], 1)
 
     def test_omp_eval_ptc_commit_and_bash_inline_bypasses(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_s:
@@ -164,7 +295,9 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
             _write_jsonl(omp_proj / "sess1.jsonl", records)
 
             out = tmp / "out"
-            stdout, _ = self._run("history", "extract", "--omp-root", str(tmp / "omp"), "--out-dir", str(out))
+            stdout, _ = self._run(
+                "history", "extract", "--omp-root", str(tmp / "omp"), "--omp-eval-telemetry", "--out-dir", str(out),
+            )
             manifest = json.loads(stdout)
             skeleton, = self._rows(out / "skeletons.jsonl")
 
@@ -236,6 +369,7 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                 "history", "extract",
                 "--pi-root", str(tmp / "pi"),
                 "--claude-root", str(tmp / "claude"),
+                "--omp-eval-telemetry",
                 "--out-dir", str(out),
             )
             manifest = json.loads(stdout)
@@ -272,7 +406,9 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
             )
 
             out = tmp / "out"
-            stdout, _ = self._run("history", "extract", "--omp-root", str(tmp / "omp"), "--out-dir", str(out))
+            stdout, _ = self._run(
+                "history", "extract", "--omp-root", str(tmp / "omp"), "--omp-eval-telemetry", "--out-dir", str(out),
+            )
             manifest = json.loads(stdout)
             by_id = {sk["id"]: sk for sk in self._rows(out / "skeletons.jsonl")}
 
@@ -352,6 +488,7 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                 "history", "extract",
                 "--omp-root", str(tmp / "omp"),
                 "--pi-root", str(tmp / "pi"),
+                "--omp-eval-telemetry",
                 "--out-dir", str(focal_out),
             )
             manifest = json.loads(stdout)
@@ -364,7 +501,9 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
 
             # Control cohort manifest with zero OMP sessions (Pi-only)
             control_out = tmp / "control_out"
-            self._run("history", "extract", "--pi-root", str(tmp / "pi"), "--out-dir", str(control_out))
+            self._run(
+                "history", "extract", "--pi-root", str(tmp / "pi"), "--omp-eval-telemetry", "--out-dir", str(control_out),
+            )
 
             # Minimal scored ledgers for contrast
             def _scored_row(row_id: str, bucket: str) -> dict:
@@ -428,6 +567,7 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                 "history", "extract",
                 "--omp-root", str(tmp / "omp"),
                 "--cursor-file", str(cursor),
+                "--omp-eval-telemetry",
                 "--out-dir", str(out1),
             )
             m1 = json.loads(stdout1)
@@ -446,6 +586,7 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                 "history", "extract",
                 "--omp-root", str(tmp / "omp"),
                 "--cursor-file", str(cursor),
+                "--omp-eval-telemetry",
                 "--out-dir", str(out2),
             )
             m2 = json.loads(stdout2)
