@@ -80,6 +80,9 @@ sources:
       setup-pstack: "pstack installer script; HOA manages installs via catalog/external-skills.yaml."
       show-me-your-work: "Redundant with explicit verification evidence and interrogate."
       typescript-best-practices: "Language-specific style guide; keep language rules in target repo linters."
+    closure_waivers:
+      no-prose:
+        ../poteto-mode/playbooks/eval.md: "Steps 1-4 of no-prose are self-contained; owner explicitly retains no-prose via npx skills without installing excluded poteto-mode."
 
   compound-engineering-plugin:
     repo: EveryInc/compound-engineering-plugin
