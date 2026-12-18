@@ -262,6 +262,7 @@ def extract_all(
     long_read_streak: int = DEFAULT_LONG_READ_STREAK,
     since: datetime | None = None,
     max_span_chars: int = DEFAULT_MAX_SPAN_CHARS,
+    omp_eval_telemetry: bool = False,
 ) -> dict:
     if brief_chars < 0:
         raise ValueError(f"--brief-chars must be >= 0, got {brief_chars}")
@@ -308,7 +309,7 @@ def extract_all(
     seen_span_ids: set[str] = set()
     seen_span_hashes: dict[str, str] = {}
     skeleton_count = span_count = pivot_span_count = deduped_span_count = filtered_session_count = 0
-    omp_eval_totals = empty_omp_eval_counts()
+    omp_eval_totals = empty_omp_eval_counts() if omp_eval_telemetry else None
     omp_eval_sessions = 0
 
     with (
@@ -333,7 +334,11 @@ def extract_all(
                 seen_skeletons.add(session_id)
                 skel_out.write(json.dumps(skeleton, ensure_ascii=False) + "\n")
                 skeleton_count += 1
-                if runtime == "omp" and isinstance(omp_eval := meta.get("omp_eval_telemetry"), dict):
+                if (
+                    omp_eval_totals is not None
+                    and runtime == "omp"
+                    and isinstance(omp_eval := meta.get("omp_eval_telemetry"), dict)
+                ):
                     omp_eval_sessions += 1
                     for key in omp_eval_totals:
                         omp_eval_totals[key] += int(omp_eval.get(key, 0))
@@ -361,7 +366,10 @@ def extract_all(
 
         coverage: dict[str, list[dict]] = {
             "claude": [extract_claude_root(root.expanduser(), scope, emit) for root in claude_roots],
-            "omp": [extract_omp_root(root.expanduser(), scope, emit) for root in omp_roots],
+            "omp": [
+                extract_omp_root(root.expanduser(), scope, emit, omp_eval_telemetry=omp_eval_telemetry)
+                for root in omp_roots
+            ],
             "pi": [extract_pi_root(root.expanduser(), scope, emit) for root in pi_roots],
             "codex": [],
             "agy": [],
@@ -423,7 +431,7 @@ def extract_all(
                     **finalize_omp_eval_telemetry(omp_eval_totals),
                 }
             }
-            if omp_eval_sessions > 0
+            if omp_eval_totals is not None and omp_eval_sessions > 0
             else {}
         ),
         "coverage": coverage,

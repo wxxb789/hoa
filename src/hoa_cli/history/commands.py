@@ -46,6 +46,7 @@ def _extract(args: argparse.Namespace) -> int:
         long_read_streak=args.long_read_streak,
         since=args.since,
         max_span_chars=args.max_span_chars,
+        omp_eval_telemetry=args.omp_eval_telemetry,
     )
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0
@@ -134,6 +135,10 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="ISO date or datetime (naive = local time); keep sessions last modified at or after it",
     )
     extract.add_argument("--max-span-chars", type=int, default=DEFAULT_MAX_SPAN_CHARS, help="target max chars per L1 span")
+    extract.add_argument(
+        "--omp-eval-telemetry", action="store_true",
+        help="collect opt-in OMP eval/PTC adoption and bash inline-script bypass telemetry",
+    )
     extract.add_argument("--out-dir", type=Path, required=True, help="scratch output directory")
     extract.set_defaults(func=_extract)
 
