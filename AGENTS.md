@@ -65,6 +65,10 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
 - Record verified dead-code candidates and dated maintenance tasks in [TODO.md](TODO.md).
 - Stdlib first; no single-caller wrapper layers, custom verification envelopes, or lockfile ceremony
   on zero-dependency code. Diagnostics name the exact offending key, path, or value.
+- **C++ Zero-Overhead Principle.** HOA may offer rich capabilities, but any feature unused in a
+  user's workflow must incur zero runtime cost, zero extra prompt/context tokens, and zero
+  output-schema noise — keep optional analyses, telemetry, and runtime-specific extensions strictly
+  opt-in so users pay only for what they enable.
 - Tests target public contracts and CLI behaviour, not private functions. No tests that pin prose.
 - No mutation harnesses or self-tests of test infrastructure unless they clear the irreversible-harm bar.
   The gdd merge-gate mutation harness clears it: a fail-open merge gate means an irreversible merge.
