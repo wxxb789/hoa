@@ -1,6 +1,8 @@
 """Extract OMP and Pi sessions, retaining parent links, models, and stop anomalies."""
 
 import json
+import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, _text_blocks, strip_omp_reminders
@@ -19,6 +21,75 @@ from .steps import (
 
 OMP_NON_SESSION_FILES = frozenset({"changes.jsonl"})
 
+_BASH_TOOL_NAMES = frozenset({"bash", "exec", "shell"})
+# Inline ad-hoc script invocation in bash that could have used OMP's eval kernel:
+# e.g. `python -c`, `python3 -c`, `python - <<'PY'`, `python3 - <<EOF`, `bun -e`, `node -e`.
+_BASH_INLINE_SCRIPT_RE = re.compile(
+    r"(?:^|[\s;&|()])(?:(?:[A-Za-z]:)?[^\s'\"]*[\\/])?(?:"
+    r"python3?(?:\.exe)?(?:\s+-[a-zA-Z0-9]+)*\s+(?:-c\b|-\s*<<)"
+    r"|(?:bun|node)(?:\.exe)?(?:\s+-[a-zA-Z0-9]+)*\s+-e\b"
+    r")",
+    re.IGNORECASE,
+)
+# Host bridge / PTC primitives inside OMP eval tool calls.
+_EVAL_PTC_RE = re.compile(
+    r"\b(?:tool\.[A-Za-z_][A-Za-z0-9_]*|"
+    r"(?:read|write|sh|judge|judge_batch|judgeBatch|completion|agent|workpool)\s*\()"
+)
+_EVAL_COMMIT_RE = re.compile(r"\bcommit\.[A-Za-z_][A-Za-z0-9_]*")
+
+
+def empty_omp_eval_counts() -> dict[str, int]:
+    """Return zeroed raw counters for OMP eval/PTC adoption and bash-bypass telemetry."""
+    return {
+        "eval_calls": 0,
+        "eval_ptc_calls": 0,
+        "eval_commit_calls": 0,
+        "bash_inline_bypass_calls": 0,
+        "total_tool_calls": 0,
+    }
+
+
+def finalize_omp_eval_telemetry(counts: Mapping[str, int]) -> dict[str, int | float | None]:
+    """Compute OMP eval/PTC adoption ratios and raw counts from accumulated counters."""
+    eval_calls = int(counts.get("eval_calls", 0))
+    eval_ptc_calls = int(counts.get("eval_ptc_calls", 0))
+    eval_commit_calls = int(counts.get("eval_commit_calls", 0))
+    bash_inline_bypass_calls = int(counts.get("bash_inline_bypass_calls", 0))
+    total_tool_calls = int(counts.get("total_tool_calls", 0))
+    bypass_denom = eval_calls + bash_inline_bypass_calls
+    eval_bypass_ratio = round(bash_inline_bypass_calls / bypass_denom, 4) if bypass_denom > 0 else None
+    ptc_adoption = round(eval_ptc_calls / total_tool_calls, 4) if total_tool_calls > 0 else None
+    ptc_eval_share = round(eval_ptc_calls / eval_calls, 4) if eval_calls > 0 else None
+    return {
+        "eval_bypass_ratio": eval_bypass_ratio,
+        "ptc_adoption": ptc_adoption,
+        "ptc_eval_share": ptc_eval_share,
+        "eval_calls": eval_calls,
+        "eval_ptc_calls": eval_ptc_calls,
+        "eval_commit_calls": eval_commit_calls,
+        "bash_inline_bypass_calls": bash_inline_bypass_calls,
+        "total_tool_calls": total_tool_calls,
+    }
+
+
+def _classify_omp_tool_call(name: str, args: object, counts: dict[str, int]) -> None:
+    """Update OMP eval/PTC/bash-bypass counters for one in-window assistant toolCall."""
+    counts["total_tool_calls"] += 1
+    low = name.strip().lower()
+    if low == "eval":
+        counts["eval_calls"] += 1
+        code = str(args.get("code") or "") if isinstance(args, Mapping) else ""
+        if code:
+            if _EVAL_PTC_RE.search(code):
+                counts["eval_ptc_calls"] += 1
+            if _EVAL_COMMIT_RE.search(code):
+                counts["eval_commit_calls"] += 1
+    elif low in _BASH_TOOL_NAMES and isinstance(args, Mapping):
+        cmd = str(args.get("command") or args.get("cmd") or "")
+        if cmd and _BASH_INLINE_SCRIPT_RE.search(cmd):
+            counts["bash_inline_bypass_calls"] += 1
+
 
 def _model_change_identity(record: dict) -> tuple[str, str]:
     """Read both harness shapes: Pi ``provider`` + ``modelId``, OMP ``model: "provider/id"``."""
@@ -31,10 +102,12 @@ def parse_omp_steps(
     path: Path, extra_redact: RegexPatterns | None = None, extra_high_signal: RegexPatterns = (),
     *, strip_prefixes: RegexPatterns = (), start_line: int = 1, max_bytes: int | None = None,
     prefetched_lines: list[bytes] | None = None, stream_stats: dict[str, object] | None = None,
+    collect_eval_telemetry: bool = False,
 ) -> tuple[dict, list[dict]]:
     tool_calls: dict[str, tuple[int, str, bool]] = {}
     steps: list[dict] = []
     raw_lines = user_turns = tool_errors = stop_anomalies = 0
+    eval_counts = empty_omp_eval_counts() if collect_eval_telemetry else None
     parent_session = None
     models: set[str] = set()
     providers: set[str] = set()
@@ -150,6 +223,8 @@ def parse_omp_steps(
                             _summarize_tool(name, raw_args),
                             is_read_only_tool_call(name, raw_args),
                         )
+                        if in_window and eval_counts is not None:
+                            _classify_omp_tool_call(name, raw_args, eval_counts)
                     elif in_window and kind == "text" and (text := str(block.get("text", "")).strip()):
                         emitted_indices.append(len(steps))
                         steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
@@ -195,6 +270,7 @@ def parse_omp_steps(
         "saw_pre_window_user": saw_pre_window_user,
         "pre_window_read_streak": pre_window_read_streak,
         **({"brief_excerpt": pre_window_brief} if pre_window_brief else {}),
+        **({"omp_eval_telemetry": finalize_omp_eval_telemetry(eval_counts)} if eval_counts is not None else {}),
     }, steps
 
 
@@ -203,9 +279,15 @@ def _extract_agent_root(
     nested: bool, exclude: frozenset[str],
 ) -> dict:
     coverage, projects = project_dirs(root, scope)
+    collect_eval_telemetry = runtime == "omp"
+    parse_fn = (
+        (lambda *args, **kwargs: parse_omp_steps(*args, **kwargs, collect_eval_telemetry=True))
+        if collect_eval_telemetry
+        else parse_omp_steps
+    )
     for project in projects:
         for path, meta, steps in project_logs(
-            project, scope, parse_omp_steps, nested=nested, exclude=exclude,
+            project, scope, parse_fn, nested=nested, exclude=exclude,
         ):
             relative = path.relative_to(project).with_suffix("")
             meta["is_subagent"] = len(relative.parts) > 1

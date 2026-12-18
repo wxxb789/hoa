@@ -242,6 +242,11 @@ def _contrast(args: argparse.Namespace) -> int:
             "labels": report["labels"],
             "denominators": report["denominators"],
             "enrichment_summary": report["enrichment_summary"],
+            **(
+                {"omp_eval_telemetry": report["omp_eval_telemetry"]}
+                if "omp_eval_telemetry" in report
+                else {}
+            ),
             "output": str(args.output),
         })
     else:

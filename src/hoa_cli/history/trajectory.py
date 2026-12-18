@@ -14,7 +14,12 @@ from .agy import _ABNORMAL_AGY_STATUSES, extract_agy_root, read_agy_evidence
 from .claude import extract_claude_memories, extract_claude_root
 from .codex import extract_codex_memories, extract_codex_root, read_codex_evidence
 from .cursor import CursorState, load_cursor
-from .omp import extract_omp_root, extract_pi_root
+from .omp import (
+    empty_omp_eval_counts,
+    extract_omp_root,
+    extract_pi_root,
+    finalize_omp_eval_telemetry,
+)
 from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, _text_blocks, redact_text, strip_omp_reminders
 from .sources import Scope, commit_cursor_update, compile_patterns, first_user_brief
 from .steps import ABNORMAL_STOP_REASONS, DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK, build_brief_excerpt
@@ -189,6 +194,8 @@ def build_skeleton_and_spans(
     }
     if brief_excerpt:
         skeleton["brief_excerpt"] = brief_excerpt
+    if runtime == "omp" and isinstance(omp_eval := meta.get("omp_eval_telemetry"), dict):
+        skeleton["omp_eval_telemetry"] = omp_eval
     skeleton["text"] = header + "\n" + "\n".join(step["text"] for step in skeleton_steps)
 
     brief_block = f"[TASK_BRIEF]\n{brief_excerpt}\n[/TASK_BRIEF]\n" if attach_brief and brief_excerpt else ""
@@ -301,13 +308,15 @@ def extract_all(
     seen_span_ids: set[str] = set()
     seen_span_hashes: dict[str, str] = {}
     skeleton_count = span_count = pivot_span_count = deduped_span_count = filtered_session_count = 0
+    omp_eval_totals = empty_omp_eval_counts()
+    omp_eval_sessions = 0
 
     with (
         (out_dir / "skeletons.jsonl").open("w", encoding="utf-8", newline="\n") as skel_out,
         (out_dir / "spans.jsonl").open("w", encoding="utf-8", newline="\n") as span_out,
     ):
         def emit(session_id: str, runtime: str, project: str, path: str, meta: dict, steps: list[dict]) -> bool:
-            nonlocal skeleton_count, span_count, pivot_span_count, deduped_span_count, filtered_session_count
+            nonlocal skeleton_count, span_count, pivot_span_count, deduped_span_count, filtered_session_count, omp_eval_sessions
             if not scope.agent_matches(meta):
                 filtered_session_count += 1
                 return False
@@ -324,6 +333,10 @@ def extract_all(
                 seen_skeletons.add(session_id)
                 skel_out.write(json.dumps(skeleton, ensure_ascii=False) + "\n")
                 skeleton_count += 1
+                if runtime == "omp" and isinstance(omp_eval := meta.get("omp_eval_telemetry"), dict):
+                    omp_eval_sessions += 1
+                    for key in omp_eval_totals:
+                        omp_eval_totals[key] += int(omp_eval.get(key, 0))
             is_branched = bool(meta.get("parent_session"))
             for chunk in chunks:
                 if chunk["id"] in seen_span_ids:
@@ -403,6 +416,16 @@ def extract_all(
         "deduped_span_count": deduped_span_count,
         "filtered_session_count": filtered_session_count,
         "memory_count": len(memories),
+        **(
+            {
+                "omp_eval_telemetry": {
+                    "omp_sessions": omp_eval_sessions,
+                    **finalize_omp_eval_telemetry(omp_eval_totals),
+                }
+            }
+            if omp_eval_sessions > 0
+            else {}
+        ),
         "coverage": coverage,
     }
     write_json(out_dir / "extract-manifest.json", summary)
