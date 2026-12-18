@@ -129,6 +129,28 @@ SHA matches. Recheck the head after review, after posting/readback, and immediat
 Invocation/evidence/readback commands, finding dispositions, thread ids, and infra-flake handling:
 [`references/bot-review-loop.md`](../bot-review-loop.md).
 
+### Hosted GitHub Codex review quota exhaustion fallback
+
+When a repository also relies on GitHub's `chatgpt-codex-connector` automated PR review and the bot
+posts an explicit code-review usage-limit failure (`You have reached your Codex usage limits for code
+reviews`), do **not** stall merge indefinitely waiting for a weekly quota reset. Instead, satisfy the
+review gate via an independent local read-only review using an operator-configured SOTA reviewer lane
+(declared in the project profile / runtime configuration — no hardcoded model IDs in this protocol)
+under all of the following strict conditions:
+
+1. **Exact frozen subject**: the local checkout matches the exact PR `headRefOid` (full 40-hex SHA)
+   with `git status --porcelain` empty, and `headRefOid` is re-verified immediately before merge.
+2. **Clean verdict**: the independent read-only review completes on that exact SHA with **0
+   unresolved P0/P1 findings** (reproduced/disposed per Phase 4 and
+   [`references/bot-review-loop.md`](../bot-review-loop.md)).
+3. **Audit trail**: record the verified full `headRefOid`, the independent reviewer identifier and
+   clean verdict, and the exact `chatgpt-codex-connector` quota-exhaustion comment URL in both the
+   merge message/PR closeout record and the GDD ledger.
+
+This fallback applies **exclusively** to an explicit Codex code-review quota-exhaustion comment.
+Genuine review findings, still-running reviews, missing reviews, or transient/unexplained connector
+errors never qualify and must continue to block merge.
+
 ## Serial landing queue (`scripts/land-queue.py`)
 
 When multiple PRs are ready to land against the same base branch, serialize them through

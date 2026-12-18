@@ -5,7 +5,7 @@ description: >-
   resume a saved ledger. Also dispatch a bounded coding CLI handoff in an isolated Git worktree and
   independently verify its changes before integration. Not for one-line edits or ad-hoc exploration.
 metadata:
-  revision: "56"
+  revision: "57"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
