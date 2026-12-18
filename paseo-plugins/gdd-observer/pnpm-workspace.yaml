@@ -1,0 +1,4 @@
+overrides:
+  # @getpaseo/plugin pins exact i18next@26.3.0 (CVE-2026-63402 / GHSA-6jcc-5g8w-32mx).
+  # Keep within 26.x because i18next@27 requires node >= 22 while CI runs node 20.19.4.
+  i18next: '>=26.3.4 <27.0.0'
