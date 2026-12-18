@@ -27,3 +27,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run --locked python .harness/checks/check_external_skills.py --check-upstream
+      - name: Shallow-clone upstream repos and verify sibling closures
+        run: |
+          UPSTREAM_DIR="${{ runner.temp }}/external-skills-upstream"
+          rm -rf "${UPSTREAM_DIR}"
+          uv run --locked python .harness/checks/check_external_skills.py clone-upstream --dest "${UPSTREAM_DIR}"
+          uv run --locked python .harness/checks/check_external_skills.py --check-upstream --awesome-skills-dir "${UPSTREAM_DIR}" --require-checked-out
