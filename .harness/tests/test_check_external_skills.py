@@ -58,7 +58,7 @@ class CheckExternalSkillsTests(unittest.TestCase):
     def test_real_repo_manifest_passes_without_local_submodules(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertIn("pstack=47in/13ex", proc.stdout)
+        self.assertIn("pstack=48in/12ex", proc.stdout)
         self.assertIn("compound-engineering-plugin=7in/32ex", proc.stdout)
         self.assertIn("mattpocock-skills=7in/32ex", proc.stdout)
         self.assertIn("noodle=0in/29ex", proc.stdout)
@@ -327,6 +327,126 @@ sources:
             self.assertIn("../ghost-skill/", joined)
             self.assertIn("../keep-two/missing.md", joined)
             self.assertNotIn("../keep-two/SKILL.md", joined)
+
+    def test_closure_waivers_allow_exact_waived_ref_while_unwaived_fails_closed(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = _write_manifest(
+                root,
+                """\
+schema_version: 1
+sources:
+  pstack:
+    repo: backnotprop/pstack
+    branch: main
+    skill_root: skills
+    install_source: backnotprop/pstack
+    include:
+      no-prose: "Audit agent-facing prose and ablate rules that do not change behavior."
+    exclude:
+      poteto-mode: "Author-specific global mode toggle."
+    closure_waivers:
+      no-prose:
+        ../poteto-mode/playbooks/eval.md: "Steps 1-4 are self-contained; owner retains no-prose without poteto-mode."
+""",
+            )
+            awesome = root / "awesome-skills"
+            _make_skill(awesome, ".repos/pstack", "skills", "no-prose")
+            _make_skill(awesome, ".repos/pstack", "skills", "poteto-mode")
+            skill_md = awesome / ".repos/pstack/skills/no-prose/SKILL.md"
+            skill_md.write_text(
+                "---\nname: no-prose\n---\n"
+                "Follow the [Eval playbook](../poteto-mode/playbooks/eval.md) of **poteto-mode**.\n",
+                encoding="utf-8",
+            )
+            ok = self.run_cli(
+                "--manifest",
+                str(manifest),
+                "--awesome-skills-dir",
+                str(awesome),
+                "--check-upstream",
+                "--json",
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
+            self.assertTrue(json.loads(ok.stdout)["ok"])
+
+            # An unwaived sibling reference in the same file still fails closed.
+            skill_md.write_text(
+                "---\nname: no-prose\n---\n"
+                "Follow the [Eval playbook](../poteto-mode/playbooks/eval.md).\n"
+                "Also see [Other](../poteto-mode/playbooks/other.md).\n",
+                encoding="utf-8",
+            )
+            fail = self.run_cli(
+                "--manifest",
+                str(manifest),
+                "--awesome-skills-dir",
+                str(awesome),
+                "--check-upstream",
+                "--json",
+            )
+            self.assertEqual(fail.returncode, 1)
+            payload = json.loads(fail.stdout)
+            self.assertFalse(payload["ok"])
+            self.assertEqual(len(payload["closure_errors"]), 1, payload["closure_errors"])
+            self.assertIn("../poteto-mode/", payload["closure_errors"][0])
+
+    def test_closure_waivers_reject_excluded_skill_wildcards_and_empty_reason(
+        self,
+    ) -> None:
+        cases = [
+            (
+                "excluded skill",
+                """\
+    closure_waivers:
+      drop-one:
+        ../other/file.md: "Not allowed for excluded skill."
+""",
+                "only allowed for included skills",
+            ),
+            (
+                "wildcard ref",
+                """\
+    closure_waivers:
+      keep-one:
+        ../drop-one/*: "Wildcards forbidden."
+""",
+                "no wildcards or traversal",
+            ),
+            (
+                "empty reason",
+                """\
+    closure_waivers:
+      keep-one:
+        ../drop-one/playbooks/eval.md: ""
+""",
+                "must have a non-empty reason",
+            ),
+        ]
+        for label, waiver_block, expected in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                manifest = _write_manifest(
+                    Path(tmp),
+                    """\
+schema_version: 1
+sources:
+  alpha:
+    repo: example/alpha
+    branch: main
+    skill_root: skills
+    install_source: example/alpha
+    include:
+      keep-one: "Used."
+    exclude:
+      drop-one: "Excluded."
+"""
+                    + waiver_block,
+                )
+                proc = self.run_cli("--manifest", str(manifest))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(expected, proc.stderr)
 
     def test_render_install_rejects_unsupported_agent(self) -> None:
         proc = self.run_cli("render-install", "--agent", "omp")

@@ -49,6 +49,9 @@ REQUIRED_SOURCE_KEYS = ("repo", "branch", "skill_root", "install_source")
 _SIBLING_REF_RE = re.compile(
     r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)"
 )
+_WAIVED_REF_RE = re.compile(
+    r"^\.\./([A-Za-z0-9][A-Za-z0-9._-]*)(?:/([A-Za-z0-9][A-Za-z0-9._/-]*))?$"
+)
 _PLACEHOLDER_RE = re.compile(r"[<>*]|\.\.\.")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
@@ -131,6 +134,61 @@ def _validate_skill_map(source_name: str, field: str, raw: Any) -> dict[str, str
     return out
 
 
+def _validate_closure_waivers(
+    source_name: str,
+    raw: Any,
+    included: dict[str, str],
+) -> dict[str, dict[str, str]]:
+    """Validate optional `closure_waivers` mapping: `{included_skill: {'../sibling/target': reason}}`."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ManifestError(
+            f"sources.{source_name}.closure_waivers must be a mapping of included skill -> {{ref: reason}}"
+        )
+    out: dict[str, dict[str, str]] = {}
+    for skill, refs in raw.items():
+        if not isinstance(skill, str) or not skill.strip():
+            raise ManifestError(
+                f"sources.{source_name}.closure_waivers contains invalid skill name {skill!r}"
+            )
+        if skill not in included:
+            raise ManifestError(
+                f"sources.{source_name}.closure_waivers.{skill} is only allowed for included skills"
+            )
+        if not isinstance(refs, dict) or not refs:
+            raise ManifestError(
+                f"sources.{source_name}.closure_waivers.{skill} must be a non-empty mapping of ref -> reason"
+            )
+        skill_waivers: dict[str, str] = {}
+        for ref, reason in refs.items():
+            if not isinstance(ref, str) or not ref.strip():
+                raise ManifestError(
+                    f"sources.{source_name}.closure_waivers.{skill} contains invalid ref {ref!r}"
+                )
+            cleaned = ref.strip()
+            if (
+                cleaned != ref
+                or "*" in cleaned
+                or "?" in cleaned
+                or "[" in cleaned
+                or "]" in cleaned
+                or ".." in cleaned[3:]
+                or _WAIVED_REF_RE.fullmatch(cleaned) is None
+            ):
+                raise ManifestError(
+                    f"sources.{source_name}.closure_waivers.{skill}.{ref!r} must be an exact "
+                    "sibling ref '../<sibling>/<target>' with no wildcards or traversal"
+                )
+            if not isinstance(reason, str) or not reason.strip():
+                raise ManifestError(
+                    f"sources.{source_name}.closure_waivers.{skill}.{ref} must have a non-empty reason"
+                )
+            skill_waivers[cleaned] = reason.strip()
+        out[skill] = skill_waivers
+    return out
+
+
 def validate_manifest(data: dict[str, Any]) -> list[str]:
     """Validate schema, required fields, optional metadata, and include/exclude disjointness."""
     errors: list[str] = []
@@ -185,6 +243,14 @@ def validate_manifest(data: dict[str, Any]) -> list[str]:
         except ManifestError as exc:
             errors.append(str(exc))
             exc_map = {}
+
+        if "closure_waivers" in spec:
+            try:
+                _validate_closure_waivers(
+                    source_name, spec.get("closure_waivers"), inc
+                )
+            except ManifestError as exc:
+                errors.append(str(exc))
 
         overlap = sorted(set(inc) & set(exc_map))
         if overlap:
@@ -301,11 +367,13 @@ def check_include_closures(
     base = source_dir / spec["skill_root"]
     included = spec.get("include") or {}
     included_dirs = {Path(skill).name: (base / skill) for skill in included}
+    closure_waivers = spec.get("closure_waivers") or {}
     errors: list[str] = []
     for skill in sorted(included):
         skill_dir = base / skill
         if not skill_dir.is_dir():
             continue
+        waived_refs = set((closure_waivers.get(skill) or {}).keys())
         for md in sorted(skill_dir.rglob("*.md")):
             if not md.is_file():
                 continue
@@ -338,6 +406,9 @@ def check_include_closures(
                         or _PLACEHOLDER_RE.search(sibling)
                         or _PLACEHOLDER_RE.search(raw_tail)
                     ):
+                        continue
+                    canonical_ref = f"../{sibling}/{tail}" if tail else f"../{sibling}"
+                    if canonical_ref in waived_refs:
                         continue
                     rel_md = md.relative_to(skill_dir).as_posix()
                     if sibling not in included_dirs:

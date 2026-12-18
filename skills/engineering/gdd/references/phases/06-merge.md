@@ -129,6 +129,32 @@ SHA matches. Recheck the head after review, after posting/readback, and immediat
 Invocation/evidence/readback commands, finding dispositions, thread ids, and infra-flake handling:
 [`references/bot-review-loop.md`](../bot-review-loop.md).
 
+### Optional hosted GitHub Codex review quota exhaustion fallback
+
+This fallback applies **only** to an optional repository-level hosted `chatgpt-codex-connector` PR
+review check. It **never** replaces or weakens the required Phase 6 model-pinned, head-bound
+`machine-review-state:v1` evidence or [`references/bot-review-loop.md`](../bot-review-loop.md)
+rules, which remain mandatory unchanged.
+
+When a repository expects a hosted `chatgpt-codex-connector` PR review and the bot posts an explicit
+code-review usage-limit failure (`You have reached your Codex usage limits for code reviews`), do
+**not** block merge indefinitely waiting for a quota reset. Instead, satisfy that optional hosted
+review expectation using the project profile's independent read-only review lane (`REVIEW_PROVIDER` /
+`REVIEW_MODEL`, respecting Phase 4 peer-model authority rules) under all of the following conditions:
+
+1. **Exact frozen subject**: the local checkout matches the exact PR `headRefOid` (full 40-hex SHA)
+   with `git status --porcelain` empty, and `headRefOid` is re-verified immediately before merge.
+2. **Existing clean bar**: the independent read-only review completes on that exact SHA with **0
+   unresolved findings** and every finding reproduced/dispositioned per Phase 4 and
+   [`references/bot-review-loop.md`](../bot-review-loop.md).
+3. **Audit trail**: record the verified full `headRefOid`, the independent reviewer
+   `REVIEW_PROVIDER` / `REVIEW_MODEL` verdict, and the exact `chatgpt-codex-connector`
+   quota-exhaustion comment URL in both the merge message/PR closeout record and the GDD ledger.
+
+This fallback applies **exclusively** to an explicit Codex code-review quota-exhaustion comment.
+Genuine review findings, still-running reviews, missing reviews, or transient/unexplained connector
+errors never qualify and must continue to block merge.
+
 ## Serial landing queue (`scripts/land-queue.py`)
 
 When multiple PRs are ready to land against the same base branch, serialize them through

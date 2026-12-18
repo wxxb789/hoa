@@ -33,6 +33,7 @@ sources:
       maintain-formal-verification-skill: "Keep generated formal verification skills aligned with code changes."
       maintain-verification-skill: "Keep generated repository verification skills aligned with code changes."
       no-comments: "Delete redundant comments that restate code instead of explaining non-obvious invariants."
+      no-prose: "Audit agent-facing prose and ablate rules that do not change behavior."
       reframe: "Challenge the problem framing before writing code."
       sharpen: "Narrow vague requests into falsifiable acceptance criteria."
       statechart: "Model complex stateful transitions explicitly before implementing."
@@ -72,7 +73,6 @@ sources:
       ketchup: "Upstream team-specific catch-up workflow."
       ketchup-video: "Upstream team-specific video catch-up workflow."
       make-bot-ui: "Narrow bot-UI generator outside core development paradigm."
-      no-prose: "Depends on excluded sibling ../poteto-mode/playbooks/eval.md; use pstack correct and unslop instead."
       poteto-help: "pstack-specific help menu redundant with HOA catalog."
       poteto-mode: "Author-specific global mode toggle; HOA selects individual skills explicitly."
       recall: "Overlaps with runtime-native memory/recall tools."
@@ -80,6 +80,9 @@ sources:
       setup-pstack: "pstack installer script; HOA manages installs via catalog/external-skills.yaml."
       show-me-your-work: "Redundant with explicit verification evidence and interrogate."
       typescript-best-practices: "Language-specific style guide; keep language rules in target repo linters."
+    closure_waivers:
+      no-prose:
+        ../poteto-mode/playbooks/eval.md: "Steps 1-4 of no-prose are self-contained; owner explicitly retains no-prose via npx skills without installing excluded poteto-mode."
 
   compound-engineering-plugin:
     repo: EveryInc/compound-engineering-plugin
