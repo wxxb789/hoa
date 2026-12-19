@@ -1,193 +1,171 @@
-# hoa: Agent skills and goal-driven delivery
+# hoa — Agent Skills & Goal-Driven Delivery
 
-> **English** · [简体中文](README.zh-CN.md)
+> **English** · [简体中文](README.zh-CN.md) · [`llms.txt`](llms.txt) · [Skill Catalog](index.md)
 
 [![hoa CI status](https://github.com/wxxb789/hoa/actions/workflows/ci.yml/badge.svg)](https://github.com/wxxb789/hoa/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-hoa is an open collection of skills for AI coding agents: get ready-to-use
-Claude Code skills or install them for Codex, OpenCode, Pi, and other runtimes
-with [`npx skills`](https://github.com/vercel-labs/skills), or use
-[gdd for goal-driven delivery](docs/gdd.md).
+**Portable, empirically tested skills for AI coding agents — spanning daily interactive engineering and full-auto goal-driven delivery, with C++ zero-overhead opt-in packaging.**
 
-## 60-second quick start
+## Why HOA? Two Engineering Modes + Zero-Overhead Guarantee
 
-1. **Pick the mode.** Semi-Auto keeps you in the loop for daily, incremental work;
-   Full-Auto (GDD) hands a written, machine-checkable increment to staged agent runs.
-   See the [development paradigm](docs/development-paradigm.md).
-2. **Install skills and the CLI.** `npx skills add wxxb789/hoa -g -s '*' -y` installs
-   every general skill (`-s <name>` installs one). `uv tool install
-   git+https://github.com/wxxb789/hoa` installs the `hoa` CLI
-   (`uvx --from git+https://github.com/wxxb789/hoa hoa` runs it without installing).
-   Then install HOA's curated external skill dependencies (`ce-*`, `mattpocock/skills`,
-   `backnotprop/pstack`) in one command:
-   `hoa deps install` (or `uvx --from git+https://github.com/wxxb789/hoa hoa deps install`;
-   use `--dry-run` to preview commands and `hoa deps status` to check installed vs missing).
-3. **Configure one decision model.** Set `HOA_DECISION_PROVIDER=openai`, `gemini`, or
-   `typesafe` and the matching `OPENAI_API_KEY`, `GEMINI_API_KEY`, or
-   `TYPESAFE_API_KEY`; verify with `hoa decide --check` (or
-   `uvx --from git+https://github.com/wxxb789/hoa hoa decide --check`). It prints the
-   resolved endpoint or fails loudly. Skills that never judge with a model need nothing here.
-4. **Run GDD locally, or add an orchestrator.** GDD runs pure local headless by
-   default with zero orchestrator overhead: install `gdd` plus one route skill, then
-   pick the CLI with `GDD_AGENT=omp|codex|claude|pi|opencode|dsh|omo|copilot`. Orca
-   (native, [`adapters/orca-run.py`](skills/engineering/gdd/scripts/adapters/orca-run.py)
-   with `HOA_ORCA_*`) and Paseo
-   ([`paseo-run.py`](skills/engineering/gdd/scripts/adapters/paseo-run.py)) are
-   strictly opt-in adapters. See [gdd](docs/gdd.md).
+1. **Semi-Auto (Daily Interactive Engineering).** Composable, harness-agnostic skills for the hard parts of real software engineering: hermetic verification probes (`verification-probes`), fail-closed gate design (`mechanical-gate-design`), LLM & browser latency attribution (`inference-speed-attribution`, `web-performance-attribution`), pre-commit/post-incident secret-leak audits (`secret-leak-audit`), spec convergence (`spec-convergence`), and reverse-alignment checkpoints (`reverse-alignment-loop`) — paired with curated external packs (`ce-*`, `mattpocock/skills`, `backnotprop/pstack`) installed in one command via `hoa deps install`.
+2. **Full-Auto GDD (Goal-Driven Delivery — Two-Rhythm Autonomous Execution).** Unlike human-in-the-loop chat loops, once you write `Goals` ([`define-goal`](skills/productivity/define-goal/SKILL.md)) and a Core Design doc, [`gdd`](docs/gdd.md) drives staged autonomous runs through fresh authoring, operator-run gates, and head-pinned scripted PR merges — paired with periodic human-steered [`gdd-consolidate`](skills/engineering/gdd-consolidate/SKILL.md) sweeps every 1–2 days for architectural deepening and anti-rot cleanup. Goal sizing adapts to model capability (`Sizing: cohesive` for frontier models vs `Sizing: sliced` for fast worker pools).
+3. **C++ Zero-Overhead Guarantee.** You pay **zero** prompt tokens, runtime latency, or schema noise for anything you do not enable:
+   - Install the full general catalog (`hoa`) or a single category pack (`hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`) so unused packs cost **0 listing bytes**.
+   - Zero unconditional context-file injection (no root `GEMINI.md` / `contextFileName`).
+   - Orchestrators ([Orca](skills/engineering/gdd/scripts/adapters/orca-run.py), [Paseo](skills/engineering/gdd/scripts/adapters/paseo-run.py)), decision rubrics (`hoa decide`), and [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md) (strictly scoped to **DeepSeek V4.1 Flash** — 0 tokens / 0 overhead on Claude, Gemini, GPT, or other models) are strictly opt-in.
 
-## Install agent skills
+See the [Development Paradigm](docs/development-paradigm.md) for the full Semi-Auto vs Full-Auto decision boundary.
 
-Pick a skill from the [catalog](index.md#catalog), then use its generated command
-in the [install guide](index.md#install). For a standalone skill, for example:
+## 30-Second Install
+
+Pick your harness below. General skills live in source under `skills/<category>/<name>/` (4 categories); installed packages land flat at `<skills-root>/<name>/`.
+
+<details open>
+<summary><strong>Claude Code</strong> (native plugin marketplace — full catalog or opt-in category packs)</summary>
 
 ```sh
-npx skills add wxxb789/hoa -g -s report-claim-audit
+/plugin marketplace add wxxb789/hoa
+/plugin install hoa@hoa
 ```
 
-`-g` installs globally; omit it for the current project. Add `-a <agent>` to
-choose a runtime. For skills with siblings, use the generated command so they
-land in the same skills root: `npx skills` does not install dependencies
-automatically. Installing the collection with `npx skills add wxxb789/hoa -g -s '*' -y`
-installs all general skills under `skills/` and skips `hermes-skills/` automatically;
-Hermes operators can install `hermes-skills/` separately.
-
-In the source tree general skills live at `skills/<category>/<name>/` (and Hermes-only
-skills live flat at `hermes-skills/<name>/`); categories are a checkout convenience only —
-installs keep the flat `<skills-root>/<name>/` layout and every command stays name-based.
-
-### External skill dependencies (`ce-*`, `mattpocock/skills`, `pstack`)
-
-HOA's Semi-Auto and Full-Auto GDD workflows pair HOA's own skills with curated external skill
-packs declared in [`catalog/external-skills.yaml`](catalog/external-skills.yaml) (never vendored):
-
-- **Compound Engineering (`EveryInc/compound-engineering-plugin`)**: `ce-code-review`, `ce-debug`,
-  `ce-optimize`, `ce-pov`, `ce-simplify-code`, `ce-babysit-pr`, `ce-resolve-pr-feedback` (Semi-Auto + Full-Auto GDD).
-- **Matt Pocock (`mattpocock/skills`)**: `grilling`, `codebase-design`, `domain-modeling`,
-  `improve-codebase-architecture`, `wizard`, `perfect-docs`, `writing-for-agents` (Semi-Auto).
-- **Poteto (`backnotprop/pstack`)**: engineering principles, `architect`, `arena`, `tdd`,
-  `interrogate`, `correct`, `sharpen`, `reframe`, and verification-skill builders (Semi-Auto + Full-Auto GDD).
-
-Install all curated external dependencies in one command:
+One-step install (Claude Code 2.1.275+):
 
 ```sh
-# With hoa CLI installed
-hoa deps list            # inspect grouped external packs, reasons, and modes
-hoa deps status          # check installed vs missing skills in your skills directory
-hoa deps install         # install all curated external dependencies via npx skills add
-
-# Or run directly without installing hoa
-uvx --from git+https://github.com/wxxb789/hoa hoa deps install
-
-# Preview exact manual `npx skills add ...` commands without executing them
-hoa deps install --dry-run
+/plugin install hoa --marketplace wxxb789/hoa
 ```
 
-Add `--source <name>` to install one pack (e.g. `compound-engineering-plugin`, `mattpocock-skills`,
-`pstack`), `--agent <agent>` to target a specific runtime, or `--project` for project-local scope.
-For manual installation without the CLI, run the commands printed by `hoa deps install --dry-run`
-(or `uv run --locked python .harness/checks/check_external_skills.py render-install`).
+Or install only the category packs you want (zero listing bytes for unused packs):
 
-## What's inside
+```sh
+/plugin install hoa-engineering@hoa
+/plugin install hoa-productivity@hoa
+/plugin install hoa-research-writing@hoa
+/plugin install hoa-skill-authoring@hoa
+```
 
-This is a monorepo of separate parts, not a harness you have to install as a
-unit. Use the parts you need; individual skills can have documented dependencies.
+</details>
 
-### Agent skill catalog
+<details>
+<summary><strong>Cursor</strong> (native plugin marketplace)</summary>
 
-The installable [`skills/`](skills/) catalog is for people looking for reusable
-agent capabilities across software development, work management, and
-self-management. Start with the [generated skill catalog](index.md#catalog).
+Add `https://github.com/wxxb789/hoa` via Cursor's Plugin Marketplace (`.cursor-plugin/marketplace.json`), then enable **`hoa`** (all general skills) or an individual category pack (`hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`).
 
-- **Evidence and verification:** audit claims, enforce evidence boundaries, and
-  verify delegated work or measurement campaigns.
-- **Skill lifecycle:** `hoa-skill-*` skills create, review, port, curate, and audit
-  skills. There are also explicit-only practice and repository retros.
-- **Writing:** draft and revise publishable prose, including analytical
-  arguments backed by evidence.
-- **Delivery:** define deliverables, check package releases, and close out
-  project phases.
-- **Other capabilities:** converge on a spec, consolidate research, and work
-  across specialized workflows such as privileged handoffs and interactive setup wizards.
-- **Hermes operations (opt-in, [`hermes-skills/`](hermes-skills/)):** `hermes-*` skills live
-  outside `skills/` for people operating Hermes, covering model routing, Kanban, updates, and runtime repairs.
+</details>
 
-### gdd: Goal-driven delivery
+<details>
+<summary><strong>OpenAI Codex CLI &amp; App</strong> (native plugin manifest)</summary>
 
-For repository owners handing off a written, machine-checkable increment,
-[`gdd`](skills/engineering/gdd/SKILL.md) defines the delivery protocol: goal, staged agent
-runs, operator-run gates, and a scripted merge check. For a single external
-CLI handoff, lightweight delegation stops at independent acceptance without
-a stage ledger or merge. Install the agent route
-separately. OMP (`gdd-route-omp`) is the only model-visible route; DeepSeek
-Harness, Codex, Claude Code, Pi, OpenCode, Omo, and GitHub Copilot routes are hidden. The optional
-[Paseo GDD Observer](paseo-plugins/gdd-observer/README.md) is a read-only plugin,
-not part of skill installation.
+Install from the repository's `.agents/plugins/marketplace.json` / `.codex-plugin/plugin.json` manifest, or install directly into Codex via `npx skills`:
 
-Start with the [gdd delivery and transport guide](docs/gdd.md).
+```sh
+npx skills add wxxb789/hoa -g -a codex -s '*' -y
+```
 
-### Harness extensions
+</details>
 
-Opt-in runtime extensions live under [`extensions/`](extensions/):
+<details>
+<summary><strong>Pi / OMP</strong> (native <code>package.json</code> <code>pi.skills</code> manifest)</summary>
 
-- **[`dsv41f-enhance`](extensions/dsv41f-enhance/README.md):** Model-gated prompt guidance and
-  deterministic pre-tool shell guardrails (`L27`/`L28`/`L34`) for DeepSeek V4.1 Flash sessions
-  across `omp`, `pi`, `omo`, `opencode`, `dsh`, and `hermes` — adding zero prompt tokens or
-  interception overhead to non-DSv4.1F models.
+```sh
+pi install git:github.com/wxxb789/hoa
+```
 
-### Routing and skill necessity evals
+For `omp` or selective installs by skill name:
 
-For maintainers and evaluators: routing cases test which skill a request should
-select, while the necessity runner compares task outcomes with no skill, terse
-instructions, and the full skill. CI validates routing cases and the recorded
-baseline offline; live comparisons are separate.
+```sh
+npx skills add wxxb789/hoa -g -s '*' -y
+```
 
-Start with the [evaluation runner guide](evals/README.md).
+</details>
 
-### Repository tooling and CI gates
+<details>
+<summary><strong>Gemini CLI</strong> (native extension — zero unconditional <code>GEMINI.md</code> injection)</summary>
 
-For contributors maintaining hoa: [`.harness/`](.harness/README.md) runs the unified repo gate (`uv run --locked python .harness/check.py`), generates the indexes,
-checks vendored files, and validates metadata, links, composition, and revisions.
-[`rules/`](rules/) defines the repository's standing constraints. These are
-repo-only tools and rules, not an installed runtime.
+```sh
+gemini extensions install https://github.com/wxxb789/hoa
+```
 
-Start with the [CI gate map](docs/architecture.md#what-ci-runs).
+Or install skills selectively via `npx skills`:
 
-### Small library of roles, patterns, prompts, and recipes
+```sh
+npx skills add wxxb789/hoa -g -a gemini-cli -s '*' -y
+```
 
-For people assembling their own agent workflows: [`agents/`](agents/) holds a
-role contract, [`orchestration/`](orchestration/) a verification-gate pattern,
-[`prompts/`](prompts/) task templates, and [`workflows/`](workflows/) a finite
-recipe. This is a small reference library for manual reuse, not a package.
+</details>
 
-Start with the [library guide](docs/library.md).
+<details>
+<summary><strong>OpenCode &amp; Any Agent (<code>npx skills</code>)</strong></summary>
 
-### External references (`awesome-skills`)
+```sh
+# All general skills (skips hermes-skills/ automatically)
+npx skills add wxxb789/hoa -g -s '*' -y
 
-For people studying upstream agent, skill, and harness projects, the curated
-reference directory (`catalog.yaml` + on-demand `scripts/sync.py` clone/pin sync,
-no git submodules) lives in the companion repository
-[`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills), keeping
-`wxxb789/hoa` lean and submodule-free.
+# Target OpenCode specifically (see .opencode/INSTALL.md)
+npx skills add wxxb789/hoa -g -a opencode -s '*' -y
 
-### Reflections, goals, and plans
+# One standalone skill
+npx skills add wxxb789/hoa -g -s verification-probes
+```
 
-For readers tracing how hoa evolved: [`reflections/`](reflections/) holds
-comparisons, decisions, and retrospectives; [`docs/goals/`](docs/goals/README.md)
-and [`docs/plans/`](docs/plans/) record work contracts and plans. These are
-working and historical records, not runtime inputs.
+`-g` installs globally; omit `-g` for project-local scope. For skills with `../` sibling dependencies, use the generated closure command in [`index.md#install`](index.md#install).
 
-Start with the [notes and project history](docs/contributing.md#notes-and-project-history).
+</details>
 
-## Supported runtimes
+<details>
+<summary><strong>Optional: <code>hoa</code> CLI &amp; Curated External Skill Packs (<code>ce-*</code>, <code>mattpocock/skills</code>, <code>pstack</code>)</strong></summary>
 
-Use the catalog with Claude Code, Codex, OpenCode, Pi, Kimi Code, or another
-[`npx skills`-supported runtime](https://github.com/vercel-labs/skills).
-Check individual skills for prerequisites and runtime-specific behavior;
-Hermes operations require Hermes, and gdd routes have their own CLI requirements.
-Skills that run Python scripts require uv and Python 3.13 or newer.
+HOA pairs its own skills with curated external packs declared in [`catalog/external-skills.yaml`](catalog/external-skills.yaml) (never vendored):
 
-## License and project links
+- **Compound Engineering (`EveryInc/compound-engineering-plugin`)**: `ce-code-review`, `ce-debug`, `ce-optimize`, `ce-pov`, `ce-simplify-code`, `ce-babysit-pr`, `ce-resolve-pr-feedback`
+- **Matt Pocock (`mattpocock/skills`)**: `grilling`, `codebase-design`, `domain-modeling`, `improve-codebase-architecture`, `wizard`, `perfect-docs`, `writing-for-agents`
+- **Poteto (`backnotprop/pstack`)**: `architect`, `arena`, `tdd`, `interrogate`, `correct`, `sharpen`, `reframe`, `benchmark-checklist`, `blast-radius`, and verification-skill builders
 
-[MIT license](LICENSE) · [Changelog](CHANGELOG.md) ·
-[Development paradigm](docs/development-paradigm.md) · [Architecture](docs/architecture.md) · [Contributing and skill requests](docs/contributing.md)
+```sh
+# Install the hoa CLI (Python 3.13+, uv)
+uv tool install git+https://github.com/wxxb789/hoa
+
+# Install all curated external skill dependencies in one command
+hoa deps install          # or: uvx --from git+https://github.com/wxxb789/hoa hoa deps install
+hoa deps status           # inspect installed vs missing skills
+hoa deps install --dry-run  # preview exact `npx skills add` commands
+```
+
+Optional decision-model setup (only needed for `hoa decide` / `rubric-judge` / `hoa-practice-*`): set `HOA_DECISION_PROVIDER=openai|gemini|typesafe` plus the matching API key and run `hoa decide --check`.
+
+</details>
+
+## Measured Evidence & Verification Discipline
+
+Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI gate — including honest reporting of trade-offs and `no-difference` controls:
+
+| Surface | Measured Result | Source |
+|---|---|---|
+| **Held-out skill routing** | **98.0% LLM top-1 / 100.0% top-3 / 100% `none` precision & recall** on the 200-query frozen holdout (up from 95.75% / 98.75%); BM25 top-1 63.51% (from 52.03%) | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
+| **Live trigger baseline** | **60 / 60** passing cases verified offline on every CI run | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
+| **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py) |
+| **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
+| **Skill necessity & controls** | Three-arm (`none` / `terse` / `skill`) runner with explicit `no-difference` reporting | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
+| **`dsv41f-enhance` cross-language parity** | Deterministic pre-tool shell lexer & guards (`L27`/`L28`/`L34`) verified across Node, Bun, TypeScript, and Python exclusively for **DeepSeek V4.1 Flash** sessions | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
+| **Single-command repo gate** | `uv run --locked python .harness/check.py` enforces contract graph, frontmatter & Turn-1 byte budgets, doc/skill hygiene, privacy scan, wheel exclusion, and manifest/index drift | [`.harness/README.md`](.harness/README.md) · [CI gate map](docs/architecture.md#what-ci-runs) |
+
+## Curated Skill Packs Overview
+
+Browse the full generated catalog and sibling install commands in [`index.md`](index.md) (or machine-readable [`llms.txt`](llms.txt)):
+
+- **`hoa-engineering` (`skills/engineering/`)** — Autonomous delivery (`gdd`, `gdd-consolidate`, plus local CLI routes `gdd-route-*`), fail-closed gates (`mechanical-gate-design`), hermetic probes (`verification-probes`), performance & latency attribution (`inference-speed-attribution`, `web-performance-attribution`, `measurement-campaign-evidence`), security & release hygiene (`secret-leak-audit`, `package-release-verification`, `upstream-tree-carry`, `git-auto-sync-pipelines`), delegation & host ops (`delegated-work-acceptance`, `harness-engineering`, `privileged-host-handoff`, `tmux-agent-control`, `dotnet-repo-workflow`).
+- **`hoa-productivity` (`skills/productivity/`)** — Upstream clarity & alignment (`spec-convergence`, `define-goal`, `reverse-alignment-loop`, `contract-bound-deliverables`, `review-revision-candidates`), cross-harness config & operating contracts (`agent-harness-settings-parity`, `agent-operating-contract-evolution`), plus explicit-only decision rubrics and anti-spin controls (`rubric-judge`, `rubric-tune`, `spin-breaker`).
+- **`hoa-research-writing` (`skills/research-writing/`)** — Sourced analytical writing & verification (`evidence-backed-analytical-writing`, `evidence-boundary-discipline`, `report-claim-audit`, `llm-corpus-structuring`, `research-stream-consolidation`, `writing`, `ghc-search`).
+- **`hoa-skill-authoring` (`skills/skill-authoring/`)** — Full skill lifecycle (`hoa-skill-create`, `hoa-skill-review`, `hoa-skill-port`, `hoa-skill-curate`, `hoa-skill-set-audit`) and explicit-only retrospectives (`hoa-practice-mine`, `hoa-practice-retro`, `hoa-repo-reckoning`).
+
+### Also in This Repository
+
+- **Reference library:** [`agents/`](agents/), [`orchestration/`](orchestration/), [`prompts/`](prompts/), and [`workflows/`](workflows/) — small reusable templates (see [library guide](docs/library.md)).
+- **Opt-in runtime extensions:** [`extensions/dsv41f-enhance`](extensions/dsv41f-enhance/README.md) (DeepSeek V4.1 Flash only) and [`paseo-plugins/gdd-observer`](paseo-plugins/gdd-observer/README.md) (read-only Paseo observer).
+- **Upstream reference catalog:** Maintained separately in [`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills) (zero git submodules here).
+- **Hermes operator skills (opt-in):** [`hermes-skills/`](hermes-skills/) lives outside `skills/` and is excluded from all default installs, plugin manifests, and `llms.txt`; Hermes operators install it explicitly via `npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y`.
+
+## License & Project Links
+
+[MIT license](LICENSE) · [Changelog](CHANGELOG.md) · [Skill Catalog](index.md) · [`llms.txt`](llms.txt) · [Development Paradigm](docs/development-paradigm.md) · [GDD Guide](docs/gdd.md) · [Architecture](docs/architecture.md) · [Contributing](docs/contributing.md)

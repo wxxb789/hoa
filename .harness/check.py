@@ -16,6 +16,7 @@ for _p in (HARNESS_DIR, HARNESS_DIR / "lib", HARNESS_DIR / "checks"):
         sys.path.insert(0, str(_p))
 
 import generate_index  # noqa: E402
+import generate_manifests  # noqa: E402
 import vendor_shared  # noqa: E402
 from checks import (  # noqa: E402
     check_contract_graph,
@@ -498,6 +499,12 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec("skill-hygiene", "Skill hygiene", "core", check_skill_hygiene.run),
     CheckSpec("doc-hygiene", "Document hygiene", "core", check_doc_hygiene.run),
     CheckSpec("catalog-index", "Catalog index drift", "core", generate_index.run),
+    CheckSpec(
+        "manifests",
+        "Plugin manifests and llms.txt drift",
+        "core",
+        generate_manifests.run,
+    ),
     CheckSpec(
         "vendor-shared", "Vendored shared scripts drift", "core", vendor_shared.run
     ),

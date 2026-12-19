@@ -27,7 +27,8 @@ grew to 14. The fix is always the same shape: make the generator the only
 writer, and make CI the enforcer.
 
 ## Applies to
-`index.md` / `index.zh-CN.md` (`generate_index.py`), vendored shared scripts
+`index.md` / `index.zh-CN.md` (`generate_index.py`), multi-harness plugin
+manifests and `llms.txt` (`generate_manifests.py`), vendored shared scripts
 (`vendor_shared.py`), and any future generated catalog or count.
 
 ## Provenance

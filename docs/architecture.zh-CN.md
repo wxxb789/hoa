@@ -93,7 +93,9 @@ artifact 在 `<name>.md` 或 `<name>/README.md` 中使用 `<!-- index: ... -->` 
 `summary_zh`；英文 skill 说明缺失时使用 description 首句，中文说明缺失时使用英文。
 
 编辑 metadata 后，运行 `uv run --locked python .harness/generate_index.py` 重新生成
-[两个索引](../index.zh-CN.md)。不要手改索引或其他[生成文件](../rules/generated-means-generated.md)。
+[两个索引](../index.zh-CN.md)，并运行 `uv run --locked python .harness/generate_manifests.py`
+重新生成多 harness 插件清单、根目录 `package.json`、`.opencode/INSTALL.md` 与
+[`llms.txt`](../llms.txt)。不要手改索引或其他[生成文件](../rules/generated-means-generated.md)。
 
 ## CI 跑什么
 

@@ -1,0 +1,21 @@
+{
+  "name": "hoa",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Portable engineering, research, and goal-driven delivery (GDD) skills for coding agents with C++ zero-overhead opt-in packs.",
+  "homepage": "https://github.com/wxxb789/hoa",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wxxb789/hoa.git"
+  },
+  "license": "MIT",
+  "pi": {
+    "skills": [
+      "./skills/engineering",
+      "./skills/productivity",
+      "./skills/research-writing",
+      "./skills/skill-authoring"
+    ]
+  }
+}

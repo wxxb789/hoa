@@ -1,174 +1,171 @@
-# hoa：Agent skills 与 goal-driven delivery
+# hoa — Agent Skills 与 Goal-Driven Delivery
 
-> [English](README.md) · **简体中文**
+> [English](README.md) · **简体中文** · [`llms.txt`](llms.txt) · [Skill 目录](index.zh-CN.md)
 
 [![hoa CI 状态](https://github.com/wxxb789/hoa/actions/workflows/ci.yml/badge.svg)](https://github.com/wxxb789/hoa/actions/workflows/ci.yml)
 [![许可证：MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-hoa 是一套面向 AI coding agent 的开放 skill 集合：可直接获取 Claude Code skills，
-或用 [`npx skills`](https://github.com/vercel-labs/skills) 将它们安装到 Codex、OpenCode、
-Pi 等 runtime，也可使用 [gdd 做 goal-driven delivery](docs/gdd.zh-CN.md)。
+**面向 AI coding agent 的可移植、经实证检验的 skill 集合——覆盖日常半自动交互工程与全自动目标驱动交付（GDD），并遵循 C++ 零开销按需打包原则。**
 
-## 60 秒快速开始
+## 为什么选择 HOA？两种工程模式 + 零开销保证
 
-1. **先选模式。**半自动模式（Semi-Auto）适合日常增量开发，人始终在环路中；
-   全自动模式（GDD）把一项书面、可机器检查的增量交给分阶段 agent run。
-   见[开发范式](docs/development-paradigm.zh-CN.md)。
-2. **安装 skill 与 CLI。**`npx skills add wxxb789/hoa -g -s '*' -y` 安装全部通用
-   skill（`-s <name>` 只装一个）；`uv tool install git+https://github.com/wxxb789/hoa`
-   安装 `hoa` CLI（`uvx --from git+https://github.com/wxxb789/hoa hoa` 可免安装运行）。
-   接着一条命令安装 HOA 精选的外部 skill 依赖（`ce-*`、`mattpocock/skills`、`backnotprop/pstack`）：
-   `hoa deps install`（或 `uvx --from git+https://github.com/wxxb789/hoa hoa deps install`；
-   加 `--dry-run` 预览命令，用 `hoa deps status` 查看已装/缺失状态）。
-3. **配置一个决策模型。**设置 `HOA_DECISION_PROVIDER=openai`、`gemini` 或 `typesafe`，
-   以及对应的 `OPENAI_API_KEY`、`GEMINI_API_KEY` 或 `TYPESAFE_API_KEY`；
-   用 `hoa decide --check`（或
-   `uvx --from git+https://github.com/wxxb789/hoa hoa decide --check`）验证，
-   它会打印解析后的 endpoint，未配置时直接报错。
-   不做模型判定的 skill 无需此项。
-4. **本地运行 GDD，或按需接入编排器。**GDD 默认纯本地 headless 运行，零编排器开销：
-   安装 `gdd` 和一个 route skill，再用
-   `GDD_AGENT=omp|codex|claude|pi|opencode|dsh|omo|copilot` 选择 CLI。Orca（原生，
-   [`adapters/orca-run.py`](skills/engineering/gdd/scripts/adapters/orca-run.py) 加
-   `HOA_ORCA_*`）与 Paseo（
-   [`paseo-run.py`](skills/engineering/gdd/scripts/adapters/paseo-run.py)）都是严格
-   opt-in 的适配器。见 [gdd](docs/gdd.zh-CN.md)。
+1. **半自动模式（Semi-Auto，日常交互式工程）。** 面向真实软件工程难点的可组合、跨 harness skill：隔离验证探针（`verification-probes`）、fail-closed 机械门禁设计（`mechanical-gate-design`）、LLM 与浏览器延迟归因（`inference-speed-attribution`、`web-performance-attribution`）、提交前/事故后密钥泄露审计（`secret-leak-audit`）、需求收敛（`spec-convergence`）与反向对齐检查点（`reverse-alignment-loop`）——并与精选外部 skill 包（`ce-*`、`mattpocock/skills`、`backnotprop/pstack`）配合，通过 `hoa deps install` 一键安装。
+2. **全自动 GDD 模式（Goal-Driven Delivery——双节律自治交付）。** 不同于人在环路内的交互式对话流程，只要写好书面 `Goals`（[`define-goal`](skills/productivity/define-goal/SKILL.md)）与 Core Design 文档，[`gdd`](docs/gdd.zh-CN.md) 就会驱动多阶段自治运行，完成全新 authoring、操作者门禁校验以及锁定 head SHA 的脚本化 PR 合并；再配合每 1–2 天一次的人类引导 [`gdd-consolidate`](skills/engineering/gdd-consolidate/SKILL.md) 巡检，深化模块边界并清理跨目标腐化。目标粒度按模型能力分层（前沿大模型用 `Sizing: cohesive`，高吞吐 worker 池用 `Sizing: sliced`）。
+3. **C++ 零开销保证（Zero-Overhead Guarantee）。** 任何未启用的能力均产生 **0 prompt token、0 运行时延迟、0 schema 噪声**：
+   - 可安装完整通用目录（`hoa`），也可只装单个分类包（`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`），未选分类占用 **0 字节 listing 预算**。
+   - 零无条件上下文注入（绝不附带根目录 `GEMINI.md` 或 `contextFileName`）。
+   - 外部编排器（[Orca](skills/engineering/gdd/scripts/adapters/orca-run.py)、[Paseo](skills/engineering/gdd/scripts/adapters/paseo-run.py)）、决策 rubric（`hoa decide`）以及 [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md)（严格限定在 **DeepSeek V4.1 Flash** 会话激活——对 Claude、Gemini、GPT 等模型产生 0 token 与 0 拦截开销）均严格按需启用。
 
-## 安装 agent skills
+完整决策边界见[开发范式](docs/development-paradigm.zh-CN.md)。
 
-从[目录](index.zh-CN.md#编目)挑选 skill，然后使用[安装指南](index.zh-CN.md#安装)
-生成的命令。以一个独立 skill 为例：
+## 30 秒安装
+
+按你使用的 harness 展开对应标签。源码中通用 skill 位于 `skills/<category>/<name>/`（4 个分类）；安装后统一扁平落地在 `<skills-root>/<name>/`。
+
+<details open>
+<summary><strong>Claude Code</strong>（原生插件市场——全量包或零开销分类包）</summary>
 
 ```sh
-npx skills add wxxb789/hoa -g -s report-claim-audit
+/plugin marketplace add wxxb789/hoa
+/plugin install hoa@hoa
 ```
 
-`-g` 表示全局安装；省略则安装到当前项目。用 `-a <agent>` 选择 runtime。
-如果 skill 依赖同级 skill，请用生成的命令把它们装到同一个 skills 根目录：
-`npx skills` 不会自动安装依赖。使用 `npx skills add wxxb789/hoa -g -s '*' -y` 会安装
-`skills/` 下全部通用 skill 并自动跳过 `hermes-skills/`；Hermes 运维人员可按需单独安装 `hermes-skills/`。
-
-源码树中通用 skill 位于 `skills/<category>/<name>/`，Hermes 专用 skill 扁平位于
-`hermes-skills/<name>/`；分类只是 checkout 的组织方式，安装仍保持扁平的
-`<skills-root>/<name>/` 布局，所有命令都按名称执行。
-
-### 外部 skill 依赖（`ce-*`、`mattpocock/skills`、`pstack`）
-
-HOA 的半自动（Semi-Auto）与全自动（Full-Auto GDD）工作流配合精选外部 skill 包使用，
-全部登记在 [`catalog/external-skills.yaml`](catalog/external-skills.yaml) 中（不 vendor 上游代码）：
-
-- **Compound Engineering（`EveryInc/compound-engineering-plugin`）**：`ce-code-review`、`ce-debug`、
-  `ce-optimize`、`ce-pov`、`ce-simplify-code`、`ce-babysit-pr`、`ce-resolve-pr-feedback`（Semi-Auto + Full-Auto GDD）。
-- **Matt Pocock（`mattpocock/skills`）**：`grilling`、`codebase-design`、`domain-modeling`、
-  `improve-codebase-architecture`、`wizard`、`perfect-docs`、`writing-for-agents`（Semi-Auto）。
-- **Poteto（`backnotprop/pstack`）**：工程原则集、`architect`、`arena`、`tdd`、
-  `interrogate`、`correct`、`sharpen`、`reframe` 与验证 skill 生成器（Semi-Auto + Full-Auto GDD）。
-
-一条命令自动安装全部精选外部依赖：
+单步安装（Claude Code 2.1.275+）：
 
 ```sh
-# 已安装 hoa CLI 时
-hoa deps list            # 分组查看外部 skill 包、收录理由与适用模式
-hoa deps status          # 检查当前 skills 目录中已安装与缺失的外部 skill
-hoa deps install         # 通过 npx skills add 自动安装全部精选外部依赖
-
-# 或免安装直接运行
-uvx --from git+https://github.com/wxxb789/hoa hoa deps install
-
-# 仅打印精确的手动 `npx skills add ...` 命令而不执行
-hoa deps install --dry-run
+/plugin install hoa --marketplace wxxb789/hoa
 ```
 
-可用 `--source <name>` 指定单个包（如 `compound-engineering-plugin`、`mattpocock-skills`、
-`pstack`），用 `--agent <agent>` 指定 runtime，或用 `--project` 安装到当前项目。
-手动安装可直接运行 `hoa deps install --dry-run`（或
-`uv run --locked python .harness/checks/check_external_skills.py render-install`）输出的命令。
+或仅安装需要的分类包（未选分类零 listing 字节）：
 
-## 仓库内容
+```sh
+/plugin install hoa-engineering@hoa
+/plugin install hoa-productivity@hoa
+/plugin install hoa-research-writing@hoa
+/plugin install hoa-skill-authoring@hoa
+```
 
-这是一个由独立部分组成的 monorepo，不需要把整套内容作为一个 harness 安装。
-按需取用即可；单个 skill 可能有文档注明的依赖。
+</details>
 
-### Agent skill 目录
+<details>
+<summary><strong>Cursor</strong>（原生插件市场）</summary>
 
-可安装的 [`skills/`](skills/) 目录面向需要可复用 agent 能力的用户，
-覆盖软件开发、工作管理和自我管理。请从[生成的 skill 目录](index.zh-CN.md#编目)开始。
+在 Cursor Plugin Marketplace 中添加 `https://github.com/wxxb789/hoa`（读取 `.cursor-plugin/marketplace.json`），然后启用 **`hoa`**（全量通用 skill）或单个分类包（`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`）。
 
-- **证据与验证：**审计主张、守住证据边界，以及验证委派工作或测量活动的结果。
-- **Skill 生命周期：**`hoa-skill-*` 用于创建、评审、移植、整理和审计 skill，
-  另有仅显式调用的实践复盘与仓库复盘。
-- **写作：**撰写和修订可发布的文稿，包括以证据支撑的分析论证。
-- **交付：**定义交付产物、检查软件包发布以及收尾项目阶段。
-- **其他能力：**收敛 spec、整合研究，以及特权主机交接和交互式向导等专项流程。
-- **Hermes 运维（按需安装，[`hermes-skills/`](hermes-skills/)）：**`hermes-*` 独立放在
-  `skills/` 之外，供 Hermes 运维人员使用，涵盖模型路由、Kanban、更新和 runtime 修复。
+</details>
 
-### gdd：Goal-driven delivery
+<details>
+<summary><strong>OpenAI Codex CLI &amp; App</strong>（原生插件清单）</summary>
 
-面向需要交接一项书面、可机器检查的增量工作的仓库负责人，[`gdd`](skills/engineering/gdd/SKILL.md)
-定义交付协议：目标、分阶段 agent run、由操作者运行的 gate，以及脚本化的合并检查。
-单次外部 CLI 交接可用轻量委派，在独立验收后停止，无需阶段 ledger 或合并。
-Agent route 单独安装。只有 OMP（`gdd-route-omp`）对模型可见；DeepSeek Harness、
-Codex、Claude Code、Pi、OpenCode、Omo 和 GitHub Copilot route 均隐藏。
-可选的 [Paseo GDD Observer](paseo-plugins/gdd-observer/README.md) 是只读插件，
-不随 skill 安装。
+可通过仓库内置的 `.agents/plugins/marketplace.json` / `.codex-plugin/plugin.json` 安装，或通过 `npx skills` 直接装入 Codex：
 
-请从 [gdd 交付与 transport 指南](docs/gdd.zh-CN.md)开始。
+```sh
+npx skills add wxxb789/hoa -g -a codex -s '*' -y
+```
 
-### Harness 扩展
+</details>
 
-按需安装的 runtime 扩展位于 [`extensions/`](extensions/)：
+<details>
+<summary><strong>Pi / OMP</strong>（原生 <code>package.json</code> <code>pi.skills</code> 清单）</summary>
 
-- **[`dsv41f-enhance`](extensions/dsv41f-enhance/README.md)：**仅在当前模型为 DeepSeek V4.1 Flash 时激活的动态 prompt 增强与确定性 pre-tool shell 护栏（`L27`/`L28`/`L34`），支持 `omp`、`pi`、`omo`、`opencode`、`dsh`、`hermes`，对其他模型零 token 与零拦截开销。
+```sh
+pi install git:github.com/wxxb789/hoa
+```
 
-### 路由与 skill 必要性 eval
+在 `omp` 或按名称挑选安装：
 
-面向维护者和评估者：路由案例检查某个请求应选哪个 skill；必要性 runner 对比同一任务在
-无 skill、精简指令和完整 skill 下的结果。CI 离线验证路由案例和已记录的 baseline；
-真实模型对照实验另行运行。
+```sh
+npx skills add wxxb789/hoa -g -s '*' -y
+```
 
-请从[评估 runner 指南](evals/README.md)开始。
+</details>
 
-### 仓库工具与 CI gate
+<details>
+<summary><strong>Gemini CLI</strong>（原生扩展——零无条件 <code>GEMINI.md</code> 注入）</summary>
 
-面向维护 hoa 的贡献者：[`.harness/`](.harness/README.md) 提供统一验证入口（`uv run --locked python .harness/check.py`），生成索引，检查 vendored 文件，
-并验证 metadata、链接、组合和 revision。[`rules/`](rules/) 定义仓库的常驻约束。
-这些是仓库内部的工具和规则，不是已安装的 runtime。
+```sh
+gemini extensions install https://github.com/wxxb789/hoa
+```
 
-请从 [CI gate 一览](docs/architecture.zh-CN.md#ci-跑什么)开始。
+或通过 `npx skills` 按需安装：
 
-### 小型 role、模式、prompt 和 recipe 库
+```sh
+npx skills add wxxb789/hoa -g -a gemini-cli -s '*' -y
+```
 
-面向自行组装 agent 工作流的用户：[`agents/`](agents/) 存放一个 role 契约，
-[`orchestration/`](orchestration/) 存放一个验证 gate 模式，[`prompts/`](prompts/)
-存放任务模板，[`workflows/`](workflows/) 存放一个有限步骤的 recipe。
-这是供手动复用的小型参考库，不是安装包。
+</details>
 
-请从[参考库指南](docs/library.zh-CN.md)开始。
+<details>
+<summary><strong>OpenCode 与任意 Agent（<code>npx skills</code>）</strong></summary>
 
-### 外部参考目录（`awesome-skills`）
+```sh
+# 安装全部通用 skill（自动跳过 hermes-skills/）
+npx skills add wxxb789/hoa -g -s '*' -y
 
-面向研究上游 agent、skill 和 harness 项目的读者，精选外部参考目录（`catalog.yaml` 清单 +
-按需克隆/同步脚本 `scripts/sync.py`，不含 git 子模块）已迁移至独立配套仓库
-[`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills)，让 `wxxb789/hoa`
-保持轻量且无子模块噪声。
+# 指定安装到 OpenCode（另见 .opencode/INSTALL.md）
+npx skills add wxxb789/hoa -g -a opencode -s '*' -y
 
-### 复盘、目标与计划
+# 单独安装某一个 skill
+npx skills add wxxb789/hoa -g -s verification-probes
+```
 
-面向想了解 hoa 如何演进的读者：[`reflections/`](reflections/) 存放对比、决策与复盘；
-[`docs/goals/`](docs/goals/README.md) 和 [`docs/plans/`](docs/plans/) 记录工作契约和计划。
-它们是工作与历史记录，不是 runtime 输入。
+`-g` 表示全局安装，省略则安装到当前项目。带 `../` 同级依赖的 skill 请使用 [`index.zh-CN.md#安装`](index.zh-CN.md#安装) 中的闭包命令。
 
-请从[笔记与项目历史](docs/contributing.zh-CN.md#笔记与项目历史)开始。
+</details>
 
-## 支持的 runtime
+<details>
+<summary><strong>可选：<code>hoa</code> CLI 与精选外部 Skill 包（<code>ce-*</code>、<code>mattpocock/skills</code>、<code>pstack</code>）</strong></summary>
 
-目录可用于 Claude Code、Codex、OpenCode、Pi、Kimi Code，或其他
-[`npx skills` 支持的 runtime](https://github.com/vercel-labs/skills)。
-各 skill 的先决条件和 runtime 相关行为请查阅其文档；Hermes 运维需要 Hermes，
-gdd route 则有各自的 CLI 要求。运行 Python 脚本的 skill 需要 uv 和 Python 3.13 或更新版本。
+HOA 与 [`catalog/external-skills.yaml`](catalog/external-skills.yaml) 中声明的精选外部 skill 包协同工作（绝不 vendor 上游源码）：
+
+- **Compound Engineering（`EveryInc/compound-engineering-plugin`）**：`ce-code-review`、`ce-debug`、`ce-optimize`、`ce-pov`、`ce-simplify-code`、`ce-babysit-pr`、`ce-resolve-pr-feedback`
+- **Matt Pocock（`mattpocock/skills`）**：`grilling`、`codebase-design`、`domain-modeling`、`improve-codebase-architecture`、`wizard`、`perfect-docs`、`writing-for-agents`
+- **Poteto（`backnotprop/pstack`）**：`architect`、`arena`、`tdd`、`interrogate`、`correct`、`sharpen`、`reframe`、`benchmark-checklist`、`blast-radius` 与验证 skill 构造器
+
+```sh
+# 安装 hoa CLI（需要 Python 3.13+ 与 uv）
+uv tool install git+https://github.com/wxxb789/hoa
+
+# 一键安装全部精选外部 skill 依赖
+hoa deps install            # 或免安装：uvx --from git+https://github.com/wxxb789/hoa hoa deps install
+hoa deps status             # 查看已安装与缺失状态
+hoa deps install --dry-run  # 仅预览精确的 `npx skills add` 命令
+```
+
+可选决策模型配置（仅 `hoa decide` / `rubric-judge` / `hoa-practice-*` 需要）：设置 `HOA_DECISION_PROVIDER=openai|gemini|typesafe` 及对应 API key，然后运行 `hoa decide --check`。
+
+</details>
+
+## 实测证据与验证纪律
+
+HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门禁，同时如实汇报代价与 `no-difference` 对照组：
+
+| 验证维度 | 实测结果 | 证据来源 |
+|---|---|---|
+| **留出集路由准确率** | 200 条冻结留出集上 **98.0% LLM top-1 / 100.0% top-3 / 100% `none` 精确率与召回率**（原 95.75% / 98.75%）；BM25 top-1 63.51%（原 52.03%） | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
+| **触发基线离线门禁** | **60 / 60** 条用例通过，每次 CI 离线校验基线完整性 | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
+| **GDD 合并门禁变异测试** | CI 在 **271 格**判决矩阵上击杀 **48 / 48** 个植入的 fail-open 变异体（**0 存活**）（`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`） | [`test_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py) |
+| **GDD 真实目标编排对照** | 同一冻结基线上，workflow 内发现并修复 **3 个缺陷（含 2 个真实 bug）**（单次原生运行为 0），代价约为 10 倍耗时与 token（单目标案例研究，`n=1`） | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
+| **Skill 必要性对照评估** | 三臂（`none` / `terse` / `skill`）对照 runner，显式汇报 `no-difference` 结论 | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
+| **`dsv41f-enhance` 跨语言一致性** | 确定性 pre-tool shell 词法分析与护栏（`L27`/`L28`/`L34`）在 Node、Bun、TypeScript 与 Python 间通过一致性校验，且仅在 **DeepSeek V4.1 Flash** 会话生效 | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
+| **单入口仓库门禁** | `uv run --locked python .harness/check.py` 统一校验契约图、frontmatter 与首轮字节预算、文档/skill 卫生、隐私扫描、wheel 隔离，以及插件清单/索引漂移 | [`.harness/README.md`](.harness/README.md) · [CI gate 一览](docs/architecture.zh-CN.md#ci-跑什么) |
+
+## 精选 Skill 包概览
+
+完整生成目录与同级闭包安装命令见 [`index.zh-CN.md`](index.zh-CN.md)（机器可读索引见 [`llms.txt`](llms.txt)）：
+
+- **`hoa-engineering`（`skills/engineering/`）** — 全自动交付（`gdd`、`gdd-consolidate` 及本地 CLI 路由 `gdd-route-*`）、fail-closed 门禁（`mechanical-gate-design`）、隔离探针（`verification-probes`）、性能与延迟归因（`inference-speed-attribution`、`web-performance-attribution`、`measurement-campaign-evidence`）、安全与发布卫生（`secret-leak-audit`、`package-release-verification`、`upstream-tree-carry`、`git-auto-sync-pipelines`）、委派验收与主机运维（`delegated-work-acceptance`、`harness-engineering`、`privileged-host-handoff`、`tmux-agent-control`、`dotnet-repo-workflow`）。
+- **`hoa-productivity`（`skills/productivity/`）** — 上游需求清晰与对齐（`spec-convergence`、`define-goal`、`reverse-alignment-loop`、`contract-bound-deliverables`、`review-revision-candidates`）、跨 harness 配置与运行契约（`agent-harness-settings-parity`、`agent-operating-contract-evolution`），以及显式调用的决策 rubric 与防空转控制（`rubric-judge`、`rubric-tune`、`spin-breaker`）。
+- **`hoa-research-writing`（`skills/research-writing/`）** — 有据分析写作与核查（`evidence-backed-analytical-writing`、`evidence-boundary-discipline`、`report-claim-audit`、`llm-corpus-structuring`、`research-stream-consolidation`、`writing`、`ghc-search`）。
+- **`hoa-skill-authoring`（`skills/skill-authoring/`）** — Skill 全生命周期工具（`hoa-skill-create`、`hoa-skill-review`、`hoa-skill-port`、`hoa-skill-curate`、`hoa-skill-set-audit`）与显式调用复盘工具（`hoa-practice-mine`、`hoa-practice-retro`、`hoa-repo-reckoning`）。
+
+### 仓库内其他组件
+
+- **小型参考库：**[`agents/`](agents/)、[`orchestration/`](orchestration/)、[`prompts/`](prompts/) 与 [`workflows/`](workflows/) 供手动复用（见[参考库指南](docs/library.zh-CN.md)）。
+- **按需 runtime 扩展：**[`extensions/dsv41f-enhance`](extensions/dsv41f-enhance/README.md)（仅限 DeepSeek V4.1 Flash）与 [`paseo-plugins/gdd-observer`](paseo-plugins/gdd-observer/README.md)（只读 Paseo 观察器）。
+- **外部参考目录：**独立维护在 [`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills)（本仓库零 git 子模块）。
+- **Hermes 运维 skill（按需安装）：**[`hermes-skills/`](hermes-skills/) 独立于 `skills/` 之外，不进入默认安装、插件清单或 `llms.txt`；Hermes 运维人员可通过 `npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y` 显式安装。
 
 ## 许可证与项目链接
 
-[MIT 许可证](LICENSE) · [变更日志](CHANGELOG.md) ·
-[开发范式](docs/development-paradigm.zh-CN.md) · [架构](docs/architecture.zh-CN.md) · [贡献与 skill 请求](docs/contributing.zh-CN.md)
+[MIT 许可证](LICENSE) · [变更日志](CHANGELOG.md) · [Skill 目录](index.zh-CN.md) · [`llms.txt`](llms.txt) · [开发范式](docs/development-paradigm.zh-CN.md) · [GDD 指南](docs/gdd.zh-CN.md) · [架构](docs/architecture.zh-CN.md) · [贡献与请求](docs/contributing.zh-CN.md)
