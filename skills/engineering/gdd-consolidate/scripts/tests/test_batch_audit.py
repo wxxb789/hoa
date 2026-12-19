@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -124,6 +125,81 @@ class BatchAuditTests(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 2)
             self.assertIn("could not be resolved", proc.stderr)
+
+            # P3-1: Leading '-' flag and non-commit blob object must fail cleanly with ValueError / exit 2.
+            for bad_since in ("--all", "HEAD:README.md"):
+                bad_proc = gdd_process.run(
+                    [sys.executable, str(SCRIPT), "--repo", str(repo), "--since", bad_since],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(bad_proc.returncode, 2, bad_since)
+
+    def test_non_ascii_paths_and_balanced_paren_links_and_utf8_bom(self):
+        # P2-1 + P2-2 + P1-3 (utf-8-sig): non-ASCII filenames, balanced parens in links, BOM docs.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            _commit_file(repo, "docs/design(v2).md", "# Design v2\n", "init design")
+            # Write docs/core-design.md with a UTF-8 BOM and a link containing balanced parentheses.
+            cd = repo / "docs" / "core-design.md"
+            cd.parent.mkdir(parents=True, exist_ok=True)
+            cd.write_bytes(
+                "\ufeff# Core Design\n\nSee [spec](design(v2).md) and [missing](missing(v2).md).\n".encode("utf-8")
+            )
+            _git(repo, "add", "docs/core-design.md")
+            _git(repo, "commit", "-m", "add bom core design")
+            base_sha = _git(repo, "rev-parse", "HEAD")
+
+            # Commit a non-ASCII path with >10 lines and a TODO marker.
+            unicode_body = "# TODO: check unicode\n" + "\n".join(f"v_{i} = {i}" for i in range(15)) + "\n"
+            _commit_file(repo, "src/测试.py", unicode_body, "add unicode source")
+
+            report = batch_audit.audit_batch(repo, base_sha, loc_threshold=10, hotspot_threshold=5)
+            self.assertEqual(
+                report["loc_violations"],
+                [{"path": "src/测试.py", "loc": 16, "touched_in_batch": True}],
+            )
+            self.assertTrue(
+                any(m["path"] == "src/测试.py" and m["marker"] == "TODO" for m in report["added_debt_markers"]),
+                report["added_debt_markers"],
+            )
+            # Balanced-paren existing link resolves cleanly; only missing(v2).md is broken.
+            broken = report["docs"]["broken_links"]
+            self.assertEqual(len(broken), 1, broken)
+            self.assertEqual(broken[0]["target"], "missing(v2).md")
+
+    def test_symlink_escape_outside_repo_is_ignored(self):
+        # P1-3: committed symlinks pointing outside the repository must NOT be read or followed.
+        with tempfile.TemporaryDirectory() as outer_tmp:
+            outer = Path(outer_tmp)
+            secret_code = outer / "secret.py"
+            secret_code.write_text("\n".join(f"secret_{i} = {i}" for i in range(30)) + "\n", encoding="utf-8")
+            secret_doc = outer / "outside-doc.md"
+            secret_doc.write_text("# Outside\n\nSee [leak](nonexistent-secret-link.md).\n", encoding="utf-8")
+
+            repo = outer / "repo"
+            repo.mkdir()
+            _init_repo(repo)
+            base_sha = _commit_file(repo, "README.md", "# Demo\n", "init")
+
+            try:
+                os.symlink(secret_code, repo / "link.py")
+                (repo / "docs").mkdir(exist_ok=True)
+                os.symlink(secret_doc, repo / "docs" / "core-design.md")
+            except OSError:
+                self.skipTest("symlinks require privileges on this platform")
+
+            _git(repo, "add", "link.py", "docs/core-design.md")
+            _git(repo, "commit", "-m", "add escaping symlinks")
+
+            report = batch_audit.audit_batch(repo, base_sha, loc_threshold=10, hotspot_threshold=5)
+            self.assertEqual(report["loc_violations"], [])
+            self.assertEqual(report["hotspots"], [])
+            self.assertEqual(report["docs"]["checked_docs"], [])
+            self.assertEqual(report["docs"]["broken_links"], [])
+            self.assertFalse(report["docs"]["core_design_present"])
 
 
 if __name__ == "__main__":

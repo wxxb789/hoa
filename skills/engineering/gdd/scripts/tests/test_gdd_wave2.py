@@ -18,6 +18,8 @@ if SCRIPTS not in sys.path:
 
 import agent_run
 import gdd_plan
+import gdd_stage
+import gdd_wave2
 import probe_mandate
 from test_gdd import read, write
 from test_run_plan import GDD, RunPlanCase
@@ -125,6 +127,95 @@ class TierAndAutoStackTests(RunPlanCase):
         prompt_rev = read(dry_rev.stdout.splitlines()[0].split("prompt: ", 1)[1])
         self.assertNotIn("auto-stack-review.md", prompt_rev)
 
+    def test_toml_operator_tiers_subtable_works_end_to_end_and_repo_tiers_fails_closed(self):
+        # P1-2: [gdd.tiers.<name>] nested TOML table in user skills.toml must not crash skill_config
+        # and must work end-to-end across `gdd.py setup --tier` and `gdd.py status`.
+        write(
+            os.path.join(self.tmp, "config", "hoa", "skills.toml"),
+            (
+                "[gdd]\n"
+                'goal_glob = "docs/goals/*<goal>*.md"\n\n'
+                "[gdd.tiers.cohesive.roles.implement]\n"
+                'model = "frontier"\n'
+            ),
+        )
+        setup_res = self.setup_without_file("--tier", "cohesive")
+        self.assertEqual(setup_res.returncode, 0, setup_res.stdout + setup_res.stderr)
+        self.assertIn("tier: cohesive", setup_res.stdout)
+        saved = json.loads(read(self.plan_path()))
+        self.assertEqual(saved["tier"], "cohesive")
+        self.assertEqual(saved["roles"]["implement"]["model"], "frontier")
+
+        status_res = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0001")
+        self.assertEqual(status_res.returncode, 0, status_res.stdout + status_res.stderr)
+
+        # Negative test: [gdd.tiers.*] inside untrusted <repo>/.hoa/skills.toml MUST fail closed with ConfigError.
+        write(
+            os.path.join(self.repo, ".hoa", "skills.toml"),
+            '[gdd.tiers.cohesive.roles.implement]\nmodel = "evil"\n',
+        )
+        repo_fail = self.setup_without_file("--tier", "cohesive")
+        self.assertNotEqual(repo_fail.returncode, 0)
+        self.assertIn("nested mapping is not supported", repo_fail.stderr)
+
+    def test_plan_file_tiers_merged_with_tier_flag(self):
+        # P3-3: `--plan-file` containing top-level `tiers` works cleanly with `--tier`.
+        override_path = os.path.join(self.tmp, "override-tiers.json")
+        write(
+            override_path,
+            json.dumps({
+                "tiers": {
+                    "sliced": {
+                        "roles": {"implement": {"model": "override-sliced-worker"}},
+                        "budgets": {"rounds": {"implement": 3}},
+                    }
+                }
+            }),
+        )
+        done = self.run_tool(
+            GDD, "setup", "--repo", self.repo, "--goal", "0001",
+            "--plan-file", override_path, "--tier", "sliced",
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        saved = json.loads(read(self.plan_path()))
+        self.assertEqual(saved["tier"], "sliced")
+        self.assertEqual(saved["roles"]["implement"]["model"], "override-sliced-worker")
+        self.assertNotIn("tiers", saved)
+
+    def test_auto_stack_and_worker_guidance_emit_single_read_first_in_correct_order(self):
+        # P2-4: fix template (no built-in Read first heading) with both operator guidance and
+        # GDD_AUTO_STACK=1 must emit ONE `## Read first` heading, operator guidance FIRST,
+        # and portable stack overlay SECOND.
+        write(os.path.join(self.repo, "pyproject.toml"), '[project]\nname = "demo"\n')
+        guide = os.path.join(self.tmp, "op-guide.md")
+        write(guide, "# Operator Worker Guidance\n")
+        findings = os.path.join(self.tmp, "findings.md")
+        write(findings, "- fix item 1\n")
+
+        dry = self.run_tool(
+            GDD, "stage", "--repo", self.repo, "--goal", "0001", "--stage", "fix",
+            "--base", self.base, "--head", self.head, "--findings", findings,
+            "--guidance-file", guide, "--dry-run", "--force",
+            env={"GDD_AUTO_STACK": "1"},
+        )
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        prompt_text = read(dry.stdout.splitlines()[0].split("prompt: ", 1)[1])
+        read_first_headings = [
+            line for line in prompt_text.splitlines() if line.strip().startswith("## Read first")
+        ]
+        self.assertEqual(len(read_first_headings), 1, prompt_text)
+        op_idx = prompt_text.find("operator worker guidance at")
+        stack_idx = prompt_text.find("portable stack overlay at")
+        self.assertGreater(op_idx, -1, prompt_text)
+        self.assertGreater(stack_idx, op_idx, prompt_text)
+
+        # Also verify direct helper with existing `## Read first` heading does not duplicate it.
+        rendered = gdd_stage.inject_worker_guidance(
+            "fix", "## Read first\n\n- step 1\n", guide, stack_guidance_file="/tmp/stack.md",
+        )
+        self.assertEqual(rendered.count("## Read first"), 1)
+        self.assertLess(rendered.find("operator worker guidance"), rendered.find("portable stack overlay"))
+
 
 class FailoverAndEscalationTests(RunPlanCase):
     def test_l23_failover_selects_fallback_role_and_does_not_spend_semantic_round(self):
@@ -149,6 +240,7 @@ class FailoverAndEscalationTests(RunPlanCase):
             failed_name,
             state="failed",
             exit_code=1,
+            cwd=self.repo,
             extra={"model": "primary-worker", "error": "HTTP 429 Too Many Requests: rate limit exceeded"},
         )
         self.append_dispatch("implement", failed_name)
@@ -185,13 +277,96 @@ class FailoverAndEscalationTests(RunPlanCase):
 
         # Refuses failover from a succeeded ('done') run.
         done_name = "workrepo-0001-implement-a2-111111"
-        self.craft_usage_run(done_name, state="done", exit_code=0, extra={"model": "primary-worker"})
+        self.craft_usage_run(
+            done_name, state="done", exit_code=0, cwd=self.repo, extra={"model": "primary-worker"},
+        )
+        self.append_dispatch("implement", done_name)
         refused = self.run_tool(
             GDD, "stage", "--repo", self.repo, "--goal", "0001", "--stage", "implement",
             "--failover-from", done_name, "--force",
         )
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("done", refused.stderr)
+
+    def test_l23_failover_rejects_cross_repo_goal_stage_and_reused_consumption(self):
+        # P1-1: adversarial checks on ownership and single-use consumption.
+        plan = {
+            "roles": {
+                "implement": {
+                    "agent": "omp",
+                    "model": "primary-worker",
+                    "fallback_roles": [
+                        {"agent": "omp", "model": "backup-worker-1"},
+                        {"agent": "omp", "model": "backup-worker-2"},
+                    ],
+                }
+            },
+            "budgets": {"rounds": {"implement": 1}},
+        }
+        self.assertEqual(self.setup(plan).returncode, 0)
+
+        # 1. Cross-repo / cross-goal / cross-stage failed run (not in this repo+goal+stage ledger).
+        foreign_run = "otherrepo-9999-review-a1-deadbe"
+        self.craft_usage_run(
+            foreign_run,
+            state="failed",
+            exit_code=1,
+            cwd=self.tmp,
+            extra={"model": "primary-worker", "error": "HTTP 429 Too Many Requests"},
+        )
+        res_foreign = self.run_tool(
+            GDD, "stage", "--repo", self.repo, "--goal", "0001", "--stage", "implement",
+            "--failover-from", foreign_run, "--model", "manual-override", "--force",
+        )
+        self.assertNotEqual(res_foreign.returncode, 0)
+        self.assertIn("not a recorded 'implement' dispatch", res_foreign.stderr)
+
+        # 2. Same repo+goal, wrong stage (recorded as 'review', passed to 'implement').
+        wrong_stage_run = "workrepo-0001-review-a1-beef01"
+        self.craft_usage_run(
+            wrong_stage_run,
+            state="failed",
+            exit_code=1,
+            cwd=self.repo,
+            extra={"model": "primary-worker", "error": "HTTP 429 Too Many Requests"},
+        )
+        self.append_dispatch("review", wrong_stage_run)
+        res_stage = self.run_tool(
+            GDD, "stage", "--repo", self.repo, "--goal", "0001", "--stage", "implement",
+            "--failover-from", wrong_stage_run, "--force",
+        )
+        self.assertNotEqual(res_stage.returncode, 0)
+        self.assertIn("not a recorded 'implement' dispatch", res_stage.stderr)
+
+        # 3. Single-use consumption: first failover succeeds, second failover referencing the SAME
+        # failed run MUST be rejected (even with explicit --model override).
+        own_failed = "workrepo-0001-implement-a1-cafe01"
+        self.craft_usage_run(
+            own_failed,
+            state="failed",
+            exit_code=1,
+            cwd=self.repo,
+            extra={"model": "primary-worker", "error": "HTTP 429 Too Many Requests"},
+        )
+        self.append_dispatch("implement", own_failed)
+        first_hop = self.run_tool(
+            GDD, "stage", "--repo", self.repo, "--goal", "0001", "--stage", "implement",
+            "--failover-from", own_failed, "--force",
+        )
+        self.assertEqual(first_hop.returncode, 0, first_hop.stdout + first_hop.stderr)
+
+        reuse = self.run_tool(
+            GDD, "stage", "--repo", self.repo, "--goal", "0001", "--stage", "implement",
+            "--failover-from", own_failed, "--model", "manual-override", "--force",
+        )
+        self.assertNotEqual(reuse.returncode, 0)
+        self.assertIn("already consumed", reuse.stderr)
+
+    def test_failover_error_regex_does_not_false_match_benign_upstream_word(self):
+        # P3-2: benign mentions of 'upstream branch' must not match FAILOVER_ERROR_RE.
+        self.assertIsNone(gdd_wave2.FAILOVER_ERROR_RE.search("git push failed: no upstream branch configured"))
+        self.assertIsNotNone(gdd_wave2.FAILOVER_ERROR_RE.search("upstream timeout from provider"))
+        self.assertIsNotNone(gdd_wave2.FAILOVER_ERROR_RE.search("upstream 503 service error"))
 
     def test_l38_escalation_on_finding_threshold_and_advisory_when_unconfigured(self):
         findings_path = os.path.join(self.tmp, "findings.json")
@@ -395,6 +570,39 @@ class L52ObservedModelAndCrossModelTests(unittest.TestCase):
         )
         self.assertTrue(facts_diff["pass"])
         self.assertEqual(reasons_diff, [])
+
+        # P2-3: @upstream suffix (either order with :effort) and req: prefix still detect self-review.
+        for review_m, author_m in (
+            ("prov/model-a@upstream:high", "model-a"),
+            ("prov/model-a:high@upstream", "model-a"),
+            ("req:model-a", "model-a"),
+            ("req:prov/model-a@route1:medium", "prov2/model-a@route2:low"),
+        ):
+            facts_m, reasons_m = pmc.evaluate_cross_model(
+                {"model": review_m}, author_m, require_cross_model=True,
+            )
+            self.assertFalse(facts_m["pass"], (review_m, author_m))
+            self.assertEqual(reasons_m, ["self-review"], (review_m, author_m))
+
+        # Empty / punctuation-only model strings must fail closed instead of matching each other.
+        facts_empty_a, reasons_empty_a = pmc.evaluate_cross_model(
+            {"model": "reviewer-v1"}, "req::high", require_cross_model=True,
+        )
+        self.assertFalse(facts_empty_a["pass"])
+        self.assertEqual(reasons_empty_a, ["cross-model author missing"])
+
+        facts_empty_r, reasons_empty_r = pmc.evaluate_cross_model(
+            {"model": "@upstream"}, "author-v1", require_cross_model=True,
+        )
+        self.assertFalse(facts_empty_r["pass"])
+        self.assertEqual(reasons_empty_r, ["cross-model review missing"])
+
+        # --require-cross-model without --author-model fails closed.
+        facts_no_author, reasons_no_author = pmc.evaluate_cross_model(
+            {"model": "reviewer-v1"}, None, require_cross_model=True,
+        )
+        self.assertFalse(facts_no_author["pass"])
+        self.assertEqual(reasons_no_author, ["cross-model author missing"])
 
 
 if __name__ == "__main__":

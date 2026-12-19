@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.13"
-# dependencies = []
+# dependencies = ["markdown-it-py>=3"]
 # ///
 """Post-batch structural audit for `gdd-consolidate` (Rhythm 2).
 
@@ -13,7 +13,7 @@ Scans a git repository over `--since..HEAD` and emits a compact JSON or Markdown
   4. Core Design / AGENTS.md relative Markdown link validation & untouched-doc drift hint
      when new top-level modules were added in `--since..HEAD` while `docs/core-design.md` was untouched.
 
-Stdlib only (zero third-party runtime dependencies). Exit codes: 0 ok, 2 usage/git error.
+Exit codes: 0 ok, 2 usage/git error.
 """
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
+
+from markdown_it import MarkdownIt
 
 sys.dont_write_bytecode = True
 
@@ -61,7 +63,7 @@ DOC_CANDIDATES = ("docs/core-design.md", "AGENTS.md")
 
 def _run_git(repo: Path, *args: str):
     return _load_gdd_process().run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-c", "core.quotePath=false", "-C", str(repo), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -82,6 +84,8 @@ def resolve_since_rev(repo: Path, since: str) -> tuple[str, list[str]]:
     cleaned = since.strip()
     if not cleaned:
         raise ValueError("--since must be non-empty")
+    if cleaned.startswith("-"):
+        raise ValueError(f"--since must not start with '-': {since!r}")
 
     day_match = DAYS_RE.fullmatch(cleaned)
     if day_match:
@@ -101,9 +105,9 @@ def resolve_since_rev(repo: Path, since: str) -> tuple[str, list[str]]:
         ).strip()
         return empty_tree, commits
 
-    rev = _run_git(repo, "rev-parse", "--verify", "--quiet", cleaned)
+    rev = _run_git(repo, "rev-parse", "--verify", "--quiet", f"{cleaned}^{{commit}}")
     if rev.returncode != 0 or not rev.stdout.strip():
-        raise ValueError(f"--since rev {since!r} could not be resolved in {repo}")
+        raise ValueError(f"--since rev {since!r} could not be resolved as a commit in {repo}")
     base_sha = rev.stdout.strip()
     out = _git_checked(repo, "rev-list", f"{base_sha}..HEAD")
     return base_sha, [line.strip() for line in out.splitlines() if line.strip()]
@@ -134,16 +138,23 @@ def scan_loc_and_hotspots(
     hotspot_threshold: int,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Scan tracked source files for LOC violations and fast-growing batch hotspots."""
+    repo_real = repo.resolve()
     tracked = [entry for entry in _git_checked(repo, "ls-files", "-z").split("\0") if entry]
     violations: list[dict[str, Any]] = []
     hotspots: list[dict[str, Any]] = []
     for rel in tracked:
         if not _is_scannable_source(rel):
             continue
-        full = repo / rel
-        if not full.is_file():
+        full = repo_real / rel
+        if full.is_symlink():
             continue
-        loc = _count_lines(full)
+        try:
+            resolved = full.resolve()
+        except OSError:
+            continue
+        if not resolved.is_relative_to(repo_real) or not resolved.is_file():
+            continue
+        loc = _count_lines(resolved)
         in_batch = rel in touched_files
         if loc > loc_threshold:
             violations.append({"path": rel, "loc": loc, "touched_in_batch": in_batch})
@@ -200,42 +211,18 @@ def scan_added_debt_markers(repo: Path, base_rev: str) -> list[dict[str, Any]]:
 
 
 def _extract_markdown_links(text: str) -> list[tuple[int, str]]:
-    """Extract `(line_no, href)` via `markdown-it-py` CommonMark parser (stdlib fallback if absent)."""
-    try:
-        md_mod = importlib.import_module("markdown_it")
-    except ModuleNotFoundError:
-        md_mod = None
+    """Extract `(line_no, href)` via the `markdown-it-py` CommonMark parser."""
     links: list[tuple[int, str]] = []
-    if md_mod is not None:
-        md = md_mod.MarkdownIt("commonmark").enable("table")
-        md.normalizeLink = lambda url: url
-        for tok in md.parse(text):
-            if tok.type != "inline" or not tok.children:
-                continue
-            line_no = (tok.map[0] + 1) if tok.map else 1
-            for child in tok.children:
-                attr = "href" if child.type == "link_open" else ("src" if child.type == "image" else None)
-                if attr and isinstance(val := child.attrGet(attr), str) and val.strip():
-                    links.append((line_no, val.strip()))
-        return links
-    open_fence: tuple[str, int] | None = None
-    for idx, line in enumerate(text.splitlines(), 1):
-        if fm := re.match(r"^ {0,3}(`{3,}|~{3,})", line):
-            mk = fm.group(1)
-            if open_fence is None and not (mk[0] == "`" and "`" in line[fm.end() :]):
-                open_fence = (mk[0], len(mk))
-                continue
-            if open_fence and mk[0] == open_fence[0] and len(mk) >= open_fence[1] and not line[fm.end() :].strip():
-                open_fence = None
-                continue
-        if open_fence is not None:
+    md = MarkdownIt("commonmark").enable("table")
+    md.normalizeLink = lambda url: url
+    for tok in md.parse(text):
+        if tok.type != "inline" or not tok.children:
             continue
-        cleaned, pos = re.sub(r"`[^`]*`", "", line), 0
-        while (lb := cleaned.find("[", pos)) != -1 and (rb := cleaned.find("](", lb + 1)) != -1 and (rp := cleaned.find(")", rb + 2)) != -1:
-            dest = cleaned[rb + 2 : rp].strip().split()[0] if cleaned[rb + 2 : rp].strip() else ""
-            if dest:
-                links.append((idx, dest))
-            pos = rp + 1
+        line_no = (tok.map[0] + 1) if tok.map else 1
+        for child in tok.children:
+            attr = "href" if child.type == "link_open" else ("src" if child.type == "image" else None)
+            if attr and isinstance(val := child.attrGet(attr), str) and val.strip():
+                links.append((line_no, val.strip()))
     return links
 
 
@@ -247,10 +234,16 @@ def scan_doc_links_and_drift(repo: Path, base_rev: str, touched_files: set[str])
 
     for rel_doc in DOC_CANDIDATES:
         doc_path = repo_real / rel_doc
-        if not doc_path.is_file():
+        if doc_path.is_symlink():
+            continue
+        try:
+            resolved_doc = doc_path.resolve()
+        except OSError:
+            continue
+        if not resolved_doc.is_relative_to(repo_real) or not resolved_doc.is_file():
             continue
         checked_docs.append(rel_doc)
-        text = doc_path.read_text(encoding="utf-8", errors="replace")
+        text = resolved_doc.read_text(encoding="utf-8-sig", errors="replace")
         for line_no, raw in _extract_markdown_links(text):
             raw_target = raw.strip().strip("<>")
             if not raw_target or raw_target.startswith("#") or SCHEME_RE.match(raw_target):
@@ -287,7 +280,12 @@ def scan_doc_links_and_drift(repo: Path, base_rev: str, touched_files: set[str])
         elif _is_scannable_source(rel):
             new_modules.add(first)
 
-    core_design_present = (repo_real / "docs/core-design.md").is_file()
+    core_design_path = repo_real / "docs/core-design.md"
+    core_design_present = (
+        not core_design_path.is_symlink()
+        and core_design_path.resolve().is_relative_to(repo_real)
+        and core_design_path.is_file()
+    )
     core_design_touched = "docs/core-design.md" in touched_files
     drift_hint = None
     if core_design_present and new_modules and not core_design_touched:

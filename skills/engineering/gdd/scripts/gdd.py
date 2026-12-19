@@ -494,13 +494,14 @@ def cmd_stage(args):
         "RESULT_SCHEMA": stage_result.SCHEMA,
     }
     rendered = render_template(template_text, variables)
-    rendered = inject_worker_guidance(args.stage, rendered, guidance_file)
+    stack_guidance = None
     if args.stage in AUTHORING_STAGES and gdd_wave2.auto_stack_enabled(plan, repo=repo):
         stack_guidance = gdd_wave2.compose_auto_stack_guidance(
             repo, task_root(), repo_name, args.goal, args.stage
         )
-        if stack_guidance:
-            rendered = inject_worker_guidance(args.stage, rendered, stack_guidance)
+    rendered = inject_worker_guidance(
+        args.stage, rendered, guidance_file, stack_guidance_file=stack_guidance
+    )
     rendered = inject_probe_report(
         args.stage, rendered, getattr(args, "probe_report", None), expected_head=head
     )
@@ -680,6 +681,7 @@ def cmd_setup(args):
     goal_sizing = goal_sizing_header(goal_file)
     effective_defaults, selected_tier = gdd_wave2.resolve_tier_plan(
         defaults,
+        override=override,
         requested_tier=getattr(args, "tier", None),
         goal_sizing=goal_sizing,
         operator_tiers=operator_tiers,

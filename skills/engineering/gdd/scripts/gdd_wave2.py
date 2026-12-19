@@ -13,6 +13,7 @@ import skill_config
 from gdd_plan import (
     SKILL,
     config,
+    dispatch_run_name,
     ledger_rounds,
     ledger_rows,
     run_state_for,
@@ -22,7 +23,8 @@ from gdd_plan import (
 FAILOVER_ERROR_RE = re.compile(
     r"\b(?:402|429|500|502|503|504|529)\b"
     r"|rate[\s_-]*limit|too many requests|quota|payment required|insufficient[\s_-]*(?:credit|quota|balance)"
-    r"|overloaded|service unavailable|bad gateway|gateway timeout|temporarily unavailable|upstream",
+    r"|overloaded|service unavailable|bad gateway|gateway timeout|temporarily unavailable"
+    r"|upstream[\s_-]*(?:error|timeout|unavailable|failure|disconnect|reset|5\d\d)",
     re.IGNORECASE,
 )
 
@@ -186,6 +188,54 @@ def resolve_failover_context(
     state, run_dir = run_state_for(run_name)
     if not state or not run_dir:
         raise ValueError(f"--failover-from: no unique recorded run state for {run_name!r}")
+
+    rows = ledger_rows(state_path, repo_name, goal, exact=exact)
+    owned_dispatch = any(
+        row_stage == stage
+        and not note.startswith("exit=")
+        and dispatch_run_name(note) == run_name
+        for row_stage, note in rows
+    )
+    if not owned_dispatch:
+        raise ValueError(
+            f"--failover-from {run_name!r}: run is not a recorded {stage!r} dispatch for "
+            f"repo={repo_name!r} goal={goal!r}"
+        )
+    state_cwd = state.get("cwd")
+    if state_cwd and os.path.realpath(str(state_cwd)) != os.path.realpath(repo):
+        raise ValueError(
+            f"--failover-from {run_name!r}: run cwd {state_cwd!r} does not match repo {repo!r}"
+        )
+    lineage_path = os.path.join(run_dir, "lineage.json")
+    if os.path.isfile(lineage_path):
+        try:
+            lineage_data = json.loads(Path(lineage_path).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            lineage_data = {}
+        if isinstance(lineage_data, dict):
+            if lineage_data.get("goal") and str(lineage_data["goal"]) != str(goal):
+                raise ValueError(
+                    f"--failover-from {run_name!r}: run lineage goal {lineage_data['goal']!r} != {goal!r}"
+                )
+            if lineage_data.get("stage") and str(lineage_data["stage"]) != str(stage):
+                raise ValueError(
+                    f"--failover-from {run_name!r}: run lineage stage {lineage_data['stage']!r} != {stage!r}"
+                )
+
+    # Enforce single-use consumption: a failed run may be failed over from at most once.
+    consumed_token = f"failover_from={run_name}"
+    already_consumed = any(
+        row_stage == stage
+        and not note.startswith("exit=")
+        and consumed_token in note.split()
+        for row_stage, note in rows
+    )
+    if already_consumed:
+        raise ValueError(
+            f"--failover-from {run_name!r}: already consumed by an earlier failover for "
+            f"{stage!r} (pass the latest failed run name for a subsequent hop)"
+        )
+
     eligible, reason = is_failover_eligible_state(state, run_dir)
     if not eligible:
         raise ValueError(f"--failover-from {run_name!r}: {reason}")
@@ -205,7 +255,7 @@ def resolve_failover_context(
     # Count how many failovers for this stage already happened in the ledger.
     prior_failovers = sum(
         1
-        for row_stage, note in ledger_rows(state_path, repo_name, goal, exact=exact)
+        for row_stage, note in rows
         if row_stage == stage and "failover_from=" in note and not note.startswith("exit=")
     )
     chosen = select_failover_role(role, state, prior_failovers=prior_failovers)
@@ -370,19 +420,25 @@ def load_operator_tiers(repo: str | None = None) -> dict[str, dict]:
 def resolve_tier_plan(
     defaults: dict,
     *,
+    override: dict | None = None,
     requested_tier: str | None,
     goal_sizing: str,
     operator_tiers: dict[str, dict],
     plan_problem_fn,
     merge_plans_fn,
 ) -> tuple[dict, str | None]:
-    """Resolve named tier preset from defaults['tiers'] + operator [gdd].tiers.
+    """Resolve named tier preset from operator [gdd].tiers + defaults['tiers'] + override['tiers'].
 
     Returns (effective_defaults_without_tiers_key, selected_tier_name_or_None).
     Fails closed if --tier is explicitly given and does not exist.
     """
     defaults_tiers = defaults.get("tiers") if isinstance(defaults.get("tiers"), dict) else {}
-    available_tiers: dict[str, dict] = {**operator_tiers, **defaults_tiers}
+    override_tiers = (
+        override.get("tiers")
+        if isinstance(override, dict) and isinstance(override.get("tiers"), dict)
+        else {}
+    )
+    available_tiers: dict[str, dict] = {**operator_tiers, **defaults_tiers, **override_tiers}
     base_defaults = {k: v for k, v in defaults.items() if k != "tiers"}
 
     selected: str | None = None

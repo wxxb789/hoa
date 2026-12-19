@@ -526,16 +526,23 @@ def evaluate_ci(pr, repo, facts, reasons, allow_no_checks):
 
 
 def _normalize_model_id(value):
-    """Normalize a model identifier for cross-model equality comparison (strip provider prefix/effort suffix)."""
+    """Normalize a model identifier for cross-model equality comparison.
+
+    Strips leading `req:` fallback prefix, provider prefix (`/`), and effort/upstream
+    suffixes (`:` / `@`) regardless of suffix order.
+    """
     if not isinstance(value, str):
         return ""
     text = value.strip().lower()
     if not text:
         return ""
+    if text.startswith("req:"):
+        text = text[4:].strip()
     if "/" in text:
         text = text.rsplit("/", 1)[-1]
-    if ":" in text:
-        text = text.split(":", 1)[0]
+    for sep in ("@", ":"):
+        if sep in text:
+            text = text.split(sep, 1)[0]
     return text.strip()
 
 
@@ -565,7 +572,25 @@ def evaluate_cross_model(review_facts_dict, author_model, *, require_cross_model
             "reason": "review_model missing",
         }, ["cross-model review missing"]
     same_exact = author_raw.lower() == review_raw.lower()
-    same_norm = _normalize_model_id(author_raw) == _normalize_model_id(review_raw)
+    norm_author = _normalize_model_id(author_raw)
+    norm_review = _normalize_model_id(review_raw)
+    if not norm_author:
+        return {
+            "required": True,
+            "author_model": author_raw,
+            "review_model": review_raw,
+            "pass": False,
+            "reason": f"author_model normalized to empty ({author_raw!r})",
+        }, ["cross-model author missing"]
+    if not norm_review:
+        return {
+            "required": True,
+            "author_model": author_raw,
+            "review_model": review_raw,
+            "pass": False,
+            "reason": f"review_model normalized to empty ({review_raw!r})",
+        }, ["cross-model review missing"]
+    same_norm = norm_author == norm_review
     if same_exact or same_norm:
         return {
             "required": True,

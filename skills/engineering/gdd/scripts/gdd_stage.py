@@ -162,23 +162,33 @@ def resolve_guidance_file(flag=None, *, repo=None, plan_value=None):
     return resolved_path
 
 
-def inject_worker_guidance(stage, rendered, guidance_file):
-    """Inject a Read-first worker guidance pointer for authoring stages.
+def inject_worker_guidance(stage, rendered, guidance_file, *, stack_guidance_file=None):
+    """Inject Read-first worker guidance / portable stack overlay pointers for authoring stages.
 
-    When guidance_file is None or stage is not an authoring stage, returns rendered
-    byte-for-byte unchanged.
+    When both guidance_file and stack_guidance_file are None, or stage is not an authoring stage,
+    returns rendered byte-for-byte unchanged. When both are provided, emits a single Read-first
+    section listing operator guidance first and the portable stack overlay second.
     """
-    if not guidance_file or stage not in AUTHORING_STAGES:
+    if (not guidance_file and not stack_guidance_file) or stage not in AUTHORING_STAGES:
         return rendered
     nl = "\r\n" if "\r\n" in rendered else "\n"
-    code_path = _markdown_code_span(guidance_file)
-    pointer = (
-        f"Read first: operator worker guidance at {code_path} "
-        "(apply it alongside the goal contract and repo rules)."
-    )
+    pointers = []
+    if guidance_file:
+        code_path = _markdown_code_span(guidance_file)
+        pointers.append(
+            f"Read first: operator worker guidance at {code_path} "
+            "(apply it alongside the goal contract and repo rules)."
+        )
+    if stack_guidance_file:
+        stack_code_path = _markdown_code_span(stack_guidance_file)
+        pointers.append(
+            f"Read first: portable stack overlay at {stack_code_path} "
+            "(apply it alongside the goal contract and repo rules)."
+        )
+    pointer_block = f"{nl}{nl}".join(pointers)
     lines = rendered.splitlines(keepends=True)
     for index, line in _iter_top_level_lines(lines):
-        if _is_atx_h2(line, READ_FIRST_HEADING):
+        if _is_atx_h2(line, READ_FIRST_HEADING) or _is_atx_h2(line, "## Read first"):
             # Insert a standalone paragraph directly below the Read-first heading,
             # ahead of any list or nested blocks so custom markdown cannot be split.
             insert_at = index + 1
@@ -188,9 +198,7 @@ def inject_worker_guidance(stage, rendered, guidance_file):
             if prefix and not prefix.endswith(("\n", "\r")):
                 prefix += nl
             suffix = "".join(lines[insert_at:])
-            note = (
-                f"{nl}{pointer}{nl}"
-            )
+            note = f"{nl}{pointer_block}{nl}"
             if suffix:
                 note += nl
             return prefix + note + suffix
@@ -198,9 +206,9 @@ def inject_worker_guidance(stage, rendered, guidance_file):
     # the first "## " heading (typically "## Instruction"), or prepend if none exists.
     for index, line in _iter_top_level_lines(lines):
         if _is_atx_h2(line):
-            block = f"## Read first{nl}{nl}{pointer}{nl}{nl}"
+            block = f"## Read first{nl}{nl}{pointer_block}{nl}{nl}"
             return "".join(lines[:index]) + block + "".join(lines[index:])
-    return f"## Read first{nl}{nl}{pointer}{nl}{nl}" + rendered
+    return f"## Read first{nl}{nl}{pointer_block}{nl}{nl}" + rendered
 
 
 def inject_probe_report(stage, rendered, probe_report_path, *, expected_head=None):

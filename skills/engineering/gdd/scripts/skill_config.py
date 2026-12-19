@@ -58,6 +58,13 @@ REPO_ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "spin-breaker": frozenset({"parking_bundle"}),
 }
 
+# Operator-only structured nested tables allowed in user `hoa/skills.*`
+# (never in repo `.hoa/skills.*`). Scalar extraction skips these tables so
+# domain readers (e.g. `gdd_wave2.load_operator_tiers`) can parse them directly.
+OPERATOR_STRUCTURED_TABLES: dict[str, frozenset[str]] = {
+    "gdd": frozenset({"tiers"}),
+}
+
 _ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 _SKILL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
@@ -469,7 +476,9 @@ def read_config(path: Path) -> dict[str, str]:
     return values
 
 
-def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
+def read_skills_config(
+    path: Path, *, allow_structured_tables: bool = False
+) -> dict[str, dict[str, str]]:
     """Parse a sectioned `skills.{toml,json,yaml,yml}` file. Missing file -> `{}`."""
     if not os.path.lexists(path):
         return {}
@@ -495,6 +504,11 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
             raise ConfigError(
                 f"{path}: section {skill!r} must be a table/object mapping keys to values"
             )
+        structured_keys = (
+            OPERATOR_STRUCTURED_TABLES.get(skill, frozenset())
+            if allow_structured_tables
+            else frozenset()
+        )
         entries: dict[str, str] = {}
         for key, val in section.items():
             if not isinstance(key, str) or not _KEY.fullmatch(key):
@@ -502,6 +516,8 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
             if val is None:
                 raise ConfigError(f"{path}: null value is not supported for {skill}.{key}")
             if isinstance(val, dict):
+                if key in structured_keys:
+                    continue
                 raise ConfigError(f"{path}: nested mapping is not supported for {skill}.{key}")
             entries[key] = _stringify_value(val, path, f"{skill}.{key}")
         sections[skill] = entries
@@ -628,7 +644,7 @@ def explain(
 
     user_cfg = find_stem_file(hoa_config_dir(root=root, env=environ), SKILLS_STEM)
     if user_cfg is not None:
-        sections = read_skills_config(user_cfg)
+        sections = read_skills_config(user_cfg, allow_structured_tables=True)
         section = sections.get(skill)
         if section is not None:
             hit, val = lookup_section_key(section, skill, key, path=user_cfg)
