@@ -92,7 +92,9 @@ class GenerateManifestsTests(unittest.TestCase):
                     f"generator wrote UTF-8 BOM in {rel_path}",
                 )
 
-            self.assertEqual(generate_manifests.main(["--root", str(tmp), "--check"]), 0)
+            self.assertEqual(
+                generate_manifests.main(["--root", str(tmp), "--check"]), 0
+            )
             res = generate_manifests.run(CheckContext(tmp))
             self.assertEqual(res.status, "PASS")
 
@@ -128,7 +130,9 @@ class GenerateManifestsTests(unittest.TestCase):
                     0,
                     f"--check must tolerate core.autocrlf=true CRLF checkout in {crlf_rel}",
                 )
-                self.assertEqual(generate_manifests.run(CheckContext(tmp)).status, "PASS")
+                self.assertEqual(
+                    generate_manifests.run(CheckContext(tmp)).status, "PASS"
+                )
             finally:
                 crlf_target.write_bytes(saved_bytes)
 
@@ -139,6 +143,23 @@ class GenerateManifestsTests(unittest.TestCase):
                     generate_manifests.main(["--root", str(tmp), "--check"]),
                     1,
                     f"--check failed to reject UTF-8 BOM in {crlf_rel}",
+                )
+            finally:
+                crlf_target.write_bytes(saved_bytes)
+
+            # Invalid UTF-8 bytes must fail cleanly (no uncaught UnicodeDecodeError).
+            crlf_target.write_bytes(b"\xff\xfe")
+            try:
+                self.assertEqual(
+                    generate_manifests.main(["--root", str(tmp), "--check"]),
+                    1,
+                    f"--check failed to reject invalid UTF-8 in {crlf_rel}",
+                )
+                bad_utf8_res = generate_manifests.run(CheckContext(tmp))
+                self.assertEqual(bad_utf8_res.status, "FAIL")
+                self.assertTrue(
+                    any(crlf_rel in line for line in bad_utf8_res.lines),
+                    f"expected {crlf_rel} in drift lines: {bad_utf8_res.lines}",
                 )
             finally:
                 crlf_target.write_bytes(saved_bytes)
@@ -154,7 +175,9 @@ class GenerateManifestsTests(unittest.TestCase):
             finally:
                 pkg_path.write_bytes(saved_pkg)
 
-    def test_hermes_and_unfettered_never_leak_and_hidden_omitted_from_llms_txt(self) -> None:
+    def test_hermes_and_unfettered_never_leak_and_hidden_omitted_from_llms_txt(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory(prefix="hoa-manifests-iso-") as tmp_str:
             tmp = Path(tmp_str)
             _write_minimal_repo(tmp)

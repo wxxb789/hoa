@@ -25,6 +25,7 @@ Usage:
     uv run --locked python .harness/generate_manifests.py
     uv run --locked python .harness/generate_manifests.py --check
 """
+
 from __future__ import annotations
 
 import argparse
@@ -190,7 +191,9 @@ def collect_general_skills(root: Path = ROOT) -> list[GeneralSkill]:
                 f"unknown skills/ category {category!r}; register it in CATEGORY_SPECS"
             )
         for skill_dir in sorted(
-            p for p in category_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+            p
+            for p in category_dir.iterdir()
+            if p.is_dir() and not p.name.startswith(".")
         ):
             skill_md = skill_dir / "SKILL.md"
             if not skill_md.is_file():
@@ -208,10 +211,20 @@ def collect_general_skills(root: Path = ROOT) -> list[GeneralSkill]:
                 raise ValueError(f"duplicate general skill name: {name!r}")
             seen_names.add(name)
 
-            meta = parsed.get("metadata") if isinstance(parsed.get("metadata"), dict) else {}
-            summary = meta.get("summary") if isinstance(meta.get("summary"), str) else ""
+            meta = (
+                parsed.get("metadata")
+                if isinstance(parsed.get("metadata"), dict)
+                else {}
+            )
+            summary = (
+                meta.get("summary") if isinstance(meta.get("summary"), str) else ""
+            )
             if not summary.strip():
-                desc = parsed.get("description") if isinstance(parsed.get("description"), str) else ""
+                desc = (
+                    parsed.get("description")
+                    if isinstance(parsed.get("description"), str)
+                    else ""
+                )
                 summary = _first_sentence(desc)
             if not summary:
                 raise ValueError(f"missing summary/description in {skill_md}")
@@ -235,11 +248,11 @@ def _dump_json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
-def _skill_rel_paths(skills: list[GeneralSkill], *, category: str | None = None) -> list[str]:
+def _skill_rel_paths(
+    skills: list[GeneralSkill], *, category: str | None = None
+) -> list[str]:
     return [
-        f"./{s.rel_dir}"
-        for s in skills
-        if category is None or s.category == category
+        f"./{s.rel_dir}" for s in skills if category is None or s.category == category
     ]
 
 
@@ -318,9 +331,7 @@ def _render_cursor_marketplace(version: str) -> str:
         "name": "hoa",
         "owner": {"name": AUTHOR_NAME},
         "metadata": {
-            "description": (
-                "HOA curated agent skills marketplace for Cursor."
-            ),
+            "description": ("HOA curated agent skills marketplace for Cursor."),
             "version": version,
         },
         "plugins": [
@@ -476,13 +487,32 @@ def _diff_expected(root: Path, expected: dict[str, str]) -> list[str]:
                 "uv run --locked python .harness/generate_manifests.py"
             )
             continue
-        # Reject UTF-8 BOM explicitly, but compare text with universal newlines so
+        try:
+            raw = target.read_bytes()
+        except OSError as exc:
+            stale.append(
+                f"generate_manifests: unreadable {rel_path} ({exc}); run "
+                "uv run --locked python .harness/generate_manifests.py"
+            )
+            continue
+        # Reject UTF-8 BOM and invalid UTF-8 explicitly, while normalizing CRLF/CR so
         # Windows `core.autocrlf=true` working-tree checkouts match `.harness/generate_index.py`
         # (Git index LF enforcement lives in `.harness/check.py`'s `_check_eol`).
-        if (
-            target.read_bytes().startswith(b"\xef\xbb\xbf")
-            or target.read_text(encoding="utf-8") != content
-        ):
+        if raw.startswith(b"\xef\xbb\xbf"):
+            stale.append(
+                f"generate_manifests: {rel_path} has UTF-8 BOM; run "
+                "uv run --locked python .harness/generate_manifests.py"
+            )
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            stale.append(
+                f"generate_manifests: {rel_path} is not valid UTF-8; run "
+                "uv run --locked python .harness/generate_manifests.py"
+            )
+            continue
+        if text.replace("\r\n", "\n").replace("\r", "\n") != content:
             stale.append(
                 f"generate_manifests: {rel_path} is stale; run "
                 "uv run --locked python .harness/generate_manifests.py"
