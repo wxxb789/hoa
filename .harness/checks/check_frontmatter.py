@@ -169,22 +169,6 @@ def layout_findings(
             if _alias(package):
                 findings.append(f"{package}: skill package must be a real directory, "
                                 f"not a symlink")
-    hermes = skill_paths.hermes_root(root)
-    if hermes.exists():
-        if _alias(hermes):
-            findings.append(f"{hermes}: hermes-skills directory must be a real directory, not a symlink")
-        elif hermes.is_dir():
-            for package in sorted(hermes.iterdir()):
-                if package.name.startswith("."):
-                    continue
-                if _alias(package):
-                    findings.append(f"{package}: skill package must be a real directory, not a symlink")
-            for skill_md in sorted(hermes.rglob("SKILL.md")):
-                parts = skill_md.relative_to(hermes).parts
-                if len(parts) == 2:
-                    continue
-                findings.append(f"{skill_md}: misplaced SKILL.md; a Hermes skill lives at "
-                                f"hermes-skills/<name>/SKILL.md")
     if packages is None:
         packages = skill_paths.skill_dirs(root)
     if not packages:

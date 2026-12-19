@@ -106,7 +106,7 @@ class CheckContext:
         return self._working_tree_files
 
     def skill_dirs(self) -> tuple[Path, ...]:
-        """Curated package directories under `skills/` and `hermes-skills/` (cached)."""
+        """Curated package directories under `skills/` (cached)."""
         if self._skill_dirs is None:
             skills_root = self.root / "skills"
             if not skills_root.is_dir():

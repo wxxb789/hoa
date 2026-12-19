@@ -3,7 +3,7 @@
 trigger-cases.json is graded by an LLM judge in a fresh context (see its
 procedure); this script validates its structure AND cross-checks every case's
 must_pick / distractors against the runtime visible skill catalog (visible HOA
-skills under skills/ and hermes-skills/ plus included external skills from
+skills under skills/ plus included external skills from
 catalog/external-skills.yaml). Non-installed `repo-only` library docs are
 excluded from the runtime catalog, and every visible routable HOA skill must
 have at least one `must_pick` case.

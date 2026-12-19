@@ -4,9 +4,9 @@ description: >-
   Enforce the same model, reasoning budget or thinking effort, auto-compaction threshold and
   approval mode across installed coding CLIs like Codex, Pi and OpenCode. When knobs differ in units
   (tokens, percent, fractions) or profiles override them, verify effective values with config
-  readback and session traces. Not for hermes-models.
+  readback and session traces.
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "hold one policy across every coding harness despite different config files, knob names and units"

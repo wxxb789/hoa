@@ -20,9 +20,7 @@ npm 依赖。仓库已启用 Dependabot alerts 和 security updates。
 
 仓库没有自带安装器。请用生成的[安装一节](../index.zh-CN.md#安装)：有同级依赖的
 skill 会有一条将整个闭包装入同一个 skills 根目录的命令。没有此类安装行的 skill
-没有同级依赖。`npx skills add wxxb789/hoa -g -s '*' -y` 默认自动跳过 `hermes-skills/`
-（需要运维 Hermes 时另行安装 `wxxb789/hoa/hermes-skills`）；非 Hermes skill
-不链接 Hermes 家族。源码树中每个 skill 位于 `skills/<category>/<name>/`；分类只属于
+没有同级依赖。源码树中每个 skill 位于 `skills/<category>/<name>/`；分类只属于
 源码树——安装仍为扁平的 `<skills-root>/<name>/`，所有命令都按名称执行。
 若要安装全部 skill、列举或更新：
 
@@ -46,12 +44,7 @@ npx skills update -g -y
 - 用 [hoa-skill-set-audit](../skills/skill-authoring/hoa-skill-set-audit/SKILL.md) 诊断同级依赖闭包
   缺失或分裂、重复和遮蔽。根目录与链接细节见[跨平台规则](../rules/cross-platform-skills.md)。
 
-对于 Hermes 模型路由，用父 skill 生成的命令一起安装
-[hermes-models](../hermes-skills/hermes-models/SKILL.md) 和
-[hermes-models-cutover](../hermes-skills/hermes-models-cutover/SKILL.md)。
-子 skill 支持可回滚的全量切换和同 provider 的 ID 替换，并逐一提供受影响运行面的在线证据。
-Hermes 不识别 `disable-model-invocation`，仍会列出子 skill。
-在其他 runtime 手动调用时，按[各 host 的调用语法](../rules/skill-composition.md#visibility)操作。
+在各 runtime 手动调用隐藏 skill 时，按[各 host 的调用语法](../rules/skill-composition.md#visibility)操作。
 
 ## 选择 skill 维护流程
 

@@ -63,9 +63,8 @@ Read 链接，见[组合规则](../rules/skill-composition.md)。
 
 ## 目录 metadata 与标签
 
-通用 skill 位于 `skills/<category>/<name>/SKILL.md`，属于四个仅存在于源码树的分类之一：
-`engineering`、`productivity`、`research-writing`、`skill-authoring`；Hermes 专用 skill
-扁平位于 `hermes-skills/<name>/SKILL.md`，使默认 `npx skills` 安装自动跳过它们。
+精选 skill 位于 `skills/<category>/<name>/SKILL.md`，属于四个仅存在于源码树的分类之一：
+`engineering`、`productivity`、`research-writing`、`skill-authoring`。
 安装后的包仍保持扁平 `<skills-root>/<name>/`。`npx skills` 也识别带点号的布局，
 如 `skills/.curated/`、`skills/.experimental/` 和 `skills/.system/`。
 Skill frontmatter 存放 `revision`、`kind`、可选的
@@ -112,7 +111,7 @@ Python 3.13 与所有 harness 依赖统一锁定在根目录 `pyproject.toml` + 
 
 | Job | 命令 / 范围 | 检查内容 |
 |---|---|---|
-| `test` | `uv run --locked python .harness/check.py`（`core` + `evals`） | 全部静态门禁（unfettered、privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、Hermes 与 GDD 独立检查及路由 eval |
+| `test` | `uv run --locked python .harness/check.py`（`core` + `evals`） | 全部静态门禁（privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、GDD 独立检查及路由 eval |
 | `windows-cli` | Windows 上运行 `uv run --locked python .harness/check.py --group cli-harness` | 每次 PR/push 上针对 `hoa_cli` 与 `.harness/tests` 的快速 Windows 覆盖 |
 | `gdd-runner` | Linux + Windows 上运行 `uv run --locked python .harness/check.py --group gdd-runner` | 跨平台原生 GDD runner/route 契约测试（Linux 含私有 tmux 集成测试） |
 | `gdd-observer` | Linux + Windows 上运行 `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` | Linux + Windows 上的插件 typecheck 和 Vitest |

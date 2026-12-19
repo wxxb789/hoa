@@ -1,8 +1,6 @@
 """Shared deterministic blob and line privacy-scanning primitives.
 
-Used by `.harness/checks/check_public_privacy.py` and
-`.harness/checks/check_unfettered.py` so the public privacy gate does not
-depend on the landing-zone checker.
+Used by `.harness/checks/check_public_privacy.py`.
 """
 
 from __future__ import annotations

@@ -28,7 +28,6 @@ from checks import (  # noqa: E402
     check_secrets,
     check_skill_hygiene,
     check_skill_links,
-    check_unfettered,
 )
 from lib.proc import (  # noqa: E402
     DEFAULT_CMD_TIMEOUT_SECS,
@@ -62,7 +61,6 @@ RUFF_TARGETS: tuple[str, ...] = (
     "evals",
     "extensions",
     "skills",
-    "hermes-skills",
     "src",
     "tests",
 )
@@ -241,7 +239,6 @@ def _check_pytest_core(ctx: CheckContext) -> CheckResult:
             ".harness/tests",
             "extensions",
             "skills",
-            "hermes-skills",
             "tests",
         ],
         cwd=ctx.root,
@@ -470,7 +467,6 @@ def _check_gdd_observer_test(ctx: CheckContext) -> CheckResult:
 
 
 DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
-    CheckSpec("unfettered", "Unfettered landing zone", "core", check_unfettered.run),
     CheckSpec(
         "public-privacy", "Public privacy scan", "core", check_public_privacy.run
     ),
@@ -519,26 +515,6 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec("ruff-format", "Ruff formatting matches", "core", _check_ruff_format),
     CheckSpec("eol", "Tracked text files use LF", "core", _check_eol),
     CheckSpec("pytest-core", "Core pytest suite passes", "core", _check_pytest_core),
-    CheckSpec(
-        "hermes-routing-inventory",
-        "hermes-models routing inventory",
-        "core",
-        _py_script_check(
-            "hermes-skills/hermes-models/scripts/tests/test-routing-inventory.py",
-            ok_fallback="hermes routing inventory passed",
-            tail=True,
-        ),
-    ),
-    CheckSpec(
-        "hermes-provider-metadata",
-        "hermes-models provider metadata",
-        "core",
-        _py_script_check(
-            "hermes-skills/hermes-models/scripts/tests/test-provider-metadata.py",
-            ok_fallback="hermes provider metadata passed",
-            tail=True,
-        ),
-    ),
     CheckSpec(
         "gdd-verdict-matrix",
         "gdd verdict matrix",

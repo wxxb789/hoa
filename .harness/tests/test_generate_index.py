@@ -309,24 +309,6 @@ class CheckDriftTests(unittest.TestCase):
                "Read ../c/SKILL.md.\n")
         self.assertEqual(self._run(check=True), 1)
 
-    def test_hermes_skills_install_separately_and_stay_isolated(self):
-        make_skill(self.tmp, "a")
-        hermes_dir = self.tmp / "hermes-skills" / "hermes-x"
-        hermes_dir.mkdir(parents=True)
-        (hermes_dir / "SKILL.md").write_text(
-            '---\nname: hermes-x\ndescription: hermes-x.\nmetadata:\n'
-            '  areas: "software-development"\n  targets: "hermes"\n  revision: "1"\n---\n',
-            encoding="utf-8",
-        )
-        self.assertEqual(self._run(check=False), 0)
-        for name, marker in (("index.md", "hermes-skills/"), ("index.zh-CN.md", "hermes-skills/")):
-            text = (self.tmp / name).read_text(encoding="utf-8")
-            self.assertIn(marker, text)
-            self.assertIn("```bash\nnpx skills add wxxb789/hoa/hermes-skills -g -s '*' -y\n```", text)
-
-        append(self.tmp / "skills" / "engineering" / "a" / "SKILL.md",
-               "Read ../hermes-x/SKILL.md.\n")
-        self.assertEqual(self._run(check=False), 1)
     def test_retired_registry_becomes_one_remove_command_and_is_validated(self):
         make_skill(self.tmp, "alpha")
         registry = self.tmp / ".harness" / "retired_skills.toml"

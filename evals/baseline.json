@@ -1,12 +1,12 @@
 {
-  "case_count": 60,
+  "case_count": 54,
   "model": "recorded-judge",
   "api": "decisions",
   "effort": "n/a",
-  "passed": 60,
-  "total": 60,
+  "passed": 54,
+  "total": 54,
   "judge_endpoint_host": "127.0.0.1:4141",
-  "generated_at": "2026-12-19T20:10:04Z",
+  "generated_at": "2026-12-19T21:30:25Z",
   "per_case": [
     {
       "id": "route-to-search",
@@ -119,31 +119,6 @@
       "passed": true
     },
     {
-      "id": "route-to-hermes-context-file-loading",
-      "pick": "hermes-context-file-loading",
-      "passed": true
-    },
-    {
-      "id": "route-to-hermes-kanban",
-      "pick": "hermes-kanban",
-      "passed": true
-    },
-    {
-      "id": "route-to-hermes-models",
-      "pick": "hermes-models",
-      "passed": true
-    },
-    {
-      "id": "route-to-hermes-runtime-repairs",
-      "pick": "hermes-runtime-repairs",
-      "passed": true
-    },
-    {
-      "id": "route-to-hermes-updates",
-      "pick": "hermes-updates",
-      "passed": true
-    },
-    {
       "id": "route-to-spec-convergence",
       "pick": "spec-convergence",
       "passed": true
@@ -226,11 +201,6 @@
     {
       "id": "route-to-evidence-backed-analytical-writing",
       "pick": "evidence-backed-analytical-writing",
-      "passed": true
-    },
-    {
-      "id": "route-to-hermes-ops-claim-verification",
-      "pick": "hermes-ops-claim-verification",
       "passed": true
     },
     {

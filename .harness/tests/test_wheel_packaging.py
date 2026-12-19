@@ -100,11 +100,7 @@ class WheelPackagingExclusionTests(unittest.TestCase):
             f"wheel must contain zero .harness/ entries, found: {harness_entries}",
         )
         leaked_dirs = [
-            name
-            for name in names
-            if name.startswith(
-                ("tests/", "skills/", "hermes-skills/", "unfettered-skills/", "evals/")
-            )
+            name for name in names if name.startswith(("tests/", "skills/", "evals/"))
         ]
         self.assertEqual(
             leaked_dirs,

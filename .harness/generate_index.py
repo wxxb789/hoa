@@ -56,7 +56,6 @@ LIBRARY_FOLDERS = {
 
 AREAS = ("software-development", "work-management", "self-management")
 NPX_ADD = "npx skills add wxxb789/hoa -g"
-NPX_ADD_HERMES = "npx skills add wxxb789/hoa/hermes-skills -g"
 TARGETS = ("runtime-agnostic", "repo-only", "claude-code", "codex", "opencode",
            "hermes", "pi", "kimi-code")
 
@@ -348,8 +347,7 @@ INSTALL_EN = """
 ## Install
 
 `npx skills` installs only the skills you name and does not follow the `../` links between them.
-Install all general skills (`skills/`) with `npx skills add wxxb789/hoa -g -s '*' -y` (Hermes-only
-skills live in `hermes-skills/` and are skipped by default), or install one skill with its row's
+Install all skills (`skills/`) with `npx skills add wxxb789/hoa -g -s '*' -y`, or install one skill with its row's
 command below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g -s <skill> -y`.
 `gdd` runs agents through a separately installed route: install it with a `gdd-route-*` row
 (`gdd-route-omp` is the default agent), not with the `gdd` row alone.
@@ -408,8 +406,7 @@ INSTALL_ZH = """
 ## 安装
 
 `npx skills` 只安装你点名的 skill，不跟随它们之间的 `../` 链接。
-安装全部通用 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`（Hermes 专用 skill
-位于 `hermes-skills/`，默认跳过）；单装某个 skill 用下表该行的命令。
+安装全部 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`；单装某个 skill 用下表该行的命令。
 表中没有的 skill 没有依赖：`npx skills add wxxb789/hoa -g -s <skill> -y`。
 `gdd` 通过单独安装的 route 运行 agent：请用某个 `gdd-route-*` 行安装（默认 agent 是
 `gdd-route-omp`），不要只用 `gdd` 那一行。
@@ -432,36 +429,6 @@ FOOTER_ZH = """
 > reflections 与 eval 结果属于文章 / 知识类，不在此索引。
 """
 
-HERMES = "hermes-"
-HERMES_PREFIX = "hermes-skills/"
-
-HERMES_INSTALL_EN = """
-Hermes-only skills live in `hermes-skills/`, so `npx skills add wxxb789/hoa -g -s '*' -y` skips them
-automatically. If you operate Hermes, install them separately with:
-
-```bash
-"""
-
-HERMES_INSTALL_ZH = """
-Hermes 专用 skill 位于 `hermes-skills/`，因此 `npx skills add wxxb789/hoa -g -s '*' -y` 会自动跳过它们。
-如需操作 Hermes，可单独安装：
-
-```bash
-"""
-
-
-def check_hermes_isolation(rows: list[dict]) -> None:
-    """General skills under skills/ must not link to hermes-skills/ packages."""
-    hermes_names = {r["name"] for r in rows if r["type"] == "skill" and r["path"].startswith(HERMES_PREFIX)}
-    for r in rows:
-        if r["type"] != "skill" or r["name"] in hermes_names:
-            continue
-        needs = [n for n in r.get("closure", ()) if n in hermes_names or n.startswith(HERMES)]
-        if needs:
-            raise ValueError(f"{r['name']} links to {', '.join(needs)}: general skills under skills/ "
-                             f"must stay independent of hermes-skills/")
-
-
 def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
     header, install, removal, footer = (
         (HEADER_EN, INSTALL_EN, RETIRED_EN, FOOTER_EN) if lang == "en"
@@ -476,12 +443,8 @@ def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
     out.append(install)
     for r in rows:
         if r.get("closure"):
-            base_cmd = NPX_ADD_HERMES if r["path"].startswith(HERMES_PREFIX) else NPX_ADD
-            command = " ".join([base_cmd] + [f"-s {name}" for name in [r["name"], *r["closure"]]] + ["-y"])
+            command = " ".join([NPX_ADD] + [f"-s {name}" for name in [r["name"], *r["closure"]]] + ["-y"])
             out.append(f"| {r['name']} | {', '.join(r['closure'])} | `{command}` |\n")
-    if any(r["type"] == "skill" and r["path"].startswith(HERMES_PREFIX) for r in rows):
-        command = f"{NPX_ADD_HERMES} -s '*' -y"
-        out.append(f"{HERMES_INSTALL_EN if lang == 'en' else HERMES_INSTALL_ZH}{command}\n```\n")
     if retired:
         out.append(f"{removal}npx skills remove -g {' '.join(retired)}\n```\n")
     out.append(footer)
@@ -491,7 +454,6 @@ def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
 def run(ctx: CheckContext) -> CheckResult:
     try:
         rows = collect(root=ctx.root, ctx=ctx)
-        check_hermes_isolation(rows)
         retired = retired_names(
             ctx.root / ".harness" / "retired_skills.toml",
             {r["name"] for r in rows if r["type"] == "skill"},
@@ -521,7 +483,6 @@ def main(argv=None) -> int:
 
     try:
         rows = collect()
-        check_hermes_isolation(rows)
         retired = retired_names(ROOT / ".harness" / "retired_skills.toml",
                                 {r["name"] for r in rows if r["type"] == "skill"})
     except ValueError as e:

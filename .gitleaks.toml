@@ -17,7 +17,6 @@ paths = [
   '''\.test\.[tj]sx?$''',
   '''^evals/tasks/''',
   '''^evals/results/''',
-  '''^unfettered-skills/''',
 ]
 regexes = [
   '''AKIA[A-Z0-9]{12}EXAMPLE''',

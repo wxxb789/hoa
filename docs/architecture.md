@@ -67,10 +67,9 @@ do not need a consumer. The checker rejects:
 
 ## Catalog metadata and labels
 
-General skills live at `skills/<category>/<name>/SKILL.md` in one of the four source-only
-categories — `engineering`, `productivity`, `research-writing`, and `skill-authoring`;
-Hermes-only skills live flat at `hermes-skills/<name>/SKILL.md` so default `npx skills`
-installs skip them. Installed packages stay flat at `<skills-root>/<name>/`. `npx skills` also
+Curated skills live at `skills/<category>/<name>/SKILL.md` in one of the four source-only
+categories — `engineering`, `productivity`, `research-writing`, and `skill-authoring`.
+Installed packages stay flat at `<skills-root>/<name>/`. `npx skills` also
 recognizes dot-prefixed layouts such as `skills/.curated/`, `skills/.experimental/`,
 and `skills/.system/`. Skill frontmatter holds
 `revision`, `kind`, optional `consumes` and `produces`, and the catalog fields:
@@ -122,7 +121,7 @@ Run the full local gate (matching CI `test`) with one command:
 
 | Job | Command / Scope | Protects |
 |---|---|---|
-| `test` | `uv run --locked python .harness/check.py` (`core` + `evals`) | All static gates (unfettered, privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR revisions), Ruff, LF EOL check, pytest suites, Hermes & GDD standalone checks, and trigger evals |
+| `test` | `uv run --locked python .harness/check.py` (`core` + `evals`) | All static gates (privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR revisions), Ruff, LF EOL check, pytest suites, GDD standalone checks, and trigger evals |
 | `windows-cli` | `uv run --locked python .harness/check.py --group cli-harness` on Windows | Fast Windows coverage for `hoa_cli` and `.harness/tests` on every PR/push |
 | `gdd-runner` | `uv run --locked python .harness/check.py --group gdd-runner` on Linux + Windows | Native cross-platform GDD runner/route contracts (Linux adds private tmux integration test) |
 | `gdd-observer` | `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` on Linux + Windows | Plugin typecheck and Vitest on Linux + Windows |

@@ -3,9 +3,7 @@
 # Skill naming
 
 A standing constraint for naming a new skill and for renaming one. Visibility and chaining live in
-[skill-composition.md](skill-composition.md); Hermes-coupled naming is defined in `AGENTS.md`
-("Hermes-evolved skills") and handed to Hermes as
-[`prompts/hermes-skill-naming.md`](../prompts/hermes-skill-naming.md).
+[skill-composition.md](skill-composition.md).
 
 ## What a name does
 
@@ -46,13 +44,12 @@ A standing constraint for naming a new skill and for renaming one. Visibility an
    unknown unknowns from local session history and memory stores; `retro` reviews cross-repo
    engineering practice over a period.
 5. **Prefixes.** `hoa-` is only for the skill-library family (skills that act on skills or on the
-   agent's own usage history). A domain skill takes its tool or domain as prefix (`tmux-`, `ghc-`); a
-   skill coupled to the Hermes runtime takes `hermes-` and may keep a `hermes-<topic>` noun form, as
-   `AGENTS.md` requires. The explicit-only `hoa-practice-mine` and `hoa-practice-retro` cover the
-   owner's usage history and engineering practice.
+   agent's own usage history). A domain skill takes its tool or domain as prefix (`tmux-`, `ghc-`).
+   The explicit-only `hoa-practice-mine` and `hoa-practice-retro` cover the owner's usage history
+   and engineering practice.
    `hoa-repo-reckoning` keeps its name as an explicit prompt shortcut for a repository review,
    an owner-approved exception to the prefix scope, not a precedent for unrelated repository
-   skills. `hermes-ops-claim-verification` targets Hermes.
+   skills.
 6. **Banned words.** `work`, `do`, `handle`, `helper`, `utils`, `tools`, `misc`; a single generic word
    as the whole name; a verb that misdescribes the behaviour; superlatives (`best`, `ultimate`);
    numeric suffixes; implementation details (`cdp`, `headless`) in a new name. `workflow`,
@@ -73,8 +70,8 @@ A category move (same name, different `skills/<category>/` parent) is not a rena
 name, creates no retired entry, and does not reset the revision unless the package is also edited.
 
 Rename only for: a banned or misleading word, a single-word name, a break in a chained family's
-pattern, an exact clash with an installed skill, or a Hermes-coupled skill missing its `hermes-`
-prefix. A clash with an upstream skill the owner has not installed is not a reason. In one change:
+pattern, or an exact clash with an installed skill. A clash with an upstream skill the owner has
+not installed is not a reason. In one change:
 
 1. `git mv` the directory and update `name:`, every `../<old>/` link and anchor, sibling
    descriptions that name it, `evals/trigger-cases.json`, `evals/baseline.json` picks, config paths
