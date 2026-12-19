@@ -68,9 +68,13 @@ CONSUMERS: dict[str, list[str]] = {
         "skills/skill-authoring/hoa-practice-retro/references",
         "skills/skill-authoring/hoa-skill-curate/references",
         "skills/skill-authoring/hoa-skill-set-audit/references",
+        "skills/engineering/inference-speed-attribution/references",
         "skills/productivity/rubric-judge/references",
         "skills/productivity/rubric-tune/references",
+        "skills/engineering/secret-leak-audit/references",
         "skills/productivity/spin-breaker/references",
+        "skills/engineering/upstream-tree-carry/references",
+        "skills/engineering/verification-probes/references",
         "skills/research-writing/writing/references",
     ],
 }

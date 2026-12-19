@@ -1,6 +1,6 @@
 """Repo-wide public privacy gate for curated surfaces.
 
-Reuses the deterministic sensitive-content signatures from `check_unfettered.py`
+Reuses the deterministic sensitive-content signatures from `.harness/lib/privacy_scan.py`
 (private keys, tokens, corporate feeds, home paths, emails, private IPs) and
 applies them across the public repository (`skills/`, `docs/`, `prompts/`,
 `rules/`, `.harness/`, `src/`, `paseo-plugins/`, `evals/`, top-level files),
@@ -37,7 +37,7 @@ for _p in (CHECKS_DIR, HARNESS_DIR / "lib", HARNESS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from check_unfettered import CheckError, _batch_read_blobs, git, scan_line  # noqa: E402
+from lib.privacy_scan import CheckError, _batch_read_blobs, git, scan_line  # noqa: E402
 from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
