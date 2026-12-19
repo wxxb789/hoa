@@ -63,7 +63,10 @@ targets:  runtime-agnostic | repo-only |
 | hoa-skill-port | skill | software-development,work-management | runtime-agnostic | `skills/skill-authoring/hoa-skill-port/` | 将私有技能移入共享仓库作为权威副本：外置环境参数、通过目标仓库门禁，并区分运行时切换与发布 |
 | hoa-skill-review | skill | software-development,work-management,self-management | runtime-agnostic | `skills/skill-authoring/hoa-skill-review/` | 依据消费者证据审计 skill 行为与修改，不改动被审查对象 |
 | hoa-skill-set-audit | skill | software-development,self-management | runtime-agnostic | `skills/skill-authoring/hoa-skill-set-audit/` | 审计会话实际提供的整套技能：单项质量、重叠、遮蔽、指令冲突、同名漂移、可见性、../ 闭包、清单预算；只出报告 |
+| inference-speed-attribution | skill | software-development | runtime-agnostic | `skills/engineering/inference-speed-attribution/` | LLM 推理变慢归因：先归一化工作负载、拆分 prefill 与 decode、计入思考 token、用并发对照定位拥塞 |
+| llm-corpus-structuring | skill | software-development,work-management | runtime-agnostic | `skills/research-writing/llm-corpus-structuring/` | 扫描/OCR 语料结构化流水线：先识别文档单元结构、按单元调用模型、锚定原文证据并对照下游导入器做机械验证 |
 | measurement-campaign-evidence | skill | software-development,work-management | runtime-agnostic | `skills/engineering/measurement-campaign-evidence/` | 测量活动：先钉候选身份、串行跑、一致报告集，不让基线伪造延迟对比 |
+| mechanical-gate-design | skill | software-development | runtime-agnostic | `skills/engineering/mechanical-gate-design/` | 设计防退化输入的 fail-closed 门禁：拒绝空集通过、强制分页、解析标识、绑定裁决、纯函数守卫与结构化锚定 |
 | package-release-verification | skill | software-development | runtime-agnostic | `skills/engineering/package-release-verification/` | 发版：先补 changelog、同一 commit 的门禁、分派、按版本号核 registry、单独获批的清理 |
 | privileged-host-handoff | skill | software-development,work-management | runtime-agnostic | `skills/engineering/privileged-host-handoff/` | 人工代跑特权主机：先探测能力、钉住要跑的文件、交付自包含带闸门的命令块、先 dry run 再执行、把贴回的输出当证据核对 |
 | report-claim-audit | skill | work-management,software-development | runtime-agnostic | `skills/research-writing/report-claim-audit/` | 审计报告声明和遗漏，或用任务清单、实际发布与部署锁定版本核查阶段收尾 |
@@ -72,9 +75,13 @@ targets:  runtime-agnostic | repo-only |
 | review-revision-candidates | skill | work-management | runtime-agnostic | `skills/productivity/review-revision-candidates/` | 被驳回候选的返修轮：编号清单就是全部变更集，交的是字节不是辩解 |
 | rubric-judge | skill | software-development,work-management | runtime-agnostic | `skills/productivity/rubric-judge/` | 按需启用（opt-in）的原生 decisions、Gemini Decisions、System One 与 chat-completions 结构化 Rubric 分类器，内置 10 大日常预设 |
 | rubric-tune | skill | software-development,work-management | runtime-agnostic | `skills/productivity/rubric-tune/` | 用有界训练试验、盲测晋升门槛和人工标注迭代分类准则 |
+| secret-leak-audit | skill | software-development | runtime-agnostic | `skills/engineering/secret-leak-audit/` | 凭据泄露审计与清理：覆盖工作区、Git 历史、远端与本地 SQLite 日志层，脱敏输出、全量正则核验且不破坏运行时凭据库 |
 | spec-convergence | skill | software-development | runtime-agnostic | `skills/productivity/spec-convergence/` | 把模糊需求收敛为已确认 spec：每轮一个根问题、每轮问题数有上限、每问附事实、写前显式确认共同理解 |
 | spin-breaker | skill | self-management,software-development | runtime-agnostic | `skills/productivity/spin-breaker/` | 开工前或中途打转时刹车：3 要素执行锁、5 行现状清点、停放 side quest、重启面包屑与静态 HTML 决策板 |
 | tmux-agent-control | skill | software-development,work-management | runtime-agnostic | `skills/engineering/tmux-agent-control/` | 在 tmux 中驱动运行中的 TUI agent：定位 pane、证明空闲、一次发出完整指令 |
+| upstream-tree-carry | skill | software-development | runtime-agnostic | `skills/engineering/upstream-tree-carry/` | 按固定版本整体搬运上游代码树：生成字节一致性账本、具名偏离清单、防漂移模块边界与面向纯净上游的可移植门禁 |
+| verification-probes | skill | software-development,work-management | runtime-agnostic | `skills/engineering/verification-probes/` | 用可控隔离探针证伪或证实主张：桩化外部边界、遮蔽依赖、负向验证测试、核验回滚与进程清理 |
+| web-performance-attribution | skill | software-development | runtime-agnostic | `skills/engineering/web-performance-attribution/` | 浏览器与静态站点性能归因：统一时钟、拆分传输/引擎/页面层耗时、测成本曲线并核验线上产物身份 |
 | writing | skill | work-management,self-management | runtime-agnostic | `skills/research-writing/writing/` | 按读者与渠道撰写和核验可发布文章；风格指标用于诊断，不作统一配额 |
 | skill-scout | agent | software-development,work-management | repo-only | `agents/skill-scout.md` | 按请求先搜索已有 skill，再决定是否编写；只报告，不代写 |
 | typed-verification-gates | orchestration | software-development | repo-only | `orchestration/typed-verification-gates.md` | 循环每次迭代止于一道事先定型的验证门：programmatic / judge / human |

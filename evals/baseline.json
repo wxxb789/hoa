@@ -1,12 +1,12 @@
 {
-  "case_count": 53,
+  "case_count": 60,
   "model": "recorded-judge",
   "api": "decisions",
   "effort": "n/a",
-  "passed": 53,
-  "total": 53,
+  "passed": 60,
+  "total": 60,
   "judge_endpoint_host": "127.0.0.1:4141",
-  "generated_at": "2026-12-16T13:18:37Z",
+  "generated_at": "2026-12-19T20:10:04Z",
   "per_case": [
     {
       "id": "route-to-search",
@@ -246,6 +246,41 @@
     {
       "id": "route-single-pr-cleanup-not-gdd-consolidate",
       "pick": "ce-simplify-code",
+      "passed": true
+    },
+    {
+      "id": "route-to-mechanical-gate-design",
+      "pick": "mechanical-gate-design",
+      "passed": true
+    },
+    {
+      "id": "route-to-verification-probes",
+      "pick": "verification-probes",
+      "passed": true
+    },
+    {
+      "id": "route-to-inference-speed-attribution",
+      "pick": "inference-speed-attribution",
+      "passed": true
+    },
+    {
+      "id": "route-to-web-performance-attribution",
+      "pick": "web-performance-attribution",
+      "passed": true
+    },
+    {
+      "id": "route-to-secret-leak-audit",
+      "pick": "secret-leak-audit",
+      "passed": true
+    },
+    {
+      "id": "route-to-upstream-tree-carry",
+      "pick": "upstream-tree-carry",
+      "passed": true
+    },
+    {
+      "id": "route-to-llm-corpus-structuring",
+      "pick": "llm-corpus-structuring",
       "passed": true
     },
     {

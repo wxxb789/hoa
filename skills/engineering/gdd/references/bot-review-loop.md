@@ -159,7 +159,23 @@ not success. Finally let the merge gate recount **all** threads before accepting
 
 - `gh pr checks <PR>` lists status/duration. A fast failed download step with a 5xx may be infra;
   inspect its log rather than labeling every fast failure a flake.
+- Read the actual job log before diagnosing a red required step:
+  `gh api repos/$GH_REPO/actions/jobs/<job-id>/logs --allow-escape-sequences` (job IDs via
+  `gh run view <run-id> --json jobs`), separate one root cause from cascading outer test failures,
+  and distinguish platform blocks (`gh pr view --json mergeable,mergeStateStatus`) from repo rules.
 - Re-run only failed jobs on the **same commit**: `gh run rerun <run-id> --failed`.
 - `uv run scripts/watch-pr-checks.py <PR>` bounds infra-only reruns and logs polls.
   Bound retries instead of turning a broken job green-adjacent by attrition.
 - A new commit does not repair a mirror outage and invalidates the review already measured.
+
+## Multi-writer pre-flight and clean-head sequencing
+
+- Before starting or resuming a fix round on a shared branch, prove no peer lane owns it: check
+  `git ls-remote --heads origin '<feature>*'`, `gh pr list --state all --search '<feature>'`,
+  `git worktree list`, and live launcher `state.json` PIDs (`os.kill(pid, 0)`). Serialize writes
+  after active read-only review lanes exit so a reviewer never grades a moving tree.
+- Hosted connector inline findings count equally toward the merge gate's unresolved-thread total
+  even when the pinned machine-review lane is clean; fix known inline threads **before** spending a
+  new machine-review round so the round runs on the merge candidate head.
+- Never hand-transcribe diff/LOC tables or restate one rule in two files without a pointer: paste
+  verbatim command output (`git diff --numstat <base>`) and keep one canonical rule home.
