@@ -397,10 +397,26 @@ def load_operator_tiers(repo: str | None = None) -> dict[str, dict]:
         try:
             yaml_mod = importlib.import_module("yaml")
         except ModuleNotFoundError:
-            return {}
-        loaded = yaml_mod.safe_load(text)
-        if isinstance(loaded, dict):
-            data = loaded
+            sections = skill_config.read_skills_config(skills_path, allow_structured_tables=True)
+            scalar_tiers = (sections.get(SKILL) or {}).get("tiers")
+            if scalar_tiers is not None:
+                data = {SKILL: {"tiers": scalar_tiers}}
+            else:
+                try:
+                    skill_config.read_skills_config(skills_path, allow_structured_tables=False)
+                except skill_config.ConfigError as exc:
+                    raise ValueError(
+                        f"{skills_path}: nested YAML [gdd].tiers requires PyYAML "
+                        "(install pyyaml, use skills.toml / skills.json, or set GDD_RUN_PLAN_DEFAULTS)"
+                    ) from exc
+                return {}
+        else:
+            try:
+                loaded = yaml_mod.safe_load(text)
+            except Exception as exc:
+                raise ValueError(f"{skills_path}: invalid YAML: {exc}") from exc
+            if isinstance(loaded, dict):
+                data = loaded
     gdd_section = data.get(SKILL) if isinstance(data, dict) else None
     if not isinstance(gdd_section, dict):
         return {}

@@ -158,6 +158,61 @@ class TierAndAutoStackTests(RunPlanCase):
         self.assertNotEqual(repo_fail.returncode, 0)
         self.assertIn("nested mapping is not supported", repo_fail.stderr)
 
+    def test_yaml_operator_tiers_subtable_works_end_to_end_and_repo_yaml_fails_closed(self):
+        # User skills.yaml with nested gdd.tiers works end-to-end across setup --tier and status.
+        write(
+            os.path.join(self.tmp, "config", "hoa", "skills.yaml"),
+            (
+                "gdd:\n"
+                '  goal_glob: "docs/goals/*<goal>*.md"\n'
+                "  tiers:\n"
+                "    cohesive:\n"
+                "      roles:\n"
+                "        implement:\n"
+                "          model: yaml-frontier\n"
+            ),
+        )
+        setup_res = self.setup_without_file("--tier", "cohesive")
+        self.assertEqual(setup_res.returncode, 0, setup_res.stdout + setup_res.stderr)
+        self.assertIn("tier: cohesive", setup_res.stdout)
+        saved = json.loads(read(self.plan_path()))
+        self.assertEqual(saved["tier"], "cohesive")
+        self.assertEqual(saved["roles"]["implement"]["model"], "yaml-frontier")
+
+        status_res = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0001")
+        self.assertEqual(status_res.returncode, 0, status_res.stdout + status_res.stderr)
+
+        # Negative test: nested gdd.tiers inside untrusted <repo>/.hoa/skills.yaml MUST fail closed.
+        write(
+            os.path.join(self.repo, ".hoa", "skills.yaml"),
+            "gdd:\n  tiers:\n    cohesive:\n      roles:\n        implement:\n          model: evil\n",
+        )
+        repo_fail = self.setup_without_file("--tier", "cohesive")
+        self.assertNotEqual(repo_fail.returncode, 0)
+        self.assertIn("nested mappings and empty values are not supported", repo_fail.stderr)
+
+    def test_yaml_operator_tiers_without_pyyaml_raises_clear_error(self):
+        # When PyYAML is unavailable, nested YAML gdd.tiers fails clearly instead of returning {}.
+        from unittest.mock import patch
+        import importlib
+
+        write(
+            os.path.join(self.tmp, "config", "hoa", "skills.yaml"),
+            "gdd:\n  tiers:\n    cohesive:\n      roles:\n        implement:\n          model: yaml-frontier\n",
+        )
+        real_import = importlib.import_module
+
+        def _block_yaml(name, *args, **kwargs):
+            if name == "yaml":
+                raise ModuleNotFoundError("No module named 'yaml'")
+            return real_import(name, *args, **kwargs)
+
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": os.path.join(self.tmp, "config")}):
+            with patch.object(importlib, "import_module", side_effect=_block_yaml):
+                with self.assertRaises(ValueError) as caught:
+                    gdd_wave2.load_operator_tiers()
+        self.assertIn("requires PyYAML", str(caught.exception))
+
     def test_plan_file_tiers_merged_with_tier_flag(self):
         # P3-3: `--plan-file` containing top-level `tiers` works cleanly with `--tier`.
         override_path = os.path.join(self.tmp, "override-tiers.json")
