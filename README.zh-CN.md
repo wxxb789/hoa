@@ -25,15 +25,18 @@
 <details open>
 <summary><strong>Claude Code</strong>（原生插件市场——全量包或零开销分类包）</summary>
 
+在 Claude Code TUI 内：
+
 ```sh
 /plugin marketplace add wxxb789/hoa
 /plugin install hoa@hoa
 ```
 
-单步安装（Claude Code 2.1.275+）：
+或直接在终端 CLI 中执行：
 
 ```sh
-/plugin install hoa --marketplace wxxb789/hoa
+claude plugin marketplace add wxxb789/hoa
+claude plugin install hoa@hoa
 ```
 
 或仅安装需要的分类包（未选分类零 listing 字节）：
@@ -50,14 +53,19 @@
 <details>
 <summary><strong>Cursor</strong>（原生插件市场）</summary>
 
-在 Cursor Plugin Marketplace 中添加 `https://github.com/wxxb789/hoa`（读取 `.cursor-plugin/marketplace.json`），然后启用 **`hoa`**（全量通用 skill）或单个分类包（`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`）。
+在 Cursor Plugin Marketplace 中添加 `https://github.com/wxxb789/hoa`（读取 `.cursor-plugin/marketplace.json` 与 `.cursor-plugin/plugin.json`），然后启用 **`hoa`**。如需在 Cursor 中按单个 skill 安装，请使用 `npx skills add wxxb789/hoa -g -a cursor -s <name>`。
 
 </details>
 
 <details>
 <summary><strong>OpenAI Codex CLI &amp; App</strong>（原生插件清单）</summary>
 
-可通过仓库内置的 `.agents/plugins/marketplace.json` / `.codex-plugin/plugin.json` 安装，或通过 `npx skills` 直接装入 Codex：
+```sh
+codex plugin marketplace add wxxb789/hoa
+codex plugin add hoa@hoa
+```
+
+或通过 `npx skills` 直接装入 Codex：
 
 ```sh
 npx skills add wxxb789/hoa -g -a codex -s '*' -y
@@ -81,13 +89,16 @@ npx skills add wxxb789/hoa -g -s '*' -y
 </details>
 
 <details>
-<summary><strong>Gemini CLI</strong>（原生扩展——零无条件 <code>GEMINI.md</code> 注入）</summary>
+<summary><strong>Gemini CLI</strong>（原生 <code>gemini skills install</code>——零无条件 <code>GEMINI.md</code> 注入）</summary>
 
 ```sh
-gemini extensions install https://github.com/wxxb789/hoa
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/engineering
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/productivity
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/research-writing
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/skill-authoring
 ```
 
-或通过 `npx skills` 按需安装：
+按需选择要安装的分类包，或通过 `npx skills` 一条命令安装全部通用 skill：
 
 ```sh
 npx skills add wxxb789/hoa -g -a gemini-cli -s '*' -y
@@ -142,7 +153,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 
 | 验证维度 | 实测结果 | 证据来源 |
 |---|---|---|
-| **留出集路由准确率** | 200 条冻结留出集上 **98.0% LLM top-1 / 100.0% top-3 / 100% `none` 精确率与召回率**（原 95.75% / 98.75%）；BM25 top-1 63.51%（原 52.03%） | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
+| **留出集路由准确率** | 200 条冻结留出集上 **98.0% LLM top-1 / 100.0% top-3 / 100% `none` 精确率与召回率**（原 95.75% / 98.75%）；英文 BM25 top-1 63.51%（原 52.03%） | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
 | **触发基线离线门禁** | **60 / 60** 条用例通过，每次 CI 离线校验基线完整性 | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
 | **GDD 合并门禁变异测试** | CI 在 **271 格**判决矩阵上击杀 **48 / 48** 个植入的 fail-open 变异体（**0 存活**）（`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`） | [`test_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD 真实目标编排对照** | 同一冻结基线上，workflow 内发现并修复 **3 个缺陷（含 2 个真实 bug）**（单次原生运行为 0），代价约为 10 倍耗时与 token（单目标案例研究，`n=1`） | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |

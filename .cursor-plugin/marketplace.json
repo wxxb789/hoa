@@ -4,7 +4,7 @@
     "name": "wxxb789"
   },
   "metadata": {
-    "description": "HOA curated agent skills marketplace: full catalog (`hoa`) and opt-in zero-overhead category packs.",
+    "description": "HOA curated agent skills marketplace for Cursor.",
     "version": "0.1.0"
   },
   "plugins": [
@@ -12,26 +12,6 @@
       "name": "hoa",
       "source": "./",
       "description": "Portable engineering, research, and goal-driven delivery (GDD) skills for coding agents with C++ zero-overhead opt-in packs."
-    },
-    {
-      "name": "hoa-engineering",
-      "source": "./skills/engineering",
-      "description": "Core engineering, GDD autonomous delivery, mechanical gates, verification probes, and performance attribution skills."
-    },
-    {
-      "name": "hoa-productivity",
-      "source": "./skills/productivity",
-      "description": "Spec convergence, goal definition, reverse-alignment loops, contract-bound deliverables, and decision rubrics."
-    },
-    {
-      "name": "hoa-research-writing",
-      "source": "./skills/research-writing",
-      "description": "Evidence-backed analytical writing, claim audits, evidence boundaries, corpus structuring, and technical prose."
-    },
-    {
-      "name": "hoa-skill-authoring",
-      "source": "./skills/skill-authoring",
-      "description": "Skill creation, porting, curation, review, and skill-set hygiene audits for HOA-compatible catalogs."
     }
   ]
 }

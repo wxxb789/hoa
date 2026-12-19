@@ -25,15 +25,18 @@ Pick your harness below. General skills live in source under `skills/<category>/
 <details open>
 <summary><strong>Claude Code</strong> (native plugin marketplace — full catalog or opt-in category packs)</summary>
 
+In Claude Code TUI:
+
 ```sh
 /plugin marketplace add wxxb789/hoa
 /plugin install hoa@hoa
 ```
 
-One-step install (Claude Code 2.1.275+):
+Or from the shell CLI:
 
 ```sh
-/plugin install hoa --marketplace wxxb789/hoa
+claude plugin marketplace add wxxb789/hoa
+claude plugin install hoa@hoa
 ```
 
 Or install only the category packs you want (zero listing bytes for unused packs):
@@ -50,14 +53,19 @@ Or install only the category packs you want (zero listing bytes for unused packs
 <details>
 <summary><strong>Cursor</strong> (native plugin marketplace)</summary>
 
-Add `https://github.com/wxxb789/hoa` via Cursor's Plugin Marketplace (`.cursor-plugin/marketplace.json`), then enable **`hoa`** (all general skills) or an individual category pack (`hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`).
+Add `https://github.com/wxxb789/hoa` via Cursor's Plugin Marketplace (`.cursor-plugin/marketplace.json` + `.cursor-plugin/plugin.json`), then enable **`hoa`**. For selective per-skill installs in Cursor, use `npx skills add wxxb789/hoa -g -a cursor -s <name>`.
 
 </details>
 
 <details>
 <summary><strong>OpenAI Codex CLI &amp; App</strong> (native plugin manifest)</summary>
 
-Install from the repository's `.agents/plugins/marketplace.json` / `.codex-plugin/plugin.json` manifest, or install directly into Codex via `npx skills`:
+```sh
+codex plugin marketplace add wxxb789/hoa
+codex plugin add hoa@hoa
+```
+
+Or install directly into Codex via `npx skills`:
 
 ```sh
 npx skills add wxxb789/hoa -g -a codex -s '*' -y
@@ -81,13 +89,16 @@ npx skills add wxxb789/hoa -g -s '*' -y
 </details>
 
 <details>
-<summary><strong>Gemini CLI</strong> (native extension — zero unconditional <code>GEMINI.md</code> injection)</summary>
+<summary><strong>Gemini CLI</strong> (native <code>gemini skills install</code> — zero unconditional <code>GEMINI.md</code> injection)</summary>
 
 ```sh
-gemini extensions install https://github.com/wxxb789/hoa
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/engineering
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/productivity
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/research-writing
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/skill-authoring
 ```
 
-Or install skills selectively via `npx skills`:
+Install only the category packs you need, or install all general skills in one command via `npx skills`:
 
 ```sh
 npx skills add wxxb789/hoa -g -a gemini-cli -s '*' -y
@@ -142,7 +153,7 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 
 | Surface | Measured Result | Source |
 |---|---|---|
-| **Held-out skill routing** | **98.0% LLM top-1 / 100.0% top-3 / 100% `none` precision & recall** on the 200-query frozen holdout (up from 95.75% / 98.75%); BM25 top-1 63.51% (from 52.03%) | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
+| **Held-out skill routing** | **98.0% LLM top-1 / 100.0% top-3 / 100% `none` precision & recall** on the 200-query frozen holdout (up from 95.75% / 98.75%); English BM25 top-1 63.51% (from 52.03%) | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
 | **Live trigger baseline** | **60 / 60** passing cases verified offline on every CI run | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
 | **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |

@@ -81,7 +81,6 @@
       "Write"
     ],
     "websiteURL": "https://github.com/wxxb789/hoa",
-    "supportURL": "https://github.com/wxxb789/hoa/issues",
     "defaultPrompt": [
       "Use spec-convergence to turn this brief into a testable spec.",
       "Use define-goal to draft a numbered GDD goal contract.",

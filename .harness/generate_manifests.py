@@ -6,16 +6,20 @@ version from root ``pyproject.toml`` and discovers general curated skills under
 ``unfettered-skills/``).
 
 Outputs (all generated deterministically with LF line endings):
-  - ``.claude-plugin/plugin.json``
-  - ``.claude-plugin/marketplace.json``
+  - ``.claude-plugin/marketplace.json`` (full ``hoa`` catalog + 4 opt-in zero-overhead category packs)
   - ``.cursor-plugin/plugin.json``
   - ``.cursor-plugin/marketplace.json``
   - ``.codex-plugin/plugin.json``
   - ``.agents/plugins/marketplace.json``
-  - ``gemini-extension.json`` (no ``contextFileName`` / no ``GEMINI.md``)
   - ``package.json`` (Pi / OMP ``pi.skills`` manifest, zero npm dependencies)
   - ``.opencode/INSTALL.md``
   - ``llms.txt`` (llmstxt.org Markdown index of guides and visible general skills)
+
+Note on Gemini CLI: Gemini CLI's extension loader scans ``<ext>/skills/`` at depth 1
+only (``SKILL.md`` and ``*/SKILL.md``), so a root ``gemini-extension.json`` on HOA's
+2-level ``skills/<category>/<name>/SKILL.md`` tree would silently load 0 skills.
+Gemini CLI users install directly via ``gemini skills install ... --path skills/<category>``
+(documented in ``README.md``).
 
 Usage:
     uv run --locked python .harness/generate_manifests.py
@@ -177,13 +181,17 @@ def collect_general_skills(root: Path = ROOT) -> list[GeneralSkill]:
     collected: list[GeneralSkill] = []
     seen_names: set[str] = set()
 
-    for category_dir in sorted(p for p in skills_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+    for category_dir in sorted(
+        p for p in skills_root.iterdir() if p.is_dir() and not p.name.startswith(".")
+    ):
         category = category_dir.name
         if category not in known_categories:
             raise ValueError(
                 f"unknown skills/ category {category!r}; register it in CATEGORY_SPECS"
             )
-        for skill_dir in sorted(p for p in category_dir.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        for skill_dir in sorted(
+            p for p in category_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+        ):
             skill_md = skill_dir / "SKILL.md"
             if not skill_md.is_file():
                 raise ValueError(f"skill directory without SKILL.md: {skill_dir}")
@@ -235,42 +243,38 @@ def _skill_rel_paths(skills: list[GeneralSkill], *, category: str | None = None)
     ]
 
 
-def _render_claude_plugin(version: str, skills: list[GeneralSkill]) -> str:
-    payload = {
-        "name": "hoa",
-        "version": version,
-        "description": PLUGIN_DESCRIPTION,
-        "author": {"name": AUTHOR_NAME, "url": AUTHOR_URL},
-        "homepage": REPO_URL,
-        "repository": REPO_URL,
-        "license": "MIT",
-        "keywords": list(PLUGIN_KEYWORDS),
-        "skills": _skill_rel_paths(skills),
-    }
-    return _dump_json(payload)
-
-
 def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
+    # Scope every plugin entry under `./skills` (never `./`) so Claude Code never
+    # scans repo-only `agents/skill-scout.md` or copies `hermes-skills/` / `unfettered-skills/`.
     plugins: list[dict[str, Any]] = [
         {
             "name": "hoa",
-            "source": "./",
+            "source": "./skills",
+            "version": version,
             "description": PLUGIN_DESCRIPTION,
+            "author": {"name": AUTHOR_NAME, "url": AUTHOR_URL},
+            "homepage": REPO_URL,
+            "repository": REPO_URL,
+            "license": "MIT",
             "category": "engineering",
             "keywords": list(PLUGIN_KEYWORDS),
+            "skills": [f"./{s.category}/{s.name}" for s in skills],
         }
     ]
     for category, _title, desc, market_cat in CATEGORY_SPECS:
-        pack_paths = _skill_rel_paths(skills, category=category)
-        if not pack_paths:
-            continue
         pack_rel_skills = [f"./{s.name}" for s in skills if s.category == category]
+        if not pack_rel_skills:
+            continue
         plugins.append(
             {
                 "name": f"hoa-{category}",
                 "source": f"./skills/{category}",
                 "version": version,
                 "description": desc,
+                "author": {"name": AUTHOR_NAME, "url": AUTHOR_URL},
+                "homepage": REPO_URL,
+                "repository": REPO_URL,
+                "license": "MIT",
                 "category": market_cat,
                 "keywords": ["hoa", category, "agent-skills"],
                 "skills": pack_rel_skills,
@@ -289,12 +293,14 @@ def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
 
 
 def _render_cursor_plugin(version: str, skills: list[GeneralSkill]) -> str:
+    # Cursor's schemas/plugin.schema.json `$defs.author` has `additionalProperties: false`
+    # and allows only `name` and optional `email` (never `url`).
     payload = {
         "name": "hoa",
         "displayName": CURSOR_DISPLAY_NAME,
         "version": version,
         "description": PLUGIN_DESCRIPTION,
-        "author": {"name": AUTHOR_NAME, "url": AUTHOR_URL},
+        "author": {"name": AUTHOR_NAME},
         "homepage": REPO_URL,
         "repository": REPO_URL,
         "license": "MIT",
@@ -304,35 +310,26 @@ def _render_cursor_plugin(version: str, skills: list[GeneralSkill]) -> str:
     return _dump_json(payload)
 
 
-def _render_cursor_marketplace(version: str, skills: list[GeneralSkill]) -> str:
-    plugins: list[dict[str, Any]] = [
-        {
-            "name": "hoa",
-            "source": "./",
-            "description": PLUGIN_DESCRIPTION,
-        }
-    ]
-    for category, _title, desc, _market_cat in CATEGORY_SPECS:
-        if not any(s.category == category for s in skills):
-            continue
-        plugins.append(
-            {
-                "name": f"hoa-{category}",
-                "source": f"./skills/{category}",
-                "description": desc,
-            }
-        )
+def _render_cursor_marketplace(version: str) -> str:
+    # Cursor's validate-plugins.mjs requires every plugin entry's `source` dir to
+    # contain `<source>/.cursor-plugin/plugin.json`, so keep the marketplace scoped
+    # strictly to the verified root `hoa` plugin.
     payload = {
         "name": "hoa",
         "owner": {"name": AUTHOR_NAME},
         "metadata": {
             "description": (
-                "HOA curated agent skills marketplace: full catalog (`hoa`) "
-                "and opt-in zero-overhead category packs."
+                "HOA curated agent skills marketplace for Cursor."
             ),
             "version": version,
         },
-        "plugins": plugins,
+        "plugins": [
+            {
+                "name": "hoa",
+                "source": "./",
+                "description": PLUGIN_DESCRIPTION,
+            }
+        ],
     }
     return _dump_json(payload)
 
@@ -356,7 +353,6 @@ def _render_codex_plugin(version: str, skills: list[GeneralSkill]) -> str:
             "category": "Coding",
             "capabilities": ["Interactive", "Read", "Write"],
             "websiteURL": REPO_URL,
-            "supportURL": f"{REPO_URL}/issues",
             "defaultPrompt": list(CODEX_DEFAULT_PROMPTS),
         },
     }
@@ -378,16 +374,6 @@ def _render_codex_marketplace() -> str:
                 "category": "Coding",
             }
         ],
-    }
-    return _dump_json(payload)
-
-
-def _render_gemini_extension(version: str) -> str:
-    # C++ Zero-Overhead Principle: NEVER add contextFileName / GEMINI.md here.
-    payload = {
-        "name": "hoa",
-        "version": version,
-        "description": PLUGIN_DESCRIPTION,
     }
     return _dump_json(payload)
 
@@ -469,13 +455,11 @@ def render_all(root: Path = ROOT) -> dict[str, str]:
     version = read_project_version(root)
     skills = collect_general_skills(root)
     return {
-        ".claude-plugin/plugin.json": _render_claude_plugin(version, skills),
         ".claude-plugin/marketplace.json": _render_claude_marketplace(version, skills),
         ".cursor-plugin/plugin.json": _render_cursor_plugin(version, skills),
-        ".cursor-plugin/marketplace.json": _render_cursor_marketplace(version, skills),
+        ".cursor-plugin/marketplace.json": _render_cursor_marketplace(version),
         ".codex-plugin/plugin.json": _render_codex_plugin(version, skills),
         ".agents/plugins/marketplace.json": _render_codex_marketplace(),
-        "gemini-extension.json": _render_gemini_extension(version),
         "package.json": _render_package_json(version),
         ".opencode/INSTALL.md": _render_opencode_install(),
         "llms.txt": _render_llms_txt(skills),
@@ -492,8 +476,7 @@ def _diff_expected(root: Path, expected: dict[str, str]) -> list[str]:
                 "uv run --locked python .harness/generate_manifests.py"
             )
             continue
-        actual = target.read_text(encoding="utf-8")
-        if actual != content:
+        if target.read_bytes() != content.encode("utf-8"):
             stale.append(
                 f"generate_manifests: {rel_path} is stale; run "
                 "uv run --locked python .harness/generate_manifests.py"

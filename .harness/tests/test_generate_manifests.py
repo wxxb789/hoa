@@ -73,7 +73,7 @@ def _write_minimal_repo(tmp: Path, *, version: str = "0.2.3") -> None:
 
 
 class GenerateManifestsTests(unittest.TestCase):
-    def test_determinism_and_drift_detection_on_every_generated_file(self) -> None:
+    def test_determinism_and_drift_detection_including_crlf(self) -> None:
         with tempfile.TemporaryDirectory(prefix="hoa-manifests-") as tmp_str:
             tmp = Path(tmp_str)
             _write_minimal_repo(tmp)
@@ -90,7 +90,7 @@ class GenerateManifestsTests(unittest.TestCase):
             # Mutate each generated file one by one and confirm --check & run() fail.
             for rel_path, original in first.items():
                 target = tmp / rel_path
-                target.write_text(original + "\n<!-- drift -->\n", encoding="utf-8")
+                target.write_bytes((original + "\n<!-- drift -->\n").encode("utf-8"))
                 try:
                     self.assertEqual(
                         generate_manifests.main(["--root", str(tmp), "--check"]),
@@ -104,18 +104,32 @@ class GenerateManifestsTests(unittest.TestCase):
                         f"expected {rel_path} in drift lines: {drift_res.lines}",
                     )
                 finally:
-                    target.write_text(original, encoding="utf-8")
+                    target.write_bytes(original.encode("utf-8"))
+
+            # CRLF line endings must fail --check (byte-exact comparison, no newline normalization).
+            crlf_rel = ".cursor-plugin/plugin.json"
+            crlf_target = tmp / crlf_rel
+            saved_bytes = crlf_target.read_bytes()
+            crlf_target.write_bytes(saved_bytes.replace(b"\n", b"\r\n"))
+            try:
+                self.assertEqual(
+                    generate_manifests.main(["--root", str(tmp), "--check"]),
+                    1,
+                    f"--check failed to catch CRLF drift in {crlf_rel}",
+                )
+            finally:
+                crlf_target.write_bytes(saved_bytes)
 
             # Removing a generated file also fails --check.
-            gemini_path = tmp / "gemini-extension.json"
-            saved = gemini_path.read_text(encoding="utf-8")
-            gemini_path.unlink()
+            pkg_path = tmp / "package.json"
+            saved_pkg = pkg_path.read_bytes()
+            pkg_path.unlink()
             try:
                 self.assertEqual(
                     generate_manifests.main(["--root", str(tmp), "--check"]), 1
                 )
             finally:
-                gemini_path.write_text(saved, encoding="utf-8")
+                pkg_path.write_bytes(saved_pkg)
 
     def test_hermes_and_unfettered_never_leak_and_hidden_omitted_from_llms_txt(self) -> None:
         with tempfile.TemporaryDirectory(prefix="hoa-manifests-iso-") as tmp_str:
@@ -133,7 +147,7 @@ class GenerateManifestsTests(unittest.TestCase):
             self.assertIn("alpha-tool", llms)
             self.assertNotIn("hidden-tool", llms)
 
-    def test_repo_manifests_are_valid_in_sync_and_match_version(self) -> None:
+    def test_repo_manifests_are_valid_in_sync_and_match_schemas(self) -> None:
         self.assertEqual(generate_manifests.check_drift(REPO_ROOT), [])
 
         pyproject = tomllib.loads(
@@ -142,29 +156,27 @@ class GenerateManifestsTests(unittest.TestCase):
         expected_version = pyproject["project"]["version"]
 
         json_manifests = (
-            ".claude-plugin/plugin.json",
             ".claude-plugin/marketplace.json",
             ".cursor-plugin/plugin.json",
             ".cursor-plugin/marketplace.json",
             ".codex-plugin/plugin.json",
             ".agents/plugins/marketplace.json",
-            "gemini-extension.json",
             "package.json",
         )
         parsed: dict[str, dict[str, Any]] = {}
         for rel in json_manifests:
             path = REPO_ROOT / rel
             self.assertTrue(path.is_file(), f"missing generated manifest: {rel}")
-            data = json.loads(path.read_text(encoding="utf-8"))
+            raw = path.read_bytes()
+            self.assertNotIn(b"\r\n", raw, f"generated manifest has CRLF: {rel}")
+            data = json.loads(raw.decode("utf-8"))
             self.assertIsInstance(data, dict, rel)
             parsed[rel] = data
 
         # Version parity across every manifest that declares a version.
         for rel in (
-            ".claude-plugin/plugin.json",
             ".cursor-plugin/plugin.json",
             ".codex-plugin/plugin.json",
-            "gemini-extension.json",
             "package.json",
         ):
             self.assertEqual(parsed[rel]["version"], expected_version, rel)
@@ -172,33 +184,52 @@ class GenerateManifestsTests(unittest.TestCase):
             parsed[".cursor-plugin/marketplace.json"]["metadata"]["version"],
             expected_version,
         )
-        for entry in parsed[".claude-plugin/marketplace.json"]["plugins"]:
-            if "version" in entry:
-                self.assertEqual(entry["version"], expected_version, entry["name"])
 
-        # Opt-in category packs present in Claude and Cursor marketplaces.
-        expected_packs = {
-            "hoa",
-            "hoa-engineering",
-            "hoa-productivity",
-            "hoa-research-writing",
-            "hoa-skill-authoring",
-        }
+        # Claude Code marketplace: full catalog + 4 opt-in packs, all scoped under ./skills
+        # so repo-only agents/skill-scout.md is never auto-discovered.
+        self.assertFalse((REPO_ROOT / ".claude-plugin" / "plugin.json").exists())
+        claude_plugins = parsed[".claude-plugin/marketplace.json"]["plugins"]
         self.assertEqual(
-            {p["name"] for p in parsed[".claude-plugin/marketplace.json"]["plugins"]},
-            expected_packs,
+            {p["name"] for p in claude_plugins},
+            {
+                "hoa",
+                "hoa-engineering",
+                "hoa-productivity",
+                "hoa-research-writing",
+                "hoa-skill-authoring",
+            },
         )
-        self.assertEqual(
-            {p["name"] for p in parsed[".cursor-plugin/marketplace.json"]["plugins"]},
-            expected_packs,
-        )
+        for entry in claude_plugins:
+            self.assertEqual(entry["version"], expected_version, entry["name"])
+            source = entry["source"]
+            self.assertTrue(source.startswith("./skills"), f"{entry['name']}: {source}")
+            source_dir = REPO_ROOT / source.removeprefix("./")
+            self.assertTrue(source_dir.is_dir(), f"missing source dir: {source_dir}")
+            for sp in entry["skills"]:
+                self.assertTrue(sp.startswith("./"), f"{entry['name']}: {sp}")
+                skill_md = source_dir / sp.removeprefix("./") / "SKILL.md"
+                self.assertTrue(skill_md.is_file(), f"missing skill: {skill_md}")
 
-        # Every declared skill path resolves to an existing skills/<cat>/<name>/SKILL.md.
-        for rel in (
-            ".claude-plugin/plugin.json",
-            ".cursor-plugin/plugin.json",
-            ".codex-plugin/plugin.json",
-        ):
+        # Cursor plugin & marketplace schema invariants:
+        # 1) author allows only name/email (never url — additionalProperties: false)
+        # 2) every marketplace entry's source dir contains <source>/.cursor-plugin/plugin.json
+        cursor_author = parsed[".cursor-plugin/plugin.json"]["author"]
+        self.assertEqual(set(cursor_author.keys()), {"name"})
+        cursor_entries = parsed[".cursor-plugin/marketplace.json"]["plugins"]
+        self.assertEqual([p["name"] for p in cursor_entries], ["hoa"])
+        for entry in cursor_entries:
+            src_dir = REPO_ROOT / entry["source"].removeprefix("./")
+            self.assertTrue(
+                (src_dir / ".cursor-plugin" / "plugin.json").is_file(),
+                f"Cursor marketplace entry {entry['name']} missing .cursor-plugin/plugin.json",
+            )
+
+        # Codex plugin: no unrecognized supportURL in interface.
+        codex_iface = parsed[".codex-plugin/plugin.json"]["interface"]
+        self.assertNotIn("supportURL", codex_iface)
+
+        # Every declared skill path in Cursor & Codex manifests resolves to skills/<cat>/<name>/SKILL.md.
+        for rel in (".cursor-plugin/plugin.json", ".codex-plugin/plugin.json"):
             skill_paths = parsed[rel]["skills"]
             self.assertTrue(skill_paths, f"empty skills array in {rel}")
             for sp in skill_paths:
@@ -210,8 +241,8 @@ class GenerateManifestsTests(unittest.TestCase):
                     skill_md.is_file(), f"{rel} references missing {skill_md}"
                 )
 
-        # Zero-overhead Gemini CLI guarantee: no contextFileName and no root GEMINI.md.
-        self.assertNotIn("contextFileName", parsed["gemini-extension.json"])
+        # Zero-overhead Gemini CLI guarantee: no broken gemini-extension.json and no root GEMINI.md.
+        self.assertFalse((REPO_ROOT / "gemini-extension.json").exists())
         self.assertFalse((REPO_ROOT / "GEMINI.md").exists())
 
         # Pi / OMP package.json: private, zero dependencies, valid category dirs.
