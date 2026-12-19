@@ -1,10 +1,10 @@
 {
-  "case_count": 51,
+  "case_count": 53,
   "model": "recorded-judge",
   "api": "decisions",
   "effort": "n/a",
-  "passed": 51,
-  "total": 51,
+  "passed": 53,
+  "total": 53,
   "judge_endpoint_host": "127.0.0.1:4141",
   "generated_at": "2026-12-16T13:18:37Z",
   "per_case": [
@@ -236,6 +236,16 @@
     {
       "id": "route-to-privileged-host-handoff",
       "pick": "privileged-host-handoff",
+      "passed": true
+    },
+    {
+      "id": "route-to-gdd-consolidate",
+      "pick": "gdd-consolidate",
+      "passed": true
+    },
+    {
+      "id": "route-single-pr-cleanup-not-gdd-consolidate",
+      "pick": "ce-simplify-code",
       "passed": true
     },
     {

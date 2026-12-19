@@ -89,7 +89,7 @@ def _iter_top_level_lines(lines):
         open_fence = next_fence
 
 
-def resolve_guidance_file(flag=None, *, repo=None):
+def resolve_guidance_file(flag=None, *, repo=None, plan_value=None):
     """Resolve and validate the optional worker guidance file for authoring stages.
 
     Returns the canonical absolute path when configured, or None when unset.
@@ -97,7 +97,7 @@ def resolve_guidance_file(flag=None, *, repo=None):
     non-regular, or unreadable path.
 
     Relative paths resolve against the current working directory for --guidance-file,
-    or against ``repo`` (when provided) for env/config values.
+    or against ``repo`` (when provided) for plan/env/config values.
     """
     if flag is not None and not flag.strip():
         raise ValueError(
@@ -106,10 +106,20 @@ def resolve_guidance_file(flag=None, *, repo=None):
     resolved_cfg = skill_config.explain(
         SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag, repo_root=None, allow_repo=False
     )
-    if resolved_cfg.value is None:
+    if resolved_cfg.source == "flag":
+        raw_value = resolved_cfg.value
+        origin = _guidance_origin(resolved_cfg)
+        from_flag = True
+    elif plan_value is not None:
+        raw_value = str(plan_value)
+        origin = "run plan worker_guidance_file"
+        from_flag = False
+    elif resolved_cfg.value is not None:
+        raw_value = resolved_cfg.value
+        origin = _guidance_origin(resolved_cfg)
+        from_flag = False
+    else:
         return None
-    origin = _guidance_origin(resolved_cfg)
-    raw_value = resolved_cfg.value
     if not raw_value.strip():
         raise ValueError(
             f"{origin} must not be whitespace-only (supply a file path or unset it)"
@@ -124,7 +134,7 @@ def resolve_guidance_file(flag=None, *, repo=None):
             "(use a full absolute path with drive/UNC prefix or a relative path)"
         )
     expanded = os.path.expanduser(raw_value)
-    if not os.path.isabs(expanded) and resolved_cfg.source != "flag" and repo:
+    if not os.path.isabs(expanded) and not from_flag and repo:
         expanded = os.path.join(repo, expanded)
     resolved_path = os.path.realpath(expanded)
     if "\n" in resolved_path or "\r" in resolved_path:
@@ -297,6 +307,19 @@ def goal_state_header(goal_file):
     except OSError:
         return ""
     found = re.search(r"(?im)^[\s*#]*(?:state|status)[\s*]*:[*\s]*([a-z]+)", head_text)
+    return found.group(1).lower() if found else ""
+
+
+def goal_sizing_header(goal_file):
+    """Optional `Sizing:` tier token from the first 15 lines of a goal file, or ''."""
+    if not goal_file or goal_file == "-":
+        return ""
+    try:
+        with open(goal_file, encoding="utf-8", errors="replace") as handle:
+            head_text = "".join(handle.readline() for _ in range(15))
+    except OSError:
+        return ""
+    found = re.search(r"(?im)^[\s*#]*sizing[\s*]*:[*\s]*([a-z0-9_-]+)", head_text)
     return found.group(1).lower() if found else ""
 
 

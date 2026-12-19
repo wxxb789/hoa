@@ -5,7 +5,7 @@ description: >-
   resume a saved ledger. Also dispatch a bounded coding CLI handoff in an isolated Git worktree and
   independently verify its changes before integration. Not for one-line edits or ad-hoc exploration.
 metadata:
-  revision: "58"
+  revision: "59"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -17,19 +17,17 @@ metadata:
 
 # Goal-driven delivery
 
-In full delivery, an agent authors one written increment and the operator verifies and lands it.
+Full-Auto autonomous delivery for `Goals` (`define-goal`) + `Core Design` (`docs/core-design.md`).
 **Done** is merged and the next goal branched from the merged head, not merely an open PR.
+Two-Rhythm Cadence: **Rhythm 1** optimizes unattended velocity with hard gates and exact-head merges while deferring cross-goal refactoring; **Rhythm 2** (every 1–2 days) runs human-steered `gdd-consolidate` on a clean branch to deepen modules, prune slop, and reconcile Core Design.
 
 ## When to Use
 
 - "Start the next goal", "run the goal-driven flow", "finish this the usual way".
 - 中文同义说法同样触发：`开始下一个 goal`、`推进 goal driven 流程`、`按老流程把这个做完`。
-- Any multi-hour repo increment: a feature, a research-feasibility study, a migration, a docs
-  rewrite — anything with a written completion contract and machine-checkable gates.
-- A repo where the operator delegates end to end, including the merge.
+- Multi-hour repo increments backed by written Goals + Core Design and machine-checkable gates, delegated end to end including merge.
 
-Not for: one-line fixes, exploratory poking with no acceptance criteria, or work whose result no
-machine can check.
+Not for: quick fixes, interactive tweaks, subjective UI/taste work (use Semi-Auto), or work whose result no machine can check.
 
 ## Lightweight delegation
 
@@ -109,7 +107,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_BASE_BRANCH` | default base branch name (`gdd.py stage/commit/close/status` and `delivery-state.py show`) | remote `HEAD` (`origin/HEAD`), else `main` |
 | `GDD_WORKER_GUIDANCE_FILE` | optional operator-maintained worker guidance file (`--guidance-file` on `gdd.py stage` overrides). When set, validated to exist and be readable (fails closed otherwise) and injected as a `Read first` pointer into authoring prompts (`implement`, `apply`, `fix`); ignored by read-only stages (`review`, `simplify`) | unset (prompts unchanged) |
 | `GDD_GATES` | JSON array of gate commands for `gdd.py commit`, overridden by repeated `--gate`. Use POSIX quoting and forward slashes on every OS. Commands run in the repo root without a shell except for Windows batch shims. Quote the array as a scalar in the config file; stage prompts still accept a legacy plain-text environment value. | none (push refused without gates) |
-| `GDD_RUN_PLAN_DEFAULTS` | JSON run-plan defaults that `gdd.py setup` merges under `--plan-file` ([phase 1](references/phases/01-branch-dispatch.md#run-plan)); per-stage round caps default to **2x**, `token_cap` to none; `--over-budget` overrides one dispatch | none |
+| `GDD_RUN_PLAN_DEFAULTS`, `GDD_AUTO_STACK` | JSON run-plan defaults (named `tiers`, `fallback_roles`, `escalation_role`) merged by `gdd.py setup [--tier NAME]` ([phase 1](references/phases/01-branch-dispatch.md#run-plan)); `GDD_AUTO_STACK=1` attaches `hoa` stack overlays on authoring stages | none / off |
 | `GDD_WORKTREE_SCOPE` | `worktree-scope.py` path | `../delegated-work-acceptance/scripts/worktree-scope.py` |
 
 `gdd.py` resolves these keys through `scripts/skill_config.py` ([references/configuration.md](references/configuration.md)); run bundled scripts with `uv run <path>` (on failure, read [references/troubleshooting.md](references/troubleshooting.md)).

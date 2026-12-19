@@ -525,6 +525,64 @@ def evaluate_ci(pr, repo, facts, reasons, allow_no_checks):
             reasons.append("checks")
 
 
+def _normalize_model_id(value):
+    """Normalize a model identifier for cross-model equality comparison (strip provider prefix/effort suffix)."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip().lower()
+    if not text:
+        return ""
+    if "/" in text:
+        text = text.rsplit("/", 1)[-1]
+    if ":" in text:
+        text = text.split(":", 1)[0]
+    return text.strip()
+
+
+def evaluate_cross_model(review_facts_dict, author_model, *, require_cross_model=False):
+    """Opt-in L52 cross-model check: reject review_model == author_model self-review.
+
+    Zero overhead when neither `require_cross_model` nor `author_model` is active.
+    """
+    if not require_cross_model and not author_model:
+        return None, []
+    author_raw = (author_model or "").strip()
+    if not author_raw:
+        return {
+            "required": True,
+            "author_model": None,
+            "review_model": review_facts_dict.get("model"),
+            "pass": False,
+            "reason": "author_model missing",
+        }, ["cross-model author missing"]
+    review_raw = str(review_facts_dict.get("model") or "").strip()
+    if not review_raw:
+        return {
+            "required": True,
+            "author_model": author_raw,
+            "review_model": None,
+            "pass": False,
+            "reason": "review_model missing",
+        }, ["cross-model review missing"]
+    same_exact = author_raw.lower() == review_raw.lower()
+    same_norm = _normalize_model_id(author_raw) == _normalize_model_id(review_raw)
+    if same_exact or same_norm:
+        return {
+            "required": True,
+            "author_model": author_raw,
+            "review_model": review_raw,
+            "pass": False,
+            "reason": f"self-review rejected ({review_raw} matches author {author_raw})",
+        }, ["self-review"]
+    return {
+        "required": True,
+        "author_model": author_raw,
+        "review_model": review_raw,
+        "pass": True,
+        "reason": "ok",
+    }, []
+
+
 def evaluate(
     pr,
     repo,
@@ -539,6 +597,8 @@ def evaluate(
     allow_behind_base=False,
     remote="origin",
     billing_blocked_local_verified=False,
+    require_cross_model=False,
+    author_model=None,
 ):
     facts = {"pr": int(pr) if str(pr).isdigit() else pr, "gates": {}, "marker": marker}
     reasons = []
@@ -627,6 +687,15 @@ def evaluate(
     if not review["pass"]:
         reasons.append(review["reason"] if not review["found"] else "review")
 
+    cross_facts, cross_reasons = evaluate_cross_model(
+        review,
+        author_model,
+        require_cross_model=require_cross_model,
+    )
+    if cross_facts is not None:
+        facts["cross_model"] = cross_facts
+        reasons.extend(cross_reasons)
+
     nodes = fetch_review_threads(owner, name, pr, repo)
     unresolved = [node for node in nodes if not node.get("isResolved")]
     facts["threads"] = {
@@ -712,6 +781,16 @@ def build_parser():
             "failed check-run ran <=15s with a billing/spending-limit annotation"
         ),
     )
+    parser.add_argument(
+        "--require-cross-model",
+        action="store_true",
+        help="opt-in L52 check: reject machine review when review_model matches --author-model",
+    )
+    parser.add_argument(
+        "--author-model",
+        default=None,
+        help="author model ID used to verify cross-model review (rejects self-review when equal to review model)",
+    )
     parser.add_argument("--selftest", action="store_true", help="offline fixture test")
     return parser
 
@@ -739,6 +818,12 @@ def main():
                 file=sys.stderr,
             )
             return 2
+    if args.require_cross_model and not (args.author_model and args.author_model.strip()):
+        print(
+            "pr-merge-check: --require-cross-model requires --author-model <id>",
+            file=sys.stderr,
+        )
+        return 2
     try:
         validate_marker(args.marker)
         facts, reasons = evaluate(
@@ -755,6 +840,8 @@ def main():
             allow_behind_base=args.allow_behind_base,
             remote=args.remote,
             billing_blocked_local_verified=args.billing_blocked_local_verified,
+            require_cross_model=args.require_cross_model,
+            author_model=args.author_model,
         )
         verdict = "BLOCKED" if reasons else "MERGE-OK"
         if not reasons and facts.get("checks_source") == "github":

@@ -60,8 +60,17 @@ Key invariants:
 - **Workspace hygiene guard**: `gdd.py commit` rejects forbidden repo-internal scratch/temp/worktree
   directories introduced into the working tree and prints the resolved legal path.
 - **Two-Rhythm Cadence**: unattended GDD loops enforce mechanical contract, test, and review gates
-  per goal (intentionally deferring cross-goal refactoring); periodic human-triggered `codebase-design`
-  / `improve-codebase-architecture` sweeps consolidate structural debt across landed batches.
+  per goal (**Rhythm 1 — Autonomous Velocity**, intentionally deferring cross-goal refactoring so runs
+  never stall on subjective taste debates); every 1–2 days after a batch lands, the human invokes
+  **`gdd-consolidate`** (**Rhythm 2 — Human-Steered Anti-Rot & Architectural Consolidation**) on a
+  clean branch to deepen shallow modules, prune accumulated AI slop/defensive bloat, table-drive
+  duplicated tests with C1 mutation non-weakening proof, and reconcile `Core Design`.
+- **Full-Auto Entry Gate & Model-Tier Sizing**: Full-Auto GDD requires written `Goals` (`define-goal`)
+  + `Core Design` (`docs/core-design.md` or repo convention) and machine-checkable gates — never use
+  GDD for quick fixes or subjective/interactive tweaks (those stay in Semi-Auto). Size goals by
+  capability tier (`Sizing: cohesive` for holistic frontier vertical seams vs `Sizing: sliced` for
+  tight, pre-resolved fast-worker slices) with operator-configured `--tier` presets in `[gdd]` /
+  `GDD_RUN_PLAN_DEFAULTS` (zero hardcoded model IDs).
 
 ## 2. Orchestrators Are Strictly Opt-In (Layer 3)
 

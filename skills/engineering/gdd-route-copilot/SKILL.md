@@ -6,7 +6,7 @@ description: >-
   sessions or the overall delivery protocol.
 disable-model-invocation: true
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "GitHub Copilot CLI prompt and JSONL result route with session resume"

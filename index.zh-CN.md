@@ -36,6 +36,7 @@ targets:  runtime-agnostic | repo-only |
 | evidence-backed-analytical-writing | skill | work-management | runtime-agnostic | `skills/research-writing/evidence-backed-analytical-writing/` | 中文分析报告：证据地图与「主张 → 证据 → 机制 → 局限」骨架；时效边界、状态阶梯、否定性结论 |
 | evidence-boundary-discipline | skill | work-management | runtime-agnostic | `skills/research-writing/evidence-boundary-discipline/` | 只陈述有日期的来源所能支持的事实：时态对齐日期、来源标签全链路一致、缺失不升级为不存在 |
 | gdd | skill | software-development,work-management | runtime-agnostic | `skills/engineering/gdd/` | 用分阶段产出、门禁和授权合并交付目标，或单次委派给隔离的 CLI 并独立验收，不发布 |
+| gdd-consolidate | skill | software-development | runtime-agnostic | `skills/engineering/gdd-consolidate/` | 在多批 GDD goal 合并后执行人类引导的架构深化、反腐化清理与 Core Design 对齐 |
 | gdd-route-cc | skill | software-development,work-management | runtime-agnostic | `skills/engineering/gdd-route-cc/` | Claude Code stream-JSON 路由，支持会话恢复和原生 JSON schema |
 | gdd-route-codex | skill | software-development,work-management | runtime-agnostic | `skills/engineering/gdd-route-codex/` | Codex exec 与 resume 路由，支持原生 JSON schema，默认关闭集成 |
 | gdd-route-copilot | skill | software-development,work-management | runtime-agnostic | `skills/engineering/gdd-route-copilot/` | GitHub Copilot CLI prompt 与 JSONL 结果路由，支持会话恢复 |

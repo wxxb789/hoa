@@ -1,9 +1,10 @@
 # Phase 3 — simplify, then apply
 
 1. **Preflight the whole verified increment before dispatching.** Commit the author tree first —
-   (Per HOA's Two-Rhythm Cadence, Phase 3 stays strictly diff-scoped for unattended per-goal
-   velocity; cross-goal architectural deepening runs in periodic human-triggered `codebase-design`
-   / `improve-codebase-architecture` sweeps.)
+   (Per HOA's Two-Rhythm Cadence, **Rhythm 1** Phase 3 stays strictly diff-scoped for unattended
+   per-goal velocity and tolerates moderate cross-goal structural accumulation; **Rhythm 2**
+   cross-goal architectural deepening, slop pruning, and Core Design reconciliation run every 1–2
+   days in human-steered `gdd-consolidate` on a clean branch.)
    `gdd.py stage` refuses a base equal to head, and a still-empty staging range is not the
    increment. The counted snapshot is the whole branch against `origin/main`, not the last commit.
    Skip the pass when that increment holds no human-authored code — documentation, prose, data,

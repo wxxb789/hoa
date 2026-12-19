@@ -22,7 +22,13 @@
 
 ## Run plan
 
-Before the first dispatch, run `uv run scripts/gdd.py setup --repo <path> --goal <id> [--plan-file <json>]`.
+Before the first dispatch, run `uv run scripts/gdd.py setup --repo <path> --goal <id> [--tier <name>] [--plan-file <json>]`.
+`GDD_RUN_PLAN_DEFAULTS` (or operator-only `[gdd]` `tiers` in `~/.config/hoa/skills.*`) may declare named
+tier presets (for example `cohesive` and `sliced`) bundling `roles`, `budgets`, optional
+`worker_guidance_file`, and optional `auto_stack` (`GDD_AUTO_STACK=1` attaches `hoa`'s portable stack
+overlays for `--repo` on authoring stages; default off = zero overhead). When `--tier` is omitted and
+the goal file declares `Sizing: <tier>` matching an operator-defined tier, `setup` selects that tier;
+when `tiers` is unconfigured, setup stays 100% backward-compatible with flat plans.
 Ask the owner once, in one round, only for what `GDD_RUN_PLAN_DEFAULTS` does not give:
 - the role map per agent stage: route (`agent`), `model`, `thinking`, `max_time` — ask only for fields the chosen
   route carries (list below);
@@ -65,6 +71,19 @@ Roles fields per route: `agent` (the route selector) and `max_time` are accepted
 `model`; `profile` by omp (`GDD_PROFILE` from env/config applies only to omp, while explicit `--profile` or
 `roles.<stage>.profile` fails clearly on non-omp routes); dsh rejects `model`, `thinking`, and `profile`. Setup
 does not resolve the route, so a field the route cannot carry is refused by the launcher at dispatch.
+
+Opt-in failover and escalation policies (default unset = zero overhead):
+- **Same-worktree failover (`roles.<stage>.fallback_roles` + `gdd.py stage --failover-from <run_name>`):**
+  When an incomplete run terminates in a provider quota / rate-limit / transient 402/429/5xx failure,
+  `--failover-from <run_name>` verifies the prior run's failed/quota state, reports uncommitted worktree
+  changes, selects the next entry in `fallback_roles` (or explicit `--agent`/`--model`), records
+  `failover_from=<run_name>` in ledger & `lineage.json`, and does not spend an extra semantic round cap
+  on `implement`/`fix`.
+- **Finding-density / non-convergence escalation (`budgets.escalate_finding_threshold`,
+  `budgets.escalate_after_rounds`, `roles.<stage>.escalation_role`):** When `gdd.py stage --stage fix`
+  sees open structured JSON findings `>= escalate_finding_threshold` or prior `fix`/`review` rounds
+  `>= escalate_after_rounds`, it switches automatically to `escalation_role` (recording `escalated=true`
+  in ledger & `lineage.json`) or emits a clear stderr advisory when `escalation_role` is unconfigured.
 
 ## Dispatch tooling
 

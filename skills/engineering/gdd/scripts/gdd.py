@@ -129,6 +129,7 @@ from gdd_plan import (
     ledger_append,
     ledger_rounds,
     merge_plans,
+    plan_problem,
     plan_run_name as plan_run_name,
     read_plan_source,
     read_run_plan,
@@ -147,6 +148,7 @@ from gdd_stage import (
     DIFF_STAGES,
     dispatch_problems,
     final_head_for,
+    goal_sizing_header,
     goal_state_header,
     inject_probe_report,
     inject_worker_guidance,
@@ -155,6 +157,7 @@ from gdd_stage import (
     resolve_guidance_file,
     write_stage_prompt,
 )
+import gdd_wave2
 import freeze_gate
 from repo_identity import normalize_repo as repo_key
 
@@ -329,14 +332,18 @@ def cmd_stage(args):
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
     repo = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel"))
-    guidance_file = (
-        resolve_guidance_file(flag=args.guidance_file, repo=repo)
-        if args.stage in AUTHORING_STAGES
-        else None
-    )
     repo_name = repo_key(args.repo)
     plan = read_run_plan(repo_name, args.goal)
     role = ((plan or {}).get("roles") or {}).get(args.stage) or {}
+    guidance_file = (
+        resolve_guidance_file(
+            flag=args.guidance_file,
+            repo=repo,
+            plan_value=(plan or {}).get("worker_guidance_file"),
+        )
+        if args.stage in AUTHORING_STAGES
+        else None
+    )
 
     templates = os.path.expanduser(
         config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, allow_repo=False)
@@ -411,15 +418,36 @@ def cmd_stage(args):
         rounds_state, repo_name, args.goal, args.stage, exact=plan is not None
     )
     budgets = (plan or {}).get("budgets") or {}
+    failover_from = getattr(args, "failover_from", None)
+    failover_role = None
+    if failover_from:
+        explicit_override = any(
+            getattr(args, k, None) for k in ("agent", "model", "thinking", "profile")
+        )
+        failover_role, dirty_paths, failover_reason = gdd_wave2.resolve_failover_context(
+            failover_from,
+            repo,
+            role,
+            state_path=rounds_state,
+            repo_name=repo_name,
+            goal=args.goal,
+            stage=args.stage,
+            exact=plan is not None,
+            explicit_override=explicit_override,
+        )
+        print(f"failover: from={failover_from} ({failover_reason})")
+        if dirty_paths:
+            print(f"failover worktree changes ({len(dirty_paths)}): {', '.join(dirty_paths[:10])}")
     cap = budgets.get("rounds", {}).get(args.stage)
     if cap is None:
         cap = STAGE_BUDGETS.get(args.stage)
-    budget_message = budget_problem(
-        args.stage, rounds_seen, cap, over_budget=args.over_budget
-    )
-    if budget_message:
-        print(f"gdd: {budget_message}", file=sys.stderr)
-        return 3
+    if not (failover_from and args.stage in ("implement", "fix")):
+        budget_message = budget_problem(
+            args.stage, rounds_seen, cap, over_budget=args.over_budget
+        )
+        if budget_message:
+            print(f"gdd: {budget_message}", file=sys.stderr)
+            return 3
 
     token_cap = budgets.get("token_cap")
     if token_cap is not None and not args.over_budget:
@@ -467,6 +495,12 @@ def cmd_stage(args):
     }
     rendered = render_template(template_text, variables)
     rendered = inject_worker_guidance(args.stage, rendered, guidance_file)
+    if args.stage in AUTHORING_STAGES and gdd_wave2.auto_stack_enabled(plan, repo=repo):
+        stack_guidance = gdd_wave2.compose_auto_stack_guidance(
+            repo, task_root(), repo_name, args.goal, args.stage
+        )
+        if stack_guidance:
+            rendered = inject_worker_guidance(args.stage, rendered, stack_guidance)
     rendered = inject_probe_report(
         args.stage, rendered, getattr(args, "probe_report", None), expected_head=head
     )
@@ -506,18 +540,32 @@ def cmd_stage(args):
                 print(line.rstrip("\n"))
         return 0
 
-    agent = resolve_field(args.agent, role.get("agent"), config("GDD_AGENT", repo=repo))
-    model = resolve_field(args.model, role.get("model"), config("GDD_MODEL", repo=repo))
+    effective_role, escalated = gdd_wave2.apply_stage_role_overrides(
+        args.stage,
+        role,
+        budgets,
+        failover_role=failover_role,
+        findings_path=findings if findings != "-" else None,
+        state_path=rounds_state,
+        repo_name=repo_name,
+        goal=args.goal,
+        exact=plan is not None,
+    )
+
+    agent = resolve_field(args.agent, effective_role.get("agent"), config("GDD_AGENT", repo=repo))
+    model = resolve_field(args.model, effective_role.get("model"), config("GDD_MODEL", repo=repo))
     thinking = resolve_field(
-        args.thinking, role.get("thinking"), config("GDD_THINKING", repo=repo)
+        args.thinking, effective_role.get("thinking"), config("GDD_THINKING", repo=repo)
     )
     max_time = resolve_field(
         args.max_time,
-        role.get("max_time") or budgets.get("max_time"),
+        effective_role.get("max_time") or budgets.get("max_time"),
         config("GDD_MAX_TIME", repo=repo),
     )
-    profile_explicit = args.profile is not None or bool(role.get("profile"))
-    profile = resolve_field(args.profile, role.get("profile"), config("GDD_PROFILE", repo=repo))
+    profile_explicit = args.profile is not None or bool(effective_role.get("profile"))
+    profile = resolve_field(
+        args.profile, effective_role.get("profile"), config("GDD_PROFILE", repo=repo)
+    )
     # Ambient GDD_PROFILE (env/config) applies only when using the bundled headless runner
     # targeting omp (or omitted agent, which defaults to omp) — never for custom/external
     # launchers or non-omp routes. An explicit --profile flag or role.profile is always
@@ -534,6 +582,11 @@ def cmd_stage(args):
     if isinstance(max_time, (int, float)) and not isinstance(max_time, bool):
         max_time = forwarded_duration(max_time)
     stage_omp_skills = using_bundled_runner and (not agent or agent == "omp")
+    lineage_extra = {}
+    if failover_from:
+        lineage_extra["failover_from"] = failover_from
+    if escalated:
+        lineage_extra["escalated"] = True
     try:
         run_name, run_dir, launch_run_root = launch(
             launcher,
@@ -550,6 +603,7 @@ def cmd_stage(args):
             stage_omp_skills=stage_omp_skills,
             with_skills=args.with_skills,
             skills=args.skill,
+            lineage_extra=lineage_extra or None,
         )
     except (LaunchError, OSError) as exc:
         message = str(exc).strip() or exc.__class__.__name__
@@ -566,6 +620,11 @@ def cmd_stage(args):
         )
         return 3
 
+    dispatch_note = f"run={run_name}"
+    if failover_from:
+        dispatch_note += f" failover_from={failover_from}"
+    if escalated:
+        dispatch_note += " escalated=true"
     ledger_append(
         repo,
         args.goal,
@@ -574,7 +633,7 @@ def cmd_stage(args):
         head,
         gates,
         next_stage=args.stage,
-        note=f"run={run_name}",
+        note=dispatch_note,
         rounds=rounds_seen + 1 if args.stage in ("simplify", "review") else None,
     )
     print(f"run: {run_name}")
@@ -616,10 +675,24 @@ def cmd_setup(args):
     if defaults_path:
         defaults = read_plan_source(defaults_path, "GDD_RUN_PLAN_DEFAULTS")
     override = read_plan_source(args.plan_file, "--plan-file") if args.plan_file else {}
+    operator_tiers = gdd_wave2.load_operator_tiers(repo=repo)
+    goal_file = resolve_goal_file(repo, args.goal)
+    goal_sizing = goal_sizing_header(goal_file)
+    effective_defaults, selected_tier = gdd_wave2.resolve_tier_plan(
+        defaults,
+        requested_tier=getattr(args, "tier", None),
+        goal_sizing=goal_sizing,
+        operator_tiers=operator_tiers,
+        plan_problem_fn=plan_problem,
+        merge_plans_fn=merge_plans,
+    )
     path = run_plan_path(repo_name, args.goal)
-    write_run_plan(path, merge_plans(defaults, override))
-    ledger_append(repo, args.goal, "setup", "-", "-", "-", note=f"plan={path}")
+    write_run_plan(path, merge_plans(effective_defaults, override))
+    setup_note = f"plan={path}" + (f" tier={selected_tier}" if selected_tier else "")
+    ledger_append(repo, args.goal, "setup", "-", "-", "-", note=setup_note)
     print(f"run plan: {path}")
+    if selected_tier:
+        print(f"tier: {selected_tier}")
     return 0
 
 
@@ -695,31 +768,14 @@ def cmd_status(args):
     plan = read_run_plan(repo_name, args.goal)
     if plan is None:
         return 0  # no plan file: exactly the legacy show output
-    state_path = os.path.expanduser(state_file())
-    print()
-    print("RUN PLAN")
-    print(f"plan: {run_plan_path(repo_name, args.goal)}")
-    print(json.dumps(plan, ensure_ascii=False, sort_keys=True))
-    budgets = plan.get("budgets") or {}
-    token_cap = budgets.get("token_cap")
-    if token_cap is not None:
-        total, unknown = accounted_usage(state_path, repo_name, args.goal, exact=True)
-        print(f"tokens: {total} used, {unknown} unknown (cap {token_cap})")
-    for stage in [name for name in STAGES if name in AGENT_STAGES]:
-        role = (plan.get("roles") or {}).get(stage)
-        cap = budgets.get("rounds", {}).get(stage)
-        if cap is None:
-            cap = STAGE_BUDGETS.get(stage)
-        used = ledger_rounds(state_path, repo_name, args.goal, stage, exact=True)
-        if role is None and cap is None and not used:
-            continue
-        total, unknown = accounted_usage(
-            state_path, repo_name, args.goal, stage, exact=True
-        )
-        print(
-            f"{stage}: rounds={used}/{cap if cap is not None else '-'} "
-            f"tokens={total} unknown={unknown}"
-        )
+    gdd_wave2.print_status_plan(
+        plan,
+        run_plan_path(repo_name, args.goal),
+        os.path.expanduser(state_file()),
+        repo_name,
+        args.goal,
+        STAGES,
+    )
     return 0
 
 
@@ -832,6 +888,11 @@ def build_parser():
         default=None,
         help="optional JSON report from probe_mandate.py passed into read-only review prompts (ignored when untriggered)",
     )
+    stage.add_argument(
+        "--failover-from",
+        default=None,
+        help="same-worktree failover from an incomplete provider-error/quota run (selects next fallback_roles entry without charging a semantic round on implement/fix)",
+    )
     stage.add_argument("--dry-run", action="store_true", help="render only")
     stage.add_argument("--wait", action="store_true", help="poll until the run ends")
     stage.add_argument("--force", action="store_true", help="ignore active-run guard")
@@ -847,6 +908,11 @@ def build_parser():
     )
     setup.add_argument("--repo", required=True, help="repo path")
     setup.add_argument("--goal", required=True, help="goal / increment id")
+    setup.add_argument(
+        "--tier",
+        default=None,
+        help="named tier preset from GDD_RUN_PLAN_DEFAULTS or operator [gdd].tiers (e.g. cohesive, sliced)",
+    )
     setup.add_argument(
         "--plan-file", default=None, help="plan JSON merged over $GDD_RUN_PLAN_DEFAULTS"
     )

@@ -6,6 +6,10 @@ from agent_run import Route, flags, tokens
 
 def fold_codex(acc, event):
     kind, item = event.get("type"), event.get("item") if isinstance(event.get("item"), dict) else {}
+    if isinstance(event.get("model"), str) and event["model"].strip():
+        acc["observed_model"] = event["model"].strip()
+    if isinstance(event.get("provider"), str) and event["provider"].strip():
+        acc["observed_provider"] = event["provider"].strip()
     if kind == "thread.started":
         acc["session_id"] = event.get("thread_id") or acc["session_id"]
     elif kind == "item.completed":
