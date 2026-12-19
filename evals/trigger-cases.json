@@ -590,6 +590,28 @@
       ]
     },
     {
+      "id": "route-to-ssh-access-forensics",
+      "request": "Our Linux host saw a sudden spike of SSH logins from several unfamiliar Azure IPs overnight. Check journalctl ssh logs, correlate authorized_keys fingerprints, and verify whether port 8443 is actually exposed on IPv4/IPv6 without changing sshd_config yet.",
+      "must_pick": [
+        "ssh-access-forensics"
+      ],
+      "distractors": [
+        "privileged-host-handoff",
+        "ce-debug"
+      ]
+    },
+    {
+      "id": "route-to-static-site-media-pipeline",
+      "request": "We are adding WebP and AVIF transcoding to our static site generator's build-time image pipeline. Help design the container completeness checks, intrinsic width/height header reading with EXIF orientation handling, and byte-smaller passthrough policy.",
+      "must_pick": [
+        "static-site-media-pipeline"
+      ],
+      "distractors": [
+        "measurement-campaign-evidence",
+        "ce-optimize"
+      ]
+    },
+    {
       "id": "no-trigger-evidence-terminology",
       "request": "In a footnote, what does 'ibid.' mean?",
       "must_pick": [

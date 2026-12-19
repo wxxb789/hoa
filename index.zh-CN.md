@@ -71,6 +71,8 @@ targets:  runtime-agnostic | repo-only |
 | secret-leak-audit | skill | software-development | runtime-agnostic | `skills/engineering/secret-leak-audit/` | 凭据泄露审计与清理：覆盖工作区、Git 历史、远端与本地 SQLite 日志层，脱敏输出、全量正则核验且不破坏运行时凭据库 |
 | spec-convergence | skill | software-development | runtime-agnostic | `skills/productivity/spec-convergence/` | 把模糊需求收敛为已确认 spec：每轮一个根问题、每轮问题数有上限、每问附事实、写前显式确认共同理解 |
 | spin-breaker | skill | self-management,software-development | runtime-agnostic | `skills/productivity/spin-breaker/` | 开工前或中途打转时刹车：3 要素执行锁、5 行现状清点、停放 side quest、重启面包屑与静态 HTML 决策板 |
+| ssh-access-forensics | skill | software-development | runtime-agnostic | `skills/engineering/ssh-access-forensics/` | 只读取证 Linux SSH 登录异常、源 IP 归属、公钥指纹关联与端口实际暴露面 |
+| static-site-media-pipeline | skill | software-development | runtime-agnostic | `skills/engineering/static-site-media-pipeline/` | 设计与评审静态站点构建期图片发布、容器完整性校验、固有尺寸读取与按体积择优转码 |
 | tmux-agent-control | skill | software-development,work-management | runtime-agnostic | `skills/engineering/tmux-agent-control/` | 在 tmux 中驱动运行中的 TUI agent：定位 pane、证明空闲、一次发出完整指令 |
 | upstream-tree-carry | skill | software-development | runtime-agnostic | `skills/engineering/upstream-tree-carry/` | 按固定版本整体搬运上游代码树：生成字节一致性账本、具名偏离清单、防漂移模块边界与面向纯净上游的可移植门禁 |
 | verification-probes | skill | software-development,work-management | runtime-agnostic | `skills/engineering/verification-probes/` | 用可控隔离探针证伪或证实主张：桩化外部边界、遮蔽依赖、负向验证测试、核验回滚与进程清理 |

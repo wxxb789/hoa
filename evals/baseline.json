@@ -1,12 +1,12 @@
 {
-  "case_count": 54,
+  "case_count": 56,
   "model": "recorded-judge",
   "api": "decisions",
   "effort": "n/a",
-  "passed": 54,
-  "total": 54,
+  "passed": 56,
+  "total": 56,
   "judge_endpoint_host": "127.0.0.1:4141",
-  "generated_at": "2026-12-19T21:30:25Z",
+  "generated_at": "2026-12-19T21:59:31Z",
   "per_case": [
     {
       "id": "route-to-search",
@@ -251,6 +251,16 @@
     {
       "id": "route-to-llm-corpus-structuring",
       "pick": "llm-corpus-structuring",
+      "passed": true
+    },
+    {
+      "id": "route-to-ssh-access-forensics",
+      "pick": "ssh-access-forensics",
+      "passed": true
+    },
+    {
+      "id": "route-to-static-site-media-pipeline",
+      "pick": "static-site-media-pipeline",
       "passed": true
     },
     {

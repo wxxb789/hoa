@@ -171,3 +171,34 @@ def test_push_event_scans_introduced_blobs(tmp_path: Path, monkeypatch) -> None:
     result = cpp.run(CheckContext(tmp_path))
     assert result.status == "FAIL"
     assert any("github-token" in line for line in result.lines)
+
+
+def test_scans_utf16_and_utf32_bom_files(tmp_path: Path) -> None:
+    token = "gh" + "p_" + "D" * 22
+    secret_line = f"leaked {token}\n"
+    # Direct _scan_bytes coverage for UTF-16 (LE/BE) and UTF-32 BOM payloads.
+    for enc, name in (
+        ("utf-16", "wide16.txt"),
+        ("utf-16-be", "wide16be.txt"),
+        ("utf-32", "wide32.txt"),
+    ):
+        payload = (
+            (b"\xfe\xff" + secret_line.encode("utf-16-be"))
+            if enc == "utf-16-be"
+            else secret_line.encode(enc)
+        )
+        hits = cpp._scan_bytes(name, payload)
+        assert f"{name}:1: github-token" in hits, (enc, hits)
+
+    # End-to-end CLI coverage on a repo containing UTF-16 & UTF-32 BOM files.
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "wide16.txt").write_bytes(secret_line.encode("utf-16"))
+    (tmp_path / "docs" / "wide32.txt").write_bytes(secret_line.encode("utf-32"))
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "wide secrets")
+
+    res = _run(tmp_path)
+    assert res.returncode == 1
+    assert "docs/wide16.txt:1: github-token" in res.stdout
+    assert "docs/wide32.txt:1: github-token" in res.stdout
