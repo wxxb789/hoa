@@ -66,32 +66,34 @@ def test_parse_sse_stream_falls_back_to_delta_counts_without_usage():
 
 def test_resolve_setting_precedence(tmp_path: Path, monkeypatch):
     mod = _load()
-    cfg_file = tmp_path / "skills.toml"
+    cfg_dir = tmp_path / "hoa"
+    cfg_dir.mkdir()
+    cfg_file = cfg_dir / "skills.toml"
     cfg_file.write_text(
         '[inference-speed-attribution]\nurl = "https://cfg.example.com"\nmodel = "cfg-m"\n',
         encoding="utf-8",
     )
-    cfg = mod.load_skill_config(cfg_file)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("HOA_INFERENCE_PROBE_URL", "https://env.example.com")
 
     assert (
-        mod.resolve_setting(
-            "https://cli.example.com", "HOA_INFERENCE_PROBE_URL", cfg, "url"
+        mod.resolve_probe_setting(
+            "https://cli.example.com", "HOA_INFERENCE_PROBE_URL", "url"
         )
         == "https://cli.example.com"
     )
     assert (
-        mod.resolve_setting(None, "HOA_INFERENCE_PROBE_URL", cfg, "url")
+        mod.resolve_probe_setting(None, "HOA_INFERENCE_PROBE_URL", "url")
         == "https://env.example.com"
     )
     monkeypatch.delenv("HOA_INFERENCE_PROBE_URL", raising=False)
     assert (
-        mod.resolve_setting(None, "HOA_INFERENCE_PROBE_URL", cfg, "url")
+        mod.resolve_probe_setting(None, "HOA_INFERENCE_PROBE_URL", "url")
         == "https://cfg.example.com"
     )
     assert (
-        mod.resolve_setting(
-            None, "HOA_INFERENCE_PROBE_MISSING", cfg, "missing", "fallback"
+        mod.resolve_probe_setting(
+            None, "HOA_INFERENCE_PROBE_MISSING", "missing", "fallback"
         )
         == "fallback"
     )
@@ -135,13 +137,14 @@ def test_build_endpoint_url_avoids_doubling_chat_completions():
     )
 
 
-def test_load_skill_config_supports_json_bom_and_fails_closed(
+def test_resolve_probe_setting_supports_json_bom_and_fails_closed(
     tmp_path: Path, monkeypatch
 ):
     mod = _load()
     cfg_dir = tmp_path / "hoa"
     cfg_dir.mkdir()
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.delenv("HOA_INFERENCE_PROBE_URL", raising=False)
 
     json_cfg = cfg_dir / "skills.json"
     json_cfg.write_bytes(
@@ -150,28 +153,76 @@ def test_load_skill_config_supports_json_bom_and_fails_closed(
             {"inference-speed-attribution": {"url": "https://json.example.com"}}
         ).encode("utf-8")
     )
-    assert mod.load_skill_config()["url"] == "https://json.example.com"
+    assert (
+        mod.resolve_probe_setting(None, "HOA_INFERENCE_PROBE_URL", "url")
+        == "https://json.example.com"
+    )
 
     # Conflicting stems fail closed
     (cfg_dir / "skills.toml").write_text(
         '[inference-speed-attribution]\nurl = "https://toml.example.com"\n',
         encoding="utf-8",
     )
-    with pytest.raises(mod.ConfigError, match="multiple skills config formats"):
-        mod.load_skill_config()
+    with pytest.raises(mod.ConfigError, match="conflicting config files"):
+        mod.resolve_probe_setting(None, "HOA_INFERENCE_PROBE_URL", "url")
 
     # Malformed TOML fails closed naming the file
     json_cfg.unlink()
     (cfg_dir / "skills.toml").write_text("[broken\n", encoding="utf-8")
     with pytest.raises(mod.ConfigError, match="skills.toml"):
-        mod.load_skill_config()
+        mod.resolve_probe_setting(None, "HOA_INFERENCE_PROBE_URL", "url")
 
     # Non-mapping section fails closed
     (cfg_dir / "skills.toml").write_text(
         'inference-speed-attribution = "oops"\n', encoding="utf-8"
     )
-    with pytest.raises(mod.ConfigError, match="must be a table/mapping"):
-        mod.load_skill_config()
+    with pytest.raises(mod.ConfigError, match="must be a table/object"):
+        mod.resolve_probe_setting(None, "HOA_INFERENCE_PROBE_URL", "url")
+
+
+def test_yaml_config_handles_quoted_inline_comments_other_sections_and_fails_closed(
+    tmp_path: Path, monkeypatch, capsys
+):
+    mod = _load()
+    cfg_dir = tmp_path / "hoa"
+    cfg_dir.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.delenv("HOA_INFERENCE_PROBE_URL", raising=False)
+    monkeypatch.delenv("HOA_INFERENCE_PROBE_MODEL", raising=False)
+
+    yaml_cfg = cfg_dir / "skills.yaml"
+    yaml_cfg.write_text(
+        "gdd:\n"
+        "  goal_glob: goals/*.md\n"
+        "inference-speed-attribution:\n"
+        '  url: "https://api.example.com/v1" # endpoint\n'
+        "  model: m-yaml\n",
+        encoding="utf-8",
+    )
+    assert (
+        mod.resolve_probe_setting(None, "HOA_INFERENCE_PROBE_URL", "url")
+        == "https://api.example.com/v1"
+    )
+    assert (
+        mod.resolve_probe_setting(None, "HOA_INFERENCE_PROBE_MODEL", "model")
+        == "m-yaml"
+    )
+
+    # Malformed scalar section must fail closed with exit code 2
+    yaml_cfg.write_text("inference-speed-attribution: scalar\n", encoding="utf-8")
+    rc = mod.main(
+        [
+            "--url",
+            "https://relay.example.com",
+            "--key-env",
+            "SOME_KEY",
+            "--model",
+            "m1",
+        ]
+    )
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "config error:" in err and "skills.yaml" in err
 
 
 def test_main_validates_empty_key_timeout_and_concurrency(

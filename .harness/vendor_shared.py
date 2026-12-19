@@ -35,8 +35,11 @@ SOURCES: dict[str, Path] = {
 # shared file name → destination skill dirs
 CONSUMERS: dict[str, list[str]] = {
     "external-skills.yaml": ["src/hoa_cli/data"],
-    "skill_config.py": ["skills/engineering/gdd/scripts",
-                        "skills/productivity/spin-breaker/scripts"],
+    "skill_config.py": [
+        "skills/engineering/gdd/scripts",
+        "skills/engineering/inference-speed-attribution/scripts",
+        "skills/productivity/spin-breaker/scripts",
+    ],
     "workspace_paths.py": ["skills/engineering/gdd/scripts",
                            "skills/productivity/spin-breaker/scripts"],
     "check_workspace_hygiene.py": ["skills/engineering/gdd/scripts"],
