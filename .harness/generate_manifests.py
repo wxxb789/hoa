@@ -476,7 +476,13 @@ def _diff_expected(root: Path, expected: dict[str, str]) -> list[str]:
                 "uv run --locked python .harness/generate_manifests.py"
             )
             continue
-        if target.read_bytes() != content.encode("utf-8"):
+        # Reject UTF-8 BOM explicitly, but compare text with universal newlines so
+        # Windows `core.autocrlf=true` working-tree checkouts match `.harness/generate_index.py`
+        # (Git index LF enforcement lives in `.harness/check.py`'s `_check_eol`).
+        if (
+            target.read_bytes().startswith(b"\xef\xbb\xbf")
+            or target.read_text(encoding="utf-8") != content
+        ):
             stale.append(
                 f"generate_manifests: {rel_path} is stale; run "
                 "uv run --locked python .harness/generate_manifests.py"

@@ -73,7 +73,7 @@ def _write_minimal_repo(tmp: Path, *, version: str = "0.2.3") -> None:
 
 
 class GenerateManifestsTests(unittest.TestCase):
-    def test_determinism_and_drift_detection_including_crlf(self) -> None:
+    def test_determinism_lf_generation_crlf_checkout_parity_and_drift(self) -> None:
         with tempfile.TemporaryDirectory(prefix="hoa-manifests-") as tmp_str:
             tmp = Path(tmp_str)
             _write_minimal_repo(tmp)
@@ -83,6 +83,15 @@ class GenerateManifestsTests(unittest.TestCase):
             self.assertEqual(first, second)
 
             self.assertEqual(generate_manifests.main(["--root", str(tmp)]), 0)
+            # Generation always writes LF bytes without UTF-8 BOM.
+            for rel_path in first:
+                raw = (tmp / rel_path).read_bytes()
+                self.assertNotIn(b"\r\n", raw, f"generator wrote CRLF in {rel_path}")
+                self.assertFalse(
+                    raw.startswith(b"\xef\xbb\xbf"),
+                    f"generator wrote UTF-8 BOM in {rel_path}",
+                )
+
             self.assertEqual(generate_manifests.main(["--root", str(tmp), "--check"]), 0)
             res = generate_manifests.run(CheckContext(tmp))
             self.assertEqual(res.status, "PASS")
@@ -106,7 +115,9 @@ class GenerateManifestsTests(unittest.TestCase):
                 finally:
                     target.write_bytes(original.encode("utf-8"))
 
-            # CRLF line endings must fail --check (byte-exact comparison, no newline normalization).
+            # Simulate a Windows `core.autocrlf=true` working-tree checkout (CRLF):
+            # `--check` and `run()` must tolerate CRLF just like `generate_index.py`
+            # (Git index LF enforcement is owned by `.harness/check.py`'s `_check_eol`).
             crlf_rel = ".cursor-plugin/plugin.json"
             crlf_target = tmp / crlf_rel
             saved_bytes = crlf_target.read_bytes()
@@ -114,8 +125,20 @@ class GenerateManifestsTests(unittest.TestCase):
             try:
                 self.assertEqual(
                     generate_manifests.main(["--root", str(tmp), "--check"]),
+                    0,
+                    f"--check must tolerate core.autocrlf=true CRLF checkout in {crlf_rel}",
+                )
+                self.assertEqual(generate_manifests.run(CheckContext(tmp)).status, "PASS")
+            finally:
+                crlf_target.write_bytes(saved_bytes)
+
+            # UTF-8 BOM must still fail --check.
+            crlf_target.write_bytes(b"\xef\xbb\xbf" + saved_bytes)
+            try:
+                self.assertEqual(
+                    generate_manifests.main(["--root", str(tmp), "--check"]),
                     1,
-                    f"--check failed to catch CRLF drift in {crlf_rel}",
+                    f"--check failed to reject UTF-8 BOM in {crlf_rel}",
                 )
             finally:
                 crlf_target.write_bytes(saved_bytes)
@@ -168,7 +191,10 @@ class GenerateManifestsTests(unittest.TestCase):
             path = REPO_ROOT / rel
             self.assertTrue(path.is_file(), f"missing generated manifest: {rel}")
             raw = path.read_bytes()
-            self.assertNotIn(b"\r\n", raw, f"generated manifest has CRLF: {rel}")
+            self.assertFalse(
+                raw.startswith(b"\xef\xbb\xbf"),
+                f"generated manifest has UTF-8 BOM: {rel}",
+            )
             data = json.loads(raw.decode("utf-8"))
             self.assertIsInstance(data, dict, rel)
             parsed[rel] = data
