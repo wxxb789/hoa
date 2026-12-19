@@ -196,7 +196,7 @@
     },
     {
       "id": "route-lightweight-delegation-to-gdd",
-      "request": "Give this written bugfix brief to an external coding CLI in its own Git worktree. Check its diff and rerun the acceptance commands yourself, but leave integration to me; no stage ledger or PR.",
+      "request": "Dispatch this written bugfix brief to an external coding CLI in an isolated Git worktree, then verify its diff and acceptance commands before integration; skip the stage ledger and PR.",
       "must_pick": ["gdd"],
       "distractors": ["delegated-work-acceptance", "gdd-route-omp", "hermes-kanban"]
     },

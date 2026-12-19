@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.13"
 # dependencies = []
 # ///
 """Prove, against the local Go toolchain, whether a module may import another module's internal/ packages.
@@ -137,7 +137,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--carry-module",
-        default=os.environ.get("HOA_GO_CARRY_MODULE", DEFAULT_CARRY_MODULE),
+        default=os.environ.get("HOA_GO_CARRY_MODULE", "").strip()
+        or DEFAULT_CARRY_MODULE,
         help=f"Upstream module path to simulate (default: {DEFAULT_CARRY_MODULE})",
     )
     parser.add_argument(

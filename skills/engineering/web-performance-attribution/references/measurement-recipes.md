@@ -16,7 +16,10 @@ skipping one of them.
    Throttle applies to the page target only; the Worker target is not independently throttled. That
    is a stated limit, not a bug to work around.
 4. `context.addInitScript(recorder)` for page-side observers and for arming engine telemetry seams.
-5. Write the raw report to JSON in the task directory. Never keep numbers only in terminal scrollback.
+5. Write the raw report to JSON (`HOA_WEB_PERF_OUT` in `templates/probe-browser-timing.mjs`, pointed
+   at the configured artifacts directory; pass `HOA_WEB_PERF_SITE_DIR`, `HOA_WEB_PERF_PAGE_PATH`,
+   `HOA_WEB_PERF_ACTION_SELECTOR`, `HOA_WEB_PERF_OBSERVED_SELECTOR`, `HOA_WEB_PERF_DEVICE`,
+   `HOA_WEB_PERF_THROTTLE`, `HOA_WEB_PERF_ITERATIONS`). Never keep numbers only in terminal scrollback.
 
 ## 2. Arm the runtime's telemetry seam
 

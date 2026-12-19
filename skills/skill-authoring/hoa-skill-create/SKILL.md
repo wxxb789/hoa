@@ -1,8 +1,8 @@
 ---
 name: hoa-skill-create
-description: Create or evolve an installable skill for a capability.
+description: Create or evolve an installable skill package and validate its behavior without regressions. Not for prose-only AGENTS.md tightening (writing-for-agents).
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "directly create, evolve or compose a defined skill with focused, risk-scaled validation"

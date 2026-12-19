@@ -6,7 +6,7 @@
   "passed": 60,
   "total": 60,
   "judge_endpoint_host": "127.0.0.1:4141",
-  "generated_at": "2026-12-16T13:18:37Z",
+  "generated_at": "2026-12-19T20:10:04Z",
   "per_case": [
     {
       "id": "route-to-search",

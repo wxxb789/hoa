@@ -1,9 +1,9 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.13"
 # dependencies = []
 # ///
-"""Masked secret scan for directory trees using standalone-token patterns.
+"""Masked secret scan for files or directory trees using standalone-token patterns.
 
 Usage:
     uv run scripts/scan_secrets.py <root> [<root> ...]
@@ -11,7 +11,7 @@ Usage:
 
 Prints one line per hit: path | pattern-label | pre-context | masked token (prefix + length).
 Never prints a full secret value. Skips binaries (NUL byte in first 2048 bytes) and files above
---max-bytes (default 6 MB).
+--max-bytes (default 6 MB). Fails closed (exit 2) on missing, unreadable, or symlinked roots.
 """
 
 from __future__ import annotations
@@ -20,21 +20,23 @@ import argparse
 import json
 import os
 import re
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("sk_key", re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_\-]{30,}")),
+    ("stripe", re.compile(r"(?<![A-Za-z0-9_])(?:sk_live_|sk_test_)[A-Za-z0-9]{16,}")),
     (
         "github",
         re.compile(
-            r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})"
+            r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,})"
         ),
     ),
     ("aws", re.compile(r"(?<![A-Za-z0-9_])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9_])")),
     ("gcp", re.compile(r"(?<![A-Za-z0-9_])AIza[0-9A-Za-z_\-]{30,}")),
     ("slack", re.compile(r"(?<![A-Za-z0-9_])xox[baprs]-[A-Za-z0-9\-]{10,}")),
-    ("pem", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("pem", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")),
     ("huggingface", re.compile(r"(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{30,}")),
     ("replicate", re.compile(r"(?<![A-Za-z0-9_])r8_[A-Za-z0-9]{30,}")),
     ("xai", re.compile(r"(?<![A-Za-z0-9_])xai-[A-Za-z0-9]{20,}")),
@@ -59,8 +61,29 @@ class MaskedHit:
 
 
 def mask_token(token: str) -> str:
-    prefix = token[:5]
+    prefix = token[: min(5, max(0, len(token) // 4))]
     return f"{prefix}...(len{len(token)})"
+
+
+def decode_text(raw: bytes) -> str | None:
+    """Decode text bytes (UTF-16 BOM or UTF-8/UTF-8-SIG), returning None for binary files."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    if b"\x00" in raw[:2048]:
+        return None
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def _scan_file(file_path: Path, *, max_bytes: int) -> list[MaskedHit]:
+    if file_path.is_symlink() or not file_path.is_file():
+        return []
+    if file_path.stat().st_size > max_bytes:
+        return []
+    raw = file_path.read_bytes()
+    text = decode_text(raw)
+    if text is None:
+        return []
+    return scan_text(file_path.as_posix(), text)
 
 
 def scan_text(path_display: str, text: str) -> list[MaskedHit]:
@@ -88,30 +111,44 @@ def scan_tree(
     max_bytes: int = DEFAULT_MAX_BYTES,
     skip_dirs: frozenset[str] = DEFAULT_SKIP_DIRS,
 ) -> list[MaskedHit]:
+    try:
+        os.lstat(root)
+    except OSError as exc:
+        raise ValueError(f"path not accessible: {root} ({exc})") from exc
+    if root.is_symlink():
+        raise ValueError(f"refusing to scan symlink root: {root}")
+    if root.is_file():
+        try:
+            return _scan_file(root, max_bytes=max_bytes)
+        except OSError as exc:
+            raise ValueError(f"failed to read file: {root} ({exc})") from exc
+    if not root.is_dir():
+        raise ValueError(f"path is neither a regular file nor directory: {root}")
+
     hits: list[MaskedHit] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in skip_dirs and not (Path(dirpath) / d).is_symlink()
+        )
         for filename in sorted(filenames):
             file_path = Path(dirpath) / filename
             try:
-                if file_path.is_symlink() or not file_path.is_file():
-                    continue
-                if file_path.stat().st_size > max_bytes:
-                    continue
-                raw = file_path.read_bytes()
+                hits.extend(_scan_file(file_path, max_bytes=max_bytes))
             except OSError:
                 continue
-            if b"\x00" in raw[:2048]:
-                continue
-            text = raw.decode("utf-8", errors="replace")
-            hits.extend(scan_text(file_path.as_posix(), text))
     return hits
 
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
-        "roots", nargs="*", default=["."], type=Path, help="Directories to scan"
+        "roots",
+        nargs="*",
+        default=[Path(".")],
+        type=Path,
+        help="Files or directories to scan",
     )
     ap.add_argument(
         "--max-bytes",
@@ -127,7 +164,11 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     all_hits: list[MaskedHit] = []
     for root in args.roots:
-        hits = scan_tree(root, max_bytes=args.max_bytes)
+        try:
+            hits = scan_tree(root, max_bytes=args.max_bytes)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
         all_hits.extend(hits)
         if not args.json:
             print(f"# {root.as_posix()}: {len(hits)} masked hit(s)")

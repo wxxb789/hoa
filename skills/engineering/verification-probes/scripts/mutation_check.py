@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.13"
 # dependencies = []
 # ///
 """Cross-platform mutation check with guaranteed restore and SHA-256 verification.
@@ -59,8 +59,11 @@ def run_check(
     *,
     skip_baseline: bool = False,
     cwd: Path | None = None,
+    timeout: float | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Run baseline -> mutate -> command -> restore; return (exit_code, report)."""
+    if target.is_symlink():
+        return 2, {"error": f"refusing to mutate symlink: {target}"}
     if not target.is_file():
         return 2, {"error": f"target file not found: {target}"}
     if not command:
@@ -88,15 +91,20 @@ def run_check(
     }
 
     if not skip_baseline:
-        base_proc = subprocess.run(
-            command,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=NO_WINDOW,
-        )
+        try:
+            base_proc = subprocess.run(
+                command,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                creationflags=NO_WINDOW,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            report["error"] = f"failed to execute baseline command: {exc}"
+            return 2, report
         report["baseline_exit"] = base_proc.returncode
         if base_proc.returncode != 0:
             report["error"] = "baseline command failed before mutation"
@@ -106,17 +114,22 @@ def run_check(
             return 1, report
 
     test_proc: subprocess.CompletedProcess[str] | None = None
+    exec_error: str | None = None
     try:
         target.write_bytes(mutated_bytes)
-        test_proc = subprocess.run(
-            command,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=NO_WINDOW,
-        )
+        try:
+            test_proc = subprocess.run(
+                command,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                creationflags=NO_WINDOW,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            exec_error = f"failed to execute command: {exc}"
     finally:
         target.write_bytes(original_bytes)
 
@@ -126,6 +139,10 @@ def run_check(
 
     if after_sha != before_sha:
         report["error"] = "restore SHA-256 mismatch"
+        return 2, report
+
+    if exec_error is not None:
+        report["error"] = exec_error
         return 2, report
 
     assert test_proc is not None
@@ -152,6 +169,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--cwd", type=Path, default=None, help="Working directory for test command"
     )
     ap.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="Optional timeout in seconds per command invocation",
+    )
+    ap.add_argument(
         "command", nargs=argparse.REMAINDER, help="Verification command after --"
     )
     return ap
@@ -159,6 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.timeout is not None and args.timeout <= 0:
+        print(f"ERROR: --timeout must be > 0, got {args.timeout}", file=sys.stderr)
+        return 2
     cmd = list(args.command)
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
@@ -169,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         cmd,
         skip_baseline=args.skip_baseline,
         cwd=args.cwd,
+        timeout=args.timeout,
     )
     if "error" in report:
         print(f"ERROR: {report['error']}", file=sys.stderr)

@@ -6,25 +6,27 @@
  * whatever engine spans the app exposes through `window.__events`.
  *
  * Usage:  node probe-browser-timing.mjs
- * Config: SITE_DIR (required), PAGE_PATH, ACTION_SELECTOR, OBSERVED_SELECTOR,
- *         DEVICE, THROTTLE, ITERATIONS, OUT
+ * Config: HOA_WEB_PERF_SITE_DIR (required), HOA_WEB_PERF_PAGE_PATH,
+ *         HOA_WEB_PERF_ACTION_SELECTOR, HOA_WEB_PERF_OBSERVED_SELECTOR,
+ *         HOA_WEB_PERF_DEVICE, HOA_WEB_PERF_THROTTLE, HOA_WEB_PERF_ITERATIONS,
+ *         HOA_WEB_PERF_OUT
  */
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
-import { extname, join, resolve, dirname } from 'node:path';
+import { extname, join, resolve, dirname, relative, isAbsolute } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { chromium, devices } from 'playwright';
 
 // ---- CONFIG ---------------------------------------------------------------
-const SITE_DIR = process.env.SITE_DIR;
-const PAGE_PATH = process.env.PAGE_PATH ?? '/';
-const ACTION_SELECTOR = process.env.ACTION_SELECTOR ?? 'button[data-action]';
-const OBSERVED_SELECTOR = process.env.OBSERVED_SELECTOR ?? '#results';
-const DEVICE = process.env.DEVICE ?? 'Pixel 7';
-const THROTTLE = Number(process.env.THROTTLE ?? 4);
-const ITERATIONS = Number(process.env.ITERATIONS ?? 30);
-const OUT = process.env.OUT ?? join(process.cwd(), 'probe.json');
-if (!SITE_DIR) throw new Error('SITE_DIR is required (a built static directory)');
+const SITE_DIR = process.env.HOA_WEB_PERF_SITE_DIR;
+const PAGE_PATH = process.env.HOA_WEB_PERF_PAGE_PATH ?? '/';
+const ACTION_SELECTOR = process.env.HOA_WEB_PERF_ACTION_SELECTOR ?? 'button[data-action]';
+const OBSERVED_SELECTOR = process.env.HOA_WEB_PERF_OBSERVED_SELECTOR ?? '#results';
+const DEVICE = process.env.HOA_WEB_PERF_DEVICE ?? 'Pixel 7';
+const THROTTLE = Number(process.env.HOA_WEB_PERF_THROTTLE ?? 4);
+const ITERATIONS = Number(process.env.HOA_WEB_PERF_ITERATIONS ?? 30);
+const OUT = process.env.HOA_WEB_PERF_OUT ?? join(process.cwd(), 'probe.json');
+if (!SITE_DIR) throw new Error('HOA_WEB_PERF_SITE_DIR is required (a built static directory)');
 const DIST = resolve(SITE_DIR);
 // ---------------------------------------------------------------------------
 
@@ -39,9 +41,15 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '
 
 function startServer(dist) {
   const server = createServer((req, res) => {
-    const pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
+    } catch {
+      return void res.writeHead(400).end('bad request');
+    }
     let file = resolve(dist, `.${pathname}`);
-    if (!file.startsWith(dist)) return void res.writeHead(403).end('forbidden');
+    const rel = relative(dist, file);
+    if (rel.startsWith('..') || isAbsolute(rel)) return void res.writeHead(403).end('forbidden');
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     if (!existsSync(file)) return void res.writeHead(404).end('not found');
     const body = readFileSync(file);

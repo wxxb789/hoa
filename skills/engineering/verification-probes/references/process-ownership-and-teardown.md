@@ -150,4 +150,5 @@ Cases that fail on the previous implementation, one per route that reaches the s
 - a contradictory counter line on the covered route as well as the scheduled one.
 
 When the fix sits inside the enumerator that decides what runs, prove the plan is unchanged by diffing its own
-listing across the two revisions — the rule and the stash recipe are in the parent skill §4–§5.
+listing across the two revisions — the rule and the restore recipe are in `SKILL.md` item 4 and
+`references/probe-patterns-and-pitfalls.md` §1–§2.

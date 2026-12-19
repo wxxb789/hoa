@@ -89,4 +89,6 @@ seed, sample count, and quantile method.
   telemetry seam arming, rAF page-clock dispatch timing, table layout/AX checks, compression checks,
   and common pitfalls.
 - [`templates/probe-browser-timing.mjs`](templates/probe-browser-timing.mjs) — copy-and-adapt
-  Playwright + CDP probe (static gzip server, device profile, CPU throttle, page-clock dispatch).
+  Playwright + CDP probe configured via `HOA_WEB_PERF_SITE_DIR`, `HOA_WEB_PERF_PAGE_PATH`,
+  `HOA_WEB_PERF_ACTION_SELECTOR`, `HOA_WEB_PERF_OBSERVED_SELECTOR`, `HOA_WEB_PERF_DEVICE`,
+  `HOA_WEB_PERF_THROTTLE`, `HOA_WEB_PERF_ITERATIONS`, and `HOA_WEB_PERF_OUT`.

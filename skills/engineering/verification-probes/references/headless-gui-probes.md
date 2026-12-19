@@ -62,4 +62,4 @@ should not be competing for memory.
 Whatever the bridge exposes, the verdict comes from the bridge's own read calls, never from the product's
 summary line: ask for the object by identifier, check the field the claim is about
 (location / collection / label), and add a control call made directly against the bridge to attribute any
-mismatch. See §10 of the parent skill.
+mismatch. See item 7 of `SKILL.md` and §3 of `references/probe-patterns-and-pitfalls.md`.

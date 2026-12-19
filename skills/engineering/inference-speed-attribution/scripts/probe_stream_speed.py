@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.13"
 # dependencies = []
 # ///
 """Measure TTFT and decode rate of a chat-completions model you control.
@@ -10,7 +10,7 @@ and reports total tokens/s and content-only tokens/s excluding TTFT. Credentials
 strictly from the named environment variable and never printed or logged.
 
 Configuration resolution order:
-    CLI flag -> HOA_INFERENCE_PROBE_* env var -> ~/.config/hoa/skills.toml
+    CLI flag -> HOA_INFERENCE_PROBE_* env var -> ~/.config/hoa/skills.{toml,json,yaml,yml}
     [inference-speed-attribution] -> default.
 
 Usage:
@@ -39,22 +39,103 @@ FILLER = (
 )
 
 CONFIG_SECTION = "inference-speed-attribution"
+CONFIG_STEM_SUFFIXES = (".toml", ".json", ".yaml", ".yml")
+
+
+class ConfigError(ValueError):
+    """Raised when HOA user skill configuration is malformed or ambiguous."""
+
+
+def _parse_simple_yaml_section(text: str, path: Path) -> dict[str, object]:
+    """Parse top-level [section]: scalar-mapping YAML using stdlib only."""
+    data: dict[str, dict[str, object]] = {}
+    current: str | None = None
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if indent == 0:
+            if ":" not in stripped:
+                raise ConfigError(f"{path}:{lineno}: invalid YAML line")
+            key, _, rest = stripped.partition(":")
+            key = key.strip().strip("'\"")
+            rest = rest.strip()
+            if rest and not rest.startswith("#"):
+                current = None
+                continue
+            current = key
+            data.setdefault(current, {})
+        elif current is not None:
+            if ":" not in stripped:
+                raise ConfigError(f"{path}:{lineno}: invalid YAML mapping entry")
+            k, _, v = stripped.partition(":")
+            k = k.strip().strip("'\"")
+            v = v.strip()
+            if not v or v.startswith("#"):
+                continue
+            if (v.startswith('"') and v.endswith('"')) or (
+                v.startswith("'") and v.endswith("'")
+            ):
+                val: object = v[1:-1]
+            else:
+                val = v.split("#", 1)[0].strip()
+            data[current][k] = val
+    return data
+
+
+def _resolve_config_file(config_path: Path | None) -> Path | None:
+    if config_path is not None:
+        return config_path if config_path.is_file() else None
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    cfg_dir = base / "hoa"
+    present = [
+        cfg_dir / f"skills{suffix}"
+        for suffix in CONFIG_STEM_SUFFIXES
+        if (cfg_dir / f"skills{suffix}").is_file()
+    ]
+    if len(present) > 1:
+        names = ", ".join(p.name for p in present)
+        raise ConfigError(
+            f"{cfg_dir}: multiple skills config formats present ({names}); keep only one"
+        )
+    return present[0] if present else None
 
 
 def load_skill_config(config_path: Path | None = None) -> dict[str, object]:
-    """Read optional [inference-speed-attribution] keys from HOA user skills.toml."""
-    if config_path is None:
-        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-        base = Path(xdg) if xdg else Path.home() / ".config"
-        config_path = base / "hoa" / "skills.toml"
-    if not config_path.is_file():
+    """Read optional [inference-speed-attribution] keys from HOA user skills.{toml,json,yaml,yml}."""
+    resolved = _resolve_config_file(config_path)
+    if resolved is None:
         return {}
     try:
-        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+        raw_text = resolved.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        raise ConfigError(f"{resolved}: failed to read config ({exc})") from exc
+
+    suffix = resolved.suffix.lower()
+    try:
+        if suffix == ".toml":
+            data: object = tomllib.loads(raw_text)
+        elif suffix == ".json":
+            data = json.loads(raw_text)
+        elif suffix in (".yaml", ".yml"):
+            data = _parse_simple_yaml_section(raw_text, resolved)
+        else:
+            raise ConfigError(f"{resolved}: unsupported config format {suffix!r}")
+    except (tomllib.TOMLDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"{resolved}: invalid {suffix} config ({exc})") from exc
+
+    if not isinstance(data, dict):
+        raise ConfigError(f"{resolved}: top-level config must be a mapping")
+    if CONFIG_SECTION not in data:
         return {}
-    section = data.get(CONFIG_SECTION)
-    return section if isinstance(section, dict) else {}
+    section = data[CONFIG_SECTION]
+    if not isinstance(section, dict):
+        raise ConfigError(
+            f"{resolved}: section [{CONFIG_SECTION}] must be a table/mapping"
+        )
+    return section
 
 
 def resolve_setting(
@@ -168,6 +249,13 @@ def parse_sse_stream(
     return row
 
 
+def build_endpoint_url(url: str) -> str:
+    stripped = url.rstrip("/")
+    if stripped.endswith("/chat/completions"):
+        return stripped
+    return stripped + "/chat/completions"
+
+
 def stream_once(
     *,
     url: str,
@@ -189,7 +277,7 @@ def stream_once(
     if effort:
         body["reasoning_effort"] = effort
     req = urllib.request.Request(
-        url.rstrip("/") + "/chat/completions",
+        build_endpoint_url(url),
         method="POST",
         data=json.dumps(body).encode("utf-8"),
     )
@@ -236,7 +324,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    cfg = load_skill_config()
+    try:
+        cfg = load_skill_config()
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.concurrency < 1:
+        print(
+            f"invalid --concurrency {args.concurrency}: must be >= 1", file=sys.stderr
+        )
+        return 2
 
     url = resolve_setting(args.url, "HOA_INFERENCE_PROBE_URL", cfg, "url")
     key_env = resolve_setting(
@@ -251,7 +349,17 @@ def main(argv: list[str] | None = None) -> int:
         "timeout",
         "900",
     )
-    timeout = int(timeout_raw or "900")
+    try:
+        timeout = int(timeout_raw or "900")
+    except ValueError:
+        print(
+            f"invalid timeout {timeout_raw!r}: must be a positive integer",
+            file=sys.stderr,
+        )
+        return 2
+    if timeout <= 0:
+        print(f"invalid timeout {timeout}: must be > 0", file=sys.stderr)
+        return 2
 
     missing = [
         name
@@ -263,13 +371,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     assert url is not None and key_env is not None and model is not None
-    if key_env not in os.environ:
+    api_key = os.environ.get(key_env, "").strip()
+    if not api_key:
         print(
-            f"env var {key_env} is not set -- export it; never pass the key as an argument",
+            f"env var {key_env} is not set or empty -- export it; never pass the key as an argument",
             file=sys.stderr,
         )
         return 2
-    api_key = os.environ[key_env]
 
     rows: list[dict[str, object]] = []
     if args.concurrency > 1:

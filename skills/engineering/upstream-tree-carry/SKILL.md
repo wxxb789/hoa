@@ -69,10 +69,10 @@ tree, while an unrelated module path is refused. Never move a carried tree witho
 `go.mod` with it.
 
 Prove the rule against the installed toolchain before choosing a layout:
-`uv run scripts/go_internal_boundary_probe.py --carry-module example.org/upstream`
-(positive controls must build; the unrelated negative control must be refused). Only if a script
-command fails (for example `uv` is not found), read
-[`references/troubleshooting.md`](references/troubleshooting.md).
+`uv run scripts/go_internal_boundary_probe.py --carry-module example.org/upstream` (or set
+`HOA_GO_CARRY_MODULE`, defaulting to `example.org/upstream`; positive controls must build and the
+unrelated negative control must be refused). Only if a script command fails (for example `uv` is not
+found), read [`references/troubleshooting.md`](references/troubleshooting.md).
 Exact Go layout and cost notes: [`references/go-module-boundary.md`](references/go-module-boundary.md).
 
 ## Pitfalls

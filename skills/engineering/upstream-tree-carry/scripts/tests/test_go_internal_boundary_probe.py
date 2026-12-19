@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "go_internal_boundary_probe.py"
@@ -14,6 +15,7 @@ def _load():
     )
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -45,3 +47,13 @@ def test_main_returns_exit_2_when_go_missing(monkeypatch, capsys):
     monkeypatch.setattr(mod.shutil, "which", lambda _name: None)
     assert mod.main([]) == 2
     assert "no `go` on PATH" in capsys.readouterr().err
+
+
+def test_carry_module_env_falls_back_when_blank(monkeypatch):
+    mod = _load()
+    monkeypatch.setenv("HOA_GO_CARRY_MODULE", "   ")
+    args = mod.build_parser().parse_args([])
+    assert args.carry_module == mod.DEFAULT_CARRY_MODULE
+    monkeypatch.setenv("HOA_GO_CARRY_MODULE", "  example.org/custom  ")
+    args2 = mod.build_parser().parse_args([])
+    assert args2.carry_module == "example.org/custom"

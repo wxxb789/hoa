@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "probe_stream_speed.py"
 
@@ -13,6 +16,7 @@ def _load():
     spec = importlib.util.spec_from_file_location("probe_stream_speed_mod", SCRIPT)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -117,3 +121,84 @@ def test_make_prompt_scales_with_target_tokens():
     assert len(large) > len(small)
     assert large.endswith("\n\ntask")
     assert json.dumps({"ok": True})
+
+
+def test_build_endpoint_url_avoids_doubling_chat_completions():
+    mod = _load()
+    assert (
+        mod.build_endpoint_url("https://relay.example.com/v1/")
+        == "https://relay.example.com/v1/chat/completions"
+    )
+    assert (
+        mod.build_endpoint_url("https://relay.example.com/v1/chat/completions/")
+        == "https://relay.example.com/v1/chat/completions"
+    )
+
+
+def test_load_skill_config_supports_json_bom_and_fails_closed(
+    tmp_path: Path, monkeypatch
+):
+    mod = _load()
+    cfg_dir = tmp_path / "hoa"
+    cfg_dir.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    json_cfg = cfg_dir / "skills.json"
+    json_cfg.write_bytes(
+        b"\xef\xbb\xbf"
+        + json.dumps(
+            {"inference-speed-attribution": {"url": "https://json.example.com"}}
+        ).encode("utf-8")
+    )
+    assert mod.load_skill_config()["url"] == "https://json.example.com"
+
+    # Conflicting stems fail closed
+    (cfg_dir / "skills.toml").write_text(
+        '[inference-speed-attribution]\nurl = "https://toml.example.com"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(mod.ConfigError, match="multiple skills config formats"):
+        mod.load_skill_config()
+
+    # Malformed TOML fails closed naming the file
+    json_cfg.unlink()
+    (cfg_dir / "skills.toml").write_text("[broken\n", encoding="utf-8")
+    with pytest.raises(mod.ConfigError, match="skills.toml"):
+        mod.load_skill_config()
+
+    # Non-mapping section fails closed
+    (cfg_dir / "skills.toml").write_text(
+        'inference-speed-attribution = "oops"\n', encoding="utf-8"
+    )
+    with pytest.raises(mod.ConfigError, match="must be a table/mapping"):
+        mod.load_skill_config()
+
+
+def test_main_validates_empty_key_timeout_and_concurrency(
+    tmp_path: Path, monkeypatch, capsys
+):
+    mod = _load()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("EMPTY_KEY", "   ")
+    base = [
+        "--url",
+        "https://relay.example.com",
+        "--key-env",
+        "EMPTY_KEY",
+        "--model",
+        "m1",
+    ]
+    assert mod.main(base) == 2
+    assert "not set or empty" in capsys.readouterr().err
+
+    monkeypatch.setenv("EMPTY_KEY", "tok")
+    assert mod.main([*base, "--timeout", "0"]) == 2
+    assert "must be > 0" in capsys.readouterr().err
+
+    monkeypatch.setenv("HOA_INFERENCE_PROBE_TIMEOUT", "abc")
+    assert mod.main(base) == 2
+    assert "positive integer" in capsys.readouterr().err
+    monkeypatch.delenv("HOA_INFERENCE_PROBE_TIMEOUT", raising=False)
+
+    assert mod.main([*base, "--concurrency", "0"]) == 2
+    assert "--concurrency" in capsys.readouterr().err
