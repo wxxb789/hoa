@@ -6,7 +6,7 @@ description: >-
   the overall delivery protocol.
 disable-model-invocation: true
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "hidden DeepSeek Harness headless route for gdd: configuration, session handling, and recovery"

@@ -89,7 +89,7 @@ def _iter_top_level_lines(lines):
         open_fence = next_fence
 
 
-def resolve_guidance_file(flag=None, *, repo=None):
+def resolve_guidance_file(flag=None, *, repo=None, plan_value=None):
     """Resolve and validate the optional worker guidance file for authoring stages.
 
     Returns the canonical absolute path when configured, or None when unset.
@@ -97,7 +97,7 @@ def resolve_guidance_file(flag=None, *, repo=None):
     non-regular, or unreadable path.
 
     Relative paths resolve against the current working directory for --guidance-file,
-    or against ``repo`` (when provided) for env/config values.
+    or against ``repo`` (when provided) for plan/env/config values.
     """
     if flag is not None and not flag.strip():
         raise ValueError(
@@ -106,10 +106,20 @@ def resolve_guidance_file(flag=None, *, repo=None):
     resolved_cfg = skill_config.explain(
         SKILL, "GDD_WORKER_GUIDANCE_FILE", flag=flag, repo_root=None, allow_repo=False
     )
-    if resolved_cfg.value is None:
+    if resolved_cfg.source == "flag":
+        raw_value = resolved_cfg.value
+        origin = _guidance_origin(resolved_cfg)
+        from_flag = True
+    elif plan_value is not None:
+        raw_value = str(plan_value)
+        origin = "run plan worker_guidance_file"
+        from_flag = False
+    elif resolved_cfg.value is not None:
+        raw_value = resolved_cfg.value
+        origin = _guidance_origin(resolved_cfg)
+        from_flag = False
+    else:
         return None
-    origin = _guidance_origin(resolved_cfg)
-    raw_value = resolved_cfg.value
     if not raw_value.strip():
         raise ValueError(
             f"{origin} must not be whitespace-only (supply a file path or unset it)"
@@ -124,7 +134,7 @@ def resolve_guidance_file(flag=None, *, repo=None):
             "(use a full absolute path with drive/UNC prefix or a relative path)"
         )
     expanded = os.path.expanduser(raw_value)
-    if not os.path.isabs(expanded) and resolved_cfg.source != "flag" and repo:
+    if not os.path.isabs(expanded) and not from_flag and repo:
         expanded = os.path.join(repo, expanded)
     resolved_path = os.path.realpath(expanded)
     if "\n" in resolved_path or "\r" in resolved_path:
@@ -152,23 +162,33 @@ def resolve_guidance_file(flag=None, *, repo=None):
     return resolved_path
 
 
-def inject_worker_guidance(stage, rendered, guidance_file):
-    """Inject a Read-first worker guidance pointer for authoring stages.
+def inject_worker_guidance(stage, rendered, guidance_file, *, stack_guidance_file=None):
+    """Inject Read-first worker guidance / portable stack overlay pointers for authoring stages.
 
-    When guidance_file is None or stage is not an authoring stage, returns rendered
-    byte-for-byte unchanged.
+    When both guidance_file and stack_guidance_file are None, or stage is not an authoring stage,
+    returns rendered byte-for-byte unchanged. When both are provided, emits a single Read-first
+    section listing operator guidance first and the portable stack overlay second.
     """
-    if not guidance_file or stage not in AUTHORING_STAGES:
+    if (not guidance_file and not stack_guidance_file) or stage not in AUTHORING_STAGES:
         return rendered
     nl = "\r\n" if "\r\n" in rendered else "\n"
-    code_path = _markdown_code_span(guidance_file)
-    pointer = (
-        f"Read first: operator worker guidance at {code_path} "
-        "(apply it alongside the goal contract and repo rules)."
-    )
+    pointers = []
+    if guidance_file:
+        code_path = _markdown_code_span(guidance_file)
+        pointers.append(
+            f"Read first: operator worker guidance at {code_path} "
+            "(apply it alongside the goal contract and repo rules)."
+        )
+    if stack_guidance_file:
+        stack_code_path = _markdown_code_span(stack_guidance_file)
+        pointers.append(
+            f"Read first: portable stack overlay at {stack_code_path} "
+            "(apply it alongside the goal contract and repo rules)."
+        )
+    pointer_block = f"{nl}{nl}".join(pointers)
     lines = rendered.splitlines(keepends=True)
     for index, line in _iter_top_level_lines(lines):
-        if _is_atx_h2(line, READ_FIRST_HEADING):
+        if _is_atx_h2(line, READ_FIRST_HEADING) or _is_atx_h2(line, "## Read first"):
             # Insert a standalone paragraph directly below the Read-first heading,
             # ahead of any list or nested blocks so custom markdown cannot be split.
             insert_at = index + 1
@@ -178,9 +198,7 @@ def inject_worker_guidance(stage, rendered, guidance_file):
             if prefix and not prefix.endswith(("\n", "\r")):
                 prefix += nl
             suffix = "".join(lines[insert_at:])
-            note = (
-                f"{nl}{pointer}{nl}"
-            )
+            note = f"{nl}{pointer_block}{nl}"
             if suffix:
                 note += nl
             return prefix + note + suffix
@@ -188,9 +206,9 @@ def inject_worker_guidance(stage, rendered, guidance_file):
     # the first "## " heading (typically "## Instruction"), or prepend if none exists.
     for index, line in _iter_top_level_lines(lines):
         if _is_atx_h2(line):
-            block = f"## Read first{nl}{nl}{pointer}{nl}{nl}"
+            block = f"## Read first{nl}{nl}{pointer_block}{nl}{nl}"
             return "".join(lines[:index]) + block + "".join(lines[index:])
-    return f"## Read first{nl}{nl}{pointer}{nl}{nl}" + rendered
+    return f"## Read first{nl}{nl}{pointer_block}{nl}{nl}" + rendered
 
 
 def inject_probe_report(stage, rendered, probe_report_path, *, expected_head=None):
@@ -297,6 +315,19 @@ def goal_state_header(goal_file):
     except OSError:
         return ""
     found = re.search(r"(?im)^[\s*#]*(?:state|status)[\s*]*:[*\s]*([a-z]+)", head_text)
+    return found.group(1).lower() if found else ""
+
+
+def goal_sizing_header(goal_file):
+    """Optional `Sizing:` tier token from the first 15 lines of a goal file, or ''."""
+    if not goal_file or goal_file == "-":
+        return ""
+    try:
+        with open(goal_file, encoding="utf-8", errors="replace") as handle:
+            head_text = "".join(handle.readline() for _ in range(15))
+    except OSError:
+        return ""
+    found = re.search(r"(?im)^[\s*#]*sizing[\s*]*:[*\s]*([a-z0-9_-]+)", head_text)
     return found.group(1).lower() if found else ""
 
 

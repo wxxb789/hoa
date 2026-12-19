@@ -285,6 +285,18 @@
       "distractors": ["wizard", "delegated-work-acceptance", "gdd"]
     },
     {
+      "id": "route-to-gdd-consolidate",
+      "request": "Six GDD goals merged over the last two days. Run a human-steered post-batch consolidation sweep on a clean branch to collapse cross-goal helper duplication, split two files past 1,000 LOC along deep-module seams, prune accumulated defensive bloat, and reconcile docs/core-design.md.",
+      "must_pick": ["gdd-consolidate"],
+      "distractors": ["ce-simplify-code", "improve-codebase-architecture", "gdd"]
+    },
+    {
+      "id": "route-single-pr-cleanup-not-gdd-consolidate",
+      "request": "I just finished implementing one pull request and want to simplify this single PR diff and remove redundant comments in the touched files before code review.",
+      "must_pick": ["ce-simplify-code"],
+      "distractors": ["gdd-consolidate", "gdd", "codebase-design"]
+    },
+    {
       "id": "no-trigger-evidence-terminology",
       "request": "In a footnote, what does 'ibid.' mean?",
       "must_pick": ["none"],

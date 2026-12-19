@@ -5,6 +5,14 @@ from agent_run import Route, die, flags, sanitize, tokens
 def fold_opencode(acc, event):
     """`step_finish` per step; the answer is the text after the last `step_start`; an `error` sticks."""
     kind, part = event.get("type"), event.get("part") if isinstance(event.get("part"), dict) else {}
+    for src in (event, part):
+        if isinstance(src, dict):
+            model_val = src.get("modelID") or src.get("model")
+            if isinstance(model_val, str) and model_val.strip():
+                acc["observed_model"] = model_val.strip()
+            prov_val = src.get("providerID") or src.get("provider")
+            if isinstance(prov_val, str) and prov_val.strip():
+                acc["observed_provider"] = prov_val.strip()
     acc["session_id"] = acc["session_id"] or str(event.get("sessionID") or "")
     if kind == "step_start":
         acc["answer"] = ""

@@ -129,7 +129,7 @@ def resolve_lineage_dir(root_dir, run_name, run_dir):
     return target
 
 
-def write_lineage_sidecar(root_dir, run_name, run_dir, goal, stage):
+def write_lineage_sidecar(root_dir, run_name, run_dir, goal, stage, *, extra=None):
     """Write lineage.json inside the run directory, best effort only.
 
     The run has already started when this is called, so no failure here may fail
@@ -142,6 +142,10 @@ def write_lineage_sidecar(root_dir, run_name, run_dir, goal, stage):
     """
     try:
         payload = lineage_payload(goal, stage)
+        if isinstance(extra, dict):
+            for key, value in extra.items():
+                if value is not None:
+                    payload[key] = value
         target = resolve_lineage_dir(root_dir, run_name, run_dir)
         existing = agent_run.read_json(os.path.join(target, LINEAGE_FILE), None)
         if isinstance(existing, dict):
@@ -180,6 +184,7 @@ def launch(
     stage_omp_skills=False,
     with_skills=False,
     skills=None,
+    lineage_extra=None,
 ):
     resolved_run_root = run_root()
     name = f"{os.path.basename(repo)}-{goal}-{stage}"
@@ -258,7 +263,9 @@ def launch(
         run_dir = os.path.join(
             resolved_run_root, datetime.now().strftime("%Y-%m-%d"), run_name
         )
-    write_lineage_sidecar(resolved_run_root, run_name, run_dir, goal, stage)
+    write_lineage_sidecar(
+        resolved_run_root, run_name, run_dir, goal, stage, extra=lineage_extra
+    )
     return run_name, run_dir, resolved_run_root
 
 

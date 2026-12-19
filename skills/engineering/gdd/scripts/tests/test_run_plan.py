@@ -318,7 +318,8 @@ class UsageNoteTests(InProcessRunPlanCase):
         self.assertTrue(note.startswith("exit=0 "), note)
         self.assertIn("role=implement", note)
         self.assertIn("route=omp", note)
-        self.assertIn("model=default", note)
+        expected_model = self.run_state().get("observed_model") or "default"
+        self.assertIn(f"model={expected_model}", note)
         self.assertIn("thinking=default", note)
         match = re.search(r"wall=([0-9.]+)s tokens=([0-9]+)", note)
         self.assertIsNotNone(match, note)

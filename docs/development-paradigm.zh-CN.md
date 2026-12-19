@@ -45,7 +45,8 @@ contract → implement → verify → [simplify → apply] → review → fix �
 - **独立验证与复现门禁评审**：所有阻断性评审发现必须附具体复现或 `file:line` 证据；进程退出码为 0 不等于完成验证。
 - **精确对象合并门禁**：`pr-merge-check.py` 要求 `--verified-head` 与通过 CI 和机器评审的提交 SHA 完全一致。
 - **工作区卫生守卫**：`gdd.py commit` 拒绝工作树中引入的禁用仓内临时/草稿/worktree 目录，并输出解析后的合法替代路径。
-- **双节奏交付（Two-Rhythm Cadence）**：无人值守的 GDD 循环按单个 goal 执行机械契约、测试与评审门禁（刻意推迟跨 goal 重构）；由人类定期触发 `codebase-design` / `improve-codebase-architecture` 清理跨批次结构债。
+- **双节奏交付（Two-Rhythm Cadence）**：**节奏 1（自主速度）**中，无人值守的 GDD 循环按单个 goal 执行机械契约、测试、变异与评审门禁及精确头提交合并（刻意推迟跨 goal 重构，避免陷入主观品味争论）；每隔 1–2 天或一批 goal 合并后进入**节奏 2（人类引导的反腐化与架构整合）**，在干净分支上调用 **`gdd-consolidate`** 深化浅模块、清理累积的 AI slop/防御性冗余、以 C1 变异不弱化证明压缩重复测试，并对齐 `Core Design`。
+- **全自动准入门禁与模型层级切片**：Full-Auto GDD 严格要求具备书面 `Goals`（`define-goal`）+ `Core Design`（`docs/core-design.md` 或仓库约定）及机器可验证门禁；简单修复与主观交互微调属于 Semi-Auto，切勿进入 GDD。按能力层级规划 goal 粒度（`Sizing: cohesive` 适合前沿模型端到端深化垂直模块，`Sizing: sliced` 适合高吞吐 worker 的窄切片与前置契约），通过操作者本地 `[gdd]` / `GDD_RUN_PLAN_DEFAULTS` 的 `--tier` 预设绑定（零硬编码模型 ID）。
 
 ## 2. 编排器严格可选（第 3 层）
 

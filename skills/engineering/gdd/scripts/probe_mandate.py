@@ -297,6 +297,10 @@ def evaluate_c1_mutant_proof(
     head_mutant_rc: int,
     named_test_row: str,
     failure_phase: str = "assertion",
+    red_log_sha256: str | None = None,
+    red_output: str | None = None,
+    mutant_id: str | None = None,
+    mutant_diff: str | None = None,
 ) -> dict:
     """Mechanically judge a Class 1 (assertion refactor) mutant proof.
 
@@ -307,6 +311,9 @@ def evaluate_c1_mutant_proof(
         the target `assertion` phase (build failures, setup timeouts, skips, or zero-test
         runs never count as killing a mutant).
       - A non-empty `named_test_row` is attributed.
+      - When `red_output` is supplied, `named_test_row` must appear in the failing output.
+      - When `red_log_sha256` is supplied, it must be a valid 64-hex SHA256 digest (and match
+        `red_output` if both are present).
     """
     problems: list[str] = []
     if not guarantee.strip():
@@ -326,13 +333,44 @@ def evaluate_c1_mutant_proof(
     if head_mutant_rc == 0:
         problems.append(f"REGRESSION: mutant survived on head — {named_test_row} did not turn red")
 
-    return {
+    computed_red_sha: str | None = None
+    if red_output is not None:
+        if not isinstance(red_output, str) or not red_output.strip():
+            problems.append("red_output must be a non-empty string when supplied")
+        else:
+            computed_red_sha = hashlib.sha256(red_output.encode("utf-8")).hexdigest()
+            if named_test_row.strip() and named_test_row.strip() not in red_output:
+                problems.append(
+                    f"named_test_row {named_test_row!r} does not appear in red_output"
+                )
+    effective_red_sha: str | None = computed_red_sha
+    if red_log_sha256 is not None:
+        cleaned_sha = str(red_log_sha256).strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", cleaned_sha):
+            problems.append("red_log_sha256 must be a 64-char lowercase hex SHA256 digest")
+        else:
+            if computed_red_sha is not None and computed_red_sha != cleaned_sha:
+                problems.append("red_log_sha256 does not match SHA256 of red_output")
+            effective_red_sha = cleaned_sha
+
+    effective_mutant_id: str | None = None
+    if mutant_id is not None and str(mutant_id).strip():
+        effective_mutant_id = str(mutant_id).strip()
+    elif mutant_diff is not None and isinstance(mutant_diff, str) and mutant_diff.strip():
+        effective_mutant_id = hashlib.sha256(mutant_diff.encode("utf-8")).hexdigest()[:16]
+
+    result = {
         "probe_class": "C1",
         "guarantee": guarantee,
         "named_test_row": named_test_row,
         "passed": len(problems) == 0,
         "problems": problems,
     }
+    if effective_red_sha is not None:
+        result["red_log_sha256"] = effective_red_sha
+    if effective_mutant_id is not None:
+        result["mutant_id"] = effective_mutant_id
+    return result
 
 
 def format_review_probe_block(report: dict) -> str:
@@ -401,6 +439,9 @@ def verify_c1_proof_file(path: str | Path) -> tuple[bool, list[dict]]:
     results = []
     for item in items:
         phase = item.get("failure_phase")
+        red_output = item.get("red_output")
+        if red_output is None and "failure_summary" in item:
+            red_output = item.get("failure_summary")
         results.append(
             evaluate_c1_mutant_proof(
                 guarantee=str(item.get("guarantee") or ""),
@@ -411,8 +452,50 @@ def verify_c1_proof_file(path: str | Path) -> tuple[bool, list[dict]]:
                 head_mutant_rc=_require_int_rc(item, "head_mutant_rc"),
                 named_test_row=str(item.get("named_test_row") or ""),
                 failure_phase=phase if isinstance(phase, str) else "",
+                red_log_sha256=item.get("red_log_sha256"),
+                red_output=red_output,
+                mutant_id=item.get("mutant_id"),
+                mutant_diff=item.get("mutant_diff"),
             )
         )
+    # Multi-row L32/L53 duplicate-evidence / batched-log guard:
+    # When multiple C1 proof rows are submitted, every row MUST supply distinct non-empty
+    # red-log evidence (red_log_sha256 or red_output) and distinct mutant identifiers
+    # (mutant_id or mutant_diff) so copy-pasted/batched red logs cannot rubber-stamp multiple mutants.
+    if len(results) > 1:
+        seen_red_shas: dict[str, int] = {}
+        seen_mutants: dict[str, int] = {}
+        for idx, res in enumerate(results):
+            red_sha = res.get("red_log_sha256")
+            if not red_sha:
+                res["problems"].append(
+                    "multi-row C1 proof requires non-empty red_log_sha256 or red_output per mutant row"
+                )
+                res["passed"] = False
+            elif red_sha in seen_red_shas:
+                first_idx = seen_red_shas[red_sha]
+                res["problems"].append(
+                    f"duplicate red_log_sha256 {red_sha[:12]} also claimed by row {first_idx} "
+                    "(each mutant must carry its own distinct failing log)"
+                )
+                res["passed"] = False
+            else:
+                seen_red_shas[red_sha] = idx
+
+            mid = res.get("mutant_id")
+            if not mid:
+                res["problems"].append(
+                    "multi-row C1 proof requires non-empty mutant_id or mutant_diff per mutant row"
+                )
+                res["passed"] = False
+            elif mid in seen_mutants:
+                first_idx = seen_mutants[mid]
+                res["problems"].append(
+                    f"duplicate mutant identifier {mid!r} also claimed by row {first_idx}"
+                )
+                res["passed"] = False
+            else:
+                seen_mutants[mid] = idx
     return all(r["passed"] for r in results), results
 
 

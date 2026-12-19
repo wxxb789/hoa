@@ -2,7 +2,7 @@
 name: define-goal
 description: Break a direction into numbered goal-prompt files.
 metadata:
-  revision: "8"
+  revision: "9"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "preserve ambitious intent in numbered goal files, with clear near-term and provisional later outcomes, not implementation plans"
@@ -27,6 +27,8 @@ If the next outcome's boundaries, acceptance or test seam are still undecided, s
 `spec-convergence` first and consume its spec. Ambition and boundaries are two decisions; this skill
 owns the first.
 
+`define-goal` plus a concise Core Design document (`docs/core-design.md`, or the repo's convention) is the entry contract for **Full-Auto GDD** delivery. Quick fixes, subjective UI or taste tweaks, and exploratory edits without machine-checkable Done-when criteria belong in **Semi-Auto** interactive work (`spec-convergence` or direct edits), never a numbered goal queue.
+
 When a multi-goal series shares enduring invariants, architectural commitments, or anti-drift boundaries across goals, anchor them in one concise Core Design document (for example `docs/core-design.md`, or the project's convention) and link it from each goal file instead of repeating or drifting across files. If a multi-goal initiative needs cross-goal invariants and no Core Design document exists yet, work with the user to converge those core invariants (settling any undecided ones first; directly crystallizing ones the user or spec already established) and write the Core Design document alongside the goal series. Do not invent a design document when no cross-goal invariants exist or when revising a single self-contained goal.
 
 This skill writes goal documents. The receiving agent and harness own implementation planning, execution, timing, goal activation, and progress tracking. Do not execute the goals or build a scheduler or lifecycle mechanism.
@@ -41,7 +43,12 @@ Ask only about uncertainties that materially change the intended outcome, accept
 
 ## Size Goals For Feedback
 
-Use about **12 hours** as the default feedback window, unless the user supplies another: the time in which the receiving agent can finish a goal and show the evidence that verifies it. Scale this window and detail level to the target execution tier (cohesive outcome contracts for frontier models vs tighter bounded slices for fast worker pools). This is a goal-sizing guide, not an exact estimate, guaranteed deadline, minimum duration, or automatic stop. Completion still depends on the outcome and its evidence.
+Size each goal to the target execution tier (using about **12 hours** as the default feedback ceiling when unspecified, unless the user supplies another):
+
+- **`cohesive` (frontier SOTA tier, default when unspecified):** size each goal to one complete, cohesive vertical capability or subsystem seam so the receiving model designs deep modules holistically instead of stitching artificial micro-PRs. Keep `Core Design` lean (enduring invariants, public contracts, non-goals) and split only at genuine feedback, risk, or external-acceptance boundaries.
+- **`sliced` (fast / throughput worker tier):** size each goal to a narrow, independently verifiable slice (<= 1–2 hours of autonomous execution and 1–2 review rounds). Front-load exact contract pairs, negative/denial fixtures, and shape references, and isolate high-confinement, security, or dense concurrency work into its own slice.
+
+These tiers are capability-descriptive sizing guides — never hardcode vendor model IDs or harness flags inside goal files. They are not exact estimates, guaranteed deadlines, minimum durations, or automatic stops; completion still depends on the outcome and its evidence.
 
 Use one goal for a bounded, cohesive outcome. Split larger ambitions when the available context indicates a long gap without useful feedback, even when the goals are successive advances toward the same ultimate outcome. Do not invent scope or impose a standard release workflow to justify more goals. Keep separately desired outcomes identifiable rather than replacing them with a status-tracking meta-goal. Mutually exclusive outcomes are candidates for a choice, not successive commitments.
 
@@ -76,6 +83,7 @@ Resolve the destination in order: the user's path, an existing repository or wor
 Each file is a plain-language goal prompt with:
 
 - a standalone `Status:` line near the top (`Status: ready`, `Status: provisional — refine before activation`, `Status: draft — external acceptance; record when decided`, or `Status: superseded` when replaced) so humans and dispatch gates read readiness unambiguously;
+- an optional `Sizing:` metadata line directly under `Status:` (`Sizing: cohesive` or `Sizing: sliced`, purely capability-descriptive with zero harness or model flags) when the series targets a specific execution tier;
 - the intended advance, enough of the larger purpose to orient a fresh agent, and a link to the shared Core Design / spec when one governs the series;
 - its prerequisite, or that it has none;
 - only material scope, constraints, and assumptions;

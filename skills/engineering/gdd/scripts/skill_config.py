@@ -58,6 +58,13 @@ REPO_ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "spin-breaker": frozenset({"parking_bundle"}),
 }
 
+# Operator-only structured nested tables allowed in user `hoa/skills.*`
+# (never in repo `.hoa/skills.*`). Scalar extraction skips these tables so
+# domain readers (e.g. `gdd_wave2.load_operator_tiers`) can parse them directly.
+OPERATOR_STRUCTURED_TABLES: dict[str, frozenset[str]] = {
+    "gdd": frozenset({"tiers"}),
+}
+
 _ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 _SKILL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
@@ -350,11 +357,17 @@ def _parse_flat_yaml(text: str, path: Path) -> dict[str, str]:
     return values
 
 
-def _parse_sectioned_yaml(text: str, path: Path) -> dict[str, dict[str, str]]:
+def _parse_sectioned_yaml(
+    text: str, path: Path, *, allow_structured_tables: bool = False
+) -> dict[str, dict[str, str]]:
     """Parse 2-level YAML (`<skill>:\\n  <key>: <value>`) for `skills.yaml` / `skills.yml`."""
     sections: dict[str, dict[str, str]] = {}
+    structured_seen: dict[str, set[str]] = {}
     current_skill: str | None = None
     section_indent: int | None = None
+    skip_block_indent: int | None = None
+    skip_block_saw_child = False
+    skip_block_header: tuple[int, str, str] | None = None
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -365,6 +378,20 @@ def _parse_sectioned_yaml(text: str, path: Path) -> dict[str, dict[str, str]]:
         if "\t" in line[: len(line) - len(line.lstrip(" \t"))]:
             raise _line_error(path, number, "tabs are not supported for indentation; use spaces")
         indent = len(line) - len(line.lstrip(" "))
+        if skip_block_indent is not None:
+            if indent > skip_block_indent:
+                skip_block_saw_child = True
+                continue
+            if not skip_block_saw_child and skip_block_header is not None:
+                hdr_num, hdr_skill, hdr_key = skip_block_header
+                raise _line_error(
+                    path, hdr_num,
+                    f"missing value for {hdr_key!r} in section {hdr_skill!r}; "
+                    "nested mappings and empty values are not supported",
+                )
+            skip_block_indent = None
+            skip_block_saw_child = False
+            skip_block_header = None
         if indent == 0:
             if ":" not in line:
                 raise _line_error(path, number, "expected '<skill>:' section header")
@@ -381,6 +408,7 @@ def _parse_sectioned_yaml(text: str, path: Path) -> dict[str, dict[str, str]]:
             if skill in sections:
                 raise _line_error(path, number, f"duplicate skill section {skill!r}")
             sections[skill] = {}
+            structured_seen[skill] = set()
             current_skill = skill
             section_indent = None
             continue
@@ -400,15 +428,37 @@ def _parse_sectioned_yaml(text: str, path: Path) -> dict[str, dict[str, str]]:
         key = key.strip()
         if not _KEY.fullmatch(key):
             raise _line_error(path, number, f"invalid key {key!r}")
-        if key in sections[current_skill]:
+        if key in sections[current_skill] or key in structured_seen[current_skill]:
             raise _line_error(path, number, f"duplicate key {key!r} in section {current_skill!r}")
         raw_value = raw_value.strip()
-        if not raw_value:
+        structured_keys = (
+            OPERATOR_STRUCTURED_TABLES.get(current_skill, frozenset())
+            if allow_structured_tables
+            else frozenset()
+        )
+        if not raw_value or not _comment_stripped(raw_value).strip():
+            if key in structured_keys:
+                structured_seen[current_skill].add(key)
+                skip_block_indent = indent
+                skip_block_saw_child = False
+                skip_block_header = (number, current_skill, key)
+                continue
             raise _line_error(
                 path, number,
                 f"missing value for {key!r} in section {current_skill!r}; nested mappings and empty values are not supported",
             )
+        if key in structured_keys and raw_value.startswith("{"):
+            # Allow JSON/flow inline mapping for operator-structured tables (e.g. `tiers: {...}`).
+            structured_seen[current_skill].add(key)
+            continue
         sections[current_skill][key] = _scalar(raw_value, path, number)
+    if skip_block_indent is not None and not skip_block_saw_child and skip_block_header is not None:
+        hdr_num, hdr_skill, hdr_key = skip_block_header
+        raise _line_error(
+            path, hdr_num,
+            f"missing value for {hdr_key!r} in section {hdr_skill!r}; "
+            "nested mappings and empty values are not supported",
+        )
     return sections
 
 
@@ -469,7 +519,9 @@ def read_config(path: Path) -> dict[str, str]:
     return values
 
 
-def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
+def read_skills_config(
+    path: Path, *, allow_structured_tables: bool = False
+) -> dict[str, dict[str, str]]:
     """Parse a sectioned `skills.{toml,json,yaml,yml}` file. Missing file -> `{}`."""
     if not os.path.lexists(path):
         return {}
@@ -480,7 +532,7 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
     elif ext == ".json":
         raw = _parse_json_object(text, path)
     elif ext in (".yaml", ".yml"):
-        return _parse_sectioned_yaml(text, path)
+        return _parse_sectioned_yaml(text, path, allow_structured_tables=allow_structured_tables)
     else:
         raise ConfigError(
             f"{path}: unsupported config extension {ext!r} "
@@ -495,6 +547,11 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
             raise ConfigError(
                 f"{path}: section {skill!r} must be a table/object mapping keys to values"
             )
+        structured_keys = (
+            OPERATOR_STRUCTURED_TABLES.get(skill, frozenset())
+            if allow_structured_tables
+            else frozenset()
+        )
         entries: dict[str, str] = {}
         for key, val in section.items():
             if not isinstance(key, str) or not _KEY.fullmatch(key):
@@ -502,6 +559,8 @@ def read_skills_config(path: Path) -> dict[str, dict[str, str]]:
             if val is None:
                 raise ConfigError(f"{path}: null value is not supported for {skill}.{key}")
             if isinstance(val, dict):
+                if key in structured_keys:
+                    continue
                 raise ConfigError(f"{path}: nested mapping is not supported for {skill}.{key}")
             entries[key] = _stringify_value(val, path, f"{skill}.{key}")
         sections[skill] = entries
@@ -628,7 +687,7 @@ def explain(
 
     user_cfg = find_stem_file(hoa_config_dir(root=root, env=environ), SKILLS_STEM)
     if user_cfg is not None:
-        sections = read_skills_config(user_cfg)
+        sections = read_skills_config(user_cfg, allow_structured_tables=True)
         section = sections.get(skill)
         if section is not None:
             hit, val = lookup_section_key(section, skill, key, path=user_cfg)

@@ -4,6 +4,12 @@ from agent_run import Route, flags
 
 def fold_copilot(acc, event):
     kind, data = event.get("type"), event.get("data") or {}
+    for src in (event, data):
+        if isinstance(src, dict):
+            if isinstance(src.get("model"), str) and src["model"].strip():
+                acc["observed_model"] = src["model"].strip()
+            if isinstance(src.get("provider"), str) and src["provider"].strip():
+                acc["observed_provider"] = src["provider"].strip()
     if kind in ("session.start", "session.resume"):
         acc["session_id"] = data.get("sessionId") or acc["session_id"]
     elif kind == "assistant.message":

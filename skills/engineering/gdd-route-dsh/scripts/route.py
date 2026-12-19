@@ -6,6 +6,10 @@ from agent_run import Route, die
 
 def fold_dsh(acc, event):
     kind = event.get("type")
+    if isinstance(event.get("model"), str) and event["model"].strip():
+        acc["observed_model"] = event["model"].strip()
+    if isinstance(event.get("provider"), str) and event["provider"].strip():
+        acc["observed_provider"] = event["provider"].strip()
     if kind == "session":
         acc["session_id"] = event.get("sessionId") or acc["session_id"]
     elif kind == "tool_call":

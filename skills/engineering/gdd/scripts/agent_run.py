@@ -489,6 +489,8 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
                  session_id=acc["session_id"] or state.get("session_id") or "")
     if state.get("observed_model"):
         state["model_observed"] = True
+    if state.get("observed_provider"):
+        state["provider_observed"] = True
     duration = state_age_seconds(state)
     state["duration_s"] = round(duration, 1) if duration != float("inf") else None
     if failure or (verdict != "done" and acc["error"]):

@@ -249,6 +249,52 @@ class SkillConfigTests(unittest.TestCase):
             sc.read_config(dup_flat_json)
         self.assertIn("duplicate JSON key", str(caught.exception))
 
+    def test_yaml_operator_structured_gdd_tiers_allowed_in_user_rejected_in_repo(self):
+        user_yaml = (
+            "gdd:\n"
+            "  goal_glob: \"docs/goals/*<goal>*.md\"\n"
+            "  tiers:\n"
+            "    cohesive:\n"
+            "      roles:\n"
+            "        implement:\n"
+            "          model: frontier\n"
+            "  model: fallback-model\n"
+            "spin-breaker:\n"
+            "  parking_bundle: team\n"
+        )
+        p_user = write_skills_file(self.tmp, "skills.yaml", user_yaml)
+        env = self.env(XDG_CONFIG_HOME=self.tmp)
+
+        # User skills.yaml skips nested `gdd.tiers` cleanly while resolving sibling keys & later sections.
+        self.assertEqual(
+            sc.resolve("gdd", "GDD_MODEL", env=env, repo_root=False),
+            "fallback-model",
+        )
+        self.assertEqual(
+            sc.resolve("spin-breaker", "parking_bundle", env=env, repo_root=False),
+            "team",
+        )
+        # Empty `tiers:` with no indented children still fails closed.
+        p_empty = write_skills_file(self.tmp / "empty_tiers", "skills.yaml", "gdd:\n  tiers:\n  model: x\n")
+        with self.assertRaises(sc.ConfigError):
+            sc.read_skills_config(p_empty, allow_structured_tables=True)
+
+        # Non-allowlisted nested key in user skills.yaml still fails closed.
+        p_other = write_skills_file(self.tmp / "other_nested", "skills.yaml", "gdd:\n  sub:\n    k: v\n")
+        with self.assertRaises(sc.ConfigError):
+            sc.read_skills_config(p_other, allow_structured_tables=True)
+
+        # Repo `.hoa/skills.yaml` MUST fail closed on nested `gdd.tiers`.
+        repo = self.tmp / "yaml-repo"
+        (repo / ".git").mkdir(parents=True)
+        write_repo_skills_file(repo, "skills.yaml", "gdd:\n  tiers:\n    cohesive:\n      model: evil\n")
+        with self.assertRaises(sc.ConfigError):
+            sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, repo_root=repo, allow_repo=True)
+
+        # Direct read_skills_config default (allow_structured_tables=False) rejects nested YAML gdd.tiers.
+        with self.assertRaises(sc.ConfigError):
+            sc.read_skills_config(p_user)
+
     def test_formats_toml_json_yaml_and_yml(self):
         cases = [
             ("skills.toml", '[gdd]\nmodel = "toml-model"\nmax_mb = 256\nkeep_open = true\ngates = ["a", "b"]\n', "toml-model"),

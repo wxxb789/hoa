@@ -10,6 +10,12 @@ Before any agent run, the increment must be dispatchable. Six clauses, all requi
 6. **Mergeable alone** — the PR is safe to merge by itself; no unmerged sibling is required.
 
 Scale rule: one goal ≈ one agent run (≤12 h) ≈ one PR. If a goal needs two PRs, it was two goals.
+Full-Auto gate: GDD requires written `Goals` (`define-goal`) + `Core Design` (`docs/core-design.md`
+or repo convention) and machine-checkable Done-when criteria. Simple fixes, interactive tweaks, and
+subjective polish belong in Semi-Auto, never GDD. Match goal sizing to the intended execution tier:
+`Sizing: cohesive` (complete vertical capability/subsystem for frontier models) or `Sizing: sliced`
+(narrow 1–2h contract-pinned slice for fast worker pools), never hardcoding vendor model IDs in
+tracked goal contracts.
 If the contract fails any clause, fix the contract — do not dispatch and hope.
 
 ## Protocol boundary

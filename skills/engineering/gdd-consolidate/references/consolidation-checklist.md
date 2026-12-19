@@ -1,0 +1,41 @@
+# Post-Batch Consolidation Checklist
+
+Use these four buckets during Phase 1 triage of `gdd-consolidate` after running `scripts/batch_audit.py`.
+Keep every accepted item behavior-preserving unless the human explicitly approves a contract change.
+
+## 1. Deepen Shallow Modules & Collapse Cross-Goal Duplication
+
+- **Split > 1,000 LOC files along deep-module seams:** pull out cohesive sub-responsibilities with
+  narrow interfaces instead of creating pass-through forwarding wrappers.
+- **Unify cross-goal helpers:** when 3+ goals modified the same file or copied similar parsing,
+  normalization, or path-resolution helpers across modules, collapse them to one canonical producer.
+- **Eliminate competing representations:** keep one authoritative schema/data model per domain concept
+  and migrate all callers cleanly (no compatibility shims or alias layers).
+
+## 2. Prune AI Slop, Defensive Bloat & Excuse Comments
+
+- **Delete impossible-state checks & speculative knobs:** remove redundant validation for invariants
+  already enforced at the boundary, single-caller wrapper classes, and unused config flags.
+- **Prove dead code mechanically:** require zero-caller reference search or coverage/instrumentation
+  evidence before deleting branches or helpers — never delete a guard on intuition alone.
+- **Apply the comment ratchet:** delete restating comments, narrative change logs, and excuse
+  comments (`# keep for now`, `# just in case`, `# workaround for ...` without an active upstream
+  link). Keep only concise "why" invariants that code and types cannot express.
+
+## 3. Compress & Harden Test Debt (C1 Mutation Safety)
+
+- **Table-drive duplicated goal tests:** collapse repeated copy-pasted test setups into compact
+  parameterized / table-driven cases while keeping failure messages specific to the failing row.
+- **Prove zero assertion weakening (C1):** whenever existing assertions or fixture rows are removed
+  or restructured, run `probe_mandate.py --base <base> --head HEAD` and verify with `--verify-c1`
+  that each distinct predicate mutant still turns a named test row red with its own unique red log.
+- **Isolate slow or coupled fixtures:** replace redundant subprocess/disk setups with shared hermetic
+  fixtures where behavior is unchanged.
+
+## 4. Reconcile Core Design & Promote Repeat Defects to `.harness/`
+
+- **Update `docs/core-design.md` (and `AGENTS.md` if needed):** document newly added public modules
+  and settled invariants, repair any broken relative Markdown links, and remove obsolete notes.
+- **Encode repeat defects in code:** when the same bug class recurred across multiple goals in the
+  batch, add one mechanical `.harness/` lint, parser, or AST check and delete the prose rule it
+  replaces.
