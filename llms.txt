@@ -1,0 +1,60 @@
+# HOA — Agent Skills & Goal-Driven Delivery
+
+> Open, harness-agnostic catalog of engineering, research, and goal-driven delivery (GDD) skills with C++ zero-overhead opt-in packs and falsifiable CI verification.
+
+## Core Guides
+
+- [README](https://raw.githubusercontent.com/wxxb789/hoa/main/README.md): Repository overview, Semi-Auto vs Full-Auto GDD modes, 30-second harness installs, and empirical evidence
+- [Development Paradigm](https://raw.githubusercontent.com/wxxb789/hoa/main/docs/development-paradigm.md): Semi-Auto daily workflow, Full-Auto two-rhythm GDD execution, and workspace path taxonomy
+- [Goal-Driven Delivery (GDD)](https://raw.githubusercontent.com/wxxb789/hoa/main/docs/gdd.md): Local-first headless GDD protocol, model-tier sizing, agent routes, and opt-in orchestrator adapters
+- [Curated External Skill Packs](https://raw.githubusercontent.com/wxxb789/hoa/main/catalog/external-skills.yaml): Declarative manifest of curated external skills (ce-*, mattpocock/skills, pstack) managed by `hoa deps`
+- [Evaluation Evidence](https://raw.githubusercontent.com/wxxb789/hoa/main/evals/results/RESULTS.md): Necessity evaluation methodology, routing distinctiveness results, and reproducible commands
+
+## Curated Skills
+
+### Engineering
+
+- [delegated-work-acceptance](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/delegated-work-acceptance/SKILL.md): verify delegated work against artifacts and write scope; route rejected or out-of-scope fixes to their owner
+- [dotnet-repo-workflow](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/dotnet-repo-workflow/SKILL.md): run the repo's own .NET gates, verify locked NuGet restore, and diagnose missing Roslyn compilation references
+- [gdd](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/gdd/SKILL.md): deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping
+- [gdd-consolidate](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/gdd-consolidate/SKILL.md): post-batch human-steered architectural deepening, anti-rot sweep, and Core Design reconciliation after GDD goals land
+- [gdd-route-omp](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/gdd-route-omp/SKILL.md): detached runner for long `omp -p` runs; polled completion, session-id recovery (requires skill `gdd`)
+- [git-auto-sync-pipelines](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/git-auto-sync-pipelines/SKILL.md): scheduled commit/push for hand-edited repos: ordered gates, allowlist and size caps, staged secret scan, heartbeat and deduped alerts
+- [harness-engineering](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/harness-engineering/SKILL.md): restructure and design harness scripts: self-containment, obligations bound to owner decisions, pure checks plus one thin runner, net-negative line budget
+- [inference-speed-attribution](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/inference-speed-attribution/SKILL.md): normalize LLM workloads before comparing latency, separate prefill from decode, account for reasoning tokens, and attribute contention with a concurrency control
+- [measurement-campaign-evidence](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/measurement-campaign-evidence/SKILL.md): bind the candidate, measure serially, keep one report set, never let a comparator fake a latency
+- [mechanical-gate-design](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/mechanical-gate-design/SKILL.md): design fail-closed gates that reject degenerate inputs: empty sets, pagination, resolved refs, bound verdicts, pure guards, structural pins
+- [package-release-verification](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/package-release-verification/SKILL.md): changelog → gate-on-the-same-commit → dispatch → per-version registry check → approved cleanup
+- [privileged-host-handoff](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/privileged-host-handoff/SKILL.md): probe the host, pin what runs, hand over self-contained gated blocks, dry run before execute, read the paste as evidence
+- [secret-leak-audit](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/secret-leak-audit/SKILL.md): find, classify, redact, and re-verify leaked credentials across working trees, git history, remotes, and SQLite log stores without leaking values or breaking operational auth stores
+- [tmux-agent-control](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/tmux-agent-control/SKILL.md): drive a live TUI agent in tmux: find the pane, prove idle, send one complete instruction
+- [upstream-tree-carry](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/upstream-tree-carry/SKILL.md): vendor and carry a verbatim upstream tree at a pin with a generated byte-parity ledger, named deviations, non-drifting boundary, and upstream-portability gate
+- [verification-probes](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/verification-probes/SKILL.md): verify claims with controlled hermetic probes: stub external world, shadow dependencies, negative-proof tests, prove restores and teardown
+- [web-performance-attribution](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/engineering/web-performance-attribution/SKILL.md): attribute browser and static-site latency with one clock per claim, layer decomposition (transfer/engine/page), cost curves, and served-artifact checks
+
+### Productivity
+
+- [agent-harness-settings-parity](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/productivity/agent-harness-settings-parity/SKILL.md): hold one policy across every coding harness despite different config files, knob names and units
+- [agent-operating-contract-evolution](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/productivity/agent-operating-contract-evolution/SKILL.md): evolve an agent's identity file and operating protocol by layer, with coverage markers, behavioral evals, and load-scope probes
+- [contract-bound-deliverables](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/productivity/contract-bound-deliverables/SKILL.md): meet a measurable brief: freeze the evidence packet, draft in parallel, assemble to the number, verify with the contract's own metric
+- [define-goal](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/productivity/define-goal/SKILL.md): preserve ambitious intent in numbered goal files, with clear near-term and provisional later outcomes, not implementation plans
+- [reverse-alignment-loop](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/productivity/reverse-alignment-loop/SKILL.md): checkpoint reverse-alignment loop on verifiable increments: surface AI decisions, implicit assumptions and unasked hardening, orient unfamiliar mechanisms, probe one question per round, and log comprehension debt plus overridden assumptions
+- [review-revision-candidates](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/productivity/review-revision-candidates/SKILL.md): run a rejected candidate's revision round: the numbered list is the whole change set
+- [spec-convergence](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/productivity/spec-convergence/SKILL.md): converge an unclear request into a confirmed spec: one root concern per round, a capped number of questions per round, every question backed by the fact that makes it real, explicit shared-understanding confirmation before writing
+
+### Research & Writing
+
+- [evidence-backed-analytical-writing](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/research-writing/evidence-backed-analytical-writing/SKILL.md): evidence map plus a claim → evidence → mechanism → limitation spine for Chinese analytical reports; recency window, status ladder, negative findings
+- [evidence-boundary-discipline](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/research-writing/evidence-boundary-discipline/SKILL.md): state only what a dated source supports: tense to dateline, provenance-label parity, absence never escalates
+- [ghc-search](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/research-writing/ghc-search/SKILL.md): web and X/Twitter search via a local ghc-proxy Responses API; answer plus deduped sources
+- [llm-corpus-structuring](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/research-writing/llm-corpus-structuring/SKILL.md): turn scanned/OCR corpora into verified structured JSON: structure pass first, one call per unit, anchored verbatim evidence, mechanical importer validation
+- [report-claim-audit](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/research-writing/report-claim-audit/SKILL.md): audit report claims and omissions or close out a milestone against its task inventory, release, and actual deployment pin
+- [research-stream-consolidation](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/research-writing/research-stream-consolidation/SKILL.md): merge overlapping research streams into one project and repair the records that bound the old paths
+- [writing](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/research-writing/writing/SKILL.md): draft and verify publishable prose for its audience and channel; use style measurements as diagnostics, not quotas
+
+### Skill Authoring
+
+- [hoa-skill-create](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/skill-authoring/hoa-skill-create/SKILL.md): directly create, evolve or compose a defined skill with focused, risk-scaled validation
+- [hoa-skill-curate](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/skill-authoring/hoa-skill-curate/SKILL.md): trace installer provenance, separate content drift from upstream activity, and execute only owner-confirmed library changes
+- [hoa-skill-port](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/skill-authoring/hoa-skill-port/SKILL.md): make a shared repo canonical for a private skill: externalize environment values, verify destination gates, and separate live swap from publication
+- [hoa-skill-review](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/skill-authoring/hoa-skill-review/SKILL.md): review skill behavior and changes against consumer evidence without editing the target

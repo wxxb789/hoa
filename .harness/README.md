@@ -30,7 +30,7 @@ All Python runtime and harness dependencies live in one place: root `pyproject.t
 - `.harness/shared/` — canonical vendored sources copied into skills by `.harness/vendor_shared.py`
 - `.harness/tests/` — harness self-tests (runner, real-YAML CI parity, wheel exclusion proof, lockfile hygiene)
 - `.harness/waivers/` — committed exceptions (empty by default)
-- `.harness/{generate_index.py,vendor_shared.py,version.py}` — catalog/vendoring/revision tooling
+- `.harness/{generate_index.py,generate_manifests.py,vendor_shared.py,version.py}` — catalog/manifest/vendoring/revision tooling
 
 ## Statuses & Exit Codes
 

@@ -1,0 +1,17 @@
+{
+  "name": "hoa",
+  "owner": {
+    "name": "wxxb789"
+  },
+  "metadata": {
+    "description": "HOA curated agent skills marketplace for Cursor.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "hoa",
+      "source": "./",
+      "description": "Portable engineering, research, and goal-driven delivery (GDD) skills for coding agents with C++ zero-overhead opt-in packs."
+    }
+  ]
+}

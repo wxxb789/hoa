@@ -99,7 +99,9 @@ English skill note falls back to the first sentence of its description, and a
 missing Chinese note falls back to English.
 
 After editing metadata, run `uv run --locked python .harness/generate_index.py` to
-regenerate [both indexes](../index.md). Do not edit them or other
+regenerate [both indexes](../index.md), and `uv run --locked python .harness/generate_manifests.py`
+to regenerate the multi-harness plugin manifests, root `package.json`, `.opencode/INSTALL.md`,
+and [`llms.txt`](../llms.txt). Do not edit them or other
 [generated files](../rules/generated-means-generated.md) by hand.
 
 ## What CI runs
