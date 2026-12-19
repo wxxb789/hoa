@@ -105,7 +105,7 @@ def _parse_structured_file(path: Path) -> dict[str, Any]:
     """Parse a TOML, JSON, or YAML profile/config file using real parsers."""
     suffix = path.suffix.lower()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise SpecComposeError(f"{path}: cannot read UTF-8 file: {exc}") from exc
 
@@ -142,16 +142,16 @@ def _extract_profile_table(
 ) -> dict[str, tuple[str, ...]]:
     """Extract normalized profile -> tuple[module_name, ...] mapping."""
     raw_profiles: Any
-    if (
-        "spec" in data
-        and isinstance(data["spec"], Mapping)
-        and "profiles" in data["spec"]
-    ):
-        raw_profiles = data["spec"]["profiles"]
-    elif "profiles" in data and isinstance(data["profiles"], Mapping):
+    if "spec" in data:
+        spec_section = data["spec"]
+        if not isinstance(spec_section, Mapping):
+            raise SpecComposeError(f"{source}: 'spec' section must be a mapping.")
+        if "profiles" in spec_section:
+            raw_profiles = spec_section["profiles"]
+        else:
+            raw_profiles = {}
+    elif "profiles" in data:
         raw_profiles = data["profiles"]
-    elif "spec" in data and isinstance(data["spec"], Mapping):
-        raw_profiles = {}
     else:
         # Plain profile file mapping profile_name -> list[str]
         raw_profiles = data
@@ -203,9 +203,11 @@ def load_profiles(
     if skills_path is None:
         return {}
     data = _parse_structured_file(skills_path)
+    if "spec" not in data:
+        return {}
     spec_section = data.get("spec")
     if not isinstance(spec_section, Mapping):
-        return {}
+        raise SpecComposeError(f"{skills_path}: 'spec' section must be a mapping.")
     if "profiles" not in spec_section:
         return {}
     return _extract_profile_table({"profiles": spec_section["profiles"]}, skills_path)
@@ -401,7 +403,7 @@ def _read_stack_sections(
     base_path = base_dir / f"{canonical}.md"
     if base_path.is_file():
         sections.append(
-            _normalize_lf(base_path.read_text(encoding="utf-8")).strip("\n")
+            _normalize_lf(base_path.read_text(encoding="utf-8-sig")).strip("\n")
         )
 
     candidate_stems = _stack_candidate_names(canonical)
@@ -412,7 +414,9 @@ def _read_stack_sections(
             for suffix in (".md", ".local.md"):
                 path = extra_dir / f"{stem}{suffix}"
                 if path.is_file():
-                    text = _normalize_lf(path.read_text(encoding="utf-8")).strip("\n")
+                    text = _normalize_lf(path.read_text(encoding="utf-8-sig")).strip(
+                        "\n"
+                    )
                     if text:
                         sections.append(text)
 
@@ -456,7 +460,7 @@ def render_stable_prefix(
     blocks: list[str] = []
     for name in module_names:
         path = _locate_module_file(name, module_dirs)
-        content = _normalize_lf(path.read_text(encoding="utf-8")).strip("\n")
+        content = _normalize_lf(path.read_text(encoding="utf-8-sig")).strip("\n")
         blocks.append(f"<!-- hoa:module={name} -->\n{content}")
 
     base_stacks = bundled_stacks_dir() if stacks_dir is None else stacks_dir

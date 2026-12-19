@@ -70,17 +70,36 @@ raising each `metadata.revision` the gate names above the rebased base.
 
 ## Submit and confirm landing
 
-- **Auto:** The script reads `allow_auto_merge` on the target repo and looks for required status
-  checks on the actual PR base, in active rulesets or classic protection. If both are confirmed,
-  it delegates the CI clause to GitHub (required checks only) and still enforces items 2–4.
-  After those pass, it runs `gh pr merge <N> --auto --squash --match-head-commit <sha>` with
-  the full `headRefOid` read from GitHub by `gh pr view`, not a typed or abbreviated SHA.
-  Branch deletion is left to the repository setting. If submission fails, stop and inspect the
-  PR; never treat it as permission to merge manually.
+- **Auto:** The script reads `allow_auto_merge` on the target repo and confirms **both** required
+  status checks **and** required review-thread resolution (`required_review_thread_resolution: true`
+  in branch rulesets, or `required_conversation_resolution.enabled: true` in classic branch
+  protection) on the actual PR base. If all three are confirmed, it delegates the CI clause to
+  GitHub (required checks only) and still enforces items 2–4. After those pass, it runs
+  `gh pr merge <N> --auto --squash --match-head-commit <sha>` with the full `headRefOid` read from
+  GitHub by `gh pr view`, not a typed or abbreviated SHA. Branch deletion is left to the repository
+  setting. If submission fails, stop and inspect the PR; never treat it as permission to merge
+  manually.
 - **Manual:** If capability is absent or unreadable, the same invocation runs the existing manual
   gate. On `MERGE-OK` (or the explicit no-CI exception above), recheck that
   `gh pr view <N> --json headRefOid` still equals the verified head, then run
   `gh pr merge <N> --squash --delete-branch --match-head-commit <full-sha>`.
+
+### Single-query PR status snapshot (`scripts/pr-status.py`) & billing-blocked CI override
+
+- **PR status snapshot:** Run `uv run <gdd-skill>/scripts/pr-status.py <owner/repo#N> [--table]`
+  (or `--repo <owner/repo> --pr <N>`) for a single GraphQL read of PR state, `mergeable`,
+  `headRefOid`, check-run/status rollup, and unresolved review threads. By default `comments` are
+  not fetched and no bot fields are emitted (zero overhead); pass `--bot-login <login>` only when
+  you also want to inspect a review bot's comment state / quota-limit notice.
+- **Opt-in `--billing-blocked-local-verified`:** On the manual path of `pr-merge-check.py`, pass
+  `--billing-blocked-local-verified` **only** when GitHub Actions rejects jobs before startup due
+  to account billing or spending limits and local gates have already passed on that exact commit.
+  It requires `--verified-head <40-hex>` matching `headRefOid`, `--gates-rc 0`, zero pending
+  checks, zero non-passing `StatusContext` entries, exact count parity with failing check-runs, and
+  structured GitHub API proof that every non-passing check-run on `head` belongs to
+  `github-actions`, ran `<= 15s` with `runner_id in {None, 0}` and empty `steps`, and carries only
+  platform annotations (`.github`/empty) with an explicit billing/spending-limit message. Any real
+  test/code failure, `startup_failure`, pending run, or non-Actions failure stays blocked.
 
 On `MERGE-QUEUED`, record the PR, full verified head, and target branch in the ledger before waiting:
 

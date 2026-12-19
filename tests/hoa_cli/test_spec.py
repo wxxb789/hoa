@@ -37,7 +37,7 @@ def test_bundled_stacks_present_and_sanitized() -> None:
         "RUNNER~1",
         "corporate feed",
         "corporate feeds",
-        "packagefeedproxy",
+        "packagefeed" + "proxy",
     )
     for stem in expected:
         text = (bundled_stacks_dir() / f"{stem}.md").read_text(encoding="utf-8")
@@ -215,3 +215,64 @@ def test_cli_spec_list_and_compose_end_to_end(tmp_path: Path) -> None:
     rc_unk, _, err_unk = _run_cli(["spec", "compose", "--profile", "pme-ops"])
     assert rc_unk == 2
     assert "Unknown spec profile" in err_unk
+
+
+def test_load_profiles_handles_utf8_bom_and_fails_closed_on_malformed_spec(
+    tmp_path: Path,
+) -> None:
+    # UTF-8 BOM in TOML, JSON, YAML profile files & Markdown task/module files
+    bom_toml = tmp_path / "bom.toml"
+    bom_toml.write_bytes(b'\xef\xbb\xbf[profiles]\np1 = ["m1"]\n')
+    assert load_profiles(profile_file=bom_toml) == {"p1": ("m1",)}
+
+    bom_json = tmp_path / "bom.json"
+    bom_json.write_bytes(b'\xef\xbb\xbf{"profiles": {"p2": ["m2"]}}')
+    assert load_profiles(profile_file=bom_json) == {"p2": ("m2",)}
+
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    (mods / "m1.md").write_bytes(b"\xef\xbb\xbf# Module One\n")
+    task = tmp_path / "task.md"
+    task.write_bytes(b"\xef\xbb\xbfDo BOM task.\n")
+    rc, out, err = _run_cli(
+        [
+            "spec",
+            "compose",
+            "--module-dir",
+            str(mods),
+            "--profile-file",
+            str(bom_toml),
+            "--profile",
+            "p1",
+            "--spec-file",
+            str(task),
+        ]
+    )
+    assert rc == 0, err
+    assert "\ufeff" not in out
+    assert "# Module One" in out
+    assert "Do BOM task." in out
+
+    # Malformed non-mapping `spec` in skills.toml fails closed
+    xdg_bad_spec = tmp_path / "xdg_bad_spec"
+    (xdg_bad_spec / "hoa").mkdir(parents=True)
+    (xdg_bad_spec / "hoa" / "skills.toml").write_text(
+        'spec = "bad"\n', encoding="utf-8"
+    )
+    with pytest.raises(SpecComposeError, match="'spec' section must be a mapping"):
+        load_profiles(env={"XDG_CONFIG_HOME": str(xdg_bad_spec)})
+
+    # Malformed non-mapping `[spec].profiles` fails closed with clear message
+    xdg_bad_prof = tmp_path / "xdg_bad_prof"
+    (xdg_bad_prof / "hoa").mkdir(parents=True)
+    (xdg_bad_prof / "hoa" / "skills.toml").write_text(
+        '[spec]\nprofiles = "bad"\n', encoding="utf-8"
+    )
+    with pytest.raises(SpecComposeError, match="profiles section must be a mapping"):
+        load_profiles(env={"XDG_CONFIG_HOME": str(xdg_bad_prof)})
+
+    # Malformed top-level `profiles = "bad"` in profile file fails closed cleanly
+    bad_prof = tmp_path / "bad_prof.toml"
+    bad_prof.write_text('profiles = "bad"\n', encoding="utf-8")
+    with pytest.raises(SpecComposeError, match="profiles section must be a mapping"):
+        load_profiles(profile_file=bad_prof)

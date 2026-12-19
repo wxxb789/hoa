@@ -160,7 +160,7 @@ class PrStatusTests(unittest.TestCase):
     def test_main_cli_json_and_table(self) -> None:
         payload = _sample_graphql_payload()
         fake = SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
-        with patch.object(PR_STATUS.gdd_process, "run", return_value=fake):
+        with patch.object(PR_STATUS.gdd_process, "run", return_value=fake) as mock_run:
             out = io.StringIO()
             with redirect_stdout(out):
                 rc = PR_STATUS.main(["octo/repo#12"])
@@ -168,12 +168,17 @@ class PrStatusTests(unittest.TestCase):
             parsed = json.loads(out.getvalue())
             self.assertEqual(parsed["state"], "OPEN")
             self.assertNotIn("botReview", parsed)
+            # Without --bot-login, includeComments must be false (zero wire comment fetch)
+            called_cmd = mock_run.call_args[0][0]
+            self.assertIn("includeComments=false", called_cmd)
 
             out2 = io.StringIO()
             with redirect_stdout(out2):
-                rc2 = PR_STATUS.main(["--repo", "octo/repo", "--pr", "12", "--table"])
+                rc2 = PR_STATUS.main(["--repo", "octo/repo", "--pr", "12", "--bot-login", "review-bot", "--table"])
             self.assertEqual(rc2, 0)
             self.assertIn("Threads:   1 unresolved", out2.getvalue())
+            called_cmd2 = mock_run.call_args[0][0]
+            self.assertIn("includeComments=true", called_cmd2)
 
 
 class PrMergeCheckSafeguardTests(unittest.TestCase):
@@ -293,6 +298,157 @@ class PrMergeCheckSafeguardTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertEqual(detail, "checks pending")
+
+    def test_billing_blocked_rejects_missing_app_and_reversed_timestamps(self) -> None:
+        valid_ann = [
+            {
+                "path": ".github",
+                "message": "The job was not started because recent account payments have failed.",
+            }
+        ]
+        valid_job = {"runner_id": 0, "steps": []}
+
+        # Missing/null app or null slug must fail closed
+        for bad_app in (None, {}, {"slug": None}, {"slug": "other-ci"}):
+            run = {
+                "id": 102,
+                "app": bad_app,
+                "started_at": "2026-12-01T10:00:00+00:00",
+                "completed_at": "2026-12-01T10:00:04+00:00",
+            }
+            ok, detail = PR_MERGE.is_billing_blocked_run(run, valid_ann, valid_job)
+            self.assertFalse(ok, f"expected reject for app={bad_app!r}")
+            self.assertIn("non-Actions check app", detail)
+
+        # Reversed timestamps (completed_at < started_at) must fail closed
+        reversed_run = {
+            "id": 103,
+            "app": {"slug": "github-actions"},
+            "started_at": "2026-12-01T10:00:10+00:00",
+            "completed_at": "2026-12-01T10:00:05+00:00",
+        }
+        ok, detail = PR_MERGE.is_billing_blocked_run(reversed_run, valid_ann, valid_job)
+        self.assertFalse(ok)
+        self.assertIn("timestamps", detail)
+
+    def test_verify_billing_blocked_ci_blocks_status_context_startup_failure_and_paginated_annotations(self) -> None:
+        head = "a" * 40
+        billing_run = {
+            "id": 1001,
+            "name": "test",
+            "status": "completed",
+            "conclusion": "failure",
+            "app": {"slug": "github-actions"},
+            "started_at": "2026-12-01T10:00:00+00:00",
+            "completed_at": "2026-12-01T10:00:03+00:00",
+        }
+        billing_ann = [
+            {
+                "path": ".github",
+                "message": "The job was not started because recent account payments have failed.",
+            }
+        ]
+        billing_job = {"runner_id": 0, "steps": []}
+
+        def run_with_mocks(statuses, check_runs, annotations_pages, checks_summary):
+            def fake_sh(cmd, cwd=None):
+                joined = " ".join(cmd)
+                if f"/commits/{head}/status" in joined:
+                    return json.dumps([{"statuses": statuses}])
+                if f"/commits/{head}/check-runs" in joined:
+                    return json.dumps([{"check_runs": check_runs}])
+                if "/annotations" in joined:
+                    self.assertIn("--paginate", cmd)
+                    self.assertIn("--slurp", cmd)
+                    return json.dumps(annotations_pages)
+                raise AssertionError(f"unexpected sh: {cmd}")
+
+            def fake_sh_raw(cmd, cwd=None):
+                if "/actions/jobs/" in " ".join(cmd):
+                    return 0, json.dumps(billing_job), ""
+                raise AssertionError(f"unexpected sh_raw: {cmd}")
+
+            with patch.object(PR_MERGE, "sh", side_effect=fake_sh), patch.object(
+                PR_MERGE, "sh_raw", side_effect=fake_sh_raw
+            ):
+                return PR_MERGE.verify_billing_blocked_ci(
+                    "o", "r", head, ".", checks_summary, head_verified=True, gates_rc=0
+                )
+
+        # 1. Failing external StatusContext + 1 billing-blocked check-run -> BLOCKED
+        ok, detail = run_with_mocks(
+            statuses=[{"context": "external-ci", "state": "failure"}],
+            check_runs=[billing_run],
+            annotations_pages=[billing_ann],
+            checks_summary={"total": 2, "ok": 0, "pending": 0, "failing": 2},
+        )
+        self.assertFalse(ok)
+        self.assertIn("StatusContext", detail)
+
+        # 2. startup_failure check-run alongside billing-blocked check-run -> BLOCKED
+        startup_fail = dict(billing_run, id=1002, name="lint", conclusion="startup_failure")
+        ok, detail = run_with_mocks(
+            statuses=[],
+            check_runs=[billing_run, startup_fail],
+            annotations_pages=[[{"path": ".github", "message": "Invalid workflow file"}]],
+            checks_summary={"total": 2, "ok": 0, "pending": 0, "failing": 2},
+        )
+        self.assertFalse(ok)
+
+        # 3. Non-completed check-run on head -> BLOCKED
+        in_progress = dict(billing_run, id=1003, name="build", status="in_progress", conclusion=None)
+        ok, detail = run_with_mocks(
+            statuses=[],
+            check_runs=[billing_run, in_progress],
+            annotations_pages=[billing_ann],
+            checks_summary={"total": 2, "ok": 0, "pending": 0, "failing": 1},
+        )
+        self.assertFalse(ok)
+        self.assertIn("not completed", detail)
+
+        # 4. Count mismatch (check-runs=1 vs rollup failing=2) -> BLOCKED
+        ok, detail = run_with_mocks(
+            statuses=[],
+            check_runs=[billing_run],
+            annotations_pages=[billing_ann],
+            checks_summary={"total": 2, "ok": 0, "pending": 0, "failing": 2},
+        )
+        self.assertFalse(ok)
+        self.assertIn("count mismatch", detail)
+
+        # 5. Page 2 code/test annotation hides behind page 1 billing annotation -> BLOCKED
+        ok, detail = run_with_mocks(
+            statuses=[],
+            check_runs=[billing_run],
+            annotations_pages=[billing_ann, [{"path": "src/app.py", "message": "AssertionError"}]],
+            checks_summary={"total": 1, "ok": 0, "pending": 0, "failing": 1},
+        )
+        self.assertFalse(ok)
+        self.assertIn("code/test annotation", detail)
+
+        # 6. Exact parity + clean StatusContext + paginated billing annotations -> PASS
+        ok, detail = run_with_mocks(
+            statuses=[{"context": "external-ci", "state": "success"}],
+            check_runs=[billing_run],
+            annotations_pages=[billing_ann],
+            checks_summary={"total": 2, "ok": 1, "pending": 0, "failing": 1},
+        )
+        self.assertTrue(ok, detail)
+        self.assertIn("1 billing-blocked", detail)
+
+    def test_print_human_displays_billing_override(self) -> None:
+        facts = {
+            "pr_state": {"state": "OPEN", "draft": False, "open": True},
+            "head": {"remote": "a" * 40, "verified": "a" * 40, "mode": "verified", "match": True},
+            "checks": {"total": 1, "ok": 0, "pending": 0, "failing": 1, "pass": True},
+            "billing_blocked_override": {"verified": True, "detail": "1 billing-blocked check-run(s) verified on aaaaaaa"},
+            "gates": {"status": "PASS", "rc": 0, "ts": "2026-12-01T10:00:00+00:00"},
+            "verdict": "MERGE-OK",
+        }
+        out = io.StringIO()
+        with redirect_stdout(out):
+            PR_MERGE.print_human(facts, [])
+        self.assertIn("billing_override: verified (1 billing-blocked check-run(s) verified on aaaaaaa)", out.getvalue())
 
 
 if __name__ == "__main__":

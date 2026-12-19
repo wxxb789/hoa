@@ -149,6 +149,32 @@ class RepoLocScan:
         }
 
 
+def resolve_git_root(repo_path: Path) -> Path:
+    """Return the Git top-level directory containing `repo_path`."""
+    resolved = repo_path.resolve()
+    if not resolved.is_dir():
+        raise LocScanError(f"Repository path is not a directory: {repo_path}")
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(resolved), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=GIT_TIMEOUT_SECS,
+            creationflags=_NO_WINDOW,
+            check=False,
+        )
+    except OSError as exc:
+        raise LocScanError(f"git unusable while inspecting {repo_path}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise LocScanError(f"git rev-parse timed out under {repo_path}: {exc}") from exc
+
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise LocScanError(f"Repository is not a Git checkout: {repo_path}")
+    return Path(proc.stdout.strip()).resolve()
+
+
 def list_tracked_files(
     repo_root: Path, *, pathspecs: tuple[str, ...] = ()
 ) -> list[str]:
@@ -189,6 +215,11 @@ def _manifest_fields(raw: str) -> list[str]:
         return []
     if "\t" in line:
         return [field.strip() for field in line.split("\t")]
+    head = line.split(None, 1)[0]
+    if head in {"file", "skip", "input"}:
+        return line.split(None, 4)
+    if head == "layout":
+        return line.split(None, 1)
     return line.split()
 
 
@@ -198,7 +229,7 @@ def load_upstream_manifest(repo_root: Path) -> UpstreamExemption:
     if not manifest.is_file():
         return UpstreamExemption(frozenset(), ())
     try:
-        lines = manifest.read_text(encoding="utf-8").splitlines()
+        lines = manifest.read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeDecodeError) as exc:
         raise LocScanError(f"{manifest}: unreadable upstream manifest ({exc})") from exc
 
@@ -265,7 +296,7 @@ def _read_source_text(path: Path) -> str | None:
     if b"\x00" in data[:8192]:
         return None
     try:
-        return data.decode("utf-8")
+        return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return None
 
@@ -277,20 +308,29 @@ def scan_repo_loc(
     if threshold <= 0:
         raise ValueError("threshold must be a positive integer")
     resolved = repo_path.resolve()
-    if not resolved.is_dir() or not (resolved / ".git").exists():
-        raise LocScanError(f"Repository is not a Git checkout: {repo_path}")
+    git_root = resolve_git_root(resolved)
 
     tracked = list_tracked_files(resolved)
-    exemption = load_upstream_manifest(resolved)
+    exemption = load_upstream_manifest(git_root)
+    rel_prefix = (
+        resolved.relative_to(git_root).as_posix() + "/" if resolved != git_root else ""
+    )
     scanned = 0
     violations: list[LocViolation] = []
 
     for raw_relative in tracked:
         relative = raw_relative.replace("\\", "/")
-        if _is_skipped_path(relative, exemption):
+        repo_relative = rel_prefix + relative
+        if _is_skipped_path(repo_relative, exemption):
             continue
         path = resolved / relative
-        if not path.is_file():
+        # Symlink / containment guard BEFORE .resolve() so tracked symlinks cannot escape <repo>.
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if not path.resolve().is_relative_to(resolved):
+                continue
+        except OSError:
             continue
         text = _read_source_text(path)
         if text is None or is_generated_source(text):

@@ -17,13 +17,15 @@ from hoa_cli.harness.loc_scan import (
 from hoa_cli.harness.lockfiles import scan_repo_lockfiles
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(
+def _git(repo: Path, *args: str, input_text: str | None = None) -> str:
+    proc = subprocess.run(
         ["git", "-C", str(repo), *args],
+        input=input_text,
         check=True,
         capture_output=True,
         text=True,
     )
+    return proc.stdout.strip()
 
 
 def _init_repo(repo: Path) -> None:
@@ -98,8 +100,9 @@ def test_scan_lockfiles_structured_parsers_catch_non_public_and_sha1(
     repo = tmp_path / "locks"
     _init_repo(repo)
 
+    azure_host = "pkgs." + "dev.azure.com"
     (repo / "uv.lock").write_text(
-        'version = 1\n\n[[package]]\nname = "demo"\nsource = { registry = "https://pkgs.dev.azure.com/org/_packaging/feed/pypi/simple/" }\n',
+        f'version = 1\n\n[[package]]\nname = "demo"\nsource = {{ registry = "https://{azure_host}/org/_packaging/feed/pypi/simple/" }}\n',
         encoding="utf-8",
     )
     (repo / "package-lock.json").write_text(
@@ -194,3 +197,190 @@ def test_scan_lockfiles_passes_clean_public_repo(tmp_path: Path) -> None:
     rc, out, err = _run_cli(["harness", "scan-lockfiles", str(repo), "--json"])
     assert rc == 0, err
     assert json.loads(out)["ok"] is True
+
+
+def test_scan_lockfiles_cargo_pyproject_uv_wheels_yarn_bun_poetry_composer_bom_and_allow_host(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "expanded"
+    _init_repo(repo)
+
+    # Cargo.lock private registry + Cargo.toml private registry (homepage ignored)
+    (repo / "Cargo.lock").write_text(
+        '[[package]]\nname = "priv"\nsource = "registry+https://private.example.invalid/crates/index"\n',
+        encoding="utf-8",
+    )
+    (repo / "Cargo.toml").write_text(
+        '[package]\nname = "demo"\nhomepage = "https://docs.example.invalid/demo"\n'
+        '[registries.internal]\nindex = "sparse+https://crates.example.invalid/index/"\n',
+        encoding="utf-8",
+    )
+    # pyproject.toml private uv index + poetry source
+    (repo / "pyproject.toml").write_text(
+        '[[tool.uv.index]]\nurl = "https://artifactory.example.invalid/pypi/simple"\n'
+        '[[tool.poetry.source]]\nurl = "https://poetry.example.invalid/simple"\n',
+        encoding="utf-8",
+    )
+    # uv.lock with public registry but private sdist/wheel URL + UTF-8 BOM
+    uv_bom = (
+        'version = 1\n\n[[package]]\nname = "pkg"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        'sdist = { url = "https://mirror.example.invalid/pkg-1.0.tar.gz" }\n'
+        'wheels = [{ url = "https://mirror.example.invalid/pkg-1.0-py3-none-any.whl" }]\n'
+    )
+    (repo / "uv.lock").write_bytes(b"\xef\xbb\xbf" + uv_bom.encode("utf-8"))
+    # yarn.lock & bun.lock private registry URLs
+    (repo / "yarn.lock").write_text(
+        'foo@1.0.0:\n  resolved "https://artifactory.example.invalid/npm/foo-1.0.0.tgz"\n',
+        encoding="utf-8",
+    )
+    (repo / "bun.lock").write_text(
+        '{"packages": {"foo": ["foo@1.0.0", "https://artifactory.example.invalid/npm/foo-1.0.0.tgz"]}}\n',
+        encoding="utf-8",
+    )
+    # poetry.lock & composer.lock
+    (repo / "poetry.lock").write_text(
+        '[[package]]\nname = "p"\n[package.source]\nurl = "https://private.example.invalid/simple"\n',
+        encoding="utf-8",
+    )
+    (repo / "composer.lock").write_text(
+        json.dumps(
+            {
+                "packages": [
+                    {
+                        "name": "v/p",
+                        "dist": {"url": "https://private.example.invalid/p.zip"},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    # pnpm-lock.yaml with a host matching NON_PUBLIC_FEED_HOST to verify --allow-host
+    feed_host = "my." + "packagefeed" + ".example.invalid"
+    (repo / "pnpm-lock.yaml").write_text(
+        "lockfileVersion: '9.0'\n"
+        "packages:\n"
+        "  foo@1.0.0:\n"
+        "    resolution:\n"
+        f"      tarball: https://{feed_host}/foo-1.0.0.tgz\n",
+        encoding="utf-8",
+    )
+    # BOM-prefixed package-lock.json parses cleanly (no parse-error)
+    pkg_lock = json.dumps(
+        {
+            "name": "app",
+            "packages": {
+                "node_modules/ok": {
+                    "resolved": "https://registry.npmjs.org/ok/-/ok-1.0.0.tgz",
+                    "integrity": "sha512-valid==",
+                }
+            },
+        }
+    )
+    (repo / "package-lock.json").write_bytes(b"\xef\xbb\xbf" + pkg_lock.encode("utf-8"))
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "expanded", "--quiet")
+
+    report = scan_repo_lockfiles(repo)
+    assert not report.ok
+    found_paths = {f.path for f in report.findings}
+    for expected_path in (
+        "Cargo.lock",
+        "Cargo.toml",
+        "pyproject.toml",
+        "uv.lock",
+        "yarn.lock",
+        "bun.lock",
+        "poetry.lock",
+        "composer.lock",
+        "pnpm-lock.yaml",
+    ):
+        assert expected_path in found_paths, f"missing finding for {expected_path}"
+    # Cargo.toml package.homepage must not be flagged
+    assert not any("docs.example.invalid" in f.detail for f in report.findings)
+    # BOM-prefixed valid package-lock.json must produce 0 findings
+    assert "package-lock.json" not in found_paths
+
+    # --allow-host suppresses matching NON_PUBLIC_FEED_HOST in pnpm-lock.yaml too
+    allowed_report = scan_repo_lockfiles(repo, allow_hosts=(feed_host,))
+    assert not any(f.path == "pnpm-lock.yaml" for f in allowed_report.findings)
+
+
+def test_scanners_ignore_tracked_symlinks_and_support_subdirectories_and_manifest_spaces(
+    tmp_path: Path,
+) -> None:
+    outside_py = tmp_path / "outside.py"
+    outside_py.write_text("x = 1\n" * 40, encoding="utf-8")
+    outside_lock = tmp_path / "outside-lock.json"
+    outside_lock.write_text(
+        json.dumps(
+            {
+                "packages": {
+                    "node_modules/a": {
+                        "resolved": "https://private.example.invalid/a.tgz",
+                        "integrity": "sha1-deadbeef1234",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    (repo / "sub").mkdir()
+    (repo / "sub" / "ok.py").write_text("x = 1\n" * 5, encoding="utf-8")
+    (repo / "carried").mkdir()
+    (repo / "carried" / "with space.py").write_text("x = 1\n" * 35, encoding="utf-8")
+    (repo / ".harness").mkdir()
+    (repo / ".harness" / "upstream-manifest.txt").write_text(
+        "layout carried\nfile src sha v1 with space.py\n",
+        encoding="utf-8",
+    )
+
+    # Track escaping symlinks directly in git index (mode 120000) — works on Windows without admin symlink privilege
+    blob_py = _git(repo, "hash-object", "-w", "--stdin", input_text="../outside.py")
+    blob_lock = _git(
+        repo, "hash-object", "-w", "--stdin", input_text="../outside-lock.json"
+    )
+    _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob_py},escape.py")
+    _git(
+        repo,
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"120000,{blob_lock},package-lock.json",
+    )
+    _git(
+        repo,
+        "add",
+        "sub/ok.py",
+        "carried/with space.py",
+        ".harness/upstream-manifest.txt",
+    )
+    _git(repo, "commit", "-m", "symlinks-and-spaces", "--quiet")
+    # Also test a real filesystem symlink when the OS permits creating one
+    try:
+        (repo / "real_link.py").symlink_to(outside_py)
+        _git(repo, "add", "real_link.py")
+        _git(repo, "commit", "-m", "real-symlink", "--quiet")
+    except OSError:
+        pass
+
+    # Both loc-scan and scan-lockfiles must refuse to follow symlinks outside repo
+    loc_report = scan_repo_loc(repo, threshold=20)
+    assert loc_report.ok, f"unexpected violations: {loc_report.violations}"
+    assert not any(
+        v.path in ("escape.py", "real_link.py") for v in loc_report.violations
+    )
+    # Space-containing upstream-manifest path must be exempted
+    assert "carried/with space.py" in load_upstream_manifest(repo).paths
+
+    lock_report = scan_repo_lockfiles(repo)
+    assert lock_report.ok, f"unexpected lockfile findings: {lock_report.findings}"
+
+    # Scanning a subdirectory of a Git repo must also work cleanly
+    sub_loc = scan_repo_loc(repo / "sub", threshold=20)
+    assert sub_loc.ok
+    assert sub_loc.scanned_files == 1

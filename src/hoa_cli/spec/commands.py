@@ -60,7 +60,7 @@ def _run_compose(args: argparse.Namespace) -> int:
         spec_path = Path(args.spec_file)
         if not spec_path.is_file():
             raise SpecComposeError(f"Spec task file does not exist: {spec_path}")
-        task_text = spec_path.read_text(encoding="utf-8")
+        task_text = spec_path.read_text(encoding="utf-8-sig")
     elif args.task is not None:
         task_text = args.task
 

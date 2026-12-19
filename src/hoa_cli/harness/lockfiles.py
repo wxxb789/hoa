@@ -18,13 +18,23 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from .loc_scan import LocScanError, list_tracked_files
+from .loc_scan import LocScanError, list_tracked_files, resolve_git_root
 
 PUBLIC_PYPI = "https://pypi.org/simple"
+PUBLIC_PYPI_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
 PUBLIC_NPM_REGISTRY_PREFIX = "https://registry.npmjs.org/"
 PUBLIC_NPM_HOSTS = frozenset({"registry.npmjs.org", "registry.yarnpkg.com"})
 PUBLIC_NUGET_HOSTS = frozenset({"api.nuget.org"})
 PUBLIC_CARGO_HOSTS = frozenset({"github.com", "index.crates.io", "static.crates.io"})
+PUBLIC_COMPOSER_HOSTS = frozenset(
+    {
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "packagist.org",
+        "repo.packagist.org",
+    }
+)
 
 DEPENDENCY_MANIFESTS = frozenset(
     {
@@ -34,18 +44,22 @@ DEPENDENCY_MANIFESTS = frozenset(
         "requirements.txt",
         "nuget.config",
         "NuGet.Config",
+        "Directory.Packages.props",
+        "packages.config",
     }
 )
 
 LOCKFILE_NAMES = frozenset(
     {
         "uv.lock",
+        "poetry.lock",
         "package-lock.json",
         "pnpm-lock.yaml",
         "bun.lock",
         "yarn.lock",
         "packages.lock.json",
         "Cargo.lock",
+        "composer.lock",
     }
 )
 
@@ -67,6 +81,8 @@ NON_PUBLIC_FEED_HOST = re.compile(
 SHA1_INTEGRITY_RE = re.compile(r"sha1-[A-Za-z0-9+/=_-]{8,}")
 # Trivially complete lexical URL extractor for unstructured line lockfiles (`yarn.lock`, `bun.lock`, `requirements.txt`).
 URL_RE = re.compile(r"https?://[^\s\"'<>),]+", re.IGNORECASE)
+# Trivially complete Cargo source prefix (`registry+`, `sparse+`, `git+`).
+CARGO_SOURCE_PREFIX_RE = re.compile(r"^(?:registry|sparse|git)\+", re.IGNORECASE)
 
 
 class LockfileScanError(RuntimeError):
@@ -125,7 +141,10 @@ def _normalize_allow_hosts(allow_hosts: Sequence[str]) -> frozenset[str]:
 
 
 def _is_non_public_url(
-    url: str, *, allow_hosts: frozenset[str], public_hosts: frozenset[str] | None = None
+    url: str,
+    *,
+    allow_hosts: frozenset[str],
+    public_hosts: frozenset[str] | None = None,
 ) -> str | None:
     """Return offending host/url if `url` points to a private/non-public registry."""
     parsed = urlsplit(url.strip())
@@ -137,6 +156,23 @@ def _is_non_public_url(
     if public_hosts is not None and host not in public_hosts:
         return url
     return None
+
+
+def _match_non_public_feed_string(
+    value: str, *, allow_hosts: frozenset[str]
+) -> str | None:
+    """Return matched non-public feed token unless its host is in `allow_hosts`."""
+    match = NON_PUBLIC_FEED_HOST.search(value)
+    if match is None:
+        return None
+    matched = match.group(0).lower().rstrip(".")
+    if matched in allow_hosts:
+        return None
+    if "://" in value:
+        parsed_host = (urlsplit(value.strip()).hostname or "").lower().rstrip(".")
+        if parsed_host and parsed_host in allow_hosts:
+            return None
+    return match.group(0)
 
 
 def _iter_json_strings(node: object, key_path: str = "") -> Iterable[tuple[str, str]]:
@@ -163,19 +199,80 @@ def _scan_uv_lock(
     for package in data.get("package", []):
         if not isinstance(package, dict):
             continue
+        pkg_name = package.get("name")
         source = package.get("source")
-        if not isinstance(source, dict):
-            continue
-        registry = source.get("registry")
-        if isinstance(registry, str):
-            norm = registry.rstrip("/")
-            host = (urlsplit(norm).hostname or "").lower().rstrip(".")
-            if norm != PUBLIC_PYPI and host not in allow_hosts:
+        if isinstance(source, dict):
+            registry = source.get("registry")
+            if isinstance(registry, str):
+                norm = registry.rstrip("/")
+                host = (urlsplit(norm).hostname or "").lower().rstrip(".")
+                if norm != PUBLIC_PYPI and host not in allow_hosts:
+                    findings.append(
+                        LockfileFinding(
+                            relative,
+                            "non-public-registry",
+                            f"package {pkg_name} resolves from {registry}",
+                        )
+                    )
+        sdist = package.get("sdist")
+        if isinstance(sdist, dict) and isinstance(sdist.get("url"), str):
+            url = sdist["url"]
+            bad = _is_non_public_url(
+                url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
+            )
+            if bad:
                 findings.append(
                     LockfileFinding(
                         relative,
                         "non-public-registry",
-                        f"package {package.get('name')} resolves from {registry}",
+                        f"package {pkg_name} sdist {url}",
+                    )
+                )
+        wheels = package.get("wheels")
+        if isinstance(wheels, list):
+            for wheel in wheels:
+                if isinstance(wheel, dict) and isinstance(wheel.get("url"), str):
+                    url = wheel["url"]
+                    bad = _is_non_public_url(
+                        url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
+                    )
+                    if bad:
+                        findings.append(
+                            LockfileFinding(
+                                relative,
+                                "non-public-registry",
+                                f"package {pkg_name} wheel {url}",
+                            )
+                        )
+    return findings
+
+
+def _scan_poetry_lock(
+    relative: str, text: str, allow_hosts: frozenset[str]
+) -> list[LockfileFinding]:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        return [LockfileFinding(relative, "parse-error", f"invalid TOML: {exc}")]
+
+    findings: list[LockfileFinding] = []
+    for package in data.get("package", []):
+        if not isinstance(package, dict):
+            continue
+        source = package.get("source")
+        if not isinstance(source, dict):
+            continue
+        url = source.get("url")
+        if isinstance(url, str):
+            bad = _is_non_public_url(
+                url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
+            )
+            if bad:
+                findings.append(
+                    LockfileFinding(
+                        relative,
+                        "non-public-registry",
+                        f"package {package.get('name')} source {url}",
                     )
                 )
     return findings
@@ -190,24 +287,51 @@ def _scan_pyproject_toml(
         return [LockfileFinding(relative, "parse-error", f"invalid TOML: {exc}")]
 
     findings: list[LockfileFinding] = []
-    indexes = data.get("tool", {}).get("uv", {}).get("index", [])
-    if isinstance(indexes, list):
-        for entry in indexes:
-            if not isinstance(entry, dict):
-                continue
-            url = entry.get("url")
-            if isinstance(url, str):
-                bad = _is_non_public_url(url, allow_hosts=allow_hosts)
-                if bad:
-                    findings.append(
-                        LockfileFinding(
-                            relative, "non-public-registry", f"uv index {url}"
-                        )
+    tool = data.get("tool")
+    if not isinstance(tool, dict):
+        return findings
+
+    uv_section = tool.get("uv")
+    if isinstance(uv_section, dict):
+        indexes = uv_section.get("index", [])
+        if isinstance(indexes, list):
+            for entry in indexes:
+                if not isinstance(entry, dict):
+                    continue
+                url = entry.get("url")
+                if isinstance(url, str):
+                    bad = _is_non_public_url(
+                        url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
                     )
+                    if bad:
+                        findings.append(
+                            LockfileFinding(
+                                relative, "non-public-registry", f"uv index {url}"
+                            )
+                        )
+
+    poetry_section = tool.get("poetry")
+    if isinstance(poetry_section, dict):
+        sources = poetry_section.get("source", [])
+        if isinstance(sources, list):
+            for entry in sources:
+                if not isinstance(entry, dict):
+                    continue
+                url = entry.get("url")
+                if isinstance(url, str):
+                    bad = _is_non_public_url(
+                        url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
+                    )
+                    if bad:
+                        findings.append(
+                            LockfileFinding(
+                                relative, "non-public-registry", f"poetry source {url}"
+                            )
+                        )
     return findings
 
 
-def _scan_cargo_lock_or_toml(
+def _scan_cargo_lock(
     relative: str, text: str, allow_hosts: frozenset[str]
 ) -> list[LockfileFinding]:
     try:
@@ -216,16 +340,115 @@ def _scan_cargo_lock_or_toml(
         return [LockfileFinding(relative, "parse-error", f"invalid TOML: {exc}")]
 
     findings: list[LockfileFinding] = []
-    for key_path, value in _iter_json_strings(data):
-        if "http://" in value or "https://" in value:
-            for match in URL_RE.finditer(value):
-                bad = _is_non_public_url(match.group(0), allow_hosts=allow_hosts)
+    for package in data.get("package", []):
+        if not isinstance(package, dict):
+            continue
+        source = package.get("source")
+        if not isinstance(source, str):
+            continue
+        url = CARGO_SOURCE_PREFIX_RE.sub("", source.strip())
+        if url.startswith(("http://", "https://")):
+            bad = _is_non_public_url(
+                url, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+            )
+            if bad:
+                findings.append(
+                    LockfileFinding(
+                        relative,
+                        "non-public-registry",
+                        f"package {package.get('name')} source {source}",
+                    )
+                )
+    return findings
+
+
+def _scan_cargo_toml(
+    relative: str, text: str, allow_hosts: frozenset[str]
+) -> list[LockfileFinding]:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        return [LockfileFinding(relative, "parse-error", f"invalid TOML: {exc}")]
+
+    findings: list[LockfileFinding] = []
+    # Check registries, patch, and dependency tables only (skip package.homepage/repository/docs).
+    dep_tables = (
+        "dependencies",
+        "dev-dependencies",
+        "build-dependencies",
+        "workspace",
+        "target",
+    )
+
+    registries = data.get("registries")
+    if isinstance(registries, dict):
+        for reg_name, cfg in registries.items():
+            if not isinstance(cfg, dict):
+                continue
+            index = cfg.get("index")
+            if isinstance(index, str):
+                url = CARGO_SOURCE_PREFIX_RE.sub("", index.strip())
+                if url.startswith(("http://", "https://")):
+                    bad = _is_non_public_url(
+                        url, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                    )
+                    if bad:
+                        findings.append(
+                            LockfileFinding(
+                                relative,
+                                "non-public-registry",
+                                f"registries.{reg_name}.index: {index}",
+                            )
+                        )
+
+    patch = data.get("patch")
+    if isinstance(patch, dict):
+        for source_key, entries in patch.items():
+            if isinstance(source_key, str) and source_key.startswith(
+                ("http://", "https://")
+            ):
+                bad = _is_non_public_url(
+                    source_key, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                )
                 if bad:
                     findings.append(
                         LockfileFinding(
                             relative,
                             "non-public-registry",
-                            f"{key_path}: {match.group(0)}",
+                            f"patch.{source_key}: {source_key}",
+                        )
+                    )
+            for key_path, value in _iter_json_strings(entries, f"patch.{source_key}"):
+                leaf = key_path.rsplit(".", 1)[-1].lower()
+                if leaf in ("git", "registry", "index") and value.startswith(
+                    ("http://", "https://")
+                ):
+                    bad = _is_non_public_url(
+                        value, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                    )
+                    if bad:
+                        findings.append(
+                            LockfileFinding(
+                                relative, "non-public-registry", f"{key_path}: {value}"
+                            )
+                        )
+
+    for section in dep_tables:
+        if section not in data:
+            continue
+        for key_path, value in _iter_json_strings(data[section], section):
+            leaf = key_path.rsplit(".", 1)[-1].lower()
+            if leaf not in ("git", "registry", "index"):
+                continue
+            url = CARGO_SOURCE_PREFIX_RE.sub("", value.strip())
+            if url.startswith(("http://", "https://")):
+                bad = _is_non_public_url(
+                    url, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                )
+                if bad:
+                    findings.append(
+                        LockfileFinding(
+                            relative, "non-public-registry", f"{key_path}: {value}"
                         )
                     )
     return findings
@@ -238,6 +461,7 @@ def _scan_json_lock_or_manifest(
     *,
     is_lockfile: bool,
     public_hosts: frozenset[str] | None = None,
+    url_keys: frozenset[str] = frozenset({"resolved", "tarball", "registry"}),
 ) -> list[LockfileFinding]:
     try:
         data = json.loads(text)
@@ -256,9 +480,7 @@ def _scan_json_lock_or_manifest(
                 LockfileFinding(relative, "sha1-integrity", f"{key_path}: {value}")
             )
         if value.startswith(("http://", "https://")):
-            enforce_hosts = (
-                public_hosts if leaf in ("resolved", "tarball", "registry") else None
-            )
+            enforce_hosts = public_hosts if leaf in url_keys else None
             bad = _is_non_public_url(
                 value, allow_hosts=allow_hosts, public_hosts=enforce_hosts
             )
@@ -268,14 +490,14 @@ def _scan_json_lock_or_manifest(
                         relative, "non-public-registry", f"{key_path}: {value}"
                     )
                 )
-        elif NON_PUBLIC_FEED_HOST.search(value):
-            match = NON_PUBLIC_FEED_HOST.search(value)
-            assert match is not None
-            findings.append(
-                LockfileFinding(
-                    relative, "non-public-registry", f"{key_path}: {match.group(0)}"
+        else:
+            token = _match_non_public_feed_string(value, allow_hosts=allow_hosts)
+            if token:
+                findings.append(
+                    LockfileFinding(
+                        relative, "non-public-registry", f"{key_path}: {token}"
+                    )
                 )
-            )
     return findings
 
 
@@ -291,6 +513,7 @@ def _scan_pnpm_lock(
         return []
 
     findings: list[LockfileFinding] = []
+    seen_paths: set[str] = set()
     packages = data.get("packages")
     if isinstance(packages, dict):
         for pkg_name, pkg_meta in packages.items():
@@ -308,6 +531,7 @@ def _scan_pnpm_lock(
                 )
             tarball = resolution.get("tarball")
             if isinstance(tarball, str):
+                seen_paths.add(f"packages.{pkg_name}.resolution.tarball")
                 host = (urlsplit(tarball).hostname or "").lower().rstrip(".")
                 if (
                     not tarball.startswith(PUBLIC_NPM_REGISTRY_PREFIX)
@@ -322,18 +546,17 @@ def _scan_pnpm_lock(
                     )
 
     for key_path, value in _iter_json_strings(data):
-        if NON_PUBLIC_FEED_HOST.search(value):
-            match = NON_PUBLIC_FEED_HOST.search(value)
-            assert match is not None
+        if key_path in seen_paths:
+            continue
+        token = _match_non_public_feed_string(value, allow_hosts=allow_hosts)
+        if token:
             findings.append(
-                LockfileFinding(
-                    relative, "non-public-registry", f"{key_path}: {match.group(0)}"
-                )
+                LockfileFinding(relative, "non-public-registry", f"{key_path}: {token}")
             )
     return findings
 
 
-def _scan_nuget_config(
+def _scan_nuget_xml(
     relative: str, text: str, allow_hosts: frozenset[str]
 ) -> list[LockfileFinding]:
     try:
@@ -343,28 +566,36 @@ def _scan_nuget_config(
 
     findings: list[LockfileFinding] = []
     for elem in root.iter():
-        val = elem.attrib.get("value", "")
-        if val.startswith(("http://", "https://")):
-            bad = _is_non_public_url(
-                val, allow_hosts=allow_hosts, public_hosts=PUBLIC_NUGET_HOSTS
-            )
-            if bad:
-                findings.append(
-                    LockfileFinding(
-                        relative, "non-public-registry", f"packageSource {val}"
-                    )
+        for attr in ("value", "source"):
+            val = elem.attrib.get(attr, "")
+            if val.startswith(("http://", "https://")):
+                bad = _is_non_public_url(
+                    val, allow_hosts=allow_hosts, public_hosts=PUBLIC_NUGET_HOSTS
                 )
+                if bad:
+                    findings.append(
+                        LockfileFinding(
+                            relative, "non-public-registry", f"packageSource {val}"
+                        )
+                    )
     return findings
 
 
 def _scan_line_text(
-    relative: str, text: str, allow_hosts: frozenset[str], *, check_sha1: bool
+    relative: str,
+    text: str,
+    allow_hosts: frozenset[str],
+    *,
+    check_sha1: bool,
+    public_hosts: frozenset[str] | None = None,
 ) -> list[LockfileFinding]:
     findings: list[LockfileFinding] = []
     for lineno, line in enumerate(text.splitlines(), start=1):
         for match in URL_RE.finditer(line):
             url = match.group(0)
-            bad = _is_non_public_url(url, allow_hosts=allow_hosts)
+            bad = _is_non_public_url(
+                url, allow_hosts=allow_hosts, public_hosts=public_hosts
+            )
             if bad:
                 findings.append(
                     LockfileFinding(relative, "non-public-registry", url, line=lineno)
@@ -385,15 +616,28 @@ def _scan_single_file(
     name = Path(relative).name
     if name == "uv.lock":
         return _scan_uv_lock(relative, text, allow_hosts)
+    if name == "poetry.lock":
+        return _scan_poetry_lock(relative, text, allow_hosts)
     if name == "pyproject.toml":
         return _scan_pyproject_toml(relative, text, allow_hosts)
-    if name in ("Cargo.lock", "Cargo.toml"):
-        return _scan_cargo_lock_or_toml(relative, text, allow_hosts)
+    if name == "Cargo.lock":
+        return _scan_cargo_lock(relative, text, allow_hosts)
+    if name == "Cargo.toml":
+        return _scan_cargo_toml(relative, text, allow_hosts)
     if name == "pnpm-lock.yaml":
         return _scan_pnpm_lock(relative, text, allow_hosts)
     if name == "package-lock.json":
         return _scan_json_lock_or_manifest(
             relative, text, allow_hosts, is_lockfile=True, public_hosts=PUBLIC_NPM_HOSTS
+        )
+    if name == "composer.lock":
+        return _scan_json_lock_or_manifest(
+            relative,
+            text,
+            allow_hosts,
+            is_lockfile=True,
+            public_hosts=PUBLIC_COMPOSER_HOSTS,
+            url_keys=frozenset({"url"}),
         )
     if name == "packages.lock.json":
         return _scan_json_lock_or_manifest(
@@ -403,12 +647,24 @@ def _scan_single_file(
         return _scan_json_lock_or_manifest(
             relative, text, allow_hosts, is_lockfile=False
         )
-    if name.lower() == "nuget.config":
-        return _scan_nuget_config(relative, text, allow_hosts)
+    if name.lower() in ("nuget.config", "directory.packages.props", "packages.config"):
+        return _scan_nuget_xml(relative, text, allow_hosts)
     if name in ("yarn.lock", "bun.lock"):
-        return _scan_line_text(relative, text, allow_hosts, check_sha1=True)
+        return _scan_line_text(
+            relative,
+            text,
+            allow_hosts,
+            check_sha1=True,
+            public_hosts=PUBLIC_NPM_HOSTS,
+        )
     if name == "requirements.txt":
-        return _scan_line_text(relative, text, allow_hosts, check_sha1=False)
+        return _scan_line_text(
+            relative,
+            text,
+            allow_hosts,
+            check_sha1=False,
+            public_hosts=PUBLIC_PYPI_HOSTS,
+        )
     return []
 
 
@@ -419,10 +675,8 @@ def scan_repo_lockfiles(
 ) -> LockfileScanReport:
     """Scan tracked lockfiles and package manifests in `repo_path`."""
     resolved = repo_path.resolve()
-    if not resolved.is_dir() or not (resolved / ".git").exists():
-        raise LockfileScanError(f"Repository is not a Git checkout: {repo_path}")
-
     try:
+        resolve_git_root(resolved)
         tracked = list_tracked_files(resolved)
     except LocScanError as exc:
         raise LockfileScanError(str(exc)) from exc
@@ -434,19 +688,28 @@ def scan_repo_lockfiles(
 
     allowed = _normalize_allow_hosts(allow_hosts)
     target_names = LOCKFILE_NAMES | DEPENDENCY_MANIFESTS
+    lower_xml_names = frozenset(
+        {"nuget.config", "directory.packages.props", "packages.config"}
+    )
     scanned = 0
     findings: list[LockfileFinding] = []
 
     for raw_relative in tracked:
         relative = raw_relative.replace("\\", "/")
         name = Path(relative).name
-        if name not in target_names and name.lower() != "nuget.config":
+        if name not in target_names and name.lower() not in lower_xml_names:
             continue
         path = resolved / relative
-        if not path.is_file():
+        # Symlink / containment guard BEFORE .resolve() so tracked symlinks cannot escape <repo>.
+        if path.is_symlink() or not path.is_file():
             continue
         try:
-            text = path.read_text(encoding="utf-8")
+            if not path.resolve().is_relative_to(resolved):
+                continue
+        except OSError:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
             findings.append(LockfileFinding(relative, "read-error", str(exc)))
             continue

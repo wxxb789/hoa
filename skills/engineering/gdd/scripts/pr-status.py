@@ -47,7 +47,7 @@ FAILING_STATUS_STATES = frozenset({"FAILURE", "ERROR"})
 PREVIEW_MAX_CHARS = 120
 
 PR_STATUS_QUERY = """\
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $includeComments: Boolean!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       state
@@ -99,7 +99,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           }
         }
       }
-      comments(last: 50) {
+      comments(last: 50) @include(if: $includeComments) {
         pageInfo {
           hasPreviousPage
         }
@@ -148,7 +148,9 @@ def parse_target(
     return match.group(1), match.group(2), pr
 
 
-def _gh_graphql(owner: str, name: str, number: int) -> dict[str, Any]:
+def _gh_graphql(
+    owner: str, name: str, number: int, *, include_comments: bool = False
+) -> dict[str, Any]:
     cmd = [
         "gh",
         "api",
@@ -159,6 +161,8 @@ def _gh_graphql(owner: str, name: str, number: int) -> dict[str, Any]:
         f"name={name}",
         "-F",
         f"number={number}",
+        "-F",
+        f"includeComments={'true' if include_comments else 'false'}",
         "-f",
         f"query={PR_STATUS_QUERY}",
     ]
@@ -539,7 +543,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        payload = _gh_graphql(owner, name, number)
+        include_comments = bool(args.bot_login and args.bot_login.strip())
+        payload = _gh_graphql(
+            owner, name, number, include_comments=include_comments
+        )
         summary = parse_pr_status(payload, bot_login=args.bot_login)
     except PrStatusError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
