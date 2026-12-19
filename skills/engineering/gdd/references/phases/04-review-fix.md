@@ -9,7 +9,9 @@
    described in [Phase 5](05-gates-pr.md). Confirm the `--dry-run` range covers the whole increment.
 2. **Reuse the runtime's read-only reviewer first where it is installed.** The `review` stage
    template has the worker try `ce-code-review mode:agent` first, through its own runtime's skill
-   discovery, on `${BASE_SHA}..${HEAD_SHA}` from a checkout clean at that head, with gdd's own
+   discovery (on `gdd-route-omp`, which defaults to `--no-skills` for zero-overhead isolation,
+   enable discovery by setting `GDD_OMP_STAGE_SKILLS=review=ce-code-review` or passing `--skill` /
+   `--with-skills`), on `${BASE_SHA}..${HEAD_SHA}` from a checkout clean at that head, with gdd's own
    report-only review as the fallback — and only when the invocation supports the declared no-peer
    boundary before it gets the diff. Let it settle and finish its documented recovery; accept the
    receipt only if it reports `status: complete` with an artifact path or run id, its reported base,

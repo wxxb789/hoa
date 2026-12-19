@@ -744,10 +744,15 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
     REPO_API = ("repos/fixture-owner/fixture-repo", "-q", ".allow_auto_merge")
     RULES_API = ("repos/fixture-owner/fixture-repo/rules/branches/release%2Fnext",
                  "--paginate", "--slurp")
-    CLASSIC_API = ("repos/fixture-owner/fixture-repo/branches/release%2Fnext"
-                   "/protection/required_status_checks",)
+    CLASSIC_API = ("repos/fixture-owner/fixture-repo/branches/release%2Fnext/protection",)
     REQUIRED_RULE = {"type": "required_status_checks",
                      "parameters": {"required_status_checks": [{"context": "build"}]}}
+    THREAD_RULE = {"type": "pull_request",
+                   "parameters": {"required_review_thread_resolution": True}}
+    CLASSIC_BOTH = {
+        "required_status_checks": {"contexts": [], "checks": [{"context": "build"}]},
+        "required_conversation_resolution": {"enabled": True},
+    }
 
     def run_auto(self, api, *, bucket="pending", comments=None, verified_head=HEAD,
                  gates_rc="0", threads=THREADS, merge_result=(0, "", "")):
@@ -761,9 +766,9 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
 
     def test_auto_merge_uses_the_full_github_head_and_leaves_checks_to_github(self):
         for protection in (
-            {self.RULES_API: (0, json.dumps([[], [self.REQUIRED_RULE]]), "")},
+            {self.RULES_API: (0, json.dumps([[], [self.REQUIRED_RULE, self.THREAD_RULE]]), "")},
             {self.RULES_API: (0, "[[]]", ""),
-             self.CLASSIC_API: (0, '{"contexts":[],"checks":[{"context":"build"}]}', "")},
+             self.CLASSIC_API: (0, json.dumps(self.CLASSIC_BOTH), "")},
         ):
             with self.subTest(protection=protection):
                 code, facts, err, calls = self.run_auto({
@@ -782,6 +787,18 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
              self.RULES_API: (0, '[[{"type":"required_status_checks","parameters":'
                                  '{"required_status_checks":[]}}]]', ""),
              self.CLASSIC_API: (1, "", "HTTP 404")},
+            # Required checks without thread resolution must fall back to manual gate
+            {self.REPO_API: (0, "true", ""),
+             self.RULES_API: (0, json.dumps([[self.REQUIRED_RULE]]), ""),
+             self.CLASSIC_API: (0, json.dumps({"required_status_checks": {"contexts": ["build"]}}), "")},
+            # Thread resolution without required checks must fall back to manual gate
+            {self.REPO_API: (0, "true", ""),
+             self.RULES_API: (0, json.dumps([[self.THREAD_RULE]]), ""),
+             self.CLASSIC_API: (0, json.dumps({"required_conversation_resolution": {"enabled": True}}), "")},
+            # 403 / API error on ruleset and classic protection falls back to manual gate cleanly
+            {self.REPO_API: (0, "true", ""),
+             self.RULES_API: (1, "", "HTTP 403 Forbidden"),
+             self.CLASSIC_API: (1, "", "HTTP 403 Forbidden")},
         ):
             for bucket, expected in (("pending", (1, "BLOCKED")), ("pass", (0, "MERGE-OK"))):
                 with self.subTest(capability=capability, bucket=bucket):
@@ -793,7 +810,7 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
 
     def test_auto_still_requires_gdd_evidence(self):
         capability = {self.REPO_API: (0, "true", ""),
-                      self.RULES_API: (0, json.dumps([[self.REQUIRED_RULE]]), "")}
+                      self.RULES_API: (0, json.dumps([[self.REQUIRED_RULE, self.THREAD_RULE]]), "")}
         threads = json.loads(self.THREADS)
         threads["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"] = [
             {"isResolved": False}
@@ -808,7 +825,7 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
     def test_auto_merge_submission_failure_is_not_permission_to_merge_manually(self):
         code, facts, err, calls = self.run_auto(
             {self.REPO_API: (0, "true", ""),
-             self.RULES_API: (0, json.dumps([[self.REQUIRED_RULE]]), "")},
+             self.RULES_API: (0, json.dumps([[self.REQUIRED_RULE, self.THREAD_RULE]]), "")},
             merge_result=(1, "", "head changed"))
         self.assertEqual((code, facts), (2, {}))
         self.assertIn("head changed", err)

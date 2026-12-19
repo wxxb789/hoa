@@ -5,7 +5,8 @@
 # ///
 """Mechanical merge gate for one PR: may it be squashed or queued for auto-merge?
 
-By default this is read-only. With --auto, confirmed required status checks plus
+By default this is read-only. With --auto, confirmed required status checks AND
+required review-thread resolution (branch ruleset or classic protection) plus
 allow_auto_merge delegate CI to GitHub, and passing the other gates submits the
 auto-merge request for the full, verified PR head. Unconfirmed capability keeps
 the ordinary manual gate. A submitted request is not proof of landing.
@@ -58,6 +59,10 @@ sys.dont_write_bytecode = True  # no __pycache__ inside an installed skill
 import gdd_process
 from machine_review import (
     DEFAULT_MARKER, EvidenceError, parse_marker, review_facts, validate_marker,
+)
+from pr_billing_gate import (
+    is_billing_blocked_run as is_billing_blocked_run,
+    verify_billing_blocked_ci as _verify_billing_blocked_ci,
 )
 from pr_merge_report import print_human, run_selftest
 
@@ -431,7 +436,7 @@ def evaluate_gates(gates_rc, gates_note, head_verified, now):
 
 
 def supports_auto_merge(repo, name_with_owner, base):
-    """Only positive evidence permits GitHub to take over the CI gate."""
+    """Only positive evidence of both required checks AND review-thread resolution permits --auto."""
     if not isinstance(base, str) or not base:
         return False
     endpoint = f"repos/{name_with_owner}"
@@ -452,21 +457,57 @@ def supports_auto_merge(repo, name_with_owner, base):
         return False
     branch = quote(base, safe="")
     pages = api(f"/rules/branches/{branch}", "--paginate", "--slurp")
-    if isinstance(pages, list) and any(
-        isinstance(rule, dict) and rule.get("type") == "required_status_checks"
+    rules = [
+        rule
+        for page in (pages if isinstance(pages, list) else [])
+        if isinstance(page, list)
+        for rule in page
+        if isinstance(rule, dict)
+    ]
+    ruleset_checks = any(
+        rule.get("type") == "required_status_checks"
         and isinstance(rule.get("parameters"), dict)
         and named_checks(rule["parameters"].get("required_status_checks"))
-        for page in pages if isinstance(page, list) for rule in page
-    ):
+        for rule in rules
+    )
+    ruleset_threads = any(
+        rule.get("type") == "pull_request"
+        and isinstance(rule.get("parameters"), dict)
+        and rule["parameters"].get("required_review_thread_resolution") is True
+        for rule in rules
+    )
+    if ruleset_checks and ruleset_threads:
         return True
 
-    classic = api(f"/branches/{branch}/protection/required_status_checks")
-    if not isinstance(classic, dict):
+    protection = api(f"/branches/{branch}/protection")
+    if not isinstance(protection, dict):
         return False
-    contexts = classic.get("contexts")
-    return named_checks(classic.get("checks")) or (
-        isinstance(contexts, list)
-        and any(isinstance(context, str) and context.strip() for context in contexts)
+    status_checks = protection.get("required_status_checks")
+    classic_checks = False
+    if isinstance(status_checks, dict):
+        contexts = status_checks.get("contexts")
+        classic_checks = named_checks(status_checks.get("checks")) or (
+            isinstance(contexts, list)
+            and any(isinstance(context, str) and context.strip() for context in contexts)
+        )
+    conv = protection.get("required_conversation_resolution")
+    classic_threads = isinstance(conv, dict) and conv.get("enabled") is True
+    return (ruleset_checks or classic_checks) and (ruleset_threads or classic_threads)
+
+
+def verify_billing_blocked_ci(owner, name, head, repo, checks, head_verified, gates_rc):
+    """Verify every failed check-run on `head` is an Actions billing block (never bypasses pending)."""
+    return _verify_billing_blocked_ci(
+        owner,
+        name,
+        head,
+        repo,
+        checks,
+        head_verified=head_verified,
+        gates_rc=gates_rc,
+        sh_fn=sh,
+        sh_raw_fn=sh_raw,
+        error_cls=GateError,
     )
 
 
@@ -497,6 +538,7 @@ def evaluate(
     allowed_review_authors=None,
     allow_behind_base=False,
     remote="origin",
+    billing_blocked_local_verified=False,
 ):
     facts = {"pr": int(pr) if str(pr).isdigit() else pr, "gates": {}, "marker": marker}
     reasons = []
@@ -550,6 +592,25 @@ def evaluate(
         facts["base"] = base
     else:
         evaluate_ci(pr, repo, facts, reasons, allow_no_checks)
+        if (
+            billing_blocked_local_verified
+            and "checks" in reasons
+            and "checks pending" not in reasons
+        ):
+            ok, detail = verify_billing_blocked_ci(
+                owner,
+                name,
+                head,
+                repo,
+                facts["checks"],
+                head_verified=head_verified,
+                gates_rc=gates_rc,
+            )
+            facts["billing_blocked_override"] = {"verified": ok, "detail": detail}
+            if ok:
+                reasons.remove("checks")
+                facts["checks"]["pass"] = True
+                facts["checks"]["reason"] = f"billing-blocked (local verified: {detail})"
 
     comments = fetch_issue_comments(owner, name, pr, repo)
     trust_checker = make_author_trust_checker(
@@ -641,7 +702,16 @@ def build_parser():
     )
     parser.add_argument("--json", action="store_true", help="emit one JSON object")
     parser.add_argument("--auto", action="store_true",
-                        help="submit auto-merge if GitHub enforces required checks; otherwise gate only")
+                        help="submit auto-merge if GitHub enforces required checks and review-thread resolution; otherwise gate only")
+    parser.add_argument(
+        "--billing-blocked-local-verified",
+        action="store_true",
+        help=(
+            "opt-in override when GitHub Actions billing blocks CI: requires --verified-head "
+            "(40-hex), --gates-rc 0, zero pending checks, and structured API proof that every "
+            "failed check-run ran <=15s with a billing/spending-limit annotation"
+        ),
+    )
     parser.add_argument("--selftest", action="store_true", help="offline fixture test")
     return parser
 
@@ -656,6 +726,19 @@ def main():
     if not str(args.pr).isdigit():
         print(f"pr-merge-check: PR must be numeric, got {args.pr!r}", file=sys.stderr)
         return 2
+    if args.billing_blocked_local_verified:
+        if not args.verified_head or not re.fullmatch(r"[0-9a-f]{40}", args.verified_head):
+            print(
+                "pr-merge-check: --billing-blocked-local-verified requires --verified-head <40-hex>",
+                file=sys.stderr,
+            )
+            return 2
+        if args.gates_rc != 0:
+            print(
+                "pr-merge-check: --billing-blocked-local-verified requires --gates-rc 0",
+                file=sys.stderr,
+            )
+            return 2
     try:
         validate_marker(args.marker)
         facts, reasons = evaluate(
@@ -671,13 +754,14 @@ def main():
             allowed_review_authors=args.allowed_review_authors,
             allow_behind_base=args.allow_behind_base,
             remote=args.remote,
+            billing_blocked_local_verified=args.billing_blocked_local_verified,
         )
         verdict = "BLOCKED" if reasons else "MERGE-OK"
         if not reasons and facts.get("checks_source") == "github":
             sh(["gh", "pr", "merge", args.pr, "--auto", "--squash", "--match-head-commit",
                 facts["head"]["remote"]], cwd=args.repo)
             verdict = "MERGE-QUEUED"
-    except (GateError, ValueError, KeyError) as exc:
+    except (GateError, ValueError) as exc:
         print(f"pr-merge-check: {exc}", file=sys.stderr)
         return 2
     facts["verdict"] = verdict

@@ -59,6 +59,9 @@ Key invariants:
   commit SHA that passed both CI gates and machine review.
 - **Workspace hygiene guard**: `gdd.py commit` rejects forbidden repo-internal scratch/temp/worktree
   directories introduced into the working tree and prints the resolved legal path.
+- **Two-Rhythm Cadence**: unattended GDD loops enforce mechanical contract, test, and review gates
+  per goal (intentionally deferring cross-goal refactoring); periodic human-triggered `codebase-design`
+  / `improve-codebase-architecture` sweeps consolidate structural debt across landed batches.
 
 ## 2. Orchestrators Are Strictly Opt-In (Layer 3)
 
@@ -79,9 +82,9 @@ working tree. Every non-tracked path belongs to exactly one of four categories:
 | Category | Lifetime | Audience | Examples | Default Location |
 |---|---|---|---|---|
 | **`temp`** | Current command / process only; destroyed on exit | Process itself (never read by humans or next turn) | `mktemp -d`, `t.TempDir()`, one-off repro scripts | OS temp dir (`{os_temp}/hoa/{repo}`) |
-| **`scratch`** | Task / PR lifetime; destroyed when task/PR closes | Humans, subsequent turns, subagents | Drafts, diffs, investigation packets, generated HTML/screenshot bundles (`artifacts`) | `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/{repo}/{slug}` (Windows: `%LOCALAPPDATA%/hoa/scratch/{repo}/{slug}`) |
+| **`scratch`** | Task / PR lifetime; destroyed when task/PR closes | Humans, subsequent turns, subagents | Drafts, diffs, investigation packets, generated HTML/screenshot bundles (`artifacts`) | `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/{repo}/{slug}` (Windows: `%LOCALAPPDATA%/cache/hoa/scratch/{repo}/{slug}`) |
 | **`worktree`** | Branch / task checkout lifetime | Git isolated worktrees | Feature / review / GDD worktrees | `{repo_parent}/.wt/{repo}/{slug}` |
-| **`state`** | Durable across tasks | Controllers and ledgers | GDD ledger, task metadata, launcher run records | `${XDG_STATE_HOME:-~/.local/state}/gdd` |
+| **`state`** | Durable across tasks | Controllers and ledgers | GDD ledger, task metadata, launcher run records | `${XDG_STATE_HOME:-~/.local/state}/hoa/gdd` |
 
 ### Forbidden inside any git working tree
 

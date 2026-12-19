@@ -6,7 +6,7 @@ description: >-
   unfamiliar mechanisms in plain words, and verify grasp one probe per round. Not for
   spec-convergence.
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "checkpoint reverse-alignment loop on verifiable increments: surface AI decisions, implicit assumptions and unasked hardening, orient unfamiliar mechanisms, probe one question per round, and log comprehension debt plus overridden assumptions"
@@ -99,8 +99,8 @@ uvx --from git+https://github.com/wxxb789/hoa hoa decide --if-configured \
 | `ledger` | `--ledger` | `REVERSE_ALIGNMENT_LEDGER` | `.reverse-alignment/ledger.md` under the working directory |
 
 Resolve a key in the order flag, environment variable, `[reverse-alignment-loop]` in
-`<repo>/.hoa/skills.{toml,json,yaml,yml}` or `$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`
-(falling back to `~/.config/hoa/skills.toml`), then the default. If the ledger path
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}`
+(falling back to `~/.config/hoa/skills.toml`; operator-only, not `<repo>/.hoa/skills.*`), then the default. If the ledger path
 is not writable, keep the ledger block in the conversation rather than dropping the verdict.
 
 - **Scope-matched recall:** read the ledger at checkpoint start, match touched files/modules against

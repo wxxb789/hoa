@@ -7,15 +7,15 @@
   accepts `--session-id` as a resume alias. The tracked direct calls are in
   `test_legacy_start_flags` in the respective route suites.
 - **Keep the OMP forwarder:** `skills/engineering/gdd-route-omp/scripts/omp-run.sh` is a documented POSIX
-  entry point in [gdd-route-omp's detach rules](skills/engineering/gdd-route-omp/SKILL.md#rule-never-launch-omp-as-a-bare-background-job-of-the-session).
+  entry point in [gdd-route-omp's dispatch rules](skills/engineering/gdd-route-omp/SKILL.md#dispatch).
   See `test_t15_omp_headless_forwarder_resolves_the_sibling_runner` in
   [test_agent_run.py](skills/engineering/gdd/scripts/tests/test_agent_run.py).
 - **2027-04: Ubuntu 22.04 leaves standard support.** Raise `TMUX_MIN_VERSION` to 24.04's 3.4
   in [agent_run.py](skills/engineering/gdd/scripts/agent_run.py). Update the 3.2a documentation in
   [transport.md](skills/engineering/gdd/references/transport.md#headless-platform-rules),
   [run-failure-modes.md](skills/engineering/gdd/references/run-failure-modes.md) (detach-mode table),
-  [gdd-route-omp](skills/engineering/gdd-route-omp/SKILL.md#rule-never-launch-omp-as-a-bare-background-job-of-the-session),
-  and [gdd-route-dsh](skills/engineering/gdd-route-dsh/SKILL.md#configuration). Update the default version
+  [gdd-route-omp](skills/engineering/gdd-route-omp/SKILL.md#dispatch),
+  and [gdd-route-dsh](skills/engineering/gdd-route-dsh/references/configuration.md). Update the default version
   in `SUPERVISOR` and the cases in `test_tmux_version_floor` in
   [test_detach_supervisors.py](skills/engineering/gdd/scripts/tests/test_detach_supervisors.py).
 - **Managed resume deferred:** `gdd.py stage --resume-run` is not implemented; the design is in the

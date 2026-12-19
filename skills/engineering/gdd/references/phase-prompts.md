@@ -25,7 +25,7 @@ last generation of prompts drifted from the transport it was written for.
 | `${REPO_PATH}` | `git -C <repo> rev-parse --show-toplevel` |
 | `${REPO_NAME}` | basename of the repo path |
 | `${GOAL}` | `--goal` (e.g. `0041`) |
-| `${GOAL_FILE}` | `--goal-file`, else the profile's contract glob (`GDD_GOAL_GLOB`, default `docs/goals/*<goal>*.md`), else `-` |
+| `${GOAL_FILE}` | the profile's contract glob (`GDD_GOAL_GLOB`, default `docs/goals/*<goal>*.md`), else `-` |
 | `${BASE_SHA}` | `--base`, default `git merge-base origin/main HEAD` |
 | `${HEAD_SHA}` | `--head`, default `git rev-parse HEAD` |
 | `${GATES}` | `--gates`, else commands from `GDD_GATES` (legacy plain-text environment value accepted for stage prompts), else `-` |

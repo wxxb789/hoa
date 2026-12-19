@@ -78,7 +78,7 @@ records the ledger row only after the launch actually started. Templates are the
 prompt text — never keep prompt copies elsewhere.
 
 **Pre-dispatch hygiene and contract resolution:**
-- `implement` resolves its contract from `GDD_GOAL_GLOB` (ignoring `--findings`); only `fix`/`apply` consume `--findings` (executing items marked `FIX`). Confirm the resolved contract path with `--dry-run` before launching.
+- `implement` resolves its contract from `GDD_GOAL_GLOB` (ignoring `--findings`); `apply` consumes `--findings` (`ACCEPT`/`SKIP`) and `fix` consumes `--findings` (`FIX`). Confirm the resolved contract path with `--dry-run` before launching.
 - Optional worker guidance: set `GDD_WORKER_GUIDANCE_FILE` (env or `[gdd]` in `hoa/skills.toml` as `worker_guidance_file` / `GDD_WORKER_GUIDANCE_FILE`, relative paths resolve against the repo root) or pass `--guidance-file` on `gdd.py stage` (relative to cwd) to inject a validated `Read first` pointer into authoring prompts (`implement`, `apply`, `fix`); read-only stages ignore the env/config key and reject `--guidance-file`, unset leaves prompts byte-identical, and a missing/unreadable path fails closed.
 - Before dispatching an implementation or expensive CI acceptance run, have a read-only scout pre-walk the code path from entry to stop point (`file:line` + required fixtures) and probe any external binary/platform behavior live at the pinned version.
 - Verify the effective `provider/model` on the first run (or receipt) before fanning out a wave so silent config fallbacks do not route workers to an unintended model.

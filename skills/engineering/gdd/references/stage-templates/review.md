@@ -9,7 +9,10 @@ Start only after the simplify findings were applied or the pass was recorded as 
 ## Prefer the runtime's read-only reviewer
 
 If your runtime's own skill discovery offers a `ce-code-review` skill that accepts a read-only
-`mode:agent`, invoke it through that runtime's skill mechanism — never install it. Before it gets
+`mode:agent`, invoke it through that runtime's skill mechanism — never install it (when running
+under `gdd-route-omp`'s default `--no-skills` isolation, the operator must enable discovery via
+`GDD_OMP_STAGE_SKILLS=review=ce-code-review`, `--skill`, or `--with-skills`; otherwise fall back
+directly to the report-only review below). Before it gets
 the diff, establish two things. First, the checkout is clean at `${HEAD_SHA}`: `git status
 --porcelain` shows no staged or unstaged tracked delta — a dirty checkout reviews something other
 than what ships. Second, the invocation supports the declared no-peer boundary. Then pass

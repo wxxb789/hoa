@@ -9,7 +9,7 @@ description: >-
   root-cause debugging.
 disable-model-invocation: true
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "halt pre-execution or mid-session spinning: 3-element execution lock, 5-line reckoning, parked side quests, restart breadcrumbs, static HTML decision board"
@@ -69,10 +69,11 @@ options; a decision to retire an approach is not permission to roll back Git.
 
 ## Configuration
 
-Resolution order for every key: CLI flag, then `SPIN_BREAKER_*` environment
-variable, then `[spin-breaker]` in `<repo>/.hoa/skills.{toml,json,yaml,yml}` or
-`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (falling back to
-`~/.config/hoa/skills.toml`), then the default.
+Resolution order: CLI flag, then `SPIN_BREAKER_*` environment variable, then
+`[spin-breaker]` in `$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (falling back to
+`~/.config/hoa/skills.toml`), then the default. Only `parking_bundle` is allowlisted in
+`<repo>/.hoa/skills.{toml,json,yaml,yml}` (between env var and user config); every other
+key is operator-only and rejected there with `ConfigError`.
 
 | Key | Flag | Environment variable | Default |
 |---|---|---|---|

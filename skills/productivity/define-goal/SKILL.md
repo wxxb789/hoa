@@ -2,7 +2,7 @@
 name: define-goal
 description: Break a direction into numbered goal-prompt files.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "preserve ambitious intent in numbered goal files, with clear near-term and provisional later outcomes, not implementation plans"
@@ -41,7 +41,7 @@ Ask only about uncertainties that materially change the intended outcome, accept
 
 ## Size Goals For Feedback
 
-Use about **12 hours** as the default feedback window, unless the user supplies another: the time in which the receiving agent can finish a goal and show the evidence that verifies it. This is a goal-sizing guide, not an exact estimate, guaranteed deadline, minimum duration, or automatic stop. Completion still depends on the outcome and its evidence.
+Use about **12 hours** as the default feedback window, unless the user supplies another: the time in which the receiving agent can finish a goal and show the evidence that verifies it. Scale this window and detail level to the target execution tier (cohesive outcome contracts for frontier models vs tighter bounded slices for fast worker pools). This is a goal-sizing guide, not an exact estimate, guaranteed deadline, minimum duration, or automatic stop. Completion still depends on the outcome and its evidence.
 
 Use one goal for a bounded, cohesive outcome. Split larger ambitions when the available context indicates a long gap without useful feedback, even when the goals are successive advances toward the same ultimate outcome. Do not invent scope or impose a standard release workflow to justify more goals. Keep separately desired outcomes identifiable rather than replacing them with a status-tracking meta-goal. Mutually exclusive outcomes are candidates for a choice, not successive commitments.
 

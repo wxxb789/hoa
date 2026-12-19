@@ -11,7 +11,7 @@ It does **not** fall back to `HOA_DECISION_*`, `HOA_RUBRIC_JUDGE_*`, or
 `HOA_EVALS_*` environment variables or to the shared
 `$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}` file. The user config file is
 `$XDG_CONFIG_HOME/hoa/skills.toml` (also `.json`/`.yaml`/`.yml`, fallback
-`~/.config/hoa/skills.toml`; optional repo override `<repo>/.hoa/skills.*`).
+`~/.config/hoa/skills.toml`; operator-only — `<repo>/.hoa/skills.*` is rejected).
 
 | Key | Flag | Environment variable | Default |
 |---|---|---|---|

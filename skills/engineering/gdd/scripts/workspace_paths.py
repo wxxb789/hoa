@@ -128,10 +128,6 @@ def _default_xdg_state(env: Mapping[str, str]) -> Path:
     xdg = env.get("XDG_STATE_HOME", "").strip()
     if xdg:
         return _expand_user(xdg, env)
-    if os.name == "nt":
-        local_app_data = env.get("LOCALAPPDATA", "").strip()
-        if local_app_data:
-            return Path(local_app_data) / "state"
     return _env_home(env) / ".local" / "state"
 
 

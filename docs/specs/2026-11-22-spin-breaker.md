@@ -1,5 +1,7 @@
 # Spin Breaker Specification
 
+> Historical spec — superseded by `skills/productivity/spin-breaker/SKILL.md` (artifact storage and config now follow `workspace_paths.py` and `~/.config/hoa/skills.toml`).
+
 ## Problem
 
 Operators and coding agents get trapped in unproductive loops either before execution (starting edits or delegation while the target surface, observable acceptance signal, or forbidden boundary is still implicit) or mid-session (accumulating unfalsified guesses, absorbing emergent meta-ideas into the active task's acceptance envelope, and repeatedly nudging `continue` without eliminating any hypothesis). The operator needs an explicit, portable, manual-invocation skill in `hoa` (`spin-breaker`) that locks a lightweight pre-flight execution contract or halts mid-session spinning, parks side quests and restart breadcrumbs safely, and optionally renders a self-contained static HTML causal/hypothesis map when plain-text chat collapses topological structure.

@@ -21,7 +21,8 @@ Observer npm updates. Dependabot alerts and security updates are enabled.
 The repo has no custom installer. Use the generated [Install section](../index.md#install):
 each command for a skill with sibling dependencies installs its whole closure
 into one skills root. Skills without such a row have no sibling dependencies.
-Use **Without Hermes** unless you want to operate Hermes; non-Hermes skills do
+`npx skills add wxxb789/hoa -g -s '*' -y` skips `hermes-skills/` automatically
+(Hermes operators install `wxxb789/hoa/hermes-skills` separately); non-Hermes skills do
 not link to the Hermes family. In the source tree each skill lives at
 `skills/<category>/<name>/`; categories are source-only — installs stay flat at
 `<skills-root>/<name>/` and every command is name-based. To include every skill,
