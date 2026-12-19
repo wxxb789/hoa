@@ -151,17 +151,14 @@ def _scan_bytes(
     *,
     denylist: Sequence[re.Pattern[bytes]] = (),
 ) -> list[str]:
-    findings = _scan_lines(rel, data.split(b"\n"), denylist=denylist)
     decoded = _bom_text(data)
     if decoded is not None:
-        findings.extend(
-            _scan_lines(
-                rel,
-                [line.encode("utf-8") for line in decoded.splitlines()],
-                denylist=denylist,
-            )
+        return _scan_lines(
+            rel,
+            [line.encode("utf-8") for line in decoded.splitlines()],
+            denylist=denylist,
         )
-    return findings
+    return _scan_lines(rel, data.split(b"\n"), denylist=denylist)
 
 
 def _batch_filter_blobs(root: Path, object_ids: list[str]) -> set[str]:
