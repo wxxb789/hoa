@@ -10,6 +10,8 @@ uv run --locked python .harness/check.py --group core           # static gates, 
 uv run --locked python .harness/check.py --group evals          # trigger-eval offline gate + evals pytest suite
 uv run --locked python .harness/check.py --group gdd-runner     # cross-platform GDD runner/route pytest contracts
 uv run --locked python .harness/check.py --group gdd-observer   # Paseo gdd-observer plugin typecheck and Vitest
+uv run --locked python .harness/check.py --group cli-harness    # hoa_cli and .harness/tests fast suite (Windows CI job)
+uv run --locked python .harness/check.py --group dsv41f-enhance # dsv41f-enhance Node/Bun tests and TypeScript typecheck
 uv run --locked python .harness/check.py --list                 # list check ids, groups, and titles
 uv run --locked python .harness/check.py --json                 # machine-readable report (schema_version: 1)
 ```
@@ -42,8 +44,10 @@ All Python runtime and harness dependencies live in one place: root `pyproject.t
 
 - `.github/workflows/ci.yml` (all GitHub Actions SHA-pinned):
   - `test` job (Ubuntu): installs pinned `gitleaks` (SHA-256 verified) and runs `uv run --locked python .harness/check.py`
+  - `windows-cli` job (Windows): runs `uv run --locked python .harness/check.py --group cli-harness`
   - `gdd-runner` job (Linux + Windows matrix): runs `uv run --locked python .harness/check.py --group gdd-runner` (Linux adds private `tmux` test)
   - `gdd-observer` job (Linux + Windows matrix): installs pnpm deps and runs `uv run --locked python .harness/check.py --group gdd-observer`
+  - `dsv41f-enhance` job (Linux + Windows matrix): installs pnpm/Bun deps and runs `uv run --locked python .harness/check.py --group dsv41f-enhance`
   - `gdd-runner-macos` / `gdd-windows-stress` jobs: opt-in `workflow_dispatch` inputs (`run_macos`, `run_windows_stress`)
 - PR-only checks (`skill-revisions`, `--base` privacy blob scan, `--event` unfettered isolation) activate when `GITHUB_EVENT_NAME` is set.
 - Parallel tests: `pytest -n 4` on Windows (avoids CPU-contention on 5s launch guards) and `-n auto` on Linux.

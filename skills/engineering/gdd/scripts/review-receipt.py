@@ -3,7 +3,7 @@
 # requires-python = ">=3.13"
 # dependencies = []
 # ///
-"""Validate one fresh pi session receipt against explicit lane identity/transport.
+"""Validate one fresh session receipt (pi default, or omp/codex/claude) against explicit lane identity/transport.
 
 All identity/transport inputs are required flags; no model-name inference or defaults.
 Use a new per-round session directory. Stdout is the verified identity JSON, not a report.

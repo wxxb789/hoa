@@ -74,6 +74,13 @@ class WheelPackagingExclusionTests(unittest.TestCase):
             "hoa_cli/data/presets.json",
             "hoa_cli/data/mining.json",
             "hoa_cli/data/external-skills.yaml",
+            "hoa_cli/data/stacks/dotnet.md",
+            "hoa_cli/data/stacks/elixir.md",
+            "hoa_cli/data/stacks/go.md",
+            "hoa_cli/data/stacks/k8s-win.md",
+            "hoa_cli/data/stacks/python.md",
+            "hoa_cli/data/stacks/rust.md",
+            "hoa_cli/data/stacks/typescript.md",
         ):
             self.assertIn(
                 required_data,

@@ -18,8 +18,8 @@ for the current listing and the draft; omit `--llm` for an offline comparison.
 The output prefix produces a Markdown summary (`.md`) and detailed JSON (`.json`).
 
 ```sh
-uv run --script evals/run_skill_distinctiveness.py --output .tmp-artifacts/distinctiveness/current
-uv run --script evals/run_skill_distinctiveness.py --descriptions draft.json --output .tmp-artifacts/distinctiveness/draft
+uv run --script evals/run_skill_distinctiveness.py --output <artifacts-dir>/distinctiveness/current
+uv run --script evals/run_skill_distinctiveness.py --descriptions draft.json --output <artifacts-dir>/distinctiveness/draft
 ```
 
 `--descriptions` takes a partial JSON object of skill names to replacement
@@ -61,7 +61,7 @@ models. No credential commands are executed. Pass only a trusted endpoint:
 each request and the visible listing are sent to it.
 
 ```sh
-uv run --script evals/run_skill_distinctiveness.py --llm --orders 2 --output .tmp-artifacts/distinctiveness/llm
+uv run --script evals/run_skill_distinctiveness.py --llm --orders 2 --output <artifacts-dir>/distinctiveness/llm
 ```
 
 - **BM25:** Indexes names plus descriptions of all skills (including hidden

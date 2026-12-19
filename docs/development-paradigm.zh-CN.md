@@ -45,6 +45,7 @@ contract → implement → verify → [simplify → apply] → review → fix �
 - **独立验证与复现门禁评审**：所有阻断性评审发现必须附具体复现或 `file:line` 证据；进程退出码为 0 不等于完成验证。
 - **精确对象合并门禁**：`pr-merge-check.py` 要求 `--verified-head` 与通过 CI 和机器评审的提交 SHA 完全一致。
 - **工作区卫生守卫**：`gdd.py commit` 拒绝工作树中引入的禁用仓内临时/草稿/worktree 目录，并输出解析后的合法替代路径。
+- **双节奏交付（Two-Rhythm Cadence）**：无人值守的 GDD 循环按单个 goal 执行机械契约、测试与评审门禁（刻意推迟跨 goal 重构）；由人类定期触发 `codebase-design` / `improve-codebase-architecture` 清理跨批次结构债。
 
 ## 2. 编排器严格可选（第 3 层）
 
@@ -63,9 +64,9 @@ contract → implement → verify → [simplify → apply] → review → fix �
 | 类别 | 生命周期 | 使用者 | 示例 | 默认位置 |
 |---|---|---|---|---|
 | **`temp`** | 仅限当前命令/进程；退出即销毁 | 进程自身（人类或下一轮不读取） | `mktemp -d`、`t.TempDir()`、一次性复现脚本 | OS 临时目录（`{os_temp}/hoa/{repo}`） |
-| **`scratch`** | 任务/PR 生命周期；任务/PR 关闭即清理 | 人类、后续轮次、子 agent | 草稿、diff、调查包、生成的 HTML/截图制品包（`artifacts`） | `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/{repo}/{slug}`（Windows：`%LOCALAPPDATA%/hoa/scratch/{repo}/{slug}`） |
+| **`scratch`** | 任务/PR 生命周期；任务/PR 关闭即清理 | 人类、后续轮次、子 agent | 草稿、diff、调查包、生成的 HTML/截图制品包（`artifacts`） | `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/{repo}/{slug}`（Windows：`%LOCALAPPDATA%/cache/hoa/scratch/{repo}/{slug}`） |
 | **`worktree`** | 分支/任务检出周期 | Git 隔离工作树 | 特性/评审/GDD worktree | `{repo_parent}/.wt/{repo}/{slug}` |
-| **`state`** | 跨任务持久化 | 控制器与账本 | GDD 账本、任务元数据、launcher 运行记录 | `${XDG_STATE_HOME:-~/.local/state}/gdd` |
+| **`state`** | 跨任务持久化 | 控制器与账本 | GDD 账本、任务元数据、launcher 运行记录 | `${XDG_STATE_HOME:-~/.local/state}/hoa/gdd` |
 
 ### 严禁出现在任何 git 工作树内的目录
 

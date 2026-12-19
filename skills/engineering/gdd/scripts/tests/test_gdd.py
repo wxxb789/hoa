@@ -451,6 +451,38 @@ class LedgerAndRenderTests(GddCase):
         ro = self.stage("review", "--base", self.base, "--dry-run")
         self.assertEqual(ro.returncode, 0, ro.stderr)
 
+    def test_probe_report_rejected_on_non_review_stages(self):
+        probe_path = os.path.join(self.tmp, "probe.json")
+        write(probe_path, json.dumps({"head_sha": self.head, "triggered": False}))
+        for stage_name in ("implement", "simplify"):
+            with self.subTest(stage=stage_name):
+                rejected = self.stage(
+                    stage_name,
+                    "--base",
+                    self.base,
+                    "--dry-run",
+                    "--probe-report",
+                    probe_path,
+                )
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("--probe-report is only consumed by the read-only review stage", rejected.stderr)
+        findings = os.path.join(self.tmp, "findings.txt")
+        write(findings, "1 | FIX | a.py:1 | fix it\n")
+        for stage_name in ("apply", "fix"):
+            with self.subTest(stage=stage_name):
+                rejected = self.stage(
+                    stage_name,
+                    "--base",
+                    self.base,
+                    "--findings",
+                    findings,
+                    "--dry-run",
+                    "--probe-report",
+                    probe_path,
+                )
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("--probe-report is only consumed by the read-only review stage", rejected.stderr)
+
     def test_dispatch_guards(self):
         write(os.path.join(self.repo, "dirty.txt"), "x\n")
         cases = [

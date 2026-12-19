@@ -107,7 +107,8 @@ regenerate [both indexes](../index.md). Do not edit them or other
 [CI](../.github/workflows/ci.yml) runs on pushes to `main`, pull requests, and
 manual dispatch. A newer push to a PR cancels the earlier run. The main ruleset
 requires a PR and five checks (`test`, plus `gdd-runner` and `gdd-observer`
-on Linux and Windows), blocks force-push and deletion, and allows admin
+on Linux and Windows; `windows-cli` and `dsv41f-enhance` also run on every PR/push),
+blocks force-push and deletion, and allows admin
 bypass. The repo uses squash merges, auto-merge, and branch deletion after merge.
 Optional `workflow_dispatch` inputs (`run_macos` and `run_windows_stress`) run
 macOS `gdd-runner` verification and the ten-pass Windows lifecycle stress suite
@@ -120,6 +121,7 @@ Run the full local gate (matching CI `test`) with one command:
 | Job | Command / Scope | Protects |
 |---|---|---|
 | `test` | `uv run --locked python .harness/check.py` (`core` + `evals`) | All static gates (unfettered, privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR revisions), Ruff, LF EOL check, pytest suites, Hermes & GDD standalone checks, and trigger evals |
+| `windows-cli` | `uv run --locked python .harness/check.py --group cli-harness` on Windows | Fast Windows coverage for `hoa_cli` and `.harness/tests` on every PR/push |
 | `gdd-runner` | `uv run --locked python .harness/check.py --group gdd-runner` on Linux + Windows | Native cross-platform GDD runner/route contracts (Linux adds private tmux integration test) |
 | `gdd-observer` | `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` on Linux + Windows | Plugin typecheck and Vitest on Linux + Windows |
 | `dsv41f-enhance` | `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group dsv41f-enhance` on Linux + Windows | `dsv41f-enhance` Node smoke tests, Bun test suite, and strict TypeScript typecheck on Linux + Windows |
@@ -145,8 +147,8 @@ uv run --script evals/judge_trigger_evals.py --json \
   --base-url <openai-compatible-base> --model <judge-model> --effort low
 ```
 
-Settings resolve from CLI flag, `HOA_EVALS_*`, `[evals]` in `<repo>/.hoa/skills.*` or
-`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (fallback `~/.config/hoa/skills.toml`),
+Settings resolve from CLI flag, `HOA_EVALS_*`, `[evals]` in
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (fallback `~/.config/hoa/skills.toml`; operator-only, never `<repo>/.hoa/skills.*`),
 `HOA_DECISION_*`, `$XDG_CONFIG_HOME/hoa/decision.{toml,json,yaml,yml}`, then a `--provider` default. Keys are
 `provider`, `base_url`, `model`, `api`, `effort`, and optional `api_key`; env
 vars are the matching `HOA_EVALS_*` names (`HOA_EVALS_BASE_URL`,

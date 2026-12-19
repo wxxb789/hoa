@@ -1,0 +1,41 @@
+"""Composable prompt-cache-ordered worker spec builder (`hoa spec`)."""
+
+from .compose import (
+    AUTO_STACK_MAX_DEPTH,
+    AUTO_STACK_SKIP_DIRS,
+    DOTNET_PROJECT_SUFFIXES,
+    PREFIX_DELIMITER,
+    STACK_ALIASES,
+    STACK_MARKER_FILES,
+    SpecComposeError,
+    available_prompt_modules,
+    available_stack_overlays,
+    bundled_stacks_dir,
+    compose_spec,
+    detect_repo_stacks,
+    load_profiles,
+    normalize_stack_name,
+    render_stable_prefix,
+    resolve_module_list,
+    resolve_stack_list,
+)
+
+__all__ = [
+    "AUTO_STACK_MAX_DEPTH",
+    "AUTO_STACK_SKIP_DIRS",
+    "DOTNET_PROJECT_SUFFIXES",
+    "PREFIX_DELIMITER",
+    "STACK_ALIASES",
+    "STACK_MARKER_FILES",
+    "SpecComposeError",
+    "available_prompt_modules",
+    "available_stack_overlays",
+    "bundled_stacks_dir",
+    "compose_spec",
+    "detect_repo_stacks",
+    "load_profiles",
+    "normalize_stack_name",
+    "render_stable_prefix",
+    "resolve_module_list",
+    "resolve_stack_list",
+]

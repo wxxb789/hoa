@@ -17,11 +17,11 @@ on any other basis:
 
 1. For the manual path, every CI check green **on the head SHA** — unless the PR head tree has no
    `.github/workflows/*.yml|*.yaml` **and** zero registered workflows/check runs/statuses on that
-   head SHA. The CI clause is **not applicable** only on the script's exact `verdict: BLOCKED: no
-   checks` (sole blocking reason; items 2–4 pass in the same output). The operator's closeout note
-   and PR body record `workflows: 0`, `checks: 0` beside the script's literal `checks: 0 total, 0 ok,
-   0 pending, 0 failing (no checks)` line. Not `--allow-no-checks`: red or pending checks, or a repo
-   that *has* workflows but shows none on this head, stay blocked.
+   head SHA. Pass `--allow-no-checks` **only** after verifying that zero-workflow / zero-check state
+   (confirmed by `checks: 0 total, 0 ok, 0 pending, 0 failing (no checks)` as the sole blocking
+   reason, with `workflows: 0`, `checks: 0` recorded in the PR closeout note). Never pass
+   `--allow-no-checks` to bypass pending or failing checks, or on a repo that *has* workflows but
+   shows no checks on this head — those always stay blocked.
 2. newest `machine-review-state:v1` evidence **from a trusted author** (repository `admin`,
    `maintain`, or `write` permission via GitHub collaborator check, or explicitly listed with
    `--allowed-review-authors`; untrusted commenters' marker comments — clean or malformed — are

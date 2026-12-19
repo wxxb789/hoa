@@ -20,7 +20,8 @@ npm 依赖。仓库已启用 Dependabot alerts 和 security updates。
 
 仓库没有自带安装器。请用生成的[安装一节](../index.zh-CN.md#安装)：有同级依赖的
 skill 会有一条将整个闭包装入同一个 skills 根目录的命令。没有此类安装行的 skill
-没有同级依赖。除非要运维 Hermes，否则请用**不使用 Hermes 时**；非 Hermes skill
+没有同级依赖。`npx skills add wxxb789/hoa -g -s '*' -y` 默认自动跳过 `hermes-skills/`
+（需要运维 Hermes 时另行安装 `wxxb789/hoa/hermes-skills`）；非 Hermes skill
 不链接 Hermes 家族。源码树中每个 skill 位于 `skills/<category>/<name>/`；分类只属于
 源码树——安装仍为扁平的 `<skills-root>/<name>/`，所有命令都按名称执行。
 若要安装全部 skill、列举或更新：

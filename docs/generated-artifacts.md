@@ -10,7 +10,7 @@ scattered in the repository root, source directories, or repo-internal `.tmp-art
 - **Location**: resolve `artifacts_dir` via `uv run --locked python .harness/shared/workspace_paths.py --repo . --slug <task-slug> --key artifacts`.
   By default this resolves outside the git working tree to
   `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/{repo}/{slug}/artifacts`
-  (Windows: `%LOCALAPPDATA%/hoa/scratch/{repo}/{slug}/artifacts`), and is 100% configurable via
+  (Windows: `%LOCALAPPDATA%/cache/hoa/scratch/{repo}/{slug}/artifacts`), and is 100% configurable via
   `--artifacts-dir` / `HOA_ARTIFACTS_DIR` / `~/.config/hoa/workspace.{toml,json,yaml,yml}` (see
   [HOA Development Paradigm & Workspace Path Contract](development-paradigm.md#3-non-tracked-path-taxonomy-4-way-contract)).
 - **Bundle per artifact**: every artifact gets its **own subfolder** named

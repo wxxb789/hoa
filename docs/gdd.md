@@ -88,8 +88,8 @@ reachability never changes the selected launcher automatically.
 | `HOA_ORCA_ITEM`, `HOA_ORCA_RUN` | Orca item or run to attach the worker to | none |
 | `HOA_ORCA_KEEP_OPEN` | Keep the worker terminal open (`1`, `true`, `yes`, `on`) | off |
 
-Each key resolves from the environment, then `[gdd]` in `<repo>/.hoa/skills.*` or
-`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (fallback `~/.config/hoa/skills.toml`), then the default; `ORCA_BIN` is an
+Each key resolves from the environment, then `[gdd]` in
+`$XDG_CONFIG_HOME/hoa/skills.{toml,json,yaml,yml}` (fallback `~/.config/hoa/skills.toml`), then the default (operator-only; `<repo>/.hoa/skills.*` cannot supply `HOA_ORCA_*`); `ORCA_BIN` is an
 environment-only alias for `HOA_ORCA_BIN`. The adapter records `cli.ndjson` and
 its state under `GDD_RUN_ROOT`; `--model` and `--thinking` (whose defaults are
 `GDD_MODEL` and `GDD_THINKING`) reach `worker-start` when supplied, and a

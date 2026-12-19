@@ -196,7 +196,8 @@ class WorkspacePathsTests(unittest.TestCase):
             cfg_up = workspace_paths.workspace_config_path(env={"USERPROFILE": str(fake_home)})
             self.assertEqual(cfg_up, fake_home / ".config" / "hoa" / "workspace.toml")
 
-            # On Windows with LOCALAPPDATA, cache and state resolve to distinct subdirectories
+            # On Windows with LOCALAPPDATA, cache uses LOCALAPPDATA/cache while state stays under
+            # HOME/.local/state (matching GDD's transport.md contract across all platforms).
             resolved = workspace_paths.resolve_all(
                 repo=repo,
                 slug="s1",
@@ -208,7 +209,10 @@ class WorkspacePathsTests(unittest.TestCase):
                     Path(resolved["scratch"].value),
                     local_app / "cache" / "hoa" / "scratch" / "demo" / "s1",
                 )
-                self.assertEqual(Path(resolved["state"].value), local_app / "state" / "hoa" / "gdd")
+                self.assertEqual(
+                    Path(resolved["state"].value),
+                    fake_home / ".local" / "state" / "hoa" / "gdd",
+                )
             else:
                 self.assertEqual(
                     Path(resolved["scratch"].value),

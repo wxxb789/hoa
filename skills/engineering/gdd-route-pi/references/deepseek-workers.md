@@ -59,7 +59,8 @@ line endings and still pass the other checks.
   threshold (such as 1800 s) and instruct reviewers to run filtered tests against a private build
   target rather than a full workspace build.
 - **Bound the retry loop.** If a worker fails to clear the bar after 5 rounds on the same bounded
-  task, stop iterating and take over directly. On gateway budget errors (`422` quota/budget
+  task (for standalone/non-GDD briefs; GDD stages keep their 2-round cap unless `--over-budget` is
+  approved), stop iterating and take over directly. On gateway budget errors (`422` quota/budget
   exhausted), stop immediately, leave the half-edited tree uncommitted, and escalate rather than
   silently switching providers.
 - **Check every brief item and every changed assertion at acceptance.** Multi-item briefs can return

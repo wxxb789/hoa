@@ -108,7 +108,7 @@ self-management. Start with the [generated skill catalog](index.md#catalog).
 - **Delivery:** define deliverables, check package releases, and close out
   project phases.
 - **Other capabilities:** converge on a spec, consolidate research, and work
-  with individual tools such as Discord.
+  across specialized workflows such as privileged handoffs and interactive setup wizards.
 - **Hermes operations (opt-in, [`hermes-skills/`](hermes-skills/)):** `hermes-*` skills live
   outside `skills/` for people operating Hermes, covering model routing, Kanban, updates, and runtime repairs.
 

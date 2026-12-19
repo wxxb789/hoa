@@ -74,6 +74,20 @@ CHECK_VOCABULARY = {
     "cancel": "CANCELLED",
     "pending": "PENDING",
 }
+# Billing-block failure verification (opt-in `--billing-blocked-local-verified`).
+# Regex is trivially complete for GitHub Actions' fixed billing/spending-limit annotations.
+ACTIONS_BILLING_HINT = re.compile(
+    r"(?:"
+    r"job was not started.*(?:payment|spending limit|billing)"
+    r"|recent account payments have failed"
+    r"|spending limit (?:needs to be increased|exceeded|reached)"
+    r"|actions spending limit"
+    r"|check the ['\"]?billing\s*&\s*plans['\"]? section"
+    r")",
+    re.IGNORECASE,
+)
+MAX_BILLING_FAILURE_SECS = 15.0
+FAILED_CHECK_RUN_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "action_required"})
 GRAPHQL = (
     "query($owner:String!,$repo:String!,$pr:Int!,$cursor:String){"
     "repository(owner:$owner,name:$repo){pullRequest(number:$pr){"
@@ -431,7 +445,7 @@ def evaluate_gates(gates_rc, gates_note, head_verified, now):
 
 
 def supports_auto_merge(repo, name_with_owner, base):
-    """Only positive evidence permits GitHub to take over the CI gate."""
+    """Only positive evidence of both required checks AND review-thread resolution permits --auto."""
     if not isinstance(base, str) or not base:
         return False
     endpoint = f"repos/{name_with_owner}"
@@ -452,22 +466,160 @@ def supports_auto_merge(repo, name_with_owner, base):
         return False
     branch = quote(base, safe="")
     pages = api(f"/rules/branches/{branch}", "--paginate", "--slurp")
-    if isinstance(pages, list) and any(
-        isinstance(rule, dict) and rule.get("type") == "required_status_checks"
+    rules = [
+        rule
+        for page in (pages if isinstance(pages, list) else [])
+        if isinstance(page, list)
+        for rule in page
+        if isinstance(rule, dict)
+    ]
+    ruleset_checks = any(
+        rule.get("type") == "required_status_checks"
         and isinstance(rule.get("parameters"), dict)
         and named_checks(rule["parameters"].get("required_status_checks"))
-        for page in pages if isinstance(page, list) for rule in page
-    ):
+        for rule in rules
+    )
+    ruleset_threads = any(
+        rule.get("type") == "pull_request"
+        and isinstance(rule.get("parameters"), dict)
+        and rule["parameters"].get("required_review_thread_resolution") is True
+        for rule in rules
+    )
+    if ruleset_checks and ruleset_threads:
         return True
 
-    classic = api(f"/branches/{branch}/protection/required_status_checks")
-    if not isinstance(classic, dict):
+    protection = api(f"/branches/{branch}/protection")
+    if not isinstance(protection, dict):
         return False
-    contexts = classic.get("contexts")
-    return named_checks(classic.get("checks")) or (
-        isinstance(contexts, list)
-        and any(isinstance(context, str) and context.strip() for context in contexts)
+    status_checks = protection.get("required_status_checks")
+    classic_checks = False
+    if isinstance(status_checks, dict):
+        contexts = status_checks.get("contexts")
+        classic_checks = named_checks(status_checks.get("checks")) or (
+            isinstance(contexts, list)
+            and any(isinstance(context, str) and context.strip() for context in contexts)
+        )
+    conv = protection.get("required_conversation_resolution")
+    classic_threads = isinstance(conv, dict) and conv.get("enabled") is True
+    return (ruleset_checks or classic_checks) and (ruleset_threads or classic_threads)
+
+
+def _run_duration_seconds(run):
+    started = run.get("started_at")
+    completed = run.get("completed_at")
+    if not isinstance(started, str) or not isinstance(completed, str):
+        return None
+    try:
+        t0 = datetime.fromisoformat(started)
+        t1 = datetime.fromisoformat(completed)
+        return max(0.0, (t1 - t0).total_seconds())
+    except (ValueError, TypeError):
+        return None
+
+
+def _is_platform_annotation_path(path):
+    return path is None or (isinstance(path, str) and path.strip() in ("", ".github"))
+
+
+def is_billing_blocked_run(run, annotations, job):
+    """Pure. Return (True, detail) iff structured API JSON proves a GitHub Actions billing block."""
+    app = run.get("app")
+    if isinstance(app, dict):
+        slug = app.get("slug")
+        if slug is not None and slug != "github-actions":
+            return False, f"non-Actions check app {slug!r}"
+    if job is None:
+        return False, "could not verify GitHub Actions job metadata"
+    runner_id = job.get("runner_id")
+    if runner_id is not None and (type(runner_id) is not int or runner_id != 0):
+        return False, f"Actions job ran on runner_id={runner_id!r}"
+    steps = job.get("steps")
+    if not isinstance(steps, list) or len(steps) > 0:
+        count = len(steps) if isinstance(steps, list) else "invalid"
+        return False, f"Actions job has non-empty steps ({count})"
+    duration = _run_duration_seconds(run)
+    if duration is None:
+        return False, "missing started_at/completed_at timestamps"
+    if duration > MAX_BILLING_FAILURE_SECS:
+        return False, f"check-run ran for {duration:.0f}s (exceeds {MAX_BILLING_FAILURE_SECS:.0f}s billing cap)"
+    if not annotations:
+        return False, "no annotations"
+    non_platform = [
+        str(entry.get("path"))
+        for entry in annotations
+        if not _is_platform_annotation_path(entry.get("path"))
+    ]
+    if non_platform:
+        return False, f"code/test annotation at {non_platform[0]!r}"
+    messages = [
+        str(entry.get("message", ""))
+        for entry in annotations
+        if isinstance(entry.get("message"), str)
+    ]
+    joined = " ".join(messages).strip()
+    if not any(ACTIONS_BILLING_HINT.search(msg) for msg in messages):
+        return False, joined or "no GitHub Actions billing annotation"
+    return True, joined
+
+
+def fetch_failed_check_runs(owner, name, head, repo):
+    raw = sh(
+        [
+            "gh", "api", "--paginate", "--slurp",
+            f"repos/{owner}/{name}/commits/{head}/check-runs?per_page=100",
+        ],
+        cwd=repo,
     )
+    try:
+        payload = json.loads(raw or "[]")
+    except ValueError as exc:
+        raise GateError(f"gh api check-runs: malformed JSON: {exc}") from exc
+    pages = payload if isinstance(payload, list) else [payload]
+    failed = []
+    for page in pages:
+        runs = page.get("check_runs", []) if isinstance(page, dict) else []
+        for run in runs:
+            if (
+                isinstance(run, dict)
+                and run.get("conclusion") in FAILED_CHECK_RUN_CONCLUSIONS
+                and isinstance(run.get("id"), int)
+            ):
+                failed.append(run)
+    return failed
+
+
+def verify_billing_blocked_ci(owner, name, head, repo, checks, head_verified, gates_rc):
+    """Verify every failed check-run on `head` is an Actions billing block (never bypasses pending)."""
+    if not head_verified or gates_rc != 0:
+        return False, "billing-blocked override requires --verified-head match and --gates-rc 0"
+    if checks["pending"] > 0:
+        return False, "checks pending"
+    if checks["failing"] == 0:
+        return False, "no failing checks to excuse"
+    failed = fetch_failed_check_runs(owner, name, head, repo)
+    if not failed:
+        return False, "no failed check-runs found on head"
+    for run in failed:
+        check_id = run["id"]
+        ann_raw = sh(["gh", "api", f"repos/{owner}/{name}/check-runs/{check_id}/annotations"], cwd=repo)
+        try:
+            ann_payload = json.loads(ann_raw or "[]")
+        except ValueError as exc:
+            raise GateError(f"gh api annotations for check-run {check_id}: malformed JSON") from exc
+        annotations = [e for e in ann_payload if isinstance(e, dict)] if isinstance(ann_payload, list) else []
+        rc, job_out, _ = sh_raw(["gh", "api", f"repos/{owner}/{name}/actions/jobs/{check_id}"], cwd=repo)
+        job = None
+        if rc == 0:
+            try:
+                parsed_job = json.loads(job_out)
+                if isinstance(parsed_job, dict):
+                    job = parsed_job
+            except ValueError:
+                job = None
+        ok, detail = is_billing_blocked_run(run, annotations, job)
+        if not ok:
+            return False, f"check-run {check_id}: {detail}"
+    return True, f"{len(failed)} billing-blocked check-run(s) verified on {head[:7]}"
 
 
 def evaluate_ci(pr, repo, facts, reasons, allow_no_checks):
@@ -497,6 +649,7 @@ def evaluate(
     allowed_review_authors=None,
     allow_behind_base=False,
     remote="origin",
+    billing_blocked_local_verified=False,
 ):
     facts = {"pr": int(pr) if str(pr).isdigit() else pr, "gates": {}, "marker": marker}
     reasons = []
@@ -550,6 +703,25 @@ def evaluate(
         facts["base"] = base
     else:
         evaluate_ci(pr, repo, facts, reasons, allow_no_checks)
+        if (
+            billing_blocked_local_verified
+            and "checks" in reasons
+            and "checks pending" not in reasons
+        ):
+            ok, detail = verify_billing_blocked_ci(
+                owner,
+                name,
+                head,
+                repo,
+                facts["checks"],
+                head_verified=head_verified,
+                gates_rc=gates_rc,
+            )
+            facts["billing_blocked_override"] = {"verified": ok, "detail": detail}
+            if ok:
+                reasons.remove("checks")
+                facts["checks"]["pass"] = True
+                facts["checks"]["reason"] = f"billing-blocked (local verified: {detail})"
 
     comments = fetch_issue_comments(owner, name, pr, repo)
     trust_checker = make_author_trust_checker(
@@ -642,6 +814,15 @@ def build_parser():
     parser.add_argument("--json", action="store_true", help="emit one JSON object")
     parser.add_argument("--auto", action="store_true",
                         help="submit auto-merge if GitHub enforces required checks; otherwise gate only")
+    parser.add_argument(
+        "--billing-blocked-local-verified",
+        action="store_true",
+        help=(
+            "opt-in override when GitHub Actions billing blocks CI: requires --verified-head "
+            "(40-hex), --gates-rc 0, zero pending checks, and structured API proof that every "
+            "failed check-run ran <=15s with a billing/spending-limit annotation"
+        ),
+    )
     parser.add_argument("--selftest", action="store_true", help="offline fixture test")
     return parser
 
@@ -656,6 +837,19 @@ def main():
     if not str(args.pr).isdigit():
         print(f"pr-merge-check: PR must be numeric, got {args.pr!r}", file=sys.stderr)
         return 2
+    if args.billing_blocked_local_verified:
+        if not args.verified_head or not re.fullmatch(r"[0-9a-f]{40}", args.verified_head):
+            print(
+                "pr-merge-check: --billing-blocked-local-verified requires --verified-head <40-hex>",
+                file=sys.stderr,
+            )
+            return 2
+        if args.gates_rc != 0:
+            print(
+                "pr-merge-check: --billing-blocked-local-verified requires --gates-rc 0",
+                file=sys.stderr,
+            )
+            return 2
     try:
         validate_marker(args.marker)
         facts, reasons = evaluate(
@@ -671,6 +865,7 @@ def main():
             allowed_review_authors=args.allowed_review_authors,
             allow_behind_base=args.allow_behind_base,
             remote=args.remote,
+            billing_blocked_local_verified=args.billing_blocked_local_verified,
         )
         verdict = "BLOCKED" if reasons else "MERGE-OK"
         if not reasons and facts.get("checks_source") == "github":

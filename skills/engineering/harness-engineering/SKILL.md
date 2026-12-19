@@ -6,7 +6,7 @@ description: >-
   scheduler and doc links before cleanup, consolidate duplicate machinery and tie each check to an
   owner decision. Not for agent-harness-settings-parity.
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "restructure and design harness scripts: self-containment, obligations bound to owner decisions, pure checks plus one thin runner, net-negative line budget"
@@ -58,3 +58,6 @@ For large extractions or failures involving commit gates, test discovery or draf
 see [2026-11-21 implementation notes](references/2026-11-21-implementation-notes.md).
 For proving every gate rejects real mistakes without false positives, see
 [must-fail gate self-test pattern](references/must-fail-gate-selftest.md).
+For the portable `.harness/` directory layout, 4-status verdict, `--json` schema, real-YAML
+CI-parity proof, Windows subprocess rules, and lockfile/LOC invariants, see
+[portable `.harness/` contract standard](references/harness-standard.md).
