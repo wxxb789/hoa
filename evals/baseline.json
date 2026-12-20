@@ -1,12 +1,12 @@
 {
   "case_count": 56,
   "model": "recorded-judge",
-  "api": "decisions",
-  "effort": "n/a",
+  "api": "chat-completions",
+  "effort": "low",
   "passed": 56,
   "total": 56,
   "judge_endpoint_host": "127.0.0.1:4141",
-  "generated_at": "2026-12-19T21:59:31Z",
+  "generated_at": "2026-12-20T10:43:54Z",
   "per_case": [
     {
       "id": "route-to-search",
@@ -69,18 +69,18 @@
       "passed": true
     },
     {
-      "id": "route-to-agent-harness-settings-parity",
-      "pick": "agent-harness-settings-parity",
+      "id": "route-to-harness-parity",
+      "pick": "harness-parity",
       "passed": true
     },
     {
-      "id": "route-to-agent-operating-contract-evolution",
-      "pick": "agent-operating-contract-evolution",
+      "id": "route-to-agent-contract",
+      "pick": "agent-contract",
       "passed": true
     },
     {
-      "id": "route-to-contract-bound-deliverables",
-      "pick": "contract-bound-deliverables",
+      "id": "route-to-exact-deliverable",
+      "pick": "exact-deliverable",
       "passed": true
     },
     {
@@ -89,23 +89,23 @@
       "passed": true
     },
     {
-      "id": "route-to-gdd-route-omp",
-      "pick": "gdd-route-omp",
+      "id": "route-detached-omp-stage-to-gdd",
+      "pick": "gdd",
       "passed": true
     },
     {
-      "id": "route-to-git-auto-sync-pipelines",
-      "pick": "git-auto-sync-pipelines",
+      "id": "route-to-git-auto-sync",
+      "pick": "git-auto-sync",
       "passed": true
     },
     {
-      "id": "route-to-package-release-verification",
-      "pick": "package-release-verification",
+      "id": "route-to-release-verify",
+      "pick": "release-verify",
       "passed": true
     },
     {
-      "id": "route-to-reverse-alignment-loop",
-      "pick": "reverse-alignment-loop",
+      "id": "route-to-reverse-align",
+      "pick": "reverse-align",
       "passed": true
     },
     {
@@ -144,17 +144,17 @@
       "passed": true
     },
     {
-      "id": "route-out-of-scope-defect-to-delegated-work-acceptance",
-      "pick": "delegated-work-acceptance",
+      "id": "route-out-of-scope-defect-to-accept-handoff",
+      "pick": "accept-handoff",
       "passed": true
     },
     {
-      "id": "route-to-delegated-work-acceptance-vs-ce-code-review",
-      "pick": "delegated-work-acceptance",
+      "id": "route-to-accept-handoff-vs-ce-code-review",
+      "pick": "accept-handoff",
       "passed": true
     },
     {
-      "id": "route-to-ce-code-review-vs-delegated-work-acceptance",
+      "id": "route-to-ce-code-review-vs-accept-handoff",
       "pick": "ce-code-review",
       "passed": true
     },
@@ -174,33 +174,33 @@
       "passed": true
     },
     {
-      "id": "route-to-evidence-boundary-discipline",
-      "pick": "evidence-boundary-discipline",
+      "id": "route-to-claim-boundary",
+      "pick": "claim-boundary",
       "passed": true
     },
     {
-      "id": "route-to-measurement-campaign-evidence",
-      "pick": "measurement-campaign-evidence",
+      "id": "route-to-bench-evidence",
+      "pick": "bench-evidence",
       "passed": true
     },
     {
-      "id": "route-to-ce-optimize-vs-measurement-campaign-evidence",
+      "id": "route-to-ce-optimize-vs-bench-evidence",
       "pick": "ce-optimize",
       "passed": true
     },
     {
-      "id": "route-to-research-stream-consolidation",
-      "pick": "research-stream-consolidation",
+      "id": "route-to-merge-research",
+      "pick": "merge-research",
       "passed": true
     },
     {
-      "id": "route-to-review-revision-candidates",
-      "pick": "review-revision-candidates",
+      "id": "route-to-revise-candidate",
+      "pick": "revise-candidate",
       "passed": true
     },
     {
-      "id": "route-to-evidence-backed-analytical-writing",
-      "pick": "evidence-backed-analytical-writing",
+      "id": "route-to-sourced-analysis",
+      "pick": "sourced-analysis",
       "passed": true
     },
     {
@@ -229,13 +229,13 @@
       "passed": true
     },
     {
-      "id": "route-to-inference-speed-attribution",
-      "pick": "inference-speed-attribution",
+      "id": "route-to-inference-latency",
+      "pick": "inference-latency",
       "passed": true
     },
     {
-      "id": "route-to-web-performance-attribution",
-      "pick": "web-performance-attribution",
+      "id": "route-to-web-perf-audit",
+      "pick": "web-perf-audit",
       "passed": true
     },
     {
@@ -259,8 +259,8 @@
       "passed": true
     },
     {
-      "id": "route-to-static-site-media-pipeline",
-      "pick": "static-site-media-pipeline",
+      "id": "route-to-site-media",
+      "pick": "site-media",
       "passed": true
     },
     {

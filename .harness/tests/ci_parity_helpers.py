@@ -26,7 +26,7 @@ EXPECTED_WINDOWS_STRESS_CMD = [
     "run",
     "--locked",
     "python",
-    "skills/engineering/gdd/scripts/tests/stress_windows.py",
+    "skills/gdd/gdd/scripts/tests/stress_windows.py",
     "${{ runner.temp }}/gdd-stress",
 ]
 EXPECTED_WORKFLOW_FILES = ["ci.yml", "external-skills-drift.yml"]

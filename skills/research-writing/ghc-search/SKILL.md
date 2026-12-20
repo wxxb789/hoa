@@ -1,8 +1,10 @@
 ---
 name: ghc-search
-description: Search public web or X posts through ghc-proxy.
+description: >-
+  Search live public web pages or X/Twitter posts through a local ghc-proxy Responses API (`gpt`
+  web search or `x` handle/date search) returning an answer plus deduplicated source URLs.
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "web and X/Twitter search via a local ghc-proxy Responses API; answer plus deduped sources"

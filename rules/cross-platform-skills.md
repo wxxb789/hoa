@@ -40,7 +40,7 @@ the host root is the parent's category directory, so the closure shares the pare
   copied with `--copy`), so a closure installed together satisfies both sides.
 - Other copy installers (Codex's skill-installer `copytree`) copy one directory; the chain breaks
   unless the closure is copied into the same root too.
-- On a machine, hoa-skill-set-audit's `inventory.py` diagnoses the installed set: its `closure-*`
+- On a machine, hoa-skill-audit's `inventory.py` diagnoses the installed set: its `closure-*`
   findings report a missing lexical or physical sibling, or two that differ.
 
 ## Link mechanics
@@ -60,7 +60,7 @@ them, as Markdown links do; in SKILL.md that is the skill directory. A sibling l
 both bases agree. In the hoa checkout the physical sibling is
 `<repo>/skills/<category>/<sibling>/`, so a chained sibling must live in the same category as its
 parent; the installed lexical sibling is `<host-root>/<sibling>/`. `.harness/checks/check_skill_links.py` and
-hoa-skill-set-audit's `inventory.py` both resolve this way. No drive letters, no backslashes, no `~` or
+hoa-skill-audit's `inventory.py` both resolve this way. No drive letters, no backslashes, no `~` or
 `$HOME` expansion assumptions. `../` appears only in a sibling-skill link.
 
 ## Scripts

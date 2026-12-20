@@ -234,7 +234,7 @@ class GenerateManifestsTests(unittest.TestCase):
             expected_version,
         )
 
-        # Claude Code marketplace: full catalog + 4 opt-in packs, all scoped under ./skills
+        # Claude Code marketplace: full catalog + 5 opt-in packs, all scoped under ./skills
         # so repo-only agents/skill-scout.md is never auto-discovered.
         self.assertFalse((REPO_ROOT / ".claude-plugin" / "plugin.json").exists())
         claude_plugins = parsed[".claude-plugin/marketplace.json"]["plugins"]
@@ -242,6 +242,7 @@ class GenerateManifestsTests(unittest.TestCase):
             {p["name"] for p in claude_plugins},
             {
                 "hoa",
+                "hoa-gdd",
                 "hoa-engineering",
                 "hoa-productivity",
                 "hoa-research-writing",

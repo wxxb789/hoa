@@ -1,12 +1,11 @@
 ---
 name: harness-engineering
 description: >-
-  Refactor a repo's watchdogs, drift checkers, preflight or cron scripts into self-contained pure
-  check modules and a thin runner. When maintenance scripts sprawl or checks multiply, trace
-  scheduler and doc links before cleanup, consolidate duplicate machinery and tie each check to an
-  owner decision. Not for agent-harness-settings-parity.
+  Refactor sprawling repo watchdogs, drift checkers, preflight, or cron scripts into pure check
+  modules behind one thin runner. Trace scheduler and doc links before cleanup, consolidate
+  duplicate machinery, and tie each check to an owner decision. Not for harness-parity.
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "restructure and design harness scripts: self-containment, obligations bound to owner decisions, pure checks plus one thin runner, net-negative line budget"

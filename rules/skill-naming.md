@@ -45,9 +45,9 @@ A standing constraint for naming a new skill and for renaming one. Visibility an
    engineering practice over a period.
 5. **Prefixes.** `hoa-` is only for the skill-library family (skills that act on skills or on the
    agent's own usage history). A domain skill takes its tool or domain as prefix (`tmux-`, `ghc-`).
-   The explicit-only `hoa-practice-mine` and `hoa-practice-retro` cover the owner's usage history
+   The explicit-only `hoa-mine` and `hoa-retro` cover the owner's usage history
    and engineering practice.
-   `hoa-repo-reckoning` keeps its name as an explicit prompt shortcut for a repository review,
+   `hoa-reckon` keeps its name as an explicit prompt shortcut for a repository review,
    an owner-approved exception to the prefix scope, not a precedent for unrelated repository
    skills.
 6. **Banned words.** `work`, `do`, `handle`, `helper`, `utils`, `tools`, `misc`; a single generic word

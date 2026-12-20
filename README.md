@@ -9,18 +9,18 @@
 
 ## Why HOA? Two Engineering Modes + Zero-Overhead Guarantee
 
-1. **Semi-Auto (Daily Interactive Engineering).** Composable, harness-agnostic skills for the hard parts of real software engineering: hermetic verification probes (`verification-probes`), fail-closed gate design (`mechanical-gate-design`), LLM & browser latency attribution (`inference-speed-attribution`, `web-performance-attribution`), pre-commit/post-incident secret-leak audits (`secret-leak-audit`), spec convergence (`spec-convergence`), and reverse-alignment checkpoints (`reverse-alignment-loop`) — paired with curated external packs (`ce-*`, `mattpocock/skills`, `backnotprop/pstack`) installed in one command via `hoa deps install`.
-2. **Full-Auto GDD (Goal-Driven Delivery — Two-Rhythm Autonomous Execution).** Unlike human-in-the-loop chat loops, once you write `Goals` ([`define-goal`](skills/productivity/define-goal/SKILL.md)) and a Core Design doc, [`gdd`](docs/gdd.md) drives staged autonomous runs through fresh authoring, operator-run gates, and head-pinned scripted PR merges — paired with periodic human-steered [`gdd-consolidate`](skills/engineering/gdd-consolidate/SKILL.md) sweeps every 1–2 days for architectural deepening and anti-rot cleanup. Goal sizing adapts to model capability (`Sizing: cohesive` for frontier models vs `Sizing: sliced` for fast worker pools).
+1. **Semi-Auto (Daily Interactive Engineering).** Composable, harness-agnostic skills for the hard parts of real software engineering: hermetic verification probes (`verification-probes`), fail-closed gate design (`mechanical-gate-design`), LLM & browser latency attribution (`inference-latency`, `web-perf-audit`), pre-commit/post-incident secret-leak audits (`secret-leak-audit`), spec convergence (`spec-convergence`), and reverse-alignment checkpoints (`reverse-align`) — paired with curated external packs (`ce-*`, `mattpocock/skills`, `backnotprop/pstack`) installed in one command via `hoa deps install`.
+2. **Full-Auto GDD (Goal-Driven Delivery — Two-Rhythm Autonomous Execution).** Unlike human-in-the-loop chat loops, once you write `Goals` ([`define-goal`](skills/gdd/define-goal/SKILL.md)) and a Core Design doc, [`gdd`](docs/gdd.md) drives staged autonomous runs through fresh authoring, operator-run gates, and head-pinned scripted PR merges — paired with periodic human-steered [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md) sweeps every 1–2 days for architectural deepening and anti-rot cleanup. Goal sizing adapts to model capability (`Sizing: cohesive` for frontier models vs `Sizing: sliced` for fast worker pools).
 3. **C++ Zero-Overhead Guarantee.** You pay **zero** prompt tokens, runtime latency, or schema noise for anything you do not enable:
-   - Install the full general catalog (`hoa`) or a single category pack (`hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`) so unused packs cost **0 listing bytes**.
+   - Install the full general catalog (`hoa`) or a single category pack (`hoa-gdd`, `hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`) so unused packs cost **0 listing bytes**.
    - Zero unconditional context-file injection (no root `GEMINI.md` / `contextFileName`).
-   - Orchestrators ([Orca](skills/engineering/gdd/scripts/adapters/orca-run.py), [Paseo](skills/engineering/gdd/scripts/adapters/paseo-run.py)), decision rubrics (`hoa decide`), and [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md) (strictly scoped to **DeepSeek V4.1 Flash** — 0 tokens / 0 overhead on Claude, Gemini, GPT, or other models) are strictly opt-in.
+   - Orchestrators ([Orca](skills/gdd/gdd/scripts/adapters/orca-run.py), [Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)), decision rubrics (`hoa decide`), and [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md) (strictly scoped to **DeepSeek V4.1 Flash** — 0 tokens / 0 overhead on Claude, Gemini, GPT, or other models) are strictly opt-in.
 
 See the [Development Paradigm](docs/development-paradigm.md) for the full Semi-Auto vs Full-Auto decision boundary.
 
 ## 30-Second Install
 
-Pick your harness below. General skills live in source under `skills/<category>/<name>/` (4 categories); installed packages land flat at `<skills-root>/<name>/`.
+Pick your harness below. General skills live in source under `skills/<category>/<name>/` (5 categories); installed packages land flat at `<skills-root>/<name>/`.
 
 <details open>
 <summary><strong>Claude Code</strong> (native plugin marketplace — full catalog or opt-in category packs)</summary>
@@ -42,6 +42,7 @@ claude plugin install hoa@hoa
 Or install only the category packs you want (zero listing bytes for unused packs):
 
 ```sh
+/plugin install hoa-gdd@hoa
 /plugin install hoa-engineering@hoa
 /plugin install hoa-productivity@hoa
 /plugin install hoa-research-writing@hoa
@@ -92,6 +93,7 @@ npx skills add wxxb789/hoa -g -s '*' -y
 <summary><strong>Gemini CLI</strong> (native <code>gemini skills install</code> — zero unconditional <code>GEMINI.md</code> injection)</summary>
 
 ```sh
+gemini skills install https://github.com/wxxb789/hoa.git --path skills/gdd
 gemini skills install https://github.com/wxxb789/hoa.git --path skills/engineering
 gemini skills install https://github.com/wxxb789/hoa.git --path skills/productivity
 gemini skills install https://github.com/wxxb789/hoa.git --path skills/research-writing
@@ -154,8 +156,8 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 | Surface | Measured Result | Source |
 |---|---|---|
 | **Held-out skill routing** | **98.0% LLM top-1 / 100.0% top-3 / 100% `none` precision & recall** on the 200-query frozen holdout (up from 95.75% / 98.75%); English BM25 top-1 63.51% (from 52.03%) | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
-| **Live trigger baseline** | **54 / 54** passing cases verified offline on every CI run | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
-| **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py) |
+| **Live trigger baseline** | **56 / 56** passing cases verified offline on every CI run | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
+| **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill necessity & controls** | Three-arm (`none` / `terse` / `skill`) runner with explicit `no-difference` reporting | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
 | **`dsv41f-enhance` cross-language parity** | Deterministic pre-tool shell lexer & guards (`L27`/`L28`/`L34`) verified across Node, Bun, TypeScript, and Python exclusively for **DeepSeek V4.1 Flash** sessions | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
@@ -165,10 +167,11 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 
 Browse the full generated catalog and sibling install commands in [`index.md`](index.md) (or machine-readable [`llms.txt`](llms.txt)):
 
-- **`hoa-engineering` (`skills/engineering/`)** — Autonomous delivery (`gdd`, `gdd-consolidate`, plus local CLI routes `gdd-route-*`), fail-closed gates (`mechanical-gate-design`), hermetic probes (`verification-probes`), performance & latency attribution (`inference-speed-attribution`, `web-performance-attribution`, `measurement-campaign-evidence`), security & release hygiene (`secret-leak-audit`, `package-release-verification`, `upstream-tree-carry`, `git-auto-sync-pipelines`), delegation & host ops (`delegated-work-acceptance`, `harness-engineering`, `privileged-host-handoff`, `tmux-agent-control`, `dotnet-repo-workflow`).
-- **`hoa-productivity` (`skills/productivity/`)** — Upstream clarity & alignment (`spec-convergence`, `define-goal`, `reverse-alignment-loop`, `contract-bound-deliverables`, `review-revision-candidates`), cross-harness config & operating contracts (`agent-harness-settings-parity`, `agent-operating-contract-evolution`), plus explicit-only decision rubrics and anti-spin controls (`rubric-judge`, `rubric-tune`, `spin-breaker`).
-- **`hoa-research-writing` (`skills/research-writing/`)** — Sourced analytical writing & verification (`evidence-backed-analytical-writing`, `evidence-boundary-discipline`, `report-claim-audit`, `llm-corpus-structuring`, `research-stream-consolidation`, `writing`, `ghc-search`).
-- **`hoa-skill-authoring` (`skills/skill-authoring/`)** — Full skill lifecycle (`hoa-skill-create`, `hoa-skill-review`, `hoa-skill-port`, `hoa-skill-curate`, `hoa-skill-set-audit`) and explicit-only retrospectives (`hoa-practice-mine`, `hoa-practice-retro`, `hoa-repo-reckoning`).
+- **`hoa-gdd` (`skills/gdd/`)** — Autonomous Goal-Driven Delivery (`define-goal`, `gdd` with all 8 CLI routes built in, `gdd-consolidate`).
+- **`hoa-engineering` (`skills/engineering/`)** — Fail-closed gates (`mechanical-gate-design`), hermetic probes (`verification-probes`), latency & benchmark attribution (`inference-latency`, `web-perf-audit`, `bench-evidence`), security & release hygiene (`secret-leak-audit`, `ssh-access-forensics`, `release-verify`, `upstream-tree-carry`, `git-auto-sync`, `site-media`), handoff & host ops (`accept-handoff`, `harness-engineering`, `privileged-host-handoff`, `tmux-agent-control`, `dotnet-repo-workflow`).
+- **`hoa-productivity` (`skills/productivity/`)** — Upstream clarity & alignment (`spec-convergence`, `reverse-align`, `exact-deliverable`, `revise-candidate`), cross-harness config & operating contracts (`harness-parity`, `agent-contract`), plus explicit-only decision rubrics and anti-spin controls (`rubric-judge`, `rubric-tune`, `spin-breaker`).
+- **`hoa-research-writing` (`skills/research-writing/`)** — Sourced analytical writing & verification (`sourced-analysis`, `claim-boundary`, `report-claim-audit`, `llm-corpus-structuring`, `merge-research`, `writing`, `ghc-search`).
+- **`hoa-skill-authoring` (`skills/skill-authoring/`)** — Full skill lifecycle (`hoa-skill-create`, `hoa-skill-review`, `hoa-skill-port`, `hoa-skill-curate`, `hoa-skill-audit`) and explicit-only retrospectives (`hoa-mine`, `hoa-retro`, `hoa-reckon`).
 
 ### Also in This Repository
 

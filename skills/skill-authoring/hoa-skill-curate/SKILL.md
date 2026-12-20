@@ -1,8 +1,11 @@
 ---
 name: hoa-skill-curate
-description: Trace installed skill provenance and upstream freshness.
+description: >-
+  Trace installed skill provenance from installer locks, measure upstream content drift vs repo
+  activity, and stage owner-confirmed skill-library updates or retirements. Not for auditing one
+  SKILL.md's behavior (hoa-skill-review).
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "software-development,self-management"
   targets: "runtime-agnostic"
   summary: "trace installer provenance, separate content drift from upstream activity, and execute only owner-confirmed library changes"
@@ -41,7 +44,7 @@ action and targets. Archive flags, age, or low usage are evidence, not permissio
 
 For recommendations from recent work, read
 [usage-based recommendations](references/usage-based-recommendations.md); never auto-install.
-Set contribution and shadowing belong to the user-run hoa-skill-set-audit; judgment on one skill
+Set contribution and shadowing belong to the user-run hoa-skill-audit; judgment on one skill
 belongs to hoa-skill-review; moving the canonical source belongs to hoa-skill-port.
 
 | Variable | Resolves | Default |

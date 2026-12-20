@@ -1,6 +1,6 @@
 # Skill family integrity — one protocol, several files
 
-Use when a skill being evolved, or a family hoa-skill-set-audit's set pass flags (an umbrella plus
+Use when a skill being evolved, or a family hoa-skill-audit's set pass flags (an umbrella plus
 profiles, references or sibling skills), repeats the same protocol across several bodies. The
 defect is rarely missing prose — it is the same protocol living in several files and drifting.
 Probe before writing:

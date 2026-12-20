@@ -659,13 +659,13 @@ class HoaCliTests(unittest.TestCase):
                   "HOA_DECISION_BASE_URL": self.endpoint[1], "HOA_DECISION_MODEL": "fixture"}
         with patch.dict(os.environ, legacy):
             _, err = self.invoke("mine", "judge", "--stage", "l0", "--input", spans, "--output", self.root / "o.jsonl", status=2, raw=True)
-            self.assertIn("HOA_PRACTICE_MINE_BASE_URL", err)
+            self.assertIn("HOA_MINE_BASE_URL", err)
         shared_config = self.root / "config" / "hoa" / "decision.toml"
         shared_config.parent.mkdir(parents=True)
         shared_config.write_text(f'base_url = "{self.endpoint[1]}"\nmodel = "fixture"\n', encoding="utf-8")
         _, err = self.invoke("mine", "judge", "--stage", "l0", "--input", spans,
                              "--output", self.root / "o.jsonl", status=2, raw=True)
-        self.assertIn("HOA_PRACTICE_MINE_BASE_URL", err)
+        self.assertIn("HOA_MINE_BASE_URL", err)
         # 3. Manual --baseline-file is redacted before sending to endpoint.
         custom = self.write("rubrics_sec.json", {"stages": {"first": stage()}})
         secret_baseline = self.write("base.md", "Rule with ghp_123456789012345678901234567890")

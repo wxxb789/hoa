@@ -1,10 +1,12 @@
 ---
 name: rubric-tune
 description: >-
-  Tune a classification rubric or taxonomy when you have labeled examples and need bounded, semi-supervised refinement with a blind holdout gate. Explicit invocation only. Use rubric-judge for one-shot classification and hoa-practice-mine for session/memory mining.
+  Tune a classification rubric or taxonomy when you have labeled examples and need bounded,
+  semi-supervised refinement with a blind holdout gate. Explicit invocation only. Use rubric-judge
+  for one-shot classification and hoa-mine for session/memory mining.
 disable-model-invocation: true
 metadata:
-  revision: "5"
+  revision: "6"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "refine rubrics with bounded training trials, a blind promotion gate, and human labeling"

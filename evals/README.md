@@ -38,7 +38,7 @@ reported separately, not relabeled as `none`.
 
 The H1 retirement migrated labels only. `ai-coding-agent-delegation`,
 `cross-agent-repair-routing`, and `project-phase-closeout` now target
-`gdd`, `delegated-work-acceptance`, and `report-claim-audit`, respectively.
+`gdd`, `accept-handoff`, and `report-claim-audit`, respectively.
 `discord-rich-message` and `structural-validity-gates` have no replacement,
 so those requests now target `none`. Request text, IDs, and row order are
 unchanged. This changed 20 DEV labels and 25 holdout labels. The holdout

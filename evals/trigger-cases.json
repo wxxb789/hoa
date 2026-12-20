@@ -17,7 +17,7 @@
       "distractors": [
         "define-goal",
         "dotnet-repo-workflow",
-        "evidence-backed-analytical-writing"
+        "sourced-analysis"
       ]
     },
     {
@@ -40,7 +40,7 @@
       ],
       "distractors": [
         "hoa-skill-create",
-        "reverse-alignment-loop",
+        "reverse-align",
         "spec-convergence"
       ]
     },
@@ -77,7 +77,7 @@
       "distractors": [
         "hoa-skill-create",
         "writing-for-agents",
-        "delegated-work-acceptance"
+        "accept-handoff"
       ]
     },
     {
@@ -112,7 +112,7 @@
       ],
       "distractors": [
         "hoa-skill-create",
-        "agent-operating-contract-evolution",
+        "agent-contract",
         "unslop"
       ]
     },
@@ -147,42 +147,42 @@
         "harness-engineering"
       ],
       "distractors": [
-        "agent-harness-settings-parity",
-        "git-auto-sync-pipelines",
+        "harness-parity",
+        "git-auto-sync",
         "gdd"
       ]
     },
     {
-      "id": "route-to-agent-harness-settings-parity",
+      "id": "route-to-harness-parity",
       "request": "Enforce the exact same model, thinking effort, auto-compaction threshold, and approval mode across Codex, Pi, and OpenCode, reconciling token-vs-percent unit differences and verifying effective values with config readback and session traces.",
       "must_pick": [
-        "agent-harness-settings-parity"
+        "harness-parity"
       ],
       "distractors": [
-        "agent-operating-contract-evolution",
+        "agent-contract",
         "harness-engineering"
       ]
     },
     {
-      "id": "route-to-agent-operating-contract-evolution",
+      "id": "route-to-agent-contract",
       "request": "Rewrite our assistant's standing instructions, persona, and delegation/publishing permissions across its identity file, AGENTS.md, and memory so the new role boundaries stick across handoffs while measuring prompt compression without dropping rules.",
       "must_pick": [
-        "agent-operating-contract-evolution"
+        "agent-contract"
       ],
       "distractors": [
-        "agent-harness-settings-parity",
+        "harness-parity",
         "writing-for-agents"
       ]
     },
     {
-      "id": "route-to-contract-bound-deliverables",
+      "id": "route-to-exact-deliverable",
       "request": "Assemble this submission draft to an exact 2,500-character limit with required section numbering and source citations per table row; freeze the admissible packet, combine the drafts, and verify the final document against the brief's counting rule.",
       "must_pick": [
-        "contract-bound-deliverables"
+        "exact-deliverable"
       ],
       "distractors": [
         "report-claim-audit",
-        "evidence-backed-analytical-writing",
+        "sourced-analysis",
         "writing"
       ]
     },
@@ -193,51 +193,50 @@
         "dotnet-repo-workflow"
       ],
       "distractors": [
-        "package-release-verification",
+        "release-verify",
         "ce-debug",
         "gdd"
       ]
     },
     {
-      "id": "route-to-gdd-route-omp",
+      "id": "route-detached-omp-stage-to-gdd",
       "request": "Launch a detached oh-my-pi (omp -p) headless print-mode job with a timeout so it survives my session, poll its runner status, inspect the NDJSON event log, and resume from the saved session ID if a turn gets killed midway.",
       "must_pick": [
-        "gdd-route-omp"
+        "gdd"
       ],
       "distractors": [
-        "tmux-agent-control",
-        "gdd"
+        "tmux-agent-control"
       ]
     },
     {
-      "id": "route-to-git-auto-sync-pipelines",
+      "id": "route-to-git-auto-sync",
       "request": "Set up unattended Git commit-and-push automation for my hand-edited research notes vault with a branch guard, path allowlist, binary size cap, staged secret scan before rebase and push, plus a heartbeat and deduplicated alerts.",
       "must_pick": [
-        "git-auto-sync-pipelines"
+        "git-auto-sync"
       ],
       "distractors": [
         "gdd",
         "harness-engineering",
-        "package-release-verification"
+        "release-verify"
       ]
     },
     {
-      "id": "route-to-package-release-verification",
+      "id": "route-to-release-verify",
       "request": "Cut version 2.4.0 of our npm package and verify the registry actually serves 2.4.0 instead of the old version: check the changelog, release tag, passing gates on the exact release commit, and package provenance.",
       "must_pick": [
-        "package-release-verification"
+        "release-verify"
       ],
       "distractors": [
         "gdd",
         "dotnet-repo-workflow",
-        "measurement-campaign-evidence"
+        "bench-evidence"
       ]
     },
     {
-      "id": "route-to-reverse-alignment-loop",
+      "id": "route-to-reverse-align",
       "request": "Now that this verifiable increment is built, run a checkpoint reverse-alignment loop: expose key decisions, unasked hardening, and implicit assumptions so I can steer priorities early, explain unfamiliar mechanisms plainly, and check my grasp one probe at a time.",
       "must_pick": [
-        "reverse-alignment-loop"
+        "reverse-align"
       ],
       "distractors": [
         "spec-convergence",
@@ -252,7 +251,6 @@
         "tmux-agent-control"
       ],
       "distractors": [
-        "gdd-route-omp",
         "gdd",
         "privileged-host-handoff"
       ]
@@ -264,8 +262,8 @@
         "writing"
       ],
       "distractors": [
-        "contract-bound-deliverables",
-        "evidence-backed-analytical-writing",
+        "exact-deliverable",
+        "sourced-analysis",
         "unslop"
       ]
     },
@@ -289,7 +287,7 @@
       ],
       "distractors": [
         "spec-convergence",
-        "reverse-alignment-loop",
+        "reverse-align",
         "define-goal"
       ]
     },
@@ -300,7 +298,7 @@
         "gdd"
       ],
       "distractors": [
-        "delegated-work-acceptance",
+        "accept-handoff",
         "ce-babysit-pr"
       ]
     },
@@ -311,8 +309,7 @@
         "gdd"
       ],
       "distractors": [
-        "report-claim-audit",
-        "gdd-route-omp"
+        "report-claim-audit"
       ]
     },
     {
@@ -322,15 +319,14 @@
         "gdd"
       ],
       "distractors": [
-        "delegated-work-acceptance",
-        "gdd-route-omp"
+        "accept-handoff"
       ]
     },
     {
-      "id": "route-out-of-scope-defect-to-delegated-work-acceptance",
+      "id": "route-out-of-scope-defect-to-accept-handoff",
       "request": "The shared checkout's failing file belongs to another agent. Reproduce the failure under the reporter's PATH and working directory, route it to the path owner, and give me one scoped landing decision. Do not patch it yourself.",
       "must_pick": [
-        "delegated-work-acceptance"
+        "accept-handoff"
       ],
       "distractors": [
         "ce-code-review",
@@ -339,26 +335,26 @@
       ]
     },
     {
-      "id": "route-to-delegated-work-acceptance-vs-ce-code-review",
+      "id": "route-to-accept-handoff-vs-ce-code-review",
       "request": "The worker says the migration batch is done. Inspect its actual patch against the assigned file list, recount which migrations were delivered, and decide whether I should accept the handoff or send it back. Do not fix it yourself.",
       "must_pick": [
-        "delegated-work-acceptance"
+        "accept-handoff"
       ],
       "distractors": [
         "ce-code-review",
         "report-claim-audit",
-        "review-revision-candidates"
+        "revise-candidate"
       ]
     },
     {
-      "id": "route-to-ce-code-review-vs-delegated-work-acceptance",
+      "id": "route-to-ce-code-review-vs-accept-handoff",
       "request": "Run a structured multi-lens code review on my own PR diff for bugs, security risks, regressions, tests, and code standards before I ship it.",
       "must_pick": [
         "ce-code-review"
       ],
       "distractors": [
-        "delegated-work-acceptance",
-        "review-revision-candidates",
+        "accept-handoff",
+        "revise-candidate",
         "ce-simplify-code"
       ]
     },
@@ -369,9 +365,9 @@
         "report-claim-audit"
       ],
       "distractors": [
-        "evidence-boundary-discipline",
+        "claim-boundary",
         "define-goal",
-        "delegated-work-acceptance"
+        "accept-handoff"
       ]
     },
     {
@@ -393,78 +389,78 @@
         "report-claim-audit"
       ],
       "distractors": [
-        "evidence-boundary-discipline",
-        "delegated-work-acceptance"
+        "claim-boundary",
+        "accept-handoff"
       ]
     },
     {
-      "id": "route-to-evidence-boundary-discipline",
+      "id": "route-to-claim-boundary",
       "request": "Revise this regulator profile using only the two dated press releases I supplied. The page treats a planned launch as current and calls an unmentioned pilot canceled. Fix the tense, citations, and provenance labels without looking for new sources.",
       "must_pick": [
-        "evidence-boundary-discipline"
+        "claim-boundary"
       ],
       "distractors": [
         "report-claim-audit",
-        "evidence-backed-analytical-writing",
-        "review-revision-candidates"
+        "sourced-analysis",
+        "revise-candidate"
       ]
     },
     {
-      "id": "route-to-measurement-campaign-evidence",
+      "id": "route-to-bench-evidence",
       "request": "Our release is acceptable only if the packaged candidate's p95 import latency stays under 250 ms at three dataset sizes. Pin that exact package, run the candidate and comparator serially, and leave one reproducible measurement report as acceptance evidence.",
       "must_pick": [
-        "measurement-campaign-evidence"
+        "bench-evidence"
       ],
       "distractors": [
         "ce-optimize",
         "report-claim-audit",
-        "package-release-verification"
+        "release-verify"
       ]
     },
     {
-      "id": "route-to-ce-optimize-vs-measurement-campaign-evidence",
+      "id": "route-to-ce-optimize-vs-bench-evidence",
       "request": "Profile our working indexing pipeline to attribute where CPU time goes, then iterate through candidate optimizations in a measured loop, scoring variants and keeping only the fastest winners.",
       "must_pick": [
         "ce-optimize"
       ],
       "distractors": [
-        "measurement-campaign-evidence",
+        "bench-evidence",
         "ce-debug",
         "ce-simplify-code"
       ]
     },
     {
-      "id": "route-to-research-stream-consolidation",
+      "id": "route-to-merge-research",
       "request": "Two researchers collected overlapping material in separate project folders. Move the newer collection into the canonical project, deduplicate identical files, and repair the manifests and citations that point to the old paths. Preserve both researchers' provenance.",
       "must_pick": [
-        "research-stream-consolidation"
+        "merge-research"
       ],
       "distractors": [
-        "evidence-backed-analytical-writing",
-        "contract-bound-deliverables",
-        "delegated-work-acceptance"
+        "sourced-analysis",
+        "exact-deliverable",
+        "accept-handoff"
       ]
     },
     {
-      "id": "route-to-review-revision-candidates",
+      "id": "route-to-revise-candidate",
       "request": "The reviewer rejected v2 of the policy page patch with four numbered fixes. Use only those fixes to build a v3 patch in scratch and map its hunks to the review items. Leave v2 and the working tree unchanged.",
       "must_pick": [
-        "review-revision-candidates"
+        "revise-candidate"
       ],
       "distractors": [
-        "evidence-boundary-discipline",
-        "delegated-work-acceptance",
+        "claim-boundary",
+        "accept-handoff",
         "ce-resolve-pr-feedback"
       ]
     },
     {
-      "id": "route-to-evidence-backed-analytical-writing",
+      "id": "route-to-sourced-analysis",
       "request": "Write a new Chinese policy brief on why regional grid batteries are being deployed unevenly. Start from my hypotheses, look up recent sources, and explain what mechanism each key figure supports and where the evidence falls short.",
       "must_pick": [
-        "evidence-backed-analytical-writing"
+        "sourced-analysis"
       ],
       "distractors": [
-        "evidence-boundary-discipline",
+        "claim-boundary",
         "report-claim-audit",
         "writing"
       ]
@@ -477,7 +473,7 @@
       ],
       "distractors": [
         "wizard",
-        "delegated-work-acceptance",
+        "accept-handoff",
         "gdd"
       ]
     },
@@ -525,31 +521,31 @@
       ],
       "distractors": [
         "mechanical-gate-design",
-        "delegated-work-acceptance",
+        "accept-handoff",
         "ce-debug"
       ]
     },
     {
-      "id": "route-to-inference-speed-attribution",
+      "id": "route-to-inference-latency",
       "request": "Our hosted LLM endpoint feels slower this week. Mine per-call API latency logs normalized by input/output bands, check reasoning-to-output token ratios, and run a streaming context-sweep and concurrency probe to separate decode rate from queueing.",
       "must_pick": [
-        "inference-speed-attribution"
+        "inference-latency"
       ],
       "distractors": [
-        "web-performance-attribution",
-        "measurement-campaign-evidence",
+        "web-perf-audit",
+        "bench-evidence",
         "ce-optimize"
       ]
     },
     {
-      "id": "route-to-web-performance-attribution",
+      "id": "route-to-web-perf-audit",
       "request": "Our static site's search page feels slower after the last build. Attribute transfer bytes vs WASM query time vs DOM table layout on a single page-side clock, check whether the deployed origin matches HEAD, and verify virtualized-list reachability.",
       "must_pick": [
-        "web-performance-attribution"
+        "web-perf-audit"
       ],
       "distractors": [
-        "inference-speed-attribution",
-        "measurement-campaign-evidence",
+        "inference-latency",
+        "bench-evidence",
         "ce-optimize"
       ]
     },
@@ -562,7 +558,7 @@
       "distractors": [
         "mechanical-gate-design",
         "harness-engineering",
-        "git-auto-sync-pipelines"
+        "git-auto-sync"
       ]
     },
     {
@@ -573,8 +569,8 @@
       ],
       "distractors": [
         "mechanical-gate-design",
-        "package-release-verification",
-        "git-auto-sync-pipelines"
+        "release-verify",
+        "git-auto-sync"
       ]
     },
     {
@@ -584,8 +580,8 @@
         "llm-corpus-structuring"
       ],
       "distractors": [
-        "evidence-backed-analytical-writing",
-        "contract-bound-deliverables",
+        "sourced-analysis",
+        "exact-deliverable",
         "report-claim-audit"
       ]
     },
@@ -601,13 +597,13 @@
       ]
     },
     {
-      "id": "route-to-static-site-media-pipeline",
+      "id": "route-to-site-media",
       "request": "We are adding WebP and AVIF transcoding to our static site generator's build-time image pipeline. Help design the container completeness checks, intrinsic width/height header reading with EXIF orientation handling, and byte-smaller passthrough policy.",
       "must_pick": [
-        "static-site-media-pipeline"
+        "site-media"
       ],
       "distractors": [
-        "measurement-campaign-evidence",
+        "bench-evidence",
         "ce-optimize"
       ]
     },
@@ -618,8 +614,8 @@
         "none"
       ],
       "distractors": [
-        "evidence-boundary-discipline",
-        "evidence-backed-analytical-writing"
+        "claim-boundary",
+        "sourced-analysis"
       ]
     },
     {
@@ -641,7 +637,7 @@
       ],
       "distractors": [
         "ghc-search",
-        "measurement-campaign-evidence"
+        "bench-evidence"
       ]
     },
     {
@@ -663,7 +659,7 @@
       ],
       "distractors": [
         "privileged-host-handoff",
-        "delegated-work-acceptance"
+        "accept-handoff"
       ]
     }
   ]

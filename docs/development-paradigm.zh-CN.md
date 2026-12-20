@@ -31,7 +31,7 @@
 ### 1.2 全自动模式 — GDD（覆盖约 20% 任务）
 
 适用于高风险、跨小时或无人值守的里程碑交付：操作者通过书面契约端到端委派。详见
-[GDD 交付与 transport 指南](gdd.zh-CN.md) 与 [`skills/engineering/gdd/SKILL.md`](../skills/engineering/gdd/SKILL.md)。
+[GDD 交付与 transport 指南](gdd.zh-CN.md) 与 [`skills/gdd/gdd/SKILL.md`](../skills/gdd/gdd/SKILL.md)。
 
 流程：`define-goal` → `gdd` 固定状态机：
 

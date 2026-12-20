@@ -46,7 +46,7 @@ from lib.result import CheckContext, CheckResult, ParsedFrontmatter
 
 ROOT = HARNESS_DIR.parent
 SKILLS = ROOT / "skills"
-CATEGORIES = ("engineering", "productivity", "research-writing", "skill-authoring")
+CATEGORIES = ("engineering", "gdd", "productivity", "research-writing", "skill-authoring")
 HIDDEN = "disable-model-invocation"
 DESCRIPTION_MAX = 1024
 VISIBLE_DESCRIPTION_MAX = 350

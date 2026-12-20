@@ -2,11 +2,10 @@
 name: verification-probes
 description: >-
   Prove or falsify an engineering claim with a controlled hermetic probe: stub HTTP/CLI/filesystem
-  boundaries, shadow dependencies for hermeticity, run negative proofs on new tests, check output
-  equivalence against prior code, and verify restores or teardown. Not for CI gate policy
-  (mechanical-gate-design).
+  boundaries, shadow dependencies, run negative proofs on new tests, check output equivalence
+  against prior code, and verify teardown. Not for CI gate policy (mechanical-gate-design).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "verify claims with controlled hermetic probes: stub external world, shadow dependencies, negative-proof tests, prove restores and teardown"
@@ -28,7 +27,7 @@ restores, deploys, or process teardowns actually worked.
 - Auditing destructive probes, config round trips, deployed artifacts, or process-group teardown.
 
 Not for: grading prose drafts, deciding gate pass/fail policy (`mechanical-gate-design`), or
-accepting a full subagent handoff (`delegated-work-acceptance`).
+accepting a full subagent handoff (`accept-handoff`).
 
 ## Core probe disciplines
 

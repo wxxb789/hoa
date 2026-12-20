@@ -2,14 +2,14 @@
 
 > **English** · [简体中文](gdd.zh-CN.md) · [Repository home](../README.md)
 
-Use the [gdd protocol](../skills/engineering/gdd/SKILL.md) when a written goal defines one
+Use the [gdd protocol](../skills/gdd/gdd/SKILL.md) when a written goal defines one
 machine-checkable repository increment. It coordinates fresh authoring runs per
 stage, operator-run gates, a scripted merge check, and a resumable ledger.
 The [goal contracts directory](goals/README.md) shows where this repo keeps its
 active contracts.
 
 For a written, bounded task handed to one external coding CLI, use
-[lightweight delegation](../skills/engineering/gdd/SKILL.md#lightweight-delegation).
+[lightweight delegation](../skills/gdd/gdd/SKILL.md#lightweight-delegation).
 Run it in an isolated worktree and verify the result independently; it needs
 no stage ledger, PR, merge gate, or merge.
 
@@ -33,7 +33,7 @@ Check installed vs missing external skills at any time with `hoa deps status`.
 ## Local-first headless runs
 
 The default transport is local headless: the bundled
-[`agent_run.py`](../skills/engineering/gdd/scripts/agent_run.py) runner starts the
+[`agent_run.py`](../skills/gdd/gdd/scripts/agent_run.py) runner starts the
 selected CLI in this repository. It needs no daemon, server, or orchestrator
 state; exit status and artifacts are files under `GDD_RUN_ROOT`, and the ledger
 is the `GDD_STATE_FILE` file. The default path reads none of the orchestration
@@ -47,35 +47,30 @@ authoring prompts (`implement`, `apply`, `fix`); read-only stages (`review`,
 `simplify`) ignore the env/config key and reject explicit `--guidance-file`,
 and leaving it unset keeps prompts byte-identical.
 
-`GDD_AGENT` selects the CLI, and every CLI has its own route skill installed
-separately into the same skills root. `gdd` installs no route, so install one
-before the first stage. The shared runner handles processes, discovers installed
-sibling routes, and reports which are installed when the selected route is
-missing. The default is `omp` because `gdd-route-omp` is the only model-visible
-route; set `GDD_AGENT` to the row for the CLI you installed.
+`GDD_AGENT` selects the CLI (default `omp`). All eight standard CLI routes ship
+built into `gdd` under `scripts/routes/<agent>.py`, so installing `gdd` alone
+works out of the box with zero extra route installs. Optional custom sibling `gdd-route-<agent>/scripts/route.py` overrides (plus
+the legacy `gdd-route-cc` directory name for `claude`) remain supported via
+`GDD_SKILLS_ROOT`.
 
-| Agent | `GDD_AGENT` | Route skill | Visibility |
+| Agent | `GDD_AGENT` | Built-in route module | Route notes |
 |---|---|---|---|
-| OMP | `omp` | `gdd-route-omp` | Visible |
-| DeepSeek Harness | `dsh` | `gdd-route-dsh` | Hidden |
-| Codex | `codex` | `gdd-route-codex` | Hidden |
-| Claude Code | `claude` | `gdd-route-cc` | Hidden |
-| Pi | `pi` | `gdd-route-pi` | Hidden |
-| OpenCode | `opencode` | `gdd-route-opencode` | Hidden |
-| Omo | `omo` | `gdd-route-omo` | Hidden |
-| GitHub Copilot | `copilot` | `gdd-route-copilot` | Hidden |
+| OMP | `omp` | `scripts/routes/omp.py` | [omp.md](../skills/gdd/gdd/references/routes/omp.md) |
+| DeepSeek Harness | `dsh` | `scripts/routes/dsh.py` | [dsh.md](../skills/gdd/gdd/references/routes/dsh.md) |
+| Codex | `codex` | `scripts/routes/codex.py` | [codex.md](../skills/gdd/gdd/references/routes/codex.md) |
+| Claude Code | `claude` | `scripts/routes/claude.py` | [claude.md](../skills/gdd/gdd/references/routes/claude.md) |
+| Pi | `pi` | `scripts/routes/pi.py` | [pi.md](../skills/gdd/gdd/references/routes/pi.md) |
+| OpenCode | `opencode` | `scripts/routes/opencode.py` | [opencode.md](../skills/gdd/gdd/references/routes/opencode.md) |
+| Omo | `omo` | `scripts/routes/omo.py` | [omo.md](../skills/gdd/gdd/references/routes/omo.md) |
+| GitHub Copilot | `copilot` | `scripts/routes/copilot.py` | [copilot.md](../skills/gdd/gdd/references/routes/copilot.md) |
 
-This table describes the separate-route design. Use the
-[generated install guide](../index.md#install) to see which packages are
-available in the checked-out revision. Hidden routes are not advertised for
-model routing; hiding does not grant authorization. See the
-[transport contract](../skills/engineering/gdd/references/transport.md) for configuration,
+See the [transport contract](../skills/gdd/gdd/references/transport.md) for configuration,
 answer retrieval, completion rules, and platform evidence.
 
 ## Native Orca adapter (opt-in)
 
 Point `GDD_LAUNCHER` at
-[`adapters/orca-run.py`](../skills/engineering/gdd/scripts/adapters/orca-run.py)
+[`adapters/orca-run.py`](../skills/gdd/gdd/scripts/adapters/orca-run.py)
 to run each stage as an Orca worker instead of a local process. The adapter
 shells out to the `orca` CLI, so it needs a reachable Orca server plus that CLI;
 reachability never changes the selected launcher automatically.
@@ -98,7 +93,7 @@ thinking level without a model is ignored with a warning because Orca rejects
 
 ## Native Paseo adapter (opt-in)
 
-[`adapters/paseo-run.py`](../skills/engineering/gdd/scripts/adapters/paseo-run.py)
+[`adapters/paseo-run.py`](../skills/gdd/gdd/scripts/adapters/paseo-run.py)
 runs stages as Paseo agents. It needs a reachable Paseo daemon and the `paseo`
 CLI; `PASEO_BIN` overrides the executable. It is independent of the Orca
 adapter: select exactly one with `GDD_LAUNCHER`. Both adapters are optional, and

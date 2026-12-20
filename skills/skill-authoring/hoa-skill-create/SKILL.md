@@ -1,8 +1,11 @@
 ---
 name: hoa-skill-create
-description: Create or evolve an installable skill package and validate its behavior without regressions. Not for prose-only AGENTS.md tightening (writing-for-agents).
+description: >-
+  Create, evolve, or compose an installable skill package (SKILL.md, scripts, references) and
+  validate its behavior without regressions. Not for prose-only AGENTS.md tightening
+  (writing-for-agents) or porting private skills (hoa-skill-port).
 metadata:
-  revision: "11"
+  revision: "12"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "directly create, evolve or compose a defined skill with focused, risk-scaled validation"
@@ -60,7 +63,7 @@ user can supply a material decision.
 
 A recurring-work finding by itself is evidence, not authorization to create an
 asset. When the request is to qualify a pattern from history, suggest the user
-run the explicit-only `hoa-practice-retro` if installed; the model cannot invoke
+run the explicit-only `hoa-retro` if installed; the model cannot invoke
 it. Its candidates come here once the owner accepts one. When the user
 directly asks to create from that finding, use the creation path and label the
 basis accurately; do not claim an audit or history analysis that did not occur.
