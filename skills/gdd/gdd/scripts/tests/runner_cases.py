@@ -67,7 +67,7 @@ class RunnerCase(unittest.TestCase):
                         XDG_CONFIG_HOME=os.path.join(self.tmp, "config"),
                         GDD_RUN_DETACH="windows" if IS_WINDOWS else "setsid",
                         **{f"{agent.upper()}_BIN": STUB for agent in agent_run.discover_routes()}, STUB_RECORD=self.record,
-                        PYTHONDONTWRITEBYTECODE="1")
+                        PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
 
     def cli(self, *args, env=None):
         return gdd_process.run([sys.executable, "-B", RUNNER, *args], capture_output=True, encoding="utf-8",

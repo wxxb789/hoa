@@ -68,7 +68,7 @@ do not need a consumer. The checker rejects:
 ## Catalog metadata and labels
 
 Curated skills live at `skills/<category>/<name>/SKILL.md` in one of the five source-only
-categories — `engineering`, `productivity`, `research-writing`, and `skill-authoring`.
+categories — `gdd`, `engineering`, `productivity`, `research-writing`, and `skill-authoring`.
 Installed packages stay flat at `<skills-root>/<name>/`. `npx skills` also
 recognizes dot-prefixed layouts such as `skills/.curated/`, `skills/.experimental/`,
 and `skills/.system/`. Skill frontmatter holds

@@ -1,4 +1,4 @@
-"""Unit tests for skills/engineering/gdd-consolidate/scripts/batch_audit.py."""
+"""Unit tests for skills/gdd/gdd-consolidate/scripts/batch_audit.py."""
 
 from __future__ import annotations
 

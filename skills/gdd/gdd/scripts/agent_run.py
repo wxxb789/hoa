@@ -3,7 +3,7 @@
 # requires-python = ">=3.13"
 # dependencies = []
 # ///
-"""agent_run.py — one detached runner for every headless agent CLI gdd dispatches."""
+"""agent_run.py -- one detached runner for every headless agent CLI gdd dispatches."""
 from __future__ import annotations
 
 import sys
@@ -263,10 +263,10 @@ def route_package(name: str) -> str:
 def discover_routes(root: Path | None = None) -> dict[str, Path]:
     root = skills_root() if root is None else root
     installed: dict[str, Path] = {}
-    # 1. Built-in routes bundled under gdd/scripts/routes/<agent>.py (under the scanned root
-    # when root contains gdd/scripts/routes/, else beside this script when root is default).
+    # 1. Built-in routes bundled under gdd/scripts/routes/<agent>.py (prefer root's bundled
+    # routes when present, else fall back to this runner's own BUILTIN_ROUTES_DIR).
     builtin_dir = root / "gdd" / "scripts" / "routes"
-    if not builtin_dir.is_dir() and root == skills_root():
+    if not builtin_dir.is_dir():
         builtin_dir = BUILTIN_ROUTES_DIR
     if builtin_dir.is_dir():
         for path in sorted(builtin_dir.glob("*.py")):
@@ -286,7 +286,16 @@ def discover_routes(root: Path | None = None) -> dict[str, Path]:
 def installed_route(name: str, root: Path | None = None) -> Path:
     installed = discover_routes(root)
     if name not in installed:
-        scanned = root if root is not None else BUILTIN_ROUTES_DIR
+        scanned_roots: list[str] = []
+        effective_root = skills_root() if root is None else root
+        builtin_dir = effective_root / "gdd" / "scripts" / "routes"
+        if not builtin_dir.is_dir():
+            builtin_dir = BUILTIN_ROUTES_DIR
+        for candidate in (builtin_dir, effective_root):
+            text = str(candidate)
+            if text not in scanned_roots:
+                scanned_roots.append(text)
+        scanned = ", ".join(scanned_roots)
         raise RouteError(f"agent {name!r} has no installed route (scanned: {scanned}; "
                          f"installed: {', '.join(sorted(installed)) or 'none'}). "
                          "Built-in routes ship with gdd under scripts/routes/<agent>.py; "

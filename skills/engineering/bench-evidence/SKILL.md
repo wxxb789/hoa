@@ -3,8 +3,8 @@ name: bench-evidence
 description: >-
   Benchmark a shipped candidate across sizes or topologies against a numeric pass/fail acceptance
   threshold: pin the payload, measure serially, and reject mixed reports or comparator shortcuts.
-  Not for iterative tuning (ce-optimize), LLM latency (inference-latency), or release verification
-  (release-verify).
+  Not for pre-report perf sanity checks (benchmark-checklist), iterative tuning (ce-optimize), or
+  release verification (release-verify).
 metadata:
   revision: "1"
   areas: "software-development,work-management"

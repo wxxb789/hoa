@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-SCOPE = SCRIPTS.parents[2] / "engineering" / "accept-handoff" / "scripts" / "worktree-scope.py"
+SCOPE = SCRIPTS / "worktree-scope.py"
 sys.path.insert(0, str(SCRIPTS))
 import gdd_process
 
@@ -386,6 +386,29 @@ class CommitTests(unittest.TestCase):
         payload = self.commit("--result", self.result, "--gate", dirty_gate, code=3, error="WORKSPACE_HYGIENE")
         self.assertIn(".tmp-artifacts", payload["detail"])
         self.assertFalse(payload["pushed"])
+
+    def test_scope_tool_resolves_in_isolated_standalone_gdd_copy(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as isolated:
+            standalone_gdd = Path(isolated) / "gdd"
+            shutil.copytree(
+                SCRIPTS,
+                standalone_gdd / "scripts",
+                ignore=shutil.ignore_patterns("__pycache__", "tests"),
+            )
+            env = {k: v for k, v in self.env.items() if k != "GDD_WORKTREE_SCOPE"}
+            proc = gdd_process.run(
+                [sys.executable, "-B", str(standalone_gdd / "scripts" / "gdd.py"), "scope"],
+                cwd=isolated,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            resolved = Path(proc.stdout.strip())
+            self.assertEqual(resolved.resolve(), (standalone_gdd / "scripts" / "worktree-scope.py").resolve())
+            self.assertTrue(resolved.is_file())
 
 
 if __name__ == "__main__":

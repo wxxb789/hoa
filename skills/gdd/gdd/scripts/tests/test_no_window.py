@@ -27,10 +27,18 @@ def test_windows_run_and_popen_hide_console():
 def test_no_process_creation_outside_helper():
     skills = Path(__file__).resolve().parents[3]
     helper = Path(gdd_process.__file__).resolve()
+    # Vendored standalone PEP 723 tool from .harness/shared/worktree-scope.py; its own
+    # single subprocess.run call passes CREATE_NO_WINDOW and is verified in accept-handoff's
+    # test_no_window.py (and below).
+    vendored_scope = (Path(__file__).resolve().parents[1] / "worktree-scope.py").resolve()
     guard = Path(__file__).resolve().with_name("nowindow") / "sitecustomize.py"
     process_calls = {"Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
     offenders = []
     for path in skills.glob("gdd*/**/*.py"):
+        if path.resolve() == vendored_scope:
+            text = path.read_text(encoding="utf-8")
+            assert "CREATE_NO_WINDOW" in text and "DETACHED_PROCESS" not in text
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         blocked = {
             "subprocess": process_calls,

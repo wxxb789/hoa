@@ -12,7 +12,7 @@
 1. **半自动模式（Semi-Auto，日常交互式工程）。** 面向真实软件工程难点的可组合、跨 harness skill：隔离验证探针（`verification-probes`）、fail-closed 机械门禁设计（`mechanical-gate-design`）、LLM 与浏览器延迟归因（`inference-latency`、`web-perf-audit`）、提交前/事故后密钥泄露审计（`secret-leak-audit`）、需求收敛（`spec-convergence`）与反向对齐检查点（`reverse-align`）——并与精选外部 skill 包（`ce-*`、`mattpocock/skills`、`backnotprop/pstack`）配合，通过 `hoa deps install` 一键安装。
 2. **全自动 GDD 模式（Goal-Driven Delivery——双节律自治交付）。** 不同于人在环路内的交互式对话流程，只要写好书面 `Goals`（[`define-goal`](skills/gdd/define-goal/SKILL.md)）与 Core Design 文档，[`gdd`](docs/gdd.zh-CN.md) 就会驱动多阶段自治运行，完成全新 authoring、操作者门禁校验以及锁定 head SHA 的脚本化 PR 合并；再配合每 1–2 天一次的人类引导 [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md) 巡检，深化模块边界并清理跨目标腐化。目标粒度按模型能力分层（前沿大模型用 `Sizing: cohesive`，高吞吐 worker 池用 `Sizing: sliced`）。
 3. **C++ 零开销保证（Zero-Overhead Guarantee）。** 任何未启用的能力均产生 **0 prompt token、0 运行时延迟、0 schema 噪声**：
-   - 可安装完整通用目录（`hoa`），也可只装单个分类包（`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`），未选分类占用 **0 字节 listing 预算**。
+   - 可安装完整通用目录（`hoa`），也可只装单个分类包（`hoa-gdd`、`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`），未选分类占用 **0 字节 listing 预算**。
    - 零无条件上下文注入（绝不附带根目录 `GEMINI.md` 或 `contextFileName`）。
    - 外部编排器（[Orca](skills/gdd/gdd/scripts/adapters/orca-run.py)、[Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)）、决策 rubric（`hoa decide`）以及 [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md)（严格限定在 **DeepSeek V4.1 Flash** 会话激活——对 Claude、Gemini、GPT 等模型产生 0 token 与 0 拦截开销）均严格按需启用。
 

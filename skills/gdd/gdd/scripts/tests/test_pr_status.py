@@ -1,4 +1,4 @@
-"""Unit tests for skills/engineering/gdd/scripts/pr-status.py and pr-merge-check.py enhancements."""
+"""Unit tests for skills/gdd/gdd/scripts/pr-status.py and pr-merge-check.py enhancements."""
 
 from __future__ import annotations
 

@@ -23,13 +23,15 @@ For detachment, timeouts, cleanup, state and artifact formats, see
   `simplify=<skill>,review=<skill>`) to emit `--no-skills --skill <exact-skill-path>`; if a
   requested skill is absent on disk, the route warns on stderr and falls back cleanly to
   `--no-skills`.
-- The optional POSIX `../../scripts/omp-run.sh` sets `GDD_AGENT=omp` and forwards to the shared
-  runner; `OMP_RUN_SH` can override it. The legacy runner `--backend` is ignored with a
-  warning; it does not select a supervisor.
+- The optional POSIX `scripts/omp-run.sh` (at `../../scripts/omp-run.sh` relative to this file)
+  sets `GDD_AGENT=omp` and forwards to the shared runner; `OMP_RUN_SH` can override it. The
+  legacy runner `--backend` is ignored with a warning; it does not select a supervisor.
+
+Run from any working directory with `<gdd-skill-dir>` pointing to the installed `gdd` skill directory:
 
 ```text
-uv run ../../scripts/agent_run.py start --agent omp --name SLUG --prompt FILE --cwd DIR --max-time DURATION
-uv run ../../scripts/agent_run.py status SLUG
+uv run <gdd-skill-dir>/scripts/agent_run.py start --agent omp --name SLUG --prompt FILE --cwd DIR --max-time DURATION
+uv run <gdd-skill-dir>/scripts/agent_run.py status SLUG
 ```
 
 Only if a script command fails (for example `uv` is not found), read

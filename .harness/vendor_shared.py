@@ -43,6 +43,10 @@ CONSUMERS: dict[str, list[str]] = {
     "workspace_paths.py": ["skills/gdd/gdd/scripts",
                            "skills/productivity/spin-breaker/scripts"],
     "check_workspace_hygiene.py": ["skills/gdd/gdd/scripts"],
+    "worktree-scope.py": [
+        "skills/engineering/accept-handoff/scripts",
+        "skills/gdd/gdd/scripts",
+    ],
     "findings.py": ["skills/skill-authoring/hoa-retro/scripts"],
     "panel.md": ["skills/skill-authoring/hoa-retro/references"],
     "usage-based-recommendations.md": [

@@ -5,7 +5,7 @@ persisted session. The delivery protocol stays in [gdd](../../SKILL.md), which b
 
 ## When to Use
 
-- Dispatching a stage to DSH: set `GDD_AGENT=dsh` and run `uv run ../../scripts/gdd.py stage …`,
+- Dispatching a stage to DSH: set `GDD_AGENT=dsh` and run `uv run <gdd-skill-dir>/scripts/gdd.py stage …`,
   or pass `--agent dsh` to the runner directly.
 - Diagnosing a dsh stage that exited 0 but did not do the work, refused to resume, or stalled.
 - Not for choosing the increment (goal contract / `define-goal`), and not for OMP/Paseo route details
@@ -41,12 +41,12 @@ The shared runner owns `start|status|result|answer|tail|kill`: it creates the ru
 keeps `state.json` current, recovers dead runs, and stops through a control file. Raw `dsh --profile
 headless …` is for manual one-offs only: no detach, `state.json`, stale recovery, or stop file.
 
-The runner's equivalent, which is what a GDD stage uses:
+The runner's equivalent (run from any working directory with `<gdd-skill-dir>` pointing to the installed `gdd` skill directory; relative to this file, `scripts/` is `../../scripts/`):
 
 ```text
-uv run ../../scripts/agent_run.py start --agent dsh --name example --prompt task.md --cwd .
-uv run ../../scripts/agent_run.py status example
-uv run ../../scripts/agent_run.py answer example
+uv run <gdd-skill-dir>/scripts/agent_run.py start --agent dsh --name example --prompt task.md --cwd .
+uv run <gdd-skill-dir>/scripts/agent_run.py status example
+uv run <gdd-skill-dir>/scripts/agent_run.py answer example
 ```
 
 ## One goal, one worktree, one session
@@ -88,7 +88,7 @@ Use `session.sessionId`, `status.phase/turn/step/usage`, `tool_call`, `tool_resu
 
 ## Stopping and recovering
 
-- Stop through `uv run ../../scripts/agent_run.py kill <slug>`. It writes `<run_dir>/stop`; the runner
+- Stop through `uv run <gdd-skill-dir>/scripts/agent_run.py kill <slug>`. It writes `<run_dir>/stop`; the runner
   ends the process tree (POSIX group TERM, 5 s, KILL; Windows `taskkill /T /F`) and finalizes killed/143.
   Without the runner, `kill` only signals a recorded PID when the live start time matches the recorded
   one. If it cannot prove that, it signals nothing and exits 1 naming each PID and why; end the process

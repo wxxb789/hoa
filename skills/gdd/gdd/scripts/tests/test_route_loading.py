@@ -48,10 +48,54 @@ def test_malformed_route_names_module_and_field(tmp_path, source, field):
 
 
 def install_route(root, name, source):
-    module = root / f"gdd-route-{name}" / "scripts" / "route.py"
+    module = root / agent_run.route_package(name) / "scripts" / "route.py"
     module.parent.mkdir(parents=True)
     module.write_text(source, encoding="utf-8")
     return module
+
+
+def test_help_emits_valid_utf8_under_cp1252_environment():
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env.update(PYTHONUTF8="0", PYTHONIOENCODING="cp1252", PYTHONDONTWRITEBYTECODE="1")
+    result = gdd_process.run(
+        [sys.executable, "-B", str(agent_run.SCRIPT_DIR / "agent_run.py"), "--help"],
+        env=env,
+        capture_output=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    decoded = result.stdout.decode("utf-8")
+    assert "Installed routes:" in decoded
+    assert "omp" in decoded
+
+
+def test_sibling_override_beats_builtin_omp_and_claude_while_seeding_builtins(tmp_path):
+    omp_override = (
+        'from agent_run import Route\n'
+        'ROUTE = Route("omp", "stdin", lambda a, e: ["--override-omp"], lambda a, e: None, "override omp", bool)\n'
+    )
+    cc_override = (
+        'from agent_run import Route\n'
+        'ROUTE = Route("claude", "stdin", lambda a, e: ["--override-cc"], lambda a, e: None, "override cc", bool)\n'
+    )
+    omp_mod = install_route(tmp_path, "omp", omp_override)
+    cc_mod = install_route(tmp_path, "claude", cc_override)
+
+    discovered = agent_run.discover_routes(tmp_path)
+    assert discovered["omp"] == omp_mod
+    assert discovered["claude"] == cc_mod
+    # Other built-in routes are still seeded even though tmp_path has no gdd/scripts/routes/.
+    assert discovered["codex"] == agent_run.BUILTIN_ROUTES_DIR / "codex.py"
+    assert agent_run.load_route("omp", tmp_path).marker == "override omp"
+    assert agent_run.load_route("claude", tmp_path).marker == "override cc"
+
+
+def test_missing_route_error_lists_both_builtin_and_skills_root(tmp_path):
+    with pytest.raises(agent_run.RouteError) as err:
+        agent_run.installed_route("nonexistent", tmp_path)
+    msg = str(err.value)
+    assert str(agent_run.BUILTIN_ROUTES_DIR) in msg
+    assert str(tmp_path) in msg
 
 
 CUSTOM_FIXTURE_ROUTE = """\
