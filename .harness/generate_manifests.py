@@ -2,8 +2,7 @@
 
 Single source of truth for HOA's cross-harness packaging: reads the package
 version from root ``pyproject.toml`` and discovers general curated skills under
-``skills/<category>/<name>/SKILL.md`` (never ``hermes-skills/`` or
-``unfettered-skills/``).
+``skills/<category>/<name>/SKILL.md``.
 
 Outputs (all generated deterministically with LF line endings):
   - ``.claude-plugin/marketplace.json`` (full ``hoa`` catalog + 4 opt-in zero-overhead category packs)
@@ -258,7 +257,7 @@ def _skill_rel_paths(
 
 def _render_claude_marketplace(version: str, skills: list[GeneralSkill]) -> str:
     # Scope every plugin entry under `./skills` (never `./`) so Claude Code never
-    # scans repo-only `agents/skill-scout.md` or copies `hermes-skills/` / `unfettered-skills/`.
+    # scans repo-only `agents/skill-scout.md` or non-skill repo directories.
     plugins: list[dict[str, Any]] = [
         {
             "name": "hoa",

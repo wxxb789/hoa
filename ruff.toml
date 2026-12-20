@@ -1,5 +1,5 @@
 target-version = "py313"
-extend-exclude = ["ref", "unfettered-skills"]
+extend-exclude = ["ref"]
 
 [lint]
 select = ["F", "E9", "B006", "B008", "SIM115"]

@@ -21,9 +21,7 @@ Observer npm updates. Dependabot alerts and security updates are enabled.
 The repo has no custom installer. Use the generated [Install section](../index.md#install):
 each command for a skill with sibling dependencies installs its whole closure
 into one skills root. Skills without such a row have no sibling dependencies.
-`npx skills add wxxb789/hoa -g -s '*' -y` skips `hermes-skills/` automatically
-(Hermes operators install `wxxb789/hoa/hermes-skills` separately); non-Hermes skills do
-not link to the Hermes family. In the source tree each skill lives at
+In the source tree each skill lives at
 `skills/<category>/<name>/`; categories are source-only — installs stay flat at
 `<skills-root>/<name>/` and every command is name-based. To include every skill,
 or to list or update:
@@ -53,12 +51,7 @@ npx skills update -g -y
   missing or split sibling closures, duplicates, and shadowing. See the
   [cross-platform rules](../rules/cross-platform-skills.md) for root and link details.
 
-For Hermes model routing, install [hermes-models](../hermes-skills/hermes-models/SKILL.md)
-and [hermes-models-cutover](../hermes-skills/hermes-models-cutover/SKILL.md) together
-using the parent's generated command. The child covers reversible fleet
-cutovers and same-provider ID swaps, with live proof per affected surface.
-Hermes does not honor `disable-model-invocation` and still lists the child.
-For manual invocation on other runtimes, follow the
+For manual invocation of hidden skills across runtimes, follow the
 [host-specific syntax](../rules/skill-composition.md#visibility).
 
 ## Choose the skill maintenance workflow

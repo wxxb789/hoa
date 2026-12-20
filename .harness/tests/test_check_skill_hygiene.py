@@ -89,7 +89,7 @@ class CheckSkillHygieneTests(unittest.TestCase):
             self.assertIn("skill-md-line-budget", rules)
             self.assertIn("skill-md-byte-budget", rules)
 
-    def test_visible_frontmatter_byte_ratchet_excludes_hidden_and_hermes_skills(
+    def test_visible_frontmatter_byte_ratchet_excludes_hidden_skills(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,11 +110,6 @@ class CheckSkillHygieneTests(unittest.TestCase):
                 "---\nname: hidden-c\ndescription: "
                 + ("c" * 500)
                 + "\ndisable-model-invocation: true\n---\nBody\n",
-            )
-            _make_skill(
-                root,
-                "hermes-skills/hermes-d",
-                "---\nname: hermes-d\ndescription: " + ("d" * 500) + "\n---\nBody\n",
             )
             # Only vis-a (5+60) + vis-b (5+60) = 130 bytes count toward the visible Turn-1 budget.
             ok_proc = self.run_cli(

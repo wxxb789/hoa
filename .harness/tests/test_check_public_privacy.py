@@ -171,3 +171,36 @@ def test_push_event_scans_introduced_blobs(tmp_path: Path, monkeypatch) -> None:
     result = cpp.run(CheckContext(tmp_path))
     assert result.status == "FAIL"
     assert any("github-token" in line for line in result.lines)
+
+
+def test_scans_utf8_utf16_and_utf32_bom_files_without_duplicates(tmp_path: Path) -> None:
+    token = "gh" + "p_" + "D" * 22
+    secret_line = f"{token}\n"
+    # Direct _scan_bytes coverage: exact single hit for plain UTF-8, UTF-8 BOM,
+    # UTF-16 LE/BE BOM, and UTF-32 LE/BE BOM payloads (no duplicate findings).
+    cases = (
+        ("plain.txt", secret_line.encode("utf-8")),
+        ("utf8bom.txt", b"\xef\xbb\xbf" + secret_line.encode("utf-8")),
+        ("utf16le.txt", b"\xff\xfe" + secret_line.encode("utf-16-le")),
+        ("utf16be.txt", b"\xfe\xff" + secret_line.encode("utf-16-be")),
+        ("utf32le.txt", b"\xff\xfe\x00\x00" + secret_line.encode("utf-32-le")),
+        ("utf32be.txt", b"\x00\x00\xfe\xff" + secret_line.encode("utf-32-be")),
+    )
+    for name, payload in cases:
+        hits = cpp._scan_bytes(name, payload)
+        assert hits == [f"{name}:1: github-token"], (name, hits)
+
+    # End-to-end CLI coverage on a repo containing UTF-8 BOM, UTF-16 & UTF-32 BOM files.
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "utf8bom.txt").write_bytes(b"\xef\xbb\xbf" + secret_line.encode("utf-8"))
+    (tmp_path / "docs" / "wide16.txt").write_bytes(secret_line.encode("utf-16"))
+    (tmp_path / "docs" / "wide32.txt").write_bytes(secret_line.encode("utf-32"))
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "bom secrets")
+
+    res = _run(tmp_path)
+    assert res.returncode == 1
+    assert res.stdout.count("docs/utf8bom.txt:1: github-token") == 1
+    assert res.stdout.count("docs/wide16.txt:1: github-token") == 1
+    assert res.stdout.count("docs/wide32.txt:1: github-token") == 1

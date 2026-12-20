@@ -1,9 +1,7 @@
-"""Corporate package-feed host pattern shared by both scanners.
+"""Corporate package-feed host pattern shared by privacy and feed scanners.
 
-`test_no_corporate_feeds.py` rejects these hosts anywhere outside
-`unfettered-skills/`; `check_unfettered.py` rejects them inside
-`unfettered-skills/`. Stdlib only: a bytes regex, unchanged from its original
-home in the repo-wide test.
+Stdlib only: a bytes regex used by `privacy_scan.py` and
+`test_no_corporate_feeds.py`.
 """
 
 import re

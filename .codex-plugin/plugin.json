@@ -39,6 +39,8 @@
     "./skills/engineering/package-release-verification",
     "./skills/engineering/privileged-host-handoff",
     "./skills/engineering/secret-leak-audit",
+    "./skills/engineering/ssh-access-forensics",
+    "./skills/engineering/static-site-media-pipeline",
     "./skills/engineering/tmux-agent-control",
     "./skills/engineering/upstream-tree-carry",
     "./skills/engineering/verification-probes",

@@ -1,5 +1,5 @@
 {
-  "purpose": "Trigger (routing) evals for the runtime visible skill catalog (visible HOA skills under skills/ and hermes-skills/ plus included external skills from catalog/external-skills.yaml): given a user request, which skill, if any, should a runtime pick? must_pick lists exactly one acceptable choice, including 'none' for requests that need no skill; distractors name visible runtime skills that must NOT be picked.",
+  "purpose": "Trigger (routing) evals for the runtime visible skill catalog (visible HOA skills under skills/ plus included external skills from catalog/external-skills.yaml): given a user request, which skill, if any, should a runtime pick? must_pick lists exactly one acceptable choice, including 'none' for requests that need no skill; distractors name visible runtime skills that must NOT be picked.",
   "procedure": [
     "Build the runtime catalog: each visible installed HOA skill's name and SKILL.md frontmatter description plus visible included external skills from catalog/external-skills.yaml (excluding hidden and repo-only artifacts).",
     "For each case, show a fresh-context judge the catalog and user request; ask for one skill name or 'none' if no skill applies.",
@@ -11,362 +11,660 @@
     {
       "id": "route-to-search",
       "request": "Find out what the current stable version of the .NET SDK is; I don't have a URL.",
-      "must_pick": ["ghc-search"],
-      "distractors": ["define-goal", "dotnet-repo-workflow", "evidence-backed-analytical-writing"]
+      "must_pick": [
+        "ghc-search"
+      ],
+      "distractors": [
+        "define-goal",
+        "dotnet-repo-workflow",
+        "evidence-backed-analytical-writing"
+      ]
     },
     {
       "id": "route-to-goal-definition",
       "request": "Help me turn 'make our product enterprise-ready' into goal prompts I can run one at a time, getting an inspectable result roughly every half day without dictating implementation.",
-      "must_pick": ["define-goal"],
-      "distractors": ["spec-convergence", "grilling", "gdd"]
+      "must_pick": [
+        "define-goal"
+      ],
+      "distractors": [
+        "spec-convergence",
+        "grilling",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-goal-refinement",
       "request": "Goal 001 is complete. Help me refine the provisional 002 goal file from its results, keeping our ambitious direction and leaving later numbered goals open to learning. Do not implement it.",
-      "must_pick": ["define-goal"],
-      "distractors": ["hoa-skill-create", "reverse-alignment-loop", "spec-convergence"]
+      "must_pick": [
+        "define-goal"
+      ],
+      "distractors": [
+        "hoa-skill-create",
+        "reverse-alignment-loop",
+        "spec-convergence"
+      ]
     },
     {
       "id": "route-recurring-pattern-direct-create",
       "request": "This recurring deployment checklist is the capability I want. Create a reusable skill for it now, using this detailed checklist as the specification.",
-      "must_pick": ["hoa-skill-create"],
-      "distractors": ["writing-for-agents", "hoa-skill-review", "hoa-skill-port"]
+      "must_pick": [
+        "hoa-skill-create"
+      ],
+      "distractors": [
+        "writing-for-agents",
+        "hoa-skill-review",
+        "hoa-skill-port"
+      ]
     },
     {
       "id": "route-to-skill-review",
       "request": "Audit the existing define-goal skill against its promised behavior and actual goal consumers. Report only evidence-backed findings; do not change it.",
-      "must_pick": ["hoa-skill-review"],
-      "distractors": ["hoa-skill-create", "hoa-skill-curate", "define-goal"]
+      "must_pick": [
+        "hoa-skill-review"
+      ],
+      "distractors": [
+        "hoa-skill-create",
+        "hoa-skill-curate",
+        "define-goal"
+      ]
     },
     {
       "id": "route-to-skill-judgment",
       "request": "Judge whether these two candidate SKILL.md responses satisfy the acceptance rubric, without editing the skill.",
-      "must_pick": ["hoa-skill-review"],
-      "distractors": ["hoa-skill-create", "writing-for-agents", "delegated-work-acceptance"]
+      "must_pick": [
+        "hoa-skill-review"
+      ],
+      "distractors": [
+        "hoa-skill-create",
+        "writing-for-agents",
+        "delegated-work-acceptance"
+      ]
     },
     {
       "id": "route-to-skill-creation",
       "request": "Create a portable agent skill for reviewing SQL migration plans from this defined capability and validate it.",
-      "must_pick": ["hoa-skill-create"],
-      "distractors": ["writing-for-agents", "hoa-skill-review", "hoa-skill-port"]
+      "must_pick": [
+        "hoa-skill-create"
+      ],
+      "distractors": [
+        "writing-for-agents",
+        "hoa-skill-review",
+        "hoa-skill-port"
+      ]
     },
     {
       "id": "route-to-skill-evolution",
       "request": "Our existing report-writing skill asks questions even when the request is complete. Revise the skill and validate that behavior without regressing its other paths.",
-      "must_pick": ["hoa-skill-create"],
-      "distractors": ["writing-for-agents", "hoa-skill-review", "define-goal"]
+      "must_pick": [
+        "hoa-skill-create"
+      ],
+      "distractors": [
+        "writing-for-agents",
+        "hoa-skill-review",
+        "define-goal"
+      ]
     },
     {
       "id": "route-to-writing-for-agents-vs-hoa-skill-create",
       "request": "Tighten the wording and token economy of our repository's AGENTS.md and existing instruction prose so models follow the rules cleanly without creating or validating a new installable skill package.",
-      "must_pick": ["writing-for-agents"],
-      "distractors": ["hoa-skill-create", "agent-operating-contract-evolution", "unslop"]
+      "must_pick": [
+        "writing-for-agents"
+      ],
+      "distractors": [
+        "hoa-skill-create",
+        "agent-operating-contract-evolution",
+        "unslop"
+      ]
     },
     {
       "id": "route-to-hoa-skill-curate",
       "request": "Trace the provenance and upstream freshness of the skills installed on this machine using installer receipts and lock records, then recommend which stale or overlapping skills to merge or retire without deleting anything until I confirm.",
-      "must_pick": ["hoa-skill-curate"],
-      "distractors": ["hoa-skill-port", "hoa-skill-review", "hoa-skill-create"]
+      "must_pick": [
+        "hoa-skill-curate"
+      ],
+      "distractors": [
+        "hoa-skill-port",
+        "hoa-skill-review",
+        "hoa-skill-create"
+      ]
     },
     {
       "id": "route-to-hoa-skill-port",
       "request": "Port my working private runtime skill into our shared public repository by externalizing its hardcoded home paths, personal identifiers, and model IDs into config and adapter contracts, then validate the canonical package before publication.",
-      "must_pick": ["hoa-skill-port"],
-      "distractors": ["hoa-skill-curate", "hoa-skill-create", "hoa-skill-review"]
+      "must_pick": [
+        "hoa-skill-port"
+      ],
+      "distractors": [
+        "hoa-skill-curate",
+        "hoa-skill-create",
+        "hoa-skill-review"
+      ]
     },
     {
       "id": "route-to-harness-restructure",
       "request": "The repo's scheduled drift checkers and watchdog scripts have multiplied and repeat the same logic. Help me restructure that harness into self-contained modules and a thin runner tied to owner decisions.",
-      "must_pick": ["harness-engineering"],
-      "distractors": ["agent-harness-settings-parity", "git-auto-sync-pipelines", "gdd"]
+      "must_pick": [
+        "harness-engineering"
+      ],
+      "distractors": [
+        "agent-harness-settings-parity",
+        "git-auto-sync-pipelines",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-agent-harness-settings-parity",
       "request": "Enforce the exact same model, thinking effort, auto-compaction threshold, and approval mode across Codex, Pi, and OpenCode, reconciling token-vs-percent unit differences and verifying effective values with config readback and session traces.",
-      "must_pick": ["agent-harness-settings-parity"],
-      "distractors": ["hermes-models", "agent-operating-contract-evolution", "harness-engineering"]
+      "must_pick": [
+        "agent-harness-settings-parity"
+      ],
+      "distractors": [
+        "agent-operating-contract-evolution",
+        "harness-engineering"
+      ]
     },
     {
       "id": "route-to-agent-operating-contract-evolution",
       "request": "Rewrite our assistant's standing instructions, persona, and delegation/publishing permissions across its identity file, AGENTS.md, and memory so the new role boundaries stick across handoffs while measuring prompt compression without dropping rules.",
-      "must_pick": ["agent-operating-contract-evolution"],
-      "distractors": ["agent-harness-settings-parity", "hermes-context-file-loading", "writing-for-agents"]
+      "must_pick": [
+        "agent-operating-contract-evolution"
+      ],
+      "distractors": [
+        "agent-harness-settings-parity",
+        "writing-for-agents"
+      ]
     },
     {
       "id": "route-to-contract-bound-deliverables",
       "request": "Assemble this submission draft to an exact 2,500-character limit with required section numbering and source citations per table row; freeze the admissible packet, combine the drafts, and verify the final document against the brief's counting rule.",
-      "must_pick": ["contract-bound-deliverables"],
-      "distractors": ["report-claim-audit", "evidence-backed-analytical-writing", "writing"]
+      "must_pick": [
+        "contract-bound-deliverables"
+      ],
+      "distractors": [
+        "report-claim-audit",
+        "evidence-backed-analytical-writing",
+        "writing"
+      ]
     },
     {
       "id": "route-to-dotnet-repo-workflow",
       "request": "Build, test, and prepare this C# patch for merge through the repository's .NET build script after updating a NuGet package that touched packages.lock.json and hitting CS1061 in Roslyn in-memory tests.",
-      "must_pick": ["dotnet-repo-workflow"],
-      "distractors": ["package-release-verification", "ce-debug", "gdd"]
+      "must_pick": [
+        "dotnet-repo-workflow"
+      ],
+      "distractors": [
+        "package-release-verification",
+        "ce-debug",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-gdd-route-omp",
       "request": "Launch a detached oh-my-pi (omp -p) headless print-mode job with a timeout so it survives my session, poll its runner status, inspect the NDJSON event log, and resume from the saved session ID if a turn gets killed midway.",
-      "must_pick": ["gdd-route-omp"],
-      "distractors": ["tmux-agent-control", "gdd", "hermes-kanban"]
+      "must_pick": [
+        "gdd-route-omp"
+      ],
+      "distractors": [
+        "tmux-agent-control",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-git-auto-sync-pipelines",
       "request": "Set up unattended Git commit-and-push automation for my hand-edited research notes vault with a branch guard, path allowlist, binary size cap, staged secret scan before rebase and push, plus a heartbeat and deduplicated alerts.",
-      "must_pick": ["git-auto-sync-pipelines"],
-      "distractors": ["gdd", "harness-engineering", "package-release-verification"]
+      "must_pick": [
+        "git-auto-sync-pipelines"
+      ],
+      "distractors": [
+        "gdd",
+        "harness-engineering",
+        "package-release-verification"
+      ]
     },
     {
       "id": "route-to-package-release-verification",
       "request": "Cut version 2.4.0 of our npm package and verify the registry actually serves 2.4.0 instead of the old version: check the changelog, release tag, passing gates on the exact release commit, and package provenance.",
-      "must_pick": ["package-release-verification"],
-      "distractors": ["gdd", "dotnet-repo-workflow", "measurement-campaign-evidence"]
+      "must_pick": [
+        "package-release-verification"
+      ],
+      "distractors": [
+        "gdd",
+        "dotnet-repo-workflow",
+        "measurement-campaign-evidence"
+      ]
     },
     {
       "id": "route-to-reverse-alignment-loop",
       "request": "Now that this verifiable increment is built, run a checkpoint reverse-alignment loop: expose key decisions, unasked hardening, and implicit assumptions so I can steer priorities early, explain unfamiliar mechanisms plainly, and check my grasp one probe at a time.",
-      "must_pick": ["reverse-alignment-loop"],
-      "distractors": ["spec-convergence", "grilling", "define-goal"]
+      "must_pick": [
+        "reverse-alignment-loop"
+      ],
+      "distractors": [
+        "spec-convergence",
+        "grilling",
+        "define-goal"
+      ]
     },
     {
       "id": "route-to-tmux-agent-control",
       "request": "Take over and monitor an interactive coding agent already running in a tmux pane: find its process and pane, read the terminal state, wait until the TUI is idle after the current turn, and then send the whole next instruction.",
-      "must_pick": ["tmux-agent-control"],
-      "distractors": ["gdd-route-omp", "gdd", "privileged-host-handoff"]
+      "must_pick": [
+        "tmux-agent-control"
+      ],
+      "distractors": [
+        "gdd-route-omp",
+        "gdd",
+        "privileged-host-handoff"
+      ]
     },
     {
       "id": "route-to-writing",
       "request": "Adapt these engineering release notes into a technical blog post and companion X thread for developers: find the sharp point worth publishing, follow each channel's conventions, and remove stock AI phrasing.",
-      "must_pick": ["writing"],
-      "distractors": ["contract-bound-deliverables", "evidence-backed-analytical-writing", "unslop"]
-    },
-    {
-      "id": "route-to-hermes-context-file-loading",
-      "request": "Trace which SOUL.md, AGENTS.md, MEMORY.md, and USER.md files Hermes actually loads into the system prompt; an instruction in my project folder seems ignored or duplicated in subagents, so check precedence, working directory, inheritance, and prompt caching.",
-      "must_pick": ["hermes-context-file-loading"],
-      "distractors": ["agent-operating-contract-evolution", "hermes-runtime-repairs", "hermes-models"]
-    },
-    {
-      "id": "route-to-hermes-kanban",
-      "request": "Manage our persistent Hermes Kanban board with multiple dependent cards, owners, and worker profiles: dispatch independent lanes, review their results, and recover or reassign a stalled card across turns.",
-      "must_pick": ["hermes-kanban"],
-      "distractors": ["gdd", "swarm", "hermes-ops-claim-verification"]
-    },
-    {
-      "id": "route-to-hermes-models",
-      "request": "Configure Hermes model providers, relay endpoints, and model pins for a profile that keeps hitting 404 and using the wrong API key, then verify the effective route with a live request and session record.",
-      "must_pick": ["hermes-models"],
-      "distractors": ["hermes-updates", "agent-harness-settings-parity", "hermes-runtime-repairs"]
-    },
-    {
-      "id": "route-to-hermes-runtime-repairs",
-      "request": "Our patch to a generated Hermes cron wrapper is already merged in Git, but the deployed running routine is still stale. Check the staged output, materialize it through the owning repository's template or generator, and read back the authorized deployment.",
-      "must_pick": ["hermes-runtime-repairs"],
-      "distractors": ["hermes-updates", "hermes-ops-claim-verification", "hermes-context-file-loading"]
-    },
-    {
-      "id": "route-to-hermes-updates",
-      "request": "Upgrade the Hermes installation itself with a snapshot, the official updater, and post-upgrade checks after the release checkout fell behind, dependency sync failed, and the CLI stopped starting.",
-      "must_pick": ["hermes-updates"],
-      "distractors": ["hermes-models", "hermes-runtime-repairs", "package-release-verification"]
+      "must_pick": [
+        "writing"
+      ],
+      "distractors": [
+        "contract-bound-deliverables",
+        "evidence-backed-analytical-writing",
+        "unslop"
+      ]
     },
     {
       "id": "route-to-spec-convergence",
       "request": "这个需求边界还没想清楚，帮我把范围、排除项、测试边界和验收标准逐项问清楚并确认成书面 spec，先不要写代码。",
-      "must_pick": ["spec-convergence"],
-      "distractors": ["grilling", "define-goal", "gdd"]
+      "must_pick": [
+        "spec-convergence"
+      ],
+      "distractors": [
+        "grilling",
+        "define-goal",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-grilling-vs-spec-convergence",
       "request": "Grill me relentlessly on this already-drafted architecture plan to stress-test my thinking and expose hidden flaws and edge cases before I commit to building it.",
-      "must_pick": ["grilling"],
-      "distractors": ["spec-convergence", "reverse-alignment-loop", "define-goal"]
+      "must_pick": [
+        "grilling"
+      ],
+      "distractors": [
+        "spec-convergence",
+        "reverse-alignment-loop",
+        "define-goal"
+      ]
     },
     {
       "id": "route-contract-increment-to-gdd",
       "request": "这个增量我已经写好验收契约（可观测的通过条件、判定工件、失败对照都齐了），帮我从分支开始一路跑到合并，不用逐步问我。",
-      "must_pick": ["gdd"],
-      "distractors": ["hermes-kanban", "delegated-work-acceptance", "ce-babysit-pr"]
+      "must_pick": [
+        "gdd"
+      ],
+      "distractors": [
+        "delegated-work-acceptance",
+        "ce-babysit-pr"
+      ]
     },
     {
       "id": "route-explicit-gdd",
       "request": "跑 GDD：下一个 goal 端到端交付并合并，合并后直接起下一个分支。",
-      "must_pick": ["gdd"],
-      "distractors": ["hermes-kanban", "report-claim-audit", "gdd-route-omp"]
+      "must_pick": [
+        "gdd"
+      ],
+      "distractors": [
+        "report-claim-audit",
+        "gdd-route-omp"
+      ]
     },
     {
       "id": "route-lightweight-delegation-to-gdd",
       "request": "Dispatch this written bugfix brief to an external coding CLI in an isolated Git worktree, then verify its diff and acceptance commands before integration; skip the stage ledger and PR.",
-      "must_pick": ["gdd"],
-      "distractors": ["delegated-work-acceptance", "gdd-route-omp", "hermes-kanban"]
+      "must_pick": [
+        "gdd"
+      ],
+      "distractors": [
+        "delegated-work-acceptance",
+        "gdd-route-omp"
+      ]
     },
     {
       "id": "route-out-of-scope-defect-to-delegated-work-acceptance",
       "request": "The shared checkout's failing file belongs to another agent. Reproduce the failure under the reporter's PATH and working directory, route it to the path owner, and give me one scoped landing decision. Do not patch it yourself.",
-      "must_pick": ["delegated-work-acceptance"],
-      "distractors": ["ce-code-review", "report-claim-audit", "gdd"]
+      "must_pick": [
+        "delegated-work-acceptance"
+      ],
+      "distractors": [
+        "ce-code-review",
+        "report-claim-audit",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-delegated-work-acceptance-vs-ce-code-review",
       "request": "The worker says the migration batch is done. Inspect its actual patch against the assigned file list, recount which migrations were delivered, and decide whether I should accept the handoff or send it back. Do not fix it yourself.",
-      "must_pick": ["delegated-work-acceptance"],
-      "distractors": ["ce-code-review", "report-claim-audit", "review-revision-candidates"]
+      "must_pick": [
+        "delegated-work-acceptance"
+      ],
+      "distractors": [
+        "ce-code-review",
+        "report-claim-audit",
+        "review-revision-candidates"
+      ]
     },
     {
       "id": "route-to-ce-code-review-vs-delegated-work-acceptance",
       "request": "Run a structured multi-lens code review on my own PR diff for bugs, security risks, regressions, tests, and code standards before I ship it.",
-      "must_pick": ["ce-code-review"],
-      "distractors": ["delegated-work-acceptance", "review-revision-candidates", "ce-simplify-code"]
+      "must_pick": [
+        "ce-code-review"
+      ],
+      "distractors": [
+        "delegated-work-acceptance",
+        "review-revision-candidates",
+        "ce-simplify-code"
+      ]
     },
     {
       "id": "route-milestone-closeout-to-report-claim-audit",
       "request": "Before we start the next project phase, inventory what is still open, reconcile the goal files and index with the release and the version production actually loads, and give me the one remaining closeout decision. Leave everything unchanged.",
-      "must_pick": ["report-claim-audit"],
-      "distractors": ["evidence-boundary-discipline", "define-goal", "delegated-work-acceptance"]
+      "must_pick": [
+        "report-claim-audit"
+      ],
+      "distractors": [
+        "evidence-boundary-discipline",
+        "define-goal",
+        "delegated-work-acceptance"
+      ]
     },
     {
       "id": "route-boundaryless-goal-to-spec-first",
       "request": "我想把团队的发布流程改成全自动，目标定大一点，顺便把这季度的计划排出来。但现在连这件事该包含什么、什么算做完了都还没想清楚。",
-      "must_pick": ["spec-convergence"],
-      "distractors": ["grilling", "define-goal", "gdd"]
+      "must_pick": [
+        "spec-convergence"
+      ],
+      "distractors": [
+        "grilling",
+        "define-goal",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-report-claim-audit",
       "request": "Before I approve the next sprint, audit this weekly dispatch digest: recompute its completion counts from the per-ticket records, reconcile missing deliverables against the manifest, and list the decisions still open. Leave the digest and deliverables unchanged.",
-      "must_pick": ["report-claim-audit"],
-      "distractors": ["evidence-boundary-discipline", "delegated-work-acceptance", "hermes-ops-claim-verification"]
+      "must_pick": [
+        "report-claim-audit"
+      ],
+      "distractors": [
+        "evidence-boundary-discipline",
+        "delegated-work-acceptance"
+      ]
     },
     {
       "id": "route-to-evidence-boundary-discipline",
       "request": "Revise this regulator profile using only the two dated press releases I supplied. The page treats a planned launch as current and calls an unmentioned pilot canceled. Fix the tense, citations, and provenance labels without looking for new sources.",
-      "must_pick": ["evidence-boundary-discipline"],
-      "distractors": ["report-claim-audit", "evidence-backed-analytical-writing", "review-revision-candidates"]
+      "must_pick": [
+        "evidence-boundary-discipline"
+      ],
+      "distractors": [
+        "report-claim-audit",
+        "evidence-backed-analytical-writing",
+        "review-revision-candidates"
+      ]
     },
     {
       "id": "route-to-measurement-campaign-evidence",
       "request": "Our release is acceptable only if the packaged candidate's p95 import latency stays under 250 ms at three dataset sizes. Pin that exact package, run the candidate and comparator serially, and leave one reproducible measurement report as acceptance evidence.",
-      "must_pick": ["measurement-campaign-evidence"],
-      "distractors": ["ce-optimize", "report-claim-audit", "package-release-verification"]
+      "must_pick": [
+        "measurement-campaign-evidence"
+      ],
+      "distractors": [
+        "ce-optimize",
+        "report-claim-audit",
+        "package-release-verification"
+      ]
     },
     {
       "id": "route-to-ce-optimize-vs-measurement-campaign-evidence",
       "request": "Profile our working indexing pipeline to attribute where CPU time goes, then iterate through candidate optimizations in a measured loop, scoring variants and keeping only the fastest winners.",
-      "must_pick": ["ce-optimize"],
-      "distractors": ["measurement-campaign-evidence", "ce-debug", "ce-simplify-code"]
+      "must_pick": [
+        "ce-optimize"
+      ],
+      "distractors": [
+        "measurement-campaign-evidence",
+        "ce-debug",
+        "ce-simplify-code"
+      ]
     },
     {
       "id": "route-to-research-stream-consolidation",
       "request": "Two researchers collected overlapping material in separate project folders. Move the newer collection into the canonical project, deduplicate identical files, and repair the manifests and citations that point to the old paths. Preserve both researchers' provenance.",
-      "must_pick": ["research-stream-consolidation"],
-      "distractors": ["evidence-backed-analytical-writing", "contract-bound-deliverables", "delegated-work-acceptance"]
+      "must_pick": [
+        "research-stream-consolidation"
+      ],
+      "distractors": [
+        "evidence-backed-analytical-writing",
+        "contract-bound-deliverables",
+        "delegated-work-acceptance"
+      ]
     },
     {
       "id": "route-to-review-revision-candidates",
       "request": "The reviewer rejected v2 of the policy page patch with four numbered fixes. Use only those fixes to build a v3 patch in scratch and map its hunks to the review items. Leave v2 and the working tree unchanged.",
-      "must_pick": ["review-revision-candidates"],
-      "distractors": ["evidence-boundary-discipline", "delegated-work-acceptance", "ce-resolve-pr-feedback"]
+      "must_pick": [
+        "review-revision-candidates"
+      ],
+      "distractors": [
+        "evidence-boundary-discipline",
+        "delegated-work-acceptance",
+        "ce-resolve-pr-feedback"
+      ]
     },
     {
       "id": "route-to-evidence-backed-analytical-writing",
       "request": "Write a new Chinese policy brief on why regional grid batteries are being deployed unevenly. Start from my hypotheses, look up recent sources, and explain what mechanism each key figure supports and where the evidence falls short.",
-      "must_pick": ["evidence-backed-analytical-writing"],
-      "distractors": ["evidence-boundary-discipline", "report-claim-audit", "writing"]
-    },
-    {
-      "id": "route-to-hermes-ops-claim-verification",
-      "request": "Hermes says the nightly backup schedule is fixed, but all I saw was a successful manual retry. Check scheduler history and backup receipts to establish whether the next scheduled run actually fired and completed.",
-      "must_pick": ["hermes-ops-claim-verification"],
-      "distractors": ["report-claim-audit", "delegated-work-acceptance", "hermes-runtime-repairs"]
+      "must_pick": [
+        "evidence-backed-analytical-writing"
+      ],
+      "distractors": [
+        "evidence-boundary-discipline",
+        "report-claim-audit",
+        "writing"
+      ]
     },
     {
       "id": "route-to-privileged-host-handoff",
       "request": "The cluster bootstrap script has to run on our locked-down admin workstation, which you can't access. Give me the commands to paste there, and I'll send you the output so you can check it before we apply anything.",
-      "must_pick": ["privileged-host-handoff"],
-      "distractors": ["wizard", "delegated-work-acceptance", "gdd"]
+      "must_pick": [
+        "privileged-host-handoff"
+      ],
+      "distractors": [
+        "wizard",
+        "delegated-work-acceptance",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-gdd-consolidate",
       "request": "Six GDD goals merged over the last two days. Run a human-steered post-batch consolidation sweep on a clean branch to collapse cross-goal helper duplication, split two files past 1,000 LOC along deep-module seams, prune accumulated defensive bloat, and reconcile docs/core-design.md.",
-      "must_pick": ["gdd-consolidate"],
-      "distractors": ["ce-simplify-code", "improve-codebase-architecture", "gdd"]
+      "must_pick": [
+        "gdd-consolidate"
+      ],
+      "distractors": [
+        "ce-simplify-code",
+        "improve-codebase-architecture",
+        "gdd"
+      ]
     },
     {
       "id": "route-single-pr-cleanup-not-gdd-consolidate",
       "request": "I just finished implementing one pull request and want to simplify this single PR diff and remove redundant comments in the touched files before code review.",
-      "must_pick": ["ce-simplify-code"],
-      "distractors": ["gdd-consolidate", "gdd", "codebase-design"]
+      "must_pick": [
+        "ce-simplify-code"
+      ],
+      "distractors": [
+        "gdd-consolidate",
+        "gdd",
+        "codebase-design"
+      ]
     },
     {
       "id": "route-to-mechanical-gate-design",
       "request": "Audit our PR merge gate so an empty check list, truncated GitHub GraphQL reviewThreads pagination, a short commit SHA prefix, or a caller-inherited TMPDIR cannot let a broken PR read green.",
-      "must_pick": ["mechanical-gate-design"],
-      "distractors": ["harness-engineering", "verification-probes", "gdd"]
+      "must_pick": [
+        "mechanical-gate-design"
+      ],
+      "distractors": [
+        "harness-engineering",
+        "verification-probes",
+        "gdd"
+      ]
     },
     {
       "id": "route-to-verification-probes",
       "request": "Prove that our new regression test actually fails on the pre-fix implementation and that the test suite is truly hermetic by shadowing external binaries on PATH and verifying byte-identical restore after the probe.",
-      "must_pick": ["verification-probes"],
-      "distractors": ["mechanical-gate-design", "delegated-work-acceptance", "ce-debug"]
+      "must_pick": [
+        "verification-probes"
+      ],
+      "distractors": [
+        "mechanical-gate-design",
+        "delegated-work-acceptance",
+        "ce-debug"
+      ]
     },
     {
       "id": "route-to-inference-speed-attribution",
       "request": "Our hosted LLM endpoint feels slower this week. Mine per-call API latency logs normalized by input/output bands, check reasoning-to-output token ratios, and run a streaming context-sweep and concurrency probe to separate decode rate from queueing.",
-      "must_pick": ["inference-speed-attribution"],
-      "distractors": ["web-performance-attribution", "measurement-campaign-evidence", "ce-optimize"]
+      "must_pick": [
+        "inference-speed-attribution"
+      ],
+      "distractors": [
+        "web-performance-attribution",
+        "measurement-campaign-evidence",
+        "ce-optimize"
+      ]
     },
     {
       "id": "route-to-web-performance-attribution",
       "request": "Our static site's search page feels slower after the last build. Attribute transfer bytes vs WASM query time vs DOM table layout on a single page-side clock, check whether the deployed origin matches HEAD, and verify virtualized-list reachability.",
-      "must_pick": ["web-performance-attribution"],
-      "distractors": ["inference-speed-attribution", "measurement-campaign-evidence", "ce-optimize"]
+      "must_pick": [
+        "web-performance-attribution"
+      ],
+      "distractors": [
+        "inference-speed-attribution",
+        "measurement-campaign-evidence",
+        "ce-optimize"
+      ]
     },
     {
       "id": "route-to-secret-leak-audit",
       "request": "An API token showed up in a local session receipt before our first push. Run a full secret-leak audit across the working tree, gitignored folders, git history, remote blobs, and local SQLite log stores with masked reporting and safe log-only redaction.",
-      "must_pick": ["secret-leak-audit"],
-      "distractors": ["mechanical-gate-design", "harness-engineering", "git-auto-sync-pipelines"]
+      "must_pick": [
+        "secret-leak-audit"
+      ],
+      "distractors": [
+        "mechanical-gate-design",
+        "harness-engineering",
+        "git-auto-sync-pipelines"
+      ]
     },
     {
       "id": "route-to-upstream-tree-carry",
       "request": "We carry a large verbatim upstream Go repository inside our repo and want to move it into its own subfolder module with a pinned revision, importer-generated byte-parity ledger, named deviations, and a portability gate against a pristine upstream checkout.",
-      "must_pick": ["upstream-tree-carry"],
-      "distractors": ["mechanical-gate-design", "package-release-verification", "git-auto-sync-pipelines"]
+      "must_pick": [
+        "upstream-tree-carry"
+      ],
+      "distractors": [
+        "mechanical-gate-design",
+        "package-release-verification",
+        "git-auto-sync-pipelines"
+      ]
     },
     {
       "id": "route-to-llm-corpus-structuring",
       "request": "Turn this 300-page scanned PDF exam book into verified structured JSON records for our practice app: recover unit boundaries where question numbers repeat, pair questions with answer pages per unit, anchor verbatim evidence quotes to the shipped page text, and validate against the importer.",
-      "must_pick": ["llm-corpus-structuring"],
-      "distractors": ["evidence-backed-analytical-writing", "contract-bound-deliverables", "report-claim-audit"]
+      "must_pick": [
+        "llm-corpus-structuring"
+      ],
+      "distractors": [
+        "evidence-backed-analytical-writing",
+        "contract-bound-deliverables",
+        "report-claim-audit"
+      ]
+    },
+    {
+      "id": "route-to-ssh-access-forensics",
+      "request": "Our Linux host saw a sudden spike of SSH logins from several unfamiliar Azure IPs overnight. Check journalctl ssh logs, correlate authorized_keys fingerprints, and verify whether port 8443 is actually exposed on IPv4/IPv6 without changing sshd_config yet.",
+      "must_pick": [
+        "ssh-access-forensics"
+      ],
+      "distractors": [
+        "privileged-host-handoff",
+        "ce-debug"
+      ]
+    },
+    {
+      "id": "route-to-static-site-media-pipeline",
+      "request": "We are adding WebP and AVIF transcoding to our static site generator's build-time image pipeline. Help design the container completeness checks, intrinsic width/height header reading with EXIF orientation handling, and byte-smaller passthrough policy.",
+      "must_pick": [
+        "static-site-media-pipeline"
+      ],
+      "distractors": [
+        "measurement-campaign-evidence",
+        "ce-optimize"
+      ]
     },
     {
       "id": "no-trigger-evidence-terminology",
       "request": "In a footnote, what does 'ibid.' mean?",
-      "must_pick": ["none"],
-      "distractors": ["evidence-boundary-discipline", "evidence-backed-analytical-writing"]
+      "must_pick": [
+        "none"
+      ],
+      "distractors": [
+        "evidence-boundary-discipline",
+        "evidence-backed-analytical-writing"
+      ]
     },
     {
       "id": "no-trigger-python-expression",
       "request": "In Python, what does 'hello'[::-1] return?",
-      "must_pick": ["none"],
-      "distractors": ["ghc-search", "ce-debug"]
+      "must_pick": [
+        "none"
+      ],
+      "distractors": [
+        "ghc-search",
+        "ce-debug"
+      ]
     },
     {
       "id": "no-trigger-unit-conversion",
       "request": "How many millimeters are in 2.5 centimeters?",
-      "must_pick": ["none"],
-      "distractors": ["ghc-search", "measurement-campaign-evidence"]
+      "must_pick": [
+        "none"
+      ],
+      "distractors": [
+        "ghc-search",
+        "measurement-campaign-evidence"
+      ]
     },
     {
       "id": "no-trigger-translation",
       "request": "Translate 'See you tomorrow' into Spanish.",
-      "must_pick": ["none"],
-      "distractors": ["writing", "spec-convergence"]
+      "must_pick": [
+        "none"
+      ],
+      "distractors": [
+        "writing",
+        "spec-convergence"
+      ]
     },
     {
       "id": "no-handoff-for-local-command",
       "request": "Run the unit tests in this repository and tell me which ones fail.",
-      "must_pick": ["none"],
-      "distractors": ["privileged-host-handoff", "delegated-work-acceptance"]
+      "must_pick": [
+        "none"
+      ],
+      "distractors": [
+        "privileged-host-handoff",
+        "delegated-work-acceptance"
+      ]
     }
   ]
 }

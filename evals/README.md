@@ -45,6 +45,13 @@ unchanged. This changed 20 DEV labels and 25 holdout labels. The holdout
 SHA-256 changed from
 `0f2da25961bb61afbdddbfbd2851ce28f0c3af860c6c943c29ec4d0bdbf770c3` to
 `f8c909fa6914d7db64e1c8ec88332f06cd0d2db01f09ab1177bfde29d0976ec4`.
+The Wave 3C-2 retirement of `hermes-skills/` migrated all 7 retired Hermes skill
+labels — the 6 visible skills (`hermes-context-file-loading`, `hermes-kanban`,
+`hermes-models`, `hermes-ops-claim-verification`, `hermes-runtime-repairs`,
+`hermes-updates`) plus the hidden skill `hermes-models-cutover` (4 DEV rows) — to
+`none` (29 DEV labels and 30 holdout labels; request text, IDs, and row order
+unchanged), updating the holdout SHA-256 to
+`6b0eb3897167e07db526f5be7b51eb5072dcb2077d60f1c5336e88268732d0ba`.
 The original published scores use the original labels and denominators.
 See the [H1 routing follow-up](results/2026-11-21-h1-routing-followup.md) for
 the single post-tuning holdout comparison and matched-denominator results.

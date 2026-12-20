@@ -4,7 +4,7 @@
 
 Every skill in the curated `skills/` catalog runs on someone else's machine. A change born in one
 working environment is portable only when each environment-specific value can be supplied from
-outside it; candidates in `unfettered-skills/` are unconstrained until promoted.
+outside it.
 
 - **No literals for environment.** No home paths, personal or assistant names, repository/bot/channel
   ids, model ids, hostnames or host sizing in a skill's behaviour. Resolution order: CLI flag → env
@@ -34,7 +34,7 @@ outside it; candidates in `unfettered-skills/` are unconstrained until promoted.
 This repository is public, so no personal data may sit anywhere in it — not only inside `skills/`:
 host user names, absolute home paths, personal handles or account IDs, e-mail addresses, phone
 numbers, channel or bot snowflakes, model IDs, private repository names, employer or work-project
-identifiers. `unfettered-skills/` is unconstrained in shape, never in this.
+identifiers.
 
 - **Desensitize every arrival, new or edited.** A skill that enters or is updated here gets the same
   review as a port (`hoa-skill-port`): each environment-specific or personal value becomes
@@ -44,18 +44,10 @@ identifiers. `unfettered-skills/` is unconstrained in shape, never in this.
 - **Fixtures and worked examples may use invented identities** — the reserved `example.*` domains,
   invented user names, documented-reserved paths. Finding those is not a leak: sharpen the scan,
   never rewrite the fixture.
-- **Know what CI covers.** `.harness/checks/check_unfettered.py` enforces this mechanically for
-  `unfettered-skills/`, and `.harness/checks/check_public_privacy.py` scans tracked public files (plus
+- **Know what CI covers.** `.harness/checks/check_public_privacy.py` scans tracked public files (plus
   introduced blobs on PRs) for private keys, tokens, corporate feeds, home paths, emails, and
   private IPs. Fixed-signature scans cannot catch private model IDs or repo names, so still review
   those manually before opening a PR.
-
-## Hermes-evolved skills
-
-`unfettered-skills/` is the landing zone for Hermes-evolved candidates, never an install source or
-curated dependency. Read [`docs/unfettered-skills.md`](docs/unfettered-skills.md) before touching,
-promoting, or deleting anything under `unfettered-skills/` (isolation rules, `hoa-skill-port`
-promotion gate, `hermes-` prefix, and no-fork rule).
 
 ## Engineering restraint
 
@@ -78,12 +70,10 @@ removing it risks real, irreversible harm, or after the same pain has hit three 
 
 ## Composition contracts
 
-These contracts bind the curated catalog in `skills/` and `hermes-skills/`. General skills are
-grouped into four source-only categories — `engineering`, `productivity`, `research-writing`,
-`skill-authoring` — at `skills/<category>/<name>/`; Hermes-specific skills live flat at
-`hermes-skills/<name>/` so default `npx skills add wxxb789/hoa -g -s '*' -y` installs skip them.
-Installation stays flat at `<skills-root>/<name>/` and a skill's name is its global identity across
-roots and categories. A landing-zone candidate is exempt until promotion.
+These contracts bind the curated catalog in `skills/`. Skills are grouped into four source-only
+categories — `engineering`, `productivity`, `research-writing`, `skill-authoring` — at
+`skills/<category>/<name>/`. Installation stays flat at `<skills-root>/<name>/` and a skill's name
+is its global identity across categories.
 
 Skills declare their role and artifacts in `metadata` as comma-separated strings:
 

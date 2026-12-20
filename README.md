@@ -110,7 +110,7 @@ npx skills add wxxb789/hoa -g -a gemini-cli -s '*' -y
 <summary><strong>OpenCode &amp; Any Agent (<code>npx skills</code>)</strong></summary>
 
 ```sh
-# All general skills (skips hermes-skills/ automatically)
+# All curated skills
 npx skills add wxxb789/hoa -g -s '*' -y
 
 # Target OpenCode specifically (see .opencode/INSTALL.md)
@@ -154,7 +154,7 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 | Surface | Measured Result | Source |
 |---|---|---|
 | **Held-out skill routing** | **98.0% LLM top-1 / 100.0% top-3 / 100% `none` precision & recall** on the 200-query frozen holdout (up from 95.75% / 98.75%); English BM25 top-1 63.51% (from 52.03%) | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
-| **Live trigger baseline** | **60 / 60** passing cases verified offline on every CI run | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
+| **Live trigger baseline** | **54 / 54** passing cases verified offline on every CI run | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
 | **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill necessity & controls** | Three-arm (`none` / `terse` / `skill`) runner with explicit `no-difference` reporting | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
@@ -175,7 +175,6 @@ Browse the full generated catalog and sibling install commands in [`index.md`](i
 - **Reference library:** [`agents/`](agents/), [`orchestration/`](orchestration/), [`prompts/`](prompts/), and [`workflows/`](workflows/) — small reusable templates (see [library guide](docs/library.md)).
 - **Opt-in runtime extensions:** [`extensions/dsv41f-enhance`](extensions/dsv41f-enhance/README.md) (DeepSeek V4.1 Flash only) and [`paseo-plugins/gdd-observer`](paseo-plugins/gdd-observer/README.md) (read-only Paseo observer).
 - **Upstream reference catalog:** Maintained separately in [`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills) (zero git submodules here).
-- **Hermes operator skills (opt-in):** [`hermes-skills/`](hermes-skills/) lives outside `skills/` and is excluded from all default installs, plugin manifests, and `llms.txt`; Hermes operators install it explicitly via `npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y`.
 
 ## License & Project Links
 

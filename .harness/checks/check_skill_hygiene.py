@@ -1,6 +1,6 @@
-"""Programmatic skill-repo hygiene guard for curated skills/ and hermes-skills/.
+"""Programmatic skill-repo hygiene guard for curated skills/.
 
-Checks every curated skill package under `skills/` and `hermes-skills/`:
+Checks every curated skill package under `skills/`:
   1. No hardcoded forbidden repo-internal scratch/temp/worktree paths
      (`.tmp-artifacts/`, `.scratch/`, `.claude/worktrees/`) in `SKILL.md` or
      `references/*.md`.
@@ -65,10 +65,8 @@ class SkillFinding:
 
 def _discover_skill_dirs(root: Path) -> list[Path]:
     found: list[Path] = []
-    for base_name in ("skills", "hermes-skills"):
-        base = root / base_name
-        if not base.is_dir():
-            continue
+    base = root / "skills"
+    if base.is_dir():
         for skill_md in base.rglob("SKILL.md"):
             if "tests" in skill_md.parts:
                 continue

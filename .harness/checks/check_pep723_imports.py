@@ -47,11 +47,6 @@ DIST_TO_MODULES: dict[str, set[str]] = {
 
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
-# Runtime-injected host packages loaded via sys.path at runtime (e.g. Hermes install tree).
-HOST_RUNTIME_MODULES: dict[str, set[str]] = {
-    "hermes-skills/": {"hermes_cli"},
-}
-
 
 def discover_scripts(
     root: Path, *, tracked_files: tuple[str, ...] | None = None
@@ -59,8 +54,6 @@ def discover_scripts(
     roots = ["skills"]
     if (root / "scripts").is_dir():
         roots.append("scripts")
-    if (root / "hermes-skills").is_dir():
-        roots.append("hermes-skills")
     if (root / "evals").is_dir():
         roots.append("evals")
     prefixes = tuple(f"{r}/" for r in roots)
@@ -189,13 +182,7 @@ def check_repo(
         declared = parse_declared_modules(text)
         needed = collect_third_party_imports(path, root=root)
         rel = path.relative_to(root).as_posix()
-        host_ok = {
-            mod
-            for prefix, mods in HOST_RUNTIME_MODULES.items()
-            if rel.startswith(prefix)
-            for mod in mods
-        }
-        missing = sorted(needed - declared - host_ok)
+        missing = sorted(needed - declared)
         if missing:
             errors.append(
                 f"{rel}: imports {', '.join(missing)} not declared in PEP 723 dependencies"

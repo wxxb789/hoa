@@ -77,16 +77,16 @@ replacement = "gdd-route-omp"
 reason = "renamed into the gdd- route family (2026-11-18)"
 
 [retired.kanban-workflows]
-replacement = "hermes-kanban"
-reason = "renamed to identify the Hermes board and gateway contract (2026-11-18)"
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "renamed to hermes-kanban (2026-11-18), then moved to dotclaw repository with hermes-skills retirement (2026-12-20)"
 
 [retired.ops-claim-verification]
-replacement = "hermes-ops-claim-verification"
-reason = "renamed into the Hermes family by owner decision; the verification method stays portable (2026-11-18)"
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "renamed to hermes-ops-claim-verification (2026-11-18), then moved to dotclaw repository with hermes-skills retirement (2026-12-20)"
 
 [retired.generated-runtime-repairs]
-replacement = "hermes-runtime-repairs"
-reason = "renamed to identify the Hermes profile deployment workflow (2026-11-18)"
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "renamed to hermes-runtime-repairs (2026-11-18), then moved to dotclaw repository with hermes-skills retirement (2026-12-20)"
 
 [retired.teams-cdp]
 replacement = "an MCP server"
@@ -187,3 +187,31 @@ reason = "renamed into the hoa-practice-<verb> family and moved to skill-authori
 [retired.official-document-verification]
 replacement = "none"
 reason = "retired the standalone official-document verification skill by owner decision (2026-12-03)"
+
+[retired.hermes-context-file-loading]
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "retired Hermes-only curated skills from hoa after migration to dotclaw (2026-12-20)"
+
+[retired.hermes-kanban]
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "retired Hermes-only curated skills from hoa after migration to dotclaw (2026-12-20)"
+
+[retired.hermes-models]
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "retired Hermes-only curated skills from hoa after migration to dotclaw (2026-12-20)"
+
+[retired.hermes-models-cutover]
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "retired Hermes-only curated skills from hoa after migration to dotclaw (2026-12-20)"
+
+[retired.hermes-ops-claim-verification]
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "retired Hermes-only curated skills from hoa after migration to dotclaw (2026-12-20)"
+
+[retired.hermes-runtime-repairs]
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "retired Hermes-only curated skills from hoa after migration to dotclaw (2026-12-20)"
+
+[retired.hermes-updates]
+replacement = "moved to dotclaw repository (Hermes runtime ops)"
+reason = "retired Hermes-only curated skills from hoa after migration to dotclaw (2026-12-20)"

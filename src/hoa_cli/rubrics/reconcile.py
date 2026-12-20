@@ -27,7 +27,7 @@ DEFAULT_BM25_B = 0.75
 _SKIP_DIR_NAMES = frozenset({
     ".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache",
     "dist", "build", "ref", "local", ".tmp-artifacts", "tests", "evals",
-    "unfettered-skills", "archive", "plans", "specs",
+    "archive", "plans", "specs",
 })
 _CORE_TOP_FILES = ("AGENTS.md", "CLAUDE.md")
 _TOP_LEVEL_STR_KEYS = ("name", "description")
@@ -208,9 +208,9 @@ def _classify_rule_file(rel_posix: str) -> int | None:
         return 1
     if parts[0] == "docs" and name.endswith(".md"):
         return 2
-    if parts[0] in ("skills", "hermes-skills") and name == "SKILL.md":
+    if parts[0] == "skills" and name == "SKILL.md":
         return 2
-    if parts[0] in ("skills", "hermes-skills") and "references" in parts and name.endswith(".md"):
+    if parts[0] == "skills" and "references" in parts and name.endswith(".md"):
         return 3
     if parts[0] == "scripts" and name.startswith("check_") and name.endswith(".py"):
         return 3

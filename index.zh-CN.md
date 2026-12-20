@@ -48,13 +48,6 @@ targets:  runtime-agnostic | repo-only |
 | ghc-search | skill | software-development | runtime-agnostic | `skills/research-writing/ghc-search/` | 经本机 `ghc-proxy` Responses API 做 web 与 X/Twitter 搜索；返回答案加去重来源 |
 | git-auto-sync-pipelines | skill | software-development,work-management | runtime-agnostic | `skills/engineering/git-auto-sync-pipelines/` | 手改仓库的定时提交推送：固定门序、白名单与体积上限、暂存区密钥扫描、心跳与去重告警 |
 | harness-engineering | skill | software-development | runtime-agnostic | `skills/engineering/harness-engineering/` | 重构与设计 harness 脚本：自包含、检查绑定 owner 决策、纯函数检查加薄 runner、净减行数 |
-| hermes-context-file-loading | skill | software-development | hermes | `hermes-skills/hermes-context-file-loading/` | Hermes 指令文件各自从何处加载、哪个项目文件生效，以及规则该放进哪个 prompt 层 |
-| hermes-kanban | skill | work-management,software-development | hermes | `hermes-skills/hermes-kanban/` | 多卡片看板工作：拆解、并行派发、评审门禁、卡住任务恢复 |
-| hermes-models | skill | software-development | hermes | `hermes-skills/hermes-models/` | 配置 Hermes provider、传输与路由；用实时信号证明路由，而非 `config get` |
-| hermes-models-cutover | skill | software-development | hermes | `hermes-skills/hermes-models-cutover/` | 跨 Hermes home 与 harness 切换供应商路由，实时验证并保留回滚 |
-| hermes-ops-claim-verification | skill | software-development,work-management | hermes | `hermes-skills/hermes-ops-claim-verification/` | 验证 Hermes 定时任务、修复或部署的说法：找准记录面、区分手动与调度运行、审查审计者 |
-| hermes-runtime-repairs | skill | software-development,work-management | hermes | `hermes-skills/hermes-runtime-repairs/` | 修模板/生成器、验证暂存产物，再部署并回读线上运行时 |
-| hermes-updates | skill | software-development | hermes | `hermes-skills/hermes-updates/` | 升级运行中的 Hermes 并诊断漂移：快照、官方更新器、更新后检查、故障索引 |
 | hoa-practice-mine | skill | self-management,software-development | runtime-agnostic | `skills/skill-authoring/hoa-practice-mine/` | 用 Decision Model 低成本挖掘本地会话与记忆中的可复用护栏和未知盲区 |
 | hoa-practice-retro | skill | self-management,work-management | runtime-agnostic | `skills/skill-authoring/hoa-practice-retro/` | 定期复盘负责人跨仓库、会话与记忆的工程实践：应停止的习惯、未执行的决定、未知的未知，每条都有两个独立来源 |
 | hoa-repo-reckoning | skill | software-development,work-management | runtime-agnostic | `skills/skill-authoring/hoa-repo-reckoning/` | 仅显式调用的只读仓库审查提示词：哪些事该停止，哪些未知会改变工作 |
@@ -78,6 +71,8 @@ targets:  runtime-agnostic | repo-only |
 | secret-leak-audit | skill | software-development | runtime-agnostic | `skills/engineering/secret-leak-audit/` | 凭据泄露审计与清理：覆盖工作区、Git 历史、远端与本地 SQLite 日志层，脱敏输出、全量正则核验且不破坏运行时凭据库 |
 | spec-convergence | skill | software-development | runtime-agnostic | `skills/productivity/spec-convergence/` | 把模糊需求收敛为已确认 spec：每轮一个根问题、每轮问题数有上限、每问附事实、写前显式确认共同理解 |
 | spin-breaker | skill | self-management,software-development | runtime-agnostic | `skills/productivity/spin-breaker/` | 开工前或中途打转时刹车：3 要素执行锁、5 行现状清点、停放 side quest、重启面包屑与静态 HTML 决策板 |
+| ssh-access-forensics | skill | software-development | runtime-agnostic | `skills/engineering/ssh-access-forensics/` | 只读取证 Linux SSH 登录异常、源 IP 归属、公钥指纹关联与端口实际暴露面 |
+| static-site-media-pipeline | skill | software-development | runtime-agnostic | `skills/engineering/static-site-media-pipeline/` | 设计与评审静态站点构建期图片发布、容器完整性校验、固有尺寸读取与按体积择优转码 |
 | tmux-agent-control | skill | software-development,work-management | runtime-agnostic | `skills/engineering/tmux-agent-control/` | 在 tmux 中驱动运行中的 TUI agent：定位 pane、证明空闲、一次发出完整指令 |
 | upstream-tree-carry | skill | software-development | runtime-agnostic | `skills/engineering/upstream-tree-carry/` | 按固定版本整体搬运上游代码树：生成字节一致性账本、具名偏离清单、防漂移模块边界与面向纯净上游的可移植门禁 |
 | verification-probes | skill | software-development,work-management | runtime-agnostic | `skills/engineering/verification-probes/` | 用可控隔离探针证伪或证实主张：桩化外部边界、遮蔽依赖、负向验证测试、核验回滚与进程清理 |
@@ -89,7 +84,6 @@ targets:  runtime-agnostic | repo-only |
 | ado-commit-push-pr | prompt | software-development | repo-only | `prompts/ado-commit-push-pr.md` | 一次性 commit → push → PR 请求模板（Azure DevOps 或 GitHub），附提交约定与 az/gh 易错点 |
 | cross-agent-history-retrieval | prompt | self-management,software-development | repo-only | `prompts/cross-agent-history-retrieval.md` | 一次性检索/导出本机各 agent 历史，按来源报告覆盖、去重并打码 |
 | fresh-context-grader | prompt | software-development,work-management | repo-only | `prompts/fresh-context-grader.md` | 一次性评审 prompt：用先于回答写好的 rubric 在全新上下文里评分 |
-| hermes-skill-naming | prompt | software-development,self-management | hermes | `prompts/hermes-skill-naming.md` | 交给 Hermes 的创建/演化 skill 须知：判定耦合、耦合 skill 加 hermes- 前缀、不分叉内置 skill、候选写入 hoa 的 unfettered-skills/ 并通过 check_unfettered、可移植化走 hoa 的移植评审 |
 | parallel-agent-worktrees | prompt | software-development,work-management | repo-only | `prompts/parallel-agent-worktrees.md` | 一次性为每个 agent CLI 建独立 git worktree：布局、env/端口隔离、fail-closed 初始化、安全清理 |
 | cross-platform-skills | rule | software-development | repo-only | `rules/cross-platform-skills.md` | 技能在 Windows、Linux、macOS 上原样可跑：安装完整 ../ 依赖闭包、正斜杠相对路径、标准库 Python 显式 UTF-8、技能脚本用 uv run 且带 PEP 723 块 |
 | generalization-rubric | rule | software-development,work-management | repo-only | `rules/generalization-rubric.md` | 技能进入公开目录的唯一标准：陌生人在全新机器上能跑通——六道门槛、硬性失败项、回灌不变量 |
@@ -101,8 +95,7 @@ targets:  runtime-agnostic | repo-only |
 ## 安装
 
 `npx skills` 只安装你点名的 skill，不跟随它们之间的 `../` 链接。
-安装全部通用 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`（Hermes 专用 skill
-位于 `hermes-skills/`，默认跳过）；单装某个 skill 用下表该行的命令。
+安装全部 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`；单装某个 skill 用下表该行的命令。
 表中没有的 skill 没有依赖：`npx skills add wxxb789/hoa -g -s <skill> -y`。
 `gdd` 通过单独安装的 route 运行 agent：请用某个 `gdd-route-*` 行安装（默认 agent 是
 `gdd-route-omp`），不要只用 `gdd` 那一行。
@@ -119,16 +112,8 @@ targets:  runtime-agnostic | repo-only |
 | gdd-route-omp | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-omp -s delegated-work-acceptance -s gdd -y` |
 | gdd-route-opencode | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-opencode -s delegated-work-acceptance -s gdd -y` |
 | gdd-route-pi | delegated-work-acceptance, gdd | `npx skills add wxxb789/hoa -g -s gdd-route-pi -s delegated-work-acceptance -s gdd -y` |
-| hermes-models | hermes-models-cutover | `npx skills add wxxb789/hoa/hermes-skills -g -s hermes-models -s hermes-models-cutover -y` |
 | hoa-practice-retro | hoa-practice-mine | `npx skills add wxxb789/hoa -g -s hoa-practice-retro -s hoa-practice-mine -y` |
 | hoa-skill-set-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-set-audit -s hoa-skill-create -y` |
-
-Hermes 专用 skill 位于 `hermes-skills/`，因此 `npx skills add wxxb789/hoa -g -s '*' -y` 会自动跳过它们。
-如需操作 Hermes，可单独安装：
-
-```bash
-npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y
-```
 
 某次发布改名或退役了 skill 时：移除本仓库已不再提供的名称（由 `.harness/retired_skills.toml`
 生成，其中写明每个名称的替代者），再重新运行整库安装命令或上表中该 skill 的当前行（之前保存的命令可能仍含旧名称）——
@@ -137,7 +122,7 @@ npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y
 把你从其它来源安装的同名 skill 从命令中去掉：
 
 ```bash
-npx skills remove -g ai-coding-agent-delegation arch-improvement-plan cross-agent-repair-routing design-an-interface design-md discord-rich-message dsh-headless-gdd find-nearby generated-runtime-repairs ghc-decisions git-worktree-workflow github-code-review github-repo-management grounded-citations hoa-agent-retrieve hoa-introspect hoa-introspect-distill hoa-skill-work html-artifact jupyter-live-kernel kanban-workflows m365-copilot-cdp microsoft-office my-ado-cppr notes-to-prd ocr-and-documents official-document-verification omp-headless-orchestration ops-claim-verification plan-to-issues project-phase-closeout rss-feeds rubric-hillclimb session-history-mining skill-library-curation skill-porting-and-publishing structural-validity-gates subagent-driven-development systematic-debugging teams-cdp to-issues to-prd whisper writing-plans
+npx skills remove -g ai-coding-agent-delegation arch-improvement-plan cross-agent-repair-routing design-an-interface design-md discord-rich-message dsh-headless-gdd find-nearby generated-runtime-repairs ghc-decisions git-worktree-workflow github-code-review github-repo-management grounded-citations hermes-context-file-loading hermes-kanban hermes-models hermes-models-cutover hermes-ops-claim-verification hermes-runtime-repairs hermes-updates hoa-agent-retrieve hoa-introspect hoa-introspect-distill hoa-skill-work html-artifact jupyter-live-kernel kanban-workflows m365-copilot-cdp microsoft-office my-ado-cppr notes-to-prd ocr-and-documents official-document-verification omp-headless-orchestration ops-claim-verification plan-to-issues project-phase-closeout rss-feeds rubric-hillclimb session-history-mining skill-library-curation skill-porting-and-publishing structural-validity-gates subagent-driven-development systematic-debugging teams-cdp to-issues to-prd whisper writing-plans
 ```
 
 > reflections 与 eval 结果属于文章 / 知识类，不在此索引。

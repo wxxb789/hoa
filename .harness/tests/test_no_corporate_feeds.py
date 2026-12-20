@@ -1,8 +1,4 @@
-"""Reject corporate package feeds and legacy npm lockfile integrity hashes.
-
-Scans every tracked file except the `unfettered-skills/` landing zone;
-the landing-zone checker owns those candidates.
-"""
+"""Reject corporate package feeds and legacy npm lockfile integrity hashes."""
 
 import os
 import re
@@ -61,8 +57,7 @@ def git(root: Path, *args: str) -> bytes:
 
 def corporate_feed_findings(root: Path) -> list[str]:
     findings = []
-    paths = git(root, "ls-files", "-z", "--", ".",
-                ":(exclude,top)unfettered-skills")
+    paths = git(root, "ls-files", "-z", "--", ".")
     for path in paths.split(b"\0")[:-1]:
         relative = os.fsdecode(path)
         tracked = root / relative
@@ -108,11 +103,8 @@ def test_feed_scan_reports_tracked_feeds_only(tmp_path, host, path):
         encoding="utf-8",
     )
     url = f"https://{host}{path}\n"
-    (tmp_path / "unfettered-skills").mkdir()
-    (tmp_path / "unfettered-skills" / "candidate.txt").write_text(url, encoding="utf-8")
     (tmp_path / "untracked.txt").write_text(url, encoding="utf-8")
-    git(tmp_path, "add", "-f", "--", tracked.name,
-        "unfettered-skills/candidate.txt")
+    git(tmp_path, "add", "-f", "--", tracked.name)
     assert corporate_feed_findings(tmp_path) == []
 
     with tracked.open("a", encoding="utf-8") as file:
@@ -126,15 +118,13 @@ def test_feed_scan_rejects_sha1_only_in_tracked_package_locks(tmp_path):
     strong = weak.replace("sha1-", "sha512-")
     for path in (
         "app/package-lock.json",
-        "unfettered-skills/package-lock.json",
         "ignored/package-lock.json",
         "other.json",
     ):
         file = tmp_path / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(strong if path.startswith("app/") else weak, encoding="utf-8")
-    git(tmp_path, "add", "-f", "--", "app/package-lock.json",
-        "unfettered-skills/package-lock.json", "other.json")
+    git(tmp_path, "add", "-f", "--", "app/package-lock.json", "other.json")
     assert corporate_feed_findings(tmp_path) == []
 
     (tmp_path / "app/package-lock.json").write_text(weak, encoding="utf-8")

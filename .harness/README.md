@@ -49,6 +49,6 @@ All Python runtime and harness dependencies live in one place: root `pyproject.t
   - `gdd-observer` job (Linux + Windows matrix): installs pnpm deps and runs `uv run --locked python .harness/check.py --group gdd-observer`
   - `dsv41f-enhance` job (Linux + Windows matrix): installs pnpm/Bun deps and runs `uv run --locked python .harness/check.py --group dsv41f-enhance`
   - `gdd-runner-macos` / `gdd-windows-stress` jobs: opt-in `workflow_dispatch` inputs (`run_macos`, `run_windows_stress`)
-- PR-only checks (`skill-revisions`, `--base` privacy blob scan, `--event` unfettered isolation) activate when `GITHUB_EVENT_NAME` is set.
+- PR-only checks (`skill-revisions`, `--base` privacy blob scan) activate when `GITHUB_EVENT_NAME` is set.
 - Parallel tests: `pytest -n 4` on Windows (avoids CPU-contention on 5s launch guards) and `-n auto` on Linux.
 - Packaging: `.harness/tests/test_wheel_packaging.py` builds a real wheel and asserts `hoa_cli` is present with zero `.harness/` entries.

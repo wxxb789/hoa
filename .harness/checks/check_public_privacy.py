@@ -37,7 +37,7 @@ for _p in (CHECKS_DIR, HARNESS_DIR / "lib", HARNESS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from lib.privacy_scan import CheckError, _batch_read_blobs, git, scan_line  # noqa: E402
+from lib.privacy_scan import CheckError, _batch_read_blobs, _bom_text, git, scan_line  # noqa: E402
 from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
@@ -49,7 +49,6 @@ DEFAULT_LOCAL_DENYLIST = Path(".harness") / "local-privacy-denylist.txt"
 # addresses or home paths to test redaction/isolation logic.
 _EXEMPT_PATH_RE = re.compile(
     r"^(?:"
-    r"unfettered-skills/|"
     r"evals/tasks/|"
     r".*/tests?/|"
     r"(?:.*/)?test_[^/]+\.py$|"
@@ -126,14 +125,14 @@ def load_denylist(
     return patterns, path
 
 
-def _scan_bytes(
+def _scan_lines(
     rel: str,
-    data: bytes,
+    lines: Sequence[bytes],
     *,
     denylist: Sequence[re.Pattern[bytes]] = (),
 ) -> list[str]:
     findings: list[str] = []
-    for lineno, line in enumerate(data.split(b"\n"), start=1):
+    for lineno, line in enumerate(lines, start=1):
         for rule, start, end in scan_line(line):
             if rule == "home-path":
                 # Check a small window around the match for synthetic placeholders.
@@ -144,6 +143,22 @@ def _scan_bytes(
         if denylist and any(pat.search(line) for pat in denylist):
             findings.append(f"{rel}:{lineno}: local-denylist")
     return findings
+
+
+def _scan_bytes(
+    rel: str,
+    data: bytes,
+    *,
+    denylist: Sequence[re.Pattern[bytes]] = (),
+) -> list[str]:
+    decoded = _bom_text(data)
+    if decoded is not None:
+        return _scan_lines(
+            rel,
+            [line.encode("utf-8") for line in decoded.splitlines()],
+            denylist=denylist,
+        )
+    return _scan_lines(rel, data.split(b"\n"), denylist=denylist)
 
 
 def _batch_filter_blobs(root: Path, object_ids: list[str]) -> set[str]:

@@ -110,7 +110,7 @@ npx skills add wxxb789/hoa -g -a gemini-cli -s '*' -y
 <summary><strong>OpenCode 与任意 Agent（<code>npx skills</code>）</strong></summary>
 
 ```sh
-# 安装全部通用 skill（自动跳过 hermes-skills/）
+# 安装全部精选 skill
 npx skills add wxxb789/hoa -g -s '*' -y
 
 # 指定安装到 OpenCode（另见 .opencode/INSTALL.md）
@@ -154,7 +154,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 | 验证维度 | 实测结果 | 证据来源 |
 |---|---|---|
 | **留出集路由准确率** | 200 条冻结留出集上 **98.0% LLM top-1 / 100.0% top-3 / 100% `none` 精确率与召回率**（原 95.75% / 98.75%）；英文 BM25 top-1 63.51%（原 52.03%） | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
-| **触发基线离线门禁** | **60 / 60** 条用例通过，每次 CI 离线校验基线完整性 | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
+| **触发基线离线门禁** | **54 / 54** 条用例通过，每次 CI 离线校验基线完整性 | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
 | **GDD 合并门禁变异测试** | CI 在 **271 格**判决矩阵上击杀 **48 / 48** 个植入的 fail-open 变异体（**0 存活**）（`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`） | [`test_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/engineering/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD 真实目标编排对照** | 同一冻结基线上，workflow 内发现并修复 **3 个缺陷（含 2 个真实 bug）**（单次原生运行为 0），代价约为 10 倍耗时与 token（单目标案例研究，`n=1`） | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill 必要性对照评估** | 三臂（`none` / `terse` / `skill`）对照 runner，显式汇报 `no-difference` 结论 | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
@@ -175,7 +175,6 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 - **小型参考库：**[`agents/`](agents/)、[`orchestration/`](orchestration/)、[`prompts/`](prompts/) 与 [`workflows/`](workflows/) 供手动复用（见[参考库指南](docs/library.zh-CN.md)）。
 - **按需 runtime 扩展：**[`extensions/dsv41f-enhance`](extensions/dsv41f-enhance/README.md)（仅限 DeepSeek V4.1 Flash）与 [`paseo-plugins/gdd-observer`](paseo-plugins/gdd-observer/README.md)（只读 Paseo 观察器）。
 - **外部参考目录：**独立维护在 [`wxxb789/awesome-skills`](https://github.com/wxxb789/awesome-skills)（本仓库零 git 子模块）。
-- **Hermes 运维 skill（按需安装）：**[`hermes-skills/`](hermes-skills/) 独立于 `skills/` 之外，不进入默认安装、插件清单或 `llms.txt`；Hermes 运维人员可通过 `npx skills add wxxb789/hoa/hermes-skills -g -s '*' -y` 显式安装。
 
 ## 许可证与项目链接
 
