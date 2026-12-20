@@ -44,7 +44,7 @@ authoring stage（`implement`、`apply`、`fix`）prompt 注入一条 `Read firs
 
 `GDD_AGENT` 选择 CLI（默认 `omp`）。全部 8 个标准 CLI 路由已内置在 `gdd` 的
 `scripts/routes/<agent>.py` 下，单独安装 `gdd` 即可开箱使用，无需额外安装 route 包；
-如需自定义或覆盖路由，仍可通过 `GDD_SKILLS_ROOT` 提供同级 `gdd-route-<agent>/scripts/route.py`。
+如需自定义或覆盖路由，仍可通过 `GDD_SKILLS_ROOT` 提供同级 `gdd-route-<agent>/scripts/route.py`（`claude` 同样兼容旧目录名 `gdd-route-cc`）。
 
 | Agent | `GDD_AGENT` | 内置路由模块 | 路由说明 |
 |---|---|---|---|
@@ -56,6 +56,7 @@ authoring stage（`implement`、`apply`、`fix`）prompt 注入一条 `Read firs
 | OpenCode | `opencode` | `scripts/routes/opencode.py` | [opencode.md](../skills/gdd/gdd/references/routes/opencode.md) |
 | Omo | `omo` | `scripts/routes/omo.py` | [omo.md](../skills/gdd/gdd/references/routes/omo.md) |
 | GitHub Copilot | `copilot` | `scripts/routes/copilot.py` | [copilot.md](../skills/gdd/gdd/references/routes/copilot.md) |
+
 配置、答案读取、完成规则和平台证据见 [transport 契约](../skills/gdd/gdd/references/transport.md)。
 
 ## 原生 Orca 适配器（可选启用）

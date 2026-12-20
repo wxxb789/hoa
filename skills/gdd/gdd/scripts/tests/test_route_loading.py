@@ -89,6 +89,17 @@ def test_sibling_override_beats_builtin_omp_and_claude_while_seeding_builtins(tm
     assert agent_run.load_route("omp", tmp_path).marker == "override omp"
     assert agent_run.load_route("claude", tmp_path).marker == "override cc"
 
+    # Canonical gdd-route-claude/scripts/route.py also overrides claude (and wins over legacy gdd-route-cc).
+    claude_override = (
+        'from agent_run import Route\n'
+        'ROUTE = Route("claude", "stdin", lambda a, e: ["--override-claude"], lambda a, e: None, "override claude", bool)\n'
+    )
+    claude_mod = tmp_path / "gdd-route-claude" / "scripts" / "route.py"
+    claude_mod.parent.mkdir(parents=True)
+    claude_mod.write_text(claude_override, encoding="utf-8")
+    assert agent_run.discover_routes(tmp_path)["claude"] == claude_mod
+    assert agent_run.load_route("claude", tmp_path).marker == "override claude"
+
 
 def test_missing_route_error_lists_both_builtin_and_skills_root(tmp_path):
     with pytest.raises(agent_run.RouteError) as err:

@@ -49,8 +49,8 @@ and leaving it unset keeps prompts byte-identical.
 
 `GDD_AGENT` selects the CLI (default `omp`). All eight standard CLI routes ship
 built into `gdd` under `scripts/routes/<agent>.py`, so installing `gdd` alone
-works out of the box with zero extra route installs. Optional custom sibling
-`gdd-route-<agent>/scripts/route.py` overrides remain supported via
+works out of the box with zero extra route installs. Optional custom sibling `gdd-route-<agent>/scripts/route.py` overrides (plus
+the legacy `gdd-route-cc` directory name for `claude`) remain supported via
 `GDD_SKILLS_ROOT`.
 
 | Agent | `GDD_AGENT` | Built-in route module | Route notes |
@@ -63,7 +63,8 @@ works out of the box with zero extra route installs. Optional custom sibling
 | OpenCode | `opencode` | `scripts/routes/opencode.py` | [opencode.md](../skills/gdd/gdd/references/routes/opencode.md) |
 | Omo | `omo` | `scripts/routes/omo.py` | [omo.md](../skills/gdd/gdd/references/routes/omo.md) |
 | GitHub Copilot | `copilot` | `scripts/routes/copilot.py` | [copilot.md](../skills/gdd/gdd/references/routes/copilot.md) |
-[transport contract](../skills/gdd/gdd/references/transport.md) for configuration,
+
+See the [transport contract](../skills/gdd/gdd/references/transport.md) for configuration,
 answer retrieval, completion rules, and platform evidence.
 
 ## Native Orca adapter (opt-in)

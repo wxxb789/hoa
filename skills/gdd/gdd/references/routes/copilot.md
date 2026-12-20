@@ -2,7 +2,7 @@
 
 Requires [gdd](../../SKILL.md) and an authenticated GitHub Copilot CLI in
 PATH, or an executable path in `COPILOT_BIN`. On Windows use the real
-`copilot.exe`, not a batch shim. 
+`copilot.exe`, not a batch shim.
 Select `GDD_AGENT=copilot` for gdd stages, or pass `--agent copilot` to
 [gdd's runner](../../scripts/agent_run.py).
 

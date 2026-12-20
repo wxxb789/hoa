@@ -113,8 +113,9 @@ All eight standard CLI routes ship built into `gdd` under
 `scripts/routes/<agent>.py`, so installing `gdd` alone enables `omp`, `dsh`,
 `codex`, `claude`, `pi`, `opencode`, `omo`, and `copilot` with zero extra
 route installs. Optional custom or override routes may still live in a sibling
-`gdd-route-<agent>/scripts/route.py` beside the lexical path of `gdd` (or under
-`GDD_SKILLS_ROOT`, where env overrides the `[gdd]` config file).
+`gdd-route-<agent>/scripts/route.py` (or legacy `gdd-route-cc` for `claude`)
+beside the lexical path of `gdd` (or under `GDD_SKILLS_ROOT`, where env
+overrides the `[gdd]` config file).
 
 Route documentation (configuration, input, and exit-0 success marker):
 

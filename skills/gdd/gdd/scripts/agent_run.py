@@ -274,11 +274,13 @@ def discover_routes(root: Path | None = None) -> dict[str, Path]:
                 continue
             installed[path.stem] = path
     # 2. Optional custom/extension sibling gdd-route-*/scripts/route.py overrides.
+    # Accepts canonical gdd-route-<agent> and legacy alias gdd-route-cc for claude
+    # (sorted order lets gdd-route-claude win if both exist).
     if root.is_dir():
         for path in sorted(root.glob("gdd-route-*/scripts/route.py")):
             package = path.parents[1].name
             name = "claude" if package == "gdd-route-cc" else package.removeprefix("gdd-route-")
-            if route_package(name) == package and path.is_file():
+            if name and package in (route_package(name), f"gdd-route-{name}") and path.is_file():
                 installed[name] = path
     return installed
 
@@ -299,7 +301,8 @@ def installed_route(name: str, root: Path | None = None) -> Path:
         raise RouteError(f"agent {name!r} has no installed route (scanned: {scanned}; "
                          f"installed: {', '.join(sorted(installed)) or 'none'}). "
                          "Built-in routes ship with gdd under scripts/routes/<agent>.py; "
-                         "for custom sibling gdd-route-<agent>/scripts/route.py overrides, "
+                         "for custom sibling gdd-route-<agent>/scripts/route.py overrides "
+                         "(or legacy gdd-route-cc for claude), "
                          "set GDD_SKILLS_ROOT to the host skills root")
     return installed[name]
 
