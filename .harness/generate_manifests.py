@@ -5,7 +5,7 @@ version from root ``pyproject.toml`` and discovers general curated skills under
 ``skills/<category>/<name>/SKILL.md``.
 
 Outputs (all generated deterministically with LF line endings):
-  - ``.claude-plugin/marketplace.json`` (full ``hoa`` catalog + 4 opt-in zero-overhead category packs)
+  - ``.claude-plugin/marketplace.json`` (full ``hoa`` catalog + 5 opt-in zero-overhead category packs)
   - ``.cursor-plugin/plugin.json``
   - ``.cursor-plugin/marketplace.json``
   - ``.codex-plugin/plugin.json``
@@ -86,27 +86,33 @@ PLUGIN_KEYWORDS: tuple[str, ...] = (
 # Source-only category ordering and opt-in pack metadata.
 CATEGORY_SPECS: tuple[tuple[str, str, str, str], ...] = (
     (
+        "gdd",
+        "Goal-Driven Delivery (GDD)",
+        "Goal-driven autonomous delivery: numbered goal definition (define-goal), staged headless delivery with built-in CLI routes (gdd), and post-batch consolidation (gdd-consolidate).",
+        "engineering",
+    ),
+    (
         "engineering",
         "Engineering",
-        "Core engineering, GDD autonomous delivery, mechanical gates, verification probes, and performance attribution skills.",
+        "Core engineering skills: fail-closed mechanical gates, verification probes, latency and benchmark attribution, handoff acceptance, release verification, and host ops.",
         "engineering",
     ),
     (
         "productivity",
         "Productivity",
-        "Spec convergence, goal definition, reverse-alignment loops, contract-bound deliverables, and decision rubrics.",
+        "Spec convergence, reverse-alignment loops, exact deliverables, candidate revision, harness parity, agent contracts, and explicit-only decision rubrics.",
         "productivity",
     ),
     (
         "research-writing",
         "Research & Writing",
-        "Evidence-backed analytical writing, claim audits, evidence boundaries, corpus structuring, and technical prose.",
+        "Sourced analytical writing, claim boundaries, report claim audits, corpus structuring, research merging, and technical prose.",
         "research",
     ),
     (
         "skill-authoring",
         "Skill Authoring",
-        "Skill creation, porting, curation, review, and skill-set hygiene audits for HOA-compatible catalogs.",
+        "Skill creation, porting, curation, review, skill-set audits, and explicit-only practice retrospectives for HOA-compatible catalogs.",
         "authoring",
     ),
 )
@@ -144,7 +150,7 @@ CORE_GUIDES: tuple[tuple[str, str, str], ...] = (
 class GeneralSkill:
     name: str
     category: str
-    rel_dir: str  # e.g. "skills/engineering/gdd"
+    rel_dir: str  # e.g. "skills/gdd/gdd"
     summary: str
     hidden: bool
 

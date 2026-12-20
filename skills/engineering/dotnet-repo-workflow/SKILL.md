@@ -1,8 +1,11 @@
 ---
 name: dotnet-repo-workflow
-description: Build, test and prepare a .NET patch for merge.
+description: >-
+  Build, test, and prepare a .NET patch for merge: run the repo's full SDK/build/format gate,
+  update and verify locked NuGet restores (packages.lock.json), and diagnose Roslyn reference or
+  target-framework errors.
 metadata:
-  revision: "5"
+  revision: "6"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "run the repo's own .NET gates, verify locked NuGet restore, and diagnose missing Roslyn compilation references"

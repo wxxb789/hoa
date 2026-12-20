@@ -41,7 +41,7 @@ of visibility:
 | `entry` | Directly routable from a request, without a controller | `ghc-search`, `hoa-skill-create`, `spec-convergence` |
 | `controller` | Routes a chain and produces only `chain-plan` | `gdd` |
 | `stage` | A phase invoked by its controller, with declared inputs and outputs | No current example |
-| `mechanism` | Invoked by another skill, never a routing target | `gdd-route-dsh` |
+| `mechanism` | Invoked by another skill, never a routing target | `rubric-judge` |
 
 Hidden skills are still manually invocable. See the [composition rules](../rules/skill-composition.md)
 for visibility, the Codex sidecar, and one-level Read links to flat siblings.
@@ -67,7 +67,7 @@ do not need a consumer. The checker rejects:
 
 ## Catalog metadata and labels
 
-Curated skills live at `skills/<category>/<name>/SKILL.md` in one of the four source-only
+Curated skills live at `skills/<category>/<name>/SKILL.md` in one of the five source-only
 categories — `engineering`, `productivity`, `research-writing`, and `skill-authoring`.
 Installed packages stay flat at `<skills-root>/<name>/`. `npx skills` also
 recognizes dot-prefixed layouts such as `skills/.curated/`, `skills/.experimental/`,

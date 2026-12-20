@@ -25,7 +25,7 @@ from .contrast import (
 
 def _endpoint(args: argparse.Namespace) -> Endpoint:
     return resolve_endpoint(
-        "hoa-practice-mine", args.base_url, args.model, args.api, args.effort, args.workers,
+        "hoa-mine", args.base_url, args.model, args.api, args.effort, args.workers,
         flag_provider=args.provider, flag_max_rps=args.max_rps, shared=False,
     )
 

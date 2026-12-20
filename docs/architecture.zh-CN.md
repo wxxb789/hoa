@@ -38,7 +38,7 @@ Runtime 专用的 stop hook 属于 runtime 设置；通用的继续或终止模�
 | `entry` | 可直接从用户请求路由，无需 controller | `ghc-search`、`hoa-skill-create`、`spec-convergence` |
 | `controller` | 为 chain 做路由，只产出 `chain-plan` | `gdd` |
 | `stage` | 由 controller 调用的阶段，声明输入和输出 | 目前无示例 |
-| `mechanism` | 由其他 skill 调用，不是路由目标 | `gdd-route-dsh` |
+| `mechanism` | 由其他 skill 调用，不是路由目标 | `rubric-judge` |
 
 隐藏 skill 仍能手动调用。可见性、Codex sidecar 以及指向扁平同级 skill 的单层
 Read 链接，见[组合规则](../rules/skill-composition.md)。
@@ -63,8 +63,8 @@ Read 链接，见[组合规则](../rules/skill-composition.md)。
 
 ## 目录 metadata 与标签
 
-精选 skill 位于 `skills/<category>/<name>/SKILL.md`，属于四个仅存在于源码树的分类之一：
-`engineering`、`productivity`、`research-writing`、`skill-authoring`。
+精选 skill 位于 `skills/<category>/<name>/SKILL.md`，属于五个仅存在于源码树的分类之一：
+`gdd`、`engineering`、`productivity`、`research-writing`、`skill-authoring`。
 安装后的包仍保持扁平 `<skills-root>/<name>/`。`npx skills` 也识别带点号的布局，
 如 `skills/.curated/`、`skills/.experimental/` 和 `skills/.system/`。
 Skill frontmatter 存放 `revision`、`kind`、可选的

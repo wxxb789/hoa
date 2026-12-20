@@ -776,9 +776,9 @@ class CombinedCatalogTests(unittest.TestCase):
         pairs = (
             ("spec-convergence", "grilling"),
             ("hoa-skill-create", "writing-for-agents"),
-            ("measurement-campaign-evidence", "ce-optimize"),
-            ("delegated-work-acceptance", "ce-code-review"),
-            ("evidence-boundary-discipline", "report-claim-audit"),
+            ("bench-evidence", "ce-optimize"),
+            ("accept-handoff", "ce-code-review"),
+            ("claim-boundary", "report-claim-audit"),
         )
         for left, right in pairs:
             with self.subTest(pair=(left, right)):

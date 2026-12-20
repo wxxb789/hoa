@@ -41,7 +41,7 @@ npx skills update -g -y
   `npx skills ls -g`，再使用生成的移除命令，去掉从其他来源安装的同名 skill。
   移除按名称匹配，未安装的名称不受影响。复装时使用当前生成的命令，不用旧副本。
   替代项记录在[退役 skill 注册表](../.harness/retired_skills.toml)。
-- 用 [hoa-skill-set-audit](../skills/skill-authoring/hoa-skill-set-audit/SKILL.md) 诊断同级依赖闭包
+- 用 [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md) 诊断同级依赖闭包
   缺失或分裂、重复和遮蔽。根目录与链接细节见[跨平台规则](../rules/cross-platform-skills.md)。
 
 在各 runtime 手动调用隐藏 skill 时，按[各 host 的调用语法](../rules/skill-composition.md#visibility)操作。
@@ -52,9 +52,9 @@ npx skills update -g -y
 |---|---|---|
 | 评审行为或拟议改动 | [hoa-skill-review](../skills/skill-authoring/hoa-skill-review/SKILL.md) | 带证据的发现，不修改被评审的 skill |
 | 创建、演进或组合一项已定义的能力 | [hoa-skill-create](../skills/skill-authoring/hoa-skill-create/SKILL.md) | 改动、验证结果及未验证路径 |
-| 复盘跨仓库和 agent 会话的实践 | [hoa-practice-retro](../skills/skill-authoring/hoa-practice-retro/SKILL.md)（仅显式调用） | 带证据的发现和重复工作候选，不自动创建 |
-| 审查单个仓库的实践与运作机制 | [hoa-repo-reckoning](../skills/skill-authoring/hoa-repo-reckoning/SKILL.md)（仅显式调用的提示词） | 自由格式报告，按严重程度排列发现并附证据 |
-| 审计会话实际可用的 skill 集合 | [hoa-skill-set-audit](../skills/skill-authoring/hoa-skill-set-audit/SKILL.md)（仅显式调用） | 集合级发现和必要性结论，不做改动 |
+| 复盘跨仓库和 agent 会话的实践 | [hoa-retro](../skills/skill-authoring/hoa-retro/SKILL.md)（仅显式调用） | 带证据的发现和重复工作候选，不自动创建 |
+| 审查单个仓库的实践与运作机制 | [hoa-reckon](../skills/skill-authoring/hoa-reckon/SKILL.md)（仅显式调用的提示词） | 自由格式报告，按严重程度排列发现并附证据 |
+| 审计会话实际可用的 skill 集合 | [hoa-skill-audit](../skills/skill-authoring/hoa-skill-audit/SKILL.md)（仅显式调用） | 集合级发现和必要性结论，不做改动 |
 | 根据近期工作推荐 skill | [hoa-skill-curate](../skills/skill-authoring/hoa-skill-curate/SKILL.md) | 带证据的建议，不做改动 |
 
 先做聚焦的行为检查；覆盖范围、风险或证据冲突有需要时，再扩展到多个变体、model
@@ -99,7 +99,7 @@ Paseo 插件，这里的内容供参考或仓库维护，不自动部署。
 - [最早一批上游模式改编](../reflections/2026-09-23-first-steals.md)包括 ECC 的 skill scout
   和 looper 的 typed verification gates。[复盘](../reflections/)、
   [目标契约](goals/README.md)与[计划](plans/)是工作和历史记录，不是功能路线图。
-- 每月运行一次 `hoa-practice-retro`，它只读取自身以往的运行记录。
+- 每月运行一次 `hoa-retro`，它只读取自身以往的运行记录。
   产物写入配置的私有审计状态目录，不提交到 Git。
 
 ## 请求一个 skill

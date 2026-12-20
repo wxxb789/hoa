@@ -12,6 +12,7 @@
   "license": "MIT",
   "pi": {
     "skills": [
+      "./skills/gdd",
       "./skills/engineering",
       "./skills/productivity",
       "./skills/research-writing",

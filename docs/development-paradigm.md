@@ -41,7 +41,7 @@ Typical lifecycle (use only the stages the problem actually needs):
 
 For high-risk, multi-hour, or unattended milestone delivery where the operator delegates end to end
 under a written contract. See [GDD delivery and transport guide](gdd.md) and
-[`skills/engineering/gdd/SKILL.md`](../skills/engineering/gdd/SKILL.md).
+[`skills/gdd/gdd/SKILL.md`](../skills/gdd/gdd/SKILL.md).
 
 Pipeline: `define-goal` → `gdd` fixed stage machine:
 

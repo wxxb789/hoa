@@ -3,10 +3,10 @@ name: llm-corpus-structuring
 description: >-
   Turn a scanned PDF or OCR corpus into verified structured JSON records: rule-clean idempotently,
   recover document unit structure first, pair items and answers per unit under pinned prompt
-  contracts, anchor verbatim evidence quotes, and validate against the importer. Not for short
-  readable docs or cleanly parseable text.
+  contracts, anchor verbatim evidence quotes, and validate against the importer. Not for cleanly
+  parseable short docs.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "turn scanned/OCR corpora into verified structured JSON: structure pass first, one call per unit, anchored verbatim evidence, mechanical importer validation"
@@ -27,7 +27,7 @@ extracts; the operator owns structure recovery, mechanical validation, and the a
 - Recovering item/answer pairings across pages where numbering repeats per chapter or mock set.
 
 Not for: a handful of pages you can read directly, text that already parses cleanly with a grammar,
-or drafting analytical prose (`evidence-backed-analytical-writing`).
+or drafting analytical prose (`sourced-analysis`).
 
 ## Procedure
 

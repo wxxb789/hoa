@@ -29,64 +29,80 @@
         "research"
       ],
       "skills": [
-        "./engineering/delegated-work-acceptance",
+        "./engineering/accept-handoff",
+        "./engineering/bench-evidence",
         "./engineering/dotnet-repo-workflow",
-        "./engineering/gdd",
-        "./engineering/gdd-consolidate",
-        "./engineering/gdd-route-cc",
-        "./engineering/gdd-route-codex",
-        "./engineering/gdd-route-copilot",
-        "./engineering/gdd-route-dsh",
-        "./engineering/gdd-route-omo",
-        "./engineering/gdd-route-omp",
-        "./engineering/gdd-route-opencode",
-        "./engineering/gdd-route-pi",
-        "./engineering/git-auto-sync-pipelines",
+        "./engineering/git-auto-sync",
         "./engineering/harness-engineering",
-        "./engineering/inference-speed-attribution",
-        "./engineering/measurement-campaign-evidence",
+        "./engineering/inference-latency",
         "./engineering/mechanical-gate-design",
-        "./engineering/package-release-verification",
         "./engineering/privileged-host-handoff",
+        "./engineering/release-verify",
         "./engineering/secret-leak-audit",
+        "./engineering/site-media",
         "./engineering/ssh-access-forensics",
-        "./engineering/static-site-media-pipeline",
         "./engineering/tmux-agent-control",
         "./engineering/upstream-tree-carry",
         "./engineering/verification-probes",
-        "./engineering/web-performance-attribution",
-        "./productivity/agent-harness-settings-parity",
-        "./productivity/agent-operating-contract-evolution",
-        "./productivity/contract-bound-deliverables",
-        "./productivity/define-goal",
-        "./productivity/reverse-alignment-loop",
-        "./productivity/review-revision-candidates",
+        "./engineering/web-perf-audit",
+        "./gdd/define-goal",
+        "./gdd/gdd",
+        "./gdd/gdd-consolidate",
+        "./productivity/agent-contract",
+        "./productivity/exact-deliverable",
+        "./productivity/harness-parity",
+        "./productivity/reverse-align",
+        "./productivity/revise-candidate",
         "./productivity/rubric-judge",
         "./productivity/rubric-tune",
         "./productivity/spec-convergence",
         "./productivity/spin-breaker",
-        "./research-writing/evidence-backed-analytical-writing",
-        "./research-writing/evidence-boundary-discipline",
+        "./research-writing/claim-boundary",
         "./research-writing/ghc-search",
         "./research-writing/llm-corpus-structuring",
+        "./research-writing/merge-research",
         "./research-writing/report-claim-audit",
-        "./research-writing/research-stream-consolidation",
+        "./research-writing/sourced-analysis",
         "./research-writing/writing",
-        "./skill-authoring/hoa-practice-mine",
-        "./skill-authoring/hoa-practice-retro",
-        "./skill-authoring/hoa-repo-reckoning",
+        "./skill-authoring/hoa-mine",
+        "./skill-authoring/hoa-reckon",
+        "./skill-authoring/hoa-retro",
+        "./skill-authoring/hoa-skill-audit",
         "./skill-authoring/hoa-skill-create",
         "./skill-authoring/hoa-skill-curate",
         "./skill-authoring/hoa-skill-port",
-        "./skill-authoring/hoa-skill-review",
-        "./skill-authoring/hoa-skill-set-audit"
+        "./skill-authoring/hoa-skill-review"
+      ]
+    },
+    {
+      "name": "hoa-gdd",
+      "source": "./skills/gdd",
+      "version": "0.1.0",
+      "description": "Goal-driven autonomous delivery: numbered goal definition (define-goal), staged headless delivery with built-in CLI routes (gdd), and post-batch consolidation (gdd-consolidate).",
+      "author": {
+        "name": "wxxb789",
+        "url": "https://github.com/wxxb789"
+      },
+      "homepage": "https://github.com/wxxb789/hoa",
+      "repository": "https://github.com/wxxb789/hoa",
+      "license": "MIT",
+      "category": "engineering",
+      "keywords": [
+        "hoa",
+        "gdd",
+        "agent-skills"
+      ],
+      "skills": [
+        "./define-goal",
+        "./gdd",
+        "./gdd-consolidate"
       ]
     },
     {
       "name": "hoa-engineering",
       "source": "./skills/engineering",
       "version": "0.1.0",
-      "description": "Core engineering, GDD autonomous delivery, mechanical gates, verification probes, and performance attribution skills.",
+      "description": "Core engineering skills: fail-closed mechanical gates, verification probes, latency and benchmark attribution, handoff acceptance, release verification, and host ops.",
       "author": {
         "name": "wxxb789",
         "url": "https://github.com/wxxb789"
@@ -101,39 +117,29 @@
         "agent-skills"
       ],
       "skills": [
-        "./delegated-work-acceptance",
+        "./accept-handoff",
+        "./bench-evidence",
         "./dotnet-repo-workflow",
-        "./gdd",
-        "./gdd-consolidate",
-        "./gdd-route-cc",
-        "./gdd-route-codex",
-        "./gdd-route-copilot",
-        "./gdd-route-dsh",
-        "./gdd-route-omo",
-        "./gdd-route-omp",
-        "./gdd-route-opencode",
-        "./gdd-route-pi",
-        "./git-auto-sync-pipelines",
+        "./git-auto-sync",
         "./harness-engineering",
-        "./inference-speed-attribution",
-        "./measurement-campaign-evidence",
+        "./inference-latency",
         "./mechanical-gate-design",
-        "./package-release-verification",
         "./privileged-host-handoff",
+        "./release-verify",
         "./secret-leak-audit",
+        "./site-media",
         "./ssh-access-forensics",
-        "./static-site-media-pipeline",
         "./tmux-agent-control",
         "./upstream-tree-carry",
         "./verification-probes",
-        "./web-performance-attribution"
+        "./web-perf-audit"
       ]
     },
     {
       "name": "hoa-productivity",
       "source": "./skills/productivity",
       "version": "0.1.0",
-      "description": "Spec convergence, goal definition, reverse-alignment loops, contract-bound deliverables, and decision rubrics.",
+      "description": "Spec convergence, reverse-alignment loops, exact deliverables, candidate revision, harness parity, agent contracts, and explicit-only decision rubrics.",
       "author": {
         "name": "wxxb789",
         "url": "https://github.com/wxxb789"
@@ -148,12 +154,11 @@
         "agent-skills"
       ],
       "skills": [
-        "./agent-harness-settings-parity",
-        "./agent-operating-contract-evolution",
-        "./contract-bound-deliverables",
-        "./define-goal",
-        "./reverse-alignment-loop",
-        "./review-revision-candidates",
+        "./agent-contract",
+        "./exact-deliverable",
+        "./harness-parity",
+        "./reverse-align",
+        "./revise-candidate",
         "./rubric-judge",
         "./rubric-tune",
         "./spec-convergence",
@@ -164,7 +169,7 @@
       "name": "hoa-research-writing",
       "source": "./skills/research-writing",
       "version": "0.1.0",
-      "description": "Evidence-backed analytical writing, claim audits, evidence boundaries, corpus structuring, and technical prose.",
+      "description": "Sourced analytical writing, claim boundaries, report claim audits, corpus structuring, research merging, and technical prose.",
       "author": {
         "name": "wxxb789",
         "url": "https://github.com/wxxb789"
@@ -179,12 +184,12 @@
         "agent-skills"
       ],
       "skills": [
-        "./evidence-backed-analytical-writing",
-        "./evidence-boundary-discipline",
+        "./claim-boundary",
         "./ghc-search",
         "./llm-corpus-structuring",
+        "./merge-research",
         "./report-claim-audit",
-        "./research-stream-consolidation",
+        "./sourced-analysis",
         "./writing"
       ]
     },
@@ -192,7 +197,7 @@
       "name": "hoa-skill-authoring",
       "source": "./skills/skill-authoring",
       "version": "0.1.0",
-      "description": "Skill creation, porting, curation, review, and skill-set hygiene audits for HOA-compatible catalogs.",
+      "description": "Skill creation, porting, curation, review, skill-set audits, and explicit-only practice retrospectives for HOA-compatible catalogs.",
       "author": {
         "name": "wxxb789",
         "url": "https://github.com/wxxb789"
@@ -207,14 +212,14 @@
         "agent-skills"
       ],
       "skills": [
-        "./hoa-practice-mine",
-        "./hoa-practice-retro",
-        "./hoa-repo-reckoning",
+        "./hoa-mine",
+        "./hoa-reckon",
+        "./hoa-retro",
+        "./hoa-skill-audit",
         "./hoa-skill-create",
         "./hoa-skill-curate",
         "./hoa-skill-port",
-        "./hoa-skill-review",
-        "./hoa-skill-set-audit"
+        "./hoa-skill-review"
       ]
     }
   ]

@@ -1,12 +1,12 @@
 ---
 name: mechanical-gate-design
 description: >-
-  Design or audit fail-closed pass/fail gates for merge, publish, delete, or integrity pipelines so
-  degenerate inputs (empty check sets, truncated pagination, ambiguous refs, unbound verdicts,
-  caller-inherited env, or regex-bypassed pins) never read green. Not for general test-suite design
-  or harness refactoring (use harness-engineering).
+  Design or audit fail-closed pass/fail CI, merge, publish, or delete gates so degenerate inputs
+  (empty check sets, truncated pagination, ambiguous refs, unbound verdicts, inherited env,
+  regex-bypassed pins) never read green. Not for runtime fault probes (verification-probes) or
+  script consolidation (harness-engineering).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "design fail-closed gates that reject degenerate inputs: empty sets, pagination, resolved refs, bound verdicts, pure guards, structural pins"

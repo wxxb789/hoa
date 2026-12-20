@@ -49,12 +49,12 @@ replacement = "prompts/parallel-agent-worktrees.md"
 reason = "retired to a one-shot prompt after a necessity eval (2026-11-06)"
 
 [retired.hoa-introspect]
-replacement = "hoa-practice-retro"
-reason = "Replaced by the explicit-only engineering practice retrospective (2026-11-18)"
+replacement = "hoa-retro"
+reason = "Replaced by the explicit-only engineering practice retrospective (2026-11-18; renamed to hoa-retro 2026-12-20)"
 
 [retired.hoa-introspect-distill]
-replacement = "hoa-practice-retro"
-reason = "Recurring-work qualification and candidate approval are part of the retrospective (2026-11-18)"
+replacement = "hoa-retro"
+reason = "Recurring-work qualification and candidate approval are part of the retrospective (2026-11-18; renamed to hoa-retro 2026-12-20)"
 
 [retired.hoa-skill-work]
 replacement = "hoa-skill-create"
@@ -69,12 +69,12 @@ replacement = "hoa-skill-port"
 reason = "renamed into the hoa-skill-<verb> family; publishing stays in its description (2026-11-17)"
 
 [retired.dsh-headless-gdd]
-replacement = "gdd-route-dsh"
-reason = "renamed into the gdd- route family (2026-11-18)"
+replacement = "gdd"
+reason = "renamed to gdd-route-dsh (2026-11-18), then folded into gdd as a built-in CLI route (2026-12-20)"
 
 [retired.omp-headless-orchestration]
-replacement = "gdd-route-omp"
-reason = "renamed into the gdd- route family (2026-11-18)"
+replacement = "gdd"
+reason = "renamed to gdd-route-omp (2026-11-18), then folded into gdd as a built-in CLI route (2026-12-20)"
 
 [retired.kanban-workflows]
 replacement = "moved to dotclaw repository (Hermes runtime ops)"
@@ -161,8 +161,8 @@ replacement = "none"
 reason = "retired the standalone structured-input gate guide by owner decision (2026-11-21)"
 
 [retired.cross-agent-repair-routing]
-replacement = "delegated-work-acceptance"
-reason = "merged the ownership-routing playbook for rejected deliveries (2026-11-21)"
+replacement = "accept-handoff"
+reason = "merged the ownership-routing playbook for rejected deliveries (2026-11-21; renamed to accept-handoff 2026-12-20)"
 
 [retired.project-phase-closeout]
 replacement = "report-claim-audit"
@@ -181,8 +181,8 @@ replacement = "rubric-tune"
 reason = "renamed into the rubric-<verb> family; removed implementation detail word hillclimb (2026-11-27)"
 
 [retired.session-history-mining]
-replacement = "hoa-practice-mine"
-reason = "renamed into the hoa-practice-<verb> family and moved to skill-authoring alongside hoa-practice-retro (2026-11-27)"
+replacement = "hoa-mine"
+reason = "renamed to hoa-practice-mine (2026-11-27), then shortened to hoa-mine (2026-12-20)"
 
 [retired.official-document-verification]
 replacement = "none"
@@ -215,3 +215,111 @@ reason = "retired Hermes-only curated skills from hoa after migration to dotclaw
 [retired.hermes-updates]
 replacement = "moved to dotclaw repository (Hermes runtime ops)"
 reason = "retired Hermes-only curated skills from hoa after migration to dotclaw (2026-12-20)"
+
+[retired.gdd-route-cc]
+replacement = "gdd"
+reason = "folded into gdd as built-in CLI routes (2026-12-20)"
+
+[retired.gdd-route-codex]
+replacement = "gdd"
+reason = "folded into gdd as built-in CLI routes (2026-12-20)"
+
+[retired.gdd-route-copilot]
+replacement = "gdd"
+reason = "folded into gdd as built-in CLI routes (2026-12-20)"
+
+[retired.gdd-route-dsh]
+replacement = "gdd"
+reason = "folded into gdd as built-in CLI routes (2026-12-20)"
+
+[retired.gdd-route-omo]
+replacement = "gdd"
+reason = "folded into gdd as built-in CLI routes (2026-12-20)"
+
+[retired.gdd-route-omp]
+replacement = "gdd"
+reason = "folded into gdd as built-in CLI routes (2026-12-20)"
+
+[retired.gdd-route-opencode]
+replacement = "gdd"
+reason = "folded into gdd as built-in CLI routes (2026-12-20)"
+
+[retired.gdd-route-pi]
+replacement = "gdd"
+reason = "folded into gdd as built-in CLI routes (2026-12-20)"
+
+[retired.hoa-skill-set-audit]
+replacement = "hoa-skill-audit"
+reason = "renamed for concise 3-segment skill-authoring family naming (2026-12-20)"
+
+[retired.hoa-practice-mine]
+replacement = "hoa-mine"
+reason = "renamed for concise 2-segment explicit-only hoa-* shortcut naming (2026-12-20)"
+
+[retired.hoa-practice-retro]
+replacement = "hoa-retro"
+reason = "renamed for concise 2-segment explicit-only hoa-* shortcut naming (2026-12-20)"
+
+[retired.hoa-repo-reckoning]
+replacement = "hoa-reckon"
+reason = "renamed for concise 2-segment explicit-only hoa-* shortcut naming (2026-12-20)"
+
+[retired.agent-operating-contract-evolution]
+replacement = "agent-contract"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.evidence-backed-analytical-writing]
+replacement = "sourced-analysis"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.agent-harness-settings-parity]
+replacement = "harness-parity"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.measurement-campaign-evidence]
+replacement = "bench-evidence"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.research-stream-consolidation]
+replacement = "merge-research"
+reason = "shortened long skill name to concise verb-object identifier (2026-12-20)"
+
+[retired.evidence-boundary-discipline]
+replacement = "claim-boundary"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.package-release-verification]
+replacement = "release-verify"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.contract-bound-deliverables]
+replacement = "exact-deliverable"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.inference-speed-attribution]
+replacement = "inference-latency"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.web-performance-attribution]
+replacement = "web-perf-audit"
+reason = "shortened long skill name to concise 3-segment identifier (2026-12-20)"
+
+[retired.delegated-work-acceptance]
+replacement = "accept-handoff"
+reason = "shortened long skill name to concise verb-object identifier (2026-12-20)"
+
+[retired.review-revision-candidates]
+replacement = "revise-candidate"
+reason = "shortened long skill name to concise verb-object identifier (2026-12-20)"
+
+[retired.git-auto-sync-pipelines]
+replacement = "git-auto-sync"
+reason = "shortened long skill name to concise 3-segment identifier (2026-12-20)"
+
+[retired.static-site-media-pipeline]
+replacement = "site-media"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"
+
+[retired.reverse-alignment-loop]
+replacement = "reverse-align"
+reason = "shortened long skill name to concise 2-segment identifier (2026-12-20)"

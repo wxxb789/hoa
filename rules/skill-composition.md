@@ -90,7 +90,7 @@ CI (`.github/workflows/ci.yml`) fails on:
 | A visible mechanism that no other skill names or links in its `SKILL.md` or `references/**/*.md` (`R11`) | `.harness/checks/check_contract_graph.py` | visible mechanisms have a caller |
 | A generated `npx skills add` row that does not name a skill's whole `../` closure, or an `npx skills remove` line that does not match `.harness/retired_skills.toml` (a registry entry that is a current skill or lacks `replacement`/`reason` fails too) | `.harness/generate_index.py --check` | install-closure invariant ([cross-platform-skills.md](cross-platform-skills.md)); stale names after a rename or split |
 
-On a machine, the user-run hoa-skill-set-audit diagnoses an installed set: a parent's `../` closure
+On a machine, the user-run hoa-skill-audit diagnoses an installed set: a parent's `../` closure
 missing from the host root, or its lexical and physical siblings disagreeing, and duplicate names.
 
 Not machine-checked, so review owns them: `user-invocable: false`, the exact link wording, one

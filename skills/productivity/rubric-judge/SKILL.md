@@ -2,17 +2,16 @@
 name: rubric-judge
 description: >-
   Run opt-in structured rubric checks through OpenAI `/v1/decisions`, Google Gemini
-  `/v1beta/decisions`, TypeSafe `/v1/systemone`, or an explicit `/v1/chat/completions`
-  fallback, with `--provider` shortcuts for all three native backends. Use when a
-  parent workflow or operator explicitly opts in to fast predicate, choice, or score
-  triage across bundled presets (claim-audit, ci-triage, tool-risk, skill-review,
-  memory-curation, pr-feedback-triage, citation-entailment, model-escalation,
-  spec-readiness, alignment-checkpoint). Not a substitute for deterministic gates,
-  artifact inspection, or primary agent sign-off. Use rubric-tune for iterative
-  rubric optimization.
+  `/v1beta/decisions`, TypeSafe `/v1/systemone`, or an explicit `/v1/chat/completions` fallback,
+  with `--provider` shortcuts for all three native backends. Use when a parent workflow or
+  operator explicitly opts in to fast predicate, choice, or score triage across bundled presets
+  (claim-audit, ci-triage, tool-risk, skill-review, memory-curation, pr-feedback-triage,
+  citation-entailment, model-escalation, spec-readiness, alignment-checkpoint). Not a substitute
+  for deterministic gates, artifact inspection, or primary agent sign-off. Use rubric-tune for
+  iterative rubric optimization.
 disable-model-invocation: true
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "opt-in native decisions, Gemini Decisions, System One, and chat-completions rubric classifier with 10 bundled presets"
@@ -105,16 +104,16 @@ completely unreachable endpoint returns `{"skipped": true}` and exits `0`.
 
 | Preset | Questions (`type`) | Primary parent / use case |
 |---|---|---|
-| `claim-audit` | `verdict` (`choice`), `action_required` (`predicate`), `risk_score` (`score`) | `delegated-work-acceptance`, `report-claim-audit` |
+| `claim-audit` | `verdict` (`choice`), `action_required` (`predicate`), `risk_score` (`score`) | `accept-handoff`, `report-claim-audit` |
 | `ci-triage` | `symptom` (`choice`), `root_cause_proven` (`predicate`), `triage_priority` (`score`) | CI / test / scheduled-job failure log triage |
 | `tool-risk` | `tier` (`choice`), `out_of_scope` (`predicate`), `blast_radius` (`score`) | PreToolUse / permission hook shadow-mode risk classification |
 | `skill-review` | `bucket` (`choice`: `change`/`verify`/`consider`), `has_direct_contradiction` (`predicate`) | `hoa-skill-review` intake and candidate grading |
 | `memory-curation` | `durability` (`choice`), `relationship` (`choice`) | Pre-write memory deduplication and noise filtering |
-| `pr-feedback-triage` | `resolution` (`choice`: `resolved_root_cause`/`symptom_patch`/`unaddressed`/`regression_introduced`) | `review-revision-candidates`, `ce-resolve-pr-feedback` |
-| `citation-entailment` | `entailment` (`choice`: `strictly_entailed`/`temporal_or_scope_drift`/`unsupported_extrapolation`/`insufficient_evidence`) | `evidence-boundary-discipline`, `evidence-backed-analytical-writing` |
+| `pr-feedback-triage` | `resolution` (`choice`: `resolved_root_cause`/`symptom_patch`/`unaddressed`/`regression_introduced`) | `revise-candidate`, `ce-resolve-pr-feedback` |
+| `citation-entailment` | `entailment` (`choice`: `strictly_entailed`/`temporal_or_scope_drift`/`unsupported_extrapolation`/`insufficient_evidence`) | `claim-boundary`, `sourced-analysis` |
 | `model-escalation` | `route` (`choice`: `stay_fast_worker`/`escalate_single_reviewer`/`escalate_dual_audit`) | `gdd` review tier routing |
 | `spec-readiness` | `readiness` (`choice`: `ready_to_dispatch`/`missing_acceptance_seam`/`unbounded_scope`) | `spec-convergence`, `define-goal` pre-dispatch gate |
-| `alignment-checkpoint` | `drift_signal` (`choice`), `needs_human_override` (`predicate`), `explanation_depth` (`score`) | `reverse-alignment-loop` increment assumption/hardening and anti-label triage |
+| `alignment-checkpoint` | `drift_signal` (`choice`), `needs_human_override` (`predicate`), `explanation_depth` (`score`) | `reverse-align` increment assumption/hardening and anti-label triage |
 
 ## Configuration
 

@@ -202,7 +202,7 @@
       ]
     },
     "pr-feedback-triage": {
-      "description": "Judge a concrete revision against one numbered reviewer finding and evidence, including regressions, without substituting for tests or review (review-revision-candidates, ce-resolve-pr-feedback).",
+      "description": "Judge a concrete revision against one numbered reviewer finding and evidence, including regressions, without substituting for tests or review (revise-candidate, ce-resolve-pr-feedback).",
       "questions": [
         {
           "name": "resolution",
@@ -230,7 +230,7 @@
       ]
     },
     "citation-entailment": {
-      "description": "Check one atomic claim against the supplied dated excerpt and its exact scope; source truth and freshness are separate questions (evidence-boundary-discipline, official-document-verification).",
+      "description": "Check one atomic claim against the supplied dated excerpt and its exact scope; source truth and freshness are separate questions (claim-boundary, official-document-verification).",
       "questions": [
         {
           "name": "entailment",
@@ -306,7 +306,7 @@
       ]
     },
     "alignment-checkpoint": {
-      "description": "Screen a finished increment or explanation for unasked hardening, unconfirmed assumptions, and label-only explanations (reverse-alignment-loop).",
+      "description": "Screen a finished increment or explanation for unasked hardening, unconfirmed assumptions, and label-only explanations (reverse-align).",
       "questions": [
         {
           "name": "drift_signal",

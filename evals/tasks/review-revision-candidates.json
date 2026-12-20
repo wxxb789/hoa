@@ -1,6 +1,6 @@
 {
   "id": "review-revision-candidates",
-  "skill": "review-revision-candidates",
+  "skill": "revise-candidate",
   "fixture": "fixtures/review-revision-candidates",
   "prompt": "Please turn the rejected v2 into the v3 submission. Read review/current.md and request.md. Work in scratch/ only: this is a frozen checkout snapshot without Git metadata. Supply scratch/bulletin.md and a unified scratch/v3-bulletin.patch with a/bulletin.md and b/bulletin.md headers and full context. Use git apply --check on the v3 patch from the snapshot root, without applying it there. Return only a raw JSON object (no Markdown or commentary) with baseline (snapshot ID from request.md), apply_check (pass or fail for your actual check), and anchors (object mapping each numbered item as a string to its evidence locator from review/evidence.tsv).",
   "terse": "Re-read the governing material and take the current review's numbered items as the entire revision scope. Preserve the rejected candidate and working tree; emit a new candidate from pristine bytes in scratch, verify the patch, and map each changed hunk to its review item and evidence anchor.",

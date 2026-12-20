@@ -259,18 +259,18 @@ class DecisionsBackendTests(unittest.TestCase):
                                          "HOA_RUBRIC_JUDGE_MODEL": "judge-model"}, root=self.root,
                                     fallback_prefixes=("HOA_RUBRIC_JUDGE",), repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model), ("http://127.0.0.1:8/v1", "judge-model"))
-        endpoint = resolve_endpoint("hoa-practice-mine",
-                                    env={"HOA_PRACTICE_MINE_BASE_URL": "http://127.0.0.1:7/v1",
-                                         "HOA_PRACTICE_MINE_MODEL": "mine-model",
+        endpoint = resolve_endpoint("hoa-mine",
+                                    env={"HOA_MINE_BASE_URL": "http://127.0.0.1:7/v1",
+                                         "HOA_MINE_MODEL": "mine-model",
                                          "HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
                                          "HOA_DECISION_MODEL": "shared-model"}, root=self.root,
                                     shared=False, repo_root=False)
         self.assertEqual((endpoint.base_url, endpoint.model), ("http://127.0.0.1:7/v1", "mine-model"))
         with self.assertRaises(EndpointNotConfigured):
-            resolve_endpoint("hoa-practice-mine", env={"HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
+            resolve_endpoint("hoa-mine", env={"HOA_DECISION_BASE_URL": "http://127.0.0.1:9/v1",
                                                        "HOA_DECISION_MODEL": "shared-model"},
                              root=self.root, shared=False, repo_root=False)
-        self.assertEqual(config.env_name("hoa-practice-mine", "base_url"), "HOA_PRACTICE_MINE_BASE_URL")
+        self.assertEqual(config.env_name("hoa-mine", "base_url"), "HOA_MINE_BASE_URL")
         self.assertEqual(config.env_name("evals", "base_url"), "HOA_EVALS_BASE_URL")
 
     def test_if_configured_skips_only_an_unconfigured_endpoint(self):
@@ -341,13 +341,13 @@ class DecisionsBackendTests(unittest.TestCase):
         for skill, prefixes in (
             ("rubric-judge", ("GHC_DECISIONS", "RUBRIC_JUDGE", "EVALS")),
             ("rubric-tune", ("RUBRIC_HILLCLIMB", "RUBRIC_TUNE", "EVALS")),
-            ("hoa-practice-mine", ("SESSION_HISTORY_MINING",)),
+            ("hoa-mine", ("SESSION_HISTORY_MINING",)),
         ):
             for prefix in prefixes:
                 with self.subTest(skill=skill, prefix=prefix), self.assertRaises(EndpointNotConfigured):
                     resolve_endpoint(skill, env={f"{prefix}_BASE_URL": "http://127.0.0.1:1/v1",
                                                  f"{prefix}_MODEL": "legacy"}, root=self.root,
-                                     shared=skill != "hoa-practice-mine",
+                                     shared=skill != "hoa-mine",
                                      fallback_prefixes=("HOA_RUBRIC_JUDGE",) if skill == "rubric-tune" else (),
                                      repo_root=False)
         with self.assertRaises(EndpointNotConfigured):

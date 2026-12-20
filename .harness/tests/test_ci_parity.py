@@ -199,7 +199,7 @@ class CiParityTests(unittest.TestCase):
         # Raw pytest invocation bypassing .harness/check.py --group gdd-runner fails.
         wf = copy.deepcopy(real_wf)
         wf["jobs"]["gdd-runner"]["steps"][-1]["run"] = (
-            "uv run --locked python -m pytest -q skills/engineering/gdd/scripts/tests/test_gdd.py"
+            "uv run --locked python -m pytest -q skills/gdd/gdd/scripts/tests/test_gdd.py"
         )
         self.assertTrue(
             any(

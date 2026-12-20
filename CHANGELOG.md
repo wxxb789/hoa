@@ -4,6 +4,14 @@ Entries are dated and optional; no CI gate requires one. There is no project ver
 counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
 `VERSION` numbers and historical per-skill versions.
 
+## 2026-12-20
+
+- **Breaking — 5-category reorganization, `gdd-route-*` consolidation, and 19 skill renames (51 → 43 skills):**
+  - Added dedicated `skills/gdd/` category (`define-goal`, `gdd`, `gdd-consolidate`) and generated the `hoa-gdd` opt-in pack in `.claude-plugin/marketplace.json` and `package.json`.
+  - Folded all 8 standalone `gdd-route-{cc,codex,copilot,dsh,omo,omp,opencode,pi}` packages into `skills/gdd/gdd/` (`scripts/routes/<agent>.py`, `references/routes/<agent>.md`, `scripts/omp-run.sh`, and route tests/fixtures) so installing `gdd` alone supports all 8 CLIs out of the box while retaining optional custom sibling `gdd-route-*/scripts/route.py` overrides via `GDD_SKILLS_ROOT`.
+  - Shortened 19 verbose skill names to concise kebab-case identifiers (`accept-handoff`, `agent-contract`, `bench-evidence`, `claim-boundary`, `exact-deliverable`, `git-auto-sync`, `harness-parity`, `hoa-mine`, `hoa-reckon`, `hoa-retro`, `hoa-skill-audit`, `inference-latency`, `merge-research`, `release-verify`, `reverse-align`, `revise-candidate`, `site-media`, `sourced-analysis`, `web-perf-audit`), registered all 27 retired/folded names in `.harness/retired_skills.toml`, and updated chained replacements so none point at retired skills.
+  - Sharpened visible skill descriptions across HOA and co-installed external packs (`mattpocock/skills`, `ce-*`, `pstack`) within the 12,000-byte Turn-1 listing budget (10,548 bytes across 36 visible skills) and recorded a live 56/56 `evals/baseline.json`.
+
 ## 2026-12-16
 
 - **External references & automated external skill dependencies:** migrated all 27

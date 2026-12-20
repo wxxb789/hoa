@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-GDD_SCRIPTS = REPO_ROOT / "skills" / "engineering" / "gdd" / "scripts"
+GDD_SCRIPTS = REPO_ROOT / "skills" / "gdd" / "gdd" / "scripts"
 if str(GDD_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(GDD_SCRIPTS))
 
