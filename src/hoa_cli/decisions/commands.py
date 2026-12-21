@@ -7,7 +7,7 @@ from time import perf_counter
 
 from ..config import ConfigError, EndpointNotConfigured, Resolved, SUPPORTED_APIS, resolve_endpoint
 from ..io import read_jsonl, write_jsonl
-from .client import evaluate_batch, evaluate_one
+from .client import CACHE_BACKENDS, evaluate_batch, evaluate_one
 from .rubric import has_refusal, load_presets, summarize_distribution
 
 PROBE_QUESTIONS = [{"name": "probe", "type": "predicate", "instructions": "Is `probe` true?"}]
@@ -153,6 +153,7 @@ def _decide_batch(args: argparse.Namespace, questions: list[dict], endpoint) -> 
             workers=workers,
             max_rps=endpoint.max_rps,
             cache_dir=args.cache_dir,
+            cache_backend=args.cache_backend,
             cache_namespace=f"decide:{args.preset}",
             **endpoint.request_options(),
         )
@@ -161,8 +162,9 @@ def _decide_batch(args: argparse.Namespace, questions: list[dict], endpoint) -> 
 
     output_rows: list[dict] = []
     ok_count = refused_count = failed_count = cached_count = 0
+    metadata_fields = ("model", "api", "elapsed_ms", "usage", "cached", "cache_write_error")
     reserved = {args.text_field, args.id_field, "id", "ok", "answers", "error", "refusal", "judgment",
-                "model", "api", "elapsed_ms", "usage", "cached"}
+                *metadata_fields}
     for record_id, row, result in zip(record_ids, records, results, strict=True):
         passthrough = {k: v for k, v in row.items() if k not in reserved}
         out_row: dict[str, object] = {**passthrough, "id": record_id}
@@ -178,7 +180,7 @@ def _decide_batch(args: argparse.Namespace, questions: list[dict], endpoint) -> 
             out_row["ok"] = True
             out_row["refusal"] = refused
             out_row["answers"] = answers
-            for meta_key in ("model", "api", "elapsed_ms", "usage", "cached"):
+            for meta_key in metadata_fields:
                 if meta_key in result:
                     out_row[meta_key] = result[meta_key]
         else:
@@ -230,10 +232,13 @@ def _decide(args: argparse.Namespace) -> int:
     if not has_batch and not has_single:
         raise ValueError("supply --state, --state-file, or --input-jsonl with --output-jsonl")
     if not has_batch and (
-        args.cache_dir is not None or args.concurrency is not None or args.max_chars is not None
-        or args.text_field != "text" or args.id_field != "id"
+        args.cache_dir is not None or args.cache_backend is not None or args.concurrency is not None
+        or args.max_chars is not None or args.text_field != "text" or args.id_field != "id"
     ):
-        raise ValueError("--cache-dir, --concurrency, --max-chars, --text-field, and --id-field require --input-jsonl")
+        raise ValueError("--cache-dir, --cache-backend, --concurrency, --max-chars, "
+                         "--text-field, and --id-field require --input-jsonl")
+    if args.cache_backend is not None and args.cache_dir is None:
+        raise ValueError("--cache-backend requires --cache-dir")
     if args.preset not in presets:
         raise ValueError(f"unknown preset {args.preset!r}; available: {sorted(presets)}")
 
@@ -275,7 +280,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     state.add_argument("--state-file", type=Path, help="JSON or text state file")
     decide.add_argument("--input-jsonl", type=Path, help="input JSONL file for concurrent batch scoring")
     decide.add_argument("--output-jsonl", type=Path, help="output JSONL path for batch scoring results")
-    decide.add_argument("--cache-dir", type=Path, help="optional SHA-256 disk cache directory for batch scoring")
+    decide.add_argument("--cache-dir", type=Path, help="optional batch cache path (JSON directory or SQLite file)")
+    decide.add_argument("--cache-backend", choices=CACHE_BACKENDS,
+                        help="disk cache backend (default: SQLite for .sqlite/.db files, JSON otherwise)")
     decide.add_argument("--concurrency", type=int, help="batch concurrency override (defaults to configured workers)")
     decide.add_argument("--text-field", default="text", help="input JSONL field containing the state payload (default: text)")
     decide.add_argument("--id-field", default="id", help="input JSONL field used as the record id (default: id)")

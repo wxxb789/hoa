@@ -14,9 +14,76 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hoa_cli.cli import main
-from hoa_cli.rubrics.reconcile import RuleRetriever, build_baseline_index, is_baseline_index
+from hoa_cli.decisions.rubric import DEFAULT_MINING_RUBRICS, load_stage
+from hoa_cli.rubrics.reconcile import (
+    _TAXONOMY_HINTS,
+    RuleRetriever,
+    build_baseline_index,
+    is_baseline_index,
+)
 
 FAKE_SECRET = "ghp_" + "z" * 28
+
+
+class ReconcileTaxonomyTests(unittest.TestCase):
+    RULE_TOPICS = {
+        "agent_delegation_skills_memory": "authoring installers",
+        "config_ownership_drift": "bootstrap templates",
+        "delegation_memory_contract": "acceptance contracts",
+        "delegation_skills_memory": "subagent consolidation",
+        "delivery_ci_git_worktree": "billing runners",
+        "env_os_shell_hooks": "shell shims",
+        "env_os_shell_isolation": "filesystem junctions",
+        "idempotent_config_ownership": "idempotency wedge",
+        "novel_systemic_lesson": "systemic guardrails",
+        "os_shell_hook_subprocess": "subprocess spawn",
+        "pr_ci_merge_worktree": "automerge races",
+        "shared_tree_cli_hygiene": "ansi escapes",
+        "unclassified_novel_friction": "hidden failures",
+        "unclassified_novel_lesson": "reusable rules",
+    }
+
+    def test_taxonomy_hint_keys_match_active_nonroutine_labels(self) -> None:
+        active_labels = set()
+        for stage_name in ("l0", "l1-v1", "l1-v2"):
+            stage = load_stage(DEFAULT_MINING_RUBRICS, stage_name, require_axes=True)
+            axis = next(
+                q for q in stage["questions"] if q["name"] == stage["mech_question"]
+            )
+            active_labels.update(
+                {choice["value"] for choice in axis["choices"]} - set(stage["routine_labels"])
+            )
+        self.assertEqual(set(_TAXONOMY_HINTS), active_labels)
+        self.assertEqual(set(self.RULE_TOPICS), active_labels)
+
+    def test_taxonomy_boost_reranks_relevant_rule_for_each_active_label(self) -> None:
+        for label, topic in self.RULE_TOPICS.items():
+            with self.subTest(label=label):
+                # The distractor has more literal query hits; only the taxonomy can
+                # add topic evidence for the relevant rule.
+                chunks = [
+                    {
+                        "id": locator,
+                        "path": f"{locator}.md",
+                        "role": "target",
+                        "repo": "test",
+                        "heading": "",
+                        "l_start": 1,
+                        "text": text,
+                    }
+                    for locator, text in (
+                        ("distractor", "orchard orchard quartz"),
+                        ("relevant", f"orchard {topic}"),
+                    )
+                ]
+                retriever = RuleRetriever({"chunks": chunks})
+                baseline, _ = retriever.retrieve({"text": "orchard"}, top_k=2)
+                boosted, _ = retriever.retrieve(
+                    {"text": "orchard", "l1_taxonomy": label}, top_k=2
+                )
+                self.assertEqual([c["id"] for c in baseline], ["distractor", "relevant"])
+                self.assertEqual([c["id"] for c in boosted], ["relevant", "distractor"])
+                self.assertGreater(boosted[0]["score"], baseline[1]["score"])
 
 
 class _CaptureStateHandler(BaseHTTPRequestHandler):
@@ -180,7 +247,7 @@ class ReconcileIndexTests(unittest.TestCase):
             chunks_win, meta_win = retriever.retrieve({
                 "id": "s1",
                 "text": "[L10 USER] Black cmd windows flash!\n[L12 ASST] Pass CREATE_NO_WINDOW to subprocess.run.",
-                "l1_taxonomy": "windows_shell_or_path_trap",
+                "l1_taxonomy": "os_shell_hook_subprocess",
             })
             self.assertTrue(any(c["path"] == "AGENTS.md" and "CREATE_NO_WINDOW" in c["text"] for c in chunks_win[:2]))
             self.assertFalse(meta_win["low_lexical_overlap"])

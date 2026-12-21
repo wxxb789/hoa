@@ -19,5 +19,5 @@ It does **not** fall back to `HOA_DECISION_*`, `HOA_RUBRIC_JUDGE_*`, or
 | `base_url` | `--base-url` | `HOA_MINE_BASE_URL` | none without a provider (required for `judge` / `anchor-check`) |
 | `model` | `--model` | `HOA_MINE_MODEL` | none without a provider (required for `judge` / `anchor-check`) |
 | `api` | `--api` | `HOA_MINE_API` | `decisions`; also `gemini-decisions`, `systemone`, `chat-completions` |
-| `workers` | `--workers` | `HOA_MINE_WORKERS` | `16` |
+| `workers` | `--workers` | `HOA_MINE_WORKERS` | `6` |
 | `api_key` | — | `HOA_MINE_API_KEY` | none; required for a non-loopback base URL, optional for loopback. A provider's vendor variable is read only when the base URL is that provider's default. |
