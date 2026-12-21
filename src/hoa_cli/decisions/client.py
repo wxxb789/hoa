@@ -3,10 +3,12 @@ import http.client
 import json
 import math
 import random
+import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -18,7 +20,7 @@ from urllib.request import Request, urlopen
 from ..io import atomic_write_bytes
 from .responses import (
     ModelRefusal, is_blocked_error, is_refusal, parse_chat_response, parse_decisions_response,
-    parse_named_answers,
+    parse_named_answers, valid_cached_answers,
 )
 
 DEFAULT_API = "decisions"
@@ -29,8 +31,10 @@ DEFAULT_RETRIES = 3
 DEFAULT_429_RETRIES = 3
 TIMEOUT = 60.0
 MAX_TOKENS = 1024
+CACHE_BACKENDS = ("sqlite", "json")
 _RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 _MAX_BACKOFF_SECONDS = 30.0
+_SQLITE_TIMEOUT = 5.0
 
 
 class RetryableEndpointError(RuntimeError):
@@ -166,8 +170,19 @@ def _state_text(state: object) -> str:
     return state if isinstance(state, str) else json.dumps(state, ensure_ascii=False, indent=2)
 
 
-def build_decisions_payload(model: str, state: object, questions: list[dict]) -> dict:
-    return {"model": model, "input": _state_text(state), "questions": questions}
+def build_decisions_payload(
+    model: str, state: object, questions: list[dict], *, prompt_cache_key: str | None = None,
+    prompt_cache_options: dict | None = None, input_json: object | None = None,
+) -> dict:
+    if input_json is None:
+        payload = {"model": model, "input": _state_text(state), "questions": questions}
+    else:
+        payload = {"model": model, "input_json": input_json, "questions": questions}
+    if prompt_cache_key is not None:
+        payload["prompt_cache_key"] = prompt_cache_key
+    if prompt_cache_options is not None:
+        payload["prompt_cache_options"] = prompt_cache_options
+    return payload
 
 
 def _named_questions(questions: list[dict]) -> dict[str, dict]:
@@ -282,16 +297,43 @@ def _auth_headers(api: str, api_key: str | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
 
 
+def _first_usage_count(*values: int | None) -> int | None:
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
 def _usage(payload: dict) -> dict[str, int]:
     usage = payload.get("usage") or {}
     if not isinstance(usage, dict):
         raise ValueError("endpoint usage is not a JSON object")
-    return {
-        "input_tokens": usage.get("input_tokens") or usage.get("prompt_tokens")
-        or usage.get("total_input_tokens") or 0,
-        "output_tokens": usage.get("output_tokens") or usage.get("completion_tokens")
-        or usage.get("total_output_tokens") or 0,
+
+    counts = {
+        "input_tokens": _first_usage_count(usage.get("input_tokens"), usage.get("prompt_tokens"),
+                                           usage.get("total_input_tokens")) or 0,
+        "output_tokens": _first_usage_count(usage.get("output_tokens"), usage.get("completion_tokens"),
+                                            usage.get("total_output_tokens")) or 0,
     }
+    cached_tokens = cache_write_tokens = None
+    for field in ("input_tokens_details", "prompt_tokens_details"):
+        details = usage.get(field)
+        if not isinstance(details, dict):
+            continue
+        if cached_tokens is None:
+            cached_tokens = details.get("cached_tokens")
+        if cache_write_tokens is None:
+            cache_write_tokens = _first_usage_count(details.get("cache_write_tokens"),
+                                                  details.get("cache_creation_input_tokens"))
+    cached_tokens = _first_usage_count(cached_tokens, usage.get("cached_tokens"), usage.get("cache_read_tokens"),
+                                       payload.get("cached_tokens"), payload.get("cache_read_tokens"))
+    if cached_tokens is not None:
+        counts["cached_tokens"] = cached_tokens
+    cache_write_tokens = _first_usage_count(cache_write_tokens, usage.get("cache_write_tokens"),
+                                            payload.get("cache_write_tokens"))
+    if cache_write_tokens is not None:
+        counts["cache_write_tokens"] = cache_write_tokens
+    return counts
 
 
 def _cache_key(
@@ -302,14 +344,17 @@ def _cache_key(
     questions: list[dict],
     state: object,
     namespace: str,
+    *,
+    backend: str = "json",
+    request_body: dict | None = None,
 ) -> str:
     resolved_url = _resolve_api_url(base_url, api)
     parsed = urlsplit(resolved_url)
     host = parsed.hostname or ""
-    port = f":{parsed.port}" if parsed.port else ""
-    normalized_url = f"{parsed.scheme}://{host}{port}{parsed.path.rstrip('/')}"
-    material = json.dumps(
-        {
+    if request_body is None:
+        port = f":{parsed.port}" if parsed.port else ""
+        normalized_url = f"{parsed.scheme}://{host}{port}{parsed.path.rstrip('/')}"
+        entry = {
             "v": 1,
             "namespace": namespace,
             "url": normalized_url,
@@ -318,38 +363,109 @@ def _cache_key(
             "effort": effort if api == "chat-completions" else None,
             "questions": questions,
             "state": _state_text(state),
-        },
-        sort_keys=True,
-        ensure_ascii=False,
-    ).encode("utf-8")
+        }
+    else:
+        entry = {
+            "v": 1 if backend == "sqlite" else 2,
+            "backend": backend,
+            "namespace": namespace,
+            "url": (parsed.scheme, host, parsed.port, parsed.path.rstrip("/"), parsed.query),
+            "api": api,
+            "request": request_body,
+        }
+    material = json.dumps(entry, sort_keys=True, ensure_ascii=False, allow_nan=False).encode("utf-8")
     return hashlib.sha256(material).hexdigest()
 
 
-def _read_cache(cache_dir: Path, key: str) -> dict | None:
-    path = cache_dir / f"{key}.json"
-    if not path.is_file():
+def _resolve_cache_backend(cache_dir: Path | None, backend: str | None) -> str | None:
+    if backend is not None:
+        if backend not in CACHE_BACKENDS:
+            raise ValueError(f"unsupported cache backend {backend!r}")
+        if cache_dir is None:
+            raise ValueError("cache_backend requires a cache path")
+        return backend
+    if cache_dir is None:
+        return None
+    if cache_dir.suffix.lower() in (".sqlite", ".db") and not cache_dir.is_dir():
+        return "sqlite"
+    return "json"
+
+
+def _enable_wal(db: sqlite3.Connection) -> None:
+    deadline = time.monotonic() + _SQLITE_TIMEOUT
+    while True:
+        try:
+            mode = db.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+        except sqlite3.OperationalError as exc:
+            # A concurrent first opener can contend on the journal mode change even with a busy timeout.
+            if exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+        else:
+            if mode != "wal":
+                raise RuntimeError("could not enable WAL for SQLite decision cache")
+            return
+
+
+@contextmanager
+def _sqlite_cache(cache_path: Path) -> Iterator[sqlite3.Connection]:
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(cache_path, timeout=_SQLITE_TIMEOUT, isolation_level=None)) as db:
+        _enable_wal(db)
+        db.execute("CREATE TABLE IF NOT EXISTS decision_cache (key TEXT PRIMARY KEY, result TEXT NOT NULL)")
+        yield db
+
+
+def _read_cache(cache_path: Path, key: str, backend: str, questions: list[dict], *,
+                allow_legacy_predicate: bool) -> dict | None:
+    if backend == "sqlite":
+        with _sqlite_cache(cache_path) as db:
+            row = db.execute("SELECT result FROM decision_cache WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            return None
+        raw = row[0]
+    else:
+        if cache_path.is_file():
+            raise ValueError(f"JSON cache path is a file: {cache_path}; use --cache-backend sqlite for SQLite")
+        path = cache_path / f"{key}.json"
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            return None
+    if not isinstance(raw, str):
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(raw)
+    except ValueError:
         return None
-    if isinstance(data, dict) and isinstance(data.get("answers"), dict):
+    if isinstance(data, dict) and valid_cached_answers(data.get("answers"), questions,
+                                                        allow_legacy_predicate=allow_legacy_predicate):
         return data
     return None
 
 
-def _write_cache(cache_dir: Path, key: str, result: dict) -> None:
-    path = cache_dir / f"{key}.json"
-    payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
-    atomic_write_bytes(path, payload)
+def _write_cache(cache_path: Path, key: str, result: dict, backend: str) -> None:
+    payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
+    if backend == "sqlite":
+        with _sqlite_cache(cache_path) as db:
+            db.execute("INSERT OR REPLACE INTO decision_cache (key, result) VALUES (?, ?)", (key, payload))
+    else:
+        atomic_write_bytes(cache_path / f"{key}.json", payload.encode("utf-8"))
+
 
 def evaluate_one(base_url: str, model: str, questions: list[dict], state: object, *, api: str = DEFAULT_API,
                  effort: str = DEFAULT_EFFORT, api_key: str | None = None, timeout: float = TIMEOUT,
                  cache_dir: Path | None = None, cache_namespace: str = "default",
+                 cache_backend: str | None = None, prompt_cache_key: str | None = None,
+                 prompt_cache_options: dict | None = None, input_json: object | None = None,
                  limiter: BatchRateLimiter | None = None, abort: threading.Event | None = None) -> dict:
+    has_decisions_controls = prompt_cache_key is not None or prompt_cache_options is not None or input_json is not None
+    if has_decisions_controls and api != DEFAULT_API:
+        raise ValueError("prompt_cache_key, prompt_cache_options, and input_json require the decisions API")
     if api == DEFAULT_API:
         url = decisions_url(base_url)
-        body = build_decisions_payload(model, state, questions)
+        body = build_decisions_payload(model, state, questions, prompt_cache_key=prompt_cache_key,
+                                       prompt_cache_options=prompt_cache_options, input_json=input_json)
         parse = parse_decisions_response
     elif api == "gemini-decisions":
         url = gemini_decisions_url(base_url)
@@ -366,16 +482,20 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
         parse = parse_chat_response
     else:
         raise ValueError(f"unsupported api {api!r}")
+    backend = _resolve_cache_backend(cache_dir, cache_backend)
     key = None
-    if cache_dir is not None:
-        key = _cache_key(base_url, model, api, effort, questions, state, cache_namespace)
-        cached = _read_cache(cache_dir, key)
+    if cache_dir is not None and backend is not None:
+        legacy_key = backend == "json" and not has_decisions_controls
+        key = _cache_key(base_url, model, api, effort, questions, state, cache_namespace,
+                         backend=backend, request_body=None if legacy_key else body)
+        cached = _read_cache(cache_dir, key, backend, questions, allow_legacy_predicate=legacy_key)
         if cached is not None:
             return {**cached, "cached": True}
     if limiter is not None and not limiter.acquire(abort):
         raise RuntimeError("aborted after earlier batch failure")
     headers = {"Content-Type": "application/json", **_auth_headers(api, api_key)}
-    request = Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
+    request = Request(url, data=json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8"),
+                      headers=headers, method="POST")
     started = time.perf_counter()
     payload = {}
     try:
@@ -390,8 +510,14 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
               "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
               "usage": usage,
               "answers": answers}
-    if cache_dir is not None and key is not None:
-        _write_cache(cache_dir, key, result)
+    if cache_dir is not None and backend is not None and key is not None:
+        try:
+            _write_cache(cache_dir, key, result, backend)
+        except sqlite3.OperationalError as exc:
+            if backend != "sqlite" or exc.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            result["cache_write_error"] = f"{exc.sqlite_errorname}: {exc}"
+        result["cached"] = False
     return result
 
 
@@ -401,7 +527,8 @@ def evaluate_batch(base_url: str, model: str, questions: list[dict], states: Ite
                    rate_limit_retries: int | None = None, max_rps: float | None = DEFAULT_MAX_RPS,
                    limiter: BatchRateLimiter | None = None, timeout: float = 35.0,
                    fail_fast: bool = False, cache_dir: Path | None = None,
-                   cache_namespace: str = "default") -> list[dict]:
+                   cache_namespace: str = "default", cache_backend: str | None = None,
+                   prompt_cache_key: str | None = None, prompt_cache_options: dict | None = None) -> list[dict]:
     if workers < 1:
         raise ValueError("workers must be a positive integer")
     if retries < 0:
@@ -409,6 +536,9 @@ def evaluate_batch(base_url: str, model: str, questions: list[dict], states: Ite
     max_429_retries = retries if rate_limit_retries is None else rate_limit_retries
     if max_429_retries < 0:
         raise ValueError("rate_limit_retries must be non-negative")
+    cache_backend = _resolve_cache_backend(cache_dir, cache_backend)
+    if api != DEFAULT_API and (prompt_cache_key is not None or prompt_cache_options is not None):
+        raise ValueError("prompt_cache_key and prompt_cache_options require the decisions API")
     shared_limiter = limiter if limiter is not None else BatchRateLimiter(max_rps=max_rps)
     abort = threading.Event()
 
@@ -423,7 +553,8 @@ def evaluate_batch(base_url: str, model: str, questions: list[dict], states: Ite
             try:
                 result = evaluate_one(base_url, model, questions, state, api=api, effort=effort,
                                       api_key=api_key, timeout=timeout, cache_dir=cache_dir,
-                                      cache_namespace=cache_namespace,
+                                      cache_namespace=cache_namespace, cache_backend=cache_backend,
+                                      prompt_cache_key=prompt_cache_key, prompt_cache_options=prompt_cache_options,
                                       limiter=shared_limiter, abort=abort if fail_fast else None)
                 return {"ok": True, **result}
             except RetryableEndpointError as exc:
@@ -441,7 +572,7 @@ def evaluate_batch(base_url: str, model: str, questions: list[dict], states: Ite
                     return {"ok": False, "error": str(exc)}
                 shared_limiter.sleep_retry(non_429_attempts, retry_after=exc.retry_after)
                 non_429_attempts += 1
-            except (OSError, RuntimeError, ValueError) as exc:
+            except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
                 if fail_fast:
                     abort.set()
                 return {"ok": False, "error": str(exc)}

@@ -1,12 +1,13 @@
 ---
 name: web-perf-audit
+disable-model-invocation: true
 description: >-
   Diagnose why a browser or static-site metric moved or rank what remains to optimize: enforce one
   clock per claim, decompose transfer vs engine vs DOM layout cost, verify served artifact
   identity, and test virtualized-list reachability. Not for LLM speed (inference-latency) or
   pass/fail campaigns (bench-evidence).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "attribute browser and static-site latency with one clock per claim, layer decomposition (transfer/engine/page), cost curves, and served-artifact checks"

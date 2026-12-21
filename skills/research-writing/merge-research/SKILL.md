@@ -1,11 +1,12 @@
 ---
 name: merge-research
+disable-model-invocation: true
 description: >-
   Merge overlapping research runs into one project without losing provenance: relocate whole run
   directories, deduplicate identical artifacts, and repair manifests, receipts, and links bound to
   old paths. Not for exact-deliverable.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "merge overlapping research streams into one project and repair the records that bound the old paths"

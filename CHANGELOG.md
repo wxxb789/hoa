@@ -16,6 +16,21 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   and schema-valid `hoa.proposal.v1` reflection proposals (`weakens_gate: false`). Adds JSON/text/
   self-contained HTML bundle output under the configured `artifacts_dir` with measured idle/analysis
   overhead reporting; synthetic fixtures carry visible labels and refuse causal/savings claims.
+- **Default-lean personal skill base & user-owned composer (Goal 0001):**
+  - Hid 38 non-base HOA skills with `disable-model-invocation: true` + `agents/openai.yaml`
+    (`allow_implicit_invocation: false`); the default model-visible base is 5 entry skills
+    (`define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`, `verification-probes`),
+    reducing visible description characters from 10,013 to 1,278. Regenerated indexes (now with a
+    Visibility column), plugin manifests, `llms.txt`, and READMEs.
+  - Added `hoa personal init|discover|update|rollback|check|route|propose|validate|apply` under
+    `src/hoa_cli/personal/`: flat-sibling owned entry-skill composition, ownership block markers
+    and content hashes, idempotent preview/apply updates with `--adopt`, byte-identical rollback
+    snapshots, graph/closure/visibility/host-policy checks, composed routing, and fail-closed
+    `hoa.proposal.v1` validation/adoption with recurrence metadata.
+  - Trimmed `evals/trigger-cases.json` to 22 cases covering the 5 visible base skills, visible
+    external skills, and `none` (hidden HOA skills as distractors only), removed the stale
+    56-case `evals/baseline.json` pending a live `--record`, and added the Goal 0001 plan and
+    evidence record.
 
 ## 2026-12-20
 

@@ -35,13 +35,19 @@ Runtime 专用的 stop hook 属于 runtime 设置；通用的继续或终止模�
 
 | Kind | 角色 | 示例 |
 |---|---|---|
-| `entry` | 可直接从用户请求路由，无需 controller | `ghc-search`、`hoa-skill-create`、`spec-convergence` |
+| `entry` | 可直接从用户请求路由，无需 controller | `verification-probes`、`hoa-skill-create`、`spec-convergence` |
 | `controller` | 为 chain 做路由，只产出 `chain-plan` | `gdd` |
 | `stage` | 由 controller 调用的阶段，声明输入和输出 | 目前无示例 |
 | `mechanism` | 由其他 skill 调用，不是路由目标 | `rubric-judge` |
 
 隐藏 skill 仍能手动调用。可见性、Codex sidecar 以及指向扁平同级 skill 的单层
 Read 链接，见[组合规则](../rules/skill-composition.md)。
+
+默认精简的 HOA 基座只保留 5 个对模型可见的 skill（`define-goal`、`gdd`、`hoa-skill-create`、
+`spec-convergence`、`verification-probes`）；其他精选 skill 均通过
+`disable-model-invocation: true` 与 Codex sidecar 隐藏。`hoa personal ...`
+（`src/hoa_cli/personal/`）构建用户自有的扁平同级入口 skill，以单层 `../<name>/SKILL.md`
+链接读取能力，检查词法与物理闭包，并通过 `.hoa-skill-manifest.json` 快照保证编辑可回滚。
 
 ## 契约图
 

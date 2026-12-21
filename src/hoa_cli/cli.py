@@ -9,6 +9,7 @@ from .deps import commands as deps
 from .harness import commands as harness
 from .history import commands as history
 from .mirror import commands as mirror
+from .personal import commands as personal
 from .rubrics import hillclimb_commands as hillclimb
 from .rubrics import mining_commands as mining
 from .spec import commands as spec
@@ -18,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hoa", description="Decision rubrics, history mining, and rubric evaluation")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     groups = parser.add_subparsers(dest="group", required=True)
-    for module in (decisions, deps, harness, history, mirror, mining, hillclimb, spec):
+    for module in (decisions, deps, harness, history, mirror, mining, hillclimb, personal, spec):
         module.register(groups)
     return parser
 

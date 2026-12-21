@@ -1,12 +1,13 @@
 ---
 name: agent-contract
+disable-model-invocation: true
 description: >-
   Rewrite an assistant's standing instructions, persona, and permissions across its identity file,
   AGENTS.md, and memory when its role or authority changes, proving delegation boundaries stick
   across handoffs with behavioral evals. Not for prose-only AGENTS.md tightening
   (writing-for-agents).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "evolve an agent's identity file and operating protocol by layer, with coverage markers, behavioral evals, and load-scope probes"

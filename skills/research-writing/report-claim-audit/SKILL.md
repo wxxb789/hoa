@@ -1,12 +1,13 @@
 ---
 name: report-claim-audit
+disable-model-invocation: true
 description: >-
   Audit a status report, memo, dispatch summary or closeout digest against per-item records,
   manifests and validator logs. Recompute counts, find omitted files and price pending choices; at
   phase wrap-up or milestone closeout, reconcile goal index, release and deployment pins. Read-only;
   not for writing drafts or applying fixes.
 metadata:
-  revision: "9"
+  revision: "10"
   areas: "work-management,software-development"
   targets: "runtime-agnostic"
   summary: "audit report claims and omissions or close out a milestone against its task inventory, release, and actual deployment pin"

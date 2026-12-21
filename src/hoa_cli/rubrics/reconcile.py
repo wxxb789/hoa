@@ -50,13 +50,49 @@ _STOPWORDS = frozenset({
     "one", "two", "new", "run", "set", "get", "file", "files", "line", "lines",
 })
 _TAXONOMY_HINTS: dict[str, str] = {
-    "windows_shell_or_path_trap": "windows powershell wsl path create_no_window junction localappdata encoding",
-    "harness_or_hook_drift": "hook non-interactive shims path mise fnm harness script wrapper",
-    "config_or_template_drift": "template chezmoi dotfiles generated target overwrite config",
-    "git_or_worktree_hazard": "git worktree rebase push merge branch force remove untracked",
-    "delegation_or_verification_gap": "subagent worker delegate verify diff artifact review claim",
-    "authority_or_boundary_violation": "authority approval commit push merge secret privacy redact domain",
-    "tool_or_cli_misuse": "cli flag exit code timeout retry cache endpoint",
+    "agent_delegation_skills_memory": (
+        "agent subagent acceptance skill authoring naming installer memory delegation"
+    ),
+    "config_ownership_drift": (
+        "template chezmoi dotfiles generated target overwrite config bootstrap ownership"
+    ),
+    "delegation_memory_contract": (
+        "subagent worker delegation acceptance verification artifact contract skill memory"
+    ),
+    "delegation_skills_memory": (
+        "subagent worker delegation independent verification diff skill packaging installer "
+        "memory consolidation"
+    ),
+    "delivery_ci_git_worktree": (
+        "git worktree rebase push merge branch identity pull request release ci billing runner"
+    ),
+    "env_os_shell_hooks": (
+        "windows powershell wsl shell hook path non-interactive shims harness wrapper "
+        "create_no_window junction sandbox"
+    ),
+    "env_os_shell_isolation": (
+        "windows powershell wsl shell hook path non-interactive filesystem junction sandbox "
+        "localappdata home create_no_window binary config"
+    ),
+    "idempotent_config_ownership": (
+        "chezmoi dotfiles template generated ownership canonical idempotency run_once "
+        "partial failure wedge retry"
+    ),
+    "novel_systemic_lesson": (
+        "systemic guardrail cross-repo preventive reusable evidence workflow policy"
+    ),
+    "os_shell_hook_subprocess": (
+        "windows powershell wsl shell hook path non-interactive subprocess spawn "
+        "create_no_window detached_process junction sandbox home cli version"
+    ),
+    "pr_ci_merge_worktree": (
+        "pull request pr ci merge automerge race checks runner billing git branch worktree identity"
+    ),
+    "shared_tree_cli_hygiene": (
+        "git shared concurrent staging staged uncommitted edits commit diff cli ansi tty escape"
+    ),
+    "unclassified_novel_friction": "hidden failure surprise friction diagnosis safeguard",
+    "unclassified_novel_lesson": "reusable rule operational pitfall failure mechanism",
 }
 _SPAN_USER_OR_ERR_RE = re.compile(r"^\[L\d+\s+(?:USER|HOOK_ERROR|TOOL_ERR)\b")
 _SPAN_ASST_RE = re.compile(r"^\[L\d+\s+ASST\b")

@@ -1,12 +1,13 @@
 ---
 name: inference-latency
+disable-model-invocation: true
 description: >-
   Diagnose why an LLM inference endpoint feels slower: separate decode throughput from
   prefill/queue TTFT and reasoning tokens, mine per-call logs, and run streaming context-sweep and
   concurrency probes. Not for browser timing (web-perf-audit) or pass/fail campaigns
   (bench-evidence).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "normalize LLM workloads before comparing latency, separate prefill from decode, account for reasoning tokens, and attribute contention with a concurrency control"

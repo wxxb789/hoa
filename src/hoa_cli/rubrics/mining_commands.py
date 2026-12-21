@@ -5,7 +5,7 @@ from time import perf_counter
 
 from ..config import Endpoint, SUPPORTED_APIS, resolve_endpoint
 from ..decisions.rubric import DEFAULT_MINING_RUBRICS, load_stage, stage_from_document
-from ..io import iter_jsonl, read_json, read_jsonl, write_json, write_jsonl
+from ..io import atomic_write_text, iter_jsonl, read_json, read_jsonl, write_json, write_jsonl
 from .mining import (
     DEFAULT_BASELINE_FILE_CHARS, DEFAULT_BASELINE_MAX_CHARS, MIN_STRONG_SCORE,
     anchor_check, build_baseline, compute_residuals, filter_spans, judge_records, select_survivors,
@@ -24,6 +24,8 @@ from .contrast import (
 )
 
 def _endpoint(args: argparse.Namespace) -> Endpoint:
+    if args.cache_backend is not None and args.cache_dir is None:
+        raise ValueError("--cache-backend requires --cache-dir")
     return resolve_endpoint(
         "hoa-mine", args.base_url, args.model, args.api, args.effort, args.workers,
         flag_provider=args.provider, flag_max_rps=args.max_rps, shared=False,
@@ -65,6 +67,8 @@ def _judge(args: argparse.Namespace) -> int:
         top_k=args.top_k,
         retrieval_max_chars=args.retrieval_max_chars,
         cache_dir=args.cache_dir,
+        cache_backend=args.cache_backend,
+        incident_evidence=args.incident_evidence,
     )
     write_jsonl(args.output, rows)
     ok = sum(row["judgment"].get("ok") and row["judgment"].get("reason") != "model_refusal" for row in rows)
@@ -130,7 +134,7 @@ def _anchors(args: argparse.Namespace) -> int:
     else:
         anchors = before.get("anchors")
     report = anchor_check(before, after, anchors, _endpoint(args),
-                          min_per_class=args.min_per_class, cache_dir=args.cache_dir)
+                          min_per_class=args.min_per_class, cache_dir=args.cache_dir, cache_backend=args.cache_backend)
     _report({"baseline_stage": args.baseline_stage, "candidate_stage": args.candidate_stage, **report})
     return int(not report["passed"])
 
@@ -254,6 +258,42 @@ def _contrast(args: argparse.Namespace) -> int:
     return 0
 
 
+def _protect_inputs(output: Path, *inputs: Path | None) -> None:
+    target = output.resolve()
+    for path in inputs:
+        if path is None:
+            continue
+        try:
+            aliases_input = path.resolve() == target or path.samefile(target)
+        except FileNotFoundError:
+            continue
+        if aliases_input:
+            raise ValueError(f"--output must not overwrite an input: {output}")
+
+
+def _digest(args: argparse.Namespace) -> int:
+    from .bridge import digest_signals
+
+    _protect_inputs(args.output, args.scored, args.spans, args.outcomes, args.decisions)
+    decisions = iter_jsonl(args.decisions) if args.decisions else ()
+    spans = iter_jsonl(args.spans) if args.spans else None
+    signals = list(digest_signals(iter_jsonl(args.scored), spans=spans, outcomes_path=args.outcomes, decisions=decisions))
+    atomic_write_text(args.output, "".join(json.dumps(signal, ensure_ascii=False, allow_nan=False) + "\n"
+                                          for signal in signals))
+    _report({"signals": len(signals), "output": str(args.output)})
+    return 0
+
+
+def _bridge_retro(args: argparse.Namespace) -> int:
+    from .bridge import retrieval_bundle, write_retrieval_bundle
+
+    _protect_inputs(args.output, args.spans, args.scored, args.signals)
+    bundle = retrieval_bundle(args.output.parent.resolve(), spans=args.spans, scored=args.scored, signals=args.signals)
+    write_retrieval_bundle(args.output, bundle)
+    _report({"records": len(bundle["records"]), "output": str(args.output)})
+    return 0
+
+
 def _rubric_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rubrics", type=Path, default=DEFAULT_MINING_RUBRICS, help="override the bundled mining rubrics")
 
@@ -266,7 +306,8 @@ def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--effort", help="chat-completions reasoning effort (default: low)")
     parser.add_argument("--workers", type=int, help="concurrent requests (default: 6)")
     parser.add_argument("--max-rps", type=float, help="max requests per second across workers (default: 4; 0 disables)")
-    parser.add_argument("--cache-dir", type=Path, help="optional directory to cache structured decision answers")
+    parser.add_argument("--cache-dir", type=Path, help="optional JSON cache directory or SQLite cache file")
+    parser.add_argument("--cache-backend", choices=("sqlite", "json"), help="default: SQLite for .db/.sqlite, JSON otherwise")
     _rubric_flag(parser)
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -280,7 +321,24 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     judge.add_argument("--retrieval-max-chars", type=int, default=DEFAULT_RETRIEVAL_MAX_CHARS, help="character budget for retrieved rule chunks per span")
     judge.add_argument("--input", type=Path, required=True, help="input JSONL with text")
     judge.add_argument("--output", type=Path, required=True, help="scored JSONL output")
+    judge.add_argument("--incident-evidence", action="store_true", help="retain span fingerprints for mine digest")
     judge.set_defaults(func=_judge)
+
+    digest = commands.add_parser("digest", help="group scored spans into offline incident signals")
+    digest.add_argument("--scored", type=Path, required=True, help="L3 scored spans JSONL")
+    digest.add_argument("--spans", type=Path, help="optional original spans JSONL to fingerprint legacy scores")
+    digest.add_argument("--outcomes", type=Path, help="optional history outcomes JSONL")
+    digest.add_argument("--decisions", type=Path,
+                        help="feedback JSONL with id, decision, reason, date (YYYY-MM-DD) and evidence_hash")
+    digest.add_argument("--output", type=Path, required=True, help="signals JSONL output")
+    digest.set_defaults(func=_digest)
+
+    bridge = commands.add_parser("bridge-retro", aliases=["bridge"], help="build an offline hoa-retro Retrieval Bundle")
+    bridge.add_argument("--spans", type=Path, help="extracted spans JSONL")
+    bridge.add_argument("--scored", type=Path, help="L3 scored spans JSONL")
+    bridge.add_argument("--signals", type=Path, help="digested signals JSONL; limits evidence to active signals")
+    bridge.add_argument("--output", type=Path, required=True, help="Retrieval Bundle JSON output")
+    bridge.set_defaults(func=_bridge_retro)
 
     filter_cmd = commands.add_parser("filter-spans", help="keep pivot spans from L0-surviving sessions")
     _rubric_flag(filter_cmd)

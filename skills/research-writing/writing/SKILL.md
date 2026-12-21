@@ -1,12 +1,13 @@
 ---
 name: writing
+disable-model-invocation: true
 description: >-
   Draft or revise a publishable blog post, essay, social thread, or changelog for a target channel
   using quantitative prose and AI-slop diagnostics as signals, not quotas. Not for library docs
   sites (perfect-docs), agent prompts (writing-for-agents), sourced briefs (sourced-analysis), or
   word-count packets (exact-deliverable).
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "work-management,self-management"
   targets: "runtime-agnostic"
   summary: "draft and verify publishable prose for its audience and channel; use style measurements as diagnostics, not quotas"

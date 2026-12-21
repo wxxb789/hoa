@@ -1,12 +1,13 @@
 ---
 name: mechanical-gate-design
+disable-model-invocation: true
 description: >-
   Design or audit fail-closed pass/fail CI, merge, publish, or delete gates so degenerate inputs
   (empty check sets, truncated pagination, ambiguous refs, unbound verdicts, inherited env,
   regex-bypassed pins) never read green. Not for runtime fault probes (verification-probes) or
   script consolidation (harness-engineering).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "design fail-closed gates that reject degenerate inputs: empty sets, pagination, resolved refs, bound verdicts, pure guards, structural pins"

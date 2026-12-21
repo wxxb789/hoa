@@ -1,11 +1,12 @@
 ---
 name: hoa-skill-review
+disable-model-invocation: true
 description: >-
   Audit one SKILL.md, its diff, or candidate replies without editing the subject. Inspect
   referenced files, trace actual downstream consumers, and separate proven findings from untested
   risks. Not for full skill-set audits (hoa-skill-audit).
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "review skill behavior and changes against consumer evidence without editing the target"
