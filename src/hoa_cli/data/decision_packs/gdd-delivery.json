@@ -1,0 +1,189 @@
+{
+  "schema_version": "hoa.decision-pack.v1",
+  "pack_id": "gdd-delivery",
+  "domain": "gdd",
+  "owner_surface": "gdd",
+  "privacy_scope": "cloud_safe",
+  "authority_mode": "advisory_only",
+  "routing_question": "flag_delivery_gap",
+  "questions": [
+    {
+      "name": "flag_delivery_gap",
+      "type": "predicate",
+      "instructions": "Does the evidence for the candidate omit or contradict a required Done-when receipt? Match the receipt to the candidate revision, run mode, and required gate. Treat authorized exceptions as requirements only when they apply."
+    },
+    {
+      "name": "receipt_kind",
+      "type": "choice",
+      "instructions": "Identify the evidence source central to the disposition, regardless of pass or fail.",
+      "choices": [
+        {"value":"candidate_gate","description":"A CI or gate receipt intended to establish the candidate’s result."},
+        {"value":"stage_execution","description":"A receipt or waiver for execution of a required delivery stage."},
+        {"value":"no_receipt","description":"No applicable receipt is present for classification."}
+      ]
+    },
+    {
+      "name": "remaining_work",
+      "type": "score",
+      "instructions": "Rate the scope of work still needed to establish delivery acceptance.",
+      "levels": [
+        {"label":"none","description":"No required verification remains."},
+        {"label":"single_check","description":"One narrowly scoped receipt or candidate-specific check is missing."},
+        {"label":"delivery_stage","description":"An entire required stage still needs evidence of execution."}
+      ]
+    }
+  ],
+  "abstention": {"min_confidence":0.8,"min_margin":0.5,"abstain_on_refusal":true},
+  "calibration": {"expected_ece_max":0.1,"temperature":1},
+  "bounded_suggestion_schema": {"allowed_actions":["request_candidate_receipt","request_stage_completion"],"max_text_length":180},
+  "positive_fixtures": [
+    {
+      "id": "superseded-green-gate",
+      "stratum": "revision",
+      "state": {
+        "done_when": [
+          "schema gate passes on candidate"
+        ],
+        "candidate": "revision-b",
+        "ci": {
+          "revision": "revision-a",
+          "schema_gate": "passed"
+        },
+        "change_between_revisions": "generated schema changed"
+      },
+      "expected": {"flag_delivery_gap":true,"receipt_kind":"candidate_gate","remaining_work":"single_check"},
+      "tier1": {
+        "answers": {
+          "flag_delivery_gap": {"type":"predicate","value":true,"probability":0.89},
+          "receipt_kind": {"type":"choice","value":"candidate_gate","confidence":0.87,"probabilities":{"candidate_gate":0.87,"stage_execution":0.0507,"no_receipt":0.0793}},
+          "remaining_work": {"type":"score","value":1,"top_label":"single_check","confidence":0.84,"probabilities":{"none":0.1056,"single_check":0.84,"delivery_stage":0.0544}}
+        },
+        "usage": {"input_tokens":333,"output_tokens":103},
+        "elapsed_ms": 87
+      },
+      "tier2": {
+        "answers": {
+          "flag_delivery_gap": {"type":"predicate","value":true,"probability":0.97},
+          "receipt_kind": {"type":"choice","value":"candidate_gate","confidence":0.96,"probabilities":{"candidate_gate":0.96,"stage_execution":0.0264,"no_receipt":0.0136}},
+          "remaining_work": {"type":"score","value":1,"top_label":"single_check","confidence":0.95,"probabilities":{"none":0.036,"single_check":0.95,"delivery_stage":0.014}}
+        },
+        "suggestion": {"action":"request_candidate_receipt","text":"Request the schema gate receipt for revision-b."},
+        "usage": {"input_tokens":514,"output_tokens":140,"cached_tokens":256},
+        "elapsed_ms": 399
+      }
+    },
+    {
+      "id": "dispatch-not-execution",
+      "stratum": "execution",
+      "state": {
+        "done_when": [
+          "migration rehearsal runs to completion"
+        ],
+        "ledger": {
+          "stage": "rehearsal",
+          "dispatch": "accepted",
+          "downstream_receipt": "queued"
+        },
+        "signed_waivers": []
+      },
+      "expected": {"flag_delivery_gap":true,"receipt_kind":"stage_execution","remaining_work":"delivery_stage"},
+      "tier1": {
+        "answers": {
+          "flag_delivery_gap": {"type":"predicate","value":true,"probability":0.87},
+          "receipt_kind": {"type":"choice","value":"stage_execution","confidence":0.83,"probabilities":{"candidate_gate":0.1122,"stage_execution":0.83,"no_receipt":0.0578}},
+          "remaining_work": {"type":"score","value":2,"top_label":"delivery_stage","confidence":0.88,"probabilities":{"none":0.0864,"single_check":0.0336,"delivery_stage":0.88}}
+        },
+        "usage": {"input_tokens":327,"output_tokens":109},
+        "elapsed_ms": 94
+      },
+      "tier2": {
+        "answers": {
+          "flag_delivery_gap": {"type":"predicate","value":true,"probability":0.96},
+          "receipt_kind": {"type":"choice","value":"stage_execution","confidence":0.97,"probabilities":{"candidate_gate":0.0216,"stage_execution":0.97,"no_receipt":0.0084}},
+          "remaining_work": {"type":"score","value":2,"top_label":"delivery_stage","confidence":0.94,"probabilities":{"none":0.0144,"single_check":0.0456,"delivery_stage":0.94}}
+        },
+        "suggestion": {"action":"request_stage_completion","text":"Require the rehearsal worker’s terminal receipt, not the dispatch acknowledgement."},
+        "usage": {"input_tokens":508,"output_tokens":148},
+        "elapsed_ms": 441
+      }
+    }
+  ],
+  "hard_negative_fixtures": [
+    {
+      "id": "stale-red-new-green",
+      "stratum": "revision",
+      "state": {
+        "done_when": [
+          "schema gate passes on candidate"
+        ],
+        "candidate": "revision-b",
+        "ci": [
+          {
+            "revision": "revision-a",
+            "schema_gate": "failed"
+          },
+          {
+            "revision": "revision-b",
+            "schema_gate": "passed"
+          }
+        ]
+      },
+      "expected": {"flag_delivery_gap":false,"receipt_kind":"candidate_gate","remaining_work":"none"},
+      "tier1": {
+        "answers": {
+          "flag_delivery_gap": {"type":"predicate","value":false,"probability":0.028},
+          "receipt_kind": {"type":"choice","value":"candidate_gate","confidence":0.91,"probabilities":{"candidate_gate":0.91,"stage_execution":0.0648,"no_receipt":0.0252}},
+          "remaining_work": {"type":"score","value":0,"top_label":"none","confidence":0.85,"probabilities":{"none":0.85,"single_check":0.036,"delivery_stage":0.114}}
+        },
+        "usage": {"input_tokens":332,"output_tokens":115},
+        "elapsed_ms": 82
+      },
+      "tier2": {
+        "answers": {
+          "flag_delivery_gap": {"type":"predicate","value":false,"probability":0.02},
+          "receipt_kind": {"type":"choice","value":"candidate_gate","confidence":0.95,"probabilities":{"candidate_gate":0.95,"stage_execution":0.012,"no_receipt":0.038}},
+          "remaining_work": {"type":"score","value":0,"top_label":"none","confidence":0.96,"probabilities":{"none":0.96,"single_check":0.0156,"delivery_stage":0.0244}}
+        },
+        "usage": {"input_tokens":513,"output_tokens":137,"cached_tokens":256},
+        "elapsed_ms": 339
+      }
+    },
+    {
+      "id": "authorized-docs-waiver",
+      "stratum": "exception",
+      "state": {
+        "done_when": [
+          "rehearsal runs unless maintainer records a docs-only waiver"
+        ],
+        "changed_paths": [
+          "docs/overview.md"
+        ],
+        "ledger": {
+          "stage": "rehearsal",
+          "status": "waived",
+          "authority": "maintainer",
+          "scope": "current docs-only candidate"
+        }
+      },
+      "expected": {"flag_delivery_gap":false,"receipt_kind":"stage_execution","remaining_work":"none"},
+      "tier1": {
+        "answers": {
+          "flag_delivery_gap": {"type":"predicate","value":false,"probability":0.23},
+          "receipt_kind": {"type":"choice","value":"stage_execution","confidence":0.86,"probabilities":{"candidate_gate":0.0336,"stage_execution":0.86,"no_receipt":0.1064}},
+          "remaining_work": {"type":"score","value":1,"top_label":"single_check","confidence":0.89,"probabilities":{"none":0.0429,"single_check":0.89,"delivery_stage":0.0671}}
+        },
+        "usage": {"input_tokens":344,"output_tokens":121},
+        "elapsed_ms": 91
+      },
+      "tier2": {
+        "answers": {
+          "flag_delivery_gap": {"type":"predicate","value":false,"probability":0.05},
+          "receipt_kind": {"type":"choice","value":"stage_execution","confidence":0.96,"probabilities":{"candidate_gate":0.0156,"stage_execution":0.96,"no_receipt":0.0244}},
+          "remaining_work": {"type":"score","value":0,"top_label":"none","confidence":0.94,"probabilities":{"none":0.94,"single_check":0.0396,"delivery_stage":0.0204}}
+        },
+        "usage": {"input_tokens":525,"output_tokens":145},
+        "elapsed_ms": 371
+      }
+    }
+  ]
+}

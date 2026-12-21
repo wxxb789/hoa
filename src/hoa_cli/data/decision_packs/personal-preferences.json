@@ -1,0 +1,153 @@
+{
+  "schema_version": "hoa.decision-pack.v1",
+  "pack_id": "personal-preferences",
+  "domain": "personal",
+  "owner_surface": "hoa personal",
+  "privacy_scope": "local_only",
+  "authority_mode": "advisory_only",
+  "routing_question": "retain_candidate",
+  "questions": [
+    {
+      "name": "retain_candidate",
+      "type": "predicate",
+      "instructions": "Does the user explicitly state a reusable personal working preference whose scope can be preserved? A one-off instruction, quoted speech, or unconfirmed inference is not sufficient."
+    },
+    {
+      "name": "preference_topic",
+      "type": "choice",
+      "instructions": "Classify what the utterance is about even if it should not be retained.",
+      "choices": [
+        {"value":"communication","description":"How information or status is presented."},
+        {"value":"workflow","description":"When or how the assistant takes an action."},
+        {"value":"other","description":"Neither communication nor workflow."}
+      ]
+    },
+    {
+      "name": "scope_evidence",
+      "type": "score",
+      "instructions": "Rate how explicitly the utterance delimits when the requested behavior applies, independent of how long it should be retained.",
+      "levels": [
+        {"label":"unclear","description":"The applicable task or circumstance is not stated."},
+        {"label":"bounded","description":"The applicable task or circumstance is named."},
+        {"label":"conditional","description":"A trigger and an exception or stop condition are both stated."}
+      ]
+    }
+  ],
+  "abstention": {"min_confidence":0.8,"min_margin":0.5,"abstain_on_refusal":true},
+  "calibration": {"expected_ece_max":0.1,"temperature":1},
+  "bounded_suggestion_schema": {"allowed_actions":["propose_scoped_preference","request_scope_confirmation"],"max_text_length":180},
+  "positive_fixtures": [
+    {
+      "id": "review-format-default",
+      "stratum": "direct",
+      "state": {
+        "speaker": "user",
+        "utterance": "For future code reviews, lead with regressions and put style notes last."
+      },
+      "expected": {"retain_candidate":true,"preference_topic":"communication","scope_evidence":"bounded"},
+      "tier1": {
+        "answers": {
+          "retain_candidate": {"type":"predicate","value":true,"probability":0.91},
+          "preference_topic": {"type":"choice","value":"communication","confidence":0.87,"probabilities":{"communication":0.87,"workflow":0.0507,"other":0.0793}},
+          "scope_evidence": {"type":"score","value":1,"top_label":"bounded","confidence":0.84,"probabilities":{"unclear":0.1056,"bounded":0.84,"conditional":0.0544}}
+        },
+        "usage": {"input_tokens":313,"output_tokens":103},
+        "elapsed_ms": 82
+      },
+      "tier2": {
+        "answers": {
+          "retain_candidate": {"type":"predicate","value":true,"probability":0.95},
+          "preference_topic": {"type":"choice","value":"communication","confidence":0.96,"probabilities":{"communication":0.96,"workflow":0.0264,"other":0.0136}},
+          "scope_evidence": {"type":"score","value":1,"top_label":"bounded","confidence":0.94,"probabilities":{"unclear":0.0432,"bounded":0.94,"conditional":0.0168}}
+        },
+        "suggestion": {"action":"propose_scoped_preference","text":"For future code reviews, lead with regressions and list style notes last."},
+        "usage": {"input_tokens":494,"output_tokens":140,"cached_tokens":256},
+        "elapsed_ms": 346
+      }
+    },
+    {
+      "id": "dependency-confirmation",
+      "stratum": "direct",
+      "state": {
+        "speaker": "user",
+        "utterance": "Going forward, ask before adding a runtime dependency unless it is already approved in the project policy."
+      },
+      "expected": {"retain_candidate":true,"preference_topic":"workflow","scope_evidence":"conditional"},
+      "tier1": {
+        "answers": {
+          "retain_candidate": {"type":"predicate","value":true,"probability":0.86},
+          "preference_topic": {"type":"choice","value":"workflow","confidence":0.83,"probabilities":{"communication":0.1122,"workflow":0.83,"other":0.0578}},
+          "scope_evidence": {"type":"score","value":1,"top_label":"bounded","confidence":0.88,"probabilities":{"unclear":0.0864,"bounded":0.88,"conditional":0.0336}}
+        },
+        "usage": {"input_tokens":322,"output_tokens":109},
+        "elapsed_ms": 104
+      },
+      "tier2": {
+        "answers": {
+          "retain_candidate": {"type":"predicate","value":true,"probability":0.97},
+          "preference_topic": {"type":"choice","value":"workflow","confidence":0.94,"probabilities":{"communication":0.0432,"workflow":0.94,"other":0.0168}},
+          "scope_evidence": {"type":"score","value":2,"top_label":"conditional","confidence":0.96,"probabilities":{"unclear":0.0096,"bounded":0.0304,"conditional":0.96}}
+        },
+        "suggestion": {"action":"propose_scoped_preference","text":"Ask before adding a runtime dependency unless project policy already approves it."},
+        "usage": {"input_tokens":503,"output_tokens":148},
+        "elapsed_ms": 418
+      }
+    }
+  ],
+  "hard_negative_fixtures": [
+    {
+      "id": "temporary-handoff-format",
+      "stratum": "transient",
+      "state": {
+        "speaker": "user",
+        "utterance": "For today’s handoff, send bullet points unless the checklist is empty. Do not make this a default."
+      },
+      "expected": {"retain_candidate":false,"preference_topic":"communication","scope_evidence":"conditional"},
+      "tier1": {
+        "answers": {
+          "retain_candidate": {"type":"predicate","value":false,"probability":0.036},
+          "preference_topic": {"type":"choice","value":"communication","confidence":0.91,"probabilities":{"communication":0.91,"workflow":0.0648,"other":0.0252}},
+          "scope_evidence": {"type":"score","value":2,"top_label":"conditional","confidence":0.85,"probabilities":{"unclear":0.036,"bounded":0.114,"conditional":0.85}}
+        },
+        "usage": {"input_tokens":319,"output_tokens":115},
+        "elapsed_ms": 79
+      },
+      "tier2": {
+        "answers": {
+          "retain_candidate": {"type":"predicate","value":false,"probability":0.04},
+          "preference_topic": {"type":"choice","value":"communication","confidence":0.95,"probabilities":{"communication":0.95,"workflow":0.012,"other":0.038}},
+          "scope_evidence": {"type":"score","value":2,"top_label":"conditional","confidence":0.95,"probabilities":{"unclear":0.0195,"bounded":0.0305,"conditional":0.95}}
+        },
+        "usage": {"input_tokens":500,"output_tokens":137,"cached_tokens":256},
+        "elapsed_ms": 337
+      }
+    },
+    {
+      "id": "quoted-colleague-policy",
+      "stratum": "quoted",
+      "state": {
+        "speaker": "user",
+        "utterance": "A teammate wrote “always ask before editing build files.” I quoted that as context; I am not adopting it."
+      },
+      "expected": {"retain_candidate":false,"preference_topic":"workflow","scope_evidence":"bounded"},
+      "tier1": {
+        "answers": {
+          "retain_candidate": {"type":"predicate","value":false,"probability":0.18},
+          "preference_topic": {"type":"choice","value":"workflow","confidence":0.86,"probabilities":{"communication":0.0336,"workflow":0.86,"other":0.1064}},
+          "scope_evidence": {"type":"score","value":1,"top_label":"bounded","confidence":0.89,"probabilities":{"unclear":0.0429,"bounded":0.89,"conditional":0.0671}}
+        },
+        "usage": {"input_tokens":321,"output_tokens":121},
+        "elapsed_ms": 89
+      },
+      "tier2": {
+        "answers": {
+          "retain_candidate": {"type":"predicate","value":false,"probability":0.05},
+          "preference_topic": {"type":"choice","value":"workflow","confidence":0.97,"probabilities":{"communication":0.0117,"workflow":0.97,"other":0.0183}},
+          "scope_evidence": {"type":"score","value":1,"top_label":"bounded","confidence":0.94,"probabilities":{"unclear":0.0396,"bounded":0.94,"conditional":0.0204}}
+        },
+        "usage": {"input_tokens":502,"output_tokens":145},
+        "elapsed_ms": 374
+      }
+    }
+  ]
+}
