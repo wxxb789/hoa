@@ -545,7 +545,7 @@ def _validate_comparison_inputs(
     runs: Iterable[PreparedRun], evidence_kind: str
 ) -> None:
     cohorts: dict[Path, int] = {}
-    files: dict[Path, int] = {}
+    files: dict[tuple[int, int] | Path, int] = {}
     receipts: set[str] = set()
     for index, (inputs, observations) in enumerate(runs):
         for path in inputs.fixture_paths:
@@ -568,7 +568,9 @@ def _validate_comparison_inputs(
                     )
                 receipts.add(receipt)
         for path in _mirror_input_paths(inputs):
-            if files.setdefault(path, index) != index:
+            stat = path.stat()
+            identity = (stat.st_dev, stat.st_ino) if stat.st_ino else path
+            if files.setdefault(identity, index) != index:
                 raise ValueError(
                     f"{inputs.label}: compared runs must not share a Mirror input file: {path}"
                 )

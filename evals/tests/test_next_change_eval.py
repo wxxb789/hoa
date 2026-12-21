@@ -355,6 +355,49 @@ def test_reverse_align_verifies_a_complete_diff_bound_receipt(change, probe):
     assert report["passed"], report["findings"]
 
 
+@pytest.mark.parametrize("binary_blob", [None, b"\0\n", b"\xff\n"])
+def test_reverse_align_requires_all_text_hunks_despite_git_attributes(
+    change, probe, tmp_path, binary_blob
+):
+    workspace, baseline, candidate, _ = change
+    workspace = shutil.copytree(workspace, tmp_path / "attributes")
+    _git(workspace, "checkout", "--detach", candidate)
+    (workspace / "src/engine.py").write_bytes(
+        b"capacity = 1\n\n\n\nbackpressure = True\n"
+    )
+    (workspace / ".git/info/attributes").write_bytes(
+        b"src/engine.py -diff\nsrc/blob.dat diff\n"
+    )
+    inventory = probe[0]
+    # The second engine hunk adds backpressure, not a comment.
+    inventory["incidental"].pop(0)
+    if binary_blob is not None:
+        (workspace / "src/blob.dat").write_bytes(binary_blob)
+        inventory["incidental"].append(
+            {
+                "path": "src/blob.dat",
+                "side": "file",
+                "rationale": "Adds a binary asset.",
+            }
+        )
+    _git(workspace, "add", "src")
+    _git(workspace, "commit", "--quiet", "-m", "Add backpressure")
+    candidate = _git(workspace, "rev-parse", "HEAD")
+    inventory.update(
+        candidate_sha=candidate,
+        diff_sha256=git_diff_digest(workspace, baseline, candidate),
+    )
+
+    report = verify_comprehension(
+        workspace, baseline, candidate, *probe, evidence_kind=SYNTHETIC
+    )
+    assert not report["passed"]
+    assert report["findings"] == [
+        "inventory does not classify all changed hunks (path, hunk; 0 means no lines): "
+        "[('src/engine.py', 2)]"
+    ]
+
+
 def test_hidden_and_comprehension_receipts_cannot_be_relabeled(
     change, hidden_trial, probe
 ):

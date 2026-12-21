@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 from collections import Counter
 from pathlib import Path
 
@@ -397,6 +399,35 @@ def test_three_way_rejects_mirror_files_replayed_via_a_nested_cohort(
         evaluate_three_way(spec, runs, rates, evidence_kind=SYNTHETIC, root=tmp_path)
 
 
+def _replace_with_hardlink(source, destination):
+    destination.unlink()
+    try:
+        os.link(source, destination)
+    except OSError as exc:
+        # Windows filesystems without hard links can report INVALID_FUNCTION.
+        if exc.errno in {errno.ENOSYS, errno.ENOTSUP} or getattr(
+            exc, "winerror", None
+        ) in {1, 50}:
+            pytest.skip(f"hard links are not supported: {exc}")
+        raise
+
+
+@pytest.mark.parametrize(
+    "artifact",
+    [
+        pytest.param("omp/project/session.jsonl", id="hardlinked-session"),
+        pytest.param("outcomes.jsonl", id="hardlinked-outcomes"),
+    ],
+)
+def test_three_way_rejects_hardlinked_mirror_files(
+    tmp_path, task, spec, rates, artifact
+):
+    runs = {name: _run(tmp_path, name, task) for name in ARMS}
+    _replace_with_hardlink(tmp_path / ARMS[1] / artifact, tmp_path / ARMS[2] / artifact)
+    with pytest.raises(ValueError, match="Mirror input file"):
+        evaluate_three_way(spec, runs, rates, evidence_kind=SYNTHETIC, root=tmp_path)
+
+
 def test_incomplete_mirror_capture_does_not_claim_a_comparable_cost(
     tmp_path, task, spec, rates
 ):
@@ -526,6 +557,10 @@ def test_ablation_null_price_is_not_zero_and_dual_reviews_are_independent(
         ("cohort", "must not share a Mirror cohort"),
         ("receipt", "replayed verification_ref"),
         ("files", "Mirror input file"),
+        pytest.param(
+            "omp/project/session.jsonl", "Mirror input file", id="hardlinked-session"
+        ),
+        pytest.param("outcomes.jsonl", "Mirror input file", id="hardlinked-outcomes"),
     ],
 )
 def test_ablation_rejects_nonadjacent_run_evidence_replay(
@@ -550,10 +585,12 @@ def test_ablation_rejects_nonadjacent_run_evidence_replay(
     elif evidence == "receipt":
         original = runs["A"]["observations"][0]
         runs["C"]["observations"][0]["verification_ref"] = original["verification_ref"]
-    else:
+    elif evidence == "files":
         runs["A"]["cohort"], runs["C"]["cohort"] = _nest_mirror_inputs(
             tmp_path, "A", ("omp", "outcomes.jsonl")
         )
+    else:
+        _replace_with_hardlink(tmp_path / "A" / evidence, tmp_path / "C" / evidence)
     with pytest.raises(ValueError, match=diagnostic):
         evaluate_ablation(
             spec,

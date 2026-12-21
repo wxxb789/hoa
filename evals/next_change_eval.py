@@ -171,21 +171,37 @@ def _commit(workspace, sha, label):
     return sha
 
 
-def _diff_digest(workspace, baseline, candidate):
-    diff = _git(
+def _raw_diff(workspace, baseline, candidate):
+    return _git(
         workspace, *_DIFF, "--raw", "--no-abbrev", "-z", baseline, candidate, "--"
     )
-    return hashlib.sha256(diff).hexdigest()
 
 
 def git_diff_digest(workspace, baseline_sha, candidate_sha):
     """Hash the raw NUL-delimited diff (paths, modes and full blob IDs) of two commits."""
     _, root = _workspace(workspace)
-    return _diff_digest(
+    diff = _raw_diff(
         root,
         _commit(root, baseline_sha, "baseline_sha"),
         _commit(root, candidate_sha, "candidate_sha"),
     )
+    return hashlib.sha256(diff).hexdigest()
+
+
+def _changed_blobs(diff):
+    fields = diff.split(b"\0")
+    _require(not fields.pop(), "git raw diff was not NUL-terminated")
+    entries = iter(fields)
+    paths = {}
+    for metadata, path in zip(entries, entries, strict=True):
+        before_mode, after_mode, before, after, _ = metadata[1:].split()
+        # Absent sides and gitlinks have no blob.
+        paths[os.fsdecode(path)] = tuple(
+            oid
+            for mode, oid in ((before_mode, before), (after_mode, after))
+            if mode not in (b"000000", b"160000")
+        )
+    return paths
 
 
 def _numstat(workspace, baseline, candidate):
@@ -574,10 +590,20 @@ def _binding(record, binding, label):
     )
 
 
-def _changed_hunks(workspace, baseline, candidate, path):
+def _changed_hunks(workspace, baseline, candidate, path, blobs):
+    # Attributes must not hide changed lines or force a binary blob into text coverage.
+    for oid in blobs:
+        content = _git(workspace, "cat-file", "blob", oid.decode("ascii"))
+        if b"\0" in content:
+            return []
+        try:
+            content.decode("utf-8")
+        except UnicodeDecodeError:
+            return []
     patch = _git(
         workspace,
         *_DIFF,
+        "--text",
         "--unified=0",
         "--inter-hunk-context=0",
         "--no-indent-heuristic",
@@ -616,16 +642,16 @@ def _anchor_hunk(anchor, hunks, label):
     raise EvidenceError(f"{label} is not a changed line: {path}")
 
 
-def _inventory(workspace, binding, paths, decision_inventory):
+def _inventory(workspace, binding, changed_blobs, decision_inventory):
     inventory = _object(decision_inventory, "decision_inventory")
     _binding(inventory, binding, "decision inventory")
     reviewer = _identity(inventory.get("reviewer"), "decision_inventory.reviewer")
     decisions, architecture, incidental = {}, set(), set()
     hunks = {
         path: _changed_hunks(
-            workspace, binding["baseline_sha"], binding["candidate_sha"], path
+            workspace, binding["baseline_sha"], binding["candidate_sha"], path, blobs
         )
-        for path in sorted(paths)
+        for path, blobs in sorted(changed_blobs.items())
     }
     for entry in _list(inventory.get("decisions"), "decisions"):
         decision = _object(entry, "decision")
@@ -862,16 +888,19 @@ def verify_comprehension(
         _, root = _workspace(workspace)
         baseline = _commit(root, baseline_sha, "baseline_sha")
         candidate = _commit(root, candidate_sha, "candidate_sha")
+        diff = _raw_diff(root, baseline, candidate)
         binding = {
             "evidence_kind": evidence_kind,
             "baseline_sha": baseline,
             "candidate_sha": candidate,
-            "diff_sha256": _diff_digest(root, baseline, candidate),
+            "diff_sha256": hashlib.sha256(diff).hexdigest(),
         }
         report.update(binding)
-        paths = set(_numstat(root, baseline, candidate))
-        report["changed_paths"] = sorted(paths)
-        reviewer, decisions = _inventory(root, binding, paths, decision_inventory)
+        changed_blobs = _changed_blobs(diff)
+        report["changed_paths"] = sorted(changed_blobs)
+        reviewer, decisions = _inventory(
+            root, binding, changed_blobs, decision_inventory
+        )
         participants, disclosures, rounds, ledger = _probe(
             probe_record, binding, reviewer, decisions
         )
