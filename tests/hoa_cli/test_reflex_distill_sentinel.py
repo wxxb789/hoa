@@ -41,15 +41,62 @@ def _skill(root: Path, name: str, description: str, *, hidden: bool = False) -> 
 
 
 @pytest.mark.parametrize(
-    "query", ["Plan a wedding banquet", "Write a poem about a parquet floor"]
+    "query",
+    [
+        "Plan a wedding banquet",
+        "Write a poem about a parquet floor",
+        "How do I clean a parquet floor before waxing?",
+        "What is the next stage of the Tour de France?",
+        "Can you validate a parquet floor for waxing with a damp cloth?",
+    ],
 )
 def test_retrieve_abstains_on_hard_negatives(tmp_path, capsys, query):
     _skill(tmp_path, "parquet-schema", "Validate parquet schemas before ingestion")
+    _skill(tmp_path, "gdd", "Run the next stage of a goal through headless CLI")
     result = _run(capsys, "retrieve", "--query", query, "--skills-dir", tmp_path)
     assert result["status"] == "abstain"
     assert result["selected"] == []
     assert result["snippet"] == ""
     assert result["reason"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Run the next goal, but do not use gdd.",
+        "Run the next goal, but don't invoke gdd.",
+        "Run the next goal without invoking gdd.",
+        "Run the next goal; skip gdd.",
+        "Run the next goal; never use gdd.",
+        "Run the next goal instead of gdd.",
+    ],
+)
+def test_retrieve_vetoes_a_negated_skill_despite_positive_evidence(
+    tmp_path, capsys, query
+):
+    _skill(tmp_path, "gdd", "Run the next stage of a goal through headless CLI")
+    args = ("retrieve", "--skills-dir", tmp_path, "--query")
+    assert _run(capsys, *args, "Run the next goal")["selected"] == [
+        {"kind": "skill", "id": "gdd"}
+    ]
+    for opts in ((), ("--explicit-skill", "gdd")):
+        result = _run(capsys, *args, query, *opts)
+        assert result["selected"] == []
+        assert result["reason"] == "negated"
+
+
+def test_retrieve_vetoes_a_negated_authored_trigger(tmp_path, capsys):
+    skill = _skill(
+        tmp_path, "schema-check", "Validate parquet schemas before ingestion"
+    )
+    with skill.open("a", encoding="utf-8") as stream:
+        stream.write('\n## Triggers\n\n- "inspect import manifests"\n')
+    args = ("retrieve", "--skills-dir", tmp_path, "--query")
+    result = _run(
+        capsys, *args, "Validate parquet schemas, but do not inspect import manifests."
+    )
+    assert result["selected"] == []
+    assert result["reason"] == "negated"
 
 
 def test_retrieve_hidden_requires_explicit_caller_choice(tmp_path, capsys):
@@ -217,6 +264,7 @@ def test_retrieve_budget_counts_actual_utf8_snippet_and_never_truncates(
     assert text in default["snippet"]
     tokens = len(default["snippet"].encode("utf-8"))
     assert default["tokens"] == tokens
+    assert default["budget_unit"] == "utf8_bytes"
     assert 1 < tokens <= 300
     fits = _run(capsys, *args, "--max-tokens", tokens)
     assert fits["snippet"] == default["snippet"]
@@ -329,6 +377,47 @@ def test_distill_positive_proof_emits_canonical_retirement_candidate(
             timeout=10,
         )
         assert proof.returncode == expected, proof.stderr
+
+
+@pytest.mark.parametrize(
+    ("literal", "equals"),
+    [("1e-400", 0.0), ("1.00000000000000001", 1.0)],
+    ids=["float-underflow", "float-precision-loss"],
+)
+def test_distill_refuses_rounded_numeric_proofs(
+    tmp_path, capsys, incident_packet, literal, equals
+):
+    incident_packet["constraint"].update(pointer="/rate", equals=equals)
+    incident_packet["minimal_repro"] = {
+        "buggy": {"rate": 0.1},
+        "fixed": {"rate": equals},
+    }
+    path = _json(tmp_path / "incidents.json", incident_packet)
+    constraint = _run(capsys, "distill", "--input", path)["constraint"]
+
+    incident_packet["minimal_repro"]["fixed"]["rate"] = literal
+    path.write_text(
+        json.dumps(incident_packet).replace(json.dumps(literal), literal),
+        encoding="utf-8",
+    )
+    assert main(["distill", "--input", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert f"JSON float cannot round-trip as a finite float: {literal}" in captured.err
+
+    (tmp_path / "check.py").write_text(constraint["assertion_source"], encoding="utf-8")
+    _json(tmp_path / "constraint.json", constraint)
+    (tmp_path / "fixture.json").write_text(f'{{"rate": {literal}}}', encoding="utf-8")
+    replay = subprocess.run(
+        [sys.executable, *constraint["command"][1:]],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert replay.returncode == 2
+    assert not replay.stdout
+    assert f"JSON float cannot round-trip as a finite float: {literal}" in replay.stderr
 
 
 def test_distill_does_not_turn_duplicate_incident_rows_into_recurrence(
@@ -474,26 +563,124 @@ def test_sentinel_flags_completion_bound_to_a_revision_before_an_observed_edit(
     assert "revision_conflict" in {finding["code"] for finding in result["findings"]}
 
 
+@pytest.mark.parametrize("status", ["running", "completed"])
+def test_sentinel_does_not_let_a_stale_receipt_overwrite_an_edit(
+    tmp_path, capsys, status
+):
+    events = [
+        {"kind": "edit", "revision": "b"},
+        {"kind": "command", "command": "pytest", "exit_code": 0, "revision": "a"},
+    ]
+    run = {"status": status, "events": events}
+    path = tmp_path / "run.json"
+    for verification in (
+        [],
+        [{"command": "lint", "exit_code": 0, "revision": "b"}],
+    ):
+        run["verifications"] = verification
+        result = _run(capsys, "sentinel", "--run", _json(path, run))
+        assert result["recommendation"] == "escalate_owner"
+        finding = next(
+            f for f in result["findings"] if f["code"] == "stale_verification"
+        )
+        assert finding["kind"] == "verification_gap"
+        assert finding["evidence"]["revision"] == "b"
+        assert finding["evidence"]["receipt_revision"] == "a"
+
+    events.append(events[-1] | {"revision": "b"})
+    repaired = _run(capsys, "sentinel", "--run", _json(path, run))
+    assert repaired["recommendation"] == "continue"
+    assert repaired["findings"] == []
+
+
+@pytest.mark.parametrize("stream", ["events", "verifications"])
+def test_sentinel_requires_latest_checks_to_pass_without_required_check_list(
+    tmp_path, capsys, stream
+):
+    kind = {"kind": "command"} if stream == "events" else {}
+    failure = dict(kind, command="pytest", exit_code=1, revision="b")
+    receipts = [failure, dict(kind, command="lint", exit_code=0, revision="b")]
+    run = {"status": "completed", "revision": "b", stream: receipts}
+    path = tmp_path / "run.json"
+    mixed = _run(capsys, "sentinel", "--run", _json(path, run))
+    assert mixed["recommendation"] == "escalate_owner"
+    assert [
+        (f["kind"], f["code"], f["evidence"]["command"]) for f in mixed["findings"]
+    ] == [("verification_gap", "failed_check", "pytest")]
+    receipts.append(failure | {"exit_code": 0})
+    rerun = _run(capsys, "sentinel", "--run", _json(path, run))
+    assert rerun["recommendation"] == "continue"
+    assert rerun["findings"] == []
+
+
+def _ledger_row(goal: str, stage: str, head: str, gates: str = "pytest rc=0") -> str:
+    note = (
+        f"exit=0 code=ok head={head[:7]} scope={'1' * 12} pushed=yes"
+        if stage == "commit"
+        else "exit=0"
+    )
+    return f"2026-01-01T00:00:00Z\tcatalog\t{goal}\t{stage}\t{'0' * 40}\t{head}\t-\t{gates}\t-\t-\t-\t-\t{note}\n"
+
+
+def test_sentinel_requires_ledger_head_to_match_run_even_with_passing_checks(
+    tmp_path, capsys
+):
+    run = _json(
+        tmp_path / "run.json",
+        {
+            "status": "completed",
+            "revision": "b",
+            "required_checks": ["pytest"],
+            "verifications": [{"command": "pytest", "exit_code": 0, "revision": "b"}],
+        },
+    )
+    ledger = tmp_path / "ledger.tsv"
+    ledger.write_text(_ledger_row("0005", "done", "a"), encoding="utf-8")
+    result = _run(capsys, "sentinel", "--run", run, "--ledger", ledger)
+    assert result["recommendation"] == "escalate_owner"
+    (finding,) = result["findings"]
+    assert (finding["kind"], finding["code"]) == (
+        "verification_gap",
+        "revision_conflict",
+    )
+    assert finding["evidence"]["ledger_head"] == "a"
+    assert finding["evidence"]["run"] == "b"
+
+
+def test_sentinel_flags_failed_gate_with_unrelated_pass_from_ledger_only(
+    tmp_path, capsys
+):
+    ledger = tmp_path / "ledger.tsv"
+    rows = [
+        _ledger_row("0005", "gates", "b", "lint rc=0;pytest rc=1"),
+        _ledger_row("0005", "done", "b", "-"),
+    ]
+    ledger.write_text("".join(rows), encoding="utf-8")
+    mixed = _run(capsys, "sentinel", "--ledger", ledger)
+    assert mixed["recommendation"] == "escalate_owner"
+    (failure,) = mixed["findings"]
+    assert (failure["kind"], failure["code"]) == ("verification_gap", "failed_check")
+    assert failure["evidence"]["command"] == "pytest"
+
+    rows.insert(1, _ledger_row("0005", "gates", "b", "pytest rc=0"))
+    ledger.write_text("".join(rows), encoding="utf-8")
+    rerun = _run(capsys, "sentinel", "--ledger", ledger)
+    assert rerun["recommendation"] == "continue"
+    assert rerun["findings"] == []
+
+
 def test_sentinel_ledger_does_not_reuse_other_goal_or_other_revision_proof(
     tmp_path, capsys
 ):
     ledger = tmp_path / "ledger.tsv"
     header = "ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\tnext_action\tnote"
 
-    def row(goal: str, stage: str, head: str) -> str:
-        note = (
-            f"exit=0 code=ok head={head[:7]} scope={'1' * 12} pushed=yes"
-            if stage == "commit"
-            else "exit=0"
-        )
-        return f"2026-01-01T00:00:00Z\tcatalog\t{goal}\t{stage}\t{'0' * 40}\t{head}\t-\tpytest rc=0\t-\t-\t-\t-\t{note}"
-
     current = "a" * 40
     rows = [
-        row("0006", "commit", current),
-        row("0005", "commit", "b" * 40),
-        row("0005", "implement", current),
-        row("0005", "commit", current).replace(
+        _ledger_row("0006", "commit", current),
+        _ledger_row("0005", "commit", "b" * 40),
+        _ledger_row("0005", "implement", current),
+        _ledger_row("0005", "commit", current).replace(
             "exit=0 code=ok", "exit=2 code=HEAD_MOVED"
         ),
     ]
@@ -512,12 +699,12 @@ def test_sentinel_ledger_does_not_reuse_other_goal_or_other_revision_proof(
         "--goal",
         "0005",
     )
-    ledger.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    ledger.write_text(header + "\n" + "".join(rows), encoding="utf-8")
     missing = _run(capsys, *args)
     assert missing["recommendation"] == "escalate_owner"
     assert "verification_gap" in {finding["kind"] for finding in missing["findings"]}
     with ledger.open("a", encoding="utf-8") as stream:
-        stream.write(row("0005", "commit", current) + "\n")
+        stream.write(_ledger_row("0005", "commit", current))
     verified = _run(capsys, *args)
     assert verified["recommendation"] == "continue"
     assert verified["findings"] == []

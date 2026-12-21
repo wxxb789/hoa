@@ -22,7 +22,9 @@ import os
 import re
 import subprocess
 import sys
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -41,15 +43,33 @@ _TIMEOUT_SECONDS = 5
 
 # This exact source is used for both probes and returned for replay. Only JSON
 # data, never commands, source, paths or environment overrides, comes from the packet.
+# Its float decoder mirrors the packet decoder so raw replay cannot bypass it.
 _ASSERTION_SOURCE = """\
 import json
 import re
 import sys
+from decimal import Decimal, InvalidOperation
+from math import isfinite
+
+
+def parse_float(token):
+    value = float(token)
+    if isfinite(value):
+        try:
+            if Decimal(token) == Decimal(repr(value)):
+                return value
+        except InvalidOperation:
+            pass  # The exponent can exceed Decimal's limits.
+    raise ValueError(f"JSON float cannot round-trip as a finite float: {token}")
+
+
+def reject_constant(token):
+    raise ValueError(f"non-JSON constant {token}")
 
 
 def read_json(path):
     with open(path, encoding="utf-8") as file:
-        return json.load(file)
+        return json.load(file, parse_float=parse_float, parse_constant=reject_constant)
 
 
 def canonical(value):
@@ -75,7 +95,11 @@ def check(fixture, spec):
     return canonical(fixture) == canonical(spec["equals"])
 
 
-spec, fixture = map(read_json, sys.argv[1:])
+try:
+    spec, fixture = map(read_json, sys.argv[1:])
+except ValueError as error:
+    print(f"invalid JSON input: {error}", file=sys.stderr)
+    sys.exit(2)
 if check(fixture, spec):
     print("passed")
     sys.exit(0)
@@ -96,6 +120,17 @@ def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def _reject_constant(token: str) -> None:
     raise ValueError(f"non-JSON constant {token}")
+
+
+def _parse_float(token: str) -> float:
+    value = float(token)
+    if isfinite(value):
+        try:
+            if Decimal(token) == Decimal(repr(value)):
+                return value
+        except InvalidOperation:
+            pass  # The exponent can exceed Decimal's limits.
+    raise ValueError(f"JSON float cannot round-trip as a finite float: {token}")
 
 
 def _json_bytes(value: Any, label: str) -> bytes:
@@ -237,6 +272,7 @@ def distill(input_path: Path) -> dict[str, Any]:
             input_path.read_text(encoding="utf-8"),
             object_pairs_hook=_unique_members,
             parse_constant=_reject_constant,
+            parse_float=_parse_float,
         )
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f"distill input {input_path}: {error}") from error

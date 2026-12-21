@@ -13,8 +13,9 @@ eligible row of the same kind in scope withholds both rows. Incidents also
 require ``verified: true`` and a non-blank ``evidence_ref``; the ref is reported
 for selected incidents but never loaded.
 
-Automatic ranking requires two distinct matching words or a whole authored cue
-(a skill name or a declared term). Negated cues and hard negatives are excluded.
+Automatic ranking requires a whole authored cue or overlap in distinct domain
+words. Two-word matches must cover at least half the query's domain words.
+Negated cues and hard negatives are excluded, even when other words match.
 At most one unambiguous winner of each kind is rendered. Explicit selection is
 manual: it selects by lexical package name regardless of implicit invocation
 policy and needs no lexical evidence. Skill hints contain names, never bodies
@@ -52,12 +53,15 @@ from . import DEFAULT_MAX_TOKENS
 
 _WORDS = re.compile(r"[^\W_]+")
 _CONTRACTION = re.compile(r"\b(?:\w+n['’]t|cannot)\b")
-_CLAUSE = re.compile(r"[,.!?;:\n]+|\b(?:but|instead|however)\b")
-_NEGATION = re.compile(r"\b(?:not|no|never|avoid|skip|without|rather than)\b")
+_CLAUSE = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead(?!\s+of\b))\b")
+_NEGATION = re.compile(
+    r"\b(?:not(?!\s+only\b)|no|never|avoid|skip|exclude|omit|without|rather than|instead of)\b"
+)
 _SKILL_NEGATION = re.compile(
     r"\b(?:not for|(?:do not|never) use(?: for| when)?)\b", re.IGNORECASE
 )
 _SENTENCE = re.compile(r"[.!?;\n]+")
+_QUOTED_CUE = re.compile(r'(["`])([^"`\n]+)\1')
 _SCOPE_FIELDS = ("repo", "path", "workflow")
 _KINDS = ("skill", "preference", "incident")
 _ABSTENTION_ORDER = (
@@ -101,13 +105,25 @@ def _singular(word: str) -> str:
     return word
 
 
+_NON_DOMAIN_WORDS = frozenset(map(_singular, STOP_WORDS)) | frozenset(
+    """
+    about above across after again along already around before below between both
+    during even first here last next once previous stage still through until
+    under unless where while without within beyond been being did had have
+    could may might just some there these those yet
+    """.split()
+)
+
+
 def _words(text: str) -> str:
     return " ".join(_singular(word) for word in _WORDS.findall(text.casefold()))
 
 
 def _keywords(words: str) -> frozenset[str]:
     return frozenset(
-        word for word in words.split() if len(word) > 1 and word not in STOP_WORDS
+        word
+        for word in words.split()
+        if len(word) > 1 and word not in _NON_DOMAIN_WORDS
     )
 
 
@@ -285,7 +301,9 @@ def _duplicate_hidden_flag(raw: str) -> bool:
         loader.dispose()
 
 
-def _skill_text(description: str, body: str) -> tuple[str, tuple[str, ...]]:
+def _skill_text(
+    description: str, body: str
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
     template = ENTRY_DESCRIPTION_RE.fullmatch(description)
     body = HTML_COMMENT_RE.sub("", body)
     phrases = [HTML_COMMENT_RE.sub("", template[1] if template else description)]
@@ -294,24 +312,30 @@ def _skill_text(description: str, body: str) -> tuple[str, tuple[str, ...]]:
     )
     positives = []
     negatives = []
-    for phrase in phrases:
+    cues = []
+    for index, phrase in enumerate(phrases):
         for clause in _SENTENCE.split(phrase):
             negative = _SKILL_NEGATION.search(clause)
-            if negative is None:
-                positives.append(clause)
-            else:
-                positives.append(clause[: negative.start()])
+            if negative is not None:
                 # Exclusion phrases often end with a parenthesized skill reference.
                 tail = re.sub(r"\([^)]*\)", "", clause[negative.end() :])
                 negatives.extend(re.split(r",|\bor\b", tail))
+                clause = clause[: negative.start()]
+            positives.append(clause)
+            if index:  # Quoted prompts in trigger sections are authored cues.
+                for _, prompt in _QUOTED_CUE.findall(clause):
+                    cue = _words(prompt)
+                    if len(_keywords(cue)) >= 2:
+                        cues.append(cue)
     for heading in ("Hard Negatives", "When Not to Use"):
         negatives.extend((section_body(body, heading) or "").splitlines())
-    return " ".join(positives), tuple(negatives)
+    return " ".join(positives), tuple(cues), tuple(negatives)
 
 
 def _skill_candidates(
     directories: list[Path],
-    query: _Lexical,
+    positive_query: _Lexical,
+    negative_query: _Lexical,
     skipped_hidden: set[str],
 ) -> Iterator[_Candidate]:
     for directory in directories:
@@ -355,27 +379,32 @@ def _skill_candidates(
                 continue
         description = frontmatter.get("description")
         description = description if isinstance(description, str) else ""
-        positive, negatives = _skill_text(description, body)
-        cue = _words(identifier)
+        positive, cues, negatives = _skill_text(description, body)
         candidate = _Candidate(
             "skill",
             identifier,
             f"Skill: {identifier}",
             _keywords(_words(f"{identifier} {positive}")),
-            (cue,) if _keywords(cue) else (),
+            (_words(identifier), *cues),
             hard_negatives=negatives,
         )
         if is_hidden:
-            if _score(candidate, query):
+            if not _matches_cue(candidate, negative_query) and _score(
+                candidate, positive_query
+            ):
                 skipped_hidden.add(identifier)
         else:
             yield candidate
 
 
+def _matches_cue(candidate: _Candidate, query: _Lexical) -> bool:
+    return any(cue and query.contains(cue) for cue in candidate.cues)
+
+
 def _score(candidate: _Candidate, query: _Lexical) -> int:
     matched = len(candidate.words & query.words)
-    whole_cue = any(cue and query.contains(cue) for cue in candidate.cues)
-    if matched < 2 and not whole_cue:
+    whole_cue = _matches_cue(candidate, query)
+    if not whole_cue and (matched < 2 or (matched == 2 and len(query.words) > 4)):
         return 0
     return 2 * matched + 4 * whole_cue
 
@@ -413,6 +442,9 @@ def _rank(
     ranked: dict[str, list[tuple[int, _Candidate]]] = {kind: [] for kind in _KINDS}
     reasons = set()
     for candidate in candidates:
+        if _matches_cue(candidate, negative):
+            reasons.add("negated")
+            continue
         strength = _score(candidate, positive)
         if not strength:
             reasons.add("negated" if _score(candidate, full) else "low_evidence")
@@ -476,7 +508,7 @@ def _report(
         "skipped_hidden": sorted(hidden),
         "snippet": "\n\n".join(hints),
         "tokens": used,
-        "token_metric": "utf8_bytes_upper_bound",
+        "budget_unit": "utf8_bytes",
     }
 
 
@@ -506,18 +538,22 @@ def retrieve(
         "request scope",
     )
     directories = _skill_directories(skills_dir)
+    lexical = _query_lexical(query)
     if explicit_skill is not None:
         name = _string(explicit_skill, "explicit_skill").strip()
         matches = sum(directory.name == name for directory in directories)
         if matches != 1:
             detail = "not found" if matches == 0 else "ambiguous"
             raise ValueError(f"explicit_skill: {name!r} {detail} in skills_dir")
+        if lexical[2].contains(_words(name)):
+            return _report([], set(), "negated", budget)
         candidate = _Candidate("skill", name, f"Skill: {name}", frozenset(), ())
         return _report([candidate], set(), "explicit_skill", budget)
 
-    lexical = _query_lexical(query)
     skipped_hidden: set[str] = set()
-    candidates = list(_skill_candidates(directories, lexical[0], skipped_hidden))
+    candidates = list(
+        _skill_candidates(directories, lexical[1], lexical[2], skipped_hidden)
+    )
     if prefs_store is not None:
         candidates.extend(_store_candidates(prefs_store, request_scope))
     if not candidates:

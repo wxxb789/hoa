@@ -11,10 +11,11 @@ oscillation even though revisions changed.
 Ledger rows are selected by their recorded repo/goal labels. A process exit or
 dispatch is not check evidence. Only exact command exit statuses in commit,
 verify, or gates rows qualify. A completion without a declared check list still
-needs some fresh successful evidence. Receipts must match the current revision
-when known, and an unordered, unbound receipt cannot prove freshness after an
-edit. Within each receipt stream the latest applicable result wins; the explicit
-run takes precedence over ledger evidence for the same command or case.
+needs some fresh successful evidence and no unresolved current check failures.
+Receipts must match the current revision when known; an edit supersedes earlier
+ordered receipts, and a command receipt cannot change the edit's revision.
+Within each receipt stream the latest applicable result wins; the explicit run
+takes precedence over ledger evidence for the same command or case.
 
 The review log (a JSON round/list/envelope or one round per JSONL record) is
 the review history when supplied. Fewer than two rounds are unobserved, not
@@ -29,7 +30,7 @@ import codecs
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 
@@ -269,7 +270,9 @@ def _receipt(record: dict, label: str) -> _Receipt:
 class _Events:
     def __init__(self):
         self.revision: str | None = None
+        self.latest_edit_revision: str | None = None
         self.edited = False
+        self.first_current_receipt = 0
         self.revisions: list[str] = []
         self.failures: dict[tuple[str, str], int] = {}
         self.receipts: list[_Receipt] = []
@@ -289,8 +292,20 @@ class _Events:
         if self.revision is not None:
             self.revisions.append(self.revision)
 
+    def edit(self, revision: str | None) -> None:
+        self.edited = True
+        self.latest_edit_revision = revision
+        self.first_current_receipt = len(self.receipts)
+        if revision is None:
+            self.revision = None
+            self.progress()
+        else:
+            self.see_revision(revision)
+
     def command(self, receipt: _Receipt, signature: str | None) -> None:
         if receipt.revision is not None:
+            if self.edited and receipt.revision != self.latest_edit_revision:
+                return
             self.see_revision(receipt.revision)
         if receipt.exit_code == 0:
             for key in list(self.failures):
@@ -306,14 +321,7 @@ def _run_events(value) -> _Events:
     for record, label in _records(value, "run.events"):
         match record.get("kind"):
             case "edit":
-                events.edited = True
-                events.receipts.clear()
-                revision = _optional_text(record, "revision", label)
-                if revision is None:
-                    events.revision = None
-                    events.progress()
-                else:
-                    events.see_revision(revision)
+                events.edit(_optional_text(record, "revision", label))
             case "progress":
                 events.progress()
             case "command":
@@ -321,15 +329,9 @@ def _run_events(value) -> _Events:
                 events.command(
                     receipt, _optional_text(record, "error_signature", label)
                 )
-                events.receipts.append(
-                    _Receipt(
-                        receipt.command,
-                        receipt.exit_code,
-                        events.revision,
-                        receipt.source,
-                        receipt.case,
-                    )
-                )
+                if receipt.revision is None and events.revision is not None:
+                    receipt = replace(receipt, revision=events.revision)
+                events.receipts.append(receipt)
             case _:
                 raise ValueError(f"{label}.kind: expected command, edit, or progress")
     return events
@@ -366,11 +368,15 @@ def _ledger_rows(
     return rows
 
 
+def _ledger_revision(row: dict) -> str | None:
+    head = row["head_sha"].strip()
+    return head if head and head != "-" else None
+
+
 def _ledger_events(rows: list[tuple[int, dict]]) -> _Events:
     events = _Events()
     for i, row in rows:
-        head = row["head_sha"]
-        revision = head if head not in {"", "-"} else None
+        revision = _ledger_revision(row)
         if revision is not None:
             events.see_revision(revision)
         stage = row["stage"]
@@ -382,14 +388,18 @@ def _ledger_events(rows: list[tuple[int, dict]]) -> _Events:
             ):
                 continue
             can_prove_pass = commit is None or (commit[1], commit[2]) == ("0", "ok")
-            gates = [_GATE_RESULT.fullmatch(cell) for cell in row["gates"].split(";")]
-            if all(gates):
-                for gate in gates:
-                    command, rc = gate.groups()
-                    receipt = _Receipt(command, int(rc), revision, f"ledger line {i}")
-                    if receipt.exit_code or can_prove_pass:
-                        events.receipts.append(receipt)
-                        events.command(receipt, f"rc={rc}")
+            gates = [
+                _GATE_RESULT.fullmatch(cell.strip()) for cell in row["gates"].split(";")
+            ]
+            can_prove_pass = can_prove_pass and all(gates)
+            for gate in gates:
+                if gate is None:
+                    continue
+                command, rc = gate.groups()
+                if (exit_code := int(rc)) or can_prove_pass:
+                    receipt = _Receipt(command, exit_code, revision, f"ledger line {i}")
+                    events.receipts.append(receipt)
+                    events.command(receipt, f"rc={rc}")
         elif stage in _AGENT_STAGES and (result := _STAGE_RESULT.match(row["note"])):
             rc = int(result[1])
             receipt = _Receipt(f"GDD {stage}", rc, revision, f"ledger line {i}")
@@ -453,7 +463,8 @@ def _drift(payload: dict, changed: set[str]) -> list[dict]:
 
 def _verification_findings(
     payload: dict,
-    receipts: list[_Receipt],
+    events: _Events,
+    ledger_receipts: list[_Receipt],
     revision: str | None,
     *,
     completed: bool,
@@ -462,16 +473,51 @@ def _verification_findings(
     edges = _strings(payload.get("required_edge_cases", []), "run.required_edge_cases")
     by_command: dict[str, _Receipt] = {}
     by_case: dict[str, _Receipt] = {}
-    for receipt in receipts:
-        if revision is not None and receipt.revision != revision:
-            continue
+    stale: _Receipt | None = None
+    stale_commands: dict[str, _Receipt] = {}
+
+    def consider(
+        receipt: _Receipt, *, eligible: bool, post_edit_command: bool = False
+    ) -> None:
+        nonlocal stale
+        if not eligible or (revision is not None and receipt.revision != revision):
+            stale = receipt
+            if post_edit_command and receipt.revision is not None:
+                stale_commands[receipt.command] = receipt
+            return
+        stale_commands.pop(receipt.command, None)
         by_command[receipt.command] = receipt
         if receipt.case is not None:
             by_case[receipt.case] = receipt
 
-    findings = []
+    for receipt in ledger_receipts:
+        consider(receipt, eligible=revision is not None)
+    for i, receipt in enumerate(events.receipts):
+        current = i >= events.first_current_receipt
+        consider(receipt, eligible=current, post_edit_command=current and events.edited)
+    for record, label in _records(
+        payload.get("verifications", []), "run.verifications"
+    ):
+        consider(
+            _receipt(record, label), eligible=revision is not None or not events.edited
+        )
+
+    if completed and events.edited and not (by_command or stale_commands) and stale:
+        stale_commands[stale.command] = stale
+    findings = [
+        _finding(
+            "verification_gap",
+            "stale_verification",
+            command=receipt.command,
+            exit_code=receipt.exit_code,
+            source=receipt.source,
+            receipt_revision=receipt.revision,
+            revision=revision,
+        )
+        for receipt in stale_commands.values()
+    ]
     if completed:
-        for command in dict.fromkeys(checks):
+        for command in dict.fromkeys(checks) if checks else by_command:
             result = by_command.get(command)
             if result is None:
                 findings.append(
@@ -492,11 +538,7 @@ def _verification_findings(
                         source=result.source,
                     )
                 )
-        if (
-            not checks
-            and not edges
-            and not any(result.exit_code == 0 for result in by_command.values())
-        ):
+        if not (checks or edges or by_command or stale_commands):
             findings.append(
                 _finding("verification_gap", "missing_verification", revision=revision)
             )
@@ -620,25 +662,12 @@ def sentinel(
         _ledger_rows(_read(ledger, "ledger"), repo, goal) if ledger is not None else []
     )
     ledger_events = _ledger_events(rows)
-    ledger_head = rows[-1][1]["head_sha"] if rows else "-"
+    ledger_head = _ledger_revision(rows[-1][1]) if rows else None
     declared_revision = _optional_text(payload, "revision", "run")
-    revision = declared_revision or diff_head or events.revision
-    if revision is None and not events.edited and ledger_head not in {"", "-"}:
-        revision = ledger_head
+    revision = events.latest_edit_revision or declared_revision or diff_head
+    if revision is None and not events.edited:
+        revision = ledger_head or events.revision
     completed = status == "completed" or bool(rows and rows[-1][1]["stage"] == "done")
-    verification = [
-        _receipt(record, label)
-        for record, label in _records(
-            payload.get("verifications", []), "run.verifications"
-        )
-    ]
-    if events.edited and revision is None:
-        verification = []
-    receipts = (
-        (ledger_events.receipts if revision is not None else [])
-        + events.receipts
-        + verification
-    )
 
     if review_log is None:
         trajectory, review_findings = _review(
@@ -652,7 +681,8 @@ def sentinel(
     bindings = {
         "run": declared_revision,
         "diff": diff_head,
-        "events_after_edit": events.revision if events.edited else None,
+        "events_after_edit": events.latest_edit_revision,
+        "ledger_head": ledger_head,
     }
     if (
         completed
@@ -660,7 +690,9 @@ def sentinel(
     ):
         findings.append(_finding("verification_gap", "revision_conflict", **bindings))
     findings.extend(
-        _verification_findings(payload, receipts, revision, completed=completed)
+        _verification_findings(
+            payload, events, ledger_events.receipts, revision, completed=completed
+        )
     )
     findings.extend(review_findings)
     escalate = any(
