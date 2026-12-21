@@ -28,6 +28,7 @@ from .skillfile import (
     read_text_file,
     replace_section_body,
     sha256_text,
+    snapshot_id_for,
     split_frontmatter,
     validate_slug,
 )
@@ -323,7 +324,7 @@ def _proposed_text(
     skill_md: Path,
     manifest: dict[str, Any],
     adopt_user_blocks: bool,
-) -> tuple[str, dict[str, dict[str, str]]]:
+) -> tuple[str, dict[str, dict[str, str]], dict[str, str]]:
     target_section = record["target_section"]
     bounds = find_section(body, target_section)
     if bounds is None:
@@ -341,7 +342,11 @@ def _proposed_text(
 
     markdown = record["proposed_markdown"]
     if not inside:
-        return replace_section_body(body, target_section, markdown, skill_md), {}
+        return (
+            replace_section_body(body, target_section, markdown, skill_md),
+            {},
+            {"mode": "replace"},
+        )
     if not adopt_user_blocks:
         for block in inside:
             if block.owner == "user":
@@ -352,7 +357,7 @@ def _proposed_text(
                         f"proposal would modify section with user-edited block {block.id!r} in "
                         f"{skill_md}; pass --adopt to replace it explicitly"
                     )
-        return append_to_section(body, target_section, markdown, skill_md), {}
+        return append_to_section(body, target_section, markdown, skill_md), {}, {"mode": "append"}
 
     if len(inside) != 1:
         raise PersonalError(f"{skill_md}: --adopt requires one ownership block in the target section")
@@ -369,6 +374,7 @@ def _proposed_text(
         + updated
         + body[marker.end("body") :],
         {block.id: {"owner": block.owner, "sha256": digest}},
+        {"mode": "replace", "block_id": block.id},
     )
 
 
@@ -394,12 +400,13 @@ def plan_proposal(
     name: str | None,
     adopt_user_blocks: bool = False,
 ) -> dict[str, Any]:
-    return _plan_proposal(validate_proposal_record(record), dest, name, adopt_user_blocks)
+    plan, _ = _plan_proposal(validate_proposal_record(record), dest, name, adopt_user_blocks)
+    return plan
 
 
 def _plan_proposal(
     record: dict[str, Any], dest: Path, name: str | None, adopt_user_blocks: bool
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], dict[str, str]]:
     target_skill = record["target_skill"]
     if target_skill is not None and name is not None and target_skill != name:
         raise PersonalError(
@@ -427,9 +434,10 @@ def _plan_proposal(
     already_adopted = digest in active
     new_text = old_text
     block_changes: dict[str, dict[str, str]] = {}
+    placement: dict[str, str] = {}
     if not already_adopted:
         _, _, body = split_frontmatter(old_text, skill_md)
-        new_body, block_changes = _proposed_text(
+        new_body, block_changes, placement = _proposed_text(
             record,
             body,
             skill_md=skill_md,
@@ -462,6 +470,18 @@ def _plan_proposal(
         "already_adopted": already_adopted,
         "record_sha256": digest,
         "block_changes": block_changes,
+    }, placement
+
+
+def _active_adoption_receipts(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    # Rollback keeps receipts but retires their snapshots. Among retained receipts,
+    # the last for a digest is the one that produced its current placement.
+    snapshot_ids = {snapshot["id"] for snapshot in manifest.get("snapshots", [])}
+    active = set(manifest.get("active_proposals", []))
+    return {
+        receipt["record_sha256"]: receipt
+        for receipt in manifest.get("proposal_adoptions", [])
+        if receipt.get("snapshot_id") in snapshot_ids and receipt["record_sha256"] in active
     }
 
 
@@ -472,7 +492,7 @@ def apply_proposal(
     name: str | None,
     adopt_user_blocks: bool = False,
 ) -> dict[str, Any]:
-    plan = _plan_proposal(validate_proposal_record(record), dest, name, adopt_user_blocks)
+    plan, placement = _plan_proposal(validate_proposal_record(record), dest, name, adopt_user_blocks)
     skill_dir: Path = plan["skill_dir"]
     manifest: dict[str, Any] = plan["manifest"]
     record = plan["proposal"]
@@ -487,6 +507,7 @@ def apply_proposal(
         "data_origin": record["data_origin"],
         "evidence_refs": record["evidence_refs"],
         "weakens_gate": record["weakens_gate"],
+        **placement,
     }
     historical_recurrence = manifest.get("recurrence", {})
     previous = historical_recurrence.get(proposal_id, {})
@@ -506,6 +527,7 @@ def apply_proposal(
     if plan["already_adopted"]:
         return result
 
+    adoption["snapshot_id"] = snapshot_id_for(manifest.get("next_snapshot", 1), skill_dir)
     entry = dict(previous) if isinstance(previous, dict) else {}
     count = entry.get("count", 0)
     entry["count"] = count + 1 if type(count) is int else 1
@@ -520,11 +542,19 @@ def apply_proposal(
 
     historical_adoptions = manifest.get("proposal_adoptions", [])
     active = manifest.get("active_proposals", [])
-    if adopt_user_blocks:
+    if plan["changed"] and placement["mode"] == "replace":
+        block_id = placement.get("block_id")
+        candidates = historical_adoptions
+        if block_id is not None:
+            candidates = (
+                receipt
+                for receipt in _active_adoption_receipts(manifest).values()
+                if receipt.get("mode") == "replace" and receipt.get("block_id") == block_id
+            )
         superseded = {
-            previous_adoption["record_sha256"]
-            for previous_adoption in historical_adoptions
-            if previous_adoption["target_section"] == record["target_section"]
+            receipt["record_sha256"]
+            for receipt in candidates
+            if receipt["target_section"] == record["target_section"]
         }
         active = [active_digest for active_digest in active if active_digest not in superseded]
     updated_manifest = dict(

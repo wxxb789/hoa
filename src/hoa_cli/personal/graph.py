@@ -17,6 +17,7 @@ from .skillfile import (
     SLUG_RE,
     SNAPSHOT_DIR,
     PersonalError,
+    is_snapshot_path,
     normalize_newlines,
     read_openai_policy,
     read_text_file,
@@ -44,7 +45,8 @@ HIDDEN_DESCRIPTION_MAX = 1024
 SKIP_DIR_NAMES = frozenset({"node_modules", "__pycache__", "tests", SNAPSHOT_DIR})
 DISCOVERY_SKIP_DIR_NAMES = SKIP_DIR_NAMES - AUXILIARY_DIR_NAMES
 REFERENCE_RE = re.compile(
-    r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)"
+    rf"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*|(?i:{re.escape(SNAPSHOT_DIR)}))/"
+    r"([^\s)\]`'\"#]*)"
 )
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 ENTRY_DESCRIPTION_RE = re.compile(
@@ -544,6 +546,9 @@ def _reference_edges(
                 seen.add(key)
                 lexical = _absolute(lexical_source / token)
                 physical = _absolute(physical_source / token)
+                if is_snapshot_path(Path(token)):
+                    findings.append(f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}")
+                    continue
                 if ups > depth + 1:
                     findings.append(
                         f"{source}:{number}: {token} escapes host skills root "
@@ -551,9 +556,10 @@ def _reference_edges(
                     )
                     continue
                 if ups < depth + 1:
-                    if not lexical.is_relative_to(lexical_base) or not tree.realpath(
-                        physical_source / token
-                    ).is_relative_to(physical_base):
+                    real = tree.realpath(physical_source / token)
+                    if is_snapshot_path(real):
+                        findings.append(f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}")
+                    elif not lexical.is_relative_to(lexical_base) or not real.is_relative_to(physical_base):
                         findings.append(
                             f"{source}:{number}: {token} escapes skill {record.dir}"
                         )
@@ -581,6 +587,9 @@ def _reference_edges(
                     )
                     continue
                 physical_root, physical_real = physical_target
+                if any(is_snapshot_path(path) for path in (lexical_real, lexical_target[1], physical_real)):
+                    findings.append(f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}")
+                    continue
                 if ".." in Path(rest).parts and physical_real != tree.realpath(physical):
                     physical = physical_real
                 if lexical.name == "SKILL.md" or physical.name == "SKILL.md":

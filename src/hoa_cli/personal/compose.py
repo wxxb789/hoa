@@ -671,9 +671,7 @@ def update_skill(
         newline = detect_newline(old_raw)
         old_text = normalize_newlines(old_raw)
         blocks = parse_blocks(old_text, skill_md)
-        recorded_blocks = manifest.get("blocks", {})
-        if not isinstance(recorded_blocks, dict):
-            raise PersonalError(f"{manifest_path(skill_dir)}: blocks must be an object")
+        recorded_blocks = manifest["blocks"]
         updates: dict[str, tuple[str, str]] = {}
         for block_id in ("triggers", "preferences"):
             if block_id in blocks:
@@ -696,11 +694,8 @@ def update_skill(
                     f"got {block.owner!r}"
                 )
             actual = sha256_text(block.body)
-            recorded = recorded_blocks.get("capabilities", {})
-            recorded_sha = (
-                recorded.get("sha256") if isinstance(recorded, dict) else None
-            )
-            if recorded_sha and actual != recorded_sha and not adopt:
+            recorded_sha = recorded_blocks["capabilities"]["sha256"]
+            if actual != recorded_sha and not adopt:
                 raise PersonalError(
                     f"{skill_md}: managed block 'capabilities' was edited since the last "
                     f"update (expected sha256 {recorded_sha}, got {actual}); pass --adopt "

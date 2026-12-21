@@ -551,6 +551,49 @@ def test_update_rejects_bad_managed_block_without_writes(tmp_path: Path, defect:
     assert _tree_hash(host) == before
 
 
+@pytest.mark.parametrize("command", ["update", "apply", "commit"])
+@pytest.mark.parametrize(
+    ("block", "finding"),
+    [
+        pytest.param(None, "blocks.capabilities is required", id="missing-block"),
+        pytest.param([], "invalid block entry 'capabilities'", id="malformed-block"),
+        pytest.param({"owner": "managed"}, "blocks.capabilities.sha256", id="missing-hash"),
+        pytest.param({"owner": "managed", "sha256": ""}, "blocks.capabilities.sha256", id="empty-hash"),
+    ],
+)
+def test_changes_reject_invalid_current_managed_block_record(
+    tmp_path: Path, command: str, block: object, finding: str,
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill_dir = host / "my-flow"
+    skill_md = skill_dir / "SKILL.md"
+    original = skill_md.read_text(encoding="utf-8")
+    edited = _replace_block_body(original, "capabilities", "Keep this manual capability edit.")
+    skill_md.write_bytes(edited.encode("utf-8"))
+    path = _manifest(host)
+    valid_manifest = json.loads(path.read_bytes())
+    invalid_manifest = json.loads(path.read_bytes())
+    if block is None:
+        del invalid_manifest["blocks"]["capabilities"]
+    else:
+        invalid_manifest["blocks"]["capabilities"] = block
+    path.write_text(json.dumps(invalid_manifest), encoding="utf-8")
+    before = _tree_hash(host)
+
+    if command == "commit":
+        with pytest.raises(P.PersonalError, match=re.escape(finding)):
+            skillfile.commit_skill_change(
+                skill_dir, invalid_manifest, valid_manifest, "update", skill_text=original, newline="\n",
+            )
+    else:
+        args = ("--file", FIXTURE, "--adopt") if command == "apply" else ()
+        code, _, err = _personal(host, command, "--apply", *args)
+        assert code != 0 and finding in err, err
+
+    assert _tree_hash(host) == before
+    assert not (skill_dir / ".hoa-snapshots").exists()
+
+
 @pytest.mark.parametrize("fault", ["id", "path", "digest", "state", "sibling", "sibling-record"])
 def test_rollback_preflights_snapshot_before_writes(tmp_path: Path, fault: str) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
@@ -646,6 +689,31 @@ def test_rollback_keeps_sibling_needed_by_another_entry(tmp_path: Path, referenc
     _assert_rollback_refused(host, "beta-cap")
 
 
+def test_rollback_keeps_sibling_with_a_historical_reference_into_a_subdirectory(tmp_path: Path) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    beta = _write_skill(source / "skills", "engineering", "beta-cap")
+    docs = beta / "references"
+    docs.mkdir()
+    (docs / "notes.md").write_text("Capability notes.\n", encoding="utf-8")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    P.init_skill(name="other-flow", dest=host, source=source, capabilities=["alpha-cap"], triggers=["ship release"])
+    alias = host / "beta-notes"
+    if not _make_dir_link(host / "beta-cap" / "references", alias):
+        pytest.skip("directory links are unavailable on this host")
+    try:
+        skill_md = host / "other-flow" / "SKILL.md"
+        note = b"\nRead ../beta-notes/notes.md for extra context.\n"
+        skill_md.write_bytes(skill_md.read_bytes() + note)
+        proposal = dict(json.loads(FIXTURE.read_bytes()), target_skill="other-flow")
+        P.apply_proposal(proposal, dest=host, name="other-flow")
+        skill_md.write_bytes(skill_md.read_bytes().replace(note, b""))
+        assert not P.check_skills_root(host)
+
+        _assert_rollback_refused(host, "rollback snapshot still needs sibling 'beta-notes'")
+    finally:
+        _remove_dir_link(alias)
+
+
 @pytest.mark.parametrize(
     ("relative", "invalid", "finding", "remove_sibling"),
     [
@@ -656,6 +724,10 @@ def test_rollback_keeps_sibling_needed_by_another_entry(tmp_path: Path, referenc
         pytest.param(
             "SKILL.md", b"\nRead ../beta-cap/SKILL.md for context.\n", "beta-cap", True,
             id="dependency-removed-by-rollback",
+        ),
+        pytest.param(
+            "SKILL.md", b"\nRead ../my-flow/.hoa-snapshots/snap-0001/agents/openai.yaml for context.\n",
+            "references internal .hoa-snapshots", False, id="internal-snapshot-dependency",
         ),
         pytest.param("agents/openai.yaml", b"policy: [\n", "invalid YAML", False, id="sidecar"),
     ],
@@ -680,6 +752,24 @@ def test_rollback_checks_digest_valid_snapshot_in_projected_root(
     assert not P.check_skills_root(host)
 
     _assert_rollback_refused(host, finding)
+
+
+def test_rollback_projects_away_alias_of_retired_snapshot(tmp_path: Path) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill_md = host / "my-flow" / "SKILL.md"
+    original = skill_md.read_bytes()
+    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    retired = skill_md.parent / ".hoa-snapshots" / "snap-0001"
+    alias = host / "snapshot-alias"
+    if not _make_dir_link(retired, alias):
+        pytest.skip("directory links are unavailable on this host")
+    try:
+        _personal_json(host, "rollback")
+        assert skill_md.read_bytes() == original
+        assert not retired.exists()
+        assert not (alias / "SKILL.md").exists()
+    finally:
+        _remove_dir_link(alias)
 
 
 @pytest.mark.parametrize("command", ["update", "apply", "rollback"])
@@ -707,6 +797,27 @@ def test_manifest_write_failure_leaves_files_and_snapshots_intact(
 
 
 # --- graph and visibility fail-closed checks ------------------------------
+
+
+@pytest.mark.parametrize("through_alias", [False, True])
+def test_check_rejects_internal_snapshot_dependencies(tmp_path: Path, through_alias: bool) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    snapshot = host / "my-flow" / ".hoa-snapshots" / "snap-0001"
+    alias = host / "snapshot-agents"
+    if through_alias and not _make_dir_link(snapshot / "agents", alias):
+        pytest.skip("directory links are unavailable on this host")
+    try:
+        target = alias if through_alias else snapshot / "agents"
+        ref = f"../{target.relative_to(host).as_posix()}/openai.yaml"
+        _write_skill(host, "", "reader", body_extra=f"Read {ref} for context.")
+        code, out, err = _run_cli("personal", "check", "--dest", host, "--json")
+        assert code == 1, err
+        findings = json.loads(out)["findings"]
+        assert any(ref in finding and "references internal .hoa-snapshots" in finding for finding in findings)
+    finally:
+        if through_alias:
+            _remove_dir_link(alias)
 
 
 def test_graph_fail_closed_collisions_cycles_missing_and_visibility(tmp_path: Path) -> None:
@@ -1430,10 +1541,11 @@ def test_proposal_explicitly_adopts_user_edits_and_rolls_them_back(tmp_path: Pat
     assert skill_md.read_bytes() == edited_bytes
 
 
-def test_adopting_section_replacement_supersedes_prior_proposal_but_not_other_sections(tmp_path: Path) -> None:
+def test_adopting_block_replacement_keeps_appends_and_other_sections(tmp_path: Path) -> None:
     _, host = _init_host(tmp_path, "alpha-cap")
     first = json.loads(FIXTURE.read_bytes())
     replacement = dict(first, proposal_id="prefer-action-list", proposed_markdown="- List the next actions.")
+    appended = dict(first, proposal_id="keep-open-questions", proposed_markdown="- List open questions.")
     trigger = dict(
         first,
         proposal_id="publish-changelog",
@@ -1442,16 +1554,22 @@ def test_adopting_section_replacement_supersedes_prior_proposal_but_not_other_se
     )
     original = P.apply_proposal(first, dest=host, name="my-flow", adopt_user_blocks=True)
     first_digest = original["adoption"]["record_sha256"]
+    appended_digest = P.apply_proposal(appended, dest=host, name="my-flow")["adoption"]["record_sha256"]
     other_digest = P.apply_proposal(trigger, dest=host, name="my-flow")["adoption"]["record_sha256"]
     adopted = P.apply_proposal(replacement, dest=host, name="my-flow", adopt_user_blocks=True)
     replacement_digest = adopted["adoption"]["record_sha256"]
     manifest = json.loads(_manifest(host).read_bytes())
-    assert set(manifest["active_proposals"]) == {other_digest, replacement_digest}
+    assert set(manifest["active_proposals"]) == {appended_digest, other_digest, replacement_digest}
     assert first_digest in {record["record_sha256"] for record in manifest["proposal_adoptions"]}
     skill_md = host / "my-flow" / "SKILL.md"
     text = skill_md.read_text(encoding="utf-8")
     assert first["proposed_markdown"] not in text
     assert _block(text, "preferences")[2] == replacement["proposed_markdown"]
+    assert appended["proposed_markdown"] in text
+    before = _tree_hash(host)
+    replay = P.apply_proposal(appended, dest=host, name="my-flow")
+    assert replay["already_adopted"] is True
+    assert _tree_hash(host) == before
 
     edited = _replace_block_body(text, "preferences", "- Keep my hand-edited next steps.")
     skill_md.write_bytes(edited.encode("utf-8"))
@@ -1459,6 +1577,21 @@ def test_adopting_section_replacement_supersedes_prior_proposal_but_not_other_se
     code, _, err = _personal(host, "apply", "--file", FIXTURE, "--apply")
     assert code != 0 and "user-edited block 'preferences'" in err and "--adopt" in err, err
     assert _tree_hash(host) == before
+
+
+def test_proposal_supersession_uses_placement_restored_by_rollback(tmp_path: Path) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    first = json.loads(FIXTURE.read_bytes())
+    replacement = dict(first, proposal_id="prefer-next-actions", proposed_markdown="- List the next actions.")
+    P.apply_proposal(first, dest=host, name="my-flow", adopt_user_blocks=True)
+    replaced = P.apply_proposal(replacement, dest=host, name="my-flow", adopt_user_blocks=True)
+    appended = P.apply_proposal(first, dest=host, name="my-flow")
+    assert appended["applied"] is True
+
+    _personal_json(host, "rollback", "--snapshot", replaced["snapshot"]["id"])
+    accepted = P.apply_proposal(replacement, dest=host, name="my-flow", adopt_user_blocks=True)
+    manifest = json.loads(_manifest(host).read_bytes())
+    assert manifest["active_proposals"] == [accepted["adoption"]["record_sha256"]]
 
 
 @pytest.mark.parametrize("operation", [P.plan_proposal, P.apply_proposal], ids=["plan", "apply"])
