@@ -1,0 +1,8 @@
+{
+  "name": "candidate",
+  "data_origin": "synthetic",
+  "task_scope": "synthetic-code-review",
+  "baseline": "baseline-workflow",
+  "model_profile": "fixture-model",
+  "quality_bar": "strict"
+}

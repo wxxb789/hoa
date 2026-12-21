@@ -1,0 +1,826 @@
+"""Usage parsers, token normalization, snapshot dedup, coverage, and GDD attribution."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sqlite3
+from contextlib import closing, redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from hoa_cli.cli import main
+
+RATES = {
+    "schema_version": "hoa.mirror.rates.v1",
+    "source": "fixture-rates",
+    "effective_date": "2026-12-21",
+    "currency": "USD",
+    "unit": "per_million_tokens",
+    "models": {
+        "acme/fixture-model": {
+            "input": 1.0,
+            "output": 2.0,
+            "cache_read": 0.1,
+            "cache_write": 0.5,
+        },
+    },
+}
+
+
+def _run(argv: list[str], *, expected: int = 0) -> tuple[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HOA_")}
+    env["XDG_CONFIG_HOME"] = os.environ.get("XDG_CONFIG_HOME", "")
+    out, err = io.StringIO(), io.StringIO()
+    with (
+        patch.dict(os.environ, env, clear=True),
+        redirect_stdout(out),
+        redirect_stderr(err),
+    ):
+        status = main(argv)
+    assert status == expected, err.getvalue()
+    return out.getvalue(), err.getvalue()
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+
+def _write_rates(tmp: Path) -> Path:
+    path = tmp / "rates.json"
+    path.write_text(json.dumps(RATES), encoding="utf-8")
+    return path
+
+
+def _analyze(tmp: Path, *flags: str) -> dict:
+    out, _ = _run(
+        [
+            "mirror",
+            "analyze",
+            *flags,
+            "--rates-file",
+            str(_write_rates(tmp)),
+            "--format",
+            "json",
+        ]
+    )
+    return json.loads(out)
+
+
+def test_omp_pi_usage_normalization_and_subagent_worker_attribution(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cohort"
+    root.mkdir()
+    _write_jsonl(
+        root / "omp" / "project" / "parent.jsonl",
+        [
+            {
+                "type": "session",
+                "id": "omp-parent",
+                "task_id": "task-1",
+                "role": "parent",
+            },
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                    "latency_ms": 12.5,
+                    "usage": {
+                        "input": 100,
+                        "output": 50,
+                        "cacheRead": 30,
+                        "cacheWrite": 10,
+                        "reasoning": 5,
+                        "totalTokens": 190,
+                    },
+                },
+            },
+            {
+                "type": "message_end",
+                "message": {
+                    "id": "m2",
+                    "role": "assistant",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                    "usage": {"input": 10, "output": 5},
+                },
+            },
+        ],
+    )
+    _write_jsonl(
+        root / "omp" / "project" / "subagent.jsonl",
+        [
+            {
+                "type": "session",
+                "id": "omp-worker",
+                "parentSession": "omp-parent",
+                "role": "worker",
+            },
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                    "usage": {"input": 20, "output": 10, "cacheRead": 5},
+                },
+            },
+        ],
+    )
+    _write_jsonl(
+        root / "pi" / "project" / "pi-session.jsonl",
+        [
+            {"type": "session", "id": "pi-1", "task_id": "task-pi"},
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                    "usage": {
+                        "input": 40,
+                        "output": 15,
+                        "cacheRead": 10,
+                        "cacheWrite": 5,
+                    },
+                },
+            },
+        ],
+    )
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    assert report["data_origin"] == "measured"
+    assert report["token_schema"]["total_tokens"].startswith(
+        "input_tokens + output_tokens"
+    )
+    summary = report["summary"]
+    # OMP parent: input 100+30+10=140, output 50, total 190; second turn 10/5; worker 25/10; Pi 55/15.
+    assert summary["tokens"] == {
+        "input_tokens": 140 + 10 + 25 + 55,
+        "output_tokens": 50 + 5 + 10 + 15,
+        "cache_read_tokens": 30 + 5 + 10,
+        "cache_write_tokens": 10 + 5,
+        "reasoning_tokens": 5,
+        "total_tokens": 190 + 15 + 35 + 70,
+    }
+    assert summary["coverage"] == {"turns_pct": 100.0, "sessions_pct": 100.0}
+    assert summary["turns_total"] == 4
+    assert summary["turns_with_usage"] == 4
+    assert summary["latency_ms"]["records_with_latency"] == 1
+    assert summary["latency_ms"]["total_ms"] == pytest.approx(12.5)
+    task = next(t for t in report["tasks"] if t["task_id"] == "task-1")
+    assert task["roles"]["parent"]["tokens"]["total_tokens"] == 205
+    assert task["roles"]["worker"]["tokens"]["total_tokens"] == 35
+    assert task["tokens"]["total_tokens"] == 240
+    assert task["cost"]["priced"]["records"] == 3
+    pi_task = next(t for t in report["tasks"] if t["task_id"] == "task-pi")
+    assert pi_task["roles"]["parent"]["tokens"] == {
+        "input_tokens": 55,
+        "output_tokens": 15,
+        "cache_read_tokens": 10,
+        "cache_write_tokens": 5,
+        "reasoning_tokens": None,
+        "total_tokens": 70,
+    }
+
+
+def test_claude_cache_subsets_not_double_counted_and_result_fallback(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cohort"
+    _write_jsonl(
+        root / "claude" / "project" / "c1.jsonl",
+        [
+            {
+                "type": "assistant",
+                "session_id": "claude-1",
+                "task_id": "task-claude",
+                "message": {
+                    "role": "assistant",
+                    "model": "fixture-model",
+                    "provider": "acme",
+                    "usage": {
+                        "input_tokens": 10,
+                        "output_tokens": 30,
+                        "cache_read_input_tokens": 20,
+                        "cache_creation_input_tokens": 5,
+                        "reasoning_tokens": 4,
+                    },
+                    "latency_ms": 7.5,
+                },
+            },
+            {
+                "type": "result",
+                "subtype": "success",
+                "session_id": "claude-1",
+                "total_cost_usd": 99.0,
+                "usage": {
+                    "input_tokens": 999,
+                    "output_tokens": 999,
+                    "cache_read_input_tokens": 999,
+                    "cache_creation_input_tokens": 999,
+                },
+            },
+        ],
+    )
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    assert report["summary"]["tokens"] == {
+        "input_tokens": 35,
+        "output_tokens": 30,
+        "cache_read_tokens": 20,
+        "cache_write_tokens": 5,
+        "reasoning_tokens": 4,
+        "total_tokens": 65,
+    }
+    assert report["summary"]["cost"]["total_usd"] == pytest.approx(
+        (10 * 1.0 + 20 * 0.1 + 5 * 0.5 + 30 * 2.0) / 1e6
+    )
+    assert report["sources"][0]["snapshot_modes"] == {
+        "delta": 1,
+        "cumulative_deduped": 0,
+    }
+
+    # A session with only a result aggregate uses it once as cumulative_deduped.
+    only_result = tmp_path / "result_only"
+    _write_jsonl(
+        only_result / "claude" / "project" / "r1.jsonl",
+        [
+            {
+                "type": "system",
+                "subtype": "init",
+                "session_id": "claude-r",
+                "model": "fixture-model",
+                "provider": "acme",
+            },
+            {
+                "type": "result",
+                "subtype": "success",
+                "session_id": "claude-r",
+                "usage": {
+                    "input_tokens": 4,
+                    "cache_read_input_tokens": 6,
+                    "cache_creation_input_tokens": 10,
+                    "output_tokens": 2,
+                },
+            },
+        ],
+    )
+    result_report = _analyze(tmp_path, "--logs-root", str(only_result))
+    assert result_report["summary"]["tokens"] == {
+        "input_tokens": 20,
+        "output_tokens": 2,
+        "cache_read_tokens": 6,
+        "cache_write_tokens": 10,
+        "reasoning_tokens": None,
+        "total_tokens": 22,
+    }
+    assert result_report["sources"][0]["snapshot_modes"] == {
+        "delta": 0,
+        "cumulative_deduped": 1,
+    }
+
+
+def test_codex_cumulative_snapshot_dedup_delta_preference_and_sqlite(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cohort"
+    root.mkdir()
+    # Cumulative snapshots must not be summed: only the final snapshot counts.
+    _write_jsonl(
+        root / "codex" / "rollout-cumulative.jsonl",
+        [
+            {
+                "type": "session_meta",
+                "payload": {
+                    "id": "cum-1",
+                    "task_id": "task-cum",
+                    "model": "fixture-model",
+                    "model_provider": "acme",
+                },
+            },
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "total_token_usage": {
+                            "input_tokens": 100,
+                            "cached_input_tokens": 20,
+                            "output_tokens": 30,
+                            "reasoning_output_tokens": 10,
+                            "total_tokens": 130,
+                        }
+                    },
+                },
+            },
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "total_token_usage": {
+                            "input_tokens": 150,
+                            "cached_input_tokens": 30,
+                            "output_tokens": 40,
+                            "reasoning_output_tokens": 15,
+                            "total_tokens": 190,
+                        }
+                    },
+                },
+            },
+        ],
+    )
+    # When delta records exist, cumulative snapshots in the same session are ignored.
+    _write_jsonl(
+        root / "codex" / "rollout-delta.jsonl",
+        [
+            {
+                "type": "session_meta",
+                "payload": {
+                    "id": "delta-1",
+                    "task_id": "task-delta",
+                    "model": "fixture-model",
+                    "model_provider": "acme",
+                },
+            },
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "total_token_usage": {"input_tokens": 900, "output_tokens": 900}
+                    },
+                },
+            },
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "last_token_usage": {
+                            "input_tokens": 10,
+                            "cached_input_tokens": 2,
+                            "output_tokens": 5,
+                            "reasoning_output_tokens": 1,
+                        }
+                    },
+                },
+            },
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "last_token_usage": {
+                            "input_tokens": 20,
+                            "cached_input_tokens": 4,
+                            "output_tokens": 6,
+                        }
+                    },
+                },
+            },
+        ],
+    )
+    # Codex CLI JSON stream delta with inclusive OpenAI token buckets.
+    _write_jsonl(
+        root / "codex" / "stream.jsonl",
+        [
+            {
+                "type": "turn.completed",
+                "model": "fixture-model",
+                "model_provider": "acme",
+                "task_id": "task-stream",
+                "usage": {
+                    "input_tokens": 1000,
+                    "cached_input_tokens": 400,
+                    "cache_write_input_tokens": 100,
+                    "output_tokens": 200,
+                    "reasoning_output_tokens": 80,
+                },
+            }
+        ],
+    )
+    # SQLite state: thread with tokens_used only, and one duplicated rollout thread that must be skipped.
+    codex_dir = root / "codex"
+    with closing(sqlite3.connect(codex_dir / "state_5.sqlite")) as db:
+        db.execute(
+            "CREATE TABLE threads (id TEXT, cwd TEXT, rollout_path TEXT, thread_source TEXT, agent_role TEXT, "
+            "model TEXT, model_provider TEXT, tokens_used INTEGER)"
+        )
+        db.execute(
+            "INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("sql-1", "/work/demo", "", "cli", "default", "fixture-model", "acme", 500),
+        )
+        db.execute(
+            "INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "cum-1",
+                "/work/demo",
+                str(codex_dir / "rollout-cumulative.jsonl"),
+                "cli",
+                "default",
+                "fixture-model",
+                "acme",
+                999,
+            ),
+        )
+        db.commit()
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    # Cumulative final snapshot: input 150, output 40, cache_read 30, reasoning 15, total 190 (not 320).
+    cum_task = next(t for t in report["tasks"] if t["task_id"] == "task-cum")
+    assert cum_task["tokens"] == {
+        "input_tokens": 150,
+        "output_tokens": 40,
+        "cache_read_tokens": 30,
+        "cache_write_tokens": None,
+        "reasoning_tokens": 15,
+        "total_tokens": 190,
+    }
+    assert cum_task["coverage"]["turns_total"] == 1
+    # Delta preference: 10/5 + 20/6 = input 30, output 11, cache_read 6, reasoning 1, total 41.
+    delta_task = next(t for t in report["tasks"] if t["task_id"] == "task-delta")
+    assert delta_task["tokens"] == {
+        "input_tokens": 30,
+        "output_tokens": 11,
+        "cache_read_tokens": 6,
+        "cache_write_tokens": None,
+        "reasoning_tokens": 1,
+        "total_tokens": 41,
+    }
+    assert delta_task["coverage"]["turns_total"] == 2
+    # OpenAI inclusive stream: total = input + output = 1200 (not 1780).
+    stream_task = next(t for t in report["tasks"] if t["task_id"] == "task-stream")
+    assert stream_task["tokens"] == {
+        "input_tokens": 1000,
+        "output_tokens": 200,
+        "cache_read_tokens": 400,
+        "cache_write_tokens": 100,
+        "reasoning_tokens": 80,
+        "total_tokens": 1200,
+    }
+    # SQLite total-only record is kept (input/output null), duplicated rollout thread skipped.
+    tasks_by_id = {t["task_id"]: t for t in report["tasks"]}
+    assert "task-cum" in tasks_by_id
+    sqlite_tasks = [t for t in report["tasks"] if "sql-1" in t["sessions"]]
+    assert len(sqlite_tasks) == 1
+    assert sqlite_tasks[0]["tokens"]["input_tokens"] is None
+    assert sqlite_tasks[0]["tokens"]["total_tokens"] == 500
+    assert sqlite_tasks[0]["cost"]["provenance"] == "unknown"
+    assert sqlite_tasks[0]["cost"]["total_usd"] is None
+
+
+def test_missing_usage_stays_null_and_reports_partial_coverage(tmp_path: Path) -> None:
+    root = tmp_path / "missing"
+    _write_jsonl(
+        root / "omp" / "project" / "s1.jsonl",
+        [
+            {"type": "session", "id": "miss-1", "task_id": "task-missing"},
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                },
+            },
+        ],
+    )
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    assert report["summary"]["tokens"] == {
+        "input_tokens": None,
+        "output_tokens": None,
+        "cache_read_tokens": None,
+        "cache_write_tokens": None,
+        "reasoning_tokens": None,
+        "total_tokens": None,
+    }
+    assert report["summary"]["coverage"]["turns_pct"] == 0.0
+    assert report["summary"]["cost"]["unknown"]["records"] == 1
+    assert report["summary"]["cost"]["unknown"]["usd"] is None
+    assert report["summary"]["cost"]["total_usd"] is None
+    assert report["summary"]["cost"]["complete"] is False
+    assert any(w["code"] == "missing_usage" for w in report["warnings"])
+
+    partial = tmp_path / "partial"
+    _write_jsonl(
+        partial / "omp" / "project" / "s1.jsonl",
+        [
+            {"type": "session", "id": "partial-1", "task_id": "task-partial"},
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                    "usage": {"input": 100, "output": 50},
+                },
+            },
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                },
+            },
+        ],
+    )
+    partial_report = _analyze(tmp_path, "--logs-root", str(partial))
+    assert partial_report["summary"]["turns_total"] == 2
+    assert partial_report["summary"]["turns_with_usage"] == 1
+    assert partial_report["summary"]["coverage"]["turns_pct"] == 50.0
+    assert partial_report["summary"]["tokens"]["total_tokens"] == 150
+    assert partial_report["summary"]["cost"]["total_usd"] is None
+    assert partial_report["summary"]["cost"]["complete"] is False
+
+
+def test_gdd_ledger_and_run_state_attribution_roles_retries_review_rework(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cohort"
+    root.mkdir()
+    header = [
+        "ts",
+        "repo",
+        "goal",
+        "stage",
+        "base_sha",
+        "head_sha",
+        "pr",
+        "gates",
+        "rounds_simplify",
+        "rounds_review",
+        "findings",
+        "next_action",
+        "note",
+    ]
+    rows = [
+        [
+            "2026-12-21T01:00:00+00:00",
+            "acme-demo",
+            "0002",
+            "implement",
+            "aaa",
+            "bbb",
+            "-",
+            "-",
+            "0",
+            "0",
+            "0",
+            "verify",
+            "run=run-impl",
+        ],
+        [
+            "2026-12-21T01:05:00+00:00",
+            "acme-demo",
+            "0002",
+            "verify",
+            "bbb",
+            "ccc",
+            "-",
+            "-",
+            "0",
+            "0",
+            "0",
+            "review",
+            "run=run-verify",
+        ],
+        [
+            "2026-12-21T01:10:00+00:00",
+            "acme-demo",
+            "0002",
+            "review",
+            "ccc",
+            "ddd",
+            "-",
+            "-",
+            "0",
+            "1",
+            "2",
+            "fix",
+            "run=run-review",
+        ],
+        [
+            "2026-12-21T01:15:00+00:00",
+            "acme-demo",
+            "0002",
+            "implement",
+            "ddd",
+            "eee",
+            "-",
+            "-",
+            "0",
+            "1",
+            "1",
+            "review",
+            "run=run-retry",
+        ],
+        [
+            "2026-12-21T01:20:00+00:00",
+            "acme-demo",
+            "0002",
+            "fix",
+            "eee",
+            "fff",
+            "-",
+            "-",
+            "1",
+            "1",
+            "0",
+            "review",
+            "run=run-fix",
+        ],
+        [
+            "2026-12-21T01:25:00+00:00",
+            "acme-demo",
+            "0002",
+            "review",
+            "fff",
+            "ggg",
+            "-",
+            "-",
+            "1",
+            "2",
+            "0",
+            "gates",
+            "run=run-missing",
+        ],
+    ]
+    ledger = root / "ledger.tsv"
+    ledger.write_text(
+        "\n".join("\t".join(map(str, row)) for row in [header, *rows]) + "\n",
+        encoding="utf-8",
+    )
+
+    def write_run(name: str, usage: dict | None, duration_s: float = 1.0) -> None:
+        run_dir = root / "gdd-runs" / "2026-12-21" / name
+        run_dir.mkdir(parents=True)
+        state = {
+            "name": name,
+            "agent": "omp",
+            "state": "done",
+            "exit": 0,
+            "cwd": "/repo",
+            "started": "2026-12-21T01:00:00Z",
+            "ended": "2026-12-21T01:00:02Z",
+            "duration_s": duration_s,
+            "model": None,
+            "observed_model": "fixture-model",
+            "observed_provider": "acme",
+            "turns": 1,
+            "usage": usage
+            if usage is not None
+            else {
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "total_tokens": 0,
+            },
+        }
+        (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    write_run(
+        "run-impl",
+        {
+            "input_tokens": 190,
+            "output_tokens": 50,
+            "cache_read_tokens": 30,
+            "total_tokens": 270,
+        },
+        2.5,
+    )
+    write_run(
+        "run-verify",
+        {
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "cache_read_tokens": 0,
+            "total_tokens": 30,
+        },
+        1.0,
+    )
+    write_run(
+        "run-review",
+        {
+            "input_tokens": 5,
+            "output_tokens": 5,
+            "cache_read_tokens": 0,
+            "total_tokens": 10,
+        },
+        1.0,
+    )
+    write_run(
+        "run-retry",
+        {
+            "input_tokens": 20,
+            "output_tokens": 10,
+            "cache_read_tokens": 0,
+            "total_tokens": 30,
+        },
+        1.0,
+    )
+    write_run(
+        "run-fix",
+        {
+            "input_tokens": 7,
+            "output_tokens": 3,
+            "cache_read_tokens": 0,
+            "total_tokens": 10,
+        },
+        0.5,
+    )
+    write_run(
+        "run-zero", None, 0.2
+    )  # all-zero placeholder is missing usage, not explicit zero
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    task = next(t for t in report["tasks"] if t["task_id"] == "gdd:acme-demo:0002")
+    roles = task["roles"]
+    assert roles["stages"]["tokens"] == {
+        "input_tokens": 230,
+        "output_tokens": 70,
+        "cache_read_tokens": 30,
+        "cache_write_tokens": None,
+        "reasoning_tokens": None,
+        "total_tokens": 300,
+    }
+    assert roles["review"]["tokens"]["total_tokens"] == 10
+    assert roles["retries"]["coverage"]["turns_total"] == 2
+    assert roles["retries"]["coverage"]["turns_with_usage"] == 1
+    assert roles["retries"]["tokens"]["total_tokens"] == 30
+    assert roles["rework"]["tokens"]["total_tokens"] == 10
+    assert task["tokens"]["total_tokens"] == 350
+    assert task["coverage"] == {
+        "turns_total": 6,
+        "turns_with_usage": 5,
+        "pct": pytest.approx(83.3333, abs=0.001),
+    }
+    assert task["stages"]["implement"] == {
+        "attempts": 2,
+        "roles": ["stages", "retries"],
+    }
+    assert task["stages"]["review"] == {"attempts": 2, "roles": ["review", "retries"]}
+    assert task["stages"]["fix"] == {"attempts": 1, "roles": ["rework"]}
+    assert task["retry_attempts"] == 2
+    assert (
+        report["summary"]["tokens"]["total_tokens"] == 350 + 0
+    )  # run-zero has no linked ledger row
+    zero_tasks = [t for t in report["tasks"] if "run-zero" in t["sessions"]]
+    assert zero_tasks
+    assert zero_tasks[0]["coverage"]["turns_with_usage"] == 0
+    assert zero_tasks[0]["tokens"]["total_tokens"] is None
+
+
+def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:
+    root = tmp_path / "cohort"
+    _write_jsonl(
+        root / "cursor" / "usage.jsonl",
+        [
+            {
+                "type": "usage",
+                "session_id": "cursor-1",
+                "task_id": "task-cursor",
+                "provider": "acme",
+                "model": "fixture-model",
+                "usage": {
+                    "input_tokens": 50,
+                    "output_tokens": 25,
+                    "cache_read_tokens": 10,
+                },
+                "latency_ms": 3.0,
+            }
+        ],
+    )
+    _write_jsonl(
+        root / "agy" / "brain" / "conversation.jsonl",
+        [
+            {"type": "USER_INPUT", "content": "review"},
+            {
+                "type": "PLANNER_RESPONSE",
+                "provider": "acme",
+                "model": "fixture-model",
+                "task_id": "task-agy",
+                "usage": {
+                    "input_tokens": 20,
+                    "output_tokens": 10,
+                    "reasoning_tokens": 2,
+                },
+            },
+        ],
+    )
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    assert report["summary"]["tokens"] == {
+        "input_tokens": 70,
+        "output_tokens": 35,
+        "cache_read_tokens": 10,
+        "cache_write_tokens": None,
+        "reasoning_tokens": 2,
+        "total_tokens": 105,
+    }
+    assert report["summary"]["coverage"]["turns_pct"] == 100.0

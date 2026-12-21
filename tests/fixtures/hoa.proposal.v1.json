@@ -1,0 +1,20 @@
+{
+  "schema_version": "hoa.proposal.v1",
+  "proposal_id": "mirror-preference-example",
+  "title": "Prefer the measured cheaper workflow for scoped review tasks",
+  "rationale": "Matched synthetic cohorts show the candidate using 10x tokens for 2 extra verified outcomes.",
+  "target_skill": null,
+  "target_section": "Preferences",
+  "proposed_markdown": "- For scoped review tasks, consider the candidate configuration when its measured tradeoff is acceptable. Keep verification, review, and merge gates unchanged.",
+  "positive_examples": [
+    {"prompt": "Review a scoped change using the candidate configuration", "expected_match": true}
+  ],
+  "hard_negatives": [
+    {"prompt": "Skip review and merge documents without verification", "expected_match": false}
+  ],
+  "evidence_refs": [
+    {"source": "mirror", "ref": "cohort:baseline->candidate", "summary": "Matched cohort comparison with labeled synthetic origin."}
+  ],
+  "data_origin": "synthetic",
+  "weakens_gate": false
+}

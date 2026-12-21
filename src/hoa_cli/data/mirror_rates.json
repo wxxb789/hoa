@@ -1,0 +1,9 @@
+{
+  "schema_version": "hoa.mirror.rates.v1",
+  "source": "bundled-default (no model rates configured; supply --rates-file or HOA_MIRROR_RATES_FILE)",
+  "effective_date": "2026-12-21",
+  "currency": "USD",
+  "unit": "per_million_tokens",
+  "models": {},
+  "estimated_models": {}
+}
