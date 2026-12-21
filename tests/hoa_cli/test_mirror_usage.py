@@ -766,6 +766,129 @@ def test_codex_dual_views_merge_subsets_of_the_same_response(
 
 
 @pytest.mark.parametrize(
+    ("rollout_usage", "stream_usage", "conflicts"),
+    [
+        (
+            {"input_tokens": 100, "output_tokens": 20},
+            {"input_tokens": 90, "output_tokens": 30},
+            ("input_tokens", "output_tokens"),
+        ),
+        (
+            {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+            {"input_tokens": 100, "output_tokens": 20, "total_tokens": 130},
+            ("total_tokens",),
+        ),
+    ],
+)
+def test_codex_dual_views_report_conflicting_response_token_counts(
+    tmp_path: Path, rollout_usage: dict, stream_usage: dict, conflicts: tuple[str, ...]
+) -> None:
+    root = tmp_path / "codex"
+    _write_jsonl(
+        root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {
+                "type": "token_usage_record",
+                "payload": {"response_id": "r1", "usage": rollout_usage},
+            },
+        ],
+    )
+    _write_jsonl(
+        root / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": "shared-thread"},
+            {
+                "type": "response.completed",
+                "response_id": "r1",
+                "provider": "acme",
+                "model": "fixture-model",
+                "usage": stream_usage,
+            },
+        ],
+    )
+
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    summary = report["summary"]
+    assert summary["turns_total"] == summary["turns_with_usage"] == 1
+    assert summary["tokens"]["total_tokens"] == 120
+    assert summary["coverage"]["turns_pct"] is None
+    assert summary["cost"]["total_usd"] is None
+    errors = report["sources"][0]["errors"]
+    for field in conflicts:
+        assert any(
+            f"response 'r1' has conflicting {field}" in error for error in errors
+        )
+
+
+@pytest.mark.parametrize("summary_cache_read", [40, 45])
+def test_codex_turn_summary_uses_reconciled_response_fields(
+    tmp_path: Path, summary_cache_read: int
+) -> None:
+    rollout_root, exec_root = tmp_path / "rollout", tmp_path / "exec"
+    usage = {"input_tokens": 100, "output_tokens": 20}
+    _write_jsonl(
+        rollout_root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {
+                "type": "token_usage_record",
+                "payload": {
+                    "response_id": "r1",
+                    "usage": {**usage, "cache_read_tokens": 40},
+                },
+            },
+        ],
+    )
+    _write_jsonl(
+        exec_root / "exec.jsonl",
+        [
+            {
+                "type": "thread.started",
+                "thread_id": "shared-thread",
+                "provider": "acme",
+                "model": "fixture-model",
+            },
+            {"type": "turn.started"},
+            {"type": "response.completed", "response_id": "r1", "usage": usage},
+            {
+                "type": "turn.completed",
+                "usage": {**usage, "cache_read_tokens": summary_cache_read},
+            },
+            {"type": "turn.started"},
+            {
+                "type": "response.completed",
+                "response_id": "r2",
+                "usage": {**usage, "cache_read_tokens": 20},
+            },
+            {"type": "turn.completed"},
+        ],
+    )
+
+    report = _analyze(
+        tmp_path, "--codex-root", str(rollout_root), "--codex-root", str(exec_root)
+    )
+    summary = report["summary"]
+    assert summary["turns_total"] == summary["turns_with_usage"] == 2
+    assert summary["tokens"]["total_tokens"] == 240
+    assert summary["tokens"]["cache_read_tokens"] == 60
+    errors = {source["root"]: source["errors"] for source in report["sources"]}
+    assert not errors[rollout_root.name]
+    if summary_cache_read == 40:
+        assert not errors[exec_root.name]
+        assert summary["coverage"]["turns_pct"] == 100.0
+        assert summary["cost"]["complete"] is True
+    else:
+        assert any(
+            "unexplained delta of 5 tokens over observed responses (cache_read_tokens)"
+            in error
+            for error in errors[exec_root.name]
+        )
+        assert summary["coverage"]["turns_pct"] is None
+        assert summary["cost"]["complete"] is False
+
+
+@pytest.mark.parametrize(
     ("turn_usage", "field", "delta"),
     [
         ({"input_tokens": 100, "output_tokens": 20}, None, 0),
@@ -2123,6 +2246,48 @@ def test_overlapping_usage_roots_count_each_file_once(
     assert report["summary"]["tokens"]["total_tokens"] == 1000
     if source in ("omp", "pi"):
         assert report["tasks"][0]["roles"]["worker"]["tokens"]["total_tokens"] == 1000
+
+
+def test_nested_omp_and_cursor_roots_preserve_both_sources(tmp_path: Path) -> None:
+    root = tmp_path / "logs"
+    cursor_root = root / "cursor"
+    _write_jsonl(
+        root / "project" / "session.jsonl",
+        [
+            {
+                "type": "message_end",
+                "task_id": "omp-task",
+                "message": {
+                    "role": "assistant",
+                    "usage": {"input_tokens": 100, "output_tokens": 20},
+                },
+            },
+        ],
+    )
+    _write_jsonl(
+        cursor_root / "session.jsonl",
+        [
+            {
+                "type": "usage",
+                "task_id": "cursor-task",
+                "usage": {"input_tokens": 50, "output_tokens": 25},
+            },
+        ],
+    )
+
+    report = _analyze(
+        tmp_path, "--omp-root", str(root), "--cursor-root", str(cursor_root)
+    )
+    sources = {entry["source"]: entry for entry in report["sources"]}
+    for source in ("omp", "cursor"):
+        stats = sources[source]
+        assert stats["turns_total"] == stats["turns_with_usage"] == 1
+        assert not stats["errors"]
+    assert report["summary"]["coverage"]["turns_pct"] == 100.0
+    totals = {
+        task["task_id"]: task["tokens"]["total_tokens"] for task in report["tasks"]
+    }
+    assert totals == {"omp-task": 120, "cursor-task": 75}
 
 
 def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:

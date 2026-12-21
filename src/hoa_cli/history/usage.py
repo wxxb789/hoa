@@ -14,11 +14,19 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
 ROLES = ("parent", "worker", "stages", "retries", "review", "rework")
 SNAPSHOT_MODES = ("delta", "cumulative_deduped")
-_TOKEN_SUBSETS = ("cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
+_TOKEN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+    "total_tokens",
+)
 GDD_COLUMNS = (
     "ts",
     "repo",
@@ -177,14 +185,7 @@ def _record(
 
 
 def _empty_tokens() -> dict:
-    return {
-        "input_tokens": None,
-        "output_tokens": None,
-        "cache_read_tokens": None,
-        "cache_write_tokens": None,
-        "reasoning_tokens": None,
-        "total_tokens": None,
-    }
+    return dict.fromkeys(_TOKEN_FIELDS)
 
 
 def _normalize_tokens(
@@ -994,16 +995,25 @@ def _append_codex_record(
             if record["has_usage"] and not previous["has_usage"]:
                 records[index] = record
                 previous, record = record, previous
-            for key in _TOKEN_SUBSETS:
+            for key in _TOKEN_FIELDS:
+                prior = previous[key]
                 value = record[key]
-                if previous[key] is None:
+                if prior is None:
                     previous[key] = value
-                elif value is not None and value != previous[key]:
+                if key == "total_tokens":
+                    # Keep the reported total for comparison, not accounting.
+                    prior = previous.get("reported_total_tokens", prior)
+                    value = record.get("reported_total_tokens", value)
+                if prior is not None and value is not None and value != prior:
                     stats["errors"].append(
                         f"{record['session_id']}: Codex response {response_id!r} has "
-                        f"conflicting {key}: {previous[key]} ({previous['source_file']}) "
+                        f"conflicting {key}: {prior} ({previous['source_file']}) "
                         f"vs {value} ({record['source_file']})"
                     )
+            if "reported_total_tokens" in record:
+                previous.setdefault(
+                    "reported_total_tokens", record["reported_total_tokens"]
+                )
             for key in (
                 "provider",
                 "model",
@@ -1233,6 +1243,9 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str, stats: dict) -> list[d
                 }
                 if response_id:
                     context["response_id"] = response_id
+                    reported_total = _nonneg_int(contexts[0][1].get("total_tokens"))
+                    if reported_total is not None:
+                        context["reported_total_tokens"] = reported_total
                     if checkpoint is not None:
                         context["response_checkpoint"] = checkpoint["total_tokens"]
                 item = (
@@ -1317,6 +1330,8 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str, stats: dict) -> list[d
         )
         if "response_id" in ctx:
             record["response_id"] = ctx["response_id"]
+        if "reported_total_tokens" in ctx:
+            record["reported_total_tokens"] = ctx["reported_total_tokens"]
         if "response_checkpoint" in ctx:
             record["response_checkpoint"] = ctx["response_checkpoint"]
         _append_codex_record(records, exact, record, stats)
@@ -1347,7 +1362,20 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str, stats: dict) -> list[d
     return records
 
 
-def _parse_codex_stream_file(rows: list[dict], rel: str, stats: dict) -> list[dict]:
+@dataclass(slots=True)
+class _CodexTurnSummary:
+    source_file: str
+    response_ids: set[str]
+    tokens: dict
+    stats: dict
+
+
+def _parse_codex_stream_file(
+    rows: list[dict],
+    rel: str,
+    stats: dict,
+    pending_summaries: dict[str, list[_CodexTurnSummary]],
+) -> list[dict]:
     records: list[dict] = []
     exact: dict[str, int] = {}
     session_id = rel
@@ -1391,19 +1419,12 @@ def _parse_codex_stream_file(rows: list[dict], rel: str, stats: dict) -> list[di
                     tokens, _ = _codex_tokens(usage)
                     if tokens["total_tokens"] is None:
                         tokens["total_tokens"] = _nonneg_int(usage.get("total_tokens"))
-                    for field, count in tokens.items():
-                        if not count:
-                            continue
-                        observed = sum(
-                            records[exact[rid]][field] or 0 for rid in responses_in_turn
-                        )
-                        if count > observed:
-                            stats["errors"].append(
-                                f"{rel}: {session_id}: Codex turn.completed has an "
-                                f"unexplained delta of {count - observed} tokens over "
-                                f"observed responses ({field})"
-                            )
-                responses_in_turn.clear()
+                    pending_summaries[session_id].append(
+                        _CodexTurnSummary(rel, responses_in_turn, tokens, stats)
+                    )
+                    responses_in_turn = set()
+                else:
+                    responses_in_turn.clear()
                 continue  # Never count the summary as an additional response.
             responses_in_turn.clear()
         elif kind == "response.completed" and response_id:
@@ -1436,6 +1457,10 @@ def _parse_codex_stream_file(rows: list[dict], rel: str, stats: dict) -> list[di
         )
         if response_id:
             record["response_id"] = response_id
+            if isinstance(raw_usage, dict):
+                reported_total = _nonneg_int(raw_usage.get("total_tokens"))
+                if reported_total is not None:
+                    record["reported_total_tokens"] = reported_total
             if isinstance(checkpoint_usage := row.get("thread_token_usage"), dict):
                 checkpoint, valid = _codex_tokens(checkpoint_usage)
                 if valid:
@@ -1749,6 +1774,7 @@ def _parse_codex_roots(
     jsonl_sessions: dict[Path, str] = {}
     sessions: dict[str, list[dict]] = {}
     streams: dict[str, list[dict]] = {}
+    pending_summaries: dict[str, list[_CodexTurnSummary]] = defaultdict(list)
     for root_index, (root, label) in enumerate(roots):
         stats = _source_stats("codex", label)
         inputs.append((root, stats))
@@ -1771,7 +1797,7 @@ def _parse_codex_roots(
             parsed = (
                 _parse_codex_rollout_file(rows, rel, stats)
                 if is_rollout
-                else _parse_codex_stream_file(rows, rel, stats)
+                else _parse_codex_stream_file(rows, rel, stats, pending_summaries)
             )
             if not parsed:
                 continue
@@ -1803,6 +1829,27 @@ def _parse_codex_roots(
 
     parsed: list[tuple[list[dict], dict]] = [([], stats) for _, stats in inputs]
     for sid, group in sessions.items():
+        if summaries := pending_summaries.get(sid):
+            # Only the reconciled views have all known fields for these responses.
+            responses = {
+                record["response_id"]: record
+                for record in group
+                if record.get("response_id")
+            }
+            for summary in summaries:
+                observed = [
+                    responses[rid] for rid in summary.response_ids if rid in responses
+                ]
+                for field, count in summary.tokens.items():
+                    if not count:
+                        continue
+                    total = sum(record[field] or 0 for record in observed)
+                    if count > total:
+                        summary.stats["errors"].append(
+                            f"{summary.source_file}: {sid}: Codex turn.completed has an "
+                            f"unexplained delta of {count - total} tokens over "
+                            f"observed responses ({field})"
+                        )
         checkpoint = max(record.get("response_checkpoint", 0) for record in group)
         # A known response without usage could account for the checkpoint gap.
         if (
