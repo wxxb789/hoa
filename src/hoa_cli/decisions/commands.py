@@ -5,9 +5,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from time import perf_counter
 
-from ..config import ConfigError, EndpointNotConfigured, Resolved, SUPPORTED_APIS, resolve_endpoint
-from ..io import read_jsonl, write_jsonl
-from .client import CACHE_BACKENDS, evaluate_batch, evaluate_one
+from ..config import ConfigError, Endpoint, EndpointNotConfigured, Resolved, SUPPORTED_APIS, resolve_endpoint
+from ..io import read_json, write_jsonl
+from .client import CACHE_BACKENDS, BatchRateLimiter, evaluate_batch, evaluate_one
 from .rubric import has_refusal, load_presets, summarize_distribution
 
 PROBE_QUESTIONS = [{"name": "probe", "type": "predicate", "instructions": "Is `probe` true?"}]
@@ -100,7 +100,29 @@ def _normalize_record_id(raw_id: object, index: int, id_field: str) -> str:
     )
 
 
+def _read_decision_rows(path: Path) -> list[dict]:
+    from .packs import _JSON
+
+    rows = []
+    with path.open(encoding="utf-8") as source:
+        for number, line in enumerate(source, 1):
+            if not line.strip():
+                continue
+            try:
+                row = _JSON.decode(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{path}:{number}: invalid JSON") from exc
+            except ValueError as exc:
+                raise ValueError(f"{path}:{number}: {exc}") from exc
+            if not isinstance(row, dict):
+                raise ValueError(f"{path}:{number}: expected a JSON object")
+            rows.append(row)
+    return rows
+
+
 def _decide_batch(args: argparse.Namespace, questions: list[dict], endpoint) -> int:
+    from .packs import enforce_privacy
+
     if args.workers is not None and args.concurrency is not None:
         raise ValueError("pass either --concurrency or --workers, not both")
     if args.concurrency is not None and args.concurrency < 1:
@@ -116,7 +138,8 @@ def _decide_batch(args: argparse.Namespace, questions: list[dict], endpoint) -> 
     if args.text_field in ("ok", "answers", "error", "refusal"):
         raise ValueError(f"--text-field cannot collide with reserved output field {args.text_field!r}")
 
-    records = read_jsonl(args.input_jsonl)
+    records = _read_decision_rows(args.input_jsonl)
+    enforce_privacy({}, records, endpoint.base_url)
     states = [
         _prepare_batch_state(row, args.text_field, args.max_chars, idx)
         for idx, row in enumerate(records, start=1)
@@ -253,11 +276,14 @@ def _decide(args: argparse.Namespace) -> int:
     if has_batch:
         return _decide_batch(args, presets[args.preset]["questions"], endpoint)
 
+    from .packs import _JSON, enforce_privacy
+
     raw = args.state_file.read_text(encoding="utf-8") if args.state_file else args.state
     try:
-        state = json.loads(raw)
+        state = _JSON.decode(raw)
     except json.JSONDecodeError:
         state = raw
+    enforce_privacy({}, [state], endpoint.base_url)
     try:
         report = evaluate_one(endpoint.base_url, endpoint.model, presets[args.preset]["questions"], state,
                               **endpoint.request_options())
@@ -268,6 +294,153 @@ def _decide(args: argparse.Namespace) -> int:
         return 1
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
+
+
+def _print_report(report: dict) -> None:
+    print(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
+
+
+def _load_packs(refs: list[str]) -> list[dict]:
+    from .packs import PACK_DIR, load_pack
+
+    sources = refs or sorted(PACK_DIR.glob("*.json"))
+    if not sources:
+        raise ValueError("no bundled Decision Packs found")
+    return [load_pack(ref) for ref in sources]
+
+
+def _endpoint(args: argparse.Namespace, tier: str | None = None) -> Endpoint | None:
+    fields = ("base_url", "model", "api", "effort", "provider")
+    overrides = {name: getattr(args, f"{tier}_{name}", None) for name in fields} if tier else {}
+    opts = {name: overrides.get(name) or getattr(args, name) for name in fields}
+    if not (args.live or any(opts[name] for name in ("provider", "base_url", "model"))):
+        return None
+    return resolve_endpoint("rubric-judge", opts["base_url"], opts["model"], opts["api"], opts["effort"],
+                            flag_provider=opts["provider"], flag_max_rps=args.max_rps)
+
+
+def _endpoint_scorer(pack: dict, endpoint: Endpoint | None):
+    if endpoint is None:
+        return None
+    if endpoint.api == "chat-completions":
+        raise ValueError("Decision Packs require native decision probabilities, not chat-completions labels")
+    limiter = BatchRateLimiter(max_rps=endpoint.max_rps)
+
+    def score(record: dict) -> dict:
+        state = record["state"]
+        controls = {}
+        if endpoint.api == "decisions" and isinstance(state, dict) and "image_references" in state:
+            controls["input_json"] = state
+        prediction = evaluate_one(endpoint.base_url, endpoint.model, pack["questions"], state,
+                                  limiter=limiter, **endpoint.request_options(), **controls)
+        # The legacy client uses 0 for omitted base usage, so a zero here is not verified.
+        usage = prediction.get("usage")
+        if isinstance(usage, dict):
+            for key in ("input_tokens", "output_tokens"):
+                if usage.get(key) == 0:
+                    del usage[key]
+        return prediction
+
+    return score
+
+
+def _pack_validate(args: argparse.Namespace) -> int:
+    packs = _load_packs(args.packs)
+    _print_report({"valid": True, "packs": [pack["pack_id"] for pack in packs]})
+    return 0
+
+
+def _pack_eval(args: argparse.Namespace) -> int:
+    from .packs import enforce_privacy, evaluate_pack, pack_fixtures
+
+    packs = _load_packs(args.packs)
+    endpoint = _endpoint(args)
+    base_url = endpoint.base_url if endpoint else None
+    if endpoint:
+        for pack in packs:
+            enforce_privacy(pack, pack_fixtures(pack), base_url)
+    reports = [evaluate_pack(pack, scorer=_endpoint_scorer(pack, endpoint), base_url=base_url) for pack in packs]
+    passed = all(report["passed"] for report in reports)
+    _print_report({"passed": passed, "packs": reports})
+    return int(not passed)
+
+
+def _cascade(args: argparse.Namespace) -> int:
+    from .cascade import run_cascade
+    from .packs import load_pack, pack_fixtures
+
+    pack = load_pack(args.pack)
+    records = _read_decision_rows(args.input_jsonl) if args.input_jsonl else pack_fixtures(pack)
+    first, second = _endpoint(args, "tier1"), _endpoint(args, "tier2")
+    report = run_cascade(
+        pack, records, mode=args.mode, negative_sample_rate=args.negative_sample_rate, seed=args.seed,
+        tier1=_endpoint_scorer(pack, first), tier2=_endpoint_scorer(pack, second),
+        tier1_base_url=first.base_url if first else None, tier2_base_url=second.base_url if second else None,
+        prices=read_json(args.prices) if args.prices else None,
+    )
+    _print_report(report)
+    return 0
+
+
+def _export_outcomes(args: argparse.Namespace) -> int:
+    from .cascade import export_outcomes
+
+    _print_report(export_outcomes(
+        ledgers=args.ledger, reviews=args.review, decisions=args.decisions, output=args.output,
+        snapshot=args.snapshot, since=args.since, privacy_scope=args.privacy_scope,
+    ))
+    return 0
+
+
+def _live_options(parser: argparse.ArgumentParser, tier: str | None = None) -> None:
+    prefix = f"{tier}-" if tier else ""
+    if not tier:
+        parser.add_argument("--live", action="store_true", help="use configured endpoints instead of offline replay")
+        parser.add_argument("--max-rps", type=float, default=argparse.SUPPRESS,
+                            help="endpoint rate limit (0 disables pacing)")
+    for name, help_text in (("provider", "decision provider shortcut"), ("base-url", "decision endpoint base URL"),
+                            ("model", "endpoint model identifier"), ("api", "wire API"),
+                            ("effort", "endpoint reasoning effort")):
+        parser.add_argument(f"--{prefix}{name}", default=argparse.SUPPRESS, help=help_text,
+                            choices=SUPPORTED_APIS if name == "api" else None)
+
+
+def _register_evaluated_commands(decide: argparse.ArgumentParser) -> None:
+    commands = decide.add_subparsers(dest="command")
+    pack = commands.add_parser("pack", help="validate and evaluate Decision Packs")
+    pack_commands = pack.add_subparsers(dest="pack_command", required=True)
+    validate = pack_commands.add_parser("validate", help="validate portable pack schemas offline")
+    evaluate = pack_commands.add_parser("eval", help="evaluate fixtures using offline replay by default")
+    for parser in (validate, evaluate):
+        parser.add_argument("packs", nargs="*", metavar="PACK", help="pack ID or JSON path (default: all bundled packs)")
+    validate.set_defaults(func=_pack_validate)
+    evaluate.set_defaults(func=_pack_eval)
+    _live_options(evaluate)
+
+    cascade = commands.add_parser("cascade", help="run an advisory cascade or matched dual-run shadow")
+    cascade.add_argument("pack", help="pack ID or JSON path")
+    cascade.add_argument("--input-jsonl", type=Path, default=argparse.SUPPRESS,
+                         help="records with id, state, and offline tier1/tier2 answers (default: pack fixtures)")
+    cascade.add_argument("--mode", choices=("adaptive", "shadow"), default="adaptive")
+    cascade.add_argument("--negative-sample-rate", type=float, default=0.05,
+                         help="fraction of deep auto-rejects to audit per stratum (default: 0.05)")
+    cascade.add_argument("--seed", type=int, required=True, help="reproducible negative audit seed")
+    cascade.add_argument("--prices", type=Path, help="JSON per-tier USD-per-million-token price table")
+    _live_options(cascade)
+    _live_options(cascade, "tier1")
+    _live_options(cascade, "tier2")
+    cascade.set_defaults(func=_cascade)
+
+    export = commands.add_parser("export-outcomes", help="export local outcomes and reflection evidence")
+    export.add_argument("--ledger", type=Path, action="append", default=[], help="GDD delivery ledger (repeatable)")
+    export.add_argument("--review", type=Path, action="append", default=[], help="review receipt (repeatable)")
+    export.add_argument("--decisions", type=Path, action="append", default=[], help="decisions.jsonl (repeatable)")
+    export.add_argument("--output", type=Path, required=True, help="output JSONL path")
+    export.add_argument("--snapshot", type=Path, help="output reflection snapshot JSON path")
+    export.add_argument("--since", type=Path, help="prior snapshot to omit already exported evidence (same scope for cloud-safe export)")
+    export.add_argument("--privacy-scope", choices=("local_only", "cloud_safe"), default="local_only",
+                        help="include all evidence locally, or only explicitly cloud-safe records")
+    export.set_defaults(func=_export_outcomes)
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -306,3 +479,4 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     probe.add_argument("--dry-run", action="store_true",
                        help="with --check, validate configuration offline (the default)")
     decide.set_defaults(func=_decide)
+    _register_evaluated_commands(decide)

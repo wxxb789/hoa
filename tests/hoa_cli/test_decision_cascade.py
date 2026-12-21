@@ -1,0 +1,293 @@
+import hashlib
+import json
+from copy import deepcopy
+from threading import Barrier
+
+import pytest
+
+from hoa_cli.cli import main
+from hoa_cli.decisions import client
+from hoa_cli.decisions.cascade import run_cascade
+from hoa_cli.decisions.packs import load_pack, pack_fixtures
+from hoa_cli.io import read_jsonl, write_jsonl
+
+
+@pytest.fixture
+def runtime_pack():
+    return load_pack("runtime-triage")
+
+
+def _record(pack, ident, *, positive=True):
+    fixture = pack["positive_fixtures"][0] if positive else pack["hard_negative_fixtures"][0]
+    row = deepcopy(fixture)
+    row["id"] = ident
+    row["tier1"] = deepcopy(row["tier2"])
+    return row
+
+
+def _make_uncertain(pack, prediction):
+    answer = prediction["answers"][pack["routing_question"]]
+    answer.update(probability=0.51, value=True)
+
+
+def test_adaptive_routes_ood_uncertainty_and_audited_disagreement_to_abstain(runtime_pack):
+    pack = runtime_pack
+    clear = _record(pack, "clear")
+    rare = _record(pack, "rare")
+    rare["rare_class"] = True
+    low = _record(pack, "low-confidence")
+    _make_uncertain(pack, low["tier1"])
+    _make_uncertain(pack, low["tier2"])
+    ood = {**_record(pack, "ood"), "ood": True}
+    predicted_ood = _record(pack, "predicted-ood")
+    predicted_ood["tier1"]["ood"] = True
+    conflict = _record(pack, "negative-conflict", positive=False)
+    conflict["tier2"] = deepcopy(clear["tier2"])
+    uncertain_audit = _record(pack, "uncertain-audit", positive=False)
+    _make_uncertain(pack, uncertain_audit["tier2"])
+    refused = _record(pack, "refused")
+    refused["tier1"]["answers"][pack["routing_question"]] = {"type": "refusal", "value": None}
+    seen = []
+
+    def second(record):
+        seen.append(record["id"])
+        return record["tier2"]
+
+    report = run_cascade(pack, [clear, rare, low, ood, predicted_ood, conflict, uncertain_audit, refused], seed=7,
+                         negative_sample_rate=1, tier2=second)
+    routes = {row["id"]: row["route"] for row in report["rows"]}
+    assert routes == {
+        "clear": "auto_admit", "rare": "auto_admit", "refused": "auto_admit",
+        "low-confidence": "abstain", "ood": "abstain", "predicted-ood": "abstain",
+        "negative-conflict": "abstain", "uncertain-audit": "abstain",
+    }
+    assert set(report["abstain_queue"]) == {"low-confidence", "ood", "predicted-ood", "negative-conflict", "uncertain-audit"}
+    assert set(seen) == set(routes) - {"clear"}
+    assert report["negative_audit"]["sampled_contradiction_rate"] == 1.0
+
+
+@pytest.mark.parametrize(("seed", "rate", "invalid"), [(5, 0, "rate"), (None, 0.05, "seed")])
+def test_negative_sampling_refuses_zero_rate_and_missing_seed(runtime_pack, seed, rate, invalid):
+    with pytest.raises(ValueError, match=invalid):
+        run_cascade(runtime_pack, pack_fixtures(runtime_pack), seed=seed, negative_sample_rate=rate)
+
+
+def test_negative_audit_seed_is_reproducible_and_stratified(runtime_pack):
+    rows = [
+        {**_record(runtime_pack, f"{kind}-{i}", positive=False), "stratum": kind}
+        for kind in ("timeout", "setup") for i in range(5)
+    ]
+    evaluated = []
+
+    def audit(record):
+        evaluated.append(record["id"])
+        return record["tier2"]
+
+    def selected(records, seed):
+        return run_cascade(runtime_pack, records, seed=seed, negative_sample_rate=0.4, tier2=audit)[
+            "negative_audit"
+        ]["selected_ids"]
+
+    first = selected(rows, 42)
+    assert set(evaluated) == set(first)
+    assert first == selected(list(reversed(rows)), 42)
+    assert sum(i.startswith("timeout-") for i in first) == 2
+    assert sum(i.startswith("setup-") for i in first) == 2
+    assert any(selected(rows, seed) != first for seed in range(43, 47))
+
+
+def test_shadow_scores_both_tiers_on_matched_items_concurrently(runtime_pack):
+    pack = runtime_pack
+    positive = _record(pack, "match-positive")
+    negative = _record(pack, "match-negative", positive=False)
+    conflict = _record(pack, "conflict", positive=False)
+    conflict["tier1"] = deepcopy(positive["tier1"])
+    rows = [positive, negative, conflict]
+    barriers = {row["id"]: Barrier(2, timeout=2) for row in rows}
+    for row in rows:
+        row["tier1"].update(usage={"input_tokens": 100, "output_tokens": 10}, elapsed_ms=10)
+        row["tier2"].update(usage={"input_tokens": 200, "output_tokens": 20}, elapsed_ms=30)
+
+    def score(tier):
+        def evaluate(record):
+            barriers[record["id"]].wait()
+            return record[tier]
+
+        return evaluate
+
+    report = run_cascade(
+        pack, rows, mode="shadow", seed=42, negative_sample_rate=1, tier1=score("tier1"), tier2=score("tier2"),
+        prices={"tier1": {"input_usd_per_million": 1, "output_usd_per_million": 2},
+                "tier2": {"input_usd_per_million": 5, "output_usd_per_million": 10}},
+    )
+    shadow = report["shadow"]
+    metrics = shadow["metrics"]
+    assert metrics["tier1_only"]["precision"] == 0.5
+    assert metrics["tier2_only"]["precision"] == 1.0
+    assert metrics["tier2_only"]["recall"] == metrics["tier1_only"]["recall"] == 1.0
+    assert shadow["agreement_rate"] == pytest.approx(2 / 3)
+    assert shadow["buckets"]["positive_negative"] == 1
+    assert shadow["latency"]["adaptive_minus_full_dual_pass_ms"] == -10
+    assert report["cost"]["full_dual_pass"]["usd"] == pytest.approx(0.00396)
+    assert report["cost"]["adaptive"]["usd"] == pytest.approx(0.00156)
+    assert report["cost"]["usd_saved_vs_full_dual_pass"] == pytest.approx(0.0024)
+    assert report["cost"]["tokens_saved_vs_full_dual_pass"] == 440
+    assert "conflict" in report["abstain_queue"]
+
+
+@pytest.mark.parametrize("mode", ["adaptive", "shadow"])
+def test_missing_prices_never_become_zero_in_cost_attribution(runtime_pack, capsys, mode):
+    assert main(["decide", "cascade", runtime_pack["pack_id"], "--mode", mode, "--seed", "0"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    costs = report["cost"]
+    assert costs["actual"]["usd"] is None
+    assert costs["full_dual_pass"]["usd"] is None
+    assert costs["execution"]["unknown_cost_calls"] > 0
+
+
+def test_cache_input_is_priced_as_a_subset_not_an_additional_input(runtime_pack):
+    row = _record(runtime_pack, "cached")
+    row["tier1"]["usage"] = {"input_tokens": 100, "output_tokens": 10, "cached_tokens": 60, "cache_write_tokens": 20}
+    price = {"input_usd_per_million": 4, "output_usd_per_million": 8,
+             "cached_input_usd_per_million": 1, "cache_write_usd_per_million": 5}
+    report = run_cascade(runtime_pack, [row], seed=0, prices={"tier1": price})
+    assert report["cost"]["execution"]["usd"] == pytest.approx(0.00032)
+    assert report["cost"]["execution"]["tokens"] == 110
+    del price["cached_input_usd_per_million"]
+    report = run_cascade(runtime_pack, [row], seed=0, prices={"tier1": price})
+    assert report["cost"]["execution"]["usd"] is None
+
+
+def test_cascade_rejects_validly_shaped_but_uncalibrated_pack(runtime_pack):
+    runtime_pack["calibration"]["expected_ece_max"] = 0.00001
+    with pytest.raises(ValueError, match="calibration"):
+        run_cascade(runtime_pack, pack_fixtures(runtime_pack), seed=0)
+
+
+def test_callable_with_no_endpoint_provenance_cannot_receive_a_private_pack():
+    pack = load_pack("personal-preferences")
+
+    def forbidden(record):
+        pytest.fail("private batch called a scorer with no trusted endpoint")
+
+    with pytest.raises(ValueError, match="local_only"):
+        run_cascade(pack, pack_fixtures(pack), mode="shadow", seed=0, tier1=forbidden)
+
+
+def test_live_cascade_preflights_cloud_shadow_before_either_tier(runtime_pack, tmp_path, capsys, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("private batch started an HTTP request")
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("HOA_RUBRIC_JUDGE_API_KEY", "fixture-key")
+    monkeypatch.setattr(client, "urlopen", forbidden)
+    rows = [_record(runtime_pack, "public"), _record(runtime_pack, "private")]
+    rows[1]["privacy_scope"] = "local_only"
+    path = tmp_path / "inputs.jsonl"
+    write_jsonl(path, rows)
+    assert main([
+        "decide", "cascade", runtime_pack["pack_id"], "--mode", "shadow", "--seed", "42", "--input-jsonl", str(path),
+        "--tier1-base-url", "http://localhost:9000", "--tier1-model", "fixture-fast",
+        "--tier2-base-url", "https://decisions.example.org", "--tier2-model", "fixture-slow",
+    ]) == 2
+    assert "local_only" in capsys.readouterr().err
+
+
+def test_outcome_export_normalizes_real_sources_and_incremental_snapshots(tmp_path, capsys):
+    ledger, review, decisions = (tmp_path / filename for filename in ("delivery.tsv", "review.json", "decisions.jsonl"))
+    output = tmp_path / "outcomes.jsonl"
+    snapshot = tmp_path / "snapshot.json"
+    next_snapshot = tmp_path / "next-snapshot.json"
+    private_text = "raw private evidence"
+    report_text = f"This review includes {private_text}."
+    ledger.write_text(
+        "ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\t"
+        "next_action\tnote\n"
+        f"2026-01-01T00:00:00+00:00\texample-repo\t0001\tblocked\t{'b' * 40}\t{'a' * 40}\t-\tfail\t-\t-\t-\t-\t"
+        f"{private_text}\n",
+        encoding="utf-8",
+    )
+    review.write_text(json.dumps({
+        "privacy_scope": "cloud_safe", "pr": 7,
+        "code_review": {"status": "completed", "has_any_findings": True, "commit_sha": "a" * 40,
+                        "report": report_text, "provider": "fixture-provider", "model": "fixture-model",
+                        "report_sha256": hashlib.sha256(report_text.encode()).hexdigest()},
+    }), encoding="utf-8")
+    feedback = {"id": "example-finding", "decision": "rolled_back", "date": "2026-01-01", "reason": private_text,
+                "evidence_hash": "a" * 64}
+    write_jsonl(decisions, [feedback])
+    command = ["decide", "export-outcomes", "--ledger", str(ledger), "--review", str(review),
+               "--decisions", str(decisions), "--output", str(output)]
+    assert main([*command, "--snapshot", str(snapshot)]) == 0
+    capsys.readouterr()
+    data = json.loads(snapshot.read_text(encoding="utf-8"))
+    assert len(read_jsonl(output)) == len(data["records"]) == len(data["evidence_ids"]) == 3
+    assert data["coverage_manifest"]["sources"]
+    assert any(row["source"] == "machine-review" and row["evidence"]["has_any_findings"] for row in data["records"])
+    assert data["recommendations"] and all(row["weakens_gate"] is False for row in data["recommendations"])
+    snapshot_lines = snapshot.read_text(encoding="utf-8").splitlines()
+    for row in data["records"]:
+        assert row["locator"]["file"] == snapshot.name
+        assert json.loads(snapshot_lines[row["locator"]["line"] - 1].rstrip(",")) == row
+    assert private_text not in output.read_text(encoding="utf-8")
+    assert private_text not in snapshot.read_text(encoding="utf-8")
+
+    write_jsonl(decisions, [feedback, {**feedback, "decision": "done", "date": "2026-01-02"}])
+    assert main([*command, "--snapshot", str(next_snapshot), "--since", str(snapshot)]) == 0
+    capsys.readouterr()
+    incremental = json.loads(next_snapshot.read_text(encoding="utf-8"))
+    assert len(incremental["records"]) == 1
+    assert len(read_jsonl(output)) == len(incremental["evidence_ids"]) == 4
+
+    assert main([*command, "--privacy-scope", "cloud_safe"]) == 0
+    cloud_rows = read_jsonl(output)
+    assert len(cloud_rows) == 1
+    assert cloud_rows[0]["privacy_scope"] == "cloud_safe"
+
+
+def test_outcome_export_refuses_to_overwrite_source_feedback(tmp_path):
+    source = tmp_path / "decisions.jsonl"
+    write_jsonl(source, [{"id": "example-finding", "decision": "deferred", "date": "2026-01-01"}])
+    original = source.read_bytes()
+    assert main(["decide", "export-outcomes", "--decisions", str(source), "--output", str(source)]) == 2
+    assert source.read_bytes() == original
+
+
+def test_cloud_cursor_cannot_export_a_reclassified_or_duplicate_outcome(tmp_path, capsys):
+    source, output, prior, later = (
+        tmp_path / name for name in ("decisions.jsonl", "outcomes.jsonl", "prior.json", "later.json")
+    )
+    event = {"id": "example-finding", "decision": "deferred", "privacy_scope": "cloud_safe"}
+    write_jsonl(source, [event])
+    command = ["decide", "export-outcomes", "--decisions", str(source), "--output", str(output)]
+    cloud = [*command, "--privacy-scope", "cloud_safe"]
+    assert main([*cloud, "--snapshot", str(prior)]) == 0
+    origin = read_jsonl(output)[0]["origin_fingerprint"]
+    with_duplicate = [event, {**event, "privacy_scope": "local_only"}]
+    write_jsonl(source, with_duplicate)
+    assert main([*cloud, "--snapshot", str(later), "--since", str(prior)]) == 0
+    assert read_jsonl(output) == []
+    assert json.loads(later.read_text(encoding="utf-8"))["evidence_ids"] == []
+
+    assert main([*command, "--snapshot", str(later)]) == 0
+    rows = read_jsonl(output)
+    assert [row["origin_fingerprint"] for row in rows] == [origin]
+    assert rows[0]["privacy_scope"] == "local_only"
+    assert main([*cloud, "--snapshot", str(prior), "--since", str(later)]) == 2
+    assert "requires a cloud_safe snapshot" in capsys.readouterr().err
+    assert main([*command, "--snapshot", str(later), "--since", str(later)]) == 2
+    assert "must not alias" in capsys.readouterr().err
+
+
+def test_outcome_export_reads_machine_review_marker_and_pr_check_receipt(tmp_path):
+    marker, merge, output = (tmp_path / name for name in ("review.txt", "merge.json", "outcomes.jsonl"))
+    marker.write_text('[review] <!-- machine-review-state:v1 {"code_review":{"status":"completed",'
+                      '"has_any_findings":false}} -->', encoding="utf-8")
+    merge.write_text(json.dumps({"pr": "12", "verdict": "BLOCKED", "gates": {"pass": False, "rc": 1}}),
+                     encoding="utf-8")
+    assert main(["decide", "export-outcomes", "--review", str(marker), "--review", str(merge),
+                 "--output", str(output)]) == 0
+    rows = {row["source"]: row for row in read_jsonl(output)}
+    assert rows["machine-review"]["evidence"] == {"status": "completed", "has_any_findings": False}
+    assert rows["pr-merge-check"]["evidence"]["pr"] == 12
+    assert rows["pr-merge-check"]["recommendation"]["weakens_gate"] is False
