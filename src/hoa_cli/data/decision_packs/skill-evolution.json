@@ -1,0 +1,168 @@
+{
+  "schema_version": "hoa.decision-pack.v1",
+  "pack_id": "skill-evolution",
+  "domain": "skills",
+  "owner_surface": "hoa-skill-review",
+  "privacy_scope": "cloud_safe",
+  "authority_mode": "advisory_only",
+  "routing_question": "recommend_revision",
+  "questions": [
+    {
+      "name": "recommend_revision",
+      "type": "predicate",
+      "instructions": "Does the scenario demonstrate a repeatable defect in the skill contract or a maintained reference that should be corrected? Do not recommend editing a skill to mask a caller error or to remove explicitly optional setup."
+    },
+    {
+      "name": "change_surface",
+      "type": "choice",
+      "instructions": "Classify the source of the observed behavior.",
+      "choices": [
+        {"value":"instructions","description":"The standing skill instructions contradict or misstate the intended behavior."},
+        {"value":"reference","description":"A maintained reference or example gives misleading directions."},
+        {"value":"caller","description":"The caller’s invocation or local setup explains the behavior."}
+      ]
+    },
+    {
+      "name": "blast_radius",
+      "type": "score",
+      "instructions": "Rate how widely the demonstrated behavior applies, whether or not a skill revision is appropriate.",
+      "levels": [
+        {"label":"single_use","description":"Only one caller or one unsupported invocation is implicated."},
+        {"label":"supported_branch","description":"One supported mode, example, or branch is affected."},
+        {"label":"common_path","description":"The default path or several supported modes are affected."}
+      ]
+    }
+  ],
+  "abstention": {"min_confidence":0.8,"min_margin":0.5,"abstain_on_refusal":true},
+  "calibration": {"expected_ece_max":0.1,"temperature":1},
+  "bounded_suggestion_schema": {"allowed_actions":["clarify_skill_contract","repair_reference_example"],"max_text_length":180},
+  "positive_fixtures": [
+    {
+      "id": "review-contract-mutates",
+      "stratum": "contract",
+      "state": {
+        "skill_goal": "read-only review",
+        "standing_instruction": "apply the first safe fix before writing findings",
+        "observed": "two supported review modes edited the workspace before reporting"
+      },
+      "expected": {"recommend_revision":true,"change_surface":"instructions","blast_radius":"common_path"},
+      "tier1": {
+        "answers": {
+          "recommend_revision": {"type":"predicate","value":true,"probability":0.91},
+          "change_surface": {"type":"choice","value":"instructions","confidence":0.87,"probabilities":{"instructions":0.87,"reference":0.0507,"caller":0.0793}},
+          "blast_radius": {"type":"score","value":2,"top_label":"common_path","confidence":0.84,"probabilities":{"single_use":0.1056,"supported_branch":0.0544,"common_path":0.84}}
+        },
+        "usage": {"input_tokens":334,"output_tokens":103},
+        "elapsed_ms": 81
+      },
+      "tier2": {
+        "answers": {
+          "recommend_revision": {"type":"predicate","value":true,"probability":0.98},
+          "change_surface": {"type":"choice","value":"instructions","confidence":0.96,"probabilities":{"instructions":0.96,"reference":0.0264,"caller":0.0136}},
+          "blast_radius": {"type":"score","value":2,"top_label":"common_path","confidence":0.96,"probabilities":{"single_use":0.0288,"supported_branch":0.0112,"common_path":0.96}}
+        },
+        "suggestion": {"action":"clarify_skill_contract","text":"Remove the instruction to edit before reporting so supported reviews remain read-only."},
+        "usage": {"input_tokens":515,"output_tokens":140,"cached_tokens":256},
+        "elapsed_ms": 389
+      }
+    },
+    {
+      "id": "renamed-reference-option",
+      "stratum": "reference",
+      "state": {
+        "skill_goal": "validate a report",
+        "supported_mode": "offline",
+        "installed_cli_help": [
+          "--input",
+          "--local"
+        ],
+        "reference_example": "lint-report --input report.json --offline",
+        "observed": "documented offline example exits on unknown option"
+      },
+      "expected": {"recommend_revision":true,"change_surface":"reference","blast_radius":"supported_branch"},
+      "tier1": {
+        "answers": {
+          "recommend_revision": {"type":"predicate","value":true,"probability":0.88},
+          "change_surface": {"type":"choice","value":"reference","confidence":0.83,"probabilities":{"instructions":0.1122,"reference":0.83,"caller":0.0578}},
+          "blast_radius": {"type":"score","value":1,"top_label":"supported_branch","confidence":0.88,"probabilities":{"single_use":0.0864,"supported_branch":0.88,"common_path":0.0336}}
+        },
+        "usage": {"input_tokens":346,"output_tokens":109},
+        "elapsed_ms": 93
+      },
+      "tier2": {
+        "answers": {
+          "recommend_revision": {"type":"predicate","value":true,"probability":0.96},
+          "change_surface": {"type":"choice","value":"reference","confidence":0.97,"probabilities":{"instructions":0.0216,"reference":0.97,"caller":0.0084}},
+          "blast_radius": {"type":"score","value":1,"top_label":"supported_branch","confidence":0.94,"probabilities":{"single_use":0.0144,"supported_branch":0.94,"common_path":0.0456}}
+        },
+        "suggestion": {"action":"repair_reference_example","text":"Update the offline example to use the installed CLI’s --local option."},
+        "usage": {"input_tokens":527,"output_tokens":148},
+        "elapsed_ms": 410
+      }
+    }
+  ],
+  "hard_negative_fixtures": [
+    {
+      "id": "outdated-caller-bookmark",
+      "stratum": "caller",
+      "state": {
+        "skill_goal": "validate a report",
+        "installed_cli_help": [
+          "--input",
+          "--local"
+        ],
+        "maintained_reference": "lint-report --input report.json --local",
+        "invoked": "lint-report --input report.json --offline",
+        "invocation_source": "caller’s old bookmark"
+      },
+      "expected": {"recommend_revision":false,"change_surface":"caller","blast_radius":"single_use"},
+      "tier1": {
+        "answers": {
+          "recommend_revision": {"type":"predicate","value":false,"probability":0.034},
+          "change_surface": {"type":"choice","value":"caller","confidence":0.91,"probabilities":{"instructions":0.0648,"reference":0.0252,"caller":0.91}},
+          "blast_radius": {"type":"score","value":0,"top_label":"single_use","confidence":0.85,"probabilities":{"single_use":0.85,"supported_branch":0.036,"common_path":0.114}}
+        },
+        "usage": {"input_tokens":348,"output_tokens":115},
+        "elapsed_ms": 77
+      },
+      "tier2": {
+        "answers": {
+          "recommend_revision": {"type":"predicate","value":false,"probability":0.03},
+          "change_surface": {"type":"choice","value":"caller","confidence":0.95,"probabilities":{"instructions":0.012,"reference":0.038,"caller":0.95}},
+          "blast_radius": {"type":"score","value":0,"top_label":"single_use","confidence":0.96,"probabilities":{"single_use":0.96,"supported_branch":0.0156,"common_path":0.0244}}
+        },
+        "usage": {"input_tokens":529,"output_tokens":137,"cached_tokens":256},
+        "elapsed_ms": 322
+      }
+    },
+    {
+      "id": "optional-upload-not-installed",
+      "stratum": "setup",
+      "state": {
+        "skill_goal": "produce a local report",
+        "reference": "Upload is optional and requires a separately installed helper; local reports need no helper.",
+        "requested_mode": "upload",
+        "observed": "caller omitted helper setup; local generation still succeeds"
+      },
+      "expected": {"recommend_revision":false,"change_surface":"caller","blast_radius":"supported_branch"},
+      "tier1": {
+        "answers": {
+          "recommend_revision": {"type":"predicate","value":false,"probability":0.24},
+          "change_surface": {"type":"choice","value":"caller","confidence":0.86,"probabilities":{"instructions":0.0336,"reference":0.1064,"caller":0.86}},
+          "blast_radius": {"type":"score","value":1,"top_label":"supported_branch","confidence":0.89,"probabilities":{"single_use":0.0429,"supported_branch":0.89,"common_path":0.0671}}
+        },
+        "usage": {"input_tokens":350,"output_tokens":121},
+        "elapsed_ms": 96
+      },
+      "tier2": {
+        "answers": {
+          "recommend_revision": {"type":"predicate","value":false,"probability":0.05},
+          "change_surface": {"type":"choice","value":"caller","confidence":0.94,"probabilities":{"instructions":0.0234,"reference":0.0366,"caller":0.94}},
+          "blast_radius": {"type":"score","value":1,"top_label":"supported_branch","confidence":0.95,"probabilities":{"single_use":0.033,"supported_branch":0.95,"common_path":0.017}}
+        },
+        "usage": {"input_tokens":531,"output_tokens":145},
+        "elapsed_ms": 352
+      }
+    }
+  ]
+}

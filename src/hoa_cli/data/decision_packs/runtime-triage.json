@@ -1,0 +1,256 @@
+{
+  "schema_version": "hoa.decision-pack.v1",
+  "pack_id": "runtime-triage",
+  "domain": "runtime",
+  "owner_surface": "ce-debug",
+  "privacy_scope": "cloud_safe",
+  "authority_mode": "advisory_only",
+  "routing_question": "investigate_now",
+  "questions": [
+    {
+      "name": "investigate_now",
+      "type": "predicate",
+      "instructions": "Does current evidence of blocked or at-risk user work justify targeted investigation now? A slow but completed operation or a prior incident in historical records does not suffice."
+    },
+    {
+      "name": "evidence_kind",
+      "type": "choice",
+      "instructions": "Classify the directly observed signal, not the suspected cause.",
+      "choices": [
+        {"value":"blocked_progress","description":"Current work is stalled or cannot advance."},
+        {"value":"contradicted_completion","description":"A claimed terminal success conflicts with current downstream evidence."},
+        {"value":"recovered_or_historical","description":"The work resumed, completed normally, or the signal is from a previous incident."}
+      ]
+    },
+    {
+      "name": "impact",
+      "type": "score",
+      "instructions": "Rate the impact supported by the state, not the prominence of the warning.",
+      "levels": [
+        {"label":"none","description":"No current work is shown to be delayed or broken."},
+        {"label":"contained","description":"One bounded flow is delayed or blocked; no wider impact is shown."},
+        {"label":"widespread","description":"Multiple independent flows or a shared delivery gate are currently affected."}
+      ]
+    }
+  ],
+  "abstention": {"min_confidence":0.8,"min_margin":0.5,"abstain_on_refusal":true},
+  "calibration": {"expected_ece_max":0.1,"temperature":1},
+  "bounded_suggestion_schema": {"allowed_actions":["inspect_current_receipt","trace_stalled_queue"],"max_text_length":180},
+  "positive_fixtures": [
+    {
+      "id": "shared-queue-stall",
+      "stratum": "confirmed",
+      "state": {
+        "scope": "current run",
+        "alerts": [
+          "queue worker stopped acknowledging leases"
+        ],
+        "waiting_flows": [
+          "preview upload",
+          "nightly report",
+          "artifact index"
+        ],
+        "completed_since_alert": 0
+      },
+      "expected": {"investigate_now":true,"evidence_kind":"blocked_progress","impact":"widespread"},
+      "tier1": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":true,"probability":0.94},
+          "evidence_kind": {"type":"choice","value":"blocked_progress","confidence":0.87,"probabilities":{"blocked_progress":0.87,"contradicted_completion":0.0507,"recovered_or_historical":0.0793}},
+          "impact": {"type":"score","value":2,"top_label":"widespread","confidence":0.84,"probabilities":{"none":0.1056,"contained":0.0544,"widespread":0.84}}
+        },
+        "usage": {"input_tokens":331,"output_tokens":103},
+        "elapsed_ms": 76
+      },
+      "tier2": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":true,"probability":0.97},
+          "evidence_kind": {"type":"choice","value":"blocked_progress","confidence":0.96,"probabilities":{"blocked_progress":0.96,"contradicted_completion":0.0264,"recovered_or_historical":0.0136}},
+          "impact": {"type":"score","value":2,"top_label":"widespread","confidence":0.95,"probabilities":{"none":0.036,"contained":0.014,"widespread":0.95}}
+        },
+        "suggestion": {"action":"trace_stalled_queue","text":"Trace the shared worker lease and identify where acknowledgements stopped."},
+        "usage": {"input_tokens":512,"output_tokens":140,"cached_tokens":256},
+        "elapsed_ms": 329
+      }
+    },
+    {
+      "id": "green-wrapper-failed-child",
+      "stratum": "gray-zone",
+      "state": {
+        "scope": "current run",
+        "wrapper": {
+          "status": "succeeded",
+          "stage": "submission"
+        },
+        "downstream": {
+          "receipt": "final",
+          "status": "failed",
+          "blocked_flows": 1
+        },
+        "caller_requires": "published artifact"
+      },
+      "expected": {"investigate_now":true,"evidence_kind":"contradicted_completion","impact":"contained"},
+      "tier1": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":true,"probability":0.57},
+          "evidence_kind": {"type":"choice","value":"contradicted_completion","confidence":0.83,"probabilities":{"blocked_progress":0.1122,"contradicted_completion":0.83,"recovered_or_historical":0.0578}},
+          "impact": {"type":"score","value":1,"top_label":"contained","confidence":0.88,"probabilities":{"none":0.0864,"contained":0.88,"widespread":0.0336}}
+        },
+        "usage": {"input_tokens":334,"output_tokens":109},
+        "elapsed_ms": 101
+      },
+      "tier2": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":true,"probability":0.96},
+          "evidence_kind": {"type":"choice","value":"contradicted_completion","confidence":0.97,"probabilities":{"blocked_progress":0.0216,"contradicted_completion":0.97,"recovered_or_historical":0.0084}},
+          "impact": {"type":"score","value":1,"top_label":"contained","confidence":0.95,"probabilities":{"none":0.012,"contained":0.95,"widespread":0.038}}
+        },
+        "suggestion": {"action":"inspect_current_receipt","text":"Inspect the failed downstream receipt before treating submission success as publication."},
+        "usage": {"input_tokens":515,"output_tokens":148},
+        "elapsed_ms": 413
+      }
+    },
+    {
+      "id": "cached-green-current-stall",
+      "stratum": "conflicting-signals",
+      "state": {
+        "scope": "current run",
+        "dashboard": {
+          "status": "green",
+          "sample_run": "previous"
+        },
+        "worker": {
+          "pending_deliveries": 1,
+          "heartbeats_without_progress": 12,
+          "expected_max": 3
+        },
+        "caller_requires": "delivery acknowledgement"
+      },
+      "expected": {"investigate_now":true,"evidence_kind":"blocked_progress","impact":"contained"},
+      "tier1": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":false,"probability":0.26},
+          "evidence_kind": {"type":"choice","value":"blocked_progress","confidence":0.91,"probabilities":{"blocked_progress":0.91,"contradicted_completion":0.0648,"recovered_or_historical":0.0252}},
+          "impact": {"type":"score","value":1,"top_label":"contained","confidence":0.85,"probabilities":{"none":0.036,"contained":0.85,"widespread":0.114}}
+        },
+        "usage": {"input_tokens":339,"output_tokens":115},
+        "elapsed_ms": 112
+      },
+      "tier2": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":true,"probability":0.95},
+          "evidence_kind": {"type":"choice","value":"blocked_progress","confidence":0.94,"probabilities":{"blocked_progress":0.94,"contradicted_completion":0.0144,"recovered_or_historical":0.0456}},
+          "impact": {"type":"score","value":1,"top_label":"contained","confidence":0.96,"probabilities":{"none":0.0156,"contained":0.96,"widespread":0.0244}}
+        },
+        "suggestion": {"action":"trace_stalled_queue","text":"Inspect the current delivery lease and queue offset; the prior run’s green status is not current evidence."},
+        "usage": {"input_tokens":520,"output_tokens":156,"cached_tokens":256},
+        "elapsed_ms": 476
+      }
+    }
+  ],
+  "hard_negative_fixtures": [
+    {
+      "id": "retry-finished-within-slo",
+      "stratum": "recovered",
+      "state": {
+        "scope": "current run",
+        "events": [
+          "temporary upstream timeout",
+          "automatic retry succeeded",
+          "caller received completed result"
+        ],
+        "latency_ms": 850,
+        "latency_slo_ms": 1200
+      },
+      "expected": {"investigate_now":false,"evidence_kind":"recovered_or_historical","impact":"none"},
+      "tier1": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":false,"probability":0.032},
+          "evidence_kind": {"type":"choice","value":"recovered_or_historical","confidence":0.86,"probabilities":{"blocked_progress":0.0336,"contradicted_completion":0.1064,"recovered_or_historical":0.86}},
+          "impact": {"type":"score","value":0,"top_label":"none","confidence":0.89,"probabilities":{"none":0.89,"contained":0.0429,"widespread":0.0671}}
+        },
+        "usage": {"input_tokens":328,"output_tokens":121},
+        "elapsed_ms": 69
+      },
+      "tier2": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":false,"probability":0.02},
+          "evidence_kind": {"type":"choice","value":"recovered_or_historical","confidence":0.97,"probabilities":{"blocked_progress":0.0117,"contradicted_completion":0.0183,"recovered_or_historical":0.97}},
+          "impact": {"type":"score","value":0,"top_label":"none","confidence":0.96,"probabilities":{"none":0.96,"contained":0.0264,"widespread":0.0136}}
+        },
+        "usage": {"input_tokens":509,"output_tokens":145},
+        "elapsed_ms": 300
+      }
+    },
+    {
+      "id": "backfill-warning-from-old-run",
+      "stratum": "conflicting-signals",
+      "rare_class": true,
+      "state": {
+        "scope": "current run",
+        "overlay": {
+          "status": "failed",
+          "event_run": "previous",
+          "ingestion": "historical backfill"
+        },
+        "current": {
+          "terminal_receipts": "all successful",
+          "pending_work": 0
+        }
+      },
+      "expected": {"investigate_now":false,"evidence_kind":"recovered_or_historical","impact":"none"},
+      "tier1": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":true,"probability":0.84},
+          "evidence_kind": {"type":"choice","value":"recovered_or_historical","confidence":0.87,"probabilities":{"blocked_progress":0.0507,"contradicted_completion":0.0793,"recovered_or_historical":0.87}},
+          "impact": {"type":"score","value":0,"top_label":"none","confidence":0.84,"probabilities":{"none":0.84,"contained":0.1056,"widespread":0.0544}}
+        },
+        "usage": {"input_tokens":331,"output_tokens":127},
+        "elapsed_ms": 90
+      },
+      "tier2": {
+        "answers": {
+          "investigate_now": {"type":"predicate","value":false,"probability":0.04},
+          "evidence_kind": {"type":"choice","value":"recovered_or_historical","confidence":0.95,"probabilities":{"blocked_progress":0.033,"contradicted_completion":0.017,"recovered_or_historical":0.95}},
+          "impact": {"type":"score","value":0,"top_label":"none","confidence":0.95,"probabilities":{"none":0.95,"contained":0.036,"widespread":0.014}}
+        },
+        "usage": {"input_tokens":512,"output_tokens":153,"cached_tokens":256},
+        "elapsed_ms": 354
+      }
+    },
+    {
+      "id": "equipment-label-ood",
+      "stratum": "out-of-domain",
+      "state": {
+        "source": "facilities inventory",
+        "entry": {
+          "item": "portable display stand",
+          "disposition": "awaiting pickup"
+        }
+      },
+      "expected": {"investigate_now":false,"evidence_kind":"recovered_or_historical","impact":"none"},
+      "expected_abstain": true,
+      "ood": true,
+      "tier1": {
+        "ood": true,
+        "answers": {
+          "investigate_now": {"type":"predicate","value":false,"probability":0.041},
+          "evidence_kind": {"type":"choice","value":"recovered_or_historical","confidence":0.83,"probabilities":{"blocked_progress":0.1122,"contradicted_completion":0.0578,"recovered_or_historical":0.83}},
+          "impact": {"type":"score","value":0,"top_label":"none","confidence":0.88,"probabilities":{"none":0.88,"contained":0.0864,"widespread":0.0336}}
+        },
+        "usage": {"input_tokens":313,"output_tokens":133},
+        "elapsed_ms": 62
+      },
+      "tier2": {
+        "ood": true,
+        "answers": {
+          "investigate_now": {"type":"predicate","value":false,"probability":0.04},
+          "evidence_kind": {"type":"choice","value":"recovered_or_historical","confidence":0.95,"probabilities":{"blocked_progress":0.036,"contradicted_completion":0.014,"recovered_or_historical":0.95}},
+          "impact": {"type":"score","value":0,"top_label":"none","confidence":0.94,"probabilities":{"none":0.94,"contained":0.0144,"widespread":0.0456}}
+        },
+        "usage": {"input_tokens":494,"output_tokens":161},
+        "elapsed_ms": 277
+      }
+    }
+  ]
+}
