@@ -73,6 +73,11 @@ def test_retrieve_abstains_on_out_of_domain_queries(tmp_path, capsys, query):
         "Run the next goal; never use gdd.",
         "Run the next goal instead of gdd.",
         "Run the next goal, but gdd must not be used.",
+        "Run the next goal, but gdd must never be used.",
+        "Use gdd to run the next goal, but gdd must never be used.",
+        "Run the next goal; gdd should never run.",
+        "Run the next goal; gdd should no longer run.",
+        "Run the next goal; gdd does not apply.",
         "Run the next goal; gdd should not be used.",
         "Run the next goal; gdd shall not be used.",
         "Run the next goal; gdd will not be used.",
@@ -97,11 +102,12 @@ def test_retrieve_vetoes_a_negated_skill_despite_positive_evidence(
 ):
     _skill(tmp_path, "gdd", "Run the next stage of a goal")
     args = ("retrieve", "--skills-dir", tmp_path, "--query")
-    assert _run(capsys, *args, "Run the next goal")["selected"] == [
+    assert _run(capsys, *args, "Use gdd to run the next goal")["selected"] == [
         {"kind": "skill", "id": "gdd"}
     ]
     for opts in ((), ("--explicit-skill", "gdd")):
         result = _run(capsys, *args, query, *opts)
+        assert result["status"] == "abstain"
         assert result["selected"] == []
         assert result["reason"] == "negated"
 
@@ -133,14 +139,30 @@ def test_retrieve_matches_an_authored_trigger_even_with_sparse_domain_overlap(
     assert result["selected"] == [{"kind": "skill", "id": "ledger-audit"}]
 
 
-def test_retrieve_requires_overlap_on_both_sides_for_one_domain_term(tmp_path, capsys):
-    _skill(tmp_path, "checkpoint", "Ledger")
+def test_retrieve_rejects_single_term_overlap_between_different_domains(
+    tmp_path, capsys
+):
+    _skill(tmp_path, "parquet-schema", "Validate parquet schemas.")
     args = ("retrieve", "--skills-dir", tmp_path, "--query")
-    assert _run(capsys, *args, "Ledger totals")["selected"] == [
-        {"kind": "skill", "id": "checkpoint"}
-    ]
-    result = _run(capsys, *args, "Ledger totals for treasury extracts")
+    result = _run(capsys, *args, "Validate a parquet floor.")
     assert result["status"] == "abstain"
+    assert result["selected"] == []
+    assert _run(capsys, *args, "Check schemas for parquet data.")["selected"] == [
+        {"kind": "skill", "id": "parquet-schema"}
+    ]
+
+
+def test_retrieve_requires_full_agreement_for_one_domain_term(tmp_path, capsys):
+    _skill(tmp_path, "validate-ledger", "Inspect the ledger.")
+    args = ("retrieve", "--skills-dir", tmp_path, "--query")
+    assert _run(capsys, *args, "Inspect the ledger.")["selected"] == [
+        {"kind": "skill", "id": "validate-ledger"}
+    ]
+    result = _run(capsys, *args, "Inspect the ledger totals.")
+    assert result["status"] == "abstain"
+    assert _run(capsys, *args, "Use validate-ledger for quarterly totals.")[
+        "selected"
+    ] == [{"kind": "skill", "id": "validate-ledger"}]
 
 
 def test_retrieve_hidden_requires_explicit_caller_choice(tmp_path, capsys):

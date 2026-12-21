@@ -14,8 +14,8 @@ require ``verified: true`` and a non-blank ``evidence_ref``; the ref is reported
 for selected incidents but never loaded.
 
 Automatic ranking requires a whole skill name or authored cue, two distinct
-shared domain words, or nonempty overlap covering at least half of both the
-candidate's and query's domain words. Generic action verbs are not domain words.
+shared domain words, or a single domain word when neither side has any other
+domain words. Generic action verbs are not domain words.
 Negated cues and hard negatives are excluded, even when other words match.
 At most one unambiguous winner of each kind is rendered. Explicit selection is
 manual: it selects by lexical package name regardless of implicit invocation
@@ -65,8 +65,9 @@ _NEGATED_MODALS = {
 }
 _CLAUSE = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead(?!\s+of\b))\b")
 _NEGATION = re.compile(
-    r"\b(?:(?:(?P<modal>must|should|shall|will|can|is|are|may)\s+)?not(?!\s+only\b)"
-    r"|no|never|avoid|skip|exclude|omit|without|rather than|instead of)\b"
+    r"\b(?:(?:(?P<modal>must|should|shall|will|can|may|is|are|be|do|does|did)\s+)?"
+    r"(?:not(?!\s+only\b)|never|no\s+longer)"
+    r"|no|avoid|skip|exclude|omit|without|rather than|instead of)\b"
 )
 _SKILL_NEGATION = re.compile(
     r"\b(?:not for|(?:do not|never) use(?: for| when)?)\b", re.IGNORECASE
@@ -437,11 +438,7 @@ def _matches_cue(candidate: _Candidate, query: _Lexical) -> bool:
 def _score(candidate: _Candidate, query: _Lexical) -> int:
     matched = len(candidate.words & query.words)
     whole_cue = _matches_cue(candidate, query)
-    if (
-        whole_cue
-        or matched >= 2
-        or (matched and 2 * matched >= max(len(candidate.words), len(query.words)))
-    ):
+    if whole_cue or matched >= 2 or (matched == 1 and candidate.words == query.words):
         return 2 * matched + 4 * whole_cue
     return 0
 
