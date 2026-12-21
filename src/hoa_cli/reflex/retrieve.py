@@ -13,8 +13,9 @@ eligible row of the same kind in scope withholds both rows. Incidents also
 require ``verified: true`` and a non-blank ``evidence_ref``; the ref is reported
 for selected incidents but never loaded.
 
-Automatic ranking requires a whole authored cue or overlap in distinct domain
-words. Two-word matches must cover at least half the query's domain words.
+Automatic ranking requires a whole skill name or authored cue, two distinct
+shared domain words, or nonempty overlap covering at least half of both the
+candidate's and query's domain words. Generic action verbs are not domain words.
 Negated cues and hard negatives are excluded, even when other words match.
 At most one unambiguous winner of each kind is rendered. Explicit selection is
 manual: it selects by lexical package name regardless of implicit invocation
@@ -53,9 +54,19 @@ from . import DEFAULT_MAX_TOKENS
 
 _WORDS = re.compile(r"[^\W_]+")
 _CONTRACTION = re.compile(r"\b(?:\w+n['’]t|cannot)\b")
+_NEGATED_MODALS = {
+    "aren't": "are not",
+    "can't": "can not",
+    "cannot": "can not",
+    "isn't": "is not",
+    "mustn't": "must not",
+    "shouldn't": "should not",
+    "won't": "will not",
+}
 _CLAUSE = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead(?!\s+of\b))\b")
 _NEGATION = re.compile(
-    r"\b(?:not(?!\s+only\b)|no|never|avoid|skip|exclude|omit|without|rather than|instead of)\b"
+    r"\b(?:(?:(?P<modal>must|should|shall|will|can|is|are|may)\s+)?not(?!\s+only\b)"
+    r"|no|never|avoid|skip|exclude|omit|without|rather than|instead of)\b"
 )
 _SKILL_NEGATION = re.compile(
     r"\b(?:not for|(?:do not|never) use(?: for| when)?)\b", re.IGNORECASE
@@ -105,12 +116,24 @@ def _singular(word: str) -> str:
     return word
 
 
-_NON_DOMAIN_WORDS = frozenset(map(_singular, STOP_WORDS)) | frozenset(
+_NON_CUE_WORDS = frozenset(map(_singular, STOP_WORDS)) | frozenset(
     """
     about above across after again along already around before below between both
     during even first here last next once previous stage still through until
     under unless where while without within beyond been being did had have
     could may might just some there these those yet
+    """.split()
+)
+_NON_DOMAIN_WORDS = _NON_CUE_WORDS | frozenset(
+    """
+    shall add apply audit build change check clean close compare create describe
+    design explain find fix generate get implement inspect list make open plan
+    read remove review run set show start test update validate verify write
+    adding applying auditing building changing checking cleaning closing comparing
+    creating describing designing explaining finding fixing generating getting
+    implementing inspecting listing making opening planning reading removing
+    reviewing running setting showing starting testing updating validating
+    verifying writing
     """.split()
 )
 
@@ -119,11 +142,11 @@ def _words(text: str) -> str:
     return " ".join(_singular(word) for word in _WORDS.findall(text.casefold()))
 
 
-def _keywords(words: str) -> frozenset[str]:
+def _keywords(
+    words: str, *, stop_words: frozenset[str] = _NON_DOMAIN_WORDS
+) -> frozenset[str]:
     return frozenset(
-        word
-        for word in words.split()
-        if len(word) > 1 and word not in _NON_DOMAIN_WORDS
+        word for word in words.split() if len(word) > 1 and word not in stop_words
     )
 
 
@@ -132,14 +155,20 @@ def _lexical(clauses: list[str]) -> _Lexical:
     return _Lexical(" " + " \n ".join(parts) + " ", _keywords(" ".join(parts)))
 
 
+def _expand_contraction(match: re.Match[str]) -> str:
+    return _NEGATED_MODALS.get(match[0].replace("’", "'"), "not")
+
+
 def _query_lexical(query: str) -> tuple[_Lexical, _Lexical, _Lexical]:
-    clauses = _CLAUSE.split(_CONTRACTION.sub(" not ", query.casefold()))
+    clauses = _CLAUSE.split(_CONTRACTION.sub(_expand_contraction, query.casefold()))
     positive = []
     negative = []
     for clause in clauses:
         negation = _NEGATION.search(clause)
         if negation is None:
             positive.append(clause)
+        elif negation["modal"] is not None:
+            negative.append(clause)
         else:
             positive.append(clause[: negation.start()])
             negative.append(clause[negation.end() :])
@@ -270,7 +299,11 @@ def _store_candidates(source: Path, request_scope: _Scope) -> Iterator[_Candidat
                 identifier,
                 hint,
                 _keywords(_words(" ".join(terms) if terms else hint)),
-                tuple(cue for term in terms if _keywords(cue := _words(term))),
+                tuple(
+                    cue
+                    for term in terms
+                    if _keywords(cue := _words(term), stop_words=_NON_CUE_WORDS)
+                ),
                 specificity,
                 _string_list(row.get("hard_negatives", []), f"{label}.hard_negatives"),
                 _string_list(row.get("conflicts_with", []), f"{label}.conflicts_with"),
@@ -325,7 +358,7 @@ def _skill_text(
             if index:  # Quoted prompts in trigger sections are authored cues.
                 for _, prompt in _QUOTED_CUE.findall(clause):
                     cue = _words(prompt)
-                    if len(_keywords(cue)) >= 2:
+                    if len(_keywords(cue, stop_words=_NON_CUE_WORDS)) >= 2:
                         cues.append(cue)
     for heading in ("Hard Negatives", "When Not to Use"):
         negatives.extend((section_body(body, heading) or "").splitlines())
@@ -404,13 +437,17 @@ def _matches_cue(candidate: _Candidate, query: _Lexical) -> bool:
 def _score(candidate: _Candidate, query: _Lexical) -> int:
     matched = len(candidate.words & query.words)
     whole_cue = _matches_cue(candidate, query)
-    if not whole_cue and (matched < 2 or (matched == 2 and len(query.words) > 4)):
-        return 0
-    return 2 * matched + 4 * whole_cue
+    if (
+        whole_cue
+        or matched >= 2
+        or (matched and 2 * matched >= max(len(candidate.words), len(query.words)))
+    ):
+        return 2 * matched + 4 * whole_cue
+    return 0
 
 
 def _matches_hard_negative(prompt: str, query: str, query_words: set[str]) -> bool:
-    prompt = _CONTRACTION.sub(" not ", prompt.casefold())
+    prompt = _CONTRACTION.sub(_expand_contraction, prompt.casefold())
     words = _words(prompt)
     terms = frozenset(words.split()) - {"a", "an", "the", "please"}
     # Allow extra query words, but don't treat a negated example as a positive one.

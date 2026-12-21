@@ -46,12 +46,15 @@ def _skill(root: Path, name: str, description: str, *, hidden: bool = False) -> 
         "Plan a wedding banquet",
         "Write a poem about a parquet floor",
         "How do I clean a parquet floor before waxing?",
+        "Validate a parquet floor before waxing.",
+        "Check the rust on patio furniture.",
         "What is the next stage of the Tour de France?",
         "Can you validate a parquet floor for waxing with a damp cloth?",
     ],
 )
-def test_retrieve_abstains_on_hard_negatives(tmp_path, capsys, query):
+def test_retrieve_abstains_on_out_of_domain_queries(tmp_path, capsys, query):
     _skill(tmp_path, "parquet-schema", "Validate parquet schemas before ingestion")
+    _skill(tmp_path, "rust-lint", "Check Rust macros for compiler lint warnings")
     _skill(tmp_path, "gdd", "Run the next stage of a goal through headless CLI")
     result = _run(capsys, "retrieve", "--query", query, "--skills-dir", tmp_path)
     assert result["status"] == "abstain"
@@ -69,12 +72,30 @@ def test_retrieve_abstains_on_hard_negatives(tmp_path, capsys, query):
         "Run the next goal; skip gdd.",
         "Run the next goal; never use gdd.",
         "Run the next goal instead of gdd.",
+        "Run the next goal, but gdd must not be used.",
+        "Run the next goal; gdd should not be used.",
+        "Run the next goal; gdd shall not be used.",
+        "Run the next goal; gdd will not be used.",
+        "Run the next goal; gdd can not be used.",
+        "Run the next goal; gdd is not to be used.",
+        "Run the next goal; gdd and others are not to be used.",
+        "Run the next goal; gdd may not be used.",
+        "Run the next goal; gdd cannot be used.",
+        "Run the next goal; gdd can’t be used.",
+        "Run the next goal; gdd shouldn't be used.",
+        "Run the next goal; gdd mustn't be used.",
+        "Run the next goal; gdd won't be used.",
+        "Run the next goal; gdd isn't allowed.",
+        "Run the next goal; gdd and others aren't allowed.",
+        "Run the next goal; no gdd.",
+        "Run the next goal, not gdd.",
+        "Run the next goal; avoid gdd.",
     ],
 )
 def test_retrieve_vetoes_a_negated_skill_despite_positive_evidence(
     tmp_path, capsys, query
 ):
-    _skill(tmp_path, "gdd", "Run the next stage of a goal through headless CLI")
+    _skill(tmp_path, "gdd", "Run the next stage of a goal")
     args = ("retrieve", "--skills-dir", tmp_path, "--query")
     assert _run(capsys, *args, "Run the next goal")["selected"] == [
         {"kind": "skill", "id": "gdd"}
@@ -97,6 +118,29 @@ def test_retrieve_vetoes_a_negated_authored_trigger(tmp_path, capsys):
     )
     assert result["selected"] == []
     assert result["reason"] == "negated"
+
+
+def test_retrieve_matches_an_authored_trigger_even_with_sparse_domain_overlap(
+    tmp_path, capsys
+):
+    skill = _skill(tmp_path, "ledger-audit", "Compare ledger migration snapshots")
+    with skill.open("a", encoding="utf-8") as stream:
+        stream.write('\n## Triggers\n\n- "read rollup"\n')
+    args = ("retrieve", "--skills-dir", tmp_path, "--query")
+    nonmatch = _run(capsys, *args, "Read the quarterly rollup metrics")
+    assert nonmatch["status"] == "abstain"
+    result = _run(capsys, *args, "Read rollup metrics for quarterly totals")
+    assert result["selected"] == [{"kind": "skill", "id": "ledger-audit"}]
+
+
+def test_retrieve_requires_overlap_on_both_sides_for_one_domain_term(tmp_path, capsys):
+    _skill(tmp_path, "checkpoint", "Ledger")
+    args = ("retrieve", "--skills-dir", tmp_path, "--query")
+    assert _run(capsys, *args, "Ledger totals")["selected"] == [
+        {"kind": "skill", "id": "checkpoint"}
+    ]
+    result = _run(capsys, *args, "Ledger totals for treasury extracts")
+    assert result["status"] == "abstain"
 
 
 def test_retrieve_hidden_requires_explicit_caller_choice(tmp_path, capsys):
@@ -523,7 +567,13 @@ def test_sentinel_progress_requires_current_and_passing_edge_evidence(tmp_path, 
         "verifications": [
             {"command": "pytest", "exit_code": 0, "revision": "b", "case": "empty"}
         ],
-        "events": [_failure(), _failure(), {"kind": "progress"}, _failure("b")],
+        "events": [
+            _failure(),
+            _failure(),
+            {"kind": "progress"},
+            _failure("b"),
+            {"kind": "command", "command": "pytest", "exit_code": 0, "revision": "b"},
+        ],
         "review_rounds": [_review("derived", "same"), _review("same"), _review()],
     }
     path = _json(tmp_path / "run.json", run)
@@ -613,6 +663,40 @@ def test_sentinel_requires_latest_checks_to_pass_without_required_check_list(
     assert rerun["findings"] == []
 
 
+@pytest.mark.parametrize("stream", ["events", "verifications"])
+@pytest.mark.parametrize("required_checks", [[], ["pytest"]])
+def test_sentinel_only_a_current_rerun_of_the_same_case_clears_failure(
+    tmp_path, capsys, stream, required_checks
+):
+    kind = {"kind": "command"} if stream == "events" else {}
+    failure = dict(kind, command="pytest", case="empty", exit_code=1, revision="b")
+    receipts = [failure, failure | {"case": "unicode", "exit_code": 0}]
+    run = {
+        "status": "completed",
+        "revision": "b",
+        "required_checks": required_checks,
+        "required_edge_cases": [],
+        stream: receipts,
+    }
+    path = tmp_path / "run.json"
+    for other in ([], [failure | {"exit_code": 0, "revision": "a"}]):
+        attempt = run | {stream: receipts + other}
+        result = _run(capsys, "sentinel", "--run", _json(path, attempt))
+        assert result["recommendation"] == "escalate_owner"
+        (finding,) = result["findings"]
+        assert (finding["kind"], finding["code"]) == (
+            "verification_gap",
+            "failed_edge_case",
+        )
+        assert finding["evidence"]["command"] == "pytest"
+        assert finding["evidence"]["case"] == "empty"
+
+    receipts.append(failure | {"exit_code": 0})
+    repaired = _run(capsys, "sentinel", "--run", _json(path, run))
+    assert repaired["recommendation"] == "continue"
+    assert repaired["findings"] == []
+
+
 def _ledger_row(goal: str, stage: str, head: str, gates: str = "pytest rc=0") -> str:
     note = (
         f"exit=0 code=ok head={head[:7]} scope={'1' * 12} pushed=yes"
@@ -647,9 +731,35 @@ def test_sentinel_requires_ledger_head_to_match_run_even_with_passing_checks(
     assert finding["evidence"]["run"] == "b"
 
 
-def test_sentinel_flags_failed_gate_with_unrelated_pass_from_ledger_only(
-    tmp_path, capsys
+@pytest.mark.parametrize("receipt_revision", ["a", None])
+def test_sentinel_keeps_ledger_head_after_an_unversioned_edit(
+    tmp_path, capsys, receipt_revision
 ):
+    ledger = tmp_path / "ledger.tsv"
+    ledger.write_text(_ledger_row("0005", "done", "b", "-"), encoding="utf-8")
+    receipt = {"kind": "command", "command": "pytest", "exit_code": 0}
+    if receipt_revision is not None:
+        receipt["revision"] = receipt_revision
+    events = [{"kind": "edit"}, receipt]
+    path = tmp_path / "run.json"
+    args = ("sentinel", "--ledger", ledger, "--run")
+    stale = _run(capsys, *args, _json(path, {"events": events}))
+    assert stale["recommendation"] == "escalate_owner"
+    (finding,) = stale["findings"]
+    assert (finding["kind"], finding["code"]) == (
+        "verification_gap",
+        "stale_verification",
+    )
+    assert finding["evidence"]["revision"] == "b"
+    assert finding["evidence"]["receipt_revision"] == receipt_revision
+
+    events.append(receipt | {"revision": "b"})
+    repaired = _run(capsys, *args, _json(path, {"events": events}))
+    assert repaired["recommendation"] == "continue"
+    assert repaired["findings"] == []
+
+
+def test_sentinel_keeps_failed_ledger_gate_until_command_is_rerun(tmp_path, capsys):
     ledger = tmp_path / "ledger.tsv"
     rows = [
         _ledger_row("0005", "gates", "b", "lint rc=0;pytest rc=1"),
@@ -661,6 +771,12 @@ def test_sentinel_flags_failed_gate_with_unrelated_pass_from_ledger_only(
     (failure,) = mixed["findings"]
     assert (failure["kind"], failure["code"]) == ("verification_gap", "failed_check")
     assert failure["evidence"]["command"] == "pytest"
+
+    case_pass = dict(command="pytest", case="unicode", exit_code=0, revision="b")
+    run = _json(tmp_path / "run.json", {"verifications": [case_pass]})
+    mixed_cases = _run(capsys, "sentinel", "--ledger", ledger, "--run", run)
+    assert mixed_cases["recommendation"] == "escalate_owner"
+    assert mixed_cases["findings"] == [failure]
 
     rows.insert(1, _ledger_row("0005", "gates", "b", "pytest rc=0"))
     ledger.write_text("".join(rows), encoding="utf-8")

@@ -15,7 +15,8 @@ needs some fresh successful evidence and no unresolved current check failures.
 Receipts must match the current revision when known; an edit supersedes earlier
 ordered receipts, and a command receipt cannot change the edit's revision.
 Within each receipt stream the latest applicable result wins; the explicit run
-takes precedence over ledger evidence for the same command or case.
+takes precedence over ledger evidence for the same (command, case) pair, where
+a whole-command receipt has no case.
 
 The review log (a JSON round/list/envelope or one round per JSONL record) is
 the review history when supplied. Fewer than two rounds are unobserved, not
@@ -470,25 +471,25 @@ def _verification_findings(
     completed: bool,
 ) -> list[dict]:
     checks = _strings(payload.get("required_checks", []), "run.required_checks")
-    edges = _strings(payload.get("required_edge_cases", []), "run.required_edge_cases")
-    by_command: dict[str, _Receipt] = {}
-    by_case: dict[str, _Receipt] = {}
+    edges = dict.fromkeys(
+        _strings(payload.get("required_edge_cases", []), "run.required_edge_cases")
+    )
+    latest: dict[tuple[str, str | None], _Receipt] = {}
     stale: _Receipt | None = None
-    stale_commands: dict[str, _Receipt] = {}
+    stale_receipts: dict[tuple[str, str | None], _Receipt] = {}
 
     def consider(
         receipt: _Receipt, *, eligible: bool, post_edit_command: bool = False
     ) -> None:
         nonlocal stale
+        identity = receipt.command, receipt.case
         if not eligible or (revision is not None and receipt.revision != revision):
             stale = receipt
             if post_edit_command and receipt.revision is not None:
-                stale_commands[receipt.command] = receipt
+                stale_receipts[identity] = receipt
             return
-        stale_commands.pop(receipt.command, None)
-        by_command[receipt.command] = receipt
-        if receipt.case is not None:
-            by_case[receipt.case] = receipt
+        stale_receipts.pop(identity, None)
+        latest[identity] = receipt
 
     for receipt in ledger_receipts:
         consider(receipt, eligible=revision is not None)
@@ -502,10 +503,11 @@ def _verification_findings(
             _receipt(record, label), eligible=revision is not None or not events.edited
         )
 
-    if completed and events.edited and not (by_command or stale_commands) and stale:
-        stale_commands[stale.command] = stale
-    findings = [
-        _finding(
+    if completed and events.edited and not (latest or stale_receipts) and stale:
+        stale_receipts[stale.command, stale.case] = stale
+    findings = []
+    for receipt in stale_receipts.values():
+        finding = _finding(
             "verification_gap",
             "stale_verification",
             command=receipt.command,
@@ -514,57 +516,52 @@ def _verification_findings(
             receipt_revision=receipt.revision,
             revision=revision,
         )
-        for receipt in stale_commands.values()
-    ]
+        if receipt.case is not None:
+            finding["evidence"]["case"] = receipt.case
+        findings.append(finding)
     if completed:
-        for command in dict.fromkeys(checks) if checks else by_command:
-            result = by_command.get(command)
-            if result is None:
-                findings.append(
-                    _finding(
-                        "verification_gap",
-                        "missing_check",
-                        command=command,
-                        revision=revision,
-                    )
+        if checks:
+            observed_commands = {command for command, _ in latest}
+            findings.extend(
+                _finding(
+                    "verification_gap",
+                    "missing_check",
+                    command=command,
+                    revision=revision,
                 )
-            elif result.exit_code:
-                findings.append(
-                    _finding(
-                        "verification_gap",
-                        "failed_check",
-                        command=command,
-                        exit_code=result.exit_code,
-                        source=result.source,
-                    )
+                for command in dict.fromkeys(checks)
+                if command not in observed_commands
+            )
+        if edges:
+            observed_cases = {case for _, case in latest}
+            findings.extend(
+                _finding(
+                    "verification_gap",
+                    "missing_edge_case",
+                    case=case,
+                    revision=revision,
                 )
-        if not (checks or edges or by_command or stale_commands):
+                for case in edges
+                if case not in observed_cases
+            )
+        if not (checks or edges or latest or stale_receipts):
             findings.append(
                 _finding("verification_gap", "missing_verification", revision=revision)
             )
-    for case in dict.fromkeys(edges):
-        result = by_case.get(case)
-        if result is None:
-            if completed:
-                findings.append(
-                    _finding(
-                        "verification_gap",
-                        "missing_edge_case",
-                        case=case,
-                        revision=revision,
-                    )
-                )
-        elif result.exit_code:
-            findings.append(
-                _finding(
-                    "verification_gap",
-                    "failed_edge_case",
-                    case=case,
-                    command=result.command,
-                    exit_code=result.exit_code,
-                    source=result.source,
-                )
-            )
+    for receipt in latest.values():
+        case = receipt.case
+        if not receipt.exit_code or (not completed and case not in edges):
+            continue
+        finding = _finding(
+            "verification_gap",
+            "failed_check" if case is None else "failed_edge_case",
+            command=receipt.command,
+            exit_code=receipt.exit_code,
+            source=receipt.source,
+        )
+        if case is not None:
+            finding["evidence"]["case"] = case
+        findings.append(finding)
     return findings
 
 
@@ -664,9 +661,11 @@ def sentinel(
     ledger_events = _ledger_events(rows)
     ledger_head = _ledger_revision(rows[-1][1]) if rows else None
     declared_revision = _optional_text(payload, "revision", "run")
-    revision = events.latest_edit_revision or declared_revision or diff_head
+    revision = (
+        events.latest_edit_revision or declared_revision or diff_head or ledger_head
+    )
     if revision is None and not events.edited:
-        revision = ledger_head or events.revision
+        revision = events.revision
     completed = status == "completed" or bool(rows and rows[-1][1]["stage"] == "done")
 
     if review_log is None:
