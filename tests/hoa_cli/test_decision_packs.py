@@ -611,6 +611,55 @@ def test_legacy_batch_rejects_ambiguous_scope(
     assert not output.exists()
 
 
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+@pytest.mark.parametrize(
+    ("key", "values"),
+    [
+        ("privacy_scope", ('"local_only"', '"cloud_safe"')),
+        ("local_only", ("true", "false")),
+    ],
+)
+def test_legacy_decide_rejects_duplicate_custom_rubric_privacy_keys(
+    tmp_path, capsys, http_calls, isolated_config, batch, key, values
+):
+    rubrics = tmp_path / "rubrics.json"
+    rubrics.write_text(
+        '{"presets":{"custom":{'
+        f'"{key}":{values[0]},"{key}":{values[1]},'
+        '"questions":[{"name":"flag","type":"predicate","instructions":"Is flag true?"}]}}}',
+        encoding="utf-8",
+    )
+    output = tmp_path / "decisions.jsonl"
+    if batch:
+        records = tmp_path / "inputs.jsonl"
+        records.write_text('{"id":"item","text":"private"}\n', encoding="utf-8")
+        inputs = ["--input-jsonl", str(records), "--output-jsonl", str(output)]
+    else:
+        inputs = ["--state", '{"text":"private"}']
+    assert (
+        main(
+            [
+                "decide",
+                "--rubrics-file",
+                str(rubrics),
+                "--preset",
+                "custom",
+                "--base-url",
+                "https://decisions.example.org",
+                "--api",
+                "decisions",
+                "--model",
+                "fixture-model",
+                *inputs,
+            ]
+        )
+        == 2
+    )
+    assert f"duplicate JSON key: {key}" in capsys.readouterr().err
+    assert http_calls.call_count == 0
+    assert not output.exists()
+
+
 def test_pack_live_eval_requires_native_probabilities(
     monkeypatch, capsys, isolated_config
 ):

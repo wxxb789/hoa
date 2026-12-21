@@ -14,7 +14,7 @@ from ..config import (
     SUPPORTED_APIS,
     resolve_endpoint,
 )
-from ..io import read_json, write_jsonl
+from ..io import STRICT_JSON, read_json, write_jsonl
 from .client import CACHE_BACKENDS, BatchRateLimiter, evaluate_batch, evaluate_one
 from .rubric import has_refusal, load_presets, summarize_distribution
 
@@ -140,15 +140,13 @@ def _normalize_record_id(raw_id: object, index: int, id_field: str) -> str:
 
 
 def _read_decision_rows(path: Path) -> list[dict]:
-    from .packs import _JSON
-
     rows = []
     with path.open(encoding="utf-8-sig") as source:
         for number, line in enumerate(source, 1):
             if not line.strip():
                 continue
             try:
-                row = _JSON.decode(line)
+                row = STRICT_JSON.decode(line)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"{path}:{number}: invalid JSON") from exc
             except ValueError as exc:
@@ -378,7 +376,7 @@ def _decide(args: argparse.Namespace) -> int:
     if has_batch:
         return _decide_batch(args, rubric, endpoint)
 
-    from .packs import _JSON, enforce_privacy
+    from .packs import enforce_privacy
 
     raw = (
         args.state_file.read_text(encoding="utf-8-sig")
@@ -386,7 +384,7 @@ def _decide(args: argparse.Namespace) -> int:
         else args.state.lstrip("\ufeff")
     )
     try:
-        state = _JSON.decode(raw)
+        state = STRICT_JSON.decode(raw)
     except json.JSONDecodeError:
         state = raw
     enforce_privacy(rubric, (state,), endpoint.base_url)

@@ -17,9 +17,8 @@ from pathlib import Path
 import re
 from time import perf_counter
 
-from ..io import atomic_write_bytes
+from ..io import STRICT_JSON, atomic_write_bytes
 from .packs import (
-    _JSON,
     _marked_local,
     assess_prediction,
     enforce_privacy,
@@ -136,6 +135,8 @@ def _score(
     name: str,
     scorer: Callable[[dict], dict] | None,
     prices: dict,
+    *,
+    use_input_ood: bool = True,
 ) -> _Scored:
     start = perf_counter() if scorer is not None else None
     failure = None
@@ -166,7 +167,9 @@ def _score(
             "reason": failure or reason,
         }
     else:
-        assessment = assess_prediction(pack, record, prediction)
+        assessment = assess_prediction(
+            pack, record, prediction, use_input_ood=use_input_ood
+        )
     elapsed = prediction.get("elapsed_ms")
     if not _nonnegative(elapsed):
         elapsed = (perf_counter() - start) * 1000 if start is not None else None
@@ -186,6 +189,8 @@ def _sample(
 ) -> tuple[set[str], dict]:
     groups = defaultdict(list)
     for row in records:
+        if row.get("ood") is True:
+            continue
         item = first[row["id"]]
         if (
             item.assessment["label"] is False
@@ -437,10 +442,22 @@ def run_cascade(
                     perf_counter() if tier1 is not None and tier2 is not None else None
                 )
                 a = pool.submit(
-                    _score, pack, record, "tier1", tier1, prices.get("tier1", {})
+                    _score,
+                    pack,
+                    record,
+                    "tier1",
+                    tier1,
+                    prices.get("tier1", {}),
+                    use_input_ood=False,
                 )
                 b = pool.submit(
-                    _score, pack, record, "tier2", tier2, prices.get("tier2", {})
+                    _score,
+                    pack,
+                    record,
+                    "tier2",
+                    tier2,
+                    prices.get("tier2", {}),
+                    use_input_ood=False,
                 )
                 first[record["id"]], seconds[record["id"]] = a.result(), b.result()
                 if started is not None:
@@ -457,7 +474,11 @@ def run_cascade(
         identifier = record["id"]
         a, b = first[identifier], seconds.get(identifier)
         audited = identifier in selected
-        escalation = escalation_reason(a.assessment, rare=a.rare)
+        # The input veto applies to routing, not to the shadow tier measurements.
+        routing_first = a.assessment
+        if record.get("ood") is True and routing_first["reason"] != "ood":
+            routing_first = {"label": None, "reason": "ood"}
+        escalation = escalation_reason(routing_first, rare=a.rare)
         needed = "negative_audit" if audited else escalation
         if needed is not None:
             if b is None:
@@ -470,13 +491,13 @@ def run_cascade(
                 stratum["decisive_count"] += 1
                 stratum["contradiction_count"] += b.assessment["label"] is True
         adaptive_label, adaptive_reason = route_prediction(
-            a.assessment,
+            routing_first,
             b.assessment if needed is not None else None,
             audited,
         )
         label, reason = adaptive_label, adaptive_reason
         if mode == "shadow" and needed is None:
-            label, reason = route_prediction(a.assessment, b.assessment, audited)
+            label, reason = route_prediction(routing_first, b.assessment, audited)
         if label is None:
             abstain_queue.append(identifier)
         if reason == "sampled_contradiction":
@@ -492,7 +513,7 @@ def run_cascade(
                 "adaptive_reason": adaptive_reason,
                 "tier1_route": "escalate_tier2"
                 if escalation
-                else _ROUTES[a.assessment["label"]],
+                else _ROUTES[routing_first["label"]],
                 "shadow_pair_wall_ms": pair_wall.get(identifier),
                 "tier2_reason": needed,
                 "tier1": a.report(),
@@ -627,7 +648,7 @@ def _ledger_rows(text: str) -> list[dict]:
 def _marker_review(text: str) -> dict:
     prefix, _, tail = text.partition(_REVIEW_MARKER)
     tail = tail.lstrip()
-    value, end = _JSON.raw_decode(tail)
+    value, end = STRICT_JSON.raw_decode(tail)
     suffix = tail[end:].lstrip()
     valid_end = (
         suffix.startswith("-->") if prefix.rstrip().endswith("<!--") else not suffix
@@ -647,10 +668,12 @@ def _load_source(kind: str, path: Path) -> list[tuple[dict, str | None]]:
     ):
         return [(row, None) for row in _ledger_rows(text)]
     try:
-        value = _JSON.decode(text)
+        value = STRICT_JSON.decode(text)
     except json.JSONDecodeError:
         try:
-            value = [_JSON.decode(line) for line in text.splitlines() if line.strip()]
+            value = [
+                STRICT_JSON.decode(line) for line in text.splitlines() if line.strip()
+            ]
         except json.JSONDecodeError:
             if kind != "review" or _REVIEW_MARKER not in text:
                 raise
@@ -667,7 +690,16 @@ def _load_source(kind: str, path: Path) -> list[tuple[dict, str | None]]:
             rows.append((row, None))
         else:
             scope = _record_scope(row, None, children=key)
-            rows.extend((item, scope) for item in _objects(row[key]))
+            items = _objects(row[key])
+            if key in {"records", "reviews"}:
+                for item in items:
+                    nested = (
+                        _object(item.get("code_review")) if kind == "review" else {}
+                    )
+                    for field in ("repo", "pr"):
+                        if field in row and field not in item and field not in nested:
+                            item[field] = row[field]
+            rows.extend((item, scope) for item in items)
     return rows
 
 
@@ -845,11 +877,13 @@ def _evidence(kind: str, row: dict, parent: str | None, path: Path) -> dict:
 def _prior_ids(path: Path | None, scope: str) -> set[str]:
     if path is None:
         return set()
-    prior = _JSON.decode(path.read_text(encoding="utf-8-sig"))
+    prior = STRICT_JSON.decode(path.read_text(encoding="utf-8-sig"))
     previous_scope = None
     if isinstance(prior, dict):
-        previous_scope = _scope(prior.get("privacy_scope"))
+        previous_scope = _record_scope(prior, None)
         prior = prior.get("evidence_ids", prior.get("records"))
+    if scope == "cloud_safe" and previous_scope != "cloud_safe":
+        raise ValueError("cloud_safe export requires a cloud_safe snapshot for --since")
     if not isinstance(prior, list):
         raise ValueError(
             "since must be a snapshot manifest or a list of outcome identifiers"
@@ -862,8 +896,6 @@ def _prior_ids(path: Path | None, scope: str) -> set[str]:
         if not isinstance(identifier, str) or not _HASH.fullmatch(identifier):
             raise ValueError("since contains an invalid evidence identifier")
         ids.add(identifier)
-    if scope == "cloud_safe" and previous_scope != "cloud_safe":
-        raise ValueError("cloud_safe export requires a cloud_safe snapshot for --since")
     return ids
 
 

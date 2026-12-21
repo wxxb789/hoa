@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 
+from ..io import STRICT_JSON
 from .client import _direct_loopback
 from .responses import ModelRefusal, is_refusal, valid_cached_answers
 from .routing import escalation_reason, route_prediction
@@ -17,24 +18,6 @@ _PRIVACY = (*_LOCAL, "cloud_safe", "cloud-safe")
 _FLOORS = {"min_confidence": 0.5, "min_margin": 0}
 _USAGE_FIELDS = {"input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens"}
 _ABSTENTIONS = {"ood", "refusal", "low_confidence", "low_margin"}
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"invalid JSON constant: {value}")
-
-
-_JSON = json.JSONDecoder(
-    object_pairs_hook=_unique_object, parse_constant=_reject_constant
-)
 
 
 def _nonempty_text(value: object) -> bool:
@@ -307,7 +290,7 @@ def load_pack(ref: str | Path) -> dict:
     path = Path(ref)
     if isinstance(ref, str) and path.name == ref and not path.suffix:
         path = PACK_DIR / f"{ref}.json"
-    pack = _JSON.decode(path.read_text(encoding="utf-8"))
+    pack = STRICT_JSON.decode(path.read_text(encoding="utf-8"))
     _validate_pack(pack, str(path))
     return pack
 
@@ -330,7 +313,7 @@ def _marked_local(value: object) -> bool:
             if not text.startswith(("{", "[")):
                 continue
             try:
-                pending.append(_JSON.decode(text))
+                pending.append(STRICT_JSON.decode(text))
             except json.JSONDecodeError:
                 pass  # Text that resembles JSON but does not encode a record is ordinary text.
     return False
@@ -395,13 +378,13 @@ def _assess_prediction(
         _validate_prediction(pack, prediction, "prediction")
     except ValueError:
         return _abstain("invalid_prediction")
+    if (use_input_ood and record.get("ood") is True) or prediction.get("ood") is True:
+        return _abstain("ood")
     raw = prediction["answers"]
     if prediction.get("refusal") is True or any(
         is_refusal(answer) for answer in raw.values()
     ):
         return _abstain("refusal")
-    if (use_input_ood and record.get("ood") is True) or prediction.get("ood") is True:
-        return _abstain("ood")
 
     routing = raw[pack["routing_question"]]
     probability = routing.get("probability")

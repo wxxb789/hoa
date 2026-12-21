@@ -223,6 +223,33 @@ def test_shadow_scores_both_tiers_on_matched_items_concurrently(runtime_pack):
     assert "conflict" in report["abstain_queue"]
 
 
+@pytest.mark.parametrize(
+    ("positive_first", "bucket"),
+    [(True, "positive_negative"), (False, "negative_positive")],
+)
+def test_shadow_input_ood_vetoes_routes_without_masking_tier_disagreement(
+    runtime_pack, positive_first, bucket
+):
+    row = _record(runtime_pack, "input-ood", positive=positive_first)
+    row["ood"] = True
+    row["tier2"] = _record(runtime_pack, "opposite", positive=not positive_first)[
+        "tier2"
+    ]
+    report = run_cascade(
+        runtime_pack, [row], mode="shadow", seed=42, negative_sample_rate=1
+    )
+    shadow = report["shadow"]
+    assert shadow["buckets"][bucket] == 1
+    assert shadow["buckets"]["abstain_abstain"] == 0
+    assert shadow["agreement_rate"] == 0.0
+    assert report["negative_audit"]["eligible_count"] == 0
+    result = report["rows"][0]
+    assert result["route"] == result["adaptive_route"] == "abstain"
+    assert (
+        result["reason"] == result["adaptive_reason"] == result["tier2_reason"] == "ood"
+    )
+
+
 def test_shadow_compares_real_abstentions_but_excludes_invalid_and_unobserved_pairs(
     runtime_pack,
 ):
@@ -316,7 +343,15 @@ def test_live_cascade_preserves_wire_advisory_fields(
     pack = runtime_pack
     fixtures = [
         {**_record(pack, name), "state": {"scenario": name}}
-        for name in ("ood", "rare", "rare-conflict", "suggestion", "invalid", "omitted")
+        for name in (
+            "ood",
+            "ood-refusal",
+            "rare",
+            "rare-conflict",
+            "suggestion",
+            "invalid",
+            "omitted",
+        )
     ]
     canonical = fixtures[0]["tier2"]
     suggestion = canonical["suggestion"]
@@ -334,6 +369,9 @@ def test_live_cascade_preserves_wire_advisory_fields(
         answers = []
         for question in body["questions"]:
             key, kind = question["name"], question["type"]
+            if fast and name == "ood-refusal" and key == pack["routing_question"]:
+                answers.append({"name": key, "type": "refusal"})
+                continue
             canonical_answer = canonical_answers[key]
             answer = {"name": key, "type": kind}
             if kind == "predicate":
@@ -350,7 +388,7 @@ def test_live_cascade_preserves_wire_advisory_fields(
                 ]
             answers.append(answer)
         payload = {"answers": answers}
-        if fast and name == "ood":
+        if fast and name in {"ood", "ood-refusal"}:
             payload["ood"] = True
         if fast and name in {"rare", "rare-conflict"}:
             payload["metadata"] = {"rare_class": True}
@@ -363,9 +401,11 @@ def test_live_cascade_preserves_wire_advisory_fields(
     monkeypatch.setattr(client, "urlopen", send)
     report = live_cascade(fixtures, "adaptive")
     rows = {row["id"]: row for row in report["rows"]}
-    assert rows["ood"]["route"] == "abstain"
-    assert rows["ood"]["reason"] == "ood"
-    assert rows["ood"]["tier1"]["advisory_capabilities"]["ood"] == "reported"
+    for name in ("ood", "ood-refusal"):
+        assert rows[name]["route"] == "abstain"
+        assert rows[name]["reason"] == "ood"
+        assert rows[name]["tier1"]["advisory_capabilities"]["ood"] == "reported"
+        assert rows[name]["tier2"]["label"] is True
     assert rows["rare"]["tier2_reason"] == "rare_class"
     assert rows["rare"]["tier2"]["label"] is True
     assert rows["rare"]["tier1"]["advisory_capabilities"]["rare_class"] == "reported"
@@ -646,6 +686,55 @@ def test_cloud_cursor_cannot_export_a_reclassified_or_duplicate_outcome(
     assert "must not alias" in capsys.readouterr().err
 
 
+def test_cloud_cursor_rejects_local_only_marker_on_cloud_safe_prior(tmp_path, capsys):
+    source, output, prior, later = (
+        tmp_path / name
+        for name in ("decisions.jsonl", "outcomes.jsonl", "prior.json", "later.json")
+    )
+    write_jsonl(
+        source,
+        [
+            {
+                "id": "example-finding",
+                "decision": "deferred",
+                "privacy_scope": "cloud_safe",
+            }
+        ],
+    )
+    prior.write_text(
+        json.dumps(
+            {
+                "privacy_scope": "cloud_safe",
+                "local_only": "true",
+                "evidence_ids": ["a" * 64],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        main(
+            [
+                "decide",
+                "export-outcomes",
+                "--decisions",
+                str(source),
+                "--output",
+                str(output),
+                "--privacy-scope",
+                "cloud_safe",
+                "--since",
+                str(prior),
+                "--snapshot",
+                str(later),
+            ]
+        )
+        == 2
+    )
+    assert "requires a cloud_safe snapshot" in capsys.readouterr().err
+    assert not output.exists()
+    assert not later.exists()
+
+
 def test_outcome_export_reads_machine_review_marker_and_pr_check_receipt(tmp_path):
     marker, merge, output = (
         tmp_path / name for name in ("review.txt", "merge.json", "outcomes.jsonl")
@@ -778,6 +867,48 @@ def test_partial_review_receipts_deduplicate_by_repo_and_pr(tmp_path, hashes):
     )
     rows = read_jsonl(output)
     assert len(rows) == len({row["subject_id"] for row in rows}) == 5
+
+
+def test_partial_review_receipts_inherit_container_identity(tmp_path):
+    source, output = (tmp_path / name for name in ("review.json", "outcomes.jsonl"))
+    command = [
+        "decide",
+        "export-outcomes",
+        "--review",
+        str(source),
+        "--output",
+        str(output),
+    ]
+    review = {"status": "pending"}
+    receipt = {"code_review": review}
+    identities = [("fixture/one", 7), ("fixture/one", 8), ("fixture/two", 7)]
+    source.write_text(
+        json.dumps([{"repo": repo, "pr": pr, **receipt} for repo, pr in identities]),
+        encoding="utf-8",
+    )
+    assert main(command) == 0
+    expected = {row["origin_fingerprint"] for row in read_jsonl(output)}
+    assert len(expected) == 3
+
+    containers = [
+        {"repo": repo, "pr": pr, key: [receipt]}
+        for (repo, pr), key in zip(
+            identities, ("reviews", "records", "reviews"), strict=True
+        )
+    ]
+    containers.append(
+        {
+            "repo": "fixture/other",
+            "pr": 9,
+            "records": [
+                {"repo": "fixture/one", "pr": 7, **receipt},
+                {"code_review": {**review, "repo": "fixture/one", "pr": 7}},
+            ],
+        }
+    )
+    source.write_text(json.dumps(containers), encoding="utf-8")
+    assert main(command) == 0
+    assert {row["origin_fingerprint"] for row in read_jsonl(output)} == expected
 
 
 def test_review_markers_without_pr_identity_use_hash_only_source_path(tmp_path):
