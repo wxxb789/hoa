@@ -839,6 +839,74 @@ def test_outcome_export_reads_machine_review_marker_and_pr_check_receipt(tmp_pat
 
 
 @pytest.mark.parametrize(
+    ("shape", "restricted_by"),
+    [
+        ("object", None),
+        ("array", None),
+        ("comments", None),
+        ("object", "receipt"),
+        ("array", "marker"),
+        ("comments", "container"),
+    ],
+)
+def test_outcome_export_reads_github_comment_receipts(tmp_path, shape, restricted_by):
+    source, output = (tmp_path / name for name in ("receipt.json", "outcomes.jsonl"))
+    report = "Reviewed the fixture diff; no findings."
+    marker = {
+        "privacy_scope": "local_only" if restricted_by == "marker" else "cloud_safe",
+        "code_review": {
+            "status": "completed",
+            "has_any_findings": False,
+            "commit_sha": "a" * 40,
+            "report": report,
+            "report_sha256": hashlib.sha256(report.encode()).hexdigest(),
+            "provider": "fixture-provider",
+            "model": "fixture-model",
+        },
+    }
+    receipt = {
+        "id": 12345,
+        "url": "https://api.example.org/repos/fixture/project/issues/comments/12345",
+        "html_url": "https://example.org/fixture/project/pull/7#issuecomment-12345",
+        "repo": "fixture/project",
+        "pr": 7,
+        "created_at": "2026-01-01T09:00:00Z",
+        "body": f"Review complete.\n\n<!-- machine-review-state:v1 {json.dumps(marker)} -->\n",
+        "privacy_scope": "cloud_safe",
+        "local_only": restricted_by == "receipt",
+    }
+    if shape != "object":
+        receipt["updated_at"] = "2026-01-02T09:00:00Z"
+    data = receipt
+    if shape == "array":
+        data = [receipt]
+    elif shape == "comments":
+        data = {"local_only": restricted_by == "container", "comments": [receipt]}
+    source.write_text(json.dumps(data), encoding="utf-8")
+
+    command = [
+        "decide",
+        "export-outcomes",
+        "--review",
+        str(source),
+        "--output",
+        str(output),
+    ]
+    assert main(command) == 0
+    (row,) = read_jsonl(output)
+    assert row["source"] == "machine-review"
+    assert row["evidence"] == {"status": "completed", "has_any_findings": False}
+    day = "01" if shape == "object" else "02"
+    assert row["timestamp"] == f"2026-01-{day}T09:00:00+00:00"
+    assert row["privacy_scope"] == ("local_only" if restricted_by else "cloud_safe")
+    exported = output.read_text(encoding="utf-8")
+    assert report not in exported and receipt["url"] not in exported
+
+    assert main([*command, "--privacy-scope", "cloud_safe"]) == 0
+    assert read_jsonl(output) == ([] if restricted_by else [row])
+
+
+@pytest.mark.parametrize(
     "envelope", [{"local_only": "true"}, {"metadata": '{"local_only": "true"}'}, {}]
 )
 def test_outcome_container_privacy_is_inherited_without_leaking_across_siblings(

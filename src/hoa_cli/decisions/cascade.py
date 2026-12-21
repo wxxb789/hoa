@@ -594,6 +594,7 @@ _STAGES = {
 _FEEDBACK = {"accepted", "rejected", "done", "deferred", "rolled_back"}
 _VERDICTS = {"MERGE-OK", "MERGE-QUEUED", "BLOCKED"}
 _REVIEW_STATUSES = {"completed", "pending", "in_progress", "failed", "skipped"}
+_REVIEW_FACTS = ("has_any_findings", "pass", "head_match", "report_valid")
 _OUTCOME_SCHEMA = "hoa.outcomes.v1"
 _REVIEW_MARKER = "machine-review-state:v1"
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -658,6 +659,32 @@ def _marker_review(text: str) -> dict:
     return value
 
 
+def _review_comment(row: dict, parent: str | None) -> tuple[dict, str | None]:
+    body = row.get("body")
+    if (
+        not isinstance(body, str)
+        or _REVIEW_MARKER not in body
+        or any(
+            field in row
+            for field in (
+                "code_review",
+                "status",
+                "findings",
+                "verdict",
+                "checks",
+                *_REVIEW_FACTS,
+            )
+        )
+    ):
+        return row, parent
+    marker = _marker_review(body)
+    scope = _record_scope(marker, _record_scope(row, parent))
+    record = {**marker, **row}
+    if not (record.get("timestamp") or record.get("ts") or record.get("date")):
+        record["timestamp"] = record.get("updated_at") or record.get("created_at")
+    return record, scope
+
+
 def _load_source(kind: str, path: Path) -> list[tuple[dict, str | None]]:
     text = path.read_text(encoding="utf-8-sig")
     if not text.strip():
@@ -679,27 +706,26 @@ def _load_source(kind: str, path: Path) -> list[tuple[dict, str | None]]:
                 raise
             return [(_marker_review(text), None)]
     top = [value] if isinstance(value, dict) else _objects(value)
-    keys = (
-        "records",
-        {"ledger": "rows", "review": "reviews", "decision": "decisions"}[kind],
-    )
+    keys = {
+        "ledger": ("records", "rows"),
+        "review": ("records", "reviews", "comments"),
+        "decision": ("records", "decisions"),
+    }[kind]
     rows = []
     for row in top:
         key = next((name for name in keys if name in row), None)
-        if key is None:
-            rows.append((row, None))
-        else:
-            scope = _record_scope(row, None, children=key)
-            items = _objects(row[key])
-            if key in {"records", "reviews"}:
-                for item in items:
-                    nested = (
-                        _object(item.get("code_review")) if kind == "review" else {}
-                    )
-                    for field in ("repo", "pr"):
-                        if field in row and field not in item and field not in nested:
-                            item[field] = row[field]
-            rows.extend((item, scope) for item in items)
+        scope = _record_scope(row, None, children=key) if key is not None else None
+        items = _objects(row[key]) if key is not None else (row,)
+        for item in items:
+            item, item_scope = (
+                _review_comment(item, scope) if kind == "review" else (item, scope)
+            )
+            if key in {"records", "reviews", "comments"}:
+                nested = _object(item.get("code_review")) if kind == "review" else {}
+                for field in ("repo", "pr"):
+                    if field in row and field not in item and field not in nested:
+                        item[field] = row[field]
+            rows.append((item, item_scope))
     return rows
 
 
@@ -821,12 +847,7 @@ def _evidence(kind: str, row: dict, parent: str | None, path: Path) -> dict:
             identity = (repo, pr) if repo and pr else (repo, pr, str(path.resolve()))
             subject = _digest(source, commit, identity)
         revision = _digest(report_hash)
-        facts = {
-            "status": status,
-            **_bool_facts(
-                review, "has_any_findings", "pass", "head_match", "report_valid"
-            ),
-        }
+        facts = {"status": status, **_bool_facts(review, *_REVIEW_FACTS)}
         if status is None and len(facts) == 1:
             raise ValueError(
                 "machine review outcome requires status or normalized review facts"
