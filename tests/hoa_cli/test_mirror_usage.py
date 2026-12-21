@@ -708,15 +708,147 @@ def test_codex_unidentified_rollout_fragments_invalidate_complete_coverage(
     assert report["summary"]["cost"]["complete"] is False
 
 
-@pytest.mark.parametrize("log", ["empty", "header", "failure"])
+@pytest.mark.parametrize("replay", [False, True])
+def test_codex_rollout_metadata_requires_the_same_response_id(
+    tmp_path: Path, replay: bool
+) -> None:
+    root = tmp_path / "codex"
+    header = {"type": "session_meta", "payload": {"id": "shared-thread"}}
+    first = {
+        "type": "token_usage_record",
+        "payload": {
+            "response_id": "r1",
+            "usage": {"input_tokens": 300, "output_tokens": 20},
+        },
+    }
+    metadata = {"model_provider": "acme", "model": "fixture-model"}
+    second = {
+        "type": "token_usage_record",
+        "payload": {
+            "response_id": "r2",
+            "usage": {"input_tokens": 200, "output_tokens": 30},
+            **metadata,
+        },
+    }
+    duplicate = {
+        "type": "token_usage_record",
+        "payload": {"response_id": "r1", "usage": None, **metadata},
+    }
+    _write_jsonl(root / "rollout-1.jsonl", [header, first])
+    _write_jsonl(
+        root / "rollout-2.jsonl", [header, second, *([duplicate] if replay else [])]
+    )
+
+    summary = _analyze(tmp_path, "--codex-root", str(root))["summary"]
+    assert summary["turns_total"] == summary["turns_with_usage"] == 2
+    if replay:
+        assert summary["cost"]["total_usd"] == pytest.approx(600 / 1e6)
+    else:
+        unknown = summary["models"]["unknown"]
+        assert unknown["tokens"]["total_tokens"] == 320
+        assert unknown["cost"]["provenance"] == "unknown"
+        assert unknown["cost"]["unknown"]["reasons"] == {"missing model": 1}
+        assert summary["providers"]["unknown"]["records"] == 1
+        assert summary["cost"]["total_usd"] is None
+        assert summary["cost"]["total_known_usd"] == pytest.approx(260 / 1e6)
+
+
+@pytest.mark.parametrize("across_files", [False, True])
+@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize(
+    "event_type", ["token_usage_record", "turn.completed", "response.completed"]
+)
+def test_codex_explicit_response_without_usage_counts_until_replayed(
+    tmp_path: Path, across_files: bool, replay: bool, event_type: str
+) -> None:
+    root = tmp_path / "codex"
+    if event_type == "token_usage_record":
+        prefix = [{"type": "session_meta", "payload": {"id": "shared-thread"}}]
+    else:
+        prefix = [{"type": "thread.started", "thread_id": "shared-thread"}]
+        if event_type == "response.completed":
+            prefix.append({"type": "turn.started"})
+
+    def response(response_id: str, **fields: object) -> dict:
+        payload = {"response_id": response_id, **fields}
+        if event_type == "token_usage_record":
+            return {"type": event_type, "payload": payload}
+        return {"type": event_type, **payload}
+
+    missing_usage = {} if event_type == "turn.completed" else {"usage": None}
+    missing = response("r2", latency_ms=420, **missing_usage)
+    first = response(
+        "r1",
+        usage={"input_tokens": 100, "output_tokens": 20},
+        thread_token_usage={"input_tokens": 150, "output_tokens": 30},
+    )
+    duplicate = response("r2", usage={"input_tokens": 50, "output_tokens": 10})
+    observed = [first, *([duplicate] if replay else [])]
+    if across_files:
+        if event_type == "response.completed":
+            observed.append(
+                {"type": "turn.completed", "usage": first["thread_token_usage"]}
+            )
+        _write_jsonl(root / "fragment-1.jsonl", [*prefix, missing])
+        _write_jsonl(root / "fragment-2.jsonl", [*prefix, *observed])
+    else:
+        _write_jsonl(root / "fragment.jsonl", [*prefix, missing, *observed])
+
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    summary = report["summary"]
+    assert summary["turns_total"] == 2
+    assert summary["turns_with_usage"] == (2 if replay else 1)
+    assert summary["coverage"]["turns_pct"] == (100.0 if replay else 50.0)
+    assert summary["tokens"]["total_tokens"] == (180 if replay else 120)
+    assert summary["latency_ms"]["total_ms"] == 420
+
+
+@pytest.mark.parametrize("anonymous_delta", [False, True])
+def test_codex_anonymous_token_record_cannot_replace_an_identified_response(
+    tmp_path: Path, anonymous_delta: bool
+) -> None:
+    root = tmp_path / "codex"
+    usage = {"input_tokens": 100, "output_tokens": 20}
+    anonymous = {"thread_token_usage": {"input_tokens": 200, "output_tokens": 40}}
+    if anonymous_delta:
+        anonymous["usage"] = usage
+    _write_jsonl(
+        root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {
+                "type": "token_usage_record",
+                "payload": {"response_id": "r1", "usage": usage},
+            },
+            {"type": "token_usage_record", "payload": anonymous},
+        ],
+    )
+
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    assert report["summary"]["tokens"]["total_tokens"] == (
+        240 if anonymous_delta else 120
+    )
+    assert report["summary"]["coverage"]["turns_pct"] == (
+        100.0 if anonymous_delta else None
+    )
+
+
+@pytest.mark.parametrize("log", ["empty", "header", "failure", "response"])
 def test_codex_sqlite_fills_absent_usage_without_erasing_failed_turns(
     tmp_path: Path, log: str
 ) -> None:
     root = tmp_path / "codex"
     rollout = root / "rollout-empty.jsonl"
     rows = []
-    if log == "header":
+    if log in ("header", "response"):
         rows.append({"type": "session_meta", "payload": {"id": "sqlite-thread"}})
+        if log == "response":
+            rows.append(
+                {
+                    "type": "token_usage_record",
+                    "payload": {"response_id": "r1", "usage": None},
+                }
+            )
     elif log == "failure":
         rows.extend(
             [
@@ -738,11 +870,11 @@ def test_codex_sqlite_fills_absent_usage_without_erasing_failed_turns(
     assert len(report["tasks"]) == 1
     task = report["tasks"][0]
     assert task["sessions"] == ["sqlite-thread"]
-    assert task["tokens"]["total_tokens"] == 73
+    assert task["tokens"]["total_tokens"] == (None if log == "response" else 73)
     assert task["tokens"]["input_tokens"] is None
-    assert task["coverage"]["turns_with_usage"] == 1
+    assert task["coverage"]["turns_with_usage"] == (0 if log == "response" else 1)
     assert task["coverage"]["turns_total"] == (2 if log == "failure" else 1)
-    assert task["coverage"]["pct"] == (50.0 if log == "failure" else 100.0)
+    assert task["coverage"]["pct"] == {"failure": 50.0, "response": 0.0}.get(log, 100.0)
     assert task["cost"]["total_usd"] is None
 
 
@@ -1598,6 +1730,14 @@ def test_gdd_running_snapshot_does_not_use_provisional_state_or_raw_usage(
             b"2026-01-01T11:00:00Z\tdemo\t0002\timplement\taaa\tbbb\t-\t-\t0\t0\t0\tverify\texit=0 \xff",
             "invalid UTF-8",
         ),
+        (
+            b"2026-01-01T11:00:00Z\tdemo\t0002\t\taaa\tbbb\t-\t-\t0\t0\t0\tverify\trun=lost\n",
+            "invalid dispatch stage ''",
+        ),
+        (
+            b"2026-01-01T11:00:00Z\tdemo\t0002\tbogus\taaa\tbbb\t-\t-\t0\t0\t0\tverify\trun=lost\n",
+            "invalid dispatch stage 'bogus'",
+        ),
     ],
 )
 def test_corrupt_gdd_ledger_invalidates_cohort_and_breakdown_costs(
@@ -1630,6 +1770,25 @@ def test_corrupt_gdd_ledger_invalidates_cohort_and_breakdown_costs(
         assert cost["total_usd"] is None
         assert cost["provenance"] == "unknown"
         assert cost["total_known_usd"] == pytest.approx(140 / 1e6)
+
+
+def test_gdd_ledger_ignores_non_agent_rows_without_run_tokens(tmp_path: Path) -> None:
+    root = tmp_path / "cohort"
+    run_name = "demo-0002-implement-a1"
+    usage = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
+    _write_codex_gdd_state(root, run_name, "codex-thread", usage=usage)
+    _write_gdd_dispatch(root, run_name)
+    with (root / "ledger.tsv").open("a", encoding="utf-8") as ledger:
+        for stage in ("contract", "gates", "pr", "merge", "close", "reset", "verify"):
+            ledger.write(
+                f"2026-01-01T11:00:00Z\tdemo\t0002\t{stage}\taaa\tbbb\t-\t-\t0\t0\t0\t-\tcompleted\n"
+            )
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    summary = report["summary"]
+    assert summary["turns_total"] == summary["turns_with_usage"] == 1
+    assert summary["coverage"]["turns_pct"] == 100.0
+    assert summary["cost"]["total_usd"] == pytest.approx(140 / 1e6)
 
 
 @pytest.mark.parametrize("source", ["gdd-runs", "codex"])

@@ -14,7 +14,6 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable
 from contextlib import closing
-from itertools import islice
 from pathlib import Path
 
 ROLES = ("parent", "worker", "stages", "retries", "review", "rework")
@@ -967,14 +966,46 @@ def _codex_usage_container(raw: object) -> list[tuple[str, dict, dict]]:
     return items
 
 
-def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
+def _append_codex_record(
+    records: list[dict], exact: dict[str, int], record: dict
+) -> None:
+    if response_id := record.get("response_id"):
+        index = exact.setdefault(response_id, len(records))
+        if index < len(records):
+            previous = records[index]
+            if record["has_usage"] and not previous["has_usage"]:
+                records[index] = record
+                previous, record = record, previous
+            for key in (
+                "provider",
+                "model",
+                "task_id",
+                "role",
+                "stage",
+                "attempt",
+                "parent_session",
+                "latency_ms",
+                "timestamp",
+                "data_origin",
+            ):
+                if previous[key] is None:
+                    previous[key] = record[key]
+            previous["is_subagent"] |= record["is_subagent"]
+            checkpoint = record.get("response_checkpoint", 0)
+            if checkpoint > previous.get("response_checkpoint", 0):
+                previous["response_checkpoint"] = checkpoint
+            return
+    records.append(record)
+
+
+def _parse_codex_rollout_file(rows: list[dict], rel: str, stats: dict) -> list[dict]:
     session_meta: dict = {}
     current_provider = current_model = ""
     chosen: list[
         tuple[str, dict, bool, str | None, str | None, float | None, str | None, dict]
     ] = []
     covered = dict.fromkeys(_empty_tokens(), 0)
-    missing = segment_start = 0
+    missing = 0
     exact_responses = False
     last_checkpoint: int | None = None
     seen_updates: set[tuple[str, object]] = set()
@@ -1011,20 +1042,11 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
         response_id = None
         update_key = None
         if kind == "token_usage_record":
+            response_id = _as_str(payload.get("response_id"))
             contexts = _codex_usage_container(payload)
-            if response_id := _as_str(payload.get("response_id")):
-                update_key = ("response", response_id)
-                if not exact_responses and contexts:
-                    # Modern thread counters track persisted exact responses. On
-                    # upgrade they do not include the existing legacy prefix.
-                    exact_responses = True
-                    segment_start = len(chosen)
-                    covered = dict.fromkeys(covered, 0)
-                    missing = 0
-                    last_checkpoint = None
-        elif kind == "event_msg" and not exact_responses:
+        elif kind == "event_msg":
             ptype = payload.get("type")
-            if ptype == "token_count":
+            if ptype == "token_count" and not exact_responses:
                 contexts = _codex_usage_container(payload)
                 if (
                     contexts
@@ -1044,10 +1066,33 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                 "turn_completed",
                 "turn_complete",
                 "task_complete",
-            ) and isinstance(payload.get("usage"), dict):
-                contexts = [("delta", payload["usage"], payload)]
-                if turn_id := _as_str(payload.get("turn_id")):
-                    update_key = ("turn", turn_id)
+            ):
+                response_id = _as_str(payload.get("response_id"))
+                usage = payload.get("usage")
+                if isinstance(usage, dict) and (response_id or not exact_responses):
+                    contexts = [("delta", usage, payload)]
+                    if not response_id and (turn_id := _as_str(payload.get("turn_id"))):
+                        update_key = ("turn", turn_id)
+        elif kind == "response.completed" and (
+            response_id := _as_str(row.get("response_id"))
+        ):
+            payload = row
+            contexts = _codex_usage_container(row)
+        if response_id:
+            # Legacy event_msg counters mirror the modern response records.
+            exact_responses = True
+            if not contexts or contexts[0][0] != "delta":
+                contexts.insert(
+                    0, ("delta", {}, contexts[0][2] if contexts else payload)
+                )
+        elif exact_responses and contexts:
+            if contexts[0][0] != "delta":
+                stats["errors"].append(
+                    f"{rel}: anonymous Codex checkpoint after identified responses"
+                )
+                continue
+            # Keep the observed delta, not its overlapping thread checkpoint.
+            del contexts[1:]
         if contexts:
             normalized = [
                 (mode, *_codex_tokens(raw), ctx) for mode, raw, ctx in contexts
@@ -1069,33 +1114,22 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                     repeated_count = True
                 else:
                     seen_updates.add(update_key)
-            if checkpoint is not None:
+            if checkpoint is not None and not response_id:
                 # Legacy rate-limit updates can replay both the increment and
                 # the counter. Modern response IDs already identify replays.
                 checkpoint_total = checkpoint["total_tokens"]
-                if (
-                    not exact_responses
-                    and last_checkpoint is not None
-                    and checkpoint_total <= last_checkpoint
-                ):
+                if last_checkpoint is not None and checkpoint_total <= last_checkpoint:
                     continue
                 last_checkpoint = checkpoint_total
-            exact_delta = response_id is not None and any(
-                mode == "delta" for mode, _, _, _ in normalized
-            )
             row_meta = _session_meta(row)
             for mode, tokens, has_usage, ctx in normalized:
                 if mode == "delta" and repeated_count:
                     continue
-                if exact_delta and mode != "delta":
+                if response_id and mode != "delta":
                     # The thread checkpoint also covers responses in other files.
                     # Check it after the exact response IDs are reconciled.
                     continue
-                if (
-                    mode == "cumulative_deduped"
-                    and not has_usage
-                    and len(chosen) > segment_start
-                ):
+                if mode == "cumulative_deduped" and not has_usage and chosen:
                     continue  # An incomplete snapshot cannot supersede observed deltas.
                 provider = _as_str(
                     _first(
@@ -1111,10 +1145,11 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                         ctx.get("model"), payload.get("model"), current_model or None
                     )
                 )
-                if provider:
-                    current_provider = provider
-                if model:
-                    current_model = model
+                if not response_id:
+                    if provider:
+                        current_provider = provider
+                    if model:
+                        current_model = model
                 latency = _nonneg_number(
                     _first(
                         ctx.get("latency_ms"),
@@ -1168,7 +1203,7 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                         )
                     ),
                 }
-                if exact_delta:
+                if response_id:
                     context["response_id"] = response_id
                     if checkpoint is not None:
                         context["response_checkpoint"] = checkpoint["total_tokens"]
@@ -1184,6 +1219,8 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                 )
                 if mode == "delta":
                     chosen.append(item)
+                    if exact_responses:
+                        continue
                     if has_usage:
                         for key, value in tokens.items():
                             covered[key] += value or 0
@@ -1193,7 +1230,7 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                     chosen.append(item)
                     missing += 1
                 elif (
-                    len(chosen) == segment_start
+                    not chosen
                     or missing
                     or any(
                         value is not None and value != covered[key]
@@ -1206,9 +1243,9 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                         prior[7].get("mixed_model")
                         or prior[3] not in (None, provider)
                         or prior[4] not in (None, model)
-                        for prior in islice(chosen, segment_start, None)
+                        for prior in chosen
                     )
-                    chosen[segment_start:] = [item]
+                    chosen[:] = [item]
                     covered = {key: value or 0 for key, value in tokens.items()}
                     missing = 0
     session_id = (
@@ -1223,40 +1260,38 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
     base_origin = session_meta.get("data_origin")
     is_subagent = bool(session_meta.get("is_subagent")) or bool(parent)
     records: list[dict] = []
+    exact: dict[str, int] = {}
     for index, item in enumerate(chosen, start=1):
         mode, tokens, has_usage, provider, model, latency, timestamp, ctx = item
-        records.append(
-            _record(
-                record_id=f"codex-rollout:{rel}:{index}",
-                source="codex",
-                source_file=rel,
-                session_id=session_id,
-                task_id=ctx["task_id"] or base_task,
-                parent_session=parent,
-                role=ctx["role"] or (base_role if base_role in ROLES else None),
-                stage=ctx["stage"] or base_stage,
-                attempt=_first(ctx["attempt"], session_meta.get("attempt")),
-                is_subagent=is_subagent,
-                provider=None
-                if ctx.get("mixed_model")
-                else provider or session_meta.get("provider"),
-                model=None
-                if ctx.get("mixed_model")
-                else model or session_meta.get("model"),
-                tokens=tokens,
-                latency_ms=latency,
-                timestamp=timestamp,
-                snapshot_mode=mode,
-                has_usage=has_usage,
-                data_origin=ctx["data_origin"] or base_origin,
-            )
+        record = _record(
+            record_id=f"codex-rollout:{rel}:{index}",
+            source="codex",
+            source_file=rel,
+            session_id=session_id,
+            task_id=ctx["task_id"] or base_task,
+            parent_session=parent,
+            role=ctx["role"] or (base_role if base_role in ROLES else None),
+            stage=ctx["stage"] or base_stage,
+            attempt=_first(ctx["attempt"], session_meta.get("attempt")),
+            is_subagent=is_subagent,
+            provider=None
+            if ctx.get("mixed_model")
+            else provider or session_meta.get("provider"),
+            model=None
+            if ctx.get("mixed_model")
+            else model or session_meta.get("model"),
+            tokens=tokens,
+            latency_ms=latency,
+            timestamp=timestamp,
+            snapshot_mode=mode,
+            has_usage=has_usage,
+            data_origin=ctx["data_origin"] or base_origin,
         )
-        if ctx.get("mixed_model"):
-            records[-1]["mixed_model"] = True
         if "response_id" in ctx:
-            records[-1]["response_id"] = ctx["response_id"]
+            record["response_id"] = ctx["response_id"]
         if "response_checkpoint" in ctx:
-            records[-1]["response_checkpoint"] = ctx["response_checkpoint"]
+            record["response_checkpoint"] = ctx["response_checkpoint"]
+        _append_codex_record(records, exact, record)
     if not chosen and session_meta:
         records.append(
             _record(
@@ -1286,8 +1321,10 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
 
 def _parse_codex_stream_file(rows: list[dict], rel: str) -> list[dict]:
     records: list[dict] = []
+    exact: dict[str, int] = {}
     session_id = rel
     pending_turns = 0
+    responses_in_turn = False
     current_provider = ""
     current_model = ""
     task_id = role = stage = data_origin = None
@@ -1306,48 +1343,60 @@ def _parse_codex_stream_file(rows: list[dict], rel: str) -> list[dict]:
         stage = meta["stage"] or stage
         attempt = meta["attempt"] if meta["attempt"] is not None else attempt
         data_origin = meta["data_origin"] or data_origin
-        current_provider = (
-            _as_str(
-                _first(row.get("model_provider"), row.get("provider"), current_provider)
-            )
-            or current_provider
-        )
-        current_model = (
-            _as_str(_first(row.get("model"), current_model)) or current_model
-        )
+        response_id = _as_str(row.get("response_id"))
+        provider = _as_str(_first(row.get("model_provider"), row.get("provider")))
+        model = _as_str(row.get("model"))
+        if not response_id:
+            current_provider = provider or current_provider
+            current_model = model or current_model
         if kind == "turn.started":
-            pending_turns += 1
+            if not (pending_turns and responses_in_turn):
+                pending_turns += 1
+            responses_in_turn = False
             continue
-        if kind not in ("turn.completed", "turn.failed"):
+        if kind in ("turn.completed", "turn.failed"):
+            if pending_turns > 0:
+                pending_turns -= 1
+            had_responses, responses_in_turn = responses_in_turn, False
+            if had_responses and not response_id and kind == "turn.completed":
+                continue  # The anonymous terminal event only summarizes the responses.
+        elif kind == "response.completed" and response_id:
+            responses_in_turn = True
+        else:
             continue
-        if pending_turns > 0:
-            pending_turns -= 1
         turn_index += 1
         raw_usage = row.get("usage")
         tokens, has_usage = _codex_tokens(raw_usage)
         latency = _nonneg_number(_first(row.get("latency_ms"), row.get("duration_ms")))
-        records.append(
-            _record(
-                record_id=f"codex-stream:{rel}:{turn_index}",
-                source="codex",
-                source_file=rel,
-                session_id=session_id,
-                task_id=task_id,
-                parent_session=None,
-                role=role,
-                stage=stage,
-                attempt=attempt,
-                is_subagent=False,
-                provider=current_provider or None,
-                model=current_model or None,
-                tokens=tokens,
-                latency_ms=latency,
-                timestamp=_as_str(row.get("timestamp")),
-                snapshot_mode="delta",
-                has_usage=has_usage,
-                data_origin=data_origin,
-            )
+        record = _record(
+            record_id=f"codex-stream:{rel}:{turn_index}",
+            source="codex",
+            source_file=rel,
+            session_id=session_id,
+            task_id=task_id,
+            parent_session=None,
+            role=role,
+            stage=stage,
+            attempt=attempt,
+            is_subagent=False,
+            provider=provider or current_provider or None,
+            model=model or current_model or None,
+            tokens=tokens,
+            latency_ms=latency,
+            timestamp=_as_str(row.get("timestamp")),
+            snapshot_mode="delta",
+            has_usage=has_usage,
+            data_origin=data_origin,
         )
+        if response_id:
+            record["response_id"] = response_id
+            if isinstance(checkpoint_usage := row.get("thread_token_usage"), dict):
+                checkpoint, valid = _codex_tokens(checkpoint_usage)
+                if valid:
+                    record["response_checkpoint"] = checkpoint["total_tokens"]
+        _append_codex_record(records, exact, record)
+    if pending_turns and responses_in_turn:
+        pending_turns -= 1
     if pending_turns > 0:
         for _ in range(pending_turns):
             turn_index += 1
@@ -1440,10 +1489,13 @@ def _parse_codex_sqlite(
             else:
                 parsed_id = jsonl_sessions.get(rollout_path, tid)
         parsed = sessions.get(tid) or sessions.get(parsed_id) or []
+        # A thread-level database total cannot measure an identified response.
         if (
             parsed
             and parsed[0]["source"] != "codex-sqlite"
-            and any(record["has_usage"] for record in parsed)
+            and any(
+                record["has_usage"] or record.get("response_id") for record in parsed
+            )
         ):
             continue
         tokens_used = _nonneg_int(row.get("tokens_used"))
@@ -1521,7 +1573,13 @@ def _select_codex_representation(
         def ambiguous() -> bool:
             if not current_rank[0] or not alternate_rank[0]:
                 return False
-            if alternate_view:
+            anonymous_usage = (
+                record
+                for group in (current, alternate)
+                for record in group
+                if record["has_usage"] and not record.get("response_id")
+            )
+            if alternate_view and next(anonymous_usage, None) is not None:
                 # A rollout and exec stream are two views of one thread. Their
                 # aggregate input/output must agree before discarding measured turns.
                 return any(
@@ -1532,11 +1590,8 @@ def _select_codex_representation(
                     for key in ("input_tokens", "output_tokens")
                 )
             return any(
-                record["has_usage"]
-                and not record.get("response_id")
-                and (record["snapshot_mode"] == "delta" or current_rank[3])
-                for group in (current, alternate)
-                for record in group
+                record["snapshot_mode"] == "delta" or current_rank[3]
+                for record in anonymous_usage
             )
 
         if ambiguous():
@@ -1551,22 +1606,8 @@ def _select_codex_representation(
             if record.get("response_id")
         }
         for record in alternate:
-            if not (response_id := record.get("response_id")):
-                continue
-            index = exact.get(response_id)
-            if index is None:
-                exact[response_id] = len(current)
-                current.append(record)
-                continue
-            previous = current[index]
-            if record["has_usage"] and not previous["has_usage"]:
-                current[index] = record
-            checkpoint = max(
-                previous.get("response_checkpoint", 0),
-                record.get("response_checkpoint", 0),
-            )
-            if checkpoint:
-                current[index]["response_checkpoint"] = checkpoint
+            if record.get("response_id"):
+                _append_codex_record(current, exact, record)
 
     # Without a shared turn identity, missing turns may overlap one another, but
     # a token aggregate cannot prove that a missing turn was measured.
@@ -1600,12 +1641,8 @@ def _select_codex_representation(
             "role",
             "attempt",
             "parent_session",
-            "provider",
-            "model",
         ):
-            if record[key] is None and not (
-                key in ("provider", "model") and record.get("mixed_model")
-            ):
+            if record[key] is None:
                 record[key] = fallback[key]
         record["is_subagent"] |= fallback["is_subagent"]
     return current
@@ -1638,10 +1675,11 @@ def _parse_codex_roots(
                 in ("session_meta", "token_usage_record", "turn_context", "event_msg")
                 for row in rows
             )
-            parse = (
-                _parse_codex_rollout_file if is_rollout else _parse_codex_stream_file
+            parsed = (
+                _parse_codex_rollout_file(rows, rel, stats)
+                if is_rollout
+                else _parse_codex_stream_file(rows, rel)
             )
-            parsed = parse(rows, rel)
             if not parsed:
                 continue
             sid = parsed[0]["session_id"]
@@ -1673,8 +1711,19 @@ def _parse_codex_roots(
     parsed: list[tuple[list[dict], dict]] = [([], stats) for _, stats in inputs]
     for sid, group in sessions.items():
         checkpoint = max(record.get("response_checkpoint", 0) for record in group)
-        if checkpoint > sum(
-            record["total_tokens"] or 0 for record in group if record.get("response_id")
+        # A known response without usage could account for the checkpoint gap.
+        if (
+            checkpoint
+            and not any(
+                record.get("response_id") and not record["has_usage"]
+                for record in group
+            )
+            and checkpoint
+            > sum(
+                record["total_tokens"] or 0
+                for record in group
+                if record.get("response_id")
+            )
         ):
             inputs[group[0]["root_index"]][1]["errors"].append(
                 f"{sid}: Codex thread checkpoint exceeds usage linked to response IDs"
@@ -1867,6 +1916,10 @@ def parse_agy_root(root: Path, *, label: str = "agy") -> tuple[list[dict], dict]
     return records, stats
 
 
+def _has_gdd_run(note: str) -> bool:
+    return any(token.startswith("run=") for token in note.split())
+
+
 def read_gdd_ledger(path: Path) -> tuple[list[dict], dict]:
     stats = _source_stats("gdd-ledger", path.name)
     rows: list[dict] = []
@@ -1890,7 +1943,16 @@ def read_gdd_ledger(path: Path) -> tuple[list[dict], dict]:
                     )
                     stats["skipped_lines"] += 1
                     continue
-                rows.append(dict(zip(GDD_COLUMNS, cells, strict=True)))
+                row = dict(zip(GDD_COLUMNS, cells, strict=True))
+                if row["stage"].strip() not in AGENT_GDD_STAGES and _has_gdd_run(
+                    row["note"]
+                ):
+                    stats["errors"].append(
+                        f"{path.name}:{index}: invalid dispatch stage {row['stage']!r}"
+                    )
+                    stats["skipped_lines"] += 1
+                    continue
+                rows.append(row)
     except FileNotFoundError:
         stats["status"] = "not-found"
     except OSError as exc:
@@ -2029,7 +2091,11 @@ def gdd_roles_for_rows(rows: list[dict]) -> list[dict]:
     for row in rows:
         stage = str(row.get("stage") or "").strip()
         note = str(row.get("note") or "").lstrip()
-        if stage not in AGENT_GDD_STAGES or note.startswith("exit="):
+        if (
+            stage not in AGENT_GDD_STAGES
+            or note.startswith("exit=")
+            or (stage == "verify" and not _has_gdd_run(note))
+        ):
             continue
         counts[stage] += 1
         attempt = counts[stage]
