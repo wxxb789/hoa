@@ -22,6 +22,7 @@ def _retrieve(args: argparse.Namespace) -> int:
         prefs_store=args.prefs_store,
         max_tokens=args.max_tokens,
         explicit_skill=args.explicit_skill,
+        exclude_skills=args.exclude_skill or (),
     )
     print(json.dumps(result, indent=2))
     return 0
@@ -72,7 +73,21 @@ def _register_commands(parser: argparse.ArgumentParser) -> None:
     commands = parser.add_subparsers(dest="command", required=True)
 
     retrieval = commands.add_parser(
-        "retrieve", help="select action-relevant local context or abstain"
+        "retrieve",
+        help="select action-relevant local context or abstain",
+        description=(
+            "Select action-relevant local context. Only standalone exclusions and clear\n"
+            "named-subject prohibitions are parsed in free text. Unclear scope yields\n"
+            "ambiguous_negation_scope even with --explicit-skill. Use a positive query\n"
+            "and pass exclusions with --exclude-skill instead."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            '  hoa reflex retrieve --skills-dir ./skills --query "Use gdd; skip define-goal"\n'
+            '  hoa reflex retrieve --skills-dir ./skills --query "Define-goal must not run"\n'
+            '  hoa reflex retrieve --skills-dir ./skills --query "Use gdd" --exclude-skill define-goal'
+        ),
     )
     retrieval.add_argument("--query", required=True, help="task text")
     retrieval.add_argument("--repo", help="repository scope identifier")
@@ -93,7 +108,14 @@ def _register_commands(parser: argparse.ArgumentParser) -> None:
         help="UTF-8 byte upper bound for the snippet (default and cap: %(default)s)",
     )
     retrieval.add_argument(
-        "--explicit-skill", help="select the named skill even if hidden"
+        "--explicit-skill",
+        help="select the named skill even if hidden, unless excluded",
+    )
+    retrieval.add_argument(
+        "--exclude-skill",
+        action="append",
+        metavar="NAME",
+        help="exclude an exact, case-sensitive package name (repeatable; overrides --explicit-skill)",
     )
     retrieval.set_defaults(func=_retrieve)
 

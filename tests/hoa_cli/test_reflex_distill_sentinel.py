@@ -13,6 +13,7 @@ import pytest
 
 from hoa_cli.personal.proposal import validate_proposal_record
 from hoa_cli.reflex.commands import main, register
+from hoa_cli.reflex.retrieve import retrieve
 
 
 def _run(capsys, *args: object, code: int = 0) -> dict:
@@ -40,88 +41,104 @@ def _skill(root: Path, name: str, description: str, *, hidden: bool = False) -> 
     return path
 
 
-@pytest.mark.parametrize(
-    "query",
-    [
-        "Plan a wedding banquet",
-        "Write a poem about a parquet floor",
-        "How do I clean a parquet floor before waxing?",
-        "Validate a parquet floor before waxing.",
-        "Check the rust on patio furniture.",
-        "What is the next stage of the Tour de France?",
-        "Can you validate a parquet floor for waxing with a damp cloth?",
-    ],
-)
-def test_retrieve_abstains_on_out_of_domain_queries(tmp_path, capsys, query):
-    _skill(tmp_path, "parquet-schema", "Validate parquet schemas before ingestion")
-    _skill(tmp_path, "rust-lint", "Check Rust macros for compiler lint warnings")
-    _skill(tmp_path, "gdd", "Run the next stage of a goal through headless CLI")
-    result = _run(capsys, "retrieve", "--query", query, "--skills-dir", tmp_path)
-    assert result["status"] == "abstain"
-    assert result["selected"] == []
-    assert result["snippet"] == ""
-    assert result["reason"]
+@pytest.fixture
+def workflow_skills(tmp_path):
+    gdd = _skill(tmp_path, "gdd", "Run the next stage of a goal through headless CLI")
+    with gdd.open("a", encoding="utf-8") as stream:
+        stream.write(
+            '\n## Triggers\n\n- "Run the next goal"\n- "Start the next goal"\n'
+        )
+    _skill(tmp_path, "sentinel", "Detect stalled review rounds")
+    _skill(tmp_path, "review", "Inspect source changes")
+    _skill(tmp_path, "no-op", "Verify idempotence for a no-op")
+    schema = _skill(
+        tmp_path, "parquet-schema", "Validate parquet schemas before ingestion"
+    )
+    with schema.open("a", encoding="utf-8") as stream:
+        stream.write('\n## Triggers\n\n- "inspect import manifests"\n')
+    return tmp_path
 
 
 @pytest.mark.parametrize(
-    "query",
+    ("query", "selected"),
     [
-        "Run the next goal, but do not use gdd.",
-        "Run the next goal, but don't invoke gdd.",
-        "Run the next goal without invoking gdd.",
-        "Run the next goal; skip gdd.",
-        "Run the next goal; never use gdd.",
-        "Run the next goal instead of gdd.",
-        "Run the next goal, but gdd must not be used.",
-        "Run the next goal, but gdd must never be used.",
-        "Run the next goal, but gdd could never be used here.",
-        "Run the next goal; gdd would not apply.",
-        "Run the next goal; gdd might not apply.",
-        "Use gdd to run the next goal, but gdd must never be used.",
-        "Run the next goal; gdd should never run.",
-        "Run the next goal; gdd should no longer run.",
-        "Run the next goal; gdd does not apply.",
-        "gdd does not apply here",
-        "Run the next goal; gdd should not be used.",
-        "Run the next goal; gdd and others must not be used.",
-        "Run the next goal; gdd shall not be used.",
-        "Run the next goal; gdd will not be used.",
-        "Run the next goal; gdd can not be used.",
-        "Run the next goal; gdd is not to be used.",
-        "Run the next goal; gdd and others are not to be used.",
-        "Run the next goal; gdd was not approved.",
-        "Run the next goal; gdd and others were not approved.",
-        "Run the next goal; gdd may not be used.",
-        "Run the next goal; gdd cannot be used.",
-        "Run the next goal; gdd can’t be used.",
-        "Run the next goal; gdd couldn't be used.",
-        "Run the next goal; gdd wouldn't be used.",
-        "Run the next goal; gdd mightn't be allowed.",
-        "Run the next goal; gdd shan't be used.",
-        "Run the next goal; gdd shouldn't be used.",
-        "Run the next goal; gdd mustn't be used.",
-        "Run the next goal; gdd won't be used.",
-        "Run the next goal; gdd isn't allowed.",
-        "Run the next goal; gdd and others aren't allowed.",
-        "Run the next goal; gdd wasn't approved.",
-        "Run the next goal; gdd and others weren't approved.",
-        "Run the next goal; gdd doesn't apply.",
-        "Run the next goal; gdd didn't apply.",
-        "Run the next goal; no gdd.",
-        "Run the next goal, not gdd.",
-        "Run the next goal; avoid gdd.",
+        ("Start the next goal", "gdd"),
+        ("Validate parquet schemas before ingestion", "parquet-schema"),
+        ("gdd", "gdd"),
+        ("Run the next goal", "gdd"),
+        ("Run the next goal; skip gdd; use sentinel.", "sentinel"),
+        ("Use no-op.", "no-op"),
+        ("Use no-op: skip sentinel.", "no-op"),
+        ("Use gdd, avoid no-op.", "gdd"),
+        ("Use gdd for the next headless CLI goal; validate parquet schemas.", "gdd"),
+        ("Plan a wedding banquet", None),
+        ("Write a poem about a parquet floor", None),
+        ("How do I clean a parquet floor before waxing?", None),
+        ("Validate a parquet floor before waxing.", None),
+        ("Check the rust on patio furniture.", None),
+        ("What is the next stage of the Tour de France?", None),
+        ("Can you validate a parquet floor for waxing with a damp cloth?", None),
     ],
 )
-def test_retrieve_vetoes_a_negated_skill_despite_positive_evidence(
-    tmp_path, capsys, query
-):
-    _skill(tmp_path, "gdd", "Run the next stage of a goal")
-    args = ("retrieve", "--skills-dir", tmp_path, "--query")
-    assert _run(capsys, *args, "Use gdd to run the next goal")["selected"] == [
-        {"kind": "skill", "id": "gdd"}
-    ]
-    for opts in ((), ("--explicit-skill", "gdd")):
-        result = _run(capsys, *args, query, *opts)
+def test_retrieve_positive_evidence(workflow_skills, capsys, query, selected):
+    _skill(workflow_skills, "rust-lint", "Check Rust macros for compiler lint warnings")
+    result = _run(capsys, "retrieve", "--skills-dir", workflow_skills, "--query", query)
+    if selected:
+        assert result["selected"] == [{"kind": "skill", "id": selected}]
+        assert result["reason"] == "lexical_match"
+    else:
+        assert result["status"] == "abstain"
+        assert result["selected"] == []
+        assert result["snippet"] == ""
+        assert result["reason"]
+
+
+_GDD_DENIALS = (
+    "Run the next goal, but do not use gdd.",
+    "Run the next goal; skip gdd.",
+    "Run the next goal; never use gdd.",
+    "Run the next goal; without gdd.",
+    "Run the next goal; please exclude gdd.",
+    "Run the next goal, but gdd must not be used.",
+    "Run the next goal, but gdd must never be used.",
+    "Run the next goal, but gdd could never be used here.",
+    "Use gdd to run the next goal, but gdd must never be used.",
+    "Run the next goal; gdd should no longer run.",
+    "gdd does not apply here",
+    *(
+        f"Run the next goal; gdd {modal} be used."
+        for modal in (
+            "should not|shall not|will not|can not|may not|cannot|can’t|"
+            "couldn't|wouldn't|shan't|shouldn't|mustn't|won't"
+        ).split("|")
+    ),
+    "Run the next goal; gdd is not to be used.",
+    "Run the next goal; gdd was not approved.",
+    "Run the next goal; gdd mightn't be allowed.",
+    "Run the next goal; no gdd.",
+    "Run the next goal, not gdd.",
+    "Run the next goal; avoid gdd.",
+)
+
+
+@pytest.mark.parametrize(
+    ("query", "names"),
+    [
+        *((query, ("gdd",)) for query in _GDD_DENIALS),
+        ("Use of gdd and sentinel is not allowed.", ("gdd", "sentinel")),
+        ("Use of gdd and the sentinel is not allowed.", ("gdd", "sentinel")),
+        ("gdd and sentinel are not allowed.", ("gdd", "sentinel")),
+        ("gdd or sentinel must not be used.", ("gdd", "sentinel")),
+        (
+            "Validate parquet schemas, but avoid inspect import manifests.",
+            ("parquet-schema",),
+        ),
+    ],
+)
+def test_retrieve_vetoes_negated_names_and_cues(workflow_skills, capsys, query, names):
+    args = ("retrieve", "--skills-dir", workflow_skills, "--query", query)
+    for opts in ((), *(("--explicit-skill", name) for name in names)):
+        result = _run(capsys, *args, *opts)
         assert result["status"] == "abstain"
         assert result["selected"] == []
         assert result["reason"] == "negated"
@@ -133,22 +150,21 @@ def test_retrieve_vetoes_a_negated_skill_despite_positive_evidence(
         "Use gdd and please do not use sentinel.",
         "Use gdd and do not use sentinel.",
         "Use gdd, do not use sentinel",
-        "Use gdd and don't use sentinel.",
+        "Use gdd, without sentinel.",
         "gdd and please do not use sentinel.",
+        "Use gdd and don't use sentinel.",
+        "Use GDD and DON’T use SENTINEL.",
         "Run the next goal and never use sentinel.",
         "Do not use sentinel and please use gdd.",
         "Do not use sentinel and use gdd.",
     ],
 )
-def test_retrieve_distinguishes_positive_and_negated_commands(tmp_path, capsys, query):
-    skill = _skill(tmp_path, "gdd", "Run the next stage of a goal")
-    with skill.open("a", encoding="utf-8") as stream:
-        stream.write('\n## Triggers\n\n- "Run the next goal"\n')
-    _skill(tmp_path, "sentinel", "Detect stalled review rounds")
-    args = ("retrieve", "--skills-dir", tmp_path, "--query", query)
-    for opts in ((), ("--explicit-skill", "gdd")):
-        result = _run(capsys, *args, *opts)
-        assert result["selected"] == [{"kind": "skill", "id": "gdd"}]
+def test_retrieve_handles_mixed_commands(workflow_skills, capsys, query):
+    args = ("retrieve", "--skills-dir", workflow_skills, "--query", query)
+    auto = _run(capsys, *args)
+    manual = _run(capsys, *args, "--explicit-skill", "gdd")
+    assert manual["selected"] == auto["selected"] == [{"kind": "skill", "id": "gdd"}]
+    assert (auto["reason"], manual["reason"]) == ("lexical_match", "explicit_skill")
 
     result = _run(capsys, *args, "--explicit-skill", "sentinel")
     assert result["selected"] == []
@@ -158,37 +174,53 @@ def test_retrieve_distinguishes_positive_and_negated_commands(tmp_path, capsys, 
 @pytest.mark.parametrize(
     "query",
     [
-        "Use of gdd and sentinel is not allowed.",
-        "Use of gdd and the sentinel is not allowed.",
-        "gdd and sentinel are not allowed.",
-        "Apply gdd and sentinel is not allowed.",
-        "Do not use sentinel and use of gdd is not allowed.",
-        "Run the next goal without invoking gdd and sentinel.",
+        "Run the next goal without invoking gdd.",
+        "Run the next goal instead of gdd.",
+        "Run the next goal; gdd and others must not be used.",
+        "I would not say gdd is not useful unless sentinel fails",
+        "Neither gdd nor sentinel should run unless requested",
+        "Use gdd except when not avoiding sentinel",
+        "Only use gdd if not skipping goals",
+        "Use of gdd without checking sentinel is not allowed",
+        "Use gdd or do not use sentinel.",
+        "Do not avoid gdd.",
+        "Do not use gdd and review.",
+        "Avoid gdd and inspect import manifests and use sentinel.",
+        "Run the next goal--don't use gdd",
+        "Run the next goal, not-gdd",
+        "Run the next goal; _not_ gdd",
     ],
 )
-def test_retrieve_vetoes_both_coordinated_skills(tmp_path, capsys, query):
-    _skill(tmp_path, "gdd", "Run the next stage of a goal")
-    _skill(tmp_path, "sentinel", "Detect stalled review rounds")
-    args = ("retrieve", "--skills-dir", tmp_path, "--query", query)
-    for opts in ((), ("--explicit-skill", "gdd"), ("--explicit-skill", "sentinel")):
+def test_retrieve_abstains_on_ambiguous_negation_scope(workflow_skills, capsys, query):
+    args = ("retrieve", "--skills-dir", workflow_skills, "--query", query)
+    for name in (None, "gdd", "sentinel", "parquet-schema", "review"):
+        opts = ("--explicit-skill", name) if name else ()
         result = _run(capsys, *args, *opts)
         assert result["status"] == "abstain"
+        assert result["selected"] == []
+        assert result["reason"] == "ambiguous_negation_scope"
+        assert "--exclude-skill" in result["diagnostic"]["message"]
+
+
+def test_retrieve_cli_exclusions_override_manual_selection(workflow_skills, capsys):
+    args = ("retrieve", "--skills-dir", workflow_skills, "--query")
+    result = _run(capsys, *args, "Use gdd and sentinel.", "--exclude-skill", "sentinel")
+    assert result["selected"] == [{"kind": "skill", "id": "gdd"}]
+    exclusions = ("--exclude-skill", "gdd", "--exclude-skill", "sentinel")
+    for opts in ((), ("--explicit-skill", "gdd"), ("--explicit-skill", "sentinel")):
+        result = _run(capsys, *args, "Use gdd and sentinel.", *exclusions, *opts)
         assert result["selected"] == []
         assert result["reason"] == "negated"
 
 
-def test_retrieve_vetoes_a_negated_authored_trigger(tmp_path, capsys):
-    skill = _skill(
-        tmp_path, "schema-check", "Validate parquet schemas before ingestion"
+def test_retrieve_api_exclusions_match_trimmed_exact_names(workflow_skills):
+    result = retrieve(
+        query="Use gdd and sentinel.",
+        skills_dir=workflow_skills,
+        exclude_skills=(" gdd ", "SENTINEL", "sent"),
     )
-    with skill.open("a", encoding="utf-8") as stream:
-        stream.write('\n## Triggers\n\n- "inspect import manifests"\n')
-    args = ("retrieve", "--skills-dir", tmp_path, "--query")
-    result = _run(
-        capsys, *args, "Validate parquet schemas, but do not inspect import manifests."
-    )
-    assert result["selected"] == []
-    assert result["reason"] == "negated"
+    assert result["selected"] == [{"kind": "skill", "id": "sentinel"}]
+    assert result["reason"] == "lexical_match"
 
 
 def test_retrieve_matches_an_authored_trigger_even_with_sparse_domain_overlap(
@@ -303,6 +335,10 @@ def test_retrieve_abstains_on_a_declared_hard_negative_despite_strong_overlap(
     assert result["status"] == "abstain"
     assert result["reason"] == "hard_negative"
     assert result["selected"] == []
+    _skill(tmp_path, "practice", "Rehearse workflows in isolation")
+    query = "Validate parquet schemas for metadata; skip practice"
+    result = _run(capsys, *args, query, "--skills-dir", tmp_path)
+    assert result["selected"] == [{"kind": "preference", "id": "schema-check"}]
 
 
 def test_retrieve_does_not_choose_arbitrarily_between_tied_skills(tmp_path, capsys):

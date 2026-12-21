@@ -16,13 +16,43 @@ for selected incidents but never loaded.
 Automatic ranking requires a whole skill name or authored cue, two distinct
 shared domain words, or a single domain word when neither side has any other
 domain words. Generic action verbs are not domain words.
-Negated cues and hard negatives are excluded, even when other words match.
+Authored hard negatives are excluded, even when other words match.
 At most one unambiguous winner of each kind is rendered. Explicit selection is
-manual: it selects by lexical package name regardless of implicit invocation
-policy and needs no lexical evidence. Skill hints contain names, never bodies
-or descriptions. Matching hidden skills are reported by name but not selected.
+manual: it selects by exact package name regardless of implicit invocation
+policy and needs no positive evidence. ``exclude_skills`` vetoes exact package
+names even in manual selection. Skill hints contain names, never bodies or
+descriptions. Matching hidden skills are reported by name but not selected.
 The budget counts UTF-8 bytes of the exact snippet (an upper bound for
 byte-based tokenizers), capped at 300, and never truncates an item.
+
+Free text without a negation marker uses ordinary lexical ranking. Otherwise
+every clause must match the following grammar (case-insensitive):
+
+* ``without|skip|avoid|exclude|no|not|never TARGET`` or
+  ``do not|don't|never`` + ``use|run|invoke|apply|call|enable|select TARGET``.
+* One or more TARGETs joined by ``and`` or ``or``, optionally preceded by
+  ``use of``, then ``is|are|was|were|must|should|shall|will|can|could|would|might|may|does|did|do``
+  + ``not|never|no longer``, or a contraction in ``_NEGATED_MODALS``. The
+  suffix may be empty or a verb in ``_INVOCATION_VERBS`` or
+  ``_PASSIVE_PREDICATES`` (the latter may follow ``be`` or ``to be``),
+  optionally ending in ``here``.
+* A positive clause is a known name/cue or a listed command followed by a
+  flat phrase without coordination, conditionals, or additional modals
+  (see ``_DIRECTIVE_HEADS`` and ``_SCOPE_WORDS``).
+
+TARGET is a whole known lexical name or authored cue, optionally preceded by
+``the``; it is never inferred from keyword overlap. Commas, colons, semicolons,
+sentence punctuation, newlines, and ``but``/``however`` separate clauses.
+``and`` may introduce a new command, but not if it could be another operand
+of a preceding exclusion. ``or`` only coordinates modal subjects. Directives
+may start with ``please``. Prohibitions veto their targets and supply no
+positive evidence. A contradictory positive clause cannot supply evidence;
+other independently parsed clauses can still rank.
+Unrecognized scope, including unknown targets, nested negation, or conditional
+exceptions, returns ``ambiguous_negation_scope`` even for manual selection. The
+marker vocabulary is fixed (see ``_NEGATION_MARKER``). Only known hyphenated
+package names shield the words within them from marker recognition.
+Use ``--exclude-skill`` with a positive query for exclusions outside this grammar.
 """
 
 from __future__ import annotations
@@ -30,7 +60,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -53,7 +83,6 @@ from ..personal.skillfile import (
 from . import DEFAULT_MAX_TOKENS
 
 _WORDS = re.compile(r"[^\W_]+")
-_CONTRACTION = re.compile(r"\b(?:\w+n['’]t|cannot)\b")
 _NEGATED_MODALS = {
     "aren't": "are not",
     "can't": "can not",
@@ -72,27 +101,35 @@ _NEGATED_MODALS = {
     "won't": "will not",
     "wouldn't": "would not",
 }
-_CLAUSE = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead(?!\s+of\b))\b")
-_AND = re.compile(r"(?<=\s)and(?=\s)")
-_COMMAND_HEAD = re.compile(
-    r"\s*(?:please\s+)?(?:(?:i|we|you|they)\s+)?(\w+)\s+(?!of\b)(?=\S)"
+_LEXICAL_SEPARATOR = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead)\b")
+_DIRECTIVE_SEPARATOR = re.compile(r"[,;:.!?\n]+|(?<![\w-])(?:but|however)(?![\w-])")
+_ATOM = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*")
+_HYPHENATED = re.compile(r"[^\W_]+(?:-[^\W_]+)+")
+_NEGATION_MARKER = re.compile(
+    r"(?<![^\W_])(?:not|never|no|without|cannot|[^\W_]+n['’]t|"
+    r"skip(?:s|ped|ping)?|avoid(?:s|ed|ing|ance)?|exclud(?:e[sd]?|ing)|"
+    r"omit(?:s|ted|ting)?|prohibit(?:s|ed|ing|ions?)?|forbi(?:d[sd]?|dden|dding)|forbade|"
+    r"ban(?:s|ned|ning)?|disallow(?:s|ed|ing)?|unless|lest|except(?:ing)?|neither|nor|"
+    r"instead\s+of|rather\s+than)(?![^\W_])",
+    re.IGNORECASE,
 )
-# Contractions have already been expanded by the time clauses are split.
-_NEGATIVE_COMMAND = re.compile(
-    r"\s+(?:please\s+)?(?:do\s+not|never|avoid|skip|without|not\s+use)\b"
+_MODALS = frozenset(
+    "is are was were must should shall will can could would might may does did do".split()
 )
-_POSITIVE_COMMAND = re.compile(
-    r"\s+(?:please\s+)?(?:use|run|invoke|apply|call|enable|prefer|select|keep|follow)\b"
-    r"(?!\s+of\b)"
+_DIRECT_PREFIXES = frozenset("without skip avoid exclude no not never".split())
+_INVOCATION_VERBS = frozenset("use run invoke apply call enable select".split())
+_PASSIVE_PREDICATES = frozenset(
+    "used run invoked applied called enabled selected allowed approved permitted".split()
 )
-_MODALS = (
-    r"must|should|shall|will|can|could|would|may|might|is|are|was|were|be|do|does|did"
-)
-_NEGATED = r"not(?!\s+only\b)|never|no\s+longer"
-_SUBJECT_NEGATION = re.compile(rf"\s+[\w-]+\s+(?:{_MODALS})\s+(?:{_NEGATED})\b")
-_NEGATION = re.compile(
-    rf"\b(?:(?:(?P<modal>{_MODALS})\s+)?(?:{_NEGATED})"
-    r"|no|avoid|skip|exclude|omit|without|rather than|instead of)\b"
+_PREDICATES = _PASSIVE_PREDICATES | _INVOCATION_VERBS
+_COORDINATORS = frozenset({"and", "or"})
+_SCOPE_WORDS = (
+    _COORDINATORS
+    | _MODALS
+    | frozenset(
+        "although as because else even if instead lest only provided so than that then "
+        "though till until when whenever where whereas whether while who which yet".split()
+    )
 )
 _SKILL_NEGATION = re.compile(
     r"\b(?:not for|(?:do not|never) use(?: for| when)?)\b", re.IGNORECASE
@@ -157,6 +194,10 @@ _COMMAND_VERBS = frozenset(
     read remove review run set show start test update use validate verify write
     """.split()
 )
+_DIRECTIVE_HEADS = (
+    _COMMAND_VERBS | _INVOCATION_VERBS | frozenset({"prefer", "keep", "follow"})
+)
+_DIRECTIVE_STARTS = _DIRECTIVE_HEADS | _DIRECT_PREFIXES | {"do", "don't"}
 _NON_DOMAIN_WORDS = (
     _NON_CUE_WORDS
     | _COMMAND_VERBS
@@ -185,54 +226,144 @@ def _keywords(
     )
 
 
-def _lexical(clauses: list[str]) -> _Lexical:
-    parts = [_words(clause) for clause in clauses]
+def _lexical(parts: list[str]) -> _Lexical:
     return _Lexical(" " + " \n ".join(parts) + " ", _keywords(" ".join(parts)))
 
 
-def _expand_contraction(match: re.Match[str]) -> str:
-    return _NEGATED_MODALS.get(match[0].replace("’", "'"), "not")
+def _has_negation(text: str, known: set[str]) -> bool:
+    if known and "-" in text:
+        text = _HYPHENATED.sub(
+            lambda match: " " if match[0].casefold() in known else match[0], text
+        )
+    return _NEGATION_MARKER.search(text) is not None
 
 
-def _coordinated_clauses(clause: str) -> Iterator[str]:
-    start = 0
-    for conjunction in _AND.finditer(clause):
-        end = conjunction.start()
-        right = conjunction.end()
-        if not _NEGATIVE_COMMAND.match(clause, right):
-            if _SUBJECT_NEGATION.match(clause, right):
+def _target(tokens: list[str], known: set[str]) -> str | None:
+    if not _SCOPE_WORDS.isdisjoint(tokens):
+        return None
+    phrase = " ".join(tokens)
+    if _has_negation(phrase, known):
+        return None
+    cue = _words(phrase)
+    if len(tokens) > 1 and tokens[0] == "the" and cue[4:] in known:
+        return None if cue in known else cue[4:]
+    return cue if cue and cue in known else None
+
+
+def _modal_prohibition(tokens: list[str], known: set[str]) -> set[str]:
+    start = 2 if tokens[:2] == ["use", "of"] else 0
+    for index in range(start + 1, len(tokens)):
+        modal = tokens[index]
+        end = index + 1
+        if modal not in _NEGATED_MODALS:
+            if modal not in _MODALS or end == len(tokens):
                 continue
-            if not _POSITIVE_COMMAND.match(clause, right):
-                head = _COMMAND_HEAD.match(clause, start, end)
-                if (
-                    not head
-                    or head[1] not in _COMMAND_VERBS
-                    or _NEGATION.search(clause, start, end)
-                ):
-                    continue
-        yield clause[start:end]
-        start = right
-    yield clause[start:]
-
-
-def _query_lexical(query: str) -> tuple[_Lexical, _Lexical, _Lexical]:
-    clauses = _CLAUSE.split(_CONTRACTION.sub(_expand_contraction, query.casefold()))
-    positive = []
-    negative = []
-    for clause in clauses:
-        if not _NEGATION.search(clause):
-            positive.append(clause)
-            continue
-        for part in _coordinated_clauses(clause):
-            negation = _NEGATION.search(part)
-            if negation is None:
-                positive.append(part)
-            elif negation["modal"] is not None:
-                negative.append(part)
+            if tokens[end] in {"not", "never"}:
+                end += 1
+            elif tokens[end : end + 2] == ["no", "longer"]:
+                end += 2
             else:
-                positive.append(part[: negation.start()])
-                negative.append(part[negation.end() :])
-    return _lexical(clauses), _lexical(positive), _lexical(negative)
+                continue
+        tail = tokens[end:]
+        if tail[-1:] == ["here"]:
+            tail.pop()
+        passive = 2 if tail[:2] == ["to", "be"] else int(tail[:1] == ["be"])
+        if passive and (
+            len(tail) != passive + 1 or tail[-1] not in _PASSIVE_PREDICATES
+        ):
+            return set()
+        if not passive and tail and (len(tail) != 1 or tail[0] not in _PREDICATES):
+            return set()
+        denied = set()
+        for stop in range(start, index + 1):
+            if stop == index or tokens[stop] in _COORDINATORS:
+                cue = _target(tokens[start:stop], known)
+                if cue is None:
+                    return set()
+                denied.add(cue)
+                start = stop + 1
+        return denied
+    return set()
+
+
+def _directive(
+    tokens: list[str], known: set[str], *, previous_denial: bool | None
+) -> tuple[str, bool] | None:
+    if tokens[:1] == ["please"]:
+        tokens = tokens[1:]
+    if not tokens:
+        return None
+    head = tokens[0]
+    if tokens[:2] == ["do", "not"]:
+        start = 2
+    elif head == "don't":
+        start = 1
+    elif head in _DIRECT_PREFIXES:
+        cue = _target(tokens[1:], known)
+        if head == "never" and len(tokens) > 2 and tokens[1] in _INVOCATION_VERBS:
+            operand = _target(tokens[2:], known)
+            if cue and operand and cue != operand:
+                return None
+            cue = cue or operand
+        return (cue, True) if cue is not None else None
+    else:
+        phrase = " ".join(tokens)
+        if _has_negation(phrase, known) or not _SCOPE_WORDS.isdisjoint(tokens):
+            return None
+        command = head in _DIRECTIVE_HEADS and len(tokens) > 1 and tokens[1] != "of"
+        cue = _words(phrase)
+        if previous_denial is not None:
+            # After "and", require a command that cannot also be an exclusion operand.
+            if not command or (previous_denial and _target(tokens, known) is not None):
+                return None
+        elif not command and cue not in known:
+            return None
+        return cue, False
+    if len(tokens) <= start or tokens[start] not in _INVOCATION_VERBS:
+        return None
+    cue = _target(tokens[start + 1 :], known)
+    return (cue, True) if cue is not None else None
+
+
+def _and_directives(tokens: list[str]) -> Iterator[list[str]]:
+    start = 0
+    for index, word in enumerate(tokens):
+        if word != "and":
+            continue
+        right = index + 1
+        if right < len(tokens) and tokens[right] == "please":
+            right += 1
+        if right < len(tokens) and tokens[right] in _DIRECTIVE_STARTS:
+            yield tokens[start:index]
+            start = index + 1
+    yield tokens[start:]
+
+
+def _parse_negated_query(
+    query: str, known: set[str]
+) -> tuple[list[str], set[str]] | None:
+    positive = []
+    denied = set()
+    for clause in _DIRECTIVE_SEPARATOR.split(query.casefold().replace("’", "'")):
+        tokens = clause.split()
+        if not tokens:
+            continue
+        if not all(map(_ATOM.fullmatch, tokens)):
+            return None
+        if modal := _modal_prohibition(tokens, known):
+            denied.update(modal)
+            continue
+        previous_denial = None
+        for part in _and_directives(tokens):
+            parsed = _directive(part, known, previous_denial=previous_denial)
+            if parsed is None:
+                return None
+            cue, previous_denial = parsed
+            if previous_denial:
+                denied.add(cue)
+            else:
+                positive.append(cue)
+    return (positive, denied) if denied else None
 
 
 def _string(value: object, label: str) -> str:
@@ -426,11 +557,8 @@ def _skill_text(
 
 
 def _skill_candidates(
-    directories: list[Path],
-    positive_query: _Lexical,
-    negative_query: _Lexical,
-    skipped_hidden: set[str],
-) -> Iterator[_Candidate]:
+    directories: list[Path], *, manual: bool
+) -> Iterator[tuple[_Candidate, bool]]:
     for directory in directories:
         identifier = directory.name
         skill_md = directory / "SKILL.md"
@@ -465,7 +593,8 @@ def _skill_candidates(
             )
             role = metadata.get("kind")
             if (
-                not is_hidden
+                not manual
+                and not is_hidden
                 and isinstance(role, str)
                 and role.strip() in ("mechanism", "stage")
             ):
@@ -481,13 +610,7 @@ def _skill_candidates(
             (_words(identifier), *cues),
             hard_negatives=negatives,
         )
-        if is_hidden:
-            if not _matches_cue(candidate, negative_query) and _score(
-                candidate, positive_query
-            ):
-                skipped_hidden.add(identifier)
-        else:
-            yield candidate
+        yield candidate, is_hidden
 
 
 def _matches_cue(candidate: _Candidate, query: _Lexical) -> bool:
@@ -502,26 +625,43 @@ def _score(candidate: _Candidate, query: _Lexical) -> int:
     return 0
 
 
-def _matches_hard_negative(prompt: str, query: str, query_words: set[str]) -> bool:
-    prompt = _CONTRACTION.sub(_expand_contraction, prompt.casefold())
-    words = _words(prompt)
+def _normalized_prompt(text: str) -> str:
+    return _words(
+        _NEGATION_MARKER.sub(
+            lambda match: _NEGATED_MODALS.get(match[0].replace("’", "'"), match[0]),
+            text.casefold(),
+        )
+    )
+
+
+def _matches_hard_negative(
+    prompt: str, full_text: str, positive_text: str, positive_words: set[str]
+) -> bool:
+    words = _normalized_prompt(prompt)
+    if not words:
+        return False
+    if _NEGATION_MARKER.search(prompt):
+        return f" {words} " in full_text
     terms = frozenset(words.split()) - {"a", "an", "the", "please"}
-    # Allow extra query words, but don't treat a negated example as a positive one.
-    return bool(words) and (
-        f" {words} " in query
-        or (not _NEGATION.search(prompt) and len(terms) >= 2 and terms <= query_words)
+    return f" {words} " in positive_text or (
+        len(terms) >= 2 and terms <= positive_words
+    )
+
+
+def _excluded(candidate: _Candidate, names: set[str], cues: set[str]) -> bool:
+    return (candidate.kind == "skill" and candidate.id in names) or not cues.isdisjoint(
+        candidate.cues
     )
 
 
 def _rank(
     candidates: list[_Candidate],
-    lexical: tuple[_Lexical, _Lexical, _Lexical],
+    positive: _Lexical,
+    query: str,
     unavailable: set[str],
+    excluded_names: set[str],
+    denied_cues: set[str],
 ) -> tuple[list[_Candidate], str]:
-    full, positive, negative = lexical
-    query_words = full.text.split()
-    full_text = " " + " ".join(query_words) + " "
-    full_words = set(query_words)
     scoped_ids = {(candidate.kind, candidate.id) for candidate in candidates}
     conflicts = set()
     for candidate in candidates:
@@ -533,26 +673,36 @@ def _rank(
             if peer != key and peer in scoped_ids:
                 conflicts.update((key, peer))
     ranked: dict[str, list[tuple[int, _Candidate]]] = {kind: [] for kind in _KINDS}
-    reasons = set()
+    reasons = {"negated"} if denied_cues else set()
+    positive_words: set[str] | None = None
     for candidate in candidates:
-        if _matches_cue(candidate, negative):
+        if _excluded(candidate, excluded_names, denied_cues):
             reasons.add("negated")
             continue
         strength = _score(candidate, positive)
         if not strength:
-            reasons.add("negated" if _score(candidate, full) else "low_evidence")
-        elif candidate.kind == "skill" and candidate.id in unavailable:
+            reasons.add("low_evidence")
+            continue
+        if candidate.kind == "skill" and candidate.id in unavailable:
             reasons.add("ambiguous")
-        elif any(
-            _matches_hard_negative(example, full_text, full_words)
-            for example in candidate.hard_negatives
-        ):
-            reasons.add("hard_negative")
-        elif (
-            matched := candidate.words & positive.words
-        ) and matched <= negative.words:
-            reasons.add("negated")
-        elif (candidate.kind, candidate.id) in conflicts:
+            continue
+        if candidate.hard_negatives:
+            if positive_words is None:
+                parts = positive.text.split()
+                positive_text = " " + " ".join(parts) + " "
+                positive_words = set(parts)
+                full_text = (
+                    f" {_normalized_prompt(query)} " if denied_cues else positive_text
+                )
+            if any(
+                _matches_hard_negative(
+                    example, full_text, positive_text, positive_words
+                )
+                for example in candidate.hard_negatives
+            ):
+                reasons.add("hard_negative")
+                continue
+        if (candidate.kind, candidate.id) in conflicts:
             reasons.add("conflict")
         else:
             # Enough scoped specificity can resolve equal lexical evidence, never create it.
@@ -615,6 +765,7 @@ def retrieve(
     prefs_store: Path | None = None,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     explicit_skill: str | None = None,
+    exclude_skills: Sequence[str] = (),
 ) -> dict:
     """Return bounded local hints or a machine-readable abstention."""
     if not isinstance(query, str):
@@ -630,34 +781,105 @@ def retrieve(
         },
         "request scope",
     )
-    directories = _skill_directories(skills_dir)
-    lexical = _query_lexical(query)
+    if not isinstance(exclude_skills, Sequence) or isinstance(exclude_skills, str):
+        raise ValueError("exclude_skills: expected a sequence of skill names")
+    excluded_names = {
+        _string(name, "exclude_skills").strip() for name in exclude_skills
+    }
+    explicit = None
     if explicit_skill is not None:
-        name = _string(explicit_skill, "explicit_skill").strip()
-        matches = sum(directory.name == name for directory in directories)
+        explicit = _string(explicit_skill, "explicit_skill").strip()
+        if explicit in excluded_names:
+            return _report([], set(), "negated", budget)
+    directories = _skill_directories(skills_dir)
+    has_negation = _NEGATION_MARKER.search(query) is not None
+    known: set[str] = set()
+    if has_negation and "-" in query:
+        known.update(
+            directory.name.casefold()
+            for directory in directories
+            if "-" in directory.name
+        )
+        has_negation = _has_negation(query, known)
+    if explicit is not None:
+        matches = sum(directory.name == explicit for directory in directories)
         if matches != 1:
             detail = "not found" if matches == 0 else "ambiguous"
-            raise ValueError(f"explicit_skill: {name!r} {detail} in skills_dir")
-        if lexical[2].contains(_words(name)):
-            return _report([], set(), "negated", budget)
-        candidate = _Candidate("skill", name, f"Skill: {name}", frozenset(), ())
-        return _report([candidate], set(), "explicit_skill", budget)
+            raise ValueError(f"explicit_skill: {explicit!r} {detail} in skills_dir")
+        if not has_negation:
+            candidate = _Candidate(
+                "skill", explicit, f"Skill: {explicit}", frozenset(), ()
+            )
+            return _report([candidate], set(), "explicit_skill", budget)
+
+    candidates = (
+        list(_store_candidates(prefs_store, request_scope))
+        if prefs_store is not None
+        else []
+    )
+    skills: Iterator[tuple[_Candidate, bool]] | list[tuple[_Candidate, bool]] = (
+        _skill_candidates(directories, manual=explicit is not None)
+    )
+    denied_cues: set[str] = set()
+    if has_negation:
+        skills = list(skills)
+        known.update(_words(directory.name) for directory in directories)
+        for candidate, _ in skills:
+            known.update(candidate.cues)
+        for candidate in candidates:
+            known.update(candidate.cues)
+        parsed = _parse_negated_query(query, known)
+        if parsed is None:
+            result = _report([], set(), "ambiguous_negation_scope", budget)
+            result["diagnostic"] = {
+                "message": "Clarify the query or use a positive query with --exclude-skill NAME."
+            }
+            return result
+        clauses, denied_cues = parsed
+        conflicting_cues = {f" {cue} " for cue in denied_cues}
+        for candidate, hidden in skills:
+            if not hidden and not denied_cues.isdisjoint(candidate.cues):
+                conflicting_cues.update(f" {cue} " for cue in candidate.cues)
+        remaining = []
+        for clause in clauses:
+            padded = f" {clause} "
+            if not any(cue in padded for cue in conflicting_cues):
+                remaining.append(clause)
+        positive = _lexical(remaining)
+    else:
+        positive = _lexical(
+            [_words(clause) for clause in _LEXICAL_SEPARATOR.split(query.casefold())]
+        )
 
     skipped_hidden: set[str] = set()
-    candidates = list(
-        _skill_candidates(directories, lexical[1], lexical[2], skipped_hidden)
-    )
-    if prefs_store is not None:
-        candidates.extend(_store_candidates(prefs_store, request_scope))
+    for candidate, hidden in skills:
+        if explicit is not None:
+            if candidate.id == explicit:
+                if _excluded(candidate, excluded_names, denied_cues):
+                    return _report([], set(), "negated", budget)
+                return _report([candidate], set(), "explicit_skill", budget)
+        elif not hidden:
+            candidates.append(candidate)
+        elif not _excluded(candidate, excluded_names, denied_cues) and _score(
+            candidate, positive
+        ):
+            skipped_hidden.add(candidate.id)
     if not candidates:
-        reason = "hidden_only" if skipped_hidden else "no_candidates"
+        if denied_cues or any(
+            directory.name in excluded_names for directory in directories
+        ):
+            reason = "negated"
+        else:
+            reason = "hidden_only" if skipped_hidden else "no_candidates"
         return _report([], skipped_hidden, reason, budget)
     duplicate = {
         name
         for name, count in Counter(directory.name for directory in directories).items()
         if count > 1
     }
-    winners, abstention = _rank(candidates, lexical, duplicate)
+    winners, abstention = _rank(
+        candidates, positive, query, duplicate, excluded_names, denied_cues
+    )
     return _report(
         winners, skipped_hidden, "lexical_match" if winners else abstention, budget
     )
