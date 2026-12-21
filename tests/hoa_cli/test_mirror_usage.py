@@ -61,6 +61,8 @@ def _analyze(tmp: Path, *flags: str) -> dict:
         [
             "mirror",
             "analyze",
+            "--data-origin",
+            "synthetic",
             *flags,
             "--rates-file",
             str(_write_rates(tmp)),
@@ -155,7 +157,7 @@ def test_omp_pi_usage_normalization_and_subagent_worker_attribution(
         ],
     )
     report = _analyze(tmp_path, "--logs-root", str(root))
-    assert report["data_origin"] == "measured"
+    assert report["data_origin"] == "synthetic"
     assert report["token_schema"]["total_tokens"].startswith(
         "input_tokens + output_tokens"
     )
@@ -286,7 +288,7 @@ def test_claude_cache_subsets_not_double_counted_and_result_fallback(
     }
 
 
-def test_codex_cumulative_snapshot_dedup_delta_preference_and_sqlite(
+def test_codex_cumulative_snapshot_keeps_later_deltas_and_sqlite(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "cohort"
@@ -336,7 +338,7 @@ def test_codex_cumulative_snapshot_dedup_delta_preference_and_sqlite(
             },
         ],
     )
-    # When delta records exist, cumulative snapshots in the same session are ignored.
+    # A running checkpoint covers earlier activity, not the later deltas.
     _write_jsonl(
         root / "codex" / "rollout-delta.jsonl",
         [
@@ -354,7 +356,7 @@ def test_codex_cumulative_snapshot_dedup_delta_preference_and_sqlite(
                 "payload": {
                     "type": "token_count",
                     "info": {
-                        "total_token_usage": {"input_tokens": 900, "output_tokens": 900}
+                        "total_token_usage": {"input_tokens": 90, "output_tokens": 90}
                     },
                 },
             },
@@ -443,17 +445,17 @@ def test_codex_cumulative_snapshot_dedup_delta_preference_and_sqlite(
         "total_tokens": 190,
     }
     assert cum_task["coverage"]["turns_total"] == 1
-    # Delta preference: 10/5 + 20/6 = input 30, output 11, cache_read 6, reasoning 1, total 41.
+    # The checkpoint's 90/90 plus later deltas 10/5 and 20/6.
     delta_task = next(t for t in report["tasks"] if t["task_id"] == "task-delta")
     assert delta_task["tokens"] == {
-        "input_tokens": 30,
-        "output_tokens": 11,
+        "input_tokens": 120,
+        "output_tokens": 101,
         "cache_read_tokens": 6,
         "cache_write_tokens": None,
         "reasoning_tokens": 1,
-        "total_tokens": 41,
+        "total_tokens": 221,
     }
-    assert delta_task["coverage"]["turns_total"] == 2
+    assert delta_task["coverage"]["turns_total"] == 3
     # OpenAI inclusive stream: total = input + output = 1200 (not 1780).
     stream_task = next(t for t in report["tasks"] if t["task_id"] == "task-stream")
     assert stream_task["tokens"] == {
@@ -471,8 +473,182 @@ def test_codex_cumulative_snapshot_dedup_delta_preference_and_sqlite(
     assert len(sqlite_tasks) == 1
     assert sqlite_tasks[0]["tokens"]["input_tokens"] is None
     assert sqlite_tasks[0]["tokens"]["total_tokens"] == 500
+    assert sqlite_tasks[0]["coverage"]["turns_with_usage"] == 1
     assert sqlite_tasks[0]["cost"]["provenance"] == "unknown"
     assert sqlite_tasks[0]["cost"]["total_usd"] is None
+
+
+def test_codex_duplicate_legacy_snapshots_do_not_repeat_the_last_delta(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "codex"
+    delta = {
+        "input_tokens": 100,
+        "cached_input_tokens": 25,
+        "output_tokens": 20,
+        "reasoning_output_tokens": 8,
+        "total_tokens": 120,
+    }
+    rows = [{"type": "session_meta", "payload": {"id": "legacy-thread"}}]
+    for multiplier in (1, 1, 2, 2):
+        rows.append(
+            {
+                "timestamp": f"2026-01-01T00:00:{len(rows):02}Z",
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "last_token_usage": delta,
+                        "total_token_usage": {
+                            key: n * multiplier for key, n in delta.items()
+                        },
+                    },
+                },
+            }
+        )
+    _write_jsonl(root / "rollout-legacy.jsonl", rows)
+
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    assert report["summary"]["turns_total"] == 2
+    assert report["summary"]["tokens"]["total_tokens"] == 240
+    assert report["summary"]["tokens"]["cache_read_tokens"] == 50
+    assert report["summary"]["tokens"]["reasoning_tokens"] == 16
+
+
+@pytest.mark.parametrize("separate_roots", [False, True])
+def test_codex_response_records_and_exec_stream_are_one_thread(
+    tmp_path: Path, separate_roots: bool
+) -> None:
+    root = tmp_path / "codex"
+    exec_root = tmp_path / "codex-exec" if separate_roots else root
+    usage = {"input_tokens": 130, "cached_input_tokens": 40, "output_tokens": 20}
+    response = {
+        "type": "token_usage_record",
+        "payload": {
+            "thread_id": "shared-thread",
+            "session_id": "process-session",
+            "turn_id": "turn-1",
+            "root_turn_id": "turn-1",
+            "response_id": "response-1",
+            "model": "fixture-model",
+            "usage": usage,
+            "turn_token_usage": usage,
+            "thread_token_usage": usage,
+        },
+    }
+    _write_jsonl(
+        root / "rollout-shared.jsonl",
+        [
+            {
+                "type": "session_meta",
+                "payload": {"id": "shared-thread", "model_provider": "acme"},
+            },
+            response,
+            response,
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "last_token_usage": usage,
+                        "total_token_usage": {"input_tokens": 240, "output_tokens": 50},
+                    },
+                },
+            },
+        ],
+    )
+    _write_jsonl(
+        exec_root / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": "shared-thread"},
+            {"type": "turn.started"},
+            {"type": "turn.completed", "usage": usage, "task_id": "shared-task"},
+        ],
+    )
+    _write_jsonl(
+        exec_root / "other-exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": "other-thread"},
+            {"type": "turn.completed", "usage": usage},
+        ],
+    )
+
+    flags = ["--codex-root", str(root)]
+    if separate_roots:
+        flags.extend(["--codex-root", str(exec_root)])
+    report = _analyze(tmp_path, *flags)
+    assert report["summary"]["turns_total"] == 2
+    assert report["summary"]["tokens"]["total_tokens"] == 300
+    shared = next(task for task in report["tasks"] if task["task_id"] == "shared-task")
+    assert shared["sessions"] == ["shared-thread"]
+    assert shared["tokens"]["total_tokens"] == 150
+    assert shared["cost"]["priced"]["records"] == 1
+
+
+@pytest.mark.parametrize("header", [False, True])
+def test_codex_sqlite_supplies_usage_when_rollout_has_no_usage(
+    tmp_path: Path, header: bool
+) -> None:
+    root = tmp_path / "codex"
+    rollout = root / "rollout-empty.jsonl"
+    _write_jsonl(
+        rollout,
+        [{"type": "session_meta", "payload": {"id": "sqlite-thread"}}]
+        if header
+        else [],
+    )
+    with closing(sqlite3.connect(root / "state_5.sqlite")) as db:
+        db.execute(
+            "CREATE TABLE threads (id TEXT, rollout_path TEXT, tokens_used INTEGER)"
+        )
+        db.execute(
+            "INSERT INTO threads VALUES (?, ?, ?)", ("sqlite-thread", rollout.name, 73)
+        )
+        db.commit()
+
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    assert len(report["tasks"]) == 1
+    task = report["tasks"][0]
+    assert task["sessions"] == ["sqlite-thread"]
+    assert task["tokens"]["total_tokens"] == 73
+    assert task["tokens"]["input_tokens"] is None
+    assert task["coverage"]["turns_with_usage"] == 1
+    assert task["coverage"]["turns_total"] == 1
+    assert task["cost"]["total_usd"] is None
+
+
+def test_codex_reads_wal_mode_database_without_creating_sidecars(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "codex"
+    root.mkdir()
+    database = root / "state_5.sqlite"
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        db.execute("CREATE TABLE threads (id TEXT, tokens_used INTEGER)")
+        db.execute("INSERT INTO threads VALUES ('checkpointed', 64)")
+        db.commit()
+    before = database.read_bytes()
+    assert set(root.iterdir()) == {database}
+    observed: set[Path] = set()
+    connect = sqlite3.connect
+
+    class ObservedConnection(sqlite3.Connection):
+        def execute(self, *args, **kwargs):
+            cursor = super().execute(*args, **kwargs)
+            observed.update(root.iterdir())
+            return cursor
+
+    with patch(
+        "sqlite3.connect",
+        side_effect=lambda *a, **k: connect(*a, **k, factory=ObservedConnection),
+    ):
+        report = _analyze(tmp_path, "--codex-root", str(root))
+
+    assert report["summary"]["tokens"]["total_tokens"] == 64
+    assert observed == {database}
+    assert set(root.iterdir()) == {database}
+    assert database.read_bytes() == before
 
 
 def test_missing_usage_stays_null_and_reports_partial_coverage(tmp_path: Path) -> None:
@@ -527,6 +703,7 @@ def test_missing_usage_stays_null_and_reports_partial_coverage(tmp_path: Path) -
                     "role": "assistant",
                     "provider": "acme",
                     "model": "fixture-model",
+                    "usage": {"input": 20},
                 },
             },
         ],
@@ -538,6 +715,177 @@ def test_missing_usage_stays_null_and_reports_partial_coverage(tmp_path: Path) -
     assert partial_report["summary"]["tokens"]["total_tokens"] == 150
     assert partial_report["summary"]["cost"]["total_usd"] is None
     assert partial_report["summary"]["cost"]["complete"] is False
+    distribution = partial_report["distributions"]["task_total_tokens"]
+    assert distribution["n"] == 0
+    assert distribution["excluded_unknown"] == 1
+
+
+def test_codex_partial_usage_does_not_invent_missing_input(tmp_path: Path) -> None:
+    root = tmp_path / "codex"
+    _write_jsonl(
+        root / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": "partial"},
+            {
+                "type": "turn.completed",
+                "model": "fixture-model",
+                "model_provider": "acme",
+                "usage": {
+                    "cached_input_tokens": 30,
+                    "output_tokens": 20,
+                    "total_tokens": 90,
+                },
+            },
+        ],
+    )
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    assert report["summary"]["tokens"] == {
+        "input_tokens": None,
+        "output_tokens": 20,
+        "cache_read_tokens": 30,
+        "cache_write_tokens": None,
+        "reasoning_tokens": None,
+        "total_tokens": None,
+    }
+    assert report["summary"]["turns_with_usage"] == 0
+    assert report["summary"]["cost"]["total_usd"] is None
+
+
+@pytest.mark.parametrize("source", ["omp", "pi"])
+def test_message_agent_file_parents_and_new_session_headers(
+    tmp_path: Path, source: str
+) -> None:
+    root = tmp_path / "cohort"
+    project = root / source / "project"
+    parent = project / "parent.session.jsonl"
+    assistant = {
+        "type": "message",
+        "message": {
+            "id": "same-id",
+            "role": "assistant",
+            "usage": {"input": 7, "output": 3},
+        },
+    }
+    _write_jsonl(
+        parent,
+        [{"type": "session", "id": "parent-id", "task_id": "parent-task"}, assistant],
+    )
+    _write_jsonl(
+        project / "explicit-worker.jsonl",
+        [
+            {
+                "type": "session",
+                "id": "explicit-worker",
+                "parentSession": str(parent) if source == "omp" else parent.name,
+            },
+            assistant,
+        ],
+    )
+    _write_jsonl(
+        project / "parent.session" / "nested.jsonl",
+        [{"type": "session", "id": "nested-worker"}, assistant],
+    )
+    _write_jsonl(
+        project / "multi.jsonl",
+        [
+            {"type": "session", "id": "first-session", "task_id": "first-task"},
+            assistant,
+            {"type": "session", "id": "second-session", "task_id": "second-task"},
+            assistant,
+        ],
+    )
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    tasks = {task["task_id"]: task for task in report["tasks"]}
+    assert set(tasks) == {"parent-task", "first-task", "second-task"}
+    assert tasks["parent-task"]["roles"]["worker"]["tokens"]["total_tokens"] == 20
+    assert tasks["parent-task"]["tokens"]["total_tokens"] == 30
+    assert tasks["first-task"]["sessions"] == ["first-session"]
+    assert tasks["second-task"]["sessions"] == ["second-session"]
+    assert report["summary"]["turns_total"] == 5
+    assert report["summary"]["coverage"]["sessions_pct"] == 100.0
+
+
+@pytest.mark.parametrize(
+    "assistant_usage", [None, {"input_tokens": 0, "output_tokens": 0}]
+)
+def test_claude_result_falls_back_only_without_valid_assistant_usage(
+    tmp_path: Path,
+    assistant_usage: dict | None,
+) -> None:
+    root = tmp_path / "claude"
+    _write_jsonl(
+        root / "project" / "parent.jsonl",
+        [
+            {
+                "type": "assistant",
+                "sessionId": "parent",
+                "task_id": "claude-task",
+                "message": {
+                    "id": "m1",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                    "usage": assistant_usage,
+                },
+            },
+            {
+                "type": "result",
+                "session_id": "parent",
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+        ],
+    )
+
+    report = _analyze(tmp_path, "--claude-root", str(root))
+    task = report["tasks"][0]
+    assert task["task_id"] == "claude-task"
+    assert task["tokens"]["total_tokens"] == (15 if assistant_usage is None else 0)
+    assert task["coverage"]["turns_with_usage"] == task["coverage"]["turns_total"] == 1
+    assert task["cost"]["priced"]["records"] == 1
+
+
+def test_claude_agent_log_is_a_worker_not_the_parent_session(tmp_path: Path) -> None:
+    root = tmp_path / "claude"
+    project = root / "project"
+    _write_jsonl(
+        project / "parent.jsonl",
+        [
+            {
+                "type": "assistant",
+                "sessionId": "parent",
+                "task_id": "shared-task",
+                "message": {"usage": {"input_tokens": 10, "output_tokens": 5}},
+            }
+        ],
+    )
+    _write_jsonl(
+        project / "parent" / "subagents" / "agent-worker.jsonl",
+        [
+            {
+                "type": "assistant",
+                "sessionId": "parent",
+                "agentId": "worker",
+                "isSidechain": True,
+                "message": {"usage": {"input_tokens": 7, "output_tokens": 3}},
+            }
+        ],
+    )
+    _write_jsonl(
+        project / "parent" / "subagents" / "agent-legacy.jsonl",
+        [
+            {
+                "type": "assistant",
+                "message": {"usage": {"input_tokens": 3, "output_tokens": 2}},
+            }
+        ],
+    )
+
+    report = _analyze(tmp_path, "--claude-root", str(root))
+    (task,) = report["tasks"]
+    assert task["task_id"] == "shared-task"
+    assert len(task["sessions"]) == 3
+    assert task["roles"]["parent"]["tokens"]["total_tokens"] == 15
+    assert task["roles"]["worker"]["tokens"]["total_tokens"] == 15
 
 
 def test_gdd_ledger_and_run_state_attribution_roles_retries_review_rework(
@@ -575,6 +923,21 @@ def test_gdd_ledger_and_run_state_attribution_roles_retries_review_rework(
             "0",
             "verify",
             "run=run-impl",
+        ],
+        [
+            "2026-12-21T01:02:00+00:00",
+            "acme-demo",
+            "0002",
+            "implement",
+            "aaa",
+            "bbb",
+            "-",
+            "-",
+            "0",
+            "0",
+            "0",
+            "verify",
+            "exit=0 dur=2.5 head=bbb",
         ],
         [
             "2026-12-21T01:05:00+00:00",
@@ -759,6 +1122,7 @@ def test_gdd_ledger_and_run_state_attribution_roles_retries_review_rework(
     assert task["coverage"] == {
         "turns_total": 6,
         "turns_with_usage": 5,
+        "turns_with_token_breakdown": 5,
         "pct": pytest.approx(83.3333, abs=0.001),
     }
     assert task["stages"]["implement"] == {
@@ -777,11 +1141,177 @@ def test_gdd_ledger_and_run_state_attribution_roles_retries_review_rework(
     assert zero_tasks[0]["tokens"]["total_tokens"] is None
 
 
+def _write_gdd_dispatch(root: Path, run_name: str) -> None:
+    (root / "ledger.tsv").write_text(
+        "ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\t"
+        "rounds_simplify\trounds_review\tfindings\tnext_action\tnote\n"
+        f"2026-01-01T10:00:00Z\tdemo\t0002\timplement\taaa\tbbb\t-\t-\t0\t0\t0\timplement\trun={run_name}\n"
+        "2026-01-01T10:00:01Z\tdemo\t0002\timplement\taaa\tbbb\t-\t-\t0\t0\t0\tverify\texit=0 dur=1 head=bbb\n",
+        encoding="utf-8",
+    )
+
+
+def _write_codex_gdd_state(
+    root: Path,
+    run_name: str,
+    session_id: str,
+    *,
+    day: str = "2026-01-01",
+    agent: str = "codex",
+    state_name: str | None = None,
+    usage: dict,
+) -> None:
+    path = root / "gdd-runs" / day / run_name / "state.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "name": state_name or run_name,
+                "agent": agent,
+                "session_id": session_id,
+                "state": "done",
+                "exit": 0,
+                "started": f"{day}T10:00:00Z",
+                "ended": f"{day}T10:00:01Z",
+                "duration_s": 1,
+                "observed_provider": "acme",
+                "observed_model": "fixture-model",
+                "turns": 1,
+                "usage": usage,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("has_run_usage", [False, True])
+def test_gdd_codex_dispatch_uses_one_inclusive_run_or_raw_session(
+    tmp_path: Path,
+    has_run_usage: bool,
+) -> None:
+    root = tmp_path / "cohort"
+    run_name, session_id = "demo-0002-implement-a1", "codex-thread"
+    run_usage = {
+        "input_tokens": 1000,
+        "output_tokens": 200,
+        "cache_read_tokens": 400,
+        "total_tokens": 1200,
+    }
+    _write_codex_gdd_state(
+        root,
+        run_name,
+        session_id,
+        agent="Codex",
+        usage=run_usage if has_run_usage else dict.fromkeys(run_usage, 0),
+    )
+    _write_gdd_dispatch(root, run_name)
+    _write_jsonl(
+        root / "codex" / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": session_id},
+            {"type": "turn.started"},
+            {
+                "type": "turn.completed",
+                "model": "fixture-model",
+                "model_provider": "acme",
+                "usage": {
+                    "input_tokens": 1100,
+                    "output_tokens": 250,
+                    "cached_input_tokens": 500,
+                },
+            },
+        ],
+    )
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    (task,) = report["tasks"]
+    assert task["task_id"] == "gdd:demo:0002"
+    assert task["sessions"] == [session_id]
+    assert task["stages"]["implement"] == {"attempts": 1, "roles": ["stages"]}
+    assert task["retry_attempts"] == 0
+    assert task["coverage"]["turns_with_usage"] == task["coverage"]["turns_total"] == 1
+    assert task["tokens"]["input_tokens"] == (1000 if has_run_usage else 1100)
+    assert task["tokens"]["cache_read_tokens"] == (400 if has_run_usage else 500)
+    assert task["tokens"]["total_tokens"] == (1200 if has_run_usage else 1350)
+    assert task["cost"]["total_usd"] == pytest.approx(
+        (1040 if has_run_usage else 1150) / 1e6
+    )
+
+
+@pytest.mark.parametrize(
+    "agent, expected_total", [("codex", 1250), ("unrecognized", None)]
+)
+def test_gdd_cache_convention_and_authoritative_total(
+    tmp_path: Path, agent: str, expected_total: int | None
+) -> None:
+    root = tmp_path / "cohort"
+    _write_codex_gdd_state(
+        root,
+        "demo-0002-implement-a1",
+        "recorded-session",
+        agent=agent,
+        usage={
+            "input_tokens": 1000,
+            "output_tokens": 200,
+            "cache_read_tokens": 400,
+            "total_tokens": 1250,
+        },
+    )
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    (task,) = report["tasks"]
+    assert task["tokens"]["total_tokens"] == expected_total
+    assert task["tokens"]["input_tokens"] is None
+    assert task["coverage"]["turns_with_usage"] == int(expected_total is not None)
+    assert task["cost"]["total_usd"] is None
+
+
+def test_gdd_ambiguous_run_name_does_not_assign_a_state_to_dispatch(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cohort"
+    run_name = "demo-0002-implement-a1"
+    for day, session_id, count in [
+        ("2026-01-01", "first-thread", 10),
+        ("2026-01-02", "second-thread", 20),
+    ]:
+        _write_codex_gdd_state(
+            root,
+            run_name,
+            session_id,
+            day=day,
+            state_name=session_id,
+            usage={
+                "input_tokens": count,
+                "output_tokens": count,
+                "cache_read_tokens": 0,
+                "total_tokens": count * 2,
+            },
+        )
+    _write_gdd_dispatch(root, run_name)
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    tasks = {task["task_id"]: task for task in report["tasks"]}
+    ledger_task = tasks["gdd:demo:0002"]
+    assert ledger_task["coverage"]["turns_total"] == 1
+    assert ledger_task["coverage"]["turns_with_usage"] == 0
+    assert ledger_task["tokens"]["total_tokens"] is None
+    assert tasks["gdd-run:first-thread"]["tokens"]["total_tokens"] == 20
+    assert tasks["gdd-run:second-thread"]["tokens"]["total_tokens"] == 40
+    assert any(warning["code"] == "ambiguous_gdd_run" for warning in report["warnings"])
+
+
 def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:
     root = tmp_path / "cohort"
     _write_jsonl(
         root / "cursor" / "usage.jsonl",
         [
+            {
+                "type": "message",
+                "id": "user-message",
+                "session_id": "cursor-1",
+                "message": {"role": "user", "content": "Review the changes"},
+            },
             {
                 "type": "usage",
                 "session_id": "cursor-1",
@@ -794,7 +1324,12 @@ def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:
                     "cache_read_tokens": 10,
                 },
                 "latency_ms": 3.0,
-            }
+            },
+            {
+                "type": "message",
+                "id": "assistant-message",
+                "message": {"role": "assistant", "usage": {"input": 7, "output": 3}},
+            },
         ],
     )
     _write_jsonl(
@@ -816,11 +1351,12 @@ def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:
     )
     report = _analyze(tmp_path, "--logs-root", str(root))
     assert report["summary"]["tokens"] == {
-        "input_tokens": 70,
-        "output_tokens": 35,
+        "input_tokens": 77,
+        "output_tokens": 38,
         "cache_read_tokens": 10,
         "cache_write_tokens": None,
         "reasoning_tokens": 2,
-        "total_tokens": 105,
+        "total_tokens": 115,
     }
+    assert report["summary"]["turns_total"] == 3
     assert report["summary"]["coverage"]["turns_pct"] == 100.0

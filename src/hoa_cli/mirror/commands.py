@@ -3,20 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import json
-import math
-import os
-import sys
-import time
-import tracemalloc
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from .analyze import CohortInputs, build_analysis, discover_cohort
-from .compare import compare_cohorts
-from .invariants import validate_analysis_report, validate_compare_report
-from .paths import resolve_artifacts_dir
-from .rates import DEFAULT_RATES_PATH, RATES_ENV, load_rate_table, resolve_rates_path
-from .report import render_text_analysis, render_text_compare, write_html_bundle
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from .analyze import CohortInputs
+    from .paths import BundlePaths
 
 IDLE_OVERHEAD = {
     "hooks_registered": 0,
@@ -25,13 +19,16 @@ IDLE_OVERHEAD = {
     "model_requests": 0,
     "network_calls": 0,
     "note": (
-        "Mirror is passive and CLI-invoked only; unused means not imported or run "
-        "(zero hooks, services, prompt tokens, model requests, or network calls)."
+        "Mirror registers CLI arguments without loading its analysis implementation; "
+        "it has no hooks, services, prompt tokens, model requests, or network calls."
     ),
 }
 
 
 def _measured(operation, turns_fn) -> tuple[dict, dict]:
+    import time
+    import tracemalloc
+
     tracemalloc.start()
     started = time.perf_counter()
     try:
@@ -53,6 +50,10 @@ def _measured(operation, turns_fn) -> tuple[dict, dict]:
 
 
 def _rates_path(flag: str | None, cohort_roots: list[Path]) -> Path:
+    import os
+
+    from .rates import DEFAULT_RATES_PATH, RATES_ENV, resolve_rates_path
+
     if flag:
         return Path(flag)
     env_value = (os.environ.get(RATES_ENV) or "").strip()
@@ -77,6 +78,8 @@ def _outcome_paths(raw: list[Path] | None) -> list[Path]:
 
 
 def _build_analyze_inputs(args: argparse.Namespace) -> tuple[CohortInputs, list[Path]]:
+    from .analyze import CohortInputs, discover_cohort, read_manifest
+
     cohort_roots: list[Path] = []
     if args.logs_root is not None:
         discovered = discover_cohort(args.logs_root)
@@ -100,11 +103,22 @@ def _build_analyze_inputs(args: argparse.Namespace) -> tuple[CohortInputs, list[
     if args.outcomes:
         inputs.outcomes_paths.extend(_outcome_paths(args.outcomes))
     if args.manifest is not None:
-        from .analyze import read_manifest
-
         manifest_path = Path(args.manifest)
         manifest = read_manifest(manifest_path)
+        discovered_origin = inputs.manifest.get("data_origin")
+        explicit_origin = manifest.get("data_origin")
+        if discovered_origin is not None:
+            if explicit_origin is not None and explicit_origin != discovered_origin:
+                raise ValueError(
+                    f"conflicting data_origin: {inputs.manifest_path} declares {discovered_origin!r}, "
+                    f"but --manifest {manifest_path} declares {explicit_origin!r}"
+                )
+            if explicit_origin is None:
+                manifest.pop("data_origin", None)
         inputs.manifest.update(manifest)
+        if inputs.manifest_path is not None:
+            inputs.fixture_paths.append(inputs.manifest_path)
+        inputs.fixture_paths.append(manifest_path)
         inputs.manifest_path = manifest_path
         cohort_roots.append(manifest_path.parent)
     if args.data_origin is not None:
@@ -130,6 +144,8 @@ def _build_analyze_inputs(args: argparse.Namespace) -> tuple[CohortInputs, list[
 
 
 def _parse_weights(raw: str | None) -> dict[str, float] | None:
+    import math
+
     if raw is None:
         return None
     weights: dict[str, float] = {}
@@ -160,27 +176,88 @@ def _parse_weights(raw: str | None) -> dict[str, float] | None:
 
 
 def _validate_optional_nonnegative(name: str, value: float | None) -> None:
+    import math
+
     if value is None:
         return
     if not math.isfinite(value) or value < 0:
         raise ValueError(f"{name} must be a finite non-negative number, got {value!r}")
 
 
+def _input_files(cohorts: tuple[CohortInputs, ...], rates_path: Path) -> Iterator[Path]:
+    yield rates_path.expanduser()
+    for cohort in cohorts:
+        if cohort.manifest_path is not None:
+            yield cohort.manifest_path
+        for path in cohort.fixture_paths:
+            if path.is_dir():
+                yield path / "rates.json"
+            else:
+                yield path
+        yield from cohort.gdd_ledgers
+        yield from cohort.outcomes_paths
+        for root in (
+            *cohort.omp_roots,
+            *cohort.pi_roots,
+            *cohort.claude_roots,
+            *cohort.codex_roots,
+            *cohort.cursor_roots,
+            *cohort.agy_roots,
+            *cohort.gdd_runs,
+        ):
+            yield from root.expanduser().rglob("*")
+        # SQLite opens its database by realpath, including any sidecars next to it.
+        for root in cohort.codex_roots:
+            for name in ("state_5.sqlite", "state.sqlite"):
+                db = (root.expanduser() / name).resolve()
+                for suffix in ("-wal", "-shm", "-journal"):
+                    yield db.with_name(db.name + suffix)
+
+
+def _prepare_outputs(
+    args: argparse.Namespace, cohorts: tuple[CohortInputs, ...], rates_path: Path
+) -> tuple[Path | None, BundlePaths | None]:
+    from .paths import resolve_bundle_paths, validate_output_paths
+
+    outputs: dict[str, Path] = {}
+    proposals = getattr(args, "proposals_out", None)
+    if proposals is not None:
+        proposals = proposals.expanduser().resolve()
+        outputs["--proposals-out"] = proposals
+    bundle = None
+    if args.html:
+        bundle = resolve_bundle_paths(bundle=args.bundle, flag=args.artifacts_dir)
+        outputs["HTML output"] = bundle.html_path
+        outputs["HTML backing JSON output"] = bundle.data_path
+    validate_output_paths(outputs, _input_files(cohorts, rates_path))
+    return proposals, bundle
+
+
 def _analyze(args: argparse.Namespace) -> int:
+    import json
+    import sys
+
+    from .analyze import build_analysis
+    from .invariants import validate_analysis_report
+    from .rates import load_rate_table
+
     inputs, cohort_roots = _build_analyze_inputs(args)
-    table = load_rate_table(_rates_path(args.rates_file, cohort_roots))
+    rates_path = _rates_path(args.rates_file, cohort_roots)
+    bundle = _prepare_outputs(args, (inputs,), rates_path)[1] if args.html else None
+    table = load_rate_table(rates_path)
     report, overhead = _measured(
         lambda: build_analysis(inputs, table),
         lambda value: value["summary"]["turns_total"],
     )
     report["overhead"] = overhead
     validate_analysis_report(report)
-    if args.html:
-        artifacts_root = resolve_artifacts_dir(
-            bundle=args.bundle, flag=args.artifacts_dir
-        )
-        report["artifact"] = write_html_bundle(report, artifacts_root, args.bundle)
+    if bundle is not None:
+        from .report import write_html_bundle
+
+        report["artifact"] = write_html_bundle(report, bundle)
     if args.format == "text":
+        from .report import render_text_analysis
+
         sys.stdout.write(render_text_analysis(report))
     else:
         print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
@@ -188,13 +265,25 @@ def _analyze(args: argparse.Namespace) -> int:
 
 
 def _compare(args: argparse.Namespace) -> int:
+    import json
+    import sys
+
+    from .analyze import discover_cohort
+    from .compare import compare_cohorts
+    from .invariants import validate_compare_report
+    from .rates import load_rate_table
+
     baseline = discover_cohort(Path(args.baseline), label="baseline")
     candidates = [
         discover_cohort(Path(path), label=f"candidate-{index}")
         for index, path in enumerate(args.candidate, start=1)
     ]
     cohort_roots = [Path(args.baseline), *(Path(path) for path in args.candidate)]
-    table = load_rate_table(_rates_path(args.rates_file, cohort_roots))
+    rates_path = _rates_path(args.rates_file, cohort_roots)
+    target, bundle = (None, None)
+    if args.html or args.proposals_out is not None:
+        target, bundle = _prepare_outputs(args, (baseline, *candidates), rates_path)
+    table = load_rate_table(rates_path)
     weights = _parse_weights(args.weights)
     _validate_optional_nonnegative("--budget-cap", args.budget_cap)
     _validate_optional_nonnegative("--min-quality-gain", args.min_quality_gain)
@@ -226,20 +315,20 @@ def _compare(args: argparse.Namespace) -> int:
     report, overhead = _measured(operation, total_turns)
     report["overhead"] = overhead
     validate_compare_report(report)
-    if args.proposals_out:
-        target = Path(args.proposals_out)
+    if target is not None:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("w", encoding="utf-8", newline="\n") as handle:
             for proposal in report["proposals"]:
                 handle.write(
                     json.dumps(proposal, ensure_ascii=False, allow_nan=False) + "\n"
                 )
-    if args.html:
-        artifacts_root = resolve_artifacts_dir(
-            bundle=args.bundle, flag=args.artifacts_dir
-        )
-        report["artifact"] = write_html_bundle(report, artifacts_root, args.bundle)
+    if bundle is not None:
+        from .report import write_html_bundle
+
+        report["artifact"] = write_html_bundle(report, bundle)
     if args.format == "text":
+        from .report import render_text_compare
+
         sys.stdout.write(render_text_compare(report))
     else:
         print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
@@ -388,7 +477,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     compare.add_argument(
         "--proposals-out",
         type=Path,
-        help="write hoa.proposal.v1 JSONL to this explicit path",
+        help="write hoa.proposal.v1 JSONL to this explicit path (must not alias an input)",
     )
     _add_common_output_flags(compare, default_bundle="mirror-compare")
     compare.set_defaults(func=_compare)

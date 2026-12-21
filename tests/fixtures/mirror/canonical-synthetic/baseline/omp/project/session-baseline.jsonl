@@ -1,2 +1,2 @@
-{"type": "session", "id": "synthetic-baseline-session", "task_id": "task-review", "role": "parent"}
+{"type": "session", "id": "synthetic-baseline-session", "task_id": "task-review", "role": "parent", "data_origin": "synthetic"}
 {"type": "message", "message": {"role": "assistant", "provider": "acme", "model": "fixture-model", "timestamp": "2026-12-21T00:00:00Z", "latency_ms": 100, "usage": {"input": 600, "output": 400}}}

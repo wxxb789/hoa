@@ -26,8 +26,8 @@ hoa mirror compare --baseline <cohort> --candidate <cohort> \
   --budget-cap 0.02 --min-quality-gain 1 --proposals-out <proposals.jsonl>
 ```
 
-Output defaults to JSON (`--format json`); `--format text` prints a concise terminal before/after
-view with the same data-origin banner and frontier/profile summary.
+Output defaults to JSON (`--format json`); `--format text` prints a terminal before/after view,
+including the data-origin banner, distributions, frontier, and profile summary.
 
 ## Inputs
 
@@ -50,7 +50,8 @@ view with the same data-origin banner and frontier/profile summary.
 Explicit repeatable flags `--omp-root`, `--pi-root`, `--claude-root`, `--codex-root`,
 `--cursor-root`, `--agy-root`, `--gdd-ledger`, `--gdd-runs`, and `--outcomes` accept individual
 paths; `--manifest` supplies cohort metadata for explicit-root runs. Supplied roots are never
-modified.
+modified. Test fixtures under `tests/fixtures/` require an explicit `synthetic` origin. A CLI
+override or replacement manifest cannot relabel an input already marked `synthetic`.
 
 ### Canonical token rule
 
@@ -61,22 +62,30 @@ reported alongside and never added again.
 
 Providers that report base input/output inclusively (OpenAI/Codex) are kept as-is; providers whose
 raw input excludes cache reads/writes (Claude, OMP/Pi) are normalized once at parse time. Missing
-usage stays `null` (never `0`): a usage-less turn is still counted for coverage, and ratios that
-need complete usage are `null` with `status: "incomplete_usage"`.
+base tokens stay `null`; cache activity alone does not establish input usage. A usage-less turn is
+still counted for coverage. Rates require the input/output breakdown; token comparisons and task
+distributions exclude incomplete usage. A known subtotal is not evidence of a reduction.
 
 ### Snapshot deduplication
 
 - Per-message OMP/Pi, Claude assistant, and Codex delta/`last_token_usage` records are `delta`.
-- Codex cumulative `token_count` snapshots are `cumulative_deduped`: cumulative snapshots are
-  ignored when a session has delta records, otherwise only the final cumulative snapshot counts.
-- Claude `result` aggregate usage is used only when the session has no per-assistant usage.
+- Codex cumulative `token_count` snapshots are `cumulative_deduped`: the latest usable checkpoint
+  accounts for preceding usage, and distinct deltas after that checkpoint account for later usage.
+  Deltas in the same event as a cumulative checkpoint are not added again. A rollout and a
+  `turn.completed` stream for the same thread are not independent usage sources.
+- Claude `result` aggregate usage is used only when no assistant message in the session carried
+  valid usage. Claude Code subagent files and OMP/Pi parent session paths link workers to parents.
 - GDD `state.json` usage is one cumulative-deduped record per run; Codex SQLite `threads.tokens_used`
-  is a total-only cumulative-deduped record, skipped for threads already covered by a rollout.
+  is a total-only cumulative-deduped fallback for threads without usable log usage. SQLite is
+  opened read-only and immutable, so uncheckpointed WAL updates are not included.
 
 ### GDD attribution
 
 `ledger.tsv` rows group by `(repo, goal)` and link to `gdd-runs/**/state.json` through the `note`
-token `run=<name>`. Roles are disjoint and sum to the task total: `review` (stage `review`),
+token `run=<name>`. Completion rows are not new attempts; an ambiguous run name is not linked
+to a dispatch. When GDD and raw logs identify the same runner session, Mirror counts the usage
+once. Codex GDD input already includes cache reads; only runners known to report additive cache
+inputs add those buckets. Roles are disjoint and sum to the task total: `review` (stage `review`),
 `rework` (`simplify`/`apply`/`fix`), `retries` (repeated stages beyond the first), `stages`
 (otherwise), while parent/worker roles come from session metadata or subagent linkage. Per-stage
 attempt counts are reported alongside role rollups.
@@ -85,9 +94,10 @@ attempt counts are reported alongside role rollups.
 
 `outcomes.jsonl` rows require `task_id`, `accepted`, `findings`, `regressions` (integer or list),
 `first_pass`, `rework_count`, and `human_interventions`. Confirmed findings deduplicate by
-`defect_id` (highest severity retained); unconfirmed findings never count. `verified_outcomes =
-accepted_results + unique_confirmed_defects`, with the breakdown reported separately. Cost per
-accepted result includes all attempts, retries, rework, and failed runs in the numerator.
+`defect_id` across the cohort (highest confirmed severity retained); unconfirmed findings never
+count. `verified_outcomes = accepted_results + unique_confirmed_defects`, with the breakdown
+reported separately. Cost per accepted result includes all attempts, retries, rework, and failed
+runs in the numerator.
 
 ## Local rate table
 
@@ -116,13 +126,14 @@ breakdowns, missing rates for nonzero buckets, or cache tokens exceeding input p
 `cost_usd: null` with `cost_provenance: "unknown"` and an explicit reason. Cost aggregation always
 reports `priced`, `estimated`, and `unknown` separately; `unknown.usd` is always `null` and
 `total_usd` is `null` when any record is unknown (`total_known_usd` carries the known subtotal).
+Only USD rate tables are accepted (case-insensitive).
 
 ## Reports
 
 ### `hoa mirror analyze` (`hoa.mirror.analyze.v1`)
 
-- `summary`: tasks, sessions, turns, coverage percentages, canonical token buckets, providers,
-  models, latency (records/total/median/p90), and cost provenance.
+- `summary`: tasks, sessions, turns, coverage percentages, canonical token buckets, provider/model
+  breakdowns (including joint observed counts), latency (records/total/median/p90), and cost provenance.
 - `tasks`: attributed sessions/records with role token/cost rollups, per-stage attempts, and
   outcome linkage when present.
 - `outcomes`: accepted results, unique defect counts by severity, regressions, first-pass rate,
@@ -137,14 +148,15 @@ reports `priced`, `estimated`, and `unknown` separately; `unknown.usd` is always
 - `before_after`: baseline and candidate metrics, deltas, matched/confounded/uncomparable flags,
   structured warnings, and marginal metrics:
   - `tokens_per_additional_verified_outcome` and `spend_usd_per_additional_verified_outcome`;
-  - computed only for matched comparable cohorts; zero extra outcomes report `undefined`/`spend`
-    null, negative gains report `dominated`, and confounded/uncomparable/synthetic cases never
-    emit causal or savings claims (`causal_claims_allowed: false`, `savings_claim: null`).
+  - computed as descriptive arithmetic only for matched comparable cohorts; zero extra outcomes
+    report `undefined`, negative gains report `dominated`, and incomplete usage does not yield a
+    token reduction. Observational comparisons do not authorize causal claims. Synthetic,
+    confounded, or uncomparable comparisons do not emit savings claims.
 - `frontier`: Pareto frontier over minimize `total_tokens`, minimize complete `total_cost_usd`, and
   maximize `verified_outcomes`; points with missing dimensions are `rankable: false` with
   `missing_dimensions`.
 - `profiles`: selectable criteria, eligible sets, selected point, and scores, never one universal
-  opaque score:
+  opaque score. Only the baseline and matched candidates can win:
   - `balanced` — equal min-max-normalized weights over rankable points (`--weights` overrides);
   - `strict-quality` — verified outcomes and accepted results at least baseline, regressions not
     worse, first-pass rate not worse; ranks quality then complete cost/tokens;
@@ -153,12 +165,13 @@ reports `priced`, `estimated`, and `unknown` separately; `unknown.usd` is always
   - `custom` — explicit `--weights tokens=..,cost=..,quality=..`, `--budget-cap`, and
     `--min-quality-gain`.
 - `proposals`: schema-valid `hoa.proposal.v1` objects emitted only for matched non-confounded
-  candidates with non-negative verified-outcome gain and a token/cost improvement.
+  candidates with complete usage, no loss in verified outcomes, and an improvement in verified
+  outcomes, tokens, or cost.
 
-Matching requires equal `data_origin` (mixed synthetic/measured comparisons fail closed) and equal
-non-empty `task_scope`, `baseline`, `model_profile`, and `quality_bar`; differing metadata yields a
-structured `confounded` warning naming the exact field and values, while missing metadata or
-outcomes yields `uncomparable`.
+Matching requires the same origin, non-empty and equal `task_scope`, `baseline`, `model_profile`,
+and `quality_bar`, equal observed provider/model proportions, and aligned task IDs and outcome
+records. Differing metadata or observed cohorts get structured warnings identifying the mismatch;
+missing comparison evidence is `uncomparable`.
 
 ## Reflection proposals
 
@@ -172,25 +185,26 @@ automatically; Goal 0004 owns adoption through explicit user confirmation.
 
 ## Outputs and artifacts
 
-- JSON is the default stdout format; `--format text` prints a concise view; `--proposals-out PATH`
-  writes only the proposal JSONL to that explicit path.
+- JSON is the default stdout format; `--format text` prints a terminal view; `--proposals-out PATH`
+  writes proposal JSONL to that explicit path and refuses to overwrite input files, including aliases.
 - `--html` writes a self-contained bundle under the configured `artifacts_dir`:
   `<artifacts_dir>/<bundle>/<bundle>.html` and `_<bundle>.json`. The HTML embeds CSS and data,
   escapes all cohort metadata, shows a visible synthetic banner when `data_origin` is `synthetic`,
   and makes no external requests.
 - `--bundle` names the bundle folder (default `mirror-analyze` / `mirror-compare`);
   `--artifacts-dir` overrides the root. Resolution follows the HOA workspace-paths convention
-  (`--artifacts-dir` -> `HOA_ARTIFACTS_DIR`/`HOA_SCRATCH_ROOT` -> `hoa/workspace.*` ->
-  OS/XDG cache default; see [`docs/generated-artifacts.md`](generated-artifacts.md)). An artifacts
-  root inside the git working tree or containing `.tmp-artifacts` is refused before any write.
+  (`--artifacts-dir` -> `HOA_ARTIFACTS_DIR` -> `artifacts_dir` in `hoa/workspace.*` ->
+  `{scratch}/artifacts`; `HOA_SCRATCH_ROOT` overrides the scratch root, not an explicit artifact
+  location). See [Generated Artifacts Output](generated-artifacts.md). The artifact root, bundle,
+  and output paths are checked before writing; they must resolve outside the entire git worktree.
 
 ## Overhead
 
 Every report includes:
 
 - `overhead.idle`: constant proof of zero registered hooks, background services, prompt tokens,
-  model requests, and network calls; the Mirror modules import no networking, subprocess, or
-  background-thread modules.
+  model requests, and network calls. Non-Mirror commands do not load Mirror analysis, comparison,
+  or rendering modules. HTML output uses local Git discovery to find the worktree boundary.
 - `overhead.analysis`: measured around the analysis work with `time.perf_counter` and
   `tracemalloc` (`wall_ms`, `peak_memory_bytes`, `method: "tracemalloc.peak"`, and input `turns`).
 

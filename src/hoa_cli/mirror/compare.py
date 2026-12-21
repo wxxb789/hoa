@@ -5,35 +5,24 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from dataclasses import replace
 
 from .analyze import CohortInputs, build_analysis
 from .models import TOKEN_SCHEMA
-from .proposals import validate_proposal
+from .proposals import comparison_evidence_ref, validate_proposal
 from .rates import RateTable
 
 REQUIRED_METADATA = ("task_scope", "baseline", "model_profile", "quality_bar")
 PROFILE_ORDER = ("balanced", "strict-quality", "budget-capped", "custom")
 
 
-def _num(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+def _delta(
+    base: int | float | None, candidate: int | float | None
+) -> int | float | None:
+    if base is None or candidate is None:
         return None
-    return float(value)
-
-
-def _delta(base: object, candidate: object) -> float | int | None:
-    b, c = _num(base), _num(candidate)
-    if b is None or c is None:
-        return None
-    result = c - b
-    if (
-        isinstance(base, int)
-        and isinstance(candidate, int)
-        and isinstance(result, float)
-        and result.is_integer()
-    ):
-        return int(result)
-    return round(result, 12)
+    result = candidate - base
+    return round(result, 12) if isinstance(result, float) else result
 
 
 def _cohort_name(analysis: dict, fallback: str) -> str:
@@ -59,7 +48,9 @@ def _metrics(analysis: dict, name: str) -> dict:
     present = bool(outcomes.get("present"))
     return {
         "name": name,
-        "total_tokens": summary["tokens"]["total_tokens"],
+        "total_tokens": summary["tokens"]["total_tokens"]
+        if _usage_complete(analysis)
+        else None,
         "tokens": summary["tokens"],
         "coverage_pct": summary["coverage"]["turns_pct"],
         "cost": summary["cost"],
@@ -119,13 +110,108 @@ def _compare_metadata(base_meta: dict, cand_meta: dict) -> list[dict]:
     return warnings
 
 
+def _compare_observed_models(baseline: dict, candidate: dict) -> list[dict]:
+    base_mix = baseline["provider_models"]
+    cand_mix = candidate["provider_models"]
+    warnings = []
+    for label, mix in (("baseline", base_mix), ("candidate", cand_mix)):
+        if (
+            not mix
+            or "unknown" in mix
+            or any("unknown" in models for models in mix.values())
+        ):
+            warnings.append(
+                {
+                    "code": "uncomparable",
+                    "field": "provider_models",
+                    "reason": f"observed provider/model identities are incomplete in the {label} cohort",
+                }
+            )
+    if warnings:
+        return warnings
+    # Compare joint proportions exactly; workflows can use different numbers of turns.
+    if base_mix.keys() != cand_mix.keys() or any(
+        base_models.keys() != cand_mix[provider].keys()
+        or any(
+            count * candidate["turns_total"]
+            != cand_mix[provider][model] * baseline["turns_total"]
+            for model, count in base_models.items()
+        )
+        for provider, base_models in base_mix.items()
+    ):
+        warnings.append(
+            {
+                "code": "confounded",
+                "field": "provider_models",
+                "baseline": base_mix,
+                "candidate": cand_mix,
+                "reason": "observed provider/model turn proportions differ between cohorts",
+            }
+        )
+    return warnings
+
+
+def _compare_task_scope(baseline: dict, candidate: dict) -> list[dict]:
+    warnings = []
+    scopes = []
+    for label, analysis in (("baseline", baseline), ("candidate", candidate)):
+        root_ids = {
+            task["task_id"] for task in analysis["tasks"] if not task["parent_task_id"]
+        }
+        outcome_ids = set(analysis["outcomes"]["task_ids"])
+        linked_ids = {
+            task["task_id"]
+            for task in analysis["tasks"]
+            if task["outcomes"] is not None
+            and task["outcomes"]["task_id"] == task["task_id"]
+        }
+        scopes.append((root_ids, outcome_ids))
+        if not root_ids or not outcome_ids:
+            warnings.append(
+                {
+                    "code": "uncomparable",
+                    "field": "outcomes",
+                    "reason": f"usage tasks or outcome records missing in the {label} cohort",
+                }
+            )
+        elif not root_ids <= outcome_ids or outcome_ids != linked_ids:
+            warnings.append(
+                {
+                    "code": "uncomparable",
+                    "field": "outcomes",
+                    "reason": f"{label} outcomes do not align with usage task IDs: "
+                    f"root tasks without outcomes={sorted(root_ids - outcome_ids)!r}; "
+                    f"outcomes without linked usage tasks={sorted(outcome_ids - linked_ids)!r}",
+                }
+            )
+    if warnings:
+        return warnings
+    (base_tasks, base_outcomes), (cand_tasks, cand_outcomes) = scopes
+    for field, base_ids, cand_ids in (
+        ("task_ids", base_tasks, cand_tasks),
+        ("outcomes", base_outcomes, cand_outcomes),
+    ):
+        if base_ids != cand_ids:
+            warnings.append(
+                {
+                    "code": "confounded",
+                    "field": field,
+                    "baseline": sorted(base_ids),
+                    "candidate": sorted(cand_ids),
+                    "reason": f"observed {field} differ between cohorts: "
+                    f"baseline only={sorted(base_ids - cand_ids)!r}; "
+                    f"candidate only={sorted(cand_ids - base_ids)!r}",
+                }
+            )
+            break
+    return warnings
+
+
 def _marginal_metrics(
     *,
     base_analysis: dict,
     cand_analysis: dict,
     delta_verified: int | None,
-    base_metrics: dict,
-    cand_metrics: dict,
     confounded: bool,
     uncomparable: bool,
     warnings: list[dict],
@@ -251,11 +337,13 @@ def _point_from_analysis(analysis: dict, point_id: str, role: str) -> dict:
     summary = analysis["summary"]
     outcomes = analysis["outcomes"]
     present = bool(outcomes.get("present"))
-    total_tokens = summary["tokens"]["total_tokens"]
+    total_tokens = (
+        summary["tokens"]["total_tokens"] if _usage_complete(analysis) else None
+    )
     total_cost = summary["cost"]["total_usd"]
     verified = outcomes.get("verified_outcomes") if present else None
     missing: list[str] = []
-    if not _usage_complete(analysis):
+    if total_tokens is None:
         missing.append("total_tokens")
     if not summary["cost"]["complete"] or total_cost is None:
         missing.append("total_cost_usd")
@@ -316,20 +404,6 @@ def _frontier(points: list[dict]) -> dict:
             point["id"] for point in points if point["pareto_optimal"] is True
         ],
     }
-
-
-def _normalize_score(
-    values: dict[str, float], weights: dict[str, float]
-) -> dict[str, dict]:
-    keys = [key for key in ("tokens", "cost", "quality") if weights.get(key, 0.0) > 0]
-    if not keys:
-        return {}
-    ranges: dict[str, tuple[float, float]] = {}
-    for key in keys:
-        present = list(values.values())
-        ranges[key] = (min(present), max(present)) if present else (0.0, 0.0)
-    # Recompute ranges per key from the point map supplied by caller.
-    return {}
 
 
 def _score_points(
@@ -435,15 +509,10 @@ def _build_profiles(
     )
     balanced_criteria = {
         "weights": balanced_weights,
-        "normalization": "min-max across rankable points; minimize tokens/cost and maximize verified_outcomes",
+        "normalization": "min-max across matched rankable points; minimize tokens/cost and maximize verified_outcomes",
     }
     if baseline_problem:
         all_profiles["balanced"] = unavailable(balanced_criteria, baseline_problem)
-    elif not rankable_ids:
-        all_profiles["balanced"] = unavailable(
-            balanced_criteria,
-            "no rankable points with complete tokens, cost, and outcomes",
-        )
     else:
         balanced_points = {pid: point_map[pid] for pid in rankable_ids}
         scores = _score_points(balanced_points, balanced_weights)
@@ -473,11 +542,6 @@ def _build_profiles(
     }
     if baseline_problem:
         all_profiles["strict-quality"] = unavailable(strict_criteria, baseline_problem)
-    elif not rankable_ids:
-        all_profiles["strict-quality"] = unavailable(
-            strict_criteria,
-            "no rankable points with complete tokens, cost, and outcomes",
-        )
     else:
         eligible: list[str] = []
         rejected: dict[str, str] = {}
@@ -597,7 +661,7 @@ def _build_profiles(
             "weights": normalized_weights,
             "budget_cap_usd": budget_cap,
             "min_quality_gain": float(min_quality_gain),
-            "normalization": "min-max across eligible rankable points; lower tokens/cost, higher verified_outcomes",
+            "normalization": "min-max across eligible matched rankable points; lower tokens/cost, higher verified_outcomes",
         }
         if baseline_problem:
             all_profiles["custom"] = unavailable(custom_criteria, baseline_problem)
@@ -673,17 +737,15 @@ def _build_proposals(
     comparisons: list[dict],
     candidates: list[dict],
 ) -> list[dict]:
+    if not _usage_complete(baseline_analysis):
+        return []
     proposals: list[dict] = []
     seen_ids: set[str] = set()
     task_scope = (
         baseline_analysis["cohort"].get("task_scope") or "the matched task scope"
     )
     for comparison, candidate in zip(comparisons, candidates):
-        if (
-            not comparison.get("matched")
-            or comparison.get("confounded")
-            or comparison.get("uncomparable")
-        ):
+        if not comparison["matched"] or not _usage_complete(candidate):
             continue
         delta = comparison["delta"]
         verified_delta = delta.get("verified_outcomes")
@@ -738,6 +800,14 @@ def _build_proposals(
         )
         if origin == "synthetic":
             proposed_markdown += " Labeled synthetic scenario; illustrative only, not personal measured evidence."
+        # Personal's trigger validator treats any shared 3+ character term as a match.
+        # Keep the hard negative out of scope even when cohort names are user-supplied.
+        hard_negative = "Transpose a piano melody into E-flat major."
+        terms = r"[a-z0-9][a-z0-9_-]{2,}"
+        if set(re.findall(terms, hard_negative.lower())).intersection(
+            re.findall(terms, proposed_markdown.lower())
+        ):
+            hard_negative = "7 + 12 = ?"
         proposal = {
             "schema_version": "hoa.proposal.v1",
             "proposal_id": pid,
@@ -758,18 +828,14 @@ def _build_proposals(
             ],
             "hard_negatives": [
                 {
-                    "prompt": "Skip review and merge documents without verification",
-                    "expected_match": False,
-                },
-                {
-                    "prompt": "Disable merge gates to speed up delivery",
+                    "prompt": hard_negative,
                     "expected_match": False,
                 },
             ],
             "evidence_refs": [
                 {
                     "source": "mirror",
-                    "ref": f"mirror-compare:{baseline_id}->{candidate_name}",
+                    "ref": comparison_evidence_ref(baseline_id, candidate_name),
                     "summary": rationale,
                 },
                 {
@@ -799,14 +865,21 @@ def compare_cohorts(
 ) -> dict:
     if not candidate_inputs:
         raise ValueError("compare requires at least one --candidate cohort")
+    inputs = [baseline_inputs, *candidate_inputs]
     if data_origin is not None:
-        baseline_inputs.data_origin = data_origin
-        for candidate in candidate_inputs:
-            candidate.data_origin = data_origin
-    baseline_analysis = build_analysis(baseline_inputs, table)
-    candidate_analyses = [
-        build_analysis(candidate, table) for candidate in candidate_inputs
-    ]
+        if data_origin not in ("measured", "synthetic"):
+            raise ValueError(f"invalid comparison data_origin {data_origin!r}")
+        for cohort in inputs:
+            for declared in (cohort.data_origin, cohort.manifest.get("data_origin")):
+                if declared is not None and declared != data_origin:
+                    raise ValueError(
+                        f"cohort {cohort.label!r} declares data_origin={declared!r}; "
+                        f"cannot override it with {data_origin!r}"
+                    )
+        inputs = [replace(cohort, data_origin=data_origin) for cohort in inputs]
+    baseline_analysis, *candidate_analyses = (
+        build_analysis(cohort, table) for cohort in inputs
+    )
     origins = {
         baseline_analysis["data_origin"],
         *(analysis["data_origin"] for analysis in candidate_analyses),
@@ -832,26 +905,13 @@ def compare_cohorts(
         candidate_ids.append(candidate_id)
 
     comparisons: list[dict] = []
-    candidate_metrics_list: list[dict] = []
     for candidate_id, analysis in zip(candidate_ids, candidate_analyses):
         cand_metrics = _metrics(analysis, candidate_id)
         warnings = _compare_metadata(baseline_analysis["cohort"], analysis["cohort"])
-        if not baseline_analysis["outcomes"]["present"]:
-            warnings.append(
-                {
-                    "code": "uncomparable",
-                    "field": "outcomes",
-                    "reason": "outcomes missing in baseline cohort",
-                }
-            )
-        if not analysis["outcomes"]["present"]:
-            warnings.append(
-                {
-                    "code": "uncomparable",
-                    "field": "outcomes",
-                    "reason": f"outcomes missing in candidate cohort {candidate_id}",
-                }
-            )
+        warnings.extend(
+            _compare_observed_models(baseline_analysis["summary"], analysis["summary"])
+        )
+        warnings.extend(_compare_task_scope(baseline_analysis, analysis))
         if origin == "synthetic":
             warnings.append(
                 {
@@ -874,24 +934,12 @@ def compare_cohorts(
                 and cand_metrics["total_tokens"] is not None
                 else None
             ),
-            "cost_total_usd": (
-                round(
-                    cand_metrics["cost_total_usd"] - baseline_metrics["cost_total_usd"],
-                    12,
-                )
-                if cand_metrics["cost_total_usd"] is not None
-                and baseline_metrics["cost_total_usd"] is not None
-                else None
+            "cost_total_usd": _delta(
+                baseline_metrics["cost_total_usd"], cand_metrics["cost_total_usd"]
             ),
-            "cost_per_accepted_result_usd": (
-                round(
-                    cand_metrics["cost_per_accepted_result_usd"]
-                    - baseline_metrics["cost_per_accepted_result_usd"],
-                    12,
-                )
-                if cand_metrics["cost_per_accepted_result_usd"] is not None
-                and baseline_metrics["cost_per_accepted_result_usd"] is not None
-                else None
+            "cost_per_accepted_result_usd": _delta(
+                baseline_metrics["cost_per_accepted_result_usd"],
+                cand_metrics["cost_per_accepted_result_usd"],
             ),
             "accepted_results": _delta(
                 baseline_metrics["accepted_results"], cand_metrics["accepted_results"]
@@ -945,42 +993,25 @@ def compare_cohorts(
             base_analysis=baseline_analysis,
             cand_analysis=analysis,
             delta_verified=verified_delta if isinstance(verified_delta, int) else None,
-            base_metrics=baseline_metrics,
-            cand_metrics=cand_metrics,
             confounded=confounded,
             uncomparable=uncomparable,
             warnings=warnings,
         )
-        if confounded:
-            claims = {
-                "causal_claims_allowed": False,
-                "savings_claim": None,
-                "reason": next(
-                    w["reason"] for w in warnings if w["code"] == "confounded"
-                ),
-            }
-        elif uncomparable:
-            claims = {
-                "causal_claims_allowed": False,
-                "savings_claim": None,
-                "reason": next(
-                    w["reason"] for w in warnings if w["code"] == "uncomparable"
-                ),
-            }
+        savings = None
+        if not matched:
+            code = "confounded" if confounded else "uncomparable"
+            claims_reason = next(w["reason"] for w in warnings if w["code"] == code)
         elif origin == "synthetic":
-            claims = {
-                "causal_claims_allowed": False,
-                "savings_claim": None,
-                "reason": "synthetic labeled scenario: descriptive arithmetic only, not measured evidence or a causal claim",
-            }
+            claims_reason = "synthetic labeled scenario: descriptive arithmetic only, not measured evidence or a causal claim"
+        elif delta["total_tokens"] is None:
+            claims_reason = (
+                "usage coverage incomplete in one or both cohorts: no savings claim"
+            )
+        elif verified_delta is not None and verified_delta < 0:
+            claims_reason = "negative verified-outcome gain: no savings claim"
         else:
-            savings = None
-            if (
-                verified_delta is not None
-                and verified_delta >= 0
-                and delta["total_tokens"] is not None
-                and delta["total_tokens"] < 0
-            ):
+            claims_reason = "matched measured cohorts: observational comparison only, not causal evidence"
+            if verified_delta is not None and delta["total_tokens"] < 0:
                 savings = {
                     "text": (
                         f"Observed descriptive token reduction of {-delta['total_tokens']} for {candidate_id} "
@@ -988,21 +1019,11 @@ def compare_cohorts(
                     ),
                     "causal": False,
                 }
-            elif verified_delta is not None and verified_delta < 0:
-                claims_reason = "negative verified-outcome gain: no savings claim"
-            else:
-                claims_reason = (
-                    "descriptive comparison only; no causal or savings claim emitted"
-                )
-            claims = {
-                "causal_claims_allowed": True,
-                "savings_claim": savings,
-                "reason": (
-                    "matched measured cohorts: descriptive comparison permitted; causal claims require controlled evidence"
-                    if verified_delta is None or verified_delta >= 0
-                    else claims_reason
-                ),
-            }
+        claims = {
+            "causal_claims_allowed": False,
+            "savings_claim": savings,
+            "reason": claims_reason,
+        }
         comparison = {
             **cand_metrics,
             "matched": matched,
@@ -1014,18 +1035,22 @@ def compare_cohorts(
             "claims": claims,
         }
         comparisons.append(comparison)
-        candidate_metrics_list.append(cand_metrics)
 
-    point_list = [_point_from_analysis(baseline_analysis, baseline_id, "baseline")]
-    for candidate_id, analysis in zip(candidate_ids, candidate_analyses):
-        point_list.append(_point_from_analysis(analysis, candidate_id, "candidate"))
-    point_map = {point["id"]: point for point in point_list}
+    baseline_point = _point_from_analysis(baseline_analysis, baseline_id, "baseline")
+    point_list = [baseline_point]
+    profile_points = {baseline_id: baseline_point}
+    for candidate_id, analysis, comparison in zip(
+        candidate_ids, candidate_analyses, comparisons
+    ):
+        point = _point_from_analysis(analysis, candidate_id, "candidate")
+        point_list.append(point)
+        if comparison["matched"]:
+            profile_points[candidate_id] = point
     frontier = _frontier(point_list)
-    selected_profiles = profiles
     built_profiles = _build_profiles(
-        point_map,
+        profile_points,
         baseline_id,
-        selected_profiles=selected_profiles,
+        selected_profiles=profiles,
         weights=weights,
         budget_cap=budget_cap,
         min_quality_gain=min_quality_gain,
@@ -1040,9 +1065,9 @@ def compare_cohorts(
     )
     limitations = [
         *baseline_analysis["limitations"],
-        "Marginal tokens/spend per additional verified outcome require matched cohorts with equal task_scope, baseline, model_profile, quality_bar, and outcomes; otherwise status is confounded or uncomparable and values are null.",
-        "Confounded or uncomparable comparisons set causal_claims_allowed=false and savings_claim=null; synthetic labeled scenarios never emit measured-evidence or causal claims.",
-        "Pareto frontier is descriptive over supplied configurations; points with incomplete usage/cost/outcomes are unrankable.",
+        "Marginal tokens/spend per additional verified outcome require matching cohort metadata, observed provider/model turn proportions, and task/outcome scope.",
+        "Observational comparisons never imply causation. Descriptive savings require complete, matched measured cohorts.",
+        "The frontier is descriptive; profiles only rank complete, matched configurations against the baseline.",
         "Distribution uncertainty uses deterministic bootstrap median CIs for n>=5; smaller samples report a warning instead.",
     ]
     if origin == "synthetic":

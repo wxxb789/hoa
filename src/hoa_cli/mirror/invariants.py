@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .models import ALL_TOKEN_FIELDS
-from .proposals import validate_proposal_list
+from .proposals import comparison_evidence_ref, validate_proposal_list
 
 SEVERITIES = ("critical", "high", "medium", "low")
 MARGINAL_COMPUTED = "computed"
@@ -19,7 +19,7 @@ MARGINAL_NULL_STATUSES = {
 }
 
 
-def _check_tokens(tokens: object, loc: str, *, require_sum: bool = True) -> None:
+def _check_tokens(tokens: object, loc: str, *, require_sum: bool) -> None:
     if not isinstance(tokens, dict):
         raise ValueError(f"{loc}: tokens must be an object")
     for field in ALL_TOKEN_FIELDS:
@@ -35,12 +35,11 @@ def _check_tokens(tokens: object, loc: str, *, require_sum: bool = True) -> None
     input_tokens = tokens["input_tokens"]
     output_tokens = tokens["output_tokens"]
     total = tokens["total_tokens"]
-    if (
-        require_sum
-        and input_tokens is not None
-        and output_tokens is not None
-        and total is not None
-    ):
+    if require_sum:
+        if input_tokens is None or output_tokens is None or total is None:
+            raise ValueError(
+                f"{loc}: complete token breakdown requires input, output, and total tokens"
+            )
         if total != input_tokens + output_tokens:
             raise ValueError(
                 f"{loc}.total_tokens={total} must equal input_tokens+output_tokens="
@@ -92,35 +91,33 @@ def _check_cost(cost: object, loc: str) -> None:
             raise ValueError(f"{loc}: complete cost must have numeric total_usd")
 
 
-def _check_coverage(
-    coverage: object, loc: str, *, total_key: str, with_key: str, pct_key: str
-) -> None:
-    if not isinstance(coverage, dict):
-        raise ValueError(f"{loc}: coverage must be an object")
-    total = coverage.get(total_key)
-    with_usage = coverage.get(with_key)
-    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
-        raise ValueError(f"{loc}: {total_key} must be a non-negative integer")
-    if (
-        isinstance(with_usage, bool)
-        or not isinstance(with_usage, int)
-        or with_usage < 0
-    ):
-        raise ValueError(f"{loc}: {with_key} must be a non-negative integer")
-    if with_usage > total:
+def _check_coverage(counts: dict, loc: str, *, pct: object) -> bool:
+    keys = ("turns_total", "turns_with_usage", "turns_with_token_breakdown")
+    for key in keys:
+        value = counts.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{loc}: {key} must be a non-negative integer")
+    total, with_usage, with_breakdown = (counts[key] for key in keys)
+    if not with_breakdown <= with_usage <= total:
         raise ValueError(
-            f"{loc}: coverage invalid: {with_key}={with_usage} exceeds {total_key}={total}"
+            f"{loc}: coverage invalid: expected 0 <= turns_with_token_breakdown <= turns_with_usage <= turns_total"
         )
-    pct = coverage.get(pct_key)
     if total == 0:
         if pct is not None:
-            raise ValueError(f"{loc}: {pct_key} must be null when {total_key} == 0")
+            raise ValueError(
+                f"{loc}: coverage percentage must be null when turns_total == 0"
+            )
     else:
         expected = round(100.0 * with_usage / total, 4)
-        if pct is None or abs(float(pct) - expected) > 0.01:
+        if (
+            not isinstance(pct, (int, float))
+            or isinstance(pct, bool)
+            or not abs(pct - expected) <= 0.01
+        ):
             raise ValueError(
-                f"{loc}: coverage {pct_key}={pct!r} inconsistent with {with_usage}/{total} (expected {expected})"
+                f"{loc}: coverage percentage={pct!r} inconsistent with {with_usage}/{total} (expected {expected})"
             )
+    return total > 0 and with_breakdown == total
 
 
 def _validate_analysis_core(report: dict, loc: str = "report") -> None:
@@ -128,46 +125,26 @@ def _validate_analysis_core(report: dict, loc: str = "report") -> None:
         raise ValueError(
             f"{loc}: unexpected schema_version {report.get('schema_version')!r}"
         )
-    if report.get("data_origin") not in ("measured", "synthetic"):
-        raise ValueError(f"{loc}: invalid data_origin {report.get('data_origin')!r}")
+    origin = report.get("data_origin")
+    if origin not in ("measured", "synthetic"):
+        raise ValueError(f"{loc}: invalid data_origin {origin!r}")
+    cohort = report.get("cohort")
+    if not isinstance(cohort, dict) or cohort.get("data_origin") != origin:
+        raise ValueError(
+            f"{loc}.cohort.data_origin must match {loc}.data_origin={origin!r}"
+        )
     summary = report.get("summary")
     if not isinstance(summary, dict):
         raise ValueError(f"{loc}: summary must be an object")
-    _check_tokens(summary.get("tokens"), f"{loc}.summary", require_sum=False)
-    _check_cost(summary.get("cost"), f"{loc}.summary")
     # Summary coverage uses turns_total/turns_with_usage at summary level, pct in coverage.
-    coverage = summary["coverage"]
-    turns_total = summary.get("turns_total")
-    turns_with = summary.get("turns_with_usage")
-    if (
-        isinstance(turns_total, bool)
-        or not isinstance(turns_total, int)
-        or turns_total < 0
-    ):
-        raise ValueError(f"{loc}.summary: turns_total must be a non-negative integer")
-    if (
-        isinstance(turns_with, bool)
-        or not isinstance(turns_with, int)
-        or turns_with < 0
-    ):
-        raise ValueError(
-            f"{loc}.summary: turns_with_usage must be a non-negative integer"
-        )
-    if turns_with > turns_total:
-        raise ValueError(
-            f"{loc}.summary: coverage invalid: turns_with_usage={turns_with} exceeds turns_total={turns_total}"
-        )
-    expected_pct = round(100.0 * turns_with / turns_total, 4) if turns_total else None
-    pct = coverage.get("turns_pct")
-    if expected_pct is None:
-        if pct is not None:
-            raise ValueError(
-                f"{loc}.summary: coverage turns_pct must be null when turns_total == 0"
-            )
-    elif pct is None or abs(float(pct) - expected_pct) > 0.01:
-        raise ValueError(
-            f"{loc}.summary: coverage turns_pct={pct!r} inconsistent with {turns_with}/{turns_total}"
-        )
+    coverage = summary.get("coverage")
+    if not isinstance(coverage, dict):
+        raise ValueError(f"{loc}.summary: coverage must be an object")
+    require_sum = _check_coverage(
+        summary, f"{loc}.summary", pct=coverage.get("turns_pct")
+    )
+    _check_tokens(summary.get("tokens"), f"{loc}.summary", require_sum=require_sum)
+    _check_cost(summary.get("cost"), f"{loc}.summary")
     sessions_pct = coverage.get("sessions_pct")
     if sessions_pct is not None and not (0 <= float(sessions_pct) <= 100):
         raise ValueError(
@@ -177,26 +154,16 @@ def _validate_analysis_core(report: dict, loc: str = "report") -> None:
     tasks = report.get("tasks")
     if not isinstance(tasks, list):
         raise ValueError(f"{loc}: tasks must be a list")
-    has_total_only = False
     for index, task in enumerate(tasks):
         tloc = f"{loc}.tasks[{index}]"
         if not isinstance(task, dict):
             raise ValueError(f"{tloc}: must be an object")
-        _check_tokens(task.get("tokens"), tloc)
-        task_tokens = task["tokens"]
-        if task_tokens.get("total_tokens") is not None and (
-            task_tokens.get("input_tokens") is None
-            or task_tokens.get("output_tokens") is None
-        ):
-            has_total_only = True
+        coverage = task.get("coverage")
+        if not isinstance(coverage, dict):
+            raise ValueError(f"{tloc}: coverage must be an object")
+        require_sum = _check_coverage(coverage, tloc, pct=coverage.get("pct"))
+        _check_tokens(task.get("tokens"), tloc, require_sum=require_sum)
         _check_cost(task.get("cost"), tloc)
-        _check_coverage(
-            task.get("coverage"),
-            tloc,
-            total_key="turns_total",
-            with_key="turns_with_usage",
-            pct_key="pct",
-        )
         roles = task.get("roles")
         if not isinstance(roles, dict):
             raise ValueError(f"{tloc}: roles must be an object")
@@ -218,23 +185,13 @@ def _validate_analysis_core(report: dict, loc: str = "report") -> None:
                     f"task total is {task_value!r}"
                 )
         for role, role_obj in roles.items():
-            _check_tokens(role_obj.get("tokens"), f"{tloc}.roles.{role}")
-            _check_cost(role_obj.get("cost"), f"{tloc}.roles.{role}")
-    summary_tokens = summary["tokens"]
-    s_in = summary_tokens.get("input_tokens")
-    s_out = summary_tokens.get("output_tokens")
-    s_total = summary_tokens.get("total_tokens")
-    if (
-        s_in is not None
-        and s_out is not None
-        and s_total is not None
-        and not has_total_only
-    ):
-        if s_total != s_in + s_out:
-            raise ValueError(
-                f"{loc}.summary.total_tokens={s_total} must equal input_tokens+output_tokens="
-                f"{s_in + s_out} (cache/reasoning subsets are never added again)"
-            )
+            rloc = f"{tloc}.roles.{role}"
+            coverage = role_obj.get("coverage")
+            if not isinstance(coverage, dict):
+                raise ValueError(f"{rloc}: coverage must be an object")
+            require_sum = _check_coverage(coverage, rloc, pct=coverage.get("pct"))
+            _check_tokens(role_obj.get("tokens"), rloc, require_sum=require_sum)
+            _check_cost(role_obj.get("cost"), rloc)
     outcomes = report.get("outcomes")
     if isinstance(outcomes, dict):
         if outcomes.get("present"):
@@ -316,6 +273,8 @@ def _check_marginal_metric(metric: object, loc: str, *, value_key: str) -> None:
 
 
 def validate_compare_report(report: object) -> dict:
+    from .compare import _usage_complete
+
     if not isinstance(report, dict):
         raise ValueError("report must be a JSON object")
     if report.get("schema_version") != "hoa.mirror.compare.v1":
@@ -331,21 +290,47 @@ def validate_compare_report(report: object) -> dict:
     candidates = cohorts.get("candidates")
     if not isinstance(candidates, list) or not candidates:
         raise ValueError("report.cohorts.candidates must be a non-empty list")
-    _validate_analysis_core(cohorts["baseline"], "report.cohorts.baseline")
-    for index, candidate in enumerate(candidates):
-        if not isinstance(candidate, dict):
-            raise ValueError(f"report.cohorts.candidates[{index}]: must be an object")
-        _validate_analysis_core(candidate, f"report.cohorts.candidates[{index}]")
+    baseline = cohorts["baseline"]
+    for loc, cohort in (
+        ("report.cohorts.baseline", baseline),
+        *(
+            (f"report.cohorts.candidates[{index}]", cohort)
+            for index, cohort in enumerate(candidates)
+        ),
+    ):
+        if not isinstance(cohort, dict):
+            raise ValueError(f"{loc}: must be an object")
+        if cohort.get("data_origin") != origin:
+            raise ValueError(
+                f"{loc}.data_origin must match report.data_origin={origin!r}"
+            )
+        _validate_analysis_core(cohort, loc)
     after = report.get("before_after")
     if not isinstance(after, dict) or not isinstance(after.get("candidates"), list):
         raise ValueError("report.before_after.candidates must be a list")
     if len(after["candidates"]) != len(candidates):
         raise ValueError("report.before_after.candidates length mismatch")
-    any_restricted = False
-    for index, comparison in enumerate(after["candidates"]):
+    before = after.get("baseline")
+    if (
+        not isinstance(before, dict)
+        or not isinstance(before.get("name"), str)
+        or not before["name"]
+    ):
+        raise ValueError("report.before_after.baseline must carry a comparison name")
+    names = {before["name"]}
+    eligible_refs: set[str] = set()
+    restricted_refs: set[str] = set()
+    baseline_complete = _usage_complete(baseline)
+    for index, (comparison, candidate) in enumerate(
+        zip(after["candidates"], candidates)
+    ):
         loc = f"report.before_after.candidates[{index}]"
         if not isinstance(comparison, dict):
             raise ValueError(f"{loc}: must be an object")
+        name = comparison.get("name")
+        if not isinstance(name, str) or not name or name in names:
+            raise ValueError(f"{loc}.name must be unique and non-empty, got {name!r}")
+        names.add(name)
         warnings = comparison.get("warnings")
         if not isinstance(warnings, list):
             raise ValueError(f"{loc}.warnings must be a list")
@@ -354,30 +339,48 @@ def validate_compare_report(report: object) -> dict:
             for warning in warnings
             if isinstance(warning, dict)
         }
-        restricted = (
-            bool(codes & {"confounded", "uncomparable"})
-            or comparison.get("matched") is not True
-        )
+        restricted = bool(codes & {"confounded", "uncomparable"})
+        for flag, expected in (
+            ("confounded", "confounded" in codes),
+            ("uncomparable", "uncomparable" in codes),
+            ("matched", not restricted),
+        ):
+            if comparison.get(flag) is not expected:
+                raise ValueError(
+                    f"{loc}.{flag} is inconsistent with comparison warnings"
+                )
+        if ("synthetic_data" in codes) != (origin == "synthetic"):
+            raise ValueError(
+                f"{loc}.warnings has a synthetic_data label inconsistent with report.data_origin"
+            )
+        complete = baseline_complete and _usage_complete(candidate)
+        ref = comparison_evidence_ref(before["name"], name)
+        (restricted_refs if restricted or not complete else eligible_refs).add(ref)
+        comparison_delta = comparison.get("delta")
+        if not isinstance(comparison_delta, dict):
+            raise ValueError(f"{loc}.delta must be an object")
+        if not complete and any(
+            comparison_delta.get(key) is not None
+            for key in ("total_tokens", "tokens_ratio")
+        ):
+            raise ValueError(
+                f"{loc}.delta: token delta and ratio require complete usage"
+            )
         claims = comparison.get("claims")
         if not isinstance(claims, dict):
             raise ValueError(f"{loc}.claims must be an object")
-        if restricted:
-            any_restricted = True
-            if (
-                claims.get("causal_claims_allowed") is not False
-                or claims.get("savings_claim") is not None
-            ):
+        if claims.get("causal_claims_allowed") is not False:
+            raise ValueError(
+                f"{loc}: observational comparisons must not emit causal claims"
+            )
+        savings = claims.get("savings_claim")
+        if savings is not None:
+            if restricted or not complete or origin == "synthetic":
                 raise ValueError(
-                    f"{loc}: confounded or uncomparable comparison must not emit causal claims or savings_claim"
+                    f"{loc}: savings_claim requires complete, matched measured cohorts"
                 )
-        if origin == "synthetic":
-            if (
-                claims.get("causal_claims_allowed") is not False
-                or claims.get("savings_claim") is not None
-            ):
-                raise ValueError(
-                    f"{loc}: synthetic comparison must not emit causal claims or savings_claim"
-                )
+            if not isinstance(savings, dict) or savings.get("causal") is not False:
+                raise ValueError(f"{loc}.savings_claim must be descriptive, not causal")
         marginal = comparison.get("marginal")
         if not isinstance(marginal, dict):
             raise ValueError(f"{loc}.marginal must be an object")
@@ -402,11 +405,15 @@ def validate_compare_report(report: object) -> dict:
         )
         for name, metric in (("tokens", tokens_metric), ("spend", spend_metric)):
             if metric.get("status") == MARGINAL_COMPUTED:
+                if not complete:
+                    raise ValueError(
+                        f"{loc}.marginal.{name}: computed status requires complete usage"
+                    )
                 if delta is None or delta <= 0:
                     raise ValueError(
                         f"{loc}.marginal.{name}: computed status requires positive delta_verified_outcomes"
                     )
-            if codes & {"confounded", "uncomparable"}:
+            if restricted:
                 expected_status = (
                     "confounded" if "confounded" in codes else "uncomparable"
                 )
@@ -414,38 +421,14 @@ def validate_compare_report(report: object) -> dict:
                     raise ValueError(
                         f"{loc}.marginal.{name}: expected status {expected_status!r} for {expected_status} comparison"
                     )
-    proposals = report.get("proposals")
-    validate_proposal_list(
-        proposals, expected_origin=origin if origin == "synthetic" else None
-    )
-    if origin == "synthetic":
-        for proposal in proposals:
-            if proposal.get("data_origin") != "synthetic":
-                raise ValueError(
-                    "synthetic report proposals must carry data_origin='synthetic'"
-                )
-    if any_restricted:
-        proposals_for_restricted = [
-            p
-            for p in proposals
-            if any(
-                isinstance(comparison, dict)
-                and isinstance(comparison.get("claims"), dict)
-                and comparison["claims"].get("causal_claims_allowed") is False
-                for comparison in after["candidates"]
-            )
-        ]
-        # Confounded/uncomparable candidates never generate proposals.
-        confounded_names = {
-            str(candidate.get("cohort", {}).get("name"))
-            for candidate, comparison in zip(candidates, after["candidates"])
-            if comparison.get("confounded") or comparison.get("uncomparable")
+    for proposal in validate_proposal_list(
+        report.get("proposals"), expected_origin=origin
+    ):
+        refs = {
+            ref["ref"] for ref in proposal["evidence_refs"] if ref["source"] == "mirror"
         }
-        for proposal in proposals_for_restricted:
-            for ref in proposal.get("evidence_refs", []):
-                ref_text = str(ref.get("ref") or "")
-                if any(name and name in ref_text for name in confounded_names):
-                    raise ValueError(
-                        "confounded/uncomparable candidates must not produce proposals"
-                    )
+        if refs & restricted_refs or not refs & eligible_refs:
+            raise ValueError(
+                f"proposal {proposal['proposal_id']!r}: evidence_refs must cite a matched candidate with complete usage"
+            )
     return report

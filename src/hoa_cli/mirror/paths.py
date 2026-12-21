@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+import stat
+import subprocess
 import tempfile
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
-from ..config import ConfigError, find_stem_file, read_config
+from ..config import find_stem_file, read_config
 
 DEFAULT_TEMPLATES = {
     "scratch_root": "{xdg_cache}/hoa/scratch/{repo}/{slug}",
@@ -74,14 +78,8 @@ def _os_temp(env: dict) -> Path:
 
 
 def _workspace_config(env: dict) -> dict[str, str]:
-    config_dir = _xdg_config_home(env) / "hoa"
-    try:
-        path = find_stem_file(config_dir, "workspace")
-        if path is None:
-            return {}
-        return read_config(path)
-    except ConfigError as exc:
-        raise ValueError(str(exc)) from exc
+    path = find_stem_file(_xdg_config_home(env) / "hoa", "workspace")
+    return read_config(path) if path is not None else {}
 
 
 def _resolve_raw(
@@ -109,30 +107,82 @@ def _expand(template: str, variables: dict[str, str]) -> Path:
         return variables[name]
 
     expanded = _PLACEHOLDER_RE.sub(replace, template)
-    return Path(expanded).expanduser().resolve()
+    return Path(expanded).expanduser()
 
 
-def resolve_artifacts_dir(
+def _checkout_ancestor(path: Path) -> Path | None:
+    return next(
+        (
+            parent
+            for parent in (path, *path.parents)
+            if os.path.lexists(parent / ".git")
+        ),
+        None,
+    )
+
+
+def _git_root(start: Path) -> Path | None:
+    # Use Git's own worktree resolution; the marker also works without Git on PATH.
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(start), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=5,
+            check=False,
+        )
+    except FileNotFoundError:
+        return _checkout_ancestor(start)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(
+            f"timed out resolving the git working tree for {start}"
+        ) from exc
+    if result.returncode == 0 and result.stdout.rstrip("\r\n"):
+        return Path(result.stdout.rstrip("\r\n")).resolve()
+    return _checkout_ancestor(start)
+
+
+def _check_artifact_location(path: Path, repo_root: Path | None) -> None:
+    if (repo_root is not None and path.is_relative_to(repo_root)) or _checkout_ancestor(
+        path
+    ) is not None:
+        raise ValueError(
+            f"artifact path resolves inside a git working tree ({path}); "
+            "configure artifacts_dir to a path outside the repository"
+        )
+    if any(part.casefold() == ".tmp-artifacts" for part in path.parts):
+        raise ValueError(
+            f"artifact path must not use .tmp-artifacts ({path}); "
+            "use the configured artifacts_dir outside the working tree"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class BundlePaths:
+    name: str
+    directory: Path
+    html_path: Path
+    data_path: Path
+
+
+def resolve_bundle_paths(
     *,
     bundle: str,
     flag: str | None = None,
     repo: Path | None = None,
     env: dict | None = None,
-) -> Path:
-    env_map = dict(os.environ if env is None else env)
-    repo_path = (repo or Path.cwd()).expanduser().resolve()
+) -> BundlePaths:
+    env_map = os.environ if env is None else env
+    start = (repo or Path.cwd()).expanduser().resolve()
+    repo_root = _git_root(start)
+    repo_path = repo_root or start
     config = _workspace_config(env_map)
-    if (
-        env_map.get("XDG_CACHE_HOME", "").strip()
-        and "scratch_root" in config
-        and not env_map.get("HOA_SCRATCH_ROOT", "").strip()
-    ):
-        # An explicit XDG_CACHE_HOME selects the portable cache-root layout rather than a
-        # machine-specific scratch_root override (tests and isolated runs rely on this).
-        config = {key: value for key, value in config.items() if key != "scratch_root"}
+    safe_bundle = sanitize_slug(bundle)
     variables = {
         "repo": sanitize_slug(repo_path.name),
-        "slug": sanitize_slug(bundle),
+        "slug": safe_bundle,
         "repo_parent": str(repo_path.parent),
         "os_temp": str(_os_temp(env_map)),
         "xdg_cache": str(_xdg_cache_home(env_map)),
@@ -146,15 +196,62 @@ def resolve_artifacts_dir(
     artifacts_template = _resolve_raw(
         "artifacts_dir", flag=flag, env=env_map, config=config
     )
-    resolved = _expand(artifacts_template, variables)
-    if resolved == repo_path or repo_path in resolved.parents:
+    artifacts_dir = _expand(artifacts_template, variables).resolve()
+    _check_artifact_location(artifacts_dir, repo_root)
+    directory = (artifacts_dir / safe_bundle).resolve()
+    _check_artifact_location(directory, repo_root)
+    if directory == artifacts_dir or not directory.is_relative_to(artifacts_dir):
         raise ValueError(
-            f"artifacts_dir resolves inside the git working tree ({resolved}); "
-            "configure HOA_ARTIFACTS_DIR or hoa/workspace.toml to a path outside the repository"
+            f"bundle directory resolves outside artifacts_dir: {directory}"
         )
-    if any(part == ".tmp-artifacts" for part in resolved.parts):
-        raise ValueError(
-            f"artifacts_dir must not use repo-internal .tmp-artifacts ({resolved}); "
-            "use the configured artifacts_dir outside the working tree"
-        )
-    return resolved
+
+    html_path = (directory / f"{safe_bundle}.html").resolve()
+    data_path = (directory / f"_{safe_bundle}.json").resolve()
+    for path in (html_path, data_path):
+        _check_artifact_location(path, repo_root)
+        if path == directory or not path.is_relative_to(directory):
+            raise ValueError(
+                f"bundle output resolves outside its bundle directory: {path}"
+            )
+    return BundlePaths(safe_bundle, directory, html_path, data_path)
+
+
+def validate_output_paths(
+    outputs: dict[str, Path], input_files: Iterable[Path]
+) -> None:
+    """Check all local writes before any output is created or truncated."""
+    seen: dict[Path, str] = {}
+    existing: dict[tuple[int, int], str] = {}
+    for label, path in outputs.items():
+        for other in seen:
+            if path.is_relative_to(other) or other.is_relative_to(path):
+                raise ValueError(f"{label} conflicts with {seen[other]}: {path}")
+        seen[path] = label
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            for parent in path.parents:
+                try:
+                    parent_info = parent.stat()
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISDIR(parent_info.st_mode):
+                    raise ValueError(f"{label} parent is not a directory: {parent}")
+                break
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{label} is not a regular file: {path}")
+        key = (info.st_dev, info.st_ino)
+        if key in existing:
+            raise ValueError(f"{label} aliases {existing[key]}: {path}")
+        existing[key] = label
+    if not existing:
+        return
+    for source in input_files:
+        try:
+            info = source.stat()
+        except FileNotFoundError:
+            continue
+        label = existing.get((info.st_dev, info.st_ino))
+        if label is not None:
+            raise ValueError(f"{label} would overwrite an analysis input: {source}")

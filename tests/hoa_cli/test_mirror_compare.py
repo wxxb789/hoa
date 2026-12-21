@@ -14,8 +14,11 @@ from unittest.mock import patch
 import pytest
 
 from hoa_cli.cli import main
-from hoa_cli.mirror.invariants import validate_compare_report
+from hoa_cli.mirror.analyze import discover_cohort
+from hoa_cli.mirror.compare import compare_cohorts
+from hoa_cli.mirror.invariants import validate_analysis_report, validate_compare_report
 from hoa_cli.mirror.proposals import validate_proposal
+from hoa_cli.mirror.rates import load_rate_table
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "mirror" / "canonical-synthetic"
@@ -80,11 +83,30 @@ def _rates(
     return path
 
 
+def _outcome_row(
+    task_id: str,
+    *,
+    findings: list[dict] | None = None,
+    accepted: bool = True,
+    origin: str | None = "synthetic",
+) -> dict:
+    return {
+        "task_id": task_id,
+        "accepted": accepted,
+        "findings": findings or [],
+        "regressions": 0,
+        "first_pass": True,
+        "rework_count": 0,
+        "human_interventions": 0,
+        **({"data_origin": origin} if origin else {}),
+    }
+
+
 def _cohort(
     root: Path,
     *,
     name: str,
-    origin: str = "measured",
+    origin: str | None = "synthetic",
     task_scope: str = "scope",
     baseline: str = "base",
     model_profile: str = "fixture-model",
@@ -95,13 +117,13 @@ def _cohort(
     task_id: str = "task-1",
     model: str = "fixture-model",
     provider: str = "acme",
-    session_suffix: str = "",
+    observed_models: list[tuple[str, str]] | None = None,
     extra_meta: dict | None = None,
 ) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     meta = {
         "name": name,
-        "data_origin": origin,
+        **({"data_origin": origin} if origin else {}),
         "task_scope": task_scope,
         "baseline": baseline,
         "model_profile": model_profile,
@@ -112,40 +134,35 @@ def _cohort(
     (root / "mirror-fixture.json").write_text(json.dumps(meta), encoding="utf-8")
     usage = usage if usage is not None else {"input": 600, "output": 400}
     _write_jsonl(
-        root / "omp" / "project" / f"session-{name}{session_suffix}.jsonl",
+        root / "omp" / "project" / "session.jsonl",
         [
             {
                 "type": "session",
-                "id": f"sess-{name}{session_suffix}",
+                "id": f"sess-{name}",
                 "task_id": task_id,
                 "role": "parent",
+                **({"data_origin": origin} if origin else {}),
             },
-            {
-                "type": "message",
-                "message": {
-                    "role": "assistant",
-                    "provider": provider,
-                    "model": model,
-                    "latency_ms": 10.0,
-                    "usage": usage,
-                },
-            },
+            *(
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "provider": turn_provider,
+                        "model": turn_model,
+                        "latency_ms": 10.0,
+                        "usage": usage,
+                    },
+                }
+                for turn_provider, turn_model in (
+                    observed_models or [(provider, model)]
+                )
+            ),
         ],
     )
     _write_jsonl(
         root / "outcomes.jsonl",
-        [
-            {
-                "task_id": task_id,
-                "accepted": accepted,
-                "findings": findings or [],
-                "regressions": 0,
-                "first_pass": True,
-                "rework_count": 0,
-                "human_interventions": 0,
-                "data_origin": origin,
-            }
-        ],
+        [_outcome_row(task_id, accepted=accepted, findings=findings, origin=origin)],
     )
     return root
 
@@ -158,6 +175,9 @@ def test_canonical_synthetic_10x_tokens_for_2_extra_bugs(tmp_path: Path) -> None
     candidate = report["cohorts"]["candidates"][0]
     assert baseline["summary"]["tokens"]["total_tokens"] == 1000
     assert candidate["summary"]["tokens"]["total_tokens"] == 10000
+    for cohort in (baseline, candidate):
+        assert cohort["tasks"][0]["task_id"] == "task-review"
+        assert cohort["tasks"][0]["outcomes"]["task_id"] == "task-review"
     assert baseline["summary"]["cost"]["total_usd"] == pytest.approx(0.001)
     assert candidate["summary"]["cost"]["total_usd"] == pytest.approx(0.010)
     cand_outcomes = candidate["outcomes"]
@@ -238,6 +258,23 @@ def test_canonical_synthetic_10x_tokens_for_2_extra_bugs(tmp_path: Path) -> None
     assert rows == proposals
 
 
+@pytest.mark.parametrize("location", ["report", "analysis", "cohort", "proposal"])
+def test_compare_report_rejects_inconsistent_data_origins(
+    tmp_path: Path, location: str
+) -> None:
+    report = _compare(tmp_path, FIXTURES / "baseline", [FIXTURES / "candidate"])
+    candidate = report["cohorts"]["candidates"][0]
+    subject = {
+        "report": report,
+        "analysis": candidate,
+        "cohort": candidate["cohort"],
+        "proposal": report["proposals"][0],
+    }[location]
+    subject["data_origin"] = "measured"
+    with pytest.raises(ValueError, match="data_origin"):
+        validate_compare_report(report)
+
+
 def test_profiles_selectable_custom_budget_and_weights(tmp_path: Path) -> None:
     strict = _compare(
         tmp_path,
@@ -302,7 +339,7 @@ def test_confounded_and_uncomparable_comparisons_refuse_causal_savings_claims(
     shutil.copytree(FIXTURES / "candidate", candidate)
     meta_path = candidate / "mirror-fixture.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    meta["model_profile"] = "other-model"
+    meta["baseline"] = "other-workflow"
     meta_path.write_text(json.dumps(meta), encoding="utf-8")
 
     report = _compare(tmp_path, baseline, [candidate])
@@ -311,9 +348,9 @@ def test_confounded_and_uncomparable_comparisons_refuse_causal_savings_claims(
     assert after["confounded"] is True
     assert after["uncomparable"] is False
     warning = next(w for w in after["warnings"] if w["code"] == "confounded")
-    assert warning["field"] == "model_profile"
-    assert "model_profile" in warning["reason"]
-    assert "other-model" in warning["reason"]
+    assert warning["field"] == "baseline"
+    assert warning["baseline"] == "baseline-workflow"
+    assert warning["candidate"] == "other-workflow"
     assert after["claims"] == {
         "causal_claims_allowed": False,
         "savings_claim": None,
@@ -368,6 +405,152 @@ def test_confounded_and_uncomparable_comparisons_refuse_causal_savings_claims(
         == "uncomparable"
     )
     assert uncomparable["proposals"] == []
+
+
+def test_confounded_candidate_cannot_change_profiles_or_invalidate_similarly_named_proposal(
+    tmp_path: Path,
+) -> None:
+    baseline = FIXTURES / "baseline"
+    matched = tmp_path / "matched"
+    shutil.copytree(FIXTURES / "candidate", matched)
+    manifest_path = matched / "mirror-fixture.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["name"] = "candidate-long"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    confounded = _cohort(
+        tmp_path / "confounded",
+        name="candidate",
+        baseline="other-workflow",
+        task_scope=manifest["task_scope"],
+        task_id="task-review",
+        usage={"input": 1, "output": 1},
+        findings=[
+            {"defect_id": f"defect-{i}", "severity": "high", "confirmed": True}
+            for i in range(4)
+        ],
+    )
+    weights = ("--weights", "tokens=1,cost=1,quality=1")
+    matched_only = _compare(tmp_path, baseline, [matched], *weights)
+    mixed = _compare(tmp_path, baseline, [confounded, matched], *weights)
+    assert mixed["before_after"]["candidates"][0]["confounded"] is True
+    assert mixed["before_after"]["candidates"][1]["matched"] is True
+    assert mixed["profiles"] == matched_only["profiles"]
+    assert len(mixed["proposals"]) == 1
+    proposal = mixed["proposals"][0]
+    assert (
+        proposal["evidence_refs"][0]["ref"] == "mirror-compare:baseline->candidate-long"
+    )
+    proposal["evidence_refs"][0]["ref"] = "mirror-compare:baseline->candidate"
+    with pytest.raises(ValueError, match="evidence_refs"):
+        validate_compare_report(mixed)
+
+
+@pytest.mark.parametrize(
+    ("models", "expected"),
+    [
+        ([("acme", "other-model"), ("other", "fixture-model")], "confounded"),
+        ([("acme", "fixture-model")] * 3 + [("other", "other-model")], "confounded"),
+        ([("acme", "fixture-model"), ("other", "unknown")], "uncomparable"),
+        ([("acme", "fixture-model"), ("other", "other-model")] * 2, "matched"),
+    ],
+    ids=[
+        "same-marginals-swapped-pairs",
+        "same-pairs-different-shares",
+        "unknown",
+        "scaled-mix",
+    ],
+)
+def test_matching_checks_observed_joint_provider_model_proportions(
+    tmp_path: Path, models: list[tuple[str, str]], expected: str
+) -> None:
+    baseline = _cohort(
+        tmp_path / "base",
+        name="baseline",
+        observed_models=[("acme", "fixture-model"), ("other", "other-model")],
+    )
+    candidate = _cohort(tmp_path / "cand", name="candidate", observed_models=models)
+    after = _compare(tmp_path, baseline, [candidate])["before_after"]["candidates"][0]
+    assert after[expected] is True
+    if expected != "matched":
+        assert after["matched"] is False
+        assert any(
+            warning["code"] == expected and warning["field"] == "provider_models"
+            for warning in after["warnings"]
+        )
+
+
+def test_matching_checks_observed_task_ids_and_linked_outcomes(tmp_path: Path) -> None:
+    baseline = _cohort(tmp_path / "base", name="baseline")
+    other_task = _cohort(tmp_path / "other", name="other", task_id="different-task")
+    orphan = _cohort(tmp_path / "orphan", name="orphan")
+    _write_jsonl(
+        orphan / "outcomes.jsonl", [_outcome_row("task-1"), _outcome_row("orphan")]
+    )
+    missing = _cohort(tmp_path / "missing", name="missing")
+    _write_jsonl(missing / "outcomes.jsonl", [_outcome_row("unlinked")])
+    report = _compare(tmp_path, baseline, [other_task, orphan, missing])
+    for after, status, field, task in zip(
+        report["before_after"]["candidates"],
+        ("confounded", "uncomparable", "uncomparable"),
+        ("task_ids", "outcomes", "outcomes"),
+        ("different-task", "orphan", "task-1"),
+    ):
+        assert after["matched"] is False
+        assert after[status] is True
+        assert any(
+            w["field"] == field and task in w["reason"] for w in after["warnings"]
+        )
+        assert (
+            after["marginal"]["tokens_per_additional_verified_outcome"]["status"]
+            == status
+        )
+    assert report["proposals"] == []
+
+
+def test_measured_origin_path_allows_only_descriptive_observations(
+    tmp_path: Path,
+) -> None:
+    # Exercise the measured-label code path only; generated test data is not empirical evidence.
+    baseline = _cohort(tmp_path / "base", name="baseline", origin="measured")
+    candidate = _cohort(
+        tmp_path / "cand",
+        name="candidate",
+        origin="measured",
+        usage={"input": 300, "output": 100},
+    )
+    report = _compare(tmp_path, baseline, [candidate])
+    after = report["before_after"]["candidates"][0]
+    assert after["matched"] is True
+    assert after["claims"]["causal_claims_allowed"] is False
+    assert after["claims"]["savings_claim"]["causal"] is False
+    report["proposals"][0]["data_origin"] = "synthetic"
+    with pytest.raises(ValueError, match="data_origin"):
+        validate_compare_report(report)
+    report["proposals"][0]["data_origin"] = "measured"
+    after["claims"]["savings_claim"]["causal"] = True
+    with pytest.raises(ValueError, match="causal"):
+        validate_compare_report(report)
+
+    session = candidate / "omp" / "project" / "session.jsonl"
+    with session.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "provider": "acme",
+                        "model": "fixture-model",
+                    },
+                }
+            )
+            + "\n"
+        )
+    incomplete = _compare(tmp_path, baseline, [candidate])
+    after = incomplete["before_after"]["candidates"][0]
+    assert after["matched"] is True
+    assert after["claims"]["savings_claim"] is None
+    assert incomplete["proposals"] == []
 
 
 def test_zero_and_negative_quality_gains_are_undefined_or_dominated(
@@ -443,7 +626,7 @@ def test_cost_per_accepted_result_includes_failures_retries_and_rework(
     root.mkdir()
     meta = {
         "name": "baseline",
-        "data_origin": "measured",
+        "data_origin": "synthetic",
         "task_scope": "scope",
         "baseline": "base",
         "model_profile": "fixture-model",
@@ -458,6 +641,7 @@ def test_cost_per_accepted_result_includes_failures_retries_and_rework(
                 "id": "parent-a",
                 "task_id": "task-a",
                 "role": "parent",
+                "data_origin": "synthetic",
             },
             {
                 "type": "message",
@@ -473,6 +657,23 @@ def test_cost_per_accepted_result_includes_failures_retries_and_rework(
                 "id": "failed-b",
                 "task_id": "task-b",
                 "role": "parent",
+                "data_origin": "synthetic",
+            },
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "acme",
+                    "model": "fixture-model",
+                    "usage": {"input": 100, "output": 50},
+                },
+            },
+            {
+                "type": "session",
+                "id": "retry-a",
+                "task_id": "task-a",
+                "role": "retries",
+                "data_origin": "synthetic",
             },
             {
                 "type": "message",
@@ -488,6 +689,7 @@ def test_cost_per_accepted_result_includes_failures_retries_and_rework(
                 "id": "rework-a",
                 "task_id": "task-a",
                 "role": "rework",
+                "data_origin": "synthetic",
             },
             {
                 "type": "message",
@@ -511,6 +713,7 @@ def test_cost_per_accepted_result_includes_failures_retries_and_rework(
                 "first_pass": True,
                 "rework_count": 1,
                 "human_interventions": 0,
+                "data_origin": "synthetic",
             },
             {
                 "task_id": "task-b",
@@ -522,6 +725,7 @@ def test_cost_per_accepted_result_includes_failures_retries_and_rework(
                 "first_pass": False,
                 "rework_count": 0,
                 "human_interventions": 1,
+                "data_origin": "synthetic",
             },
         ],
     )
@@ -539,8 +743,10 @@ def test_cost_per_accepted_result_includes_failures_retries_and_rework(
         ]
     )
     report = json.loads(out)
-    assert report["summary"]["tokens"]["total_tokens"] == 450
-    assert report["summary"]["cost"]["total_usd"] == pytest.approx(0.00045)
+    assert report["data_origin"] == "synthetic"
+    assert report["summary"]["tokens"]["total_tokens"] == 600
+    assert report["summary"]["cost"]["total_usd"] == pytest.approx(0.00060)
+    assert report["tasks"][0]["roles"]["retries"]["tokens"]["total_tokens"] == 150
     assert report["outcomes"]["accepted_results"] == 1
     assert report["outcomes"]["unique_defects_total"] == 0
     assert report["outcomes"]["regressions"] == 1
@@ -548,8 +754,8 @@ def test_cost_per_accepted_result_includes_failures_retries_and_rework(
     assert report["outcomes"]["human_interventions"] == 1
     ratio = report["outcomes"]["cost_per_accepted_result"]
     assert ratio["status"] == "computed"
-    assert ratio["value_usd"] == pytest.approx(0.00045)
-    assert ratio["value_tokens"] == pytest.approx(450.0)
+    assert ratio["value_usd"] == pytest.approx(0.00060)
+    assert ratio["value_tokens"] == pytest.approx(600.0)
     assert ratio["provenance"] == "priced"
 
 
@@ -590,8 +796,6 @@ def test_missing_price_and_incomplete_usage_never_become_zero(tmp_path: Path) ->
     assert ratio["provenance"] == "unknown"
 
     # Negative control: coercing unknown cost to 0 must fail the invariant validator.
-    from hoa_cli.mirror.invariants import validate_analysis_report
-
     tampered = copy.deepcopy(report)
     tampered["summary"]["cost"]["unknown"]["usd"] = 0.0
     tampered["summary"]["cost"]["total_usd"] = 0.0
@@ -599,16 +803,22 @@ def test_missing_price_and_incomplete_usage_never_become_zero(tmp_path: Path) ->
         validate_analysis_report(tampered)
 
     # Incomplete usage makes token marginal and cost-per-accepted ratios null, not partial sums.
-    base = _cohort(
-        tmp_path / "inc-base", name="baseline", usage={"input": 100, "output": 50}
-    )
+    base = _cohort(tmp_path / "inc-base", name="baseline")
     inc_cand = _cohort(
-        tmp_path / "inc-cand", name="candidate", usage={"input": 100, "output": 50}
+        tmp_path / "inc-cand",
+        name="candidate",
+        usage={"input": 100, "output": 50},
+        findings=[{"defect_id": "confirmed", "severity": "high", "confirmed": True}],
     )
     _write_jsonl(
         inc_cand / "omp" / "project" / "missing.jsonl",
         [
-            {"type": "session", "id": "missing", "task_id": "task-1"},
+            {
+                "type": "session",
+                "id": "missing",
+                "task_id": "task-1",
+                "data_origin": "synthetic",
+            },
             {
                 "type": "message",
                 "message": {
@@ -621,11 +831,20 @@ def test_missing_price_and_incomplete_usage_never_become_zero(tmp_path: Path) ->
     )
     inc_report = _compare(tmp_path, base, [inc_cand])
     inc_after = inc_report["before_after"]["candidates"][0]
-    assert inc_after["marginal"]["delta_verified_outcomes"] == 0
+    assert inc_after["matched"] is True
+    assert inc_after["delta"]["total_tokens"] is None
+    assert inc_after["delta"]["tokens_ratio"] is None
+    assert inc_after["claims"]["savings_claim"] is None
+    assert inc_report["proposals"] == []
+    assert inc_after["marginal"]["delta_verified_outcomes"] == 1
     assert (
-        inc_report["cohorts"]["candidates"][0]["summary"]["coverage"]["turns_pct"]
-        == 50.0
+        inc_after["marginal"]["tokens_per_additional_verified_outcome"]["status"]
+        == "incomplete_usage"
     )
+    inc_analysis = inc_report["cohorts"]["candidates"][0]
+    assert inc_analysis["summary"]["coverage"]["turns_pct"] == 50.0
+    assert inc_analysis["distributions"]["task_total_tokens"]["n"] == 0
+    assert inc_analysis["distributions"]["task_total_tokens"]["excluded_unknown"] == 1
     assert (
         inc_report["cohorts"]["candidates"][0]["summary"]["cost"]["total_usd"] is None
     )
@@ -682,18 +901,63 @@ def test_synthetic_mislabeling_is_rejected_fail_closed(tmp_path: Path) -> None:
     assert "synthetic" in err_mixed.lower() and "measured" in err_mixed.lower()
 
 
+def test_compare_rejects_conflicting_override_before_mutating_inputs() -> None:
+    baseline = discover_cohort(FIXTURES / "baseline")
+    candidate = discover_cohort(FIXTURES / "candidate")
+    candidate.data_origin = "measured"
+    rates = load_rate_table(FIXTURES / "rates.json")
+    with pytest.raises(ValueError, match="data_origin.*measured.*synthetic"):
+        compare_cohorts(baseline, [candidate], rates, data_origin="synthetic")
+    assert baseline.data_origin is None
+    assert candidate.data_origin == "measured"
+
+
+def test_unlabeled_fixture_cannot_default_to_measured(tmp_path: Path) -> None:
+    unlabeled = _cohort(
+        tmp_path / "tests" / "fixtures" / "mirror" / "base", name="base", origin=None
+    )
+    out, err = _run(
+        [
+            "mirror",
+            "analyze",
+            "--logs-root",
+            str(unlabeled),
+            "--rates-file",
+            str(FIXTURES / "rates.json"),
+        ],
+        expected=2,
+    )
+    assert not out
+    assert "synthetic" in err and "fixture" in err
+
+
 def test_duplicate_findings_dedup_and_unconfirmed_ignored(tmp_path: Path) -> None:
     cohort = _cohort(
         tmp_path / "dupes",
         name="baseline",
         findings=[
             {"defect_id": "same-defect", "severity": "low", "confirmed": True},
-            {"defect_id": "same-defect", "severity": "critical", "confirmed": True},
-            {"defect_id": "same-defect", "severity": "high", "confirmed": True},
+            {"defect_id": "same-defect", "severity": "medium", "confirmed": True},
             {"defect_id": "unconfirmed", "severity": "high", "confirmed": False},
             {"defect_id": "other", "severity": "medium", "confirmed": True},
         ],
     )
+    second = _cohort(
+        tmp_path / "second",
+        name="second",
+        task_id="task-2",
+        findings=[
+            {"defect_id": "same-defect", "severity": "high", "confirmed": True},
+            {"defect_id": "same-defect", "severity": "critical", "confirmed": False},
+        ],
+    )
+    shutil.copyfile(
+        second / "omp" / "project" / "session.jsonl",
+        cohort / "omp" / "project" / "second.jsonl",
+    )
+    outcomes_path = cohort / "outcomes.jsonl"
+    with outcomes_path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write((second / "outcomes.jsonl").read_text(encoding="utf-8"))
     rates = _rates(tmp_path / "rates.json")
     out, _ = _run(
         ["mirror", "analyze", "--logs-root", str(cohort), "--rates-file", str(rates)]
@@ -702,23 +966,22 @@ def test_duplicate_findings_dedup_and_unconfirmed_ignored(tmp_path: Path) -> Non
     outcomes = report["outcomes"]
     assert outcomes["unique_defects_total"] == 2
     assert outcomes["unique_defects_by_severity"] == {
-        "critical": 1,
-        "high": 0,
+        "critical": 0,
+        "high": 1,
         "medium": 1,
         "low": 0,
     }
-    assert outcomes["verified_outcomes"] == 3  # accepted 1 + unique defects 2
+    assert outcomes["verified_outcomes"] == 4  # accepted 2 + unique defects 2
+    assert report["tasks"][0]["outcomes"]["unique_defects_by_severity"]["medium"] == 2
 
     # Negative control: a tampered report with inflated unique defect count fails validation.
     tampered = copy.deepcopy(report)
     tampered["outcomes"]["unique_defects_total"] = 4
-    from hoa_cli.mirror.invariants import validate_analysis_report
-
     with pytest.raises(ValueError, match="unique_defects_total"):
         validate_analysis_report(tampered)
 
 
-def test_canonical_proposal_fixture_and_non_weakening_validator(tmp_path: Path) -> None:
+def test_canonical_proposal_fixture_and_non_weakening_validator() -> None:
     fixture = json.loads(CANONICAL_PROPOSAL.read_text(encoding="utf-8"))
     validate_proposal(fixture, expected_origin="synthetic")
     validate_proposal(fixture)

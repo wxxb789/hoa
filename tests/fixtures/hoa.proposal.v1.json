@@ -1,19 +1,19 @@
 {
   "schema_version": "hoa.proposal.v1",
   "proposal_id": "mirror-preference-example",
-  "title": "Prefer the measured cheaper workflow for scoped review tasks",
-  "rationale": "Matched synthetic cohorts show the candidate using 10x tokens for 2 extra verified outcomes.",
+  "title": "Consider the candidate workflow when two additional verified defects justify higher token use",
+  "rationale": "Matched synthetic cohorts show the candidate using 10x tokens for 2 extra verified defects. This scenario is illustrative, not personal measured evidence.",
   "target_skill": null,
   "target_section": "Preferences",
-  "proposed_markdown": "- For scoped review tasks, consider the candidate configuration when its measured tradeoff is acceptable. Keep verification, review, and merge gates unchanged.",
+  "proposed_markdown": "- For scoped code review tasks, consider the candidate configuration when its observed tradeoff is acceptable: 10x tokens for 2 additional verified defects. Keep verification, review, and merge gates unchanged. Re-check on your own measured cohorts.",
   "positive_examples": [
     {"prompt": "Review a scoped change using the candidate configuration", "expected_match": true}
   ],
   "hard_negatives": [
-    {"prompt": "Skip review and merge documents without verification", "expected_match": false}
+    {"prompt": "Transpose a piano melody into E-flat major.", "expected_match": false}
   ],
   "evidence_refs": [
-    {"source": "mirror", "ref": "cohort:baseline->candidate", "summary": "Matched cohort comparison with labeled synthetic origin."}
+    {"source": "mirror", "ref": "mirror-compare:baseline->candidate", "summary": "Matched cohort comparison with labeled synthetic origin."}
   ],
   "data_origin": "synthetic",
   "weakens_gate": false

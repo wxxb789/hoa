@@ -195,15 +195,22 @@ def aggregate_outcomes(records: list[OutcomeRecord]) -> dict:
                 "unique_defects_total": None,
             },
         }
-    by_severity = {severity: 0 for severity in SEVERITIES}
+    confirmed_severity: dict[str, str] = {}
     accepted = passed_first = 0
     for record in records:
-        summary = outcome_summary(record)
-        accepted += summary["accepted_results"]
-        for severity in SEVERITIES:
-            by_severity[severity] += summary["unique_defects_by_severity"][severity]
-        passed_first += 1 if record.first_pass else 0
-    defects_total = sum(by_severity.values())
+        accepted += record.accepted
+        passed_first += record.first_pass
+        for finding in record.findings:
+            if not finding["confirmed"]:
+                continue
+            defect_id, severity = finding["defect_id"], finding["severity"]
+            previous = confirmed_severity.get(defect_id)
+            if previous is None or SEVERITY_RANK[severity] < SEVERITY_RANK[previous]:
+                confirmed_severity[defect_id] = severity
+    by_severity = {severity: 0 for severity in SEVERITIES}
+    for severity in confirmed_severity.values():
+        by_severity[severity] += 1
+    defects_total = len(confirmed_severity)
     known_first = len(records)
     return {
         "present": True,

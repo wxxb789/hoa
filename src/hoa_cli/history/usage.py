@@ -13,6 +13,7 @@ import json
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
+from itertools import islice
 from pathlib import Path
 
 ROLES = ("parent", "worker", "stages", "retries", "review", "rework")
@@ -83,9 +84,10 @@ def _as_str(value: object) -> str | None:
     return None
 
 
-def _iter_jsonl_tolerant(path: Path) -> tuple[list[dict], int]:
+def _iter_jsonl_tolerant(path: Path, stats: dict) -> list[dict]:
     rows: list[dict] = []
     skipped = 0
+    origins = set(stats.get("data_origins", ()))
     try:
         with path.open(encoding="utf-8", errors="replace") as handle:
             for line in handle:
@@ -98,11 +100,26 @@ def _iter_jsonl_tolerant(path: Path) -> tuple[list[dict], int]:
                     continue
                 if isinstance(row, dict):
                     rows.append(row)
+                    payload = row.get("payload")
+                    for container in (
+                        row,
+                        row.get("metadata"),
+                        row.get("message"),
+                        payload,
+                        payload.get("info") if isinstance(payload, dict) else None,
+                    ):
+                        if isinstance(container, dict) and (
+                            origin := _as_str(container.get("data_origin"))
+                        ):
+                            origins.add(origin)
                 else:
                     skipped += 1
     except OSError:
         skipped += 1
-    return rows, skipped
+    stats["skipped_lines"] += skipped
+    if origins:
+        stats["data_origins"] = sorted(origins)
+    return rows
 
 
 def _record(
@@ -173,8 +190,6 @@ def _normalize_tokens(
     cache_write_keys: tuple[str, ...] = ("cache_write_tokens", "cacheWrite"),
     reasoning_keys: tuple[str, ...] = ("reasoning_tokens", "reasoning"),
     input_includes_cache: bool = True,
-    total_keys: tuple[str, ...] = ("total_tokens", "totalTokens"),
-    treat_all_zero_as_missing: bool = False,
 ) -> tuple[dict, bool]:
     """Return (canonical token dict, has_usage) using the explicit canonical token rule."""
     if not isinstance(raw, dict) or not raw:
@@ -197,76 +212,34 @@ def _normalize_tokens(
         (v for key in reasoning_keys if (v := _nonneg_int(raw.get(key))) is not None),
         None,
     )
-    raw_total = next(
-        (v for key in total_keys if (v := _nonneg_int(raw.get(key))) is not None), None
+    if input_val is not None and not input_includes_cache:
+        input_val += (cache_read or 0) + (cache_write or 0)
+    total = (
+        input_val + output_val
+        if input_val is not None and output_val is not None
+        else None
     )
-    recognized = any(
-        _nonneg_int(raw.get(key)) is not None
-        for key in (
-            *input_keys,
-            *output_keys,
-            *cache_read_keys,
-            *cache_write_keys,
-            *reasoning_keys,
-            *total_keys,
-        )
-    )
-    if not recognized:
-        return _empty_tokens(), False
-    if treat_all_zero_as_missing and not any(
-        value
-        for value in (
-            input_val,
-            output_val,
-            cache_read,
-            cache_write,
-            reasoning,
-            raw_total,
-        )
-    ):
-        return _empty_tokens(), False
-    canonical_input = input_val
-    if input_includes_cache:
-        if canonical_input is None and (
-            cache_read is not None or cache_write is not None
-        ):
-            canonical_input = (cache_read or 0) + (cache_write or 0)
-    elif canonical_input is not None:
-        canonical_input += (cache_read or 0) + (cache_write or 0)
-    canonical_output = output_val
-    if canonical_input is not None and canonical_output is not None:
-        total = canonical_input + canonical_output
-    elif raw_total is not None:
-        total = raw_total
-    else:
-        total = None
     return {
-        "input_tokens": canonical_input,
-        "output_tokens": canonical_output,
+        "input_tokens": input_val,
+        "output_tokens": output_val,
         "cache_read_tokens": cache_read,
         "cache_write_tokens": cache_write,
         "reasoning_tokens": reasoning,
         "total_tokens": total,
-    }, True
+    }, total is not None
 
 
 def _omp_tokens(raw: object) -> tuple[dict, bool]:
     if not isinstance(raw, dict):
         return _empty_tokens(), False
-    nested_total = raw.get("totalTokens")
-    return (
-        _normalize_tokens(
-            raw,
-            input_keys=("input", "input_tokens"),
-            output_keys=("output", "output_tokens"),
-            cache_read_keys=("cacheRead", "cache_read_tokens"),
-            cache_write_keys=("cacheWrite", "cache_write_tokens"),
-            reasoning_keys=("reasoning", "reasoning_tokens"),
-            input_includes_cache=False,
-            total_keys=("totalTokens", "total_tokens"),
-        )
-        if nested_total is not None or raw
-        else (_empty_tokens(), False)
+    return _normalize_tokens(
+        raw,
+        input_keys=("input", "input_tokens"),
+        output_keys=("output", "output_tokens"),
+        cache_read_keys=("cacheRead", "cache_read_tokens"),
+        cache_write_keys=("cacheWrite", "cache_write_tokens"),
+        reasoning_keys=("reasoning", "reasoning_tokens"),
+        input_includes_cache=False,
     )
 
 
@@ -301,7 +274,6 @@ def _claude_tokens(raw: object) -> tuple[dict, bool]:
         cache_write_keys=("cache_write_tokens",),
         reasoning_keys=("reasoning_tokens",),
         input_includes_cache=False,
-        total_keys=("total_tokens",),
     )
 
 
@@ -342,16 +314,19 @@ def _codex_tokens(raw: object) -> tuple[dict, bool]:
         val = detail(output_details, "reasoning_tokens")
         if val is not None:
             effective["reasoning_tokens"] = val
-    return _normalize_tokens(
+    tokens, complete = _normalize_tokens(
         effective,
         input_keys=("input_tokens", "input"),
         output_keys=("output_tokens", "output"),
         cache_read_keys=("cached_input_tokens", "cache_read_tokens"),
         cache_write_keys=("cache_write_input_tokens", "cache_write_tokens"),
         reasoning_keys=("reasoning_output_tokens", "reasoning_tokens"),
-        input_includes_cache=True,
-        total_keys=("total_tokens",),
     )
+    # A legacy token_count may be a context-window estimate, serialized with
+    # zero base counters and a positive total. It is not observed API usage.
+    if tokens["total_tokens"] == 0 and (_nonneg_int(raw.get("total_tokens")) or 0) > 0:
+        return _empty_tokens(), False
+    return tokens, complete
 
 
 def _canonical_usage_object(
@@ -432,6 +407,7 @@ def parse_omp_root(
         return [], stats
     records: list[dict] = []
     sessions: dict[str, bool] = {}
+    path_sessions: dict[Path, set[str]] = defaultdict(set)
     files = sorted(
         p for p in root.rglob("*.jsonl") if p.is_file() and p.name != "changes.jsonl"
     )
@@ -439,24 +415,23 @@ def parse_omp_root(
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rel_parts = path.relative_to(root).parts
-        rows, skipped = _iter_jsonl_tolerant(path)
-        stats["skipped_lines"] += skipped
+        rows = _iter_jsonl_tolerant(path, stats)
         current_provider = current_model = ""
         meta = _session_meta({})
         seen_ids: set[str] = set()
         turn_index = 0
-        file_has_usage = False
         session_id = ""
+        file_sessions = path_sessions[path.resolve()]
         for row in rows:
             kind = row.get("type")
             if kind == "session":
                 meta = _session_meta(row)
-                if meta["provider"]:
-                    current_provider = meta["provider"]
-                if meta["model"]:
-                    current_model = meta["model"]
-                if not session_id:
-                    session_id = meta["session_id"] or rel
+                current_provider = meta["provider"] or ""
+                current_model = meta["model"] or ""
+                session_id = meta["session_id"] or rel
+                file_sessions.add(session_id)
+                sessions.setdefault(session_id, False)
+                seen_ids.clear()
                 continue
             if kind == "model_change":
                 current_provider = (
@@ -531,9 +506,7 @@ def parse_omp_root(
             attempt = _nonneg_int(
                 _first(message.get("attempt"), row.get("attempt"), meta["attempt"])
             )
-            is_subagent = bool(meta["parent_session"]) or (
-                source == "omp" and len(rel_parts) > 2
-            )
+            is_subagent = bool(meta["parent_session"]) or len(rel_parts) > 2
             data_origin = _as_str(
                 _first(
                     message.get("data_origin"),
@@ -563,13 +536,36 @@ def parse_omp_root(
                     data_origin=data_origin,
                 )
             )
-            file_has_usage = file_has_usage or has_usage
+            file_sessions.add(session_id)
+            sessions[session_id] = sessions.get(session_id, False) or has_usage
             if has_usage:
                 stats["turns_with_usage"] += 1
             stats["turns_total"] += 1
             stats["snapshot_modes"]["delta"] += 1
-        session_key = meta["session_id"] or rel
-        sessions[session_key] = sessions.get(session_key, False) or file_has_usage
+        if not file_sessions:
+            file_sessions.add(rel)
+            sessions.setdefault(rel, False)
+    for record in records:
+        if not record["is_subagent"]:
+            continue
+        parent = record["parent_session"]
+        if parent in sessions:
+            continue
+        path = root / record["source_file"]
+        if parent and (parent.endswith(".jsonl") or "/" in parent or "\\" in parent):
+            parent_path = Path(parent.replace("\\", "/"))
+            candidates = (path.parent / parent_path, root / parent_path)
+        elif not parent:
+            candidates = (path.parent.with_name(f"{path.parent.name}.jsonl"),)
+        else:
+            continue  # An opaque parent session ID may be outside the supplied corpus.
+        record["parent_session"] = None
+        for candidate in candidates:
+            parent_ids = path_sessions.get(candidate.resolve())
+            if parent_ids is not None:
+                if len(parent_ids) == 1:
+                    (record["parent_session"],) = parent_ids
+                break
     stats["sessions"] = len(sessions)
     stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
     return records, stats
@@ -582,12 +578,20 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
         return [], stats
     records: list[dict] = []
     sessions: dict[str, bool] = {}
-    files = sorted(p for p in root.rglob("*.jsonl") if p.is_file())
+    files = sorted(
+        p for p in root.rglob("*.jsonl") if p.is_file() and p.name != "journal.jsonl"
+    )
     for path in files:
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
-        rows, skipped = _iter_jsonl_tolerant(path)
-        stats["skipped_lines"] += skipped
+        rows = _iter_jsonl_tolerant(path, stats)
+        agent_id = next(
+            (value for row in rows if (value := _as_str(row.get("agentId")))),
+            path.stem.removeprefix("agent-")
+            if path.stem.startswith("agent-")
+            else None,
+        )
+        parent_session = None
         session_id = ""
         task_id = role = stage = data_origin = None
         attempt = None
@@ -595,9 +599,12 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
         result_event: dict | None = None
         file_has_usage = False
         file_records = 0
+        first_record = len(records)
         seen_ids: set[str] = set()
         for row in rows:
             kind = row.get("type")
+            if agent_id:
+                parent_session = _session_meta(row)["parent_session"] or parent_session
             if kind == "system" and row.get("subtype") == "init":
                 session_id = _as_str(_first(row.get("session_id"), session_id)) or ""
                 init_provider = (
@@ -647,6 +654,10 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
             turn_model = _as_str(
                 _first(message.get("model"), row.get("model"), init_model or None)
             )
+            if turn_provider:
+                init_provider = turn_provider
+            if turn_model:
+                init_model = turn_model
             raw_usage = (
                 message.get("usage")
                 if isinstance(message.get("usage"), dict)
@@ -710,7 +721,7 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
                 stats["turns_with_usage"] += 1
             stats["turns_total"] += 1
             stats["snapshot_modes"]["delta"] += 1
-        if file_records == 0 and isinstance(result_event, dict):
+        if not file_has_usage and result_event is not None:
             session_id = (
                 _as_str(
                     _first(
@@ -724,17 +735,28 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
             raw_usage = result_event.get("usage")
             tokens, has_usage = _claude_tokens(raw_usage)
             if has_usage:
+                assistant = records[-1] if file_records else {}
+                # The result covers these messages; do not keep extra missing turns.
+                del records[first_record:]
+                stats["turns_total"] -= file_records
+                stats["snapshot_modes"]["delta"] -= file_records
                 records.append(
                     _record(
                         record_id=f"claude:{rel}:result",
                         source="claude",
                         source_file=rel,
                         session_id=session_id,
-                        task_id=_as_str(_first(result_event.get("task_id"), task_id)),
+                        task_id=_as_str(
+                            _first(
+                                result_event.get("task_id"),
+                                task_id,
+                                assistant.get("task_id"),
+                            )
+                        ),
                         parent_session=None,
-                        role=role,
-                        stage=stage,
-                        attempt=attempt,
+                        role=role or assistant.get("role"),
+                        stage=stage or assistant.get("stage"),
+                        attempt=_first(attempt, assistant.get("attempt")),
                         is_subagent=False,
                         provider=_as_str(
                             _first(result_event.get("provider"), init_provider or None)
@@ -762,6 +784,26 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
                 stats["turns_with_usage"] += 1
                 stats["snapshot_modes"]["cumulative_deduped"] += 1
         session_key = session_id or rel
+        if agent_id:
+            directory = (
+                path.parent.parent if path.parent.name == "subagents" else path.parent
+            )
+            if parent_session is None:
+                parent_session = (
+                    session_id if session_id not in ("", rel, agent_id) else None
+                )
+            if parent_session is None and (
+                path.parent.name == "subagents"
+                or directory.with_name(f"{directory.name}.jsonl").is_file()
+            ):
+                parent_session = directory.name
+            session_key = f"{parent_session or rel}:agent:{agent_id}"
+            for record in records[first_record:]:
+                record.update(
+                    session_id=session_key,
+                    parent_session=parent_session,
+                    is_subagent=True,
+                )
         sessions[session_key] = sessions.get(session_key, False) or file_has_usage
     stats["sessions"] = len(sessions)
     stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
@@ -771,13 +813,16 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
 def _codex_meta(record: dict) -> dict:
     meta = _session_meta(record)
     payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
+    source = payload.get("source")
+    subagent = source.get("subagent") if isinstance(source, dict) else None
+    spawn = subagent.get("thread_spawn") if isinstance(subagent, dict) else None
     return {
         "session_id": _as_str(
             _first(
-                meta["session_id"],
-                payload.get("id"),
                 payload.get("thread_id"),
                 record.get("thread_id"),
+                payload.get("id"),
+                meta["session_id"],
             )
         ),
         "parent_session": _as_str(
@@ -785,6 +830,7 @@ def _codex_meta(record: dict) -> dict:
                 meta["parent_session"],
                 payload.get("parent_thread_id"),
                 payload.get("parent_session"),
+                spawn.get("parent_thread_id") if isinstance(spawn, dict) else None,
             )
         ),
         "task_id": _as_str(_first(meta["task_id"], payload.get("task_id"))),
@@ -798,7 +844,8 @@ def _codex_meta(record: dict) -> dict:
         ),
         "model": _as_str(_first(meta["model"], payload.get("model"))),
         "data_origin": _as_str(_first(meta["data_origin"], payload.get("data_origin"))),
-        "is_subagent": str(
+        "is_subagent": subagent is not None
+        or str(
             _first(payload.get("thread_source"), payload.get("source"), "") or ""
         ).lower()
         == "subagent"
@@ -811,41 +858,41 @@ def _codex_usage_container(raw: object) -> list[tuple[str, dict, dict]]:
     if not isinstance(raw, dict):
         return []
     info = raw.get("info") if isinstance(raw.get("info"), dict) else raw
+    if "usage" in info or "thread_token_usage" in info:
+        # Current rollouts store one actual API response and running thread/turn
+        # totals. The turn total is not an additional response or a thread total.
+        last, total = info.get("usage"), info.get("thread_token_usage")
+    else:
+        last, total = info.get("last_token_usage"), info.get("total_token_usage")
     items: list[tuple[str, dict, dict]] = []
-    last = info.get("last_token_usage") if isinstance(info, dict) else None
-    total = info.get("total_token_usage") if isinstance(info, dict) else None
     if isinstance(last, dict):
         items.append(("delta", last, info))
     if isinstance(total, dict):
         items.append(("cumulative_deduped", total, info))
-    if not items:
-        direct = info if isinstance(info, dict) else raw
-        if any(
-            k in direct
-            for k in (
-                "input_tokens",
-                "output_tokens",
-                "total_tokens",
-                "cached_input_tokens",
-            )
-        ):
-            items.append(("cumulative_deduped", direct, info))
+    if not items and any(
+        key in info
+        for key in (
+            "input_tokens",
+            "output_tokens",
+            "total_tokens",
+            "cached_input_tokens",
+        )
+    ):
+        items.append(("cumulative_deduped", info, info))
     return items
 
 
-def _parse_codex_rollout_file(
-    path: Path, rel: str, stats: dict, records: list[dict], sessions: dict[str, bool]
-) -> str:
-    rows, skipped = _iter_jsonl_tolerant(path)
-    stats["skipped_lines"] += skipped
+def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
     session_meta: dict = {}
     current_provider = current_model = ""
-    deltas: list[
-        tuple[dict, str | None, str | None, float | None, str | None, dict]
+    chosen: list[
+        tuple[str, dict, bool, str | None, str | None, float | None, str | None, dict]
     ] = []
-    cumulatives: list[
-        tuple[dict, str | None, str | None, float | None, str | None, dict]
-    ] = []
+    covered = dict.fromkeys(_empty_tokens(), 0)
+    missing = segment_start = 0
+    exact_responses = False
+    last_checkpoint: int | None = None
+    seen_updates: set[tuple[str, object]] = set()
     turn_context_fields: dict = {}
     for row in rows:
         kind = row.get("type")
@@ -875,24 +922,81 @@ def _parse_codex_rollout_file(
             )
             current_model = _as_str(_first(payload.get("model"), current_model)) or ""
             continue
-        contexts: list[dict] = []
-        if kind in ("token_usage_record",):
+        contexts: list[tuple[str, dict, dict]] = []
+        update_key = None
+        if kind == "token_usage_record":
             contexts = _codex_usage_container(payload)
-        elif kind == "event_msg":
+            if response_id := _as_str(payload.get("response_id")):
+                update_key = ("response", response_id)
+                if not exact_responses and contexts:
+                    # Modern thread counters track persisted exact responses. On
+                    # upgrade they do not include the existing legacy prefix.
+                    exact_responses = True
+                    segment_start = len(chosen)
+                    covered = dict.fromkeys(covered, 0)
+                    missing = 0
+                    last_checkpoint = None
+        elif kind == "event_msg" and not exact_responses:
             ptype = payload.get("type")
             if ptype == "token_count":
                 contexts = _codex_usage_container(payload)
-            elif ptype in ("turn_completed", "turn_complete") and isinstance(
-                payload.get("usage"), dict
-            ):
+                if (
+                    contexts
+                    and (counter := _nonneg_int(contexts[0][2].get("turn_count")))
+                    is not None
+                ):
+                    update_key = ("count", counter)
+            elif ptype in (
+                "turn_completed",
+                "turn_complete",
+                "task_complete",
+            ) and isinstance(payload.get("usage"), dict):
                 contexts = [("delta", payload["usage"], payload)]
+                if turn_id := _as_str(payload.get("turn_id")):
+                    update_key = ("turn", turn_id)
         if contexts:
-            for mode, raw_usage, ctx in contexts:
+            normalized = [
+                (mode, *_codex_tokens(raw), ctx) for mode, raw, ctx in contexts
+            ]
+            checkpoint = next(
+                (
+                    tokens
+                    for mode, tokens, valid, _ in normalized
+                    if mode == "cumulative_deduped" and valid
+                ),
+                None,
+            )
+            if update_key is not None and (
+                update_key[0] != "count" or checkpoint is None
+            ):
+                if update_key in seen_updates:
+                    continue
+                seen_updates.add(update_key)
+            if checkpoint is not None:
+                # Legacy rate-limit updates can replay both the increment and
+                # the counter. Modern response IDs already identify replays.
+                checkpoint_total = checkpoint["total_tokens"]
+                if (
+                    not exact_responses
+                    and last_checkpoint is not None
+                    and checkpoint_total <= last_checkpoint
+                ):
+                    continue
+                last_checkpoint = checkpoint_total
+            row_meta = _session_meta(row)
+            for mode, tokens, has_usage, ctx in normalized:
+                if (
+                    mode == "cumulative_deduped"
+                    and not has_usage
+                    and len(chosen) > segment_start
+                ):
+                    continue  # An incomplete snapshot cannot supersede observed deltas.
                 provider = _as_str(
                     _first(
                         ctx.get("provider"),
                         ctx.get("model_provider"),
                         payload.get("provider"),
+                        payload.get("model_provider"),
                         current_provider or None,
                     )
                 )
@@ -925,47 +1029,81 @@ def _parse_codex_rollout_file(
                 context = {
                     "task_id": _as_str(
                         _first(
-                            _session_meta(row)["task_id"],
+                            row_meta["task_id"],
                             payload.get("task_id"),
                             turn_context_fields.get("task_id"),
                         )
                     ),
                     "role": _as_str(
                         _first(
-                            _session_meta(row)["role"],
+                            row_meta["role"],
                             payload.get("mirror_role"),
                             turn_context_fields.get("mirror_role"),
                         )
                     ),
                     "stage": _as_str(
                         _first(
-                            _session_meta(row)["stage"],
+                            row_meta["stage"],
                             payload.get("stage"),
                             turn_context_fields.get("stage"),
                         )
                     ),
                     "attempt": _nonneg_int(
                         _first(
-                            _session_meta(row)["attempt"],
+                            row_meta["attempt"],
                             payload.get("attempt"),
                             turn_context_fields.get("attempt"),
                         )
                     ),
                     "data_origin": _as_str(
                         _first(
-                            _session_meta(row)["data_origin"],
+                            row_meta["data_origin"],
                             payload.get("data_origin"),
                         )
                     ),
                 }
-                item = (raw_usage, provider, model, latency, timestamp, context)
+                item = (
+                    mode,
+                    tokens,
+                    has_usage,
+                    provider,
+                    model,
+                    latency,
+                    timestamp,
+                    context,
+                )
                 if mode == "delta":
-                    deltas.append(item)
-                else:
-                    cumulatives.append(item)
+                    chosen.append(item)
+                    if has_usage:
+                        for key, value in tokens.items():
+                            covered[key] += value or 0
+                    else:
+                        missing += 1
+                elif not has_usage:
+                    chosen.append(item)
+                    missing += 1
+                elif (
+                    len(chosen) == segment_start
+                    or missing
+                    or any(
+                        value is not None and value != covered[key]
+                        for key, value in tokens.items()
+                    )
+                ):
+                    # The checkpoint includes the prefix through this event,
+                    # including its own last_token_usage, but not later deltas.
+                    context["mixed_model"] = any(
+                        prior[7].get("mixed_model")
+                        or prior[3] not in (None, provider)
+                        or prior[4] not in (None, model)
+                        for prior in islice(chosen, segment_start, None)
+                    )
+                    chosen[segment_start:] = [item]
+                    covered = {key: value or 0 for key, value in tokens.items()}
+                    missing = 0
     session_id = (
         session_meta.get("session_id")
-        or _as_str(_first(*(_session_meta(row)["session_id"] for row in rows)))
+        or next((sid for row in rows if (sid := _codex_meta(row)["session_id"])), None)
         or rel
     )
     parent = session_meta.get("parent_session")
@@ -974,16 +1112,12 @@ def _parse_codex_rollout_file(
     base_stage = session_meta.get("stage")
     base_origin = session_meta.get("data_origin")
     is_subagent = bool(session_meta.get("is_subagent")) or bool(parent)
-    chosen = deltas if deltas else cumulatives[-1:]
-    file_has_usage = False
-    for index, (raw_usage, provider, model, latency, timestamp, ctx) in enumerate(
-        chosen, start=1
-    ):
-        tokens, has_usage = _codex_tokens(raw_usage)
-        mode = "delta" if deltas else "cumulative_deduped"
+    records: list[dict] = []
+    for index, item in enumerate(chosen, start=1):
+        mode, tokens, has_usage, provider, model, latency, timestamp, ctx = item
         records.append(
             _record(
-                record_id=f"codex:{rel}:{index}",
+                record_id=f"codex-rollout:{rel}:{index}",
                 source="codex",
                 source_file=rel,
                 session_id=session_id,
@@ -991,10 +1125,14 @@ def _parse_codex_rollout_file(
                 parent_session=parent,
                 role=ctx["role"] or (base_role if base_role in ROLES else None),
                 stage=ctx["stage"] or base_stage,
-                attempt=ctx["attempt"],
+                attempt=_first(ctx["attempt"], session_meta.get("attempt")),
                 is_subagent=is_subagent,
-                provider=provider or session_meta.get("provider"),
-                model=model or session_meta.get("model"),
+                provider=None
+                if ctx.get("mixed_model")
+                else provider or session_meta.get("provider"),
+                model=None
+                if ctx.get("mixed_model")
+                else model or session_meta.get("model"),
                 tokens=tokens,
                 latency_ms=latency,
                 timestamp=timestamp,
@@ -1003,15 +1141,12 @@ def _parse_codex_rollout_file(
                 data_origin=ctx["data_origin"] or base_origin,
             )
         )
-        if has_usage:
-            file_has_usage = True
-            stats["turns_with_usage"] += 1
-        stats["turns_total"] += 1
-        stats["snapshot_modes"][mode] += 1
+        if ctx.get("mixed_model"):
+            records[-1]["mixed_model"] = True
     if not chosen and session_meta:
         records.append(
             _record(
-                record_id=f"codex:{rel}:missing",
+                record_id=f"codex-rollout:{rel}:missing",
                 source="codex",
                 source_file=rel,
                 session_id=session_id,
@@ -1031,21 +1166,13 @@ def _parse_codex_rollout_file(
                 data_origin=base_origin,
             )
         )
-        stats["turns_total"] += 1
-        stats["snapshot_modes"]["cumulative_deduped"] += 1
-    sessions[session_id] = sessions.get(session_id, False) or file_has_usage
-    return session_id
+    return records
 
 
-def _parse_codex_stream_file(
-    path: Path, rel: str, stats: dict, records: list[dict], sessions: dict[str, bool]
-) -> str:
-    rows, skipped = _iter_jsonl_tolerant(path)
-    stats["skipped_lines"] += skipped
+def _parse_codex_stream_file(rows: list[dict], rel: str) -> list[dict]:
+    records: list[dict] = []
     session_id = rel
     pending_turns = 0
-    completed_events = 0
-    file_has_usage = False
     current_provider = ""
     current_model = ""
     task_id = role = stage = data_origin = None
@@ -1053,7 +1180,7 @@ def _parse_codex_stream_file(
     turn_index = 0
     for row in rows:
         kind = row.get("type")
-        if kind == "thread.started":
+        if kind == "thread.started" or row.get("thread_id"):
             session_id = (
                 _as_str(_first(row.get("thread_id"), row.get("id"), session_id))
                 or session_id
@@ -1076,9 +1203,8 @@ def _parse_codex_stream_file(
         if kind == "turn.started":
             pending_turns += 1
             continue
-        if kind != "turn.completed":
+        if kind not in ("turn.completed", "turn.failed"):
             continue
-        completed_events += 1
         if pending_turns > 0:
             pending_turns -= 1
         turn_index += 1
@@ -1107,11 +1233,6 @@ def _parse_codex_stream_file(
                 data_origin=data_origin,
             )
         )
-        if has_usage:
-            file_has_usage = True
-            stats["turns_with_usage"] += 1
-        stats["turns_total"] += 1
-        stats["snapshot_modes"]["delta"] += 1
     if pending_turns > 0:
         for _ in range(pending_turns):
             turn_index += 1
@@ -1137,34 +1258,14 @@ def _parse_codex_stream_file(
                     data_origin=data_origin,
                 )
             )
-            stats["turns_total"] += 1
-            stats["snapshot_modes"]["delta"] += 1
-    if (
-        completed_events == 0
-        and pending_turns == 0
-        and not any(r["session_id"] == session_id for r in records)
-    ):
-        sessions[rel] = False
-        return rel
-    sessions[session_id] = sessions.get(session_id, False) or file_has_usage
-    return session_id
-
-
-def _open_readonly_sqlite(path: Path) -> sqlite3.Connection:
-    resolved = path.resolve()
-    uri = resolved.as_uri() + "?mode=ro"
-    try:
-        return sqlite3.connect(uri, uri=True, timeout=0.1)
-    except sqlite3.OperationalError:
-        return sqlite3.connect(uri + "&immutable=1", uri=True)
+    return records
 
 
 def _parse_codex_sqlite(
     root: Path,
     stats: dict,
-    rollout_sessions: set[str],
-    records: list[dict],
-    sessions: dict[str, bool],
+    jsonl_sessions: dict[str, str],
+    sessions: dict[str, list[dict]],
 ) -> None:
     db_path = root / "state_5.sqlite"
     if not db_path.is_file():
@@ -1174,7 +1275,15 @@ def _parse_codex_sqlite(
         db_path = alt
     stats["files"] += 1
     try:
-        with closing(_open_readonly_sqlite(db_path)) as db:
+        resolved = db_path.resolve()
+        wal = resolved.with_name(f"{resolved.name}-wal")
+        if wal.is_file() and wal.stat().st_size:
+            stats["errors"].append(
+                "codex sqlite: immutable view may omit uncheckpointed WAL changes"
+            )
+        # mode=ro alone can create WAL shared-memory sidecars in the input tree.
+        uri = resolved.as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
             has_threads = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='threads'"
             ).fetchone()
@@ -1186,10 +1295,8 @@ def _parse_codex_sqlite(
                 col
                 for col in (
                     "id",
-                    "cwd",
                     "rollout_path",
                     "thread_source",
-                    "agent_role",
                     "model",
                     "model_provider",
                     "tokens_used",
@@ -1199,7 +1306,7 @@ def _parse_codex_sqlite(
             rows = db.execute(
                 f"SELECT {', '.join(wanted)} FROM threads ORDER BY id"
             ).fetchall()
-    except sqlite3.Error as exc:
+    except (OSError, sqlite3.Error) as exc:
         stats["errors"].append(f"codex sqlite: {exc}")
         return
     for raw_row in rows:
@@ -1207,52 +1314,93 @@ def _parse_codex_sqlite(
         tid = _as_str(row.get("id"))
         if not tid:
             continue
-        if tid in rollout_sessions:
-            continue
         rollout_raw = _as_str(row.get("rollout_path"))
+        parsed_id = tid
         if rollout_raw:
-            candidate = Path(rollout_raw)
-            if not candidate.is_absolute():
-                candidate = root / candidate
             try:
-                candidate.resolve().relative_to(root.resolve())
+                rel = (
+                    (root / rollout_raw)
+                    .resolve()
+                    .relative_to(root.resolve())
+                    .as_posix()
+                )
             except (OSError, ValueError):
-                candidate = None
-            if candidate is not None and candidate.is_file():
-                continue
+                pass
+            else:
+                parsed_id = jsonl_sessions.get(rel, tid)
+        parsed = sessions.get(tid) or sessions.get(parsed_id) or []
+        if any(record["has_usage"] for record in parsed):
+            continue
         tokens_used = _nonneg_int(row.get("tokens_used"))
         has_usage = tokens_used is not None and tokens_used > 0
+        if parsed and not has_usage:
+            continue
         tokens = _empty_tokens()
         if has_usage:
             tokens["total_tokens"] = tokens_used
         source_name = _as_str(row.get("thread_source")) or ""
-        records.append(
+        base = parsed[0] if parsed else {}
+        sessions.pop(parsed_id, None)
+        sessions[tid] = [
             _record(
                 record_id=f"codex-sqlite:{db_path.name}:{tid}",
                 source="codex-sqlite",
                 source_file=db_path.name,
                 session_id=tid,
-                task_id=None,
-                parent_session=None,
-                role=None,
-                stage=None,
-                attempt=None,
-                is_subagent=source_name.lower() == "subagent",
-                provider=_as_str(row.get("model_provider")),
-                model=_as_str(row.get("model")),
+                task_id=base.get("task_id"),
+                parent_session=base.get("parent_session"),
+                role=base.get("role"),
+                stage=base.get("stage"),
+                attempt=base.get("attempt"),
+                is_subagent=bool(base.get("is_subagent"))
+                or source_name.lower() == "subagent",
+                provider=_as_str(row.get("model_provider")) or base.get("provider"),
+                model=_as_str(row.get("model")) or base.get("model"),
                 tokens=tokens,
                 latency_ms=None,
                 timestamp=None,
                 snapshot_mode="cumulative_deduped",
                 has_usage=has_usage,
-                data_origin=None,
+                data_origin=base.get("data_origin"),
             )
+        ]
+
+
+def _select_codex_representation(
+    current: list[dict], alternate: list[dict]
+) -> list[dict]:
+    """Keep one observed usage representation for a thread, not overlapping sums."""
+
+    def rank(records: list[dict]) -> tuple[bool, bool, int, bool, bool]:
+        covered = sum(record["has_usage"] for record in records)
+        first = records[0]
+        return (
+            bool(covered),
+            first["source"] != "codex-sqlite",
+            sum(record["total_tokens"] or 0 for record in records),
+            covered == len(records),
+            first["record_id"].startswith("codex-rollout:"),
         )
-        sessions[tid] = sessions.get(tid, False) or has_usage
-        stats["turns_total"] += 1
-        if has_usage:
-            stats["turns_with_usage"] += 1
-        stats["snapshot_modes"]["cumulative_deduped"] += 1
+
+    if rank(alternate) > rank(current):
+        current, alternate = alternate, current
+    fallback = alternate[0]
+    for record in current:
+        for key in (
+            "task_id",
+            "stage",
+            "role",
+            "attempt",
+            "parent_session",
+            "provider",
+            "model",
+        ):
+            if record[key] is None and not (
+                key in ("provider", "model") and record.get("mixed_model")
+            ):
+                record[key] = fallback[key]
+        record["is_subagent"] |= fallback["is_subagent"]
+    return current
 
 
 def parse_codex_root(root: Path, *, label: str = "codex") -> tuple[list[dict], dict]:
@@ -1260,32 +1408,38 @@ def parse_codex_root(root: Path, *, label: str = "codex") -> tuple[list[dict], d
     if not root.exists():
         stats["status"] = "not-found"
         return [], stats
-    records: list[dict] = []
-    sessions: dict[str, bool] = {}
-    rollout_sessions: set[str] = set()
+    sessions: dict[str, list[dict]] = {}
+    jsonl_sessions: dict[str, str] = {}
     for path in sorted(p for p in root.rglob("*.jsonl") if p.is_file()):
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
-        rows, _ = _iter_jsonl_tolerant(path)
-        kinds = {row.get("type") for row in rows}
-        payload_types = {
-            (row.get("payload") or {}).get("type")
+        rows = _iter_jsonl_tolerant(path, stats)
+        is_rollout = any(
+            row.get("type")
+            in ("session_meta", "token_usage_record", "turn_context", "event_msg")
             for row in rows
-            if isinstance(row.get("payload"), dict)
-        }
-        is_rollout = bool(
-            kinds & {"session_meta", "token_usage_record", "turn_context"}
-            or payload_types & {"token_count", "item_completed"}
         )
-        if is_rollout:
-            sid = _parse_codex_rollout_file(path, rel, stats, records, sessions)
-            rollout_sessions.add(sid)
-        else:
-            sid = _parse_codex_stream_file(path, rel, stats, records, sessions)
-            rollout_sessions.add(sid)
-    _parse_codex_sqlite(root, stats, rollout_sessions, records, sessions)
+        parse = _parse_codex_rollout_file if is_rollout else _parse_codex_stream_file
+        parsed = parse(rows, rel)
+        if not parsed:
+            continue
+        sid = parsed[0]["session_id"]
+        jsonl_sessions[rel] = sid
+        sessions[sid] = (
+            _select_codex_representation(sessions[sid], parsed)
+            if sid in sessions
+            else parsed
+        )
+    _parse_codex_sqlite(root, stats, jsonl_sessions, sessions)
+    records = [record for group in sessions.values() for record in group]
+    for record in records:
+        stats["snapshot_modes"][record["snapshot_mode"]] += 1
+    stats["turns_total"] = len(records)
+    stats["turns_with_usage"] = sum(record["has_usage"] for record in records)
     stats["sessions"] = len(sessions)
-    stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
+    stats["sessions_with_usage"] = sum(
+        any(record["has_usage"] for record in group) for group in sessions.values()
+    )
     return records, stats
 
 
@@ -1299,20 +1453,23 @@ def parse_cursor_root(root: Path, *, label: str = "cursor") -> tuple[list[dict],
     for path in sorted(p for p in root.rglob("*.jsonl") if p.is_file()):
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
-        rows, skipped = _iter_jsonl_tolerant(path)
-        stats["skipped_lines"] += skipped
+        rows = _iter_jsonl_tolerant(path, stats)
         session_id = rel
         file_has_usage = False
         turn_index = 0
         for row in rows:
             kind = row.get("type")
             meta = _session_meta(row)
+            message = row.get("message") if isinstance(row.get("message"), dict) else {}
             session_id = (
                 _as_str(
                     _first(
                         row.get("session_id"),
                         row.get("sessionId"),
-                        meta["session_id"],
+                        message.get("session_id"),
+                        meta["session_id"]
+                        if kind in ("session", "session_meta")
+                        else None,
                         session_id,
                     )
                 )
@@ -1320,7 +1477,11 @@ def parse_cursor_root(root: Path, *, label: str = "cursor") -> tuple[list[dict],
             )
             if kind not in ("usage", "llm_usage", "assistant", "message"):
                 continue
-            message = row.get("message") if isinstance(row.get("message"), dict) else {}
+            if (
+                kind == "message"
+                and _first(message.get("role"), row.get("role")) != "assistant"
+            ):
+                continue
             raw_usage = (
                 row.get("usage")
                 if isinstance(row.get("usage"), dict)
@@ -1392,8 +1553,7 @@ def parse_agy_root(root: Path, *, label: str = "agy") -> tuple[list[dict], dict]
     for path in sorted(p for p in root.rglob("*.jsonl") if p.is_file()):
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
-        rows, skipped = _iter_jsonl_tolerant(path)
-        stats["skipped_lines"] += skipped
+        rows = _iter_jsonl_tolerant(path, stats)
         session_id = rel
         file_has_usage = False
         turn_index = 0
@@ -1474,46 +1634,47 @@ def read_gdd_ledger(path: Path) -> list[dict]:
     return rows
 
 
-def _gdd_run_tokens(usage: object) -> tuple[dict, bool]:
-    if not isinstance(usage, dict) or not usage:
+def _gdd_run_tokens(usage: object, agent: str | None) -> tuple[dict, bool]:
+    if not isinstance(usage, dict):
         return _empty_tokens(), False
-    # agent_run stores additive input/cache_read accumulators and never records cache_write/reasoning.
-    input_val = _nonneg_int(usage.get("input_tokens"))
-    output_val = _nonneg_int(usage.get("output_tokens"))
-    cache_read = _nonneg_int(usage.get("cache_read_tokens"))
-    cache_write = _nonneg_int(usage.get("cache_write_tokens"))
-    reasoning = _nonneg_int(usage.get("reasoning_tokens"))
-    raw_total = _nonneg_int(usage.get("total_tokens"))
-    if not any(
-        value
-        for value in (
-            input_val,
-            output_val,
-            cache_read,
-            cache_write,
-            reasoning,
-            raw_total,
-        )
+    # OMP/Pi/Omo share agent_run.fold_message_events; Claude's result also
+    # reports uncached input. Codex's turn.completed input already includes cache.
+    # OpenCode adds its separately reported reasoning to the observed total.
+    additive = agent in ("omp", "pi", "omo", "claude", "opencode")
+    tokens, complete = _normalize_tokens(usage, input_includes_cache=not additive)
+    recorded = _nonneg_int(usage.get("total_tokens"))
+    if not any(tokens.values()) and not recorded:
+        # A GDD accumulator starts at all zeroes even when no usage was observed.
+        return _empty_tokens(), False
+    if (
+        not additive
+        and agent != "codex"
+        and (tokens["cache_read_tokens"] or tokens["cache_write_tokens"])
     ):
-        return _empty_tokens(), False
-    canonical_input = (
-        None
-        if input_val is None
-        else input_val + (cache_read or 0) + (cache_write or 0)
-    )
-    total = (
-        canonical_input + output_val
-        if canonical_input is not None and output_val is not None
-        else raw_total
-    )
-    return {
-        "input_tokens": canonical_input,
-        "output_tokens": output_val,
-        "cache_read_tokens": cache_read,
-        "cache_write_tokens": cache_write,
-        "reasoning_tokens": reasoning,
-        "total_tokens": total,
-    }, True
+        tokens["input_tokens"] = tokens["total_tokens"] = None
+        return tokens, False
+    if recorded == 0:
+        tokens["total_tokens"] = None
+        return tokens, False
+    if complete and recorded is not None and recorded != tokens["total_tokens"]:
+        difference = recorded - tokens["total_tokens"]
+        if (
+            additive
+            and agent != "opencode"
+            and difference > 0
+            and tokens["cache_write_tokens"] is None
+        ):
+            # The bundled launcher keeps the cache writes in the total, but
+            # its additive adapters do not persist a separate write counter.
+            tokens["input_tokens"] += difference
+            tokens["cache_write_tokens"] = difference
+        else:
+            # Keep the recorded total, not a contradictory or invented breakdown.
+            tokens = _empty_tokens()
+        tokens["total_tokens"] = recorded
+    elif recorded and not any(value is not None for value in tokens.values()):
+        tokens["total_tokens"] = recorded
+    return tokens, tokens["total_tokens"] is not None
 
 
 def read_gdd_run_states(
@@ -1538,8 +1699,11 @@ def read_gdd_run_states(
         if not isinstance(state, dict):
             stats["errors"].append(f"{rel}: expected object")
             continue
-        name = _as_str(_first(state.get("name"), path.parent.name)) or path.parent.name
-        tokens, has_usage = _gdd_run_tokens(state.get("usage"))
+        name = path.parent.name
+        runner_session_id = _as_str(state.get("session_id"))
+        agent = _as_str(state.get("agent"))
+        agent = agent.casefold() if agent else None
+        tokens, has_usage = _gdd_run_tokens(state.get("usage"), agent)
         duration = _nonneg_number(state.get("duration_s"))
         latency = duration * 1000.0 if duration is not None else None
         model = _as_str(_first(state.get("observed_model"), state.get("model")))
@@ -1547,10 +1711,10 @@ def read_gdd_run_states(
             _first(state.get("observed_provider"), state.get("provider"))
         )
         record = _record(
-            record_id=f"gdd-run:{rel}",
+            record_id=f"gdd-run:{label}:{rel}",
             source="gdd-run",
             source_file=rel,
-            session_id=name,
+            session_id=runner_session_id or name,
             task_id=None,
             parent_session=None,
             role=None,
@@ -1566,8 +1730,9 @@ def read_gdd_run_states(
             has_usage=has_usage,
             data_origin=_as_str(state.get("data_origin")),
         )
+        record.update(run_name=name, runner_session_id=runner_session_id, agent=agent)
         records.append(record)
-        sessions[name] = sessions.get(name, False) or has_usage
+        sessions[rel] = has_usage
         stats["turns_total"] += 1
         if has_usage:
             stats["turns_with_usage"] += 1
@@ -1584,7 +1749,8 @@ def gdd_roles_for_rows(rows: list[dict]) -> list[dict]:
     enriched: list[dict] = []
     for row in rows:
         stage = str(row.get("stage") or "").strip()
-        if stage not in AGENT_GDD_STAGES:
+        note = str(row.get("note") or "").lstrip()
+        if stage not in AGENT_GDD_STAGES or note.startswith("exit="):
             continue
         counts[stage] += 1
         attempt = counts[stage]

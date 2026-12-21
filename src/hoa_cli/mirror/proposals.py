@@ -25,6 +25,10 @@ _GATE_WEAKENING_RE = re.compile(
 )
 
 
+def comparison_evidence_ref(baseline_id: str, candidate_id: str) -> str:
+    return f"mirror-compare:{baseline_id}->{candidate_id}"
+
+
 def _non_empty_str(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
@@ -135,9 +139,8 @@ def validate_proposal_list(
     if not isinstance(proposals, list):
         raise ValueError("proposals must be a list")
     seen: set[str] = set()
-    for index, proposal in enumerate(proposals):
-        validate_proposal(proposal, expected_origin=expected_origin)
-        assert isinstance(proposal, dict)
+    for proposal in proposals:
+        proposal = validate_proposal(proposal, expected_origin=expected_origin)
         pid = proposal["proposal_id"]
         if pid in seen:
             raise ValueError(f"duplicate proposal_id {pid!r}")

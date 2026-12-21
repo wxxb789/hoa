@@ -32,15 +32,16 @@ Shared input flags for `analyze`:
   directories), plus `--manifest` for cohort metadata when using explicit roots.
 - `--rates-file PATH` resolves in order: flag → `HOA_MIRROR_RATES_FILE` →
   `[mirror] rates_file` in `${XDG_CONFIG_HOME:-~/.config}/hoa/skills.{toml,json,yaml,yml}` →
-  bundled empty table `src/hoa_cli/data/mirror_rates.json`. No default network call.
+  cohort-local `rates.json` → bundled empty table `src/hoa_cli/data/mirror_rates.json`.
+  No default network call.
 - `--data-origin measured|synthetic` asserts/labels the output origin; conflicting with an input
   fixture marker fails closed (exit 2), and a synthetic fixture requested as `measured` is rejected.
 - `--html` writes a self-contained bundle `<artifacts_dir>/<bundle>/<bundle>.html` plus
   `_<bundle>.json`; `--bundle NAME` defaults to `mirror-analyze` / `mirror-compare`;
   `--artifacts-dir PATH` overrides the resolved root. Resolution mirrors `.harness/shared/workspace_paths.py`
-  (`flag → HOA_ARTIFACTS_DIR / HOA_SCRATCH_ROOT → hoa/workspace.* config → XDG/OS default`) and
-  refuses any artifacts root inside the git working tree or a `.tmp-artifacts` segment. Analysis is
-  read-only unless an explicit output bundle/`--proposals-out` is requested.
+  (artifact flag → artifact environment variable → artifact config → resolved scratch default)
+  and checks the real artifact root, bundle, and output files against the git worktree boundary.
+  Analysis is read-only unless output is requested; proposal output cannot alias an input.
 - `compare` adds `--baseline PATH`, `--candidate PATH` (repeatable), `--profile
   balanced|strict-quality|budget-capped|custom` (repeatable; default emits all three standard
   profiles plus `custom` when weights are given), `--weights tokens=<w>,cost=<w>,quality=<w>`,
@@ -65,25 +66,29 @@ Shared input flags for `analyze`:
   and OMP/Pi raw input excludes cache reads/writes, so `input_tokens` is normalized to
   `raw_input + cache_read + cache_write` once at parse time.
 - `reasoning_tokens` is always treated as a subset of `output_tokens` where reported.
-- Missing usage fields stay `null`; a usage object absent/empty (or GDD runner's all-zero
-  placeholder) is `has_usage: false` with all buckets `null`, never `0`.
+- Missing fields stay `null`, including when cache counters are present without base input. An
+  absent/empty object (or a GDD all-zero placeholder) has no usage; an incomplete input/output
+  record cannot be treated as a complete token breakdown or priced.
 
 **Snapshot rules:**
 
 - OMP/Pi per-message usage and Claude per-assistant-message usage are `delta`; Codex `turn.completed`
   and `last_token_usage` usage are `delta`.
 - Codex rollout `token_count`/`token_usage_record` cumulative `total_token_usage` snapshots are
-  `cumulative_deduped`: when a session has delta records, cumulative snapshots are ignored; otherwise
-  the final cumulative snapshot per session is counted once.
+  `cumulative_deduped`: the latest usable checkpoint covers prior usage; distinct later deltas
+  extend it. Rollout and stream views of one thread do not count twice.
 - Claude Code `result` aggregate usage is only used when the session has no per-assistant usage
   (`cumulative_deduped`), otherwise ignored. GDD run `state.json` usage is one
   `cumulative_deduped` record per run. Codex SQLite `threads.tokens_used` is a
-  `cumulative_deduped` total-only record, skipped for threads already covered by a rollout file.
+  `cumulative_deduped` total-only fallback when there is no usable JSONL usage. Immutable SQLite
+  reads do not create sidecars or incorporate uncheckpointed WAL updates.
 - Latency comes from explicit `latency_ms`/`duration_ms`/`durationMs` fields (GDD run
   `duration_s * 1000`); missing latency is `null`, never `0`.
 
 **GDD ledger/run attribution:** `ledger.tsv` rows group by `(repo, goal)` and link to
-`gdd-runs/**/state.json` through `note` token `run=<name>` (falling back to unique run name). Each
+`gdd-runs/**/state.json` through `note` token `run=<name>` when the name is unique. Completion
+rows do not count as dispatches. Runner session IDs deduplicate state usage against raw logs;
+Codex cache is inclusive and unknown runner cache conventions are not guessed. Each
 record receives one primary role: `review` for stage `review`, `rework` for `simplify`/`apply`/`fix`,
 `retries` for repeated stage rows beyond the first, `stages` otherwise; JSONL records explicitly carry
 `role` or default to `worker` (subagent/child) or `parent`. Role buckets in a task are disjoint and
@@ -92,8 +97,9 @@ sum to the task total; `stages` additionally keeps per-stage attempt detail.
 ### 1.3 Local rate table (reversible default schema)
 
 `schema_version: "hoa.mirror.rates.v1"`, required `source` (non-empty), `effective_date` (ISO
-`YYYY-MM-DD`), `unit: "per_million_tokens"`, `currency` (default `USD`), `models` (exact keys
-`provider/model` or `model`) and `estimated_models` (exact keys plus `prefix/*` wildcards), each map to
+`YYYY-MM-DD`), `unit: "per_million_tokens"`, and `currency` (only `USD`, case-insensitive; also the
+default). `models` (exact `provider/model` or `model` keys) and `estimated_models` (exact keys plus
+trailing `*` wildcards) map to
 `{"input", "output", optional "cache_read", "cache_write", "reasoning"}` non-negative rates.
 Provenance: exact `models` entry = `priced`; `estimated_models` entry = `estimated`; missing model,
 missing token breakdown, missing rate for a nonzero bucket, or cache tokens exceeding input = `unknown`
@@ -108,17 +114,17 @@ every record is priced/estimated (`total_known_usd` carries the known sum).
 `outcomes.jsonl` rows: required `task_id` (unique per file), `accepted` (bool), `findings` (list with
 `defect_id`, `severity` in `critical|high|medium|low`, `confirmed` bool), `regressions` (int or list),
 `first_pass` (bool), `rework_count` (int), `human_interventions` (int); optional `data_origin`.
-Confirmed findings deduplicate by `defect_id` (highest severity retained); `regressions` lists
-deduplicate. `verified_outcomes = accepted_results + unique_confirmed_defects`, with both components
-reported.
+Confirmed findings deduplicate by `defect_id` across the cohort (highest confirmed severity
+retained); `regressions` lists deduplicate. `verified_outcomes = accepted_results +
+unique_confirmed_defects`, with both components reported.
 
 `mirror-fixture.json` cohort metadata: `name`, `data_origin` (`measured|synthetic`), `task_scope`,
 `baseline`, `model_profile`, `quality_bar`. `compare` requires equal `data_origin` (mixed origins fail
-closed), equal non-empty `task_scope`/`baseline`/`model_profile`/`quality_bar` for matched cohorts;
-differing fields emit structured `confounded` warnings with the exact field/values, missing fields or
-outcomes emit `uncomparable`. Any confounded/uncomparable/synthetic comparison sets
-`causal_claims_allowed: false`, `savings_claim: null`, and marginal status to
-`confounded`/`uncomparable`/`synthetic_data` (no division by zero; zero gain → `undefined`, negative
+closed), equal non-empty `task_scope`/`baseline`/`model_profile`/`quality_bar`, equal observed
+provider/model proportions, and aligned task and outcome IDs. Mismatched or missing evidence
+gets a structured warning. All observational comparisons set `causal_claims_allowed: false`;
+confounded, uncomparable, or synthetic comparisons do not emit savings claims. Matched synthetic
+comparisons can still show descriptive marginal arithmetic (zero gain → `undefined`, negative
 gain → `dominated`). Output JSON schemas: `hoa.mirror.analyze.v1`, `hoa.mirror.compare.v1`.
 
 ### 1.5 Profiles, frontier and reflection proposals
@@ -126,14 +132,14 @@ gain → `dominated`). Output JSON schemas: `hoa.mirror.analyze.v1`, `hoa.mirror
 - Frontier over baseline + candidates uses three objectives: minimize `total_tokens`, minimize complete
   `total_cost_usd`, maximize `verified_outcomes`; points with incomplete usage/cost/outcomes are
   `rankable: false` with `missing_dimensions` and no Pareto claim.
-- Profiles are selectable and each exposes its criteria/weights rather than one universal score:
+- Profiles exclude unmatched candidates and expose their criteria/weights rather than one score:
   `balanced` (equal min-max-normalized weights, overridable via `--weights`), `strict-quality`
   (requires `verified_outcomes >= baseline`, `accepted_results >= baseline`, regressions not worse,
   first-pass rate not worse; ranks quality then cost), `budget-capped` (cost ≤ `--budget-cap`, default
   baseline cost; non-degrading verified outcomes; lowest cost first), `custom` (explicit weights/caps).
-- `compare` emits `hoa.proposal.v1` objects exactly per Core Design §3.1, only for matched
-  candidates with non-negative verified-outcome gain and a token/cost improvement; synthetic origin
-  propagates to `data_origin`. `weakens_gate` is structurally `false`; the validator rejects
+- `compare` emits `hoa.proposal.v1` objects per Core Design §3.1, only for matched candidates with
+  complete usage, no loss in verified outcomes, and a quality/token/cost improvement. Synthetic
+  origin propagates to `data_origin`. `weakens_gate` is structurally `false`; the validator rejects
   `weakens_gate != false`, missing/extra keys, empty example/evidence arrays, slug/origin violations,
   synthetic proposals labeled measured, and gate-weakening prose in `proposed_markdown`. No proposal
   can alter verification, review, or merge gates.
@@ -154,12 +160,12 @@ claim suppression, marginal status/value consistency, and exact proposal schema.
 - Zero accepted results: cost per accepted result `null` with `status: "undefined"`; zero accepted
   outcome records entirely → outcomes `null` / ratio `null` with `no_outcomes`.
 - Duplicate findings: same `defect_id` counted once; unconfirmed findings ignored.
-- Synthetic mislabeling: any synthetic input marker combined with `--data-origin measured`, a measured
-  manifest, or a measured cohort comparison fails closed with an explanatory error; HTML and text
-  outputs carry a visible synthetic banner.
+- Synthetic mislabeling: conflicting origin declarations fail closed before an override can
+  replace an existing label. Test fixtures under `tests/fixtures/` must be explicitly synthetic.
+  HTML and text outputs carry a visible synthetic banner.
 - Overhead: `overhead.idle` is a constant zero proof (0 hooks/services/prompt tokens/model requests/
-  network calls; mirror/history-usage modules import no networking, subprocess, or background-thread
-  modules); `overhead.analysis` is measured around the work with `time.perf_counter` and
+  network calls); unrelated CLI groups do not import analysis, comparison, or report modules.
+  `overhead.analysis` is measured around the work with `time.perf_counter` and
   `tracemalloc` (`wall_ms`, `peak_memory_bytes`, `method`, `turns`).
 
 ## 3. Evidence plan

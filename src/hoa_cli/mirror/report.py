@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import html
 import json
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from .paths import sanitize_slug
+if TYPE_CHECKING:
+    from .paths import BundlePaths
 
 SYNTHETIC_BANNER = "SYNTHETIC LABELED SCENARIO — NOT PERSONAL MEASURED EVIDENCE"
 
@@ -33,11 +34,13 @@ def _fmt_usd(value: object) -> str:
     if value is None:
         return "unknown"
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return (
-            f"${float(value):.6f}".rstrip("0").rstrip(".")
-            if abs(float(value)) < 1
-            else f"${float(value):,.4f}"
-        )
+        if value == 0:
+            return "$0"
+        if abs(value) < 1e-6:
+            return f"${value:.6g}"
+        if abs(value) < 1:
+            return f"${value:.6f}".rstrip("0").rstrip(".")
+        return f"${value:,.4f}"
     return str(value)
 
 
@@ -77,6 +80,23 @@ def _cost_line(cost: dict) -> str:
         f"priced={priced_part}; estimated={estimated_part}; unknown={unknown_part}; "
         f"total={_fmt_usd(cost['total_usd'])}; provenance={cost['provenance']}; complete={cost['complete']}"
     )
+
+
+def _text_distributions(
+    distributions: dict, *, label: str = "Distributions"
+) -> list[str]:
+    lines = [f"{label}:"]
+    for name, dist in distributions.items():
+        fmt = _fmt_usd if name.endswith("_usd") else _fmt_tokens
+        uncertainty = dist.get("uncertainty_warning") or (
+            f"bootstrap 95% CI=[{fmt(dist.get('ci_low'))}, {fmt(dist.get('ci_high'))}]"
+        )
+        lines.append(
+            f"  - {name}: n={dist['n']} excluded_unknown={dist.get('excluded_unknown', 0)} "
+            f"median={fmt(dist.get('median'))} IQR={fmt(dist.get('iqr'))} "
+            f"p90={fmt(dist.get('p90'))}; {uncertainty}"
+        )
+    return lines
 
 
 def render_text_analysis(report: dict) -> str:
@@ -128,6 +148,7 @@ def render_text_analysis(report: dict) -> str:
             f"tokens={_fmt_tokens(task['tokens'].get('total_tokens'))} "
             f"cost={_fmt_usd(task['cost'].get('total_usd'))} roles=[{', '.join(role_parts) or 'none'}]"
         )
+    lines.extend(_text_distributions(report.get("distributions", {})))
     for warning in report.get("warnings", []):
         lines.append(f"Warning [{warning.get('code')}]: {warning.get('reason')}")
     overhead = report.get("overhead", {})
@@ -207,6 +228,22 @@ def render_text_compare(report: dict) -> str:
             f"  Claims: causal_claims_allowed={claims.get('causal_claims_allowed')} "
             f"savings_claim={'none' if claims.get('savings_claim') is None else claims.get('savings_claim', {}).get('text', 'present')} "
             f"({claims.get('reason')})"
+        )
+
+    cohorts = report["cohorts"]
+    lines.extend(
+        _text_distributions(
+            cohorts["baseline"]["distributions"], label="Baseline distributions"
+        )
+    )
+    for comparison, analysis in zip(
+        report["before_after"]["candidates"], cohorts["candidates"]
+    ):
+        lines.extend(
+            _text_distributions(
+                analysis["distributions"],
+                label=f"Candidate {comparison['name']} distributions",
+            )
         )
 
     frontier = report.get("frontier", {})
@@ -305,14 +342,15 @@ def _cost_html(cost: dict) -> str:
 def _dist_table(distributions: dict) -> str:
     rows = []
     for name, dist in distributions.items():
+        fmt = _fmt_usd if name.endswith("_usd") else _fmt_tokens
         rows.append(
             "<tr>"
             f"<th>{_esc(name)}</th>"
             f"<td class='num'>{_esc(dist.get('n'))}</td>"
-            f"<td class='num'>{_esc(_fmt_tokens(dist.get('median')))}</td>"
-            f"<td class='num'>{_esc(_fmt_tokens(dist.get('iqr')))}</td>"
-            f"<td class='num'>{_esc(_fmt_tokens(dist.get('p90')))}</td>"
-            f"<td class='num'>{_esc(_fmt_tokens(dist.get('ci_low')))} – {_esc(_fmt_tokens(dist.get('ci_high')))}</td>"
+            f"<td class='num'>{_esc(fmt(dist.get('median')))}</td>"
+            f"<td class='num'>{_esc(fmt(dist.get('iqr')))}</td>"
+            f"<td class='num'>{_esc(fmt(dist.get('p90')))}</td>"
+            f"<td class='num'>{_esc(fmt(dist.get('ci_low')))} – {_esc(fmt(dist.get('ci_high')))}</td>"
             f"<td>{_esc(dist.get('uncertainty_warning') or dist.get('ci_method') or '—')}</td>"
             "</tr>"
         )
@@ -674,19 +712,17 @@ def _overhead_html(overhead: dict) -> str:
     )
 
 
-def write_html_bundle(report: dict, artifacts_dir: Path, bundle: str) -> dict:
-    safe_bundle = sanitize_slug(bundle)
-    bundle_dir = artifacts_dir / safe_bundle
-    bundle_dir.mkdir(parents=True, exist_ok=True)
-    html_path = bundle_dir / f"{safe_bundle}.html"
-    data_path = bundle_dir / f"_{safe_bundle}.json"
+def write_html_bundle(report: dict, bundle: BundlePaths) -> dict:
     html_text = render_html(report)
     data_text = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-    html_path.write_text(html_text, encoding="utf-8", newline="\n")
-    data_path.write_text(data_text, encoding="utf-8", newline="\n")
+    bundle.html_path.parent.mkdir(parents=True, exist_ok=True)
+    if bundle.data_path.parent != bundle.html_path.parent:
+        bundle.data_path.parent.mkdir(parents=True, exist_ok=True)
+    bundle.html_path.write_text(html_text, encoding="utf-8", newline="\n")
+    bundle.data_path.write_text(data_text, encoding="utf-8", newline="\n")
     return {
-        "bundle": safe_bundle,
-        "bundle_dir": str(bundle_dir),
-        "html_path": str(html_path),
-        "data_path": str(data_path),
+        "bundle": bundle.name,
+        "bundle_dir": str(bundle.directory),
+        "html_path": str(bundle.html_path),
+        "data_path": str(bundle.data_path),
     }

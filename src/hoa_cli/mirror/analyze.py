@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..history.usage import (
+    _select_codex_representation,
     _source_stats,
     gdd_roles_for_rows,
     parse_agy_root,
@@ -19,11 +20,17 @@ from ..history.usage import (
     read_gdd_ledger,
     read_gdd_run_states,
 )
-from .models import ROLES, TOKEN_SCHEMA, UsageRecord, record_from_mapping, sum_tokens
+from .models import (
+    ALL_TOKEN_FIELDS,
+    ROLES,
+    TOKEN_SCHEMA,
+    UsageRecord,
+    record_from_mapping,
+    sum_tokens,
+)
 from .outcomes import OutcomeRecord, aggregate_outcomes, load_outcomes, outcome_summary
 from .rates import RateTable, price_record, summarize_cost
 
-SEVERITIES = ("critical", "high", "medium", "low")
 BOOTSTRAP_RESAMPLES = 200
 BOOTSTRAP_MIN_N = 5
 
@@ -43,6 +50,7 @@ class CohortInputs:
     gdd_runs: list[Path] = field(default_factory=list)
     outcomes_paths: list[Path] = field(default_factory=list)
     data_origin: str | None = None
+    fixture_paths: list[Path] = field(default_factory=list)
 
 
 def read_manifest(path: Path | None) -> dict:
@@ -83,6 +91,7 @@ def discover_cohort(path: Path, *, label: str | None = None) -> CohortInputs:
         ),
         manifest=manifest,
         manifest_path=manifest_path if manifest_path.is_file() else None,
+        fixture_paths=[root],
     )
 
     def find_dir(*names: str) -> Path | None:
@@ -124,70 +133,94 @@ def discover_cohort(path: Path, *, label: str | None = None) -> CohortInputs:
 
 def _parse_all_inputs(
     inputs: CohortInputs,
-) -> tuple[list[UsageRecord], list[dict], set[str]]:
+) -> tuple[list[UsageRecord], list[dict], set[str], list[dict]]:
     raw_records: list[dict] = []
     sources: list[dict] = []
     origins: set[str] = set()
 
-    def add_parsed(parsed: tuple[list[dict], dict]) -> None:
-        records, stats = parsed
-        raw_records.extend(records)
+    def observe(records: list[dict], stats: dict) -> None:
         sources.append(stats)
+        origins.update(stats.get("data_origins", ()))
         for record in records:
             if record.get("data_origin"):
                 origins.add(str(record["data_origin"]))
 
-    for root in inputs.omp_roots:
-        add_parsed(parse_omp_root(root, source="omp", label=root.name))
-    for root in inputs.pi_roots:
-        add_parsed(parse_omp_root(root, source="pi", label=root.name))
-    for root in inputs.claude_roots:
-        add_parsed(parse_claude_root(root, label=root.name))
-    for root in inputs.codex_roots:
-        add_parsed(parse_codex_root(root, label=root.name))
-    for root in inputs.cursor_roots:
-        add_parsed(parse_cursor_root(root, label=root.name))
-    for root in inputs.agy_roots:
-        add_parsed(parse_agy_root(root, label=root.name))
-    for ledger in inputs.gdd_ledgers:
-        raw_records.extend([])  # validated/linked together with run states below
-    run_records: list[dict] = []
-    for root in inputs.gdd_runs:
-        records, stats = read_gdd_run_states(root, label=root.name)
-        run_records.extend(records)
-        sources.append(stats)
+    for roots, parser, options in (
+        (inputs.omp_roots, parse_omp_root, {"source": "omp"}),
+        (inputs.pi_roots, parse_omp_root, {"source": "pi"}),
+        (inputs.claude_roots, parse_claude_root, {}),
+        (inputs.cursor_roots, parse_cursor_root, {}),
+        (inputs.agy_roots, parse_agy_root, {}),
+    ):
+        for root in dict.fromkeys(path.expanduser().resolve() for path in roots):
+            records, stats = parser(root, label=root.name, **options)
+            observe(records, stats)
+            raw_records.extend(records)
+
+    codex_roots = list(
+        dict.fromkeys(path.expanduser().resolve() for path in inputs.codex_roots)
+    )
+    codex_sessions: dict[str, list[dict]] = {}
+    for root in codex_roots:
+        records, stats = parse_codex_root(root, label=root.name)
+        observe(records, stats)
+        if len(codex_roots) == 1:
+            raw_records.extend(records)
+            break
+        root_sessions: dict[str, list[dict]] = {}
         for record in records:
-            if record.get("data_origin"):
-                origins.add(str(record["data_origin"]))
-    if inputs.gdd_ledgers:
-        linked, ledger_sources = _combine_gdd(inputs.gdd_ledgers, run_records)
-        raw_records.extend(linked)
-        sources.extend(ledger_sources)
-        for record in linked:
-            if record.get("data_origin"):
-                origins.add(str(record["data_origin"]))
-    elif run_records:
-        for record in run_records:
-            orphan = dict(record)
-            orphan["task_id"] = f"gdd-run:{record['session_id']}"
-            orphan["role"] = record.get("role") or "stages"
-            raw_records.append(orphan)
-    else:
-        run_records = []
-    records = [record_from_mapping(record) for record in raw_records]
-    return records, sources, origins
+            root_sessions.setdefault(record["session_id"], []).append(record)
+        for session_id, alternate in root_sessions.items():
+            current = codex_sessions.get(session_id)
+            codex_sessions[session_id] = (
+                _select_codex_representation(current, alternate)
+                if current
+                else alternate
+            )
+    for records in codex_sessions.values():
+        raw_records.extend(records)
+
+    run_records: list[dict] = []
+    state_paths: set[Path] = set()
+    for root in dict.fromkeys(path.expanduser().resolve() for path in inputs.gdd_runs):
+        records, stats = read_gdd_run_states(root, label=root.name)
+        observe(records, stats)
+        for record in records:
+            state_path = (root / record["source_file"]).resolve()
+            if state_path not in state_paths:
+                state_paths.add(state_path)
+                run_records.append(record)
+
+    ledgers = list(
+        dict.fromkeys(path.expanduser().resolve() for path in inputs.gdd_ledgers)
+    )
+    linked, ledger_sources, warnings = _combine_gdd(ledgers, run_records)
+    sources.extend(ledger_sources)
+    raw_records = _reconcile_gdd_sessions(raw_records, linked, warnings)
+    return (
+        [record_from_mapping(record) for record in raw_records],
+        sources,
+        origins,
+        warnings,
+    )
 
 
 def _combine_gdd(
     ledgers: list[Path], run_records: list[dict]
-) -> tuple[list[dict], list[dict]]:
-    runs_by_name: dict[str, dict] = {}
-    orphan_runs = [dict(record) for record in run_records]
+) -> tuple[list[dict], list[dict], list[dict]]:
+    runs_by_name: dict[str, list[dict]] = {}
     for record in run_records:
-        name = record.get("session_id")
-        if isinstance(name, str) and name not in runs_by_name:
-            runs_by_name[name] = record
-    used_runs: set[str] = set()
+        runs_by_name.setdefault(record["run_name"], []).append(record)
+    warnings = [
+        {
+            "code": "ambiguous_gdd_run",
+            "run_name": name,
+            "reason": f"{len(matches)} GDD state files share this run name; no ledger attribution inferred",
+        }
+        for name, matches in sorted(runs_by_name.items())
+        if len(matches) > 1
+    ]
+    used_runs: set[int] = set()
     combined: list[dict] = []
     stats_list: list[dict] = []
     for ledger in ledgers:
@@ -214,9 +247,19 @@ def _combine_gdd(
                     ),
                     None,
                 )
-                run = runs_by_name.get(run_name) if run_name else None
+                matches = runs_by_name.get(run_name, ())
+                run = matches[0] if len(matches) == 1 else None
+                if run is not None and id(run) in used_runs:
+                    warnings.append(
+                        {
+                            "code": "duplicate_gdd_dispatch",
+                            "run_name": run_name,
+                            "reason": "multiple GDD dispatches reference the same run state; only the first receives usage",
+                        }
+                    )
+                    run = None
                 if run is not None:
-                    used_runs.add(run_name)
+                    used_runs.add(id(run))
                     linked = dict(run)
                     linked.update(
                         task_id=task_id,
@@ -263,21 +306,108 @@ def _combine_gdd(
         stats["turns_with_usage"] = linked_with_usage
         stats["snapshot_modes"]["delta"] = agent_rows
         stats_list.append(stats)
-    for record in orphan_runs:
-        name = record.get("session_id")
-        if isinstance(name, str) and name in used_runs:
-            continue
-        orphan = dict(record)
-        orphan["task_id"] = f"gdd-run:{record['session_id']}"
-        orphan["role"] = record.get("role") or "stages"
-        combined.append(orphan)
-    return combined, stats_list
+    for record in run_records:
+        if id(record) not in used_runs:
+            orphan = {
+                **record,
+                "task_id": f"gdd-run:{record['session_id']}",
+                "role": "stages",
+            }
+            if len(runs_by_name[record["run_name"]]) > 1 and not record.get(
+                "runner_session_id"
+            ):
+                # Without a distinct session ID, these could be copies of one run.
+                orphan.update(dict.fromkeys(ALL_TOKEN_FIELDS), has_usage=False)
+            combined.append(orphan)
+    return combined, stats_list, warnings
+
+
+def _reconcile_gdd_sessions(
+    raw_records: list[dict], gdd_records: list[dict], warnings: list[dict]
+) -> list[dict]:
+    if not any(record.get("runner_session_id") for record in gdd_records):
+        raw_records.extend(gdd_records)
+        return raw_records
+
+    def raw_source(record: dict) -> str:
+        source = record["source"]
+        return "codex" if source == "codex-sqlite" else source
+
+    raw_sources: dict[str, set[str]] = {}
+    for record in raw_records:
+        raw_sources.setdefault(record["session_id"], set()).add(raw_source(record))
+
+    groups: dict[tuple[str | None, str], list[dict]] = {}
+    for record in gdd_records:
+        sid = record.get("runner_session_id")
+        if sid is not None:
+            agent = record.get("agent")
+            sources = raw_sources.get(sid, ())
+            if not agent and len(sources) == 1:
+                agent = next(iter(sources))
+            groups.setdefault((agent, sid), []).append(record)
+
+    raw_by_session: dict[tuple[str, str], list[dict]] = {}
+    combined: list[dict] = []
+    for record in raw_records:
+        key = (raw_source(record), record["session_id"])
+        if key in groups:
+            raw_by_session.setdefault(key, []).append(record)
+        else:
+            combined.append(record)
+    reconciled: dict[int, list[dict]] = {}
+    for key, states in groups.items():
+        owner = states[0]  # Linked dispatches precede standalone states.
+        best = next((state for state in states if state["has_usage"]), owner)
+        raw = raw_by_session.get(key, ())
+        attribution = {
+            field: owner[field] for field in ("task_id", "role", "stage", "attempt")
+        }
+        if not best["has_usage"] and raw:
+            # Count every raw turn, but only one dispatch for the session.
+            reconciled[id(owner)] = [{**raw[0], **attribution}]
+            reconciled[id(owner)].extend(
+                {**record, **attribution, "stage": None, "attempt": None}
+                for record in raw[1:]
+            )
+        else:
+            reconciled[id(owner)] = [{**best, **attribution}]
+        if len(states) > 1:
+            warnings.append(
+                {
+                    "code": "duplicate_gdd_session",
+                    "session_id": key[1],
+                    "reason": "multiple GDD runs reference the same runner session; usage attributed once",
+                }
+            )
+        for state in states[1:]:
+            if state["stage"]:
+                reconciled[id(state)] = [
+                    {
+                        **state,
+                        "session_id": state["run_name"],
+                        **dict.fromkeys(ALL_TOKEN_FIELDS),
+                        "latency_ms": None,
+                        "has_usage": False,
+                    }
+                ]
+            else:
+                reconciled[id(state)] = []
+    for record in gdd_records:
+        if id(record) in reconciled:
+            combined.extend(reconciled[id(record)])
+        else:
+            combined.append(record)
+    return combined
 
 
 def _resolve_records(records: list[UsageRecord]) -> list[UsageRecord]:
     session_info: dict[tuple[str, str], dict] = {}
+    gdd_sessions: set[str] = set()
     for record in records:
         key = (record.source, record.session_id)
+        if record.source == "gdd-run":
+            gdd_sessions.add(record.session_id)
         info = session_info.setdefault(
             key,
             {"task_id": None, "parent": None, "is_subagent": False},
@@ -292,13 +422,11 @@ def _resolve_records(records: list[UsageRecord]) -> list[UsageRecord]:
         parent = session_info[key]["parent"]
         if not parent:
             return None
-        source = key[0]
-        candidate = (source, parent)
+        candidate = (key[0], parent)
         if candidate in session_info:
             return candidate
-        for existing in session_info:
-            if existing[0] == source and existing[1] == parent:
-                return existing
+        if parent in gdd_sessions:
+            return ("gdd-run", parent)
         return None
 
     resolved_tasks: dict[tuple[str, str], str] = {}
@@ -387,6 +515,13 @@ def _coverage(records: list[UsageRecord]) -> dict:
     return {
         "turns_total": total,
         "turns_with_usage": with_usage,
+        "turns_with_token_breakdown": sum(
+            1
+            for record in records
+            if record.has_usage
+            and record.input_tokens is not None
+            and record.output_tokens is not None
+        ),
         "pct": round(100.0 * with_usage / total, 4) if total else None,
     }
 
@@ -424,7 +559,9 @@ def _nearest_rank(values: list[float], percentile: float) -> float:
     return values[min(rank, len(values)) - 1]
 
 
-def distribution(values: list[float], *, excluded_unknown: int = 0) -> dict:
+def distribution(
+    values: list[float], *, excluded_unknown: int = 0, digits: int = 6
+) -> dict:
     n = len(values)
     if n == 0:
         return {
@@ -457,20 +594,20 @@ def distribution(values: list[float], *, excluded_unknown: int = 0) -> dict:
             sample = sorted(rng.choice(ordered) for _ in range(n))
             medians.append(_median(sample))
         medians.sort()
-        ci_low = round(_nearest_rank(medians, 0.025), 6)
-        ci_high = round(_nearest_rank(medians, 0.975), 6)
+        ci_low = round(_nearest_rank(medians, 0.025), digits)
+        ci_high = round(_nearest_rank(medians, 0.975), digits)
         ci_method = f"bootstrap-median-95 (resamples={BOOTSTRAP_RESAMPLES}, seed=0)"
     else:
         warning = f"small sample (n={n}): bootstrap CI unavailable"
     return {
         "n": n,
-        "median": round(median, 6),
-        "q1": round(q1, 6),
-        "q3": round(q3, 6),
-        "iqr": round(q3 - q1, 6),
-        "p90": round(p90, 6),
-        "min": round(ordered[0], 6),
-        "max": round(ordered[-1], 6),
+        "median": round(median, digits),
+        "q1": round(q1, digits),
+        "q3": round(q3, digits),
+        "iqr": round(q3 - q1, digits),
+        "p90": round(p90, digits),
+        "min": round(ordered[0], digits),
+        "max": round(ordered[-1], digits),
         "ci_low": ci_low,
         "ci_high": ci_high,
         "ci_method": ci_method,
@@ -500,11 +637,8 @@ def _cost_per_accepted_result(
     if not accepted:
         base.update(status="undefined", reason="zero accepted results")
         return base
-    task_map = {task["task_id"]: task for task in tasks}
-    missing_tasks = [
-        task_id for task_id in outcomes.get("_task_ids", []) if task_id not in task_map
-    ]
-    turns_total = sum(1 for _ in all_records)
+    missing_tasks = set(outcomes["task_ids"]) - {task["task_id"] for task in tasks}
+    turns_total = len(all_records)
     turns_with = sum(1 for record in all_records if record.has_usage)
     usage_complete = turns_total > 0 and turns_with == turns_total and not missing_tasks
     cost_ok = bool(cost["complete"])
@@ -540,12 +674,17 @@ def _cost_per_accepted_result(
 
 def _provider_breakdown(
     records: list[UsageRecord], table: RateTable
-) -> tuple[dict, dict]:
+) -> tuple[dict, dict, dict]:
     by_provider: dict[str, list[UsageRecord]] = {}
     by_model: dict[str, list[UsageRecord]] = {}
+    provider_models: dict[str, dict[str, int]] = {}
     for record in records:
-        by_provider.setdefault(record.provider or "unknown", []).append(record)
-        by_model.setdefault(record.model or "unknown", []).append(record)
+        provider = record.provider or "unknown"
+        model = record.model or "unknown"
+        by_provider.setdefault(provider, []).append(record)
+        by_model.setdefault(model, []).append(record)
+        counts = provider_models.setdefault(provider, {})
+        counts[model] = counts.get(model, 0) + 1
 
     def describe(group: list[UsageRecord]) -> dict:
         return {
@@ -557,11 +696,40 @@ def _provider_breakdown(
     return (
         {key: describe(value) for key, value in sorted(by_provider.items())},
         {key: describe(value) for key, value in sorted(by_model.items())},
+        provider_models,
     )
 
 
+def _fixture_path(inputs: CohortInputs) -> Path | None:
+    for paths in (
+        inputs.fixture_paths,
+        inputs.omp_roots,
+        inputs.pi_roots,
+        inputs.claude_roots,
+        inputs.codex_roots,
+        inputs.cursor_roots,
+        inputs.agy_roots,
+        inputs.gdd_runs,
+        inputs.gdd_ledgers,
+        inputs.outcomes_paths,
+        (inputs.manifest_path,) if inputs.manifest_path is not None else (),
+    ):
+        for path in paths:
+            for candidate in (
+                path.expanduser().absolute(),
+                path.expanduser().resolve(),
+            ):
+                parts = tuple(part.casefold() for part in candidate.parts)
+                if any(
+                    one == "tests" and two == "fixtures"
+                    for one, two in zip(parts, parts[1:])
+                ):
+                    return path
+    return None
+
+
 def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
-    records, sources, origins = _parse_all_inputs(inputs)
+    records, sources, origins, warnings = _parse_all_inputs(inputs)
     outcomes: dict[str, OutcomeRecord] = {}
     for path in inputs.outcomes_paths:
         loaded, origin = load_outcomes(path)
@@ -576,6 +744,10 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
     manifest_origin = inputs.manifest.get("data_origin")
     if isinstance(manifest_origin, str) and manifest_origin:
         origins.add(manifest_origin)
+    if origins - {"measured", "synthetic"}:
+        raise ValueError(
+            f"invalid data_origin values in cohort inputs: {', '.join(sorted(origins))}"
+        )
     if len(origins) > 1:
         raise ValueError(
             f"conflicting data_origin values in cohort inputs: {', '.join(sorted(origins))}"
@@ -593,7 +765,12 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
             )
         origin = inputs.data_origin
     else:
-        origin = detected_origin or "measured"
+        origin = detected_origin
+    if origin != "synthetic" and (fixture := _fixture_path(inputs)) is not None:
+        raise ValueError(
+            f"{fixture}: test fixture requires explicit data_origin='synthetic'"
+        )
+    origin = origin or "measured"
 
     priced_records = [price_record(record, table) for record in records]
     resolved = _resolve_records(priced_records)
@@ -621,7 +798,7 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
         return sorted(found)
 
     tasks: list[dict] = []
-    task_token_totals: list[int] = []
+    task_token_totals: list[float] = []
     task_cost_totals: list[float] = []
     task_latency_totals: list[float] = []
     excluded_cost = 0
@@ -647,6 +824,7 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
             }
         tokens = sum_tokens(rollup)
         cost = summarize_cost(rollup, table)
+        coverage = _coverage(rollup)
         stage_meta: dict[str, dict] = {}
         for record in rollup:
             if record.stage:
@@ -670,57 +848,46 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
             "tokens": tokens,
             "cost": cost,
             "latency_ms": _latency_summary(rollup),
-            "coverage": _coverage(rollup),
+            "coverage": coverage,
             "stages": stage_meta,
             "retry_attempts": sum(
-                1 for record in rollup if record.resolved_role == "retries"
+                entry["roles"].count("retries") for entry in stage_meta.values()
             ),
             "outcomes": outcome,
         }
         if outcome is not None:
             outcome["task_id"] = task_id
         tasks.append(task)
-        if tokens["total_tokens"] is not None:
-            task_token_totals.append(tokens["total_tokens"])
-        if cost["total_usd"] is not None:
+        usage_complete = coverage["turns_with_usage"] == coverage["turns_total"]
+        if usage_complete and tokens["total_tokens"] is not None:
+            task_token_totals.append(float(tokens["total_tokens"]))
+        if usage_complete and cost["total_usd"] is not None:
             task_cost_totals.append(cost["total_usd"])
         else:
             excluded_cost += 1
         latency_total = task["latency_ms"]["total_ms"]
-        if latency_total is not None:
+        if usage_complete and latency_total is not None:
             task_latency_totals.append(latency_total)
         else:
             excluded_latency += 1
 
     summary_tokens = sum_tokens(resolved)
     summary_cost = summarize_cost(resolved, table)
-    turns_total = len(resolved)
-    turns_with = sum(1 for record in resolved if record.has_usage)
+    coverage = _coverage(resolved)
+    turns_total = coverage["turns_total"]
+    turns_with = coverage["turns_with_usage"]
     session_flags: dict[tuple[str, str], bool] = {}
     for record in resolved:
         key = (record.source, record.session_id)
         session_flags[key] = session_flags.get(key, False) or record.has_usage
     sessions_total = len(session_flags)
     sessions_with = sum(1 for value in session_flags.values() if value)
-    providers, models = _provider_breakdown(resolved, table)
+    providers, models, provider_models = _provider_breakdown(resolved, table)
     outcomes_payload = aggregate_outcomes(list(outcomes.values()))
-    if outcomes:
-        outcomes_payload["_task_ids"] = sorted(outcomes)
-        ratio = _cost_per_accepted_result(
-            outcomes_payload, tasks, resolved, summary_tokens, summary_cost
-        )
-        outcomes_payload.pop("_task_ids", None)
-        outcomes_payload["cost_per_accepted_result"] = ratio
-    else:
-        outcomes_payload["cost_per_accepted_result"] = _cost_per_accepted_result(
-            {**outcomes_payload, "_task_ids": []},
-            tasks,
-            resolved,
-            summary_tokens,
-            summary_cost,
-        )
-
-    warnings: list[dict] = []
+    outcomes_payload["task_ids"] = sorted(outcomes)
+    outcomes_payload["cost_per_accepted_result"] = _cost_per_accepted_result(
+        outcomes_payload, tasks, resolved, summary_tokens, summary_cost
+    )
     if turns_with < turns_total:
         warnings.append(
             {
@@ -762,10 +929,12 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
 
     distributions = {
         "task_total_tokens": distribution(
-            [float(value) for value in task_token_totals],
+            task_token_totals,
             excluded_unknown=len(tasks) - len(task_token_totals),
         ),
-        "task_cost_usd": distribution(task_cost_totals, excluded_unknown=excluded_cost),
+        "task_cost_usd": distribution(
+            task_cost_totals, excluded_unknown=excluded_cost, digits=12
+        ),
         "task_latency_ms": distribution(
             task_latency_totals, excluded_unknown=excluded_latency
         ),
@@ -784,10 +953,9 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
             "sessions": sessions_total,
             "turns_total": turns_total,
             "turns_with_usage": turns_with,
+            "turns_with_token_breakdown": coverage["turns_with_token_breakdown"],
             "coverage": {
-                "turns_pct": round(100.0 * turns_with / turns_total, 4)
-                if turns_total
-                else None,
+                "turns_pct": coverage["pct"],
                 "sessions_pct": round(100.0 * sessions_with / sessions_total, 4)
                 if sessions_total
                 else None,
@@ -795,6 +963,7 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
             "tokens": summary_tokens,
             "providers": providers,
             "models": models,
+            "provider_models": provider_models,
             "latency_ms": _latency_summary(resolved),
             "cost": summary_cost,
         },
