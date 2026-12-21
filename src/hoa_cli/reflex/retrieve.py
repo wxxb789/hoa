@@ -58,14 +58,27 @@ _NEGATED_MODALS = {
     "aren't": "are not",
     "can't": "can not",
     "cannot": "can not",
+    "couldn't": "could not",
+    "didn't": "did not",
+    "doesn't": "does not",
+    "don't": "do not",
     "isn't": "is not",
+    "mightn't": "might not",
     "mustn't": "must not",
+    "shan't": "shall not",
     "shouldn't": "should not",
+    "wasn't": "was not",
+    "weren't": "were not",
     "won't": "will not",
+    "wouldn't": "would not",
 }
 _CLAUSE = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead(?!\s+of\b))\b")
+# A coordinated imperative does not negate the preceding clause. Keep
+# coordinated subjects ("gdd and others are not allowed") together.
 _NEGATION = re.compile(
-    r"\b(?:(?:(?P<modal>must|should|shall|will|can|may|is|are|be|do|does|did)\s+)?"
+    r"\b(?:(?:(?:and\s+do|(?P<modal>"
+    r"must|should|shall|will|can|could|would|may|might|is|are|was|were|be|do|does|did"
+    r"))\s+)?"
     r"(?:not(?!\s+only\b)|never|no\s+longer)"
     r"|no|avoid|skip|exclude|omit|without|rather than|instead of)\b"
 )

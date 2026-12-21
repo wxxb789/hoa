@@ -74,24 +74,38 @@ def test_retrieve_abstains_on_out_of_domain_queries(tmp_path, capsys, query):
         "Run the next goal instead of gdd.",
         "Run the next goal, but gdd must not be used.",
         "Run the next goal, but gdd must never be used.",
+        "Run the next goal, but gdd could never be used here.",
+        "Run the next goal; gdd would not apply.",
+        "Run the next goal; gdd might not apply.",
         "Use gdd to run the next goal, but gdd must never be used.",
         "Run the next goal; gdd should never run.",
         "Run the next goal; gdd should no longer run.",
         "Run the next goal; gdd does not apply.",
+        "gdd does not apply here",
         "Run the next goal; gdd should not be used.",
         "Run the next goal; gdd shall not be used.",
         "Run the next goal; gdd will not be used.",
         "Run the next goal; gdd can not be used.",
         "Run the next goal; gdd is not to be used.",
         "Run the next goal; gdd and others are not to be used.",
+        "Run the next goal; gdd was not approved.",
+        "Run the next goal; gdd and others were not approved.",
         "Run the next goal; gdd may not be used.",
         "Run the next goal; gdd cannot be used.",
         "Run the next goal; gdd can’t be used.",
+        "Run the next goal; gdd couldn't be used.",
+        "Run the next goal; gdd wouldn't be used.",
+        "Run the next goal; gdd mightn't be allowed.",
+        "Run the next goal; gdd shan't be used.",
         "Run the next goal; gdd shouldn't be used.",
         "Run the next goal; gdd mustn't be used.",
         "Run the next goal; gdd won't be used.",
         "Run the next goal; gdd isn't allowed.",
         "Run the next goal; gdd and others aren't allowed.",
+        "Run the next goal; gdd wasn't approved.",
+        "Run the next goal; gdd and others weren't approved.",
+        "Run the next goal; gdd doesn't apply.",
+        "Run the next goal; gdd didn't apply.",
         "Run the next goal; no gdd.",
         "Run the next goal, not gdd.",
         "Run the next goal; avoid gdd.",
@@ -110,6 +124,29 @@ def test_retrieve_vetoes_a_negated_skill_despite_positive_evidence(
         assert result["status"] == "abstain"
         assert result["selected"] == []
         assert result["reason"] == "negated"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Use gdd and do not use sentinel.",
+        "Use gdd, do not use sentinel",
+        "Use gdd and don't use sentinel.",
+    ],
+)
+def test_retrieve_keeps_positive_skill_before_negated_imperative(
+    tmp_path, capsys, query
+):
+    _skill(tmp_path, "gdd", "Run the next stage of a goal")
+    _skill(tmp_path, "sentinel", "Detect stalled review rounds")
+    args = ("retrieve", "--skills-dir", tmp_path, "--query", query)
+    for opts in ((), ("--explicit-skill", "gdd")):
+        result = _run(capsys, *args, *opts)
+        assert result["selected"] == [{"kind": "skill", "id": "gdd"}]
+
+    result = _run(capsys, *args, "--explicit-skill", "sentinel")
+    assert result["selected"] == []
+    assert result["reason"] == "negated"
 
 
 def test_retrieve_vetoes_a_negated_authored_trigger(tmp_path, capsys):
