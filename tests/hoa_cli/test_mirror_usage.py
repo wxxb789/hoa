@@ -958,16 +958,28 @@ def test_codex_turn_summary_uses_complementary_response_counts(
         assert summary["cost"]["complete"] is False
 
 
-def test_codex_anonymous_turn_does_not_mask_next_turns_response(tmp_path: Path) -> None:
+@pytest.mark.parametrize("rollout_complete", [False, True], ids=["partial", "complete"])
+@pytest.mark.parametrize(
+    "checkpoint_extra", [None, 0, 25], ids=["no-checkpoint", "matching", "gap"]
+)
+def test_codex_reconciles_anonymous_turn_and_keyed_response(
+    tmp_path: Path, rollout_complete: bool, checkpoint_extra: int | None
+) -> None:
     rollout_root, exec_root = tmp_path / "rollout", tmp_path / "exec"
+    rollout_usage = {"input_tokens": 100}
+    if rollout_complete:
+        rollout_usage["output_tokens"] = 20
+    payload = {"response_id": "r1", "usage": rollout_usage}
+    if checkpoint_extra is not None:
+        payload["thread_token_usage"] = {
+            "input_tokens": 103 + checkpoint_extra,
+            "output_tokens": 22,
+        }
     _write_jsonl(
         rollout_root / "rollout.jsonl",
         [
             {"type": "session_meta", "payload": {"id": "shared-thread"}},
-            {
-                "type": "token_usage_record",
-                "payload": {"response_id": "r1", "usage": {"input_tokens": 100}},
-            },
+            {"type": "token_usage_record", "payload": payload},
         ],
     )
     _write_jsonl(
@@ -1005,7 +1017,40 @@ def test_codex_anonymous_turn_does_not_mask_next_turns_response(tmp_path: Path) 
     assert summary["tokens"]["output_tokens"] == 22
     assert summary["tokens"]["total_tokens"] == 125
     assert summary["turns_total"] == summary["turns_with_usage"] == 2
-    assert summary["coverage"]["turns_pct"] == 100.0
+    errors = [error for source in report["sources"] for error in source["errors"]]
+    if checkpoint_extra:
+        assert len(errors) == 1
+        assert summary["coverage"]["turns_pct"] is None
+        assert not summary["cost"]["complete"]
+        assert any(
+            warning["code"] == "incomplete_source" for warning in report["warnings"]
+        )
+    else:
+        assert not errors
+        assert summary["coverage"]["turns_pct"] == 100.0
+
+
+def test_codex_overlapping_anonymous_views_count_usage_once(tmp_path: Path) -> None:
+    root = tmp_path / "codex"
+    usage = {"input_tokens": 100, "output_tokens": 20}
+    _write_jsonl(
+        root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {"type": "token_usage_record", "payload": {"usage": usage}},
+        ],
+    )
+    _write_jsonl(
+        root / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": "shared-thread"},
+            {"type": "turn.completed", "usage": usage},
+        ],
+    )
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    summary = report["summary"]
+    assert summary["tokens"]["total_tokens"] == 120
+    assert summary["turns_total"] == summary["turns_with_usage"] == 1
     assert all(not source["errors"] for source in report["sources"])
 
 

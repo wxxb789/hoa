@@ -1666,13 +1666,46 @@ def _select_codex_representation(
                 if record["has_usage"] and not record.get("response_id")
             )
 
+        def same_exec_file(record: dict, anonymous: dict) -> bool:
+            return (
+                anonymous["record_id"].startswith("codex-stream:")
+                and record["root_index"] == anonymous["root_index"]
+                and record["source_file"] == anonymous["source_file"]
+            )
+
         current_anonymous = next(anonymous_usage(current), None)
-        overlapping_views = (
-            alternate_view
-            and current_rank[0]
-            and alternate_rank[0]
-            and (current_anonymous is not None or any(anonymous_usage(alternate)))
-        )
+        overlapping_views = False
+        if alternate_view and current_rank[0] and alternate_rank[0]:
+            alternate_anonymous = next(anonymous_usage(alternate), None)
+            anonymous = current_anonymous or alternate_anonymous
+            overlapping_views = anonymous is not None
+            if (
+                anonymous is not None
+                and anonymous["record_id"].startswith("codex-stream:")
+                and (current_anonymous is None or alternate_anonymous is None)
+            ):
+                mixed, keyed = (
+                    (current, alternate)
+                    if current_anonymous is not None
+                    else (alternate, current)
+                )
+                # An exec file emits anonymous usage only for turns without keyed
+                # responses. Match the IDs even when their usage is incomplete.
+                stream_ids = {
+                    rid
+                    for record in mixed
+                    if (rid := record.get("response_id"))
+                    and same_exec_file(record, anonymous)
+                }
+                if all(
+                    rid in stream_ids
+                    for record in keyed
+                    if (rid := record.get("response_id"))
+                ):
+                    current, alternate = mixed, keyed
+                    current_anonymous = None  # Retained, but not overlapping.
+                    overlapping_views = False
+
         ambiguous = False
         if overlapping_views:
 
@@ -1717,7 +1750,7 @@ def _select_codex_representation(
                     or identified_output != other_output
                     or responses != other_responses
                 )
-        elif current_rank[0] and alternate_rank[0]:
+        elif not alternate_view and current_rank[0] and alternate_rank[0]:
             ambiguous = any(
                 record["snapshot_mode"] == "delta" or current_rank[3]
                 for group in (current, alternate)
@@ -1744,12 +1777,8 @@ def _select_codex_representation(
                 anonymous_overlap = current_anonymous is not None or overlapping_views
             elif current_anonymous is not None:
                 previous = current[index]
-                # The selected anonymous records come from one file. An exec
-                # file emits anonymous usage only for turns without keyed responses.
-                anonymous_overlap = not previous["has_usage"] and not (
-                    previous["record_id"].startswith("codex-stream:")
-                    and previous["root_index"] == current_anonymous["root_index"]
-                    and previous["source_file"] == current_anonymous["source_file"]
+                anonymous_overlap = not previous["has_usage"] and not same_exec_file(
+                    previous, current_anonymous
                 )
             else:
                 anonymous_overlap = False
@@ -1886,6 +1915,7 @@ def _parse_codex_roots(
                         )
         checkpoint = max(record.get("response_checkpoint", 0) for record in group)
         # A known response without usage could account for the checkpoint gap.
+        # Exec's anonymous turns are separate; legacy rollout counters may overlap.
         if (
             checkpoint
             and not any(
@@ -1897,10 +1927,11 @@ def _parse_codex_roots(
                 record["total_tokens"] or 0
                 for record in group
                 if record.get("response_id")
+                or record["record_id"].startswith("codex-stream:")
             )
         ):
             inputs[group[0]["root_index"]]["errors"].append(
-                f"{sid}: Codex thread checkpoint exceeds usage linked to response IDs"
+                f"{sid}: Codex thread checkpoint exceeds usage from reconciled turns"
             )
         for record in group:
             records, stats = parsed[record.pop("root_index")]
