@@ -1666,12 +1666,12 @@ def _select_codex_representation(
                 if record["has_usage"] and not record.get("response_id")
             )
 
-        current_anonymous = any(anonymous_usage(current))
+        current_anonymous = next(anonymous_usage(current), None)
         overlapping_views = (
             alternate_view
             and current_rank[0]
             and alternate_rank[0]
-            and (current_anonymous or any(anonymous_usage(alternate)))
+            and (current_anonymous is not None or any(anonymous_usage(alternate)))
         )
         ambiguous = False
         if overlapping_views:
@@ -1694,7 +1694,9 @@ def _select_codex_representation(
             # Compare whole views when anonymous usage might already cover the
             # other view's response IDs, rather than unioning their responses.
             identified, other = (
-                (alternate, current) if current_anonymous else (current, alternate)
+                (alternate, current)
+                if current_anonymous is not None
+                else (current, alternate)
             )
             identified_input, identified_output, responses = observed(identified)
             other_input, other_output, other_responses = observed(other)
@@ -1708,7 +1710,7 @@ def _select_codex_representation(
                 )
             ):
                 current, alternate = identified, other
-                current_anonymous = False
+                current_anonymous = None
             else:
                 ambiguous = (
                     identified_input != other_input
@@ -1737,14 +1739,24 @@ def _select_codex_representation(
             response_id = record.get("response_id")
             if not response_id:
                 continue
-            if record["has_usage"] and (current_anonymous or overlapping_views):
-                index = exact.get(response_id)
-                if index is None or (
-                    current_anonymous and not current[index]["has_usage"]
-                ):
-                    continue
+            index = exact.get(response_id)
+            if index is None:
+                anonymous_overlap = current_anonymous is not None or overlapping_views
+            elif current_anonymous is not None:
+                previous = current[index]
+                # The selected anonymous records come from one file. An exec
+                # file emits anonymous usage only for turns without keyed responses.
+                anonymous_overlap = not previous["has_usage"] and not (
+                    previous["record_id"].startswith("codex-stream:")
+                    and previous["root_index"] == current_anonymous["root_index"]
+                    and previous["source_file"] == current_anonymous["source_file"]
+                )
+            else:
+                anonymous_overlap = False
+            if anonymous_overlap and record["has_usage"]:
+                continue
             _append_codex_record(
-                current, exact, record, stats, complete_usage=not current_anonymous
+                current, exact, record, stats, complete_usage=not anonymous_overlap
             )
 
     # Without a shared turn identity, missing turns may overlap one another, but

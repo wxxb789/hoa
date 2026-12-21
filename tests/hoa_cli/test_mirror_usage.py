@@ -958,6 +958,57 @@ def test_codex_turn_summary_uses_complementary_response_counts(
         assert summary["cost"]["complete"] is False
 
 
+def test_codex_anonymous_turn_does_not_mask_next_turns_response(tmp_path: Path) -> None:
+    rollout_root, exec_root = tmp_path / "rollout", tmp_path / "exec"
+    _write_jsonl(
+        rollout_root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {
+                "type": "token_usage_record",
+                "payload": {"response_id": "r1", "usage": {"input_tokens": 100}},
+            },
+        ],
+    )
+    _write_jsonl(
+        exec_root / "exec.jsonl",
+        [
+            {
+                "type": "thread.started",
+                "thread_id": "shared-thread",
+                "provider": "acme",
+                "model": "fixture-model",
+            },
+            {"type": "turn.started"},
+            {
+                "type": "turn.completed",
+                "usage": {"input_tokens": 3, "output_tokens": 2},
+            },
+            {"type": "turn.started"},
+            {
+                "type": "response.completed",
+                "response_id": "r1",
+                "usage": {"output_tokens": 20},
+            },
+            {
+                "type": "turn.completed",
+                "usage": {"input_tokens": 100, "output_tokens": 20},
+            },
+        ],
+    )
+
+    report = _analyze(
+        tmp_path, "--codex-root", str(rollout_root), "--codex-root", str(exec_root)
+    )
+    summary = report["summary"]
+    assert summary["tokens"]["input_tokens"] == 103
+    assert summary["tokens"]["output_tokens"] == 22
+    assert summary["tokens"]["total_tokens"] == 125
+    assert summary["turns_total"] == summary["turns_with_usage"] == 2
+    assert summary["coverage"]["turns_pct"] == 100.0
+    assert all(not source["errors"] for source in report["sources"])
+
+
 def test_codex_partial_responses_do_not_double_count_anonymous_usage(
     tmp_path: Path,
 ) -> None:
