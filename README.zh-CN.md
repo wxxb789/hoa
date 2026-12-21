@@ -155,32 +155,44 @@ hoa deps install --dry-run  # 仅预览精确的 `npx skills add` 命令
 默认对模型可见的 HOA 基座恰好是 5 个入口 skill：`define-goal`、`gdd`、`hoa-skill-create`、
 `spec-convergence` 与 `verification-probes`（43 个 skill 中 5 个可见，description 共 1,278
 字符）。其余 38 个 HOA skill 都带有 `disable-model-invocation: true` 以及
-`agents/openai.yaml` 中的 `policy.allow_implicit_invocation: false`：它们绝不会被自动选中，
-仍可按名称显式调用，并可按需通过 `Read ../<skill>/SKILL.md` 引用读取。
+`agents/openai.yaml` 中的 `policy.allow_implicit_invocation: false`：遵循这些设置的宿主不会将
+它们列给模型，但仍可按名称显式调用，或通过同级 `Read` 链接读取。
 
 `hoa personal` 在离线、零历史数据、零云模型、无需手写 skill 的条件下创建并演进具名的用户
-自有入口 skill：
+自有入口 skill。checkout 中可使用 `skills/`；CLI wheel 随附 5 个默认能力，因此在 checkout
+之外也能运行同一命令。可用 `--source <skills-root-or-checkout>` 指定其他目录，无效路径会报错。
 
 ```sh
-hoa personal init --name my-flow --dest <skills-root> \
+skills_root=./personal-skills
+hoa personal init --name my-flow --dest "$skills_root" \
   --capability gdd --capability verification-probes \
   --trigger "ship a verified change" --preference "report status in three bullets"
-hoa personal check --dest <skills-root>
-hoa personal route --dest <skills-root> --prompt "ship a verified change" --host claude
-hoa personal update --name my-flow --dest <skills-root> --preview
-hoa personal update --name my-flow --dest <skills-root> --apply --adopt
-hoa personal discover --dest <skills-root> --source skills --enable ghc-search
-hoa personal rollback --name my-flow --dest <skills-root>
-hoa personal propose --file proposal.json --dest <skills-root> --name my-flow
-hoa personal validate --file proposal.json --dest <skills-root> --name my-flow
-hoa personal apply --file proposal.json --dest <skills-root> --name my-flow --apply
+hoa personal check --dest "$skills_root"
+hoa personal route --dest "$skills_root" --prompt "ship a verified change with a hermetic probe" --host claude
+hoa personal update --name my-flow --dest "$skills_root" --add-capability spec-convergence --preview
+hoa personal update --name my-flow --dest "$skills_root" --add-capability spec-convergence --apply
+hoa personal rollback --name my-flow --dest "$skills_root"
 ```
 
 用户块与受管块位于 `<!-- hoa:block:begin <id> owner=... sha256=... -->` 标记之间，并记录在
-`.hoa-skill-manifest.json` 中。更新会保留用户编辑，仅在显式 `--adopt` 时替换被编辑的块，
-并保存快照以支持逐字节回滚。`hoa.proposal.v1` 记录（`proposed_markdown`、
-`positive_examples`、`hard_negatives`、`evidence_refs`、`data_origin`、`weakens_gate: false`）
-以 fail-closed 方式校验，采纳时在 manifest 中记录 recurrence 计数。详见
+`.hoa-skill-manifest.json` 中。更新保留用户文本，覆盖已编辑的受管内容则需要 `--adopt`。
+回滚逐字节恢复受跟踪的文件，并移除本次更新安装且未被修改的同级 skill。
+
+在 checkout 中，可以运行 `hoa personal discover --source skills --dest "$skills_root" --enable ghc-search`，
+仅对独立副本启用发现。7 个仅限显式调用的工作流不能通过此命令启用。
+
+在 `proposal.json` 中备好 `hoa.proposal.v1` 记录后，先预览和验证，再采纳：
+
+```sh
+hoa personal propose --file proposal.json --dest "$skills_root" --name my-flow
+hoa personal validate --file proposal.json --dest "$skills_root" --name my-flow
+hoa personal apply --file proposal.json --dest "$skills_root" --name my-flow --apply
+```
+
+这些命令也接受 JSONL；文件有多条记录时，用 `--proposal-id` 选择一条。不传 `--dest` 时，
+`validate` 只检查 schema。传入 `--dest` 后，正例和硬负例与 `route` 共用词面匹配器，
+不从 `Preferences` 提取触发词。提案不能修改父级 **Must-hold rules**；替换已编辑的所有权块
+需要 `--adopt`。详见
 [`evals/results/2026-12-21-personal-skill-base.md`](evals/results/2026-12-21-personal-skill-base.md)。
 
 ## 实测证据与验证纪律
@@ -199,7 +211,8 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 
 ## 精选 Skill 包概览
 
-完整生成目录与同级闭包安装命令见 [`index.zh-CN.md`](index.zh-CN.md)（机器可读索引见 [`llms.txt`](llms.txt)）：
+完整目录与同级闭包安装命令见 [`index.zh-CN.md`](index.zh-CN.md)。
+[`llms.txt`](llms.txt) 仅列出核心指南与 5 个默认可见 skill，并非完整目录。
 
 - **`hoa-gdd`（`skills/gdd/`）** — 全自动目标驱动交付（`define-goal`、内置全部 8 个 CLI 路由的 `gdd`、`gdd-consolidate`）。
 - **`hoa-engineering`（`skills/engineering/`）** — fail-closed 门禁（`mechanical-gate-design`）、隔离探针（`verification-probes`）、延迟与基准归因（`inference-latency`、`web-perf-audit`、`bench-evidence`）、安全与发布卫生（`secret-leak-audit`、`ssh-access-forensics`、`release-verify`、`upstream-tree-carry`、`git-auto-sync`、`site-media`）、委派验收与主机运维（`accept-handoff`、`harness-engineering`、`privileged-host-handoff`、`tmux-agent-control`、`dotnet-repo-workflow`）。

@@ -14,7 +14,7 @@
   ],
   "hard_negatives": [
     {
-      "prompt": "summarize this article",
+      "prompt": "Report status in three bullets",
       "expected_match": false
     }
   ],

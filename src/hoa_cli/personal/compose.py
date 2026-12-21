@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import os
 import re
 import shutil
+import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -15,13 +18,19 @@ import yaml
 
 from .graph import (
     HIDDEN_KEY,
+    HOSTS,
     REFERENCE_RE,
+    VISIBLE_DESCRIPTION_MAX,
     check_skills_root,
-    content_hash_dir,
     discover_skill_dirs,
+    extract_trigger_terms,
+    host_skill_dirs,
+    host_model_visible,
     host_visible_names,
     inspect_root,
-    prompt_matches_skill,
+    prompt_matches_terms,
+    skill_path_status,
+    trigger_terms,
     visible_footprint,
 )
 from .skillfile import (
@@ -29,19 +38,24 @@ from .skillfile import (
     MANIFEST_NAME,
     SNAPSHOT_DIR,
     PersonalError,
+    adapt_newlines,
     apply_block_updates,
-    create_snapshot,
+    commit_skill_change,
     detect_newline,
+    entry_path,
     insert_block_in_section,
     load_manifest,
     manifest_path,
     new_manifest,
     normalize_newlines,
+    package_digest,
     parse_blocks,
+    protected_path,
     read_text_file,
     render_block,
     rollback_snapshot,
     save_manifest,
+    section_body,
     sha256_text,
     split_frontmatter,
     validate_slug,
@@ -49,7 +63,11 @@ from .skillfile import (
 )
 
 SKIP_COPY = (SNAPSHOT_DIR, MANIFEST_NAME)
-BLOCK_ORDER = ("triggers", "preferences", "capabilities")
+EXPLICIT_ONLY = frozenset({
+    "hoa-mine", "hoa-retro", "hoa-reckon", "hoa-skill-audit",
+    "rubric-judge", "rubric-tune", "spin-breaker",
+})
+CONDITION_RE = re.compile(r"^- When the request matches (.+): Read \.\./([a-z0-9-]+)/SKILL\.md\b", re.M)
 
 
 @dataclass(frozen=True)
@@ -61,22 +79,28 @@ class CatalogSkill:
     description: str
 
 
-def _source_root(source: Path | None) -> Path:
-    candidates: list[Path] = []
-    if source is not None:
-        candidates.append(Path(source))
-    env_value = os.environ.get("HOA_PERSONAL_SOURCE")
-    if env_value:
-        candidates.append(Path(env_value))
-    candidates.append(Path.cwd() / "skills")
-    candidates.append(Path(__file__).resolve().parents[3] / "skills")
+def _source_packages(source: Path | None) -> tuple[Path, list[Path]]:
+    configured = os.environ.get("HOA_PERSONAL_SOURCE")
+    explicit = Path(source) if source is not None else None
+    if explicit is None and configured:
+        explicit = Path(configured)
+    module = Path(__file__).resolve()
+    candidates = [explicit] if explicit is not None else [
+        Path.cwd() / "skills", module.parents[3] / "skills",
+        module.parents[1] / "data" / "personal-skills",
+    ]
     for candidate in candidates:
         if (candidate / "skills").is_dir():
-            return (candidate / "skills").resolve()
-        if candidate.is_dir() and any(candidate.glob("*/SKILL.md")) or (
-            candidate.is_dir() and any(candidate.glob("*/*/SKILL.md"))
-        ):
-            return candidate.resolve()
+            candidate /= "skills"
+        if candidate.is_dir():
+            root = candidate.resolve()
+            packages = discover_skill_dirs(root)
+            if packages and (
+                explicit is not None or set(DEFAULT_CAPABILITIES) <= {path.name for path in packages}
+            ):
+                return root, packages
+    if explicit is not None:
+        raise PersonalError(f"{explicit}: invalid skills source (no skill packages found)")
     raise PersonalError(
         "cannot locate a HOA skills source; pass --source <skills-root> or set "
         "HOA_PERSONAL_SOURCE"
@@ -84,10 +108,10 @@ def _source_root(source: Path | None) -> Path:
 
 
 def scan_catalog(source: Path | None = None) -> tuple[Path, dict[str, CatalogSkill]]:
-    root = _source_root(source)
+    root, packages = _source_packages(source)
     by_name: dict[str, CatalogSkill] = {}
     seen_paths: dict[str, Path] = {}
-    for directory in discover_skill_dirs(root):
+    for directory in packages:
         skill_md = directory / "SKILL.md"
         try:
             frontmatter, _raw, _body = split_frontmatter(
@@ -106,6 +130,7 @@ def scan_catalog(source: Path | None = None) -> tuple[Path, dict[str, CatalogSki
                 f"name collision: skill {name!r} found at "
                 f"{seen_paths[name]} and {directory}"
             )
+        validate_slug(name, label="catalog skill name")
         rel_parts = directory.relative_to(root).parts
         category = rel_parts[0] if len(rel_parts) > 1 else ""
         description = frontmatter.get("description")
@@ -161,35 +186,97 @@ def _closure_names(
 
 
 def _copy_skill_dir(source: Path, destination: Path) -> None:
-    if destination.exists():
-        if destination.is_dir() and content_hash_dir(destination) == content_hash_dir(source):
-            return
-        raise PersonalError(
-            f"name collision: {destination} already exists and differs from source {source}"
-        )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(
-        source,
-        destination,
-        copy_function=shutil.copy2,
-        ignore=shutil.ignore_patterns(*SKIP_COPY),
-    )
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        skipped = set(names).intersection(SKIP_COPY)
+        for name in names:
+            if name not in skipped:
+                path = Path(directory) / name
+                if path.is_symlink() or path.is_junction():
+                    raise PersonalError(f"{path}: cannot copy a linked skill file or directory")
+        return skipped
+
+    shutil.copytree(source, destination, ignore=ignore)
 
 
-def _install_capabilities(
+def _disjoint_target(target: Path, source: Path) -> None:
+    physical = target.resolve()
+    if physical.is_relative_to(source) or source.is_relative_to(physical):
+        raise PersonalError(f"{target}: destination overlaps upstream source {source}")
+
+
+def _stage_packages(
     catalog: dict[str, CatalogSkill],
+    source_root: Path,
     dest: Path,
-    requested: Sequence[str],
-    created: list[Path],
-) -> list[str]:
-    closure = _closure_names(catalog, requested)
-    for name in closure:
-        destination = dest / name
-        existed = destination.exists()
-        _copy_skill_dir(catalog[name].path, destination)
-        if not existed and destination.exists():
-            created.append(destination)
-    return closure
+    names: Sequence[str],
+    staging: Path,
+    *,
+    enable: set[str] | frozenset[str] = frozenset(),
+) -> dict[Path, Path]:
+    staged: dict[Path, Path] = {}
+    for name in names:
+        target = protected_path(dest, name)
+        source = catalog[name]
+        _disjoint_target(target, source_root)
+        _disjoint_target(target, source.path)
+        visible_files = _visible_files(source.path) if name in enable else {}
+        payload = staging / name
+        if target.exists():
+            digest = package_digest(target)
+            if digest == package_digest(source.path, ignored=SKIP_COPY):
+                if not visible_files:
+                    continue
+            elif name not in EXPLICIT_ONLY and digest == package_digest(
+                source.path, ignored=SKIP_COPY,
+                replacements=visible_files or _visible_files(source.path),
+            ):
+                continue
+            else:
+                raise PersonalError(f"name collision: {target} already exists and differs from source {source.path}")
+        _copy_skill_dir(source.path, payload)
+        for relative, data in visible_files.items():
+            (payload / relative).write_bytes(data)
+        staged[target] = payload
+    return staged
+
+
+def _staging_parent(dest: Path) -> Path:
+    parent = dest
+    while not parent.exists():
+        parent = parent.parent
+    return parent
+
+
+def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> None:
+    if not staged:
+        return
+    backup = staging / ".previous"
+    backup.mkdir()
+    created_parents: list[Path] = []
+    moved: list[Path] = []
+    published: list[Path] = []
+    parent = dest
+    while not parent.exists():
+        created_parents.append(parent)
+        parent = parent.parent
+    try:
+        for directory in reversed(created_parents):
+            directory.mkdir()
+        for target, payload in staged.items():
+            if target.exists():
+                target.rename(backup / target.name)
+                moved.append(target)
+            payload.rename(target)
+            published.append(target)
+    except Exception:
+        for target in reversed(published):
+            target.rename(staged[target])
+        for target in reversed(moved):
+            (backup / target.name).rename(target)
+        for directory in created_parents:
+            if directory.is_dir():
+                directory.rmdir()
+        raise
 
 
 def _first_sentence(text: str) -> str:
@@ -261,11 +348,12 @@ def _render_blocks(
     dest: Path,
     triggers: Sequence[str],
     preferences: Sequence[str],
+    extra_paths: dict[str, Path],
 ) -> dict[str, str]:
     return {
         "triggers": _render_triggers_body(name, triggers),
         "preferences": _render_preferences_body(preferences),
-        "capabilities": _render_capabilities_body(capabilities, dest),
+        "capabilities": _render_capabilities_body(capabilities, dest, extra_paths),
     }
 
 
@@ -277,20 +365,15 @@ def _render_description(
     trigger_text = "; ".join(t.strip() for t in triggers if t.strip()) or (
         f"the {name} workflow"
     )
+    prefix = f"User-owned personal entry skill {name}: "
     cap_text = ", ".join(capabilities)
-    text = (
-        f"User-owned personal entry skill {name}: {trigger_text}. "
-        f"Conditionally loads {cap_text} by reference."
-    )
-    if len(text) <= 350:
-        return text
-    text = (
-        f"User-owned personal skill {name}: {trigger_text}. "
-        f"Loads {cap_text} by reference."
-    )
-    if len(text) <= 350:
-        return text
-    return text[:347].rstrip() + "..."
+    if len(cap_text) > 140:
+        cap_text = cap_text[:137].rstrip(", ") + "..."
+    suffix = f". Conditionally loads {cap_text} by reference."
+    limit = VISIBLE_DESCRIPTION_MAX - len(prefix) - len(suffix)
+    if len(trigger_text) > limit:
+        trigger_text = trigger_text[:limit - 3].rstrip() + "..."
+    return prefix + trigger_text + suffix
 
 
 def _render_summary(name: str, capabilities: Sequence[str]) -> str:
@@ -308,17 +391,9 @@ def _render_skill_text(
     *,
     name: str,
     capabilities: Sequence[str],
-    dest: Path,
     triggers: Sequence[str],
-    preferences: Sequence[str],
+    blocks: dict[str, str],
 ) -> str:
-    blocks = _render_blocks(
-        name,
-        capabilities,
-        dest=dest,
-        triggers=triggers,
-        preferences=preferences,
-    )
     description = _render_description(name, capabilities, triggers)
     summary = _render_summary(name, capabilities)
     parts = [
@@ -392,6 +467,8 @@ def _skill_config(manifest: dict[str, Any]) -> tuple[list[str], list[str], list[
         raise PersonalError("manifest base_refs must be a list of skill names")
     if not capabilities:
         raise PersonalError("manifest base_refs must not be empty")
+    for name in capabilities:
+        validate_slug(name, label="capability name")
     if not isinstance(triggers, list) or not all(isinstance(item, str) for item in triggers):
         raise PersonalError("manifest triggers must be a list of strings")
     if not isinstance(preferences, list) or not all(
@@ -427,17 +504,18 @@ def init_skill(
     preferences: Sequence[str] = (),
     source: Path | None = None,
 ) -> dict[str, Any]:
-    validate_slug(name, label="skill name")
-    dest = Path(dest)
+    dest = Path(dest).absolute()
+    skill_dir = entry_path(dest, name)
     selected = _normalize_capabilities(capabilities)
-    if name in selected:
+    source_root, catalog = scan_catalog(source)
+    closure = _closure_names(catalog, selected)
+    if name in closure:
         raise PersonalError(
             f"name collision: skill name {name!r} collides with capability {name!r}"
         )
-    source_root, catalog = scan_catalog(source)
+    _disjoint_target(skill_dir, source_root)
     trigger_list = [item.strip() for item in triggers if item.strip()]
     preference_list = [item.strip() for item in preferences if item.strip()]
-    skill_dir = dest / name
     if skill_dir.exists():
         if manifest_path(skill_dir).is_file():
             existing = load_manifest(skill_dir)
@@ -445,9 +523,11 @@ def init_skill(
             rendered = _render_skill_text(
                 name=name,
                 capabilities=selected,
-                dest=dest,
                 triggers=trigger_list,
-                preferences=preference_list,
+                blocks=_render_blocks(
+                    name, selected, dest=dest, triggers=trigger_list,
+                    preferences=preference_list, extra_paths={},
+                ),
             )
             if (
                 existing_caps == selected
@@ -456,10 +536,12 @@ def init_skill(
                 and normalize_newlines(read_text_file(skill_dir / "SKILL.md"))
                 == rendered
                 and all(
-                    (dest / cap / "SKILL.md").is_file() for cap in _closure_names(catalog, selected)
+                    (dest / cap / "SKILL.md").is_file() for cap in closure
                 )
             ):
                 report = _report(name, dest, created=False)
+                if report["findings"]:
+                    raise PersonalError("init validation failed: " + "; ".join(report["findings"]))
                 report["unchanged"] = True
                 return report
             raise PersonalError(
@@ -469,33 +551,27 @@ def init_skill(
         raise PersonalError(
             f"name collision: {skill_dir} already exists without a personal skill manifest"
         )
-    dest.mkdir(parents=True, exist_ok=True)
-    created: list[Path] = []
-    try:
-        closure = _install_capabilities(catalog, dest, selected, created)
+    with tempfile.TemporaryDirectory(prefix=".hoa-init-", dir=_staging_parent(dest)) as temporary:
+        staging = Path(temporary)
+        staged = _stage_packages(catalog, source_root, dest, closure, staging)
         blocks = _render_blocks(
             name,
             selected,
             dest=dest,
             triggers=trigger_list,
             preferences=preference_list,
+            extra_paths={target.name: path for target, path in staged.items()},
         )
         skill_text = _render_skill_text(
             name=name,
             capabilities=selected,
-            dest=dest,
             triggers=trigger_list,
-            preferences=preference_list,
+            blocks=blocks,
         )
         description = _render_description(name, selected, trigger_list)
-        skill_dir.mkdir(parents=True, exist_ok=True)
-        created.append(skill_dir)
-        write_text_file(skill_dir / "SKILL.md", skill_text)
-        sidecar = skill_dir / "agents" / "openai.yaml"
-        sidecar.parent.mkdir(parents=True, exist_ok=True)
-        sidecar.write_text(
-            _render_sidecar(name, description), encoding="utf-8", newline="\n"
-        )
+        payload = staging / name
+        write_text_file(payload / "SKILL.md", skill_text)
+        write_text_file(payload / "agents" / "openai.yaml", _render_sidecar(name, description))
         manifest = new_manifest(
             name=name,
             base_refs=selected,
@@ -503,17 +579,12 @@ def init_skill(
             preferences=preference_list,
             blocks=_block_map(blocks),
         )
-        findings = check_skills_root(dest)
+        staged[skill_dir] = payload
+        findings = check_skills_root(dest, staged=staged, personal={name})
         if findings:
             raise PersonalError("init validation failed: " + "; ".join(findings))
-        save_manifest(skill_dir, manifest)
-    except Exception:
-        for path in reversed(created):
-            if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-            elif path.exists():
-                path.unlink()
-        raise
+        save_manifest(payload, manifest)
+        _promote_packages(dest, staged, staging)
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
     report["capabilities_closure"] = closure
@@ -552,41 +623,48 @@ def update_skill(
     adopt: bool = False,
     source: Path | None = None,
 ) -> dict[str, Any]:
-    validate_slug(name, label="skill name")
     if apply and preview:
         raise PersonalError("pass either --preview or --apply, not both")
-    dest = Path(dest)
-    skill_dir = dest / name
+    dest = Path(dest).absolute()
+    skill_dir = entry_path(dest, name)
     if not skill_dir.is_dir():
         raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
     manifest = load_manifest(skill_dir)
-    capabilities, _triggers, _preferences = _skill_config(manifest)
-    changed_config = False
+    capabilities, triggers, _preferences = _skill_config(manifest)
+    previous_capabilities = capabilities.copy()
     additions = [item.strip() for value in add_capabilities for item in str(value).split(",") if item.strip()]
     removals = [item.strip() for value in remove_capabilities for item in str(value).split(",") if item.strip()]
     for item in additions:
         validate_slug(item, label="capability name")
         if item not in capabilities:
             capabilities.append(item)
-            changed_config = True
     for item in removals:
         validate_slug(item, label="capability name")
         if item not in capabilities:
             raise PersonalError(f"capability {item!r} is not in base_refs")
         capabilities.remove(item)
-        changed_config = True
     if not capabilities:
         raise PersonalError("base_refs must not be empty")
-    created: list[Path] = []
-    try:
-        catalog: dict[str, CatalogSkill] | None = None
-        if changed_config:
-            _source, catalog = scan_catalog(source)
-            missing = [cap for cap in capabilities if cap not in catalog]
-            if missing:
-                raise PersonalError(f"unknown capability name(s): {missing}")
-            if apply:
-                _install_capabilities(catalog, dest, capabilities, created)
+    changed_config = previous_capabilities != capabilities
+    added = [cap for cap in capabilities if cap not in previous_capabilities]
+    if name in capabilities:
+        raise PersonalError(f"name collision: capability {name!r} is the entry skill")
+    if source is not None or added:
+        source_root, catalog = scan_catalog(source)
+        closure = _closure_names(catalog, added)
+        if name in closure:
+            raise PersonalError(f"name collision: capability closure includes entry {name!r}")
+    else:
+        closure = []
+    stage_context = (
+        tempfile.TemporaryDirectory(prefix=".hoa-update-", dir=dest if apply else None)
+        if closure else nullcontext()
+    )
+    with stage_context as temporary:
+        staged = (
+            _stage_packages(catalog, source_root, dest, closure, Path(temporary))
+            if temporary is not None else {}
+        )
         skill_md = skill_dir / "SKILL.md"
         old_raw = read_text_file(skill_md)
         newline = detect_newline(old_raw)
@@ -605,12 +683,7 @@ def update_skill(
                         f"got {block.owner!r}"
                     )
                 updates[block_id] = ("user", block.body)
-        extra_paths: dict[str, Path] | None = None
-        if catalog is not None:
-            extra_paths = {
-                cap: (dest / cap if (dest / cap / "SKILL.md").is_file() else catalog[cap].path)
-                for cap in capabilities
-            }
+        extra_paths = {target.name: path for target, path in staged.items()}
         capabilities_body = _render_capabilities_body(
             capabilities, dest, extra_paths=extra_paths
         )
@@ -645,13 +718,24 @@ def update_skill(
                 render_block("capabilities", "managed", capabilities_body),
                 skill_md,
             )
-        if all((dest / cap / "SKILL.md").is_file() for cap in capabilities):
-            findings = check_skills_root(dest, overrides={skill_md: new_text})
-            if findings:
-                raise PersonalError("update validation failed: " + "; ".join(findings))
+        if changed_config:
+            data, _, body = split_frontmatter(new_text, skill_md)
+            trigger_block = blocks.get("triggers")
+            if trigger_block is not None:
+                triggers = trigger_block.body.splitlines()
+            data["description"] = _render_description(
+                name, capabilities, [line.removeprefix("- ") for line in triggers]
+            )
+            summary = _render_summary(name, capabilities)
+            data["metadata"]["summary"] = summary
+            data["metadata"]["summary_zh"] = summary
+            new_text = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n{body}"
+        findings = check_skills_root(dest, overrides={skill_md: new_text}, staged=staged)
+        if findings:
+            raise PersonalError("update validation failed: " + "; ".join(findings))
         relative = f"{name}/SKILL.md"
         diff_lines = list(
-            __import__("difflib").unified_diff(
+            difflib.unified_diff(
                 old_text.splitlines(),
                 new_text.splitlines(),
                 fromfile=f"a/{relative}",
@@ -661,12 +745,13 @@ def update_skill(
         )
         diff_text = "\n".join(diff_lines) + ("\n" if diff_lines else "")
         new_blocks = parse_blocks(new_text, skill_md)
-        new_block_map = {
+        new_block_map = recorded_blocks | {
             block_id: {
                 "owner": block.owner,
                 "sha256": sha256_text(block.body),
             }
-            for block_id, block in sorted(new_blocks.items())
+            for block_id, block in new_blocks.items()
+            if block_id in updates or block_id == "capabilities"
         }
         config_unchanged = (
             not changed_config
@@ -693,82 +778,64 @@ def update_skill(
         }
         if not apply:
             return result
-        snapshot = create_snapshot(skill_dir, manifest, "update")
         updated_manifest = copy.deepcopy(manifest)
         updated_manifest["base_refs"] = capabilities
         updated_manifest["blocks"] = new_block_map
-        write_text_file(skill_md, new_text, newline)
-        save_manifest(skill_dir, updated_manifest)
-        result["snapshot"] = snapshot
+        result["snapshot"] = commit_skill_change(
+            skill_dir, manifest, updated_manifest, "update", skill_text=new_text,
+            newline=newline, staged=staged,
+        )
         return result
-    except Exception:
-        for path in reversed(created):
-            if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-            elif path.exists():
-                path.unlink()
-        raise
 
 
 def rollback_skill(
     *, name: str, dest: Path, snapshot_id: str | None = None
 ) -> dict[str, Any]:
-    validate_slug(name, label="skill name")
-    skill_dir = Path(dest) / name
+    skill_dir = entry_path(Path(dest), name)
     if not skill_dir.is_dir():
         raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
     manifest = load_manifest(skill_dir)
     outcome = rollback_snapshot(skill_dir, manifest, snapshot_id)
-    save_manifest(skill_dir, manifest)
     return {
         "ok": True,
         "name": name,
         "skill_dir": str(skill_dir),
         "restored": outcome["restored"],
+        "removed_siblings": outcome["removed_siblings"],
         "snapshot_id": outcome["snapshot"]["id"],
         "reason": outcome["snapshot"].get("reason", ""),
     }
 
 
-def _make_visible(skill_dir: Path) -> bool:
+def _visible_files(skill_dir: Path) -> dict[str, bytes]:
     skill_md = skill_dir / "SKILL.md"
     raw = read_text_file(skill_md)
     newline = detect_newline(raw)
-    text = normalize_newlines(raw)
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        raise PersonalError(f"{skill_md}: missing YAML frontmatter opening ---")
-    closing = None
-    for index in range(1, len(lines)):
-        if lines[index].strip() == "---":
-            closing = index
-            break
-    if closing is None:
-        raise PersonalError(f"{skill_md}: missing YAML frontmatter closing ---")
-    changed = False
-    kept: list[str] = []
-    for index, line in enumerate(lines):
-        if 0 < index < closing and re.match(
-            r"^disable-model-invocation\s*:\s*true\s*$", line.rstrip("\n")
-        ):
-            changed = True
-            continue
-        kept.append(line)
-    if changed:
-        write_text_file(skill_md, "".join(kept), newline)
+    data, _, body = split_frontmatter(raw, skill_md)
+    metadata = data.get("metadata")
+    opencode_hidden = isinstance(metadata, dict) and metadata.get("opencode/autoinvoke") is False
+    files = {}
+    if data.get(HIDDEN_KEY) is True or opencode_hidden:
+        if data.get(HIDDEN_KEY) is True:
+            del data[HIDDEN_KEY]
+        if opencode_hidden:
+            del metadata["opencode/autoinvoke"]
+        yaml_text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+        files["SKILL.md"] = adapt_newlines(f"---\n{yaml_text}---\n{body}", newline).encode("utf-8")
     sidecar = skill_dir / "agents" / "openai.yaml"
     if sidecar.is_file():
         side_text = read_text_file(sidecar)
         side_newline = detect_newline(side_text)
-        replaced = re.sub(
-            r"(allow_implicit_invocation\s*:\s*)false",
-            r"\1true",
-            side_text,
-        )
-        if replaced != side_text:
-            write_text_file(sidecar, normalize_newlines(replaced), side_newline)
-            changed = True
-    return changed
+        try:
+            side_data = yaml.safe_load(side_text)
+        except yaml.YAMLError as error:
+            raise PersonalError(f"{sidecar}: invalid YAML ({error})") from error
+        policy = side_data.get("policy") if isinstance(side_data, dict) else None
+        if isinstance(policy, dict) and policy.get("allow_implicit_invocation") is False:
+            policy["allow_implicit_invocation"] = True
+            side_yaml = yaml.safe_dump(side_data, sort_keys=False, allow_unicode=True)
+            files["agents/openai.yaml"] = adapt_newlines(side_yaml, side_newline).encode("utf-8")
+    return files
 
 
 def discover_skills(
@@ -779,59 +846,67 @@ def discover_skills(
     hosts: Sequence[str] = (),
 ) -> dict[str, Any]:
     source_root, catalog = scan_catalog(source)
+    host_names = hosts or HOSTS
+    for host in host_names:
+        if host not in HOSTS:
+            raise PersonalError(f"unknown host {host!r}; expected one of {', '.join(HOSTS)}")
     changed_paths: list[str] = []
     enabled_closure: list[str] = []
     if enable and dest is None:
         raise PersonalError("--enable requires --dest <skills-root>")
     if dest is not None:
-        dest = Path(dest)
+        dest = Path(dest).absolute()
         if enable:
-            dest.mkdir(parents=True, exist_ok=True)
+            if dest.resolve().is_relative_to(source_root):
+                raise PersonalError(f"{dest}: destination overlaps upstream source {source_root}")
             for name in enable:
                 validate_slug(name, label="skill name")
+                if name in EXPLICIT_ONLY:
+                    raise PersonalError(f"{name}: reserved explicit-only workflow cannot be enabled")
                 if name not in catalog:
                     raise PersonalError(
                         f"unknown skill {name!r}; available: {', '.join(sorted(catalog))}"
                     )
-                closure = _closure_names(catalog, [name])
-                enabled_closure.extend(closure)
-                for dependency in closure:
-                    _copy_skill_dir(catalog[dependency].path, dest / dependency)
-                    if dependency == name:
-                        if _make_visible(dest / dependency):
-                            changed_paths.append(dependency)
-            findings = check_skills_root(dest)
-            if findings:
-                raise PersonalError(
-                    "discover validation failed: " + "; ".join(findings)
+                length = len(catalog[name].description)
+                if length > VISIBLE_DESCRIPTION_MAX:
+                    raise PersonalError(
+                        f"{catalog[name].path / 'SKILL.md'}: description is {length} characters; "
+                        f"cap for a model-visible skill is {VISIBLE_DESCRIPTION_MAX}"
+                    )
+            enabled_closure = _closure_names(catalog, enable)
+            with tempfile.TemporaryDirectory(prefix=".hoa-discover-", dir=_staging_parent(dest)) as temporary:
+                staging = Path(temporary)
+                staged = _stage_packages(
+                    catalog, source_root, dest, enabled_closure, staging, enable=set(enable)
                 )
+                findings = check_skills_root(dest, staged=staged)
+                if findings:
+                    raise PersonalError("discover validation failed: " + "; ".join(findings))
+                _promote_packages(dest, staged, staging)
+                changed_paths = list(dict.fromkeys(
+                    name for name in enable if dest / name in staged
+                ))
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
-    if dest is not None:
-        footprint_root = dest
-        visible_by_host = {
-            host: host_visible_names(dest, host)
-            for host in (hosts or ("claude", "omp", "pi", "codex"))
+
+    def footprints(root: Path, *, catalog_layout: bool) -> dict[str, Any]:
+        return {
+            host: {
+                "visible": host_visible_names(root, host, catalog=catalog_layout),
+                "footprint": visible_footprint(root, host=host, catalog=catalog_layout),
+            }
+            for host in host_names
         }
-        destination_report: dict[str, Any] | None = {
+
+    destination_report = (
+        {
             "path": str(dest),
             "skills": inspect_root(dest)["skills"],
             "footprint": visible_footprint(dest),
-            "hosts": {
-                host: {
-                    "visible": visible_by_host[host],
-                    "footprint": visible_footprint(dest, host=host),
-                }
-                for host in visible_by_host
-            },
+            "hosts": footprints(dest, catalog_layout=False),
         }
-    else:
-        footprint_root = source_root
-        visible_by_host = {
-            host: host_visible_names(source_root, host)
-            for host in (hosts or ("claude", "omp", "pi", "codex"))
-        }
-        destination_report = None
+        if dest is not None else None
+    )
     return {
         "ok": True,
         "source": str(source_root),
@@ -846,14 +921,8 @@ def discover_skills(
         "enabled": list(enabled_closure) if enable else [],
         "changed": changed_paths,
         "dest": destination_report,
-        "source_footprint": visible_footprint(footprint_root),
-        "source_hosts": {
-            host: {
-                "visible": visible_by_host[host],
-                "footprint": visible_footprint(footprint_root, host=host),
-            }
-            for host in visible_by_host
-        },
+        "source_footprint": visible_footprint(source_root),
+        "source_hosts": footprints(source_root, catalog_layout=True),
     }
 
 
@@ -861,34 +930,32 @@ def route_skills(
     *, dest: Path, prompt: str, host: str = "claude"
 ) -> dict[str, Any]:
     dest = Path(dest)
-    visible = host_visible_names(dest, host)
+    visible: list[str] = []
     matched: list[dict[str, Any]] = []
-    for name in visible:
-        skill_dir = dest / name
+    for skill_dir in host_skill_dirs(dest, host, catalog=False):
+        skill_md = skill_dir / "SKILL.md"
+        text = normalize_newlines(read_text_file(skill_md))
+        try:
+            frontmatter, _, body = split_frontmatter(text, skill_md)
+        except PersonalError:
+            continue
+        if not host_model_visible(skill_dir, host, frontmatter=frontmatter):
+            continue
+        declared = frontmatter.get("name")
+        name = declared if isinstance(declared, str) else skill_dir.name
+        visible.append(name)
         if not manifest_path(skill_dir).is_file():
             continue
-        if not prompt_matches_skill(skill_dir, prompt):
+        if not prompt_matches_terms(prompt, extract_trigger_terms(text)):
             continue
-        manifest = load_manifest(skill_dir)
         load_plan: list[dict[str, Any]] = []
-        physical_base = Path(os.path.realpath(skill_dir))
-        for capability in manifest.get("base_refs", []):
-            lexical = dest / capability / "SKILL.md"
+        physical_base = skill_dir.resolve()
+        for condition, capability in CONDITION_RE.findall(section_body(body, "Conditional Capabilities") or ""):
+            if not prompt_matches_terms(prompt, trigger_terms(condition)):
+                continue
+            lexical = skill_dir.parent / capability / "SKILL.md"
             physical = physical_base.parent / capability / "SKILL.md"
-            lexical_exists = lexical.is_file()
-            physical_exists = physical.is_file()
-            if lexical_exists and physical_exists:
-                status = (
-                    "ok"
-                    if os.path.realpath(lexical) == os.path.realpath(physical)
-                    else "ok-identical"
-                )
-            elif lexical_exists:
-                status = "lexical-only"
-            elif physical_exists:
-                status = "physical-only"
-            else:
-                status = "missing"
+            lexical_exists, physical_exists, status = skill_path_status(lexical, physical)
             load_plan.append(
                 {
                     "capability": capability,
@@ -904,6 +971,6 @@ def route_skills(
         "ok": True,
         "host": host,
         "prompt": prompt,
-        "visible": visible,
-        "matched": matched,
+        "visible": sorted(visible),
+        "matched": sorted(matched, key=lambda item: item["skill"]),
     }

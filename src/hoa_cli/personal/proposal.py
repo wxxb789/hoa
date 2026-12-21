@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -13,19 +14,21 @@ from .graph import (
     prompt_matches_terms,
 )
 from .skillfile import (
+    BLOCK_RE,
     SLUG_RE,
     PersonalError,
     append_to_section,
-    create_snapshot,
+    commit_skill_change,
     detect_newline,
+    entry_path,
+    find_section,
     load_manifest,
     normalize_newlines,
     parse_blocks,
     read_text_file,
     replace_section_body,
-    save_manifest,
     sha256_text,
-    write_text_file,
+    split_frontmatter,
 )
 
 PROPOSAL_SCHEMA_VERSION = "hoa.proposal.v1"
@@ -48,12 +51,28 @@ REQUIRED_KEYS = frozenset(
 EXAMPLE_KEYS = ("prompt", "expected_match")
 EVIDENCE_KEYS = ("source", "ref", "summary")
 DATA_ORIGINS = frozenset({"measured", "synthetic"})
-MARKER_PREFIX = "<!-- hoa:block:"
+MUST_HOLD_HEADING = "must-hold rules"
+STRUCTURE_RE = re.compile(
+    r"^[ \t]*(?:(?:>|(?:[-+*]|[0-9]+[.)])(?=[ \t]))[ \t]*)*"
+    r"(?:(?P<atx>#{1,6})(?=[ \t]|$)(?P<title>[^\n]*)"
+    r"|`{3,}|~{3,}|(?:=+|-+)[ \t]*$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)",
+    re.MULTILINE,
+)
+HTML_RE = re.compile(r"<(?:[!?]|/?[a-zA-Z][a-zA-Z0-9-]*(?=[\s/>]))")
+MARKER_RE = re.compile(r"<!--\s*hoa:block:")
+SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+EXOTIC_LINE_BREAK_RE = re.compile(r"[\v\f\x1c-\x1e\x85\u2028\u2029]")
+
+
+def _is_must_hold(heading: str) -> bool:
+    return " ".join(heading.rstrip().rstrip("#").casefold().split()) == MUST_HOLD_HEADING
 
 
 def _require_nonempty_string(value: object, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise PersonalError(f"{where} must be a non-empty string, got {value!r}")
+    if SURROGATE_RE.search(value):
+        raise PersonalError(f"{where} must be valid UTF-8 text")
     return value
 
 
@@ -71,7 +90,7 @@ def _validate_examples(
         if not isinstance(entry, dict):
             raise PersonalError(f"{item_where} must be an object")
         missing = [key for key in EXAMPLE_KEYS if key not in entry]
-        extra = sorted(set(entry) - set(EXAMPLE_KEYS))
+        extra = sorted(set(entry) - set(EXAMPLE_KEYS), key=repr)
         if missing:
             raise PersonalError(f"{item_where} missing keys: {missing}")
         if extra:
@@ -93,7 +112,7 @@ def validate_proposal_record(record: object, *, source: str = "proposal") -> dic
     missing = sorted(REQUIRED_KEYS - set(record))
     if missing:
         raise PersonalError(f"{source}: missing keys: {missing}")
-    extra = sorted(set(record) - REQUIRED_KEYS)
+    extra = sorted(set(record) - REQUIRED_KEYS, key=repr)
     if extra:
         raise PersonalError(f"{source}: unknown keys: {extra}")
     if record.get("schema_version") != PROPOSAL_SCHEMA_VERSION:
@@ -124,12 +143,20 @@ def validate_proposal_record(record: object, *, source: str = "proposal") -> dic
             f"{source}: target_section must be the heading name without leading '#', "
             f"got {target_section!r}"
         )
-    proposed_markdown = _require_nonempty_string(
-        record["proposed_markdown"], f"{source}: proposed_markdown"
+    if _is_must_hold(target_section):
+        raise PersonalError(f"{source}: proposals may not target Must-hold rules")
+    proposed_markdown = normalize_newlines(
+        _require_nonempty_string(record["proposed_markdown"], f"{source}: proposed_markdown")
     )
-    if MARKER_PREFIX in proposed_markdown:
+    if EXOTIC_LINE_BREAK_RE.search(proposed_markdown):
+        raise PersonalError(f"{source}: proposed_markdown must use plain Markdown line breaks")
+    if MARKER_RE.search(proposed_markdown):
         raise PersonalError(
             f"{source}: proposed_markdown may not inject ownership block markers"
+        )
+    if STRUCTURE_RE.search(proposed_markdown) or HTML_RE.search(proposed_markdown):
+        raise PersonalError(
+            f"{source}: proposed_markdown may not inject headings, fences, or raw HTML"
         )
     positive_examples = _validate_examples(
         record["positive_examples"], where=f"{source}: positive_examples", expected=True
@@ -146,7 +173,7 @@ def validate_proposal_record(record: object, *, source: str = "proposal") -> dic
         if not isinstance(entry, dict):
             raise PersonalError(f"{item_where} must be an object")
         missing = [key for key in EVIDENCE_KEYS if key not in entry]
-        extra = sorted(set(entry) - set(EVIDENCE_KEYS))
+        extra = sorted(set(entry) - set(EVIDENCE_KEYS), key=repr)
         if missing:
             raise PersonalError(f"{item_where} missing keys: {missing}")
         if extra:
@@ -158,7 +185,7 @@ def validate_proposal_record(record: object, *, source: str = "proposal") -> dic
             }
         )
     data_origin = record["data_origin"]
-    if data_origin not in DATA_ORIGINS:
+    if not isinstance(data_origin, str) or data_origin not in DATA_ORIGINS:
         raise PersonalError(
             f"{source}: data_origin must be one of {sorted(DATA_ORIGINS)}, "
             f"got {data_origin!r}"
@@ -180,24 +207,70 @@ def validate_proposal_record(record: object, *, source: str = "proposal") -> dic
         "rationale": rationale,
         "target_skill": target_skill,
         "target_section": target_section,
-        "proposed_markdown": normalize_newlines(proposed_markdown),
+        "proposed_markdown": proposed_markdown,
         "positive_examples": positive_examples,
         "hard_negatives": hard_negatives,
         "evidence_refs": validated_refs,
         "data_origin": data_origin,
-        "weakens_gate": False,
+        "weakens_gate": weakens_gate,
     }
 
 
-def load_proposal(path: Path) -> dict[str, Any]:
+def _decode_json(text: str, source: str) -> object:
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in obj:
+                raise PersonalError(f"{source}: duplicate JSON key {key!r}")
+            obj[key] = value
+        return obj
+
+    return json.loads(text, object_pairs_hook=unique_object)
+
+
+def load_proposal(path: Path, *, proposal_id: str | None = None) -> dict[str, Any]:
+    """Read a JSON object or select one validated record from a JSONL file."""
     target = Path(path)
     if not target.is_file():
         raise PersonalError(f"{target}: proposal file does not exist")
     try:
-        record = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        raw = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
         raise PersonalError(f"{target}: unreadable proposal JSON ({error})") from error
-    return validate_proposal_record(record, source=str(target))
+
+    try:
+        record = _decode_json(raw, str(target))
+    except json.JSONDecodeError as error:
+        if error.msg != "Extra data":
+            raise PersonalError(f"{target}: unreadable proposal JSON ({error})") from error
+    else:
+        validated = validate_proposal_record(record, source=str(target))
+        if proposal_id is not None and validated["proposal_id"] != proposal_id:
+            raise PersonalError(f"{target}: proposal_id {proposal_id!r} not found")
+        return validated
+
+    ids: set[str] = set()
+    selected = None
+    for number, line in enumerate(raw.split("\n"), start=1):
+        if not line.strip():
+            continue
+        source = f"{target}:{number}"
+        try:
+            record = _decode_json(line, source)
+        except json.JSONDecodeError as error:
+            raise PersonalError(f"{source}: unreadable proposal JSONL ({error})") from error
+        validated = validate_proposal_record(record, source=source)
+        record_id = validated["proposal_id"]
+        if record_id in ids:
+            raise PersonalError(f"{source}: duplicate proposal_id {record_id!r}")
+        ids.add(record_id)
+        if record_id == proposal_id:
+            selected = validated
+    if proposal_id is None:
+        raise PersonalError(f"{target}: multiple proposals; pass --proposal-id to select one")
+    if selected is None:
+        raise PersonalError(f"{target}: proposal_id {proposal_id!r} not found")
+    return selected
 
 
 def validate_proposal_triggers(
@@ -206,7 +279,11 @@ def validate_proposal_triggers(
     *,
     skill_md: Path,
 ) -> None:
-    terms = extract_trigger_terms(skill_text, record["proposed_markdown"])
+    _validate_triggers(validate_proposal_record(record), skill_text, skill_md)
+
+
+def _validate_triggers(record: dict[str, Any], skill_text: str, skill_md: Path) -> None:
+    terms = extract_trigger_terms(skill_text)
     for index, entry in enumerate(record["positive_examples"]):
         if not prompt_matches_terms(entry["prompt"], terms):
             raise PersonalError(
@@ -221,60 +298,87 @@ def validate_proposal_triggers(
             )
 
 
-def _blocks_in_section(section_text: str, blocks: dict[str, Any]) -> list[Any]:
-    present = []
-    for block_id, block in blocks.items():
-        if f"hoa:block:begin {block_id} " in section_text:
-            present.append(block)
-    return present
+def _structure(text: str) -> list[tuple[str, str]]:
+    """Capture headings and gate bodies; neither may change during a proposal."""
+    markers = list(STRUCTURE_RE.finditer(text))
+    structure = []
+    for index, marker in enumerate(markers):
+        gate = ""
+        if marker["atx"] and _is_must_hold(marker["title"]):
+            end = len(text)
+            for following_index in range(index + 1, len(markers)):
+                following = markers[following_index]
+                if following["atx"] and len(following["atx"]) <= len(marker["atx"]):
+                    end = following.start()
+                    break
+            gate = text[marker.end() : end]
+        structure.append((marker[0], gate))
+    return structure
 
 
 def _proposed_text(
     record: dict[str, Any],
-    old_text: str,
+    body: str,
     *,
     skill_md: Path,
     manifest: dict[str, Any],
     adopt_user_blocks: bool,
-) -> str:
-    raw = normalize_newlines(old_text)
+) -> tuple[str, dict[str, dict[str, str]]]:
     target_section = record["target_section"]
-    blocks = parse_blocks(raw, skill_md)
-    from .skillfile import section_body
-
-    section = section_body(raw, target_section)
-    if section is None:
+    bounds = find_section(body, target_section)
+    if bounds is None:
         raise PersonalError(f"{skill_md}: target_section {target_section!r} not found")
-    inside = _blocks_in_section(section, blocks)
-    if inside and not adopt_user_blocks:
+    _, body_start, body_end = bounds
+    lines = body.splitlines(keepends=True)
+    start = sum(len(line) for line in lines[:body_start])
+    end = start + sum(len(line) for line in lines[body_start:body_end])
+    inside = []
+    for block in parse_blocks(body, skill_md).values():
+        if block.start < end and block.end > start:
+            if block.start < start or block.end > end:
+                raise PersonalError(f"{skill_md}: section boundary cuts ownership block {block.id!r}")
+            inside.append(block)
+
+    markdown = record["proposed_markdown"]
+    if not inside:
+        return replace_section_body(body, target_section, markdown, skill_md), {}
+    if not adopt_user_blocks:
         for block in inside:
-            actual = sha256_text(block.body)
-            recorded = (
-                manifest.get("blocks", {}).get(block.id, {}).get("sha256")
-                if isinstance(manifest.get("blocks"), dict)
-                else None
-            )
-            if block.owner == "user" and recorded and actual != recorded:
-                raise PersonalError(
-                    f"proposal would overwrite user-edited block {block.id!r} in "
-                    f"{skill_md}; pass --adopt to replace it explicitly"
-                )
-        # Preserve ownership blocks and append the proposed block after them.
-        return append_to_section(
-            raw, target_section, record["proposed_markdown"], skill_md
-        )
-    if inside and adopt_user_blocks:
-        return replace_section_body(
-            raw, target_section, record["proposed_markdown"], skill_md
-        )
-    return replace_section_body(raw, target_section, record["proposed_markdown"], skill_md)
+            if block.owner == "user":
+                entry = manifest["blocks"].get(block.id)
+                recorded = entry.get("sha256") if isinstance(entry, dict) else None
+                if sha256_text(block.body) != recorded:
+                    raise PersonalError(
+                        f"proposal would modify section with user-edited block {block.id!r} in "
+                        f"{skill_md}; pass --adopt to replace it explicitly"
+                    )
+        return append_to_section(body, target_section, markdown, skill_md), {}
+
+    if len(inside) != 1:
+        raise PersonalError(f"{skill_md}: --adopt requires one ownership block in the target section")
+    block = inside[0]
+    updated = markdown.strip("\n")
+    # Edit only the body and the hash token, retaining the original ownership markers.
+    marker = BLOCK_RE.match(body, block.start)
+    assert marker is not None  # parse_blocks found this same span.
+    digest = sha256_text(updated)
+    return (
+        body[: marker.start("sha")]
+        + digest
+        + body[marker.end("sha") : marker.start("body")]
+        + updated
+        + body[marker.end("body") :],
+        {block.id: {"owner": block.owner, "sha256": digest}},
+    )
 
 
 def _unified_diff(old_text: str, new_text: str, relative_path: str) -> str:
+    if old_text == new_text:
+        return ""
     lines = list(
         difflib.unified_diff(
-            normalize_newlines(old_text).splitlines(),
-            normalize_newlines(new_text).splitlines(),
+            old_text.splitlines(),
+            new_text.splitlines(),
             fromfile=f"a/{relative_path}",
             tofile=f"b/{relative_path}",
             lineterm="",
@@ -290,7 +394,13 @@ def plan_proposal(
     name: str | None,
     adopt_user_blocks: bool = False,
 ) -> dict[str, Any]:
-    target_skill = record.get("target_skill")
+    return _plan_proposal(validate_proposal_record(record), dest, name, adopt_user_blocks)
+
+
+def _plan_proposal(
+    record: dict[str, Any], dest: Path, name: str | None, adopt_user_blocks: bool
+) -> dict[str, Any]:
+    target_skill = record["target_skill"]
     if target_skill is not None and name is not None and target_skill != name:
         raise PersonalError(
             f"proposal target_skill {target_skill!r} does not match --name {name!r}"
@@ -300,7 +410,7 @@ def plan_proposal(
         raise PersonalError(
             "proposal target_skill is null; pass --name to select the target user skill"
         )
-    skill_dir = Path(dest) / resolved_name
+    skill_dir = entry_path(dest, resolved_name)
     if not skill_dir.is_dir():
         raise PersonalError(f"{skill_dir}: target skill directory does not exist")
     manifest = load_manifest(skill_dir)
@@ -310,17 +420,28 @@ def plan_proposal(
     old_raw = read_text_file(skill_md)
     newline = detect_newline(old_raw)
     old_text = normalize_newlines(old_raw)
-    new_text = _proposed_text(
-        record,
-        old_text,
-        skill_md=skill_md,
-        manifest=manifest,
-        adopt_user_blocks=adopt_user_blocks,
-    )
-    validate_proposal_triggers(record, new_text, skill_md=skill_md)
-    findings = check_skills_root(
-        Path(dest), overrides={skill_md: new_text}
-    )
+    digest = sha256_text(json.dumps(record, sort_keys=True, separators=(",", ":")))
+    active = manifest.get("active_proposals", [])
+    if not isinstance(active, list):
+        raise PersonalError(f"{skill_dir}: manifest active_proposals must be an array")
+    already_adopted = digest in active
+    new_text = old_text
+    block_changes: dict[str, dict[str, str]] = {}
+    if not already_adopted:
+        _, _, body = split_frontmatter(old_text, skill_md)
+        new_body, block_changes = _proposed_text(
+            record,
+            body,
+            skill_md=skill_md,
+            manifest=manifest,
+            adopt_user_blocks=adopt_user_blocks,
+        )
+        if new_body != body:
+            if _structure(new_body) != _structure(body):
+                raise PersonalError(f"{skill_md}: proposal changes headings or Must-hold rules")
+            new_text = old_text[: len(old_text) - len(body)] + new_body
+    _validate_triggers(record, new_text, skill_md)
+    findings = check_skills_root(skill_dir.parent, overrides={skill_md: new_text})
     if findings:
         raise PersonalError(
             "proposal breaks composition checks: " + "; ".join(findings)
@@ -338,6 +459,9 @@ def plan_proposal(
         "relative_path": relative,
         "diff": _unified_diff(old_text, new_text, relative),
         "changed": old_text != new_text,
+        "already_adopted": already_adopted,
+        "record_sha256": digest,
+        "block_changes": block_changes,
     }
 
 
@@ -348,76 +472,66 @@ def apply_proposal(
     name: str | None,
     adopt_user_blocks: bool = False,
 ) -> dict[str, Any]:
-    plan = plan_proposal(
-        record,
-        dest=dest,
-        name=name,
-        adopt_user_blocks=adopt_user_blocks,
-    )
+    plan = _plan_proposal(validate_proposal_record(record), dest, name, adopt_user_blocks)
     skill_dir: Path = plan["skill_dir"]
-    skill_md: Path = plan["skill_md"]
     manifest: dict[str, Any] = plan["manifest"]
     record = plan["proposal"]
-    snapshot = create_snapshot(
-        skill_dir, manifest, f"proposal:{record['proposal_id']}"
-    )
-    if plan["changed"]:
-        write_text_file(skill_md, plan["new_text"], plan["newline"])
-    blocks = parse_blocks(plan["new_text"], skill_md)
-    manifest["blocks"] = {
-        block_id: {
-            "owner": block.owner,
-            "sha256": sha256_text(block.body),
-        }
-        for block_id, block in sorted(blocks.items())
-    }
+    proposal_id = record["proposal_id"]
+    digest = plan["record_sha256"]
     adoption = {
-        "proposal_id": record["proposal_id"],
+        "proposal_id": proposal_id,
+        "record_sha256": digest,
         "title": record["title"],
         "target_skill": plan["name"],
         "target_section": record["target_section"],
         "data_origin": record["data_origin"],
         "evidence_refs": record["evidence_refs"],
-        "weakens_gate": False,
+        "weakens_gate": record["weakens_gate"],
     }
-    manifest.setdefault("proposal_adoptions", []).append(adoption)
-    recurrence = manifest.setdefault("recurrence", {})
-    entry = recurrence.setdefault(
-        record["proposal_id"],
-        {
-            "count": 0,
-            "target_skills": [],
-            "target_sections": [],
-            "data_origins": [],
-        },
-    )
-    if not isinstance(entry, dict):
-        entry = {"count": 0, "target_skills": [], "target_sections": [], "data_origins": []}
-        recurrence[record["proposal_id"]] = entry
-    count_value = entry.get("count", 0)
-    count = (
-        count_value
-        if isinstance(count_value, int) and not isinstance(count_value, bool)
-        else 0
-    )
-    entry["count"] = count + 1
+    historical_recurrence = manifest.get("recurrence", {})
+    previous = historical_recurrence.get(proposal_id, {})
+    result = {
+        "ok": True,
+        "proposal_id": proposal_id,
+        "target_skill": plan["name"],
+        "target_section": record["target_section"],
+        "changed": plan["changed"],
+        "diff": plan["diff"],
+        "applied": not plan["already_adopted"],
+        "already_adopted": plan["already_adopted"],
+        "snapshot": None,
+        "adoption": adoption,
+        "recurrence": previous,
+    }
+    if plan["already_adopted"]:
+        return result
+
+    entry = dict(previous) if isinstance(previous, dict) else {}
+    count = entry.get("count", 0)
+    entry["count"] = count + 1 if type(count) is int else 1
     for key, value in (
         ("target_skills", plan["name"]),
         ("target_sections", record["target_section"]),
         ("data_origins", record["data_origin"]),
     ):
-        values = entry.setdefault(key, [])
+        values = entry.get(key, [])
         if isinstance(values, list) and value not in values:
-            values.append(value)
-    save_manifest(skill_dir, manifest)
-    return {
-        "ok": True,
-        "proposal_id": record["proposal_id"],
-        "target_skill": plan["name"],
-        "target_section": record["target_section"],
-        "changed": plan["changed"],
-        "diff": plan["diff"],
-        "snapshot": snapshot,
-        "adoption": adoption,
-        "recurrence": entry,
-    }
+            entry[key] = [*values, value]
+    updated_manifest = dict(
+        manifest,
+        active_proposals=[*manifest.get("active_proposals", []), digest],
+        proposal_adoptions=[*manifest.get("proposal_adoptions", []), adoption],
+        recurrence={**historical_recurrence, proposal_id: entry},
+    )
+    if plan["block_changes"]:
+        updated_manifest["blocks"] = {**manifest["blocks"], **plan["block_changes"]}
+    result["snapshot"] = commit_skill_change(
+        skill_dir,
+        manifest,
+        updated_manifest,
+        f"proposal:{proposal_id}",
+        skill_text=plan["new_text"],
+        newline=plan["newline"],
+    )
+    result["recurrence"] = entry
+    return result

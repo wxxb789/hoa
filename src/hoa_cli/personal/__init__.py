@@ -1,57 +1,43 @@
 """User-owned personal skill base, composer, and evidence-backed proposal loop."""
 
-from .compose import (
-    discover_skills,
-    init_skill,
-    rollback_skill,
-    route_skills,
-    update_skill,
-)
-from .graph import (
-    HIDDEN_KEY,
-    HOSTS,
-    check_skills_root,
-    host_model_visible,
-    host_visible_names,
-    inspect_root,
-    visible_footprint,
-)
-from .proposal import (
-    PROPOSAL_SCHEMA_VERSION,
-    apply_proposal,
-    load_proposal,
-    plan_proposal,
-    validate_proposal_record,
-    validate_proposal_triggers,
-)
-from .skillfile import (
-    DEFAULT_CAPABILITIES,
-    MANIFEST_NAME,
-    MANIFEST_SCHEMA,
-    PersonalError,
-)
+from importlib import import_module
 
-__all__ = [
-    "DEFAULT_CAPABILITIES",
-    "HIDDEN_KEY",
-    "HOSTS",
-    "MANIFEST_NAME",
-    "MANIFEST_SCHEMA",
-    "PROPOSAL_SCHEMA_VERSION",
-    "PersonalError",
-    "apply_proposal",
-    "check_skills_root",
-    "discover_skills",
-    "host_model_visible",
-    "host_visible_names",
-    "init_skill",
-    "inspect_root",
-    "load_proposal",
-    "plan_proposal",
-    "rollback_skill",
-    "route_skills",
-    "update_skill",
-    "validate_proposal_record",
-    "validate_proposal_triggers",
-    "visible_footprint",
-]
+HOSTS = ("claude", "omp", "pi", "codex", "opencode")
+
+_EXPORTS = {
+    "DEFAULT_CAPABILITIES": "skillfile",
+    "HIDDEN_KEY": "graph",
+    "MANIFEST_NAME": "skillfile",
+    "MANIFEST_SCHEMA": "skillfile",
+    "PROPOSAL_SCHEMA_VERSION": "proposal",
+    "PersonalError": "skillfile",
+    "apply_proposal": "proposal",
+    "check_skills_root": "graph",
+    "discover_skills": "compose",
+    "host_model_visible": "graph",
+    "host_visible_names": "graph",
+    "init_skill": "compose",
+    "inspect_root": "graph",
+    "load_proposal": "proposal",
+    "plan_proposal": "proposal",
+    "rollback_skill": "compose",
+    "route_skills": "compose",
+    "update_skill": "compose",
+    "validate_proposal_record": "proposal",
+    "validate_proposal_triggers": "proposal",
+    "visible_footprint": "graph",
+}
+__all__ = sorted(["HOSTS", *_EXPORTS])
+
+
+def __getattr__(name: str):
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(f".{module}", __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(globals().keys() | _EXPORTS.keys())

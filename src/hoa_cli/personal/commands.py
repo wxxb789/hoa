@@ -6,20 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .compose import (
-    discover_skills,
-    init_skill,
-    rollback_skill,
-    route_skills,
-    update_skill,
-)
-from .graph import HOSTS, inspect_root
-from .proposal import (
-    apply_proposal,
-    load_proposal,
-    plan_proposal,
-)
-from .skillfile import PersonalError
+from . import HOSTS
 
 
 def _emit(payload: dict, args: argparse.Namespace, human: str) -> None:
@@ -39,15 +26,23 @@ def _flatten(values: list[str]) -> list[str]:
     return result
 
 
+def _source_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("--source requires a non-empty path")
+    return Path(value)
+
+
 def _run_init(args: argparse.Namespace) -> int:
+    from .compose import init_skill
+
     capabilities = _flatten(args.capability + args.capabilities)
     result = init_skill(
         name=args.name,
-        dest=Path(args.dest),
+        dest=args.dest,
         capabilities=capabilities or None,
-        triggers=_flatten(args.trigger),
-        preferences=_flatten(args.preference),
-        source=Path(args.source) if args.source else None,
+        triggers=args.trigger,
+        preferences=args.preference,
+        source=args.source,
     )
     if result.get("unchanged"):
         human = f"unchanged {result['skill_dir']}"
@@ -58,17 +53,13 @@ def _run_init(args: argparse.Namespace) -> int:
 
 
 def _run_discover(args: argparse.Namespace) -> int:
-    hosts = _flatten(args.host) if args.host else ()
-    for host in hosts:
-        if host not in HOSTS:
-            raise PersonalError(
-                f"unknown host {host!r}; expected one of {', '.join(HOSTS)}"
-            )
+    from .compose import discover_skills
+
     result = discover_skills(
-        dest=Path(args.dest) if args.dest else None,
-        source=Path(args.source) if args.source else None,
+        dest=args.dest,
+        source=args.source,
         enable=_flatten(args.enable),
-        hosts=hosts,
+        hosts=args.host,
     )
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -97,17 +88,17 @@ def _run_discover(args: argparse.Namespace) -> int:
 
 
 def _run_update(args: argparse.Namespace) -> int:
-    apply = bool(args.apply)
-    preview = bool(args.preview) or not apply
+    from .compose import update_skill
+
     result = update_skill(
         name=args.name,
-        dest=Path(args.dest),
-        apply=apply,
-        preview=preview,
+        dest=args.dest,
+        apply=args.apply,
+        preview=args.preview,
         add_capabilities=_flatten(args.add_capability),
         remove_capabilities=_flatten(args.remove_capability),
-        adopt=bool(args.adopt),
-        source=Path(args.source) if args.source else None,
+        adopt=args.adopt,
+        source=args.source,
     )
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -117,7 +108,7 @@ def _run_update(args: argparse.Namespace) -> int:
         return 0
     if result.get("diff"):
         print(result["diff"], end="")
-    if apply:
+    if result["applied"]:
         snapshot = result.get("snapshot", {}).get("id")
         print(f"applied update to {args.name} (snapshot {snapshot})")
     else:
@@ -126,26 +117,32 @@ def _run_update(args: argparse.Namespace) -> int:
 
 
 def _run_rollback(args: argparse.Namespace) -> int:
+    from .compose import rollback_skill
+
     result = rollback_skill(
         name=args.name,
-        dest=Path(args.dest),
+        dest=args.dest,
         snapshot_id=args.snapshot,
     )
     human = (
         f"rolled back {args.name} to snapshot {result['snapshot_id']} "
         f"(restored: {', '.join(result['restored']) or 'none'})"
     )
+    if result["removed_siblings"]:
+        human += f"; removed installed skills: {', '.join(result['removed_siblings'])}"
     _emit(result, args, human)
     return 0
 
 
 def _run_propose(args: argparse.Namespace) -> int:
-    record = load_proposal(Path(args.file))
+    from .proposal import load_proposal, plan_proposal
+
+    record = load_proposal(args.file, proposal_id=args.proposal_id)
     plan = plan_proposal(
         record,
-        dest=Path(args.dest),
+        dest=args.dest,
         name=args.name,
-        adopt_user_blocks=bool(args.adopt),
+        adopt_user_blocks=args.adopt,
     )
     payload = {
         "ok": True,
@@ -154,6 +151,7 @@ def _run_propose(args: argparse.Namespace) -> int:
         "target_section": record["target_section"],
         "changed": plan["changed"],
         "diff": plan["diff"],
+        "already_adopted": plan["already_adopted"],
     }
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
@@ -163,32 +161,37 @@ def _run_propose(args: argparse.Namespace) -> int:
 
 
 def _run_validate(args: argparse.Namespace) -> int:
-    record = load_proposal(Path(args.file))
-    if args.dest:
-        plan_proposal(
-            record,
-            dest=Path(args.dest),
-            name=args.name,
-            adopt_user_blocks=False,
-        )
+    from .proposal import load_proposal, plan_proposal
+
+    record = load_proposal(args.file, proposal_id=args.proposal_id)
     payload = {
         "ok": True,
         "proposal_id": record["proposal_id"],
         "target_skill": record["target_skill"],
         "target_section": record["target_section"],
     }
-    _emit(payload, args, f"valid proposal {record['proposal_id']}")
+    if args.dest is None:
+        message = "schema-only validation (pass --dest to run trigger & composition checks)"
+        payload.update(validation="schema-only", message=message)
+        _emit(payload, args, f"valid proposal {record['proposal_id']}: {message}")
+    else:
+        plan = plan_proposal(record, dest=args.dest, name=args.name)
+        payload.update(validation="full", target_skill=plan["name"])
+        _emit(payload, args, f"valid proposal {record['proposal_id']}")
     return 0
 
 
 def _run_apply(args: argparse.Namespace) -> int:
-    record = load_proposal(Path(args.file))
+    from .proposal import apply_proposal, load_proposal, plan_proposal
+    from .skillfile import PersonalError
+
+    record = load_proposal(args.file, proposal_id=args.proposal_id)
     if not args.apply:
         plan = plan_proposal(
             record,
-            dest=Path(args.dest),
+            dest=args.dest,
             name=args.name,
-            adopt_user_blocks=bool(args.adopt),
+            adopt_user_blocks=args.adopt,
         )
         if args.json:
             print(
@@ -201,6 +204,7 @@ def _run_apply(args: argparse.Namespace) -> int:
                         "changed": plan["changed"],
                         "diff": plan["diff"],
                         "applied": False,
+                        "already_adopted": plan["already_adopted"],
                     },
                     indent=2,
                     ensure_ascii=False,
@@ -213,12 +217,14 @@ def _run_apply(args: argparse.Namespace) -> int:
         )
     result = apply_proposal(
         record,
-        dest=Path(args.dest),
+        dest=args.dest,
         name=args.name,
-        adopt_user_blocks=bool(args.adopt),
+        adopt_user_blocks=args.adopt,
     )
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif result["already_adopted"]:
+        print(f"proposal {result['proposal_id']} already adopted on {result['target_skill']}")
     else:
         if result["diff"]:
             print(result["diff"], end="")
@@ -230,10 +236,9 @@ def _run_apply(args: argparse.Namespace) -> int:
 
 
 def _run_check(args: argparse.Namespace) -> int:
-    try:
-        inspection = inspect_root(Path(args.dest))
-    except PersonalError as error:
-        raise error
+    from .graph import inspect_root
+
+    inspection = inspect_root(args.dest)
     if args.json:
         print(json.dumps(inspection, indent=2, ensure_ascii=False))
     else:
@@ -247,8 +252,10 @@ def _run_check(args: argparse.Namespace) -> int:
 
 
 def _run_route(args: argparse.Namespace) -> int:
+    from .compose import route_skills
+
     result = route_skills(
-        dest=Path(args.dest),
+        dest=args.dest,
         prompt=args.prompt,
         host=args.host,
     )
@@ -259,6 +266,11 @@ def _run_route(args: argparse.Namespace) -> int:
         print(f"matched: {', '.join(matched) or '(none)'}")
         print(f"visible: {', '.join(result['visible'])}")
     return 0
+
+
+def _proposal_input(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--file", required=True, type=Path, help="hoa.proposal.v1 JSON or JSONL file")
+    parser.add_argument("--proposal-id", help="select a proposal by ID (required for multiple records)")
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -292,7 +304,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     init.add_argument(
         "--source",
-        help="HOA skills source root (default: HOA_PERSONAL_SOURCE, ./skills, then repo skills/)",
+        type=_source_path,
+        help="HOA skills source root (default: HOA_PERSONAL_SOURCE, ./skills, repo skills/, "
+        "then the packaged five-skill starter catalog)",
     )
     init.add_argument("--json", action="store_true", help="emit JSON output")
     init.set_defaults(func=_run_init)
@@ -302,7 +316,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="inspect discovery footprint and opt in expanded discovery for selected skills",
     )
     discover.add_argument("--dest", type=Path, help="host skills root to inspect or expand")
-    discover.add_argument("--source", help="HOA skills source root")
+    discover.add_argument("--source", type=_source_path, help="HOA skills source root")
     discover.add_argument(
         "--enable",
         action="append",
@@ -314,7 +328,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         action="append",
         default=[],
         choices=HOSTS,
-        help="project host visibility rules (repeatable; default: all four)",
+        help="project host visibility rules (repeatable; default: all hosts)",
     )
     discover.add_argument("--json", action="store_true", help="emit JSON output")
     discover.set_defaults(func=_run_discover)
@@ -325,12 +339,13 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     update.add_argument("--name", required=True, help="personal skill name")
     update.add_argument("--dest", required=True, type=Path, help="host skills root")
-    update.add_argument(
+    update_mode = update.add_mutually_exclusive_group()
+    update_mode.add_argument(
         "--preview",
         action="store_true",
         help="show a unified diff without writing (default when --apply is absent)",
     )
-    update.add_argument(
+    update_mode.add_argument(
         "--apply",
         action="store_true",
         help="write the update and keep a reversible snapshot",
@@ -352,7 +367,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         action="store_true",
         help="explicitly allow overwriting a user-modified managed block",
     )
-    update.add_argument("--source", help="HOA skills source root for added capabilities")
+    update.add_argument(
+        "--source", type=_source_path, help="HOA skills source root for added capabilities"
+    )
     update.add_argument("--json", action="store_true", help="emit JSON output")
     update.set_defaults(func=_run_update)
 
@@ -370,7 +387,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "propose",
         help="validate a hoa.proposal.v1 record and preview its unified diff without writing",
     )
-    propose.add_argument("--file", required=True, type=Path, help="hoa.proposal.v1 JSON file")
+    _proposal_input(propose)
     propose.add_argument("--dest", required=True, type=Path, help="host skills root")
     propose.add_argument("--name", help="target personal skill name")
     propose.add_argument(
@@ -383,9 +400,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
     validate = commands.add_parser(
         "validate",
-        help="validate a hoa.proposal.v1 record (schema, triggers, and optional composition)",
+        help="validate a hoa.proposal.v1 record (schema only unless --dest is given)",
     )
-    validate.add_argument("--file", required=True, type=Path, help="hoa.proposal.v1 JSON file")
+    _proposal_input(validate)
     validate.add_argument("--dest", type=Path, help="host skills root for full validation")
     validate.add_argument("--name", help="target personal skill name")
     validate.add_argument("--json", action="store_true", help="emit JSON output")
@@ -395,7 +412,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "apply",
         help="preview a proposal; write only with explicit --apply and a rollback snapshot",
     )
-    apply.add_argument("--file", required=True, type=Path, help="hoa.proposal.v1 JSON file")
+    _proposal_input(apply)
     apply.add_argument("--dest", required=True, type=Path, help="host skills root")
     apply.add_argument("--name", help="target personal skill name")
     apply.add_argument(

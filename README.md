@@ -156,33 +156,48 @@ The default model-visible HOA base is exactly five entry skills: `define-goal`, 
 `hoa-skill-create`, `spec-convergence`, and `verification-probes` (1,278 description characters
 across 5 visible skills out of 43). All other 38 HOA skills carry
 `disable-model-invocation: true` plus `agents/openai.yaml`
-`policy.allow_implicit_invocation: false`: they are never auto-selected, remain explicitly
-invocable by name, and stay readable on demand through `Read ../<skill>/SKILL.md` references.
+`policy.allow_implicit_invocation: false`: hosts honoring those settings omit them from model
+discovery. They remain explicitly invocable by name and readable through sibling `Read` links.
 
 `hoa personal` creates and evolves a named, user-owned entry skill offline with no historical
-data, cloud model, or manual authoring:
+data, cloud model, or manual authoring. In a checkout it can use `skills/`; the CLI wheel bundles
+the five default capabilities, so the same command also works outside a checkout. Use
+`--source <skills-root-or-checkout>` for a different catalog; an invalid source is an error.
 
 ```sh
-hoa personal init --name my-flow --dest <skills-root> \
+skills_root=./personal-skills
+hoa personal init --name my-flow --dest "$skills_root" \
   --capability gdd --capability verification-probes \
   --trigger "ship a verified change" --preference "report status in three bullets"
-hoa personal check --dest <skills-root>
-hoa personal route --dest <skills-root> --prompt "ship a verified change" --host claude
-hoa personal update --name my-flow --dest <skills-root> --preview
-hoa personal update --name my-flow --dest <skills-root> --apply --adopt
-hoa personal discover --dest <skills-root> --source skills --enable ghc-search
-hoa personal rollback --name my-flow --dest <skills-root>
-hoa personal propose --file proposal.json --dest <skills-root> --name my-flow
-hoa personal validate --file proposal.json --dest <skills-root> --name my-flow
-hoa personal apply --file proposal.json --dest <skills-root> --name my-flow --apply
+hoa personal check --dest "$skills_root"
+hoa personal route --dest "$skills_root" --prompt "ship a verified change with a hermetic probe" --host claude
+hoa personal update --name my-flow --dest "$skills_root" --add-capability spec-convergence --preview
+hoa personal update --name my-flow --dest "$skills_root" --add-capability spec-convergence --apply
+hoa personal rollback --name my-flow --dest "$skills_root"
 ```
 
 User and managed blocks live between `<!-- hoa:block:begin <id> owner=... sha256=... -->` markers
-and are tracked in `.hoa-skill-manifest.json`. Updates preserve user edits, require explicit
-`--adopt` to replace a user-edited block, and snapshot files for byte-identical rollback.
-`hoa.proposal.v1` records (`proposed_markdown`, `positive_examples`, `hard_negatives`,
-`evidence_refs`, `data_origin`, `weakens_gate: false`) are validated fail-closed and recorded in
-the manifest with recurrence counts on adoption. Details and gate evidence are in
+and are tracked in `.hoa-skill-manifest.json`. Updates preserve user-owned text and require
+`--adopt` to overwrite edited managed content. Rollback restores tracked files byte-for-byte and
+removes unchanged sibling packages installed by the reverted update.
+
+From a checkout, `hoa personal discover --source skills --dest "$skills_root" --enable ghc-search`
+opts in to that skill's discovery on an isolated copy. The seven strictly explicit-only workflows
+cannot be enabled.
+
+Given a `hoa.proposal.v1` record in `proposal.json`, preview and validate before adopting it:
+
+```sh
+hoa personal propose --file proposal.json --dest "$skills_root" --name my-flow
+hoa personal validate --file proposal.json --dest "$skills_root" --name my-flow
+hoa personal apply --file proposal.json --dest "$skills_root" --name my-flow --apply
+```
+
+These commands also accept JSONL; use `--proposal-id` to select a record from a multi-record file.
+Validation without `--dest` only checks the schema. With `--dest`, positives and hard negatives
+use the same lexical matcher as `route`, not text in `Preferences`. Adoption cannot change the
+parent's **Must-hold rules** and requires `--adopt` to replace an edited ownership block.
+Details and gate evidence are in
 [`evals/results/2026-12-21-personal-skill-base.md`](evals/results/2026-12-21-personal-skill-base.md).
 
 ## Measured Evidence & Verification Discipline
@@ -201,7 +216,8 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 
 ## Curated Skill Packs Overview
 
-Browse the full generated catalog and sibling install commands in [`index.md`](index.md) (or machine-readable [`llms.txt`](llms.txt)):
+Browse the full generated catalog and sibling install commands in [`index.md`](index.md).
+[`llms.txt`](llms.txt) lists core guides and the five default-visible skills, not the full catalog.
 
 - **`hoa-gdd` (`skills/gdd/`)** — Autonomous Goal-Driven Delivery (`define-goal`, `gdd` with all 8 CLI routes built in, `gdd-consolidate`).
 - **`hoa-engineering` (`skills/engineering/`)** — Fail-closed gates (`mechanical-gate-design`), hermetic probes (`verification-probes`), latency & benchmark attribution (`inference-latency`, `web-perf-audit`, `bench-evidence`), security & release hygiene (`secret-leak-audit`, `ssh-access-forensics`, `release-verify`, `upstream-tree-carry`, `git-auto-sync`, `site-media`), handoff & host ops (`accept-handoff`, `harness-engineering`, `privileged-host-handoff`, `tmux-agent-control`, `dotnet-repo-workflow`).
