@@ -1,11 +1,12 @@
 ---
 name: ssh-access-forensics
+disable-model-invocation: true
 description: >-
   Investigate Linux SSH login storms, unexpected source IPs, suspected key compromise, or listening
   port exposure using journalctl/sshd logs, authorized_keys fingerprint correlation, IP attribution,
   and netfilter rules. Read-only triage first; not for sshd hardening or application auth audits.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "triage Linux SSH access anomalies, source IPs, key fingerprints, and port exposure read-only"

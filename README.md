@@ -12,6 +12,7 @@
 1. **Semi-Auto (Daily Interactive Engineering).** Composable, harness-agnostic skills for the hard parts of real software engineering: hermetic verification probes (`verification-probes`), fail-closed gate design (`mechanical-gate-design`), LLM & browser latency attribution (`inference-latency`, `web-perf-audit`), pre-commit/post-incident secret-leak audits (`secret-leak-audit`), spec convergence (`spec-convergence`), and reverse-alignment checkpoints (`reverse-align`) — paired with curated external packs (`ce-*`, `mattpocock/skills`, `backnotprop/pstack`) installed in one command via `hoa deps install`.
 2. **Full-Auto GDD (Goal-Driven Delivery — Two-Rhythm Autonomous Execution).** Unlike human-in-the-loop chat loops, once you write `Goals` ([`define-goal`](skills/gdd/define-goal/SKILL.md)) and a Core Design doc, [`gdd`](docs/gdd.md) drives staged autonomous runs through fresh authoring, operator-run gates, and head-pinned scripted PR merges — paired with periodic human-steered [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md) sweeps every 1–2 days for architectural deepening and anti-rot cleanup. Goal sizing adapts to model capability (`Sizing: cohesive` for frontier models vs `Sizing: sliced` for fast worker pools).
 3. **C++ Zero-Overhead Guarantee.** You pay **zero** prompt tokens, runtime latency, or schema noise for anything you do not enable:
+   - **Default-lean base:** only five entry skills (`define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`, `verification-probes`) are model-visible out of 43; the other 38 HOA skills are hidden (`disable-model-invocation: true` + Codex sidecar) yet remain explicitly invocable by name and readable on demand via `Read ../<skill>/SKILL.md`.
    - Install the full general catalog (`hoa`) or a single category pack (`hoa-gdd`, `hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`) so unused packs cost **0 listing bytes**.
    - Zero unconditional context-file injection (no root `GEMINI.md` / `contextFileName`).
    - Orchestrators ([Orca](skills/gdd/gdd/scripts/adapters/orca-run.py), [Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)), decision rubrics (`hoa decide`), and [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md) (strictly scoped to **DeepSeek V4.1 Flash** — 0 tokens / 0 overhead on Claude, Gemini, GPT, or other models) are strictly opt-in.
@@ -149,6 +150,41 @@ Optional decision-model setup (only needed for `hoa decide` / `rubric-judge` / `
 
 </details>
 
+## Personal Skill Base & Default-Lean Discovery
+
+The default model-visible HOA base is exactly five entry skills: `define-goal`, `gdd`,
+`hoa-skill-create`, `spec-convergence`, and `verification-probes` (1,278 description characters
+across 5 visible skills out of 43). All other 38 HOA skills carry
+`disable-model-invocation: true` plus `agents/openai.yaml`
+`policy.allow_implicit_invocation: false`: they are never auto-selected, remain explicitly
+invocable by name, and stay readable on demand through `Read ../<skill>/SKILL.md` references.
+
+`hoa personal` creates and evolves a named, user-owned entry skill offline with no historical
+data, cloud model, or manual authoring:
+
+```sh
+hoa personal init --name my-flow --dest <skills-root> \
+  --capability gdd --capability verification-probes \
+  --trigger "ship a verified change" --preference "report status in three bullets"
+hoa personal check --dest <skills-root>
+hoa personal route --dest <skills-root> --prompt "ship a verified change" --host claude
+hoa personal update --name my-flow --dest <skills-root> --preview
+hoa personal update --name my-flow --dest <skills-root> --apply --adopt
+hoa personal discover --dest <skills-root> --source skills --enable ghc-search
+hoa personal rollback --name my-flow --dest <skills-root>
+hoa personal propose --file proposal.json --dest <skills-root> --name my-flow
+hoa personal validate --file proposal.json --dest <skills-root> --name my-flow
+hoa personal apply --file proposal.json --dest <skills-root> --name my-flow --apply
+```
+
+User and managed blocks live between `<!-- hoa:block:begin <id> owner=... sha256=... -->` markers
+and are tracked in `.hoa-skill-manifest.json`. Updates preserve user edits, require explicit
+`--adopt` to replace a user-edited block, and snapshot files for byte-identical rollback.
+`hoa.proposal.v1` records (`proposed_markdown`, `positive_examples`, `hard_negatives`,
+`evidence_refs`, `data_origin`, `weakens_gate: false`) are validated fail-closed and recorded in
+the manifest with recurrence counts on adoption. Details and gate evidence are in
+[`evals/results/2026-12-21-personal-skill-base.md`](evals/results/2026-12-21-personal-skill-base.md).
+
 ## Measured Evidence & Verification Discipline
 
 Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI gate — including honest reporting of trade-offs and `no-difference` controls:
@@ -156,7 +192,7 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 | Surface | Measured Result | Source |
 |---|---|---|
 | **Held-out skill routing** | **98.0% LLM top-1 / 100.0% top-3 / 100% `none` precision & recall** on the 200-query frozen holdout (up from 95.75% / 98.75%); English BM25 top-1 63.51% (from 52.03%) | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
-| **Live trigger baseline** | **56 / 56** passing cases verified offline on every CI run | [`evals/baseline.json`](evals/baseline.json) · [`evals/README.md`](evals/README.md) |
+| **Trigger-eval offline gate** | **22** curated routing cases validated offline (5 default-visible base skills, 5 visible external skills, 5 `none`; hidden HOA skills as distractors only); live judge baseline recorded on demand via `--record` | [`evals/trigger-cases.json`](evals/trigger-cases.json) · [`evals/README.md`](evals/README.md) |
 | **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill necessity & controls** | Three-arm (`none` / `terse` / `skill`) runner with explicit `no-difference` reporting | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |

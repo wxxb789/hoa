@@ -195,6 +195,17 @@ def _resolve_notes(meta: dict[str, str], doc: Path, kind: str, name: str) -> tup
     return note_en, note_zh
 
 
+def _skill_visibility(skill_md: Path, parsed=None) -> str:
+    """Return `hidden` when frontmatter disables model invocation, else `visible`."""
+    text = parsed.text if parsed is not None else skill_md.read_text(encoding="utf-8")
+    try:
+        fields = yaml.safe_load(sm.extract_frontmatter(text))
+    except (ValueError, yaml.YAMLError):
+        fields = None
+    hidden = isinstance(fields, dict) and fields.get("disable-model-invocation") is True
+    return "hidden" if hidden else "visible"
+
+
 def closure(skill_dir: Path) -> list[str]:
     """Sorted transitive `../` sibling closure of one skill, the skill itself excluded."""
     found, pending = set(), [skill_dir.name]
@@ -255,6 +266,7 @@ def collect(
         path = skill_dir.relative_to(resolved_skills.parent).as_posix() + "/"
         rows.append({"name": name, "type": "skill", "path": path,
                      "note_en": note_en, "note_zh": note_zh, "closure": closure(skill_dir),
+                     "visibility": _skill_visibility(skill_md, parsed),
                      **meta})
     rows.extend(_collect_library(resolved_root))
     names: dict[str, str] = {}
@@ -302,7 +314,8 @@ def _collect_library(root: Path | None = None) -> list[dict]:
             for key in ("summary", "summary_zh"):
                 meta.pop(key, None)
             rows.append({"name": name, "type": artifact_type, "folder": folder_name,
-                         "path": path, "note_en": note_en, "note_zh": note_zh, **meta})
+                         "path": path, "note_en": note_en, "note_zh": note_zh,
+                         "visibility": "-", **meta})
             found += 1
         if not found:
             raise ValueError(f"library folder has no artifacts: {folder} "
@@ -332,6 +345,7 @@ targets:  runtime-agnostic | repo-only |
 
 - Both axes are **multi-valued** (comma-separated); skill values are YAML strings, not lists.
 - **Type** is derived from the top-level folder — don't re-label it.
+- **Visibility** is `visible`, `hidden` (explicit invocation and on-demand `../` Read only), or `-` for library artifacts. The default model-visible HOA base is exactly five skills; hidden skills remain installable and addressable by name.
 - `targets` = which `npx skills --agent` a skill installs to (`runtime-agnostic`
   = any; `repo-only` = never deployed, e.g. library/knowledge types).
 - One row per **logical** artifact (not one per bilingual file).
@@ -339,8 +353,8 @@ targets:  runtime-agnostic | repo-only |
 
 ## Catalog
 
-| Artifact | Type | Areas | Targets | Path | Notes |
-|---|---|---|---|---|---|
+| Artifact | Type | Areas | Targets | Visibility | Path | Notes |
+|---|---|---|---|---|---|---|
 """
 
 INSTALL_EN = """
@@ -392,13 +406,14 @@ targets:  runtime-agnostic | repo-only |
 
 - 两个轴都**可多值**（逗号分隔）；skill 中的值是 YAML 字符串，不是列表。
 - **type** 从顶层目录推导——不要重复打标。
+- **Visibility** 为 `visible`、`hidden`（仅显式调用与按需 `../` Read），库文件为 `-`。默认模型可见的 HOA 基础 skill 恰好 5 个；hidden skill 仍可按名称安装与调用。
 - 一行对应一个**逻辑** artifact（不为双语文件分别建行）。
 - 暂不设 `status` 轴，等实验 / 废弃状态真的出现再加。
 
 ## 编目
 
-| Artifact | Type | Areas | Targets | Path | Notes |
-|---|---|---|---|---|---|
+| Artifact | Type | Areas | Targets | Visibility | Path | Notes |
+|---|---|---|---|---|---|---|
 """
 
 INSTALL_ZH = """
@@ -436,7 +451,7 @@ def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
         note = r["note_en"] if lang == "en" else r["note_zh"]
         out.append(
             f"| {r['name']} | {r['type']} | {r['areas']} | {r['targets']} | "
-            f"`{r['path']}` | {note} |\n"
+            f"{r['visibility']} | `{r['path']}` | {note} |\n"
         )
     out.append(install)
     for r in rows:

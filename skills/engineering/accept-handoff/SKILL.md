@@ -1,12 +1,13 @@
 ---
 name: accept-handoff
+disable-model-invocation: true
 description: >-
   Accept or send back a subagent or worker handoff: inspect delivered artifacts and diff, recount
   repairs, and check patches against assigned folders. For an out-of-scope defect in another
   worker's directory, reproduce it and route to the path owner. Not for dispatch (gdd) or PR
   review (ce-code-review).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "work-management,software-development"
   targets: "runtime-agnostic"
   summary: "verify delegated work against artifacts and write scope; route rejected or out-of-scope fixes to their owner"

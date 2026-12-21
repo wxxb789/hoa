@@ -1,11 +1,12 @@
 ---
 name: exact-deliverable
+disable-model-invocation: true
 description: >-
   Assemble a draft to an exact word or character count, required section numbering, and per-row
   citation rules: freeze the admissible packet, combine drafts, and verify with the brief's
   counting rule. Not for report-claim-audit or open-ended posts (writing).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "work-management,software-development"
   targets: "runtime-agnostic"
   summary: "meet a measurable brief: freeze the evidence packet, draft in parallel, assemble to the number, verify with the contract's own metric"

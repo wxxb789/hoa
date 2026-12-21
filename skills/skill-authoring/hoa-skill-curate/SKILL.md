@@ -1,11 +1,12 @@
 ---
 name: hoa-skill-curate
+disable-model-invocation: true
 description: >-
   Trace installed skill provenance from installer locks, measure upstream content drift vs repo
   activity, and stage owner-confirmed skill-library updates or retirements. Not for auditing one
   SKILL.md's behavior (hoa-skill-review).
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "software-development,self-management"
   targets: "runtime-agnostic"
   summary: "trace installer provenance, separate content drift from upstream activity, and execute only owner-confirmed library changes"

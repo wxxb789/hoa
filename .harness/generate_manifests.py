@@ -63,15 +63,15 @@ CODEX_SHORT_DESCRIPTION = (
     "Portable engineering, research, and goal-driven delivery (GDD) skills."
 )
 CODEX_LONG_DESCRIPTION = (
-    "HOA bundles Semi-Auto interactive engineering skills (verification probes, "
-    "mechanical gate design, performance attribution, secret-leak audit, spec "
-    "convergence) and Full-Auto Goal-Driven Delivery (gdd + gdd-consolidate) "
-    "with zero unconditional prompt injection."
+    "HOA ships a default-lean five-skill personal base (define-goal, gdd, "
+    "hoa-skill-create, spec-convergence, verification-probes) with composed "
+    "user entry skills and hidden on-demand capabilities for zero unconditional "
+    "prompt injection."
 )
 CODEX_DEFAULT_PROMPTS: tuple[str, ...] = (
     "Use spec-convergence to turn this brief into a testable spec.",
     "Use define-goal to draft a numbered GDD goal contract.",
-    "Use mechanical-gate-design to audit our CI gates for fail-open paths.",
+    "Use verification-probes to verify this claim with a controlled hermetic probe.",
 )
 PLUGIN_KEYWORDS: tuple[str, ...] = (
     "agent-skills",

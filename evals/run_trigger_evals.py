@@ -2,11 +2,13 @@
 
 trigger-cases.json is graded by an LLM judge in a fresh context (see its
 procedure); this script validates its structure AND cross-checks every case's
-must_pick / distractors against the runtime visible skill catalog (visible HOA
-skills under skills/ plus included external skills from
-catalog/external-skills.yaml). Non-installed `repo-only` library docs are
-excluded from the runtime catalog, and every visible routable HOA skill must
-have at least one `must_pick` case.
+must_pick / distractors against the runtime visible skill catalog (default-visible
+HOA skills under skills/ plus included external skills from
+catalog/external-skills.yaml). Hidden HOA skills are never valid `must_pick`
+targets (R10); they may appear only as distractors, matching
+rules/skill-composition.md. Non-installed `repo-only` library docs are excluded
+from the runtime catalog, and every default-visible routable HOA skill must have
+at least one `must_pick` case.
 
 It also validates a recorded evals/baseline.json when one exists: every case id
 exists, every pick names a runtime catalog skill or is `none`, each recorded
@@ -74,6 +76,23 @@ def visible_hoa_skill_rows(root: Path = ROOT) -> list[tuple[str, str, str]]:
             continue
         rows.append((row["name"], "skill", str(fields["description"]).strip()))
     return rows
+
+
+def hidden_hoa_skill_names(root: Path = ROOT) -> set[str]:
+    """Names of curated HOA skills hidden from model invocation."""
+    hidden: set[str] = set()
+    for row in gi.collect(root=root):
+        if row["type"] != "skill":
+            continue
+        skill_md = root / row["path"] / "SKILL.md"
+        _, fields = sm.parse_frontmatter(
+            skill_md.read_text(encoding="utf-8"),
+            allow_bom=True,
+            allow_trailing_whitespace=True,
+        )
+        if isinstance(fields, dict) and fields.get("disable-model-invocation") is True:
+            hidden.add(row["name"])
+    return hidden
 
 
 def visible_routable_hoa_skill_names(root: Path = ROOT) -> set[str]:
@@ -287,6 +306,7 @@ def validate_cases(
     catalog = _catalog_names(include_external=include_external, root=root)
     repo_only = repo_only_artifact_names(root=root)
     routable_hoa = visible_routable_hoa_skill_names(root=root)
+    hidden_hoa = hidden_hoa_skill_names(root=root)
     external_names = {name for name, _, _ in external_catalog_rows(root=root)} if not include_external else set()
     full_catalog = catalog | external_names
     covered_targets: set[str] = set()
@@ -324,6 +344,11 @@ def validate_cases(
             pick = must_pick[0]
             if pick in repo_only:
                 errors.append(f"{where} ({cid}): must_pick {pick!r} is a repo-only library doc, not a runtime skill")
+            elif pick in hidden_hoa:
+                errors.append(
+                    f"{where} ({cid}): must_pick {pick!r} is a hidden skill; "
+                    "hidden skills cannot be routing targets"
+                )
             elif pick != NO_MATCH and pick not in full_catalog:
                 errors.append(f"{where} ({cid}): must_pick names unknown/non-visible artifact {pick!r}")
             elif distractors_valid and pick in distractors:
@@ -338,7 +363,11 @@ def validate_cases(
                 errors.append(
                     f"{where} ({cid}): distractors name repo-only library docs: {repo_only_distractors}"
                 )
-            unknown = [v for v in distractors if v not in full_catalog and v not in repo_only]
+            unknown = [
+                v
+                for v in distractors
+                if v not in full_catalog and v not in hidden_hoa and v not in repo_only
+            ]
             if unknown:
                 errors.append(
                     f"{where} ({cid}): distractors name unknown/non-visible artifacts: {unknown}"

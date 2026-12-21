@@ -1,12 +1,13 @@
 ---
 name: bench-evidence
+disable-model-invocation: true
 description: >-
   Benchmark a shipped candidate across sizes or topologies against a numeric pass/fail acceptance
   threshold: pin the payload, measure serially, and reject mixed reports or comparator shortcuts.
   Not for pre-report perf sanity checks (benchmark-checklist), iterative tuning (ce-optimize), or
   release verification (release-verify).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "bind the candidate, measure serially, keep one report set, never let a comparator fake a latency"

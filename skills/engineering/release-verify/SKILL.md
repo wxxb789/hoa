@@ -1,11 +1,12 @@
 ---
 name: release-verify
+disable-model-invocation: true
 description: >-
   Cut a versioned package release and verify the registry serves the intended version. When
   publishing X.Y.Z or npm/PyPI still shows an old version, check the changelog, tag or dispatch,
   passing gates on the exact release commit, and provenance. Not for gdd.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "changelog → gate-on-the-same-commit → dispatch → per-version registry check → approved cleanup"

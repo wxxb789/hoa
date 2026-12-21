@@ -1,12 +1,13 @@
 ---
 name: site-media
+disable-model-invocation: true
 description: >-
   Design, change, or audit build-time image publishing, sizing, container validation, and encoding
   in a static site generator: authorization order, content sniffing, container completeness,
   honest intrinsic dimensions, byte-smaller transcoding, and dedupe budgets. Not for CSS layout or
   CDNs.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "design or review build-time static-site image publishing, completeness gates, dimensions, and encoding"

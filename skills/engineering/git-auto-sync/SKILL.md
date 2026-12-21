@@ -1,11 +1,12 @@
 ---
 name: git-auto-sync
+disable-model-invocation: true
 description: >-
   Automate unattended Git commits and pushes for a hand-edited notes vault or research repo.
   Enforce branch guard, path allowlist, binary size cap, and staged secret scan before rebase and
   push; add a heartbeat and deduplicated alerts. Not for gdd.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "scheduled commit/push for hand-edited repos: ordered gates, allowlist and size caps, staged secret scan, heartbeat and deduped alerts"

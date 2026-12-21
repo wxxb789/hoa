@@ -1,11 +1,12 @@
 ---
 name: tmux-agent-control
+disable-model-invocation: true
 description: >-
   Take over or monitor an interactive coding agent in a tmux pane. When asked to send the next
   prompt after the current turn, find the process and pane, read its terminal state, and wait
   until the TUI is idle before sending the instruction. Not for detached headless CLI runs (gdd).
 metadata:
-  revision: "6"
+  revision: "7"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "drive a live TUI agent in tmux: find the pane, prove idle, send one complete instruction"
