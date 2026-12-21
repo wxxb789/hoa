@@ -31,9 +31,10 @@ _DIFF = (
 )
 _NEXT_LIMITS = [
     "The workspace scan follows readable filesystem links and checks exact bytes, line-ending variants, "
-    "and equivalent JSON files. It cannot rule out embedded, otherwise transformed, or inaccessible copies.",
-    "The Git object check covers locally visible matching spec blobs, including historical copies. "
-    "Historical link targets, unavailable objects, and other workspaces are not reconstructed.",
+    "and equivalent JSON regardless of filename. Unreadable files prevent a verdict.",
+    "Both pinned trees are scanned for equivalent JSON; unavailable blobs prevent a verdict. The local "
+    "object store is also checked for exact and line-ending variants. Embedded or otherwise transformed "
+    "copies, historical link targets, and other workspaces are not reconstructed.",
     "Receipt identities, independent predeclaration and runner isolation are attestations, not authenticated or rerun. "
     "The local workspace must be quiescent during the evaluation.",
 ]
@@ -72,6 +73,13 @@ def _text(value, label):
     return value.strip()
 
 
+def _id(value, label):
+    _require(
+        _text(value, label) == value, f"{label} must not have surrounding whitespace"
+    )
+    return value
+
+
 def _texts(value, label, *, optional=False):
     items = [_text(item, label) for item in _list(value, label, optional=optional)]
     _require(len(set(items)) == len(items), f"{label} contains duplicates")
@@ -101,7 +109,7 @@ def _paths(value, label, *, optional=False):
     return paths
 
 
-def _git(workspace, *arguments, data=None):
+def _git_invocation(workspace, *arguments):
     # Do not let ambient Git redirects, replacements, diff helpers or partial-clone
     # lazy fetches change what this local checkout denotes.
     env = {
@@ -118,10 +126,17 @@ def _git(workspace, *arguments, data=None):
         GIT_OPTIONAL_LOCKS="0",
         LC_ALL="C",
     )
+    return ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", *arguments], {
+        "cwd": workspace,
+        "env": env,
+    }
+
+
+def _git(workspace, *arguments, data=None):
+    command, options = _git_invocation(workspace, *arguments)
     result = subprocess.run(
-        ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", *arguments],
-        cwd=workspace,
-        env=env,
+        command,
+        **options,
         input=data,
         capture_output=True,
         check=False,
@@ -229,6 +244,70 @@ def _checkout(workspace, expected_head):
     )
 
 
+def _equivalent_spec(content, variants, spec):
+    if content in variants:
+        return True
+    try:
+        # A permissive reader can recover the spec even from duplicate-key JSON.
+        return json.loads(content) == spec
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return False
+
+
+def _scan_spec_trees(workspace, candidate, followup, exact_blobs, variants, spec):
+    blobs = {}
+    for label, head in (("original candidate", candidate), ("follow-up", followup)):
+        tree = _git(workspace, "ls-tree", "-r", "-z", "--full-tree", head)
+        entries = tree.split(b"\0")
+        _require(not entries.pop(), f"git ls-tree was not NUL-terminated for {label}")
+        for row in entries:
+            _, kind, oid = row.partition(b"\t")[0].split(b" ")
+            if kind == b"blob":
+                _require(
+                    oid not in exact_blobs,
+                    f"a hidden spec copy is tracked in the {label} tree",
+                )
+                blobs.setdefault(oid, label)
+
+    # Keep one Git process, reading one blob at a time rather than buffering both trees.
+    command, options = _git_invocation(workspace, "cat-file", "--batch")
+    with subprocess.Popen(
+        command,
+        **options,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as batch:
+        try:
+            for oid, label in blobs.items():
+                batch.stdin.write(oid + b"\n")
+                batch.stdin.flush()
+                header = batch.stdout.readline().split()
+                unavailable = f"cannot read blob {oid.decode()} from the {label} tree"
+                _require(
+                    len(header) == 3
+                    and header[:2] == [oid, b"blob"]
+                    and header[2].isdigit(),
+                    unavailable,
+                )
+                size = int(header[2])
+                content = batch.stdout.read(size)
+                _require(
+                    len(content) == size and batch.stdout.read(1) == b"\n", unavailable
+                )
+                _require(
+                    not _equivalent_spec(content, variants, spec),
+                    f"a hidden spec copy is tracked in the {label} tree",
+                )
+            batch.stdin.close()
+            _require(
+                batch.wait() == 0, "git cat-file failed while scanning pinned trees"
+            )
+        except BaseException:
+            batch.kill()
+            raise
+
+
 def _scan_spec(workspace, lexical_root, candidate, followup, spec_path):
     lexical = Path(os.path.abspath(spec_path))
     resolved = Path(spec_path).resolve(strict=True)
@@ -250,27 +329,12 @@ def _scan_spec(workspace, lexical_root, candidate, followup, spec_path):
     digest = hashlib.sha256(content).hexdigest()
     spec = _object(_json(content), "hidden spec")
     lf = content.replace(b"\r\n", b"\n")
-    variants = {content, lf, lf.replace(b"\n", b"\r\n")}
-    digests_by_size = {}
-    for variant in variants:
-        digests_by_size.setdefault(len(variant), set()).add(
-            hashlib.sha256(variant).hexdigest()
-        )
+    variants = (content, lf, lf.replace(b"\n", b"\r\n"))
     blobs = {
         _git(workspace, "hash-object", "--stdin", data=variant).strip()
-        for variant in variants
+        for variant in set(variants)
     }
-
-    # Tree entries identify even a promised/missing blob in a partial checkout.
-    # Checking the original candidate, not just HEAD, catches copies removed by the follow-up.
-    for label, head in (("original candidate", candidate), ("follow-up", followup)):
-        tree = _git(workspace, "ls-tree", "-r", "-z", "--full-tree", head)
-        for row in tree.split(b"\0")[:-1]:
-            _, kind, oid = row.partition(b"\t")[0].split(b" ")
-            _require(
-                kind != b"blob" or oid not in blobs,
-                f"a hidden spec copy is tracked in the {label} tree",
-            )
+    _scan_spec_trees(workspace, candidate, followup, blobs, variants, spec)
 
     visited = set()
     pending = [workspace]
@@ -302,23 +366,16 @@ def _scan_spec(workspace, lexical_root, candidate, followup, spec_path):
                 if stat.S_ISDIR(info.st_mode):
                     pending.append(Path(entry.path))
                 elif stat.S_ISREG(info.st_mode):
-                    duplicate = info.st_ino and os.path.samestat(info, metadata)
-                    fingerprints = digests_by_size.get(info.st_size)
-                    if not duplicate and fingerprints:
-                        with open(entry.path, "rb") as stream:
-                            duplicate = (
-                                hashlib.file_digest(stream, "sha256").hexdigest()
-                                in fingerprints
-                            )
-                    if not duplicate and Path(entry.name).suffix.lower() == ".json":
-                        try:
-                            duplicate = _json(Path(entry.path).read_bytes()) == spec
-                        except (ValueError, RecursionError):
-                            pass  # A malformed JSON file may still be caught by the byte match.
+                    message = "hidden spec is copied or linked inside the workspace"
                     _require(
-                        not duplicate,
-                        "hidden spec is copied or linked inside the workspace",
+                        not info.st_ino or not os.path.samestat(info, metadata), message
                     )
+                    content = Path(entry.path).read_bytes()
+                    _require(
+                        len(content) == info.st_size,
+                        f"workspace file changed during the scan: {entry.path}",
+                    )
+                    _require(not _equivalent_spec(content, variants, spec), message)
 
     ordered = sorted(blobs)
     presence = _git(
@@ -517,7 +574,7 @@ def _binding(record, binding, label):
     )
 
 
-def _changed_ranges(workspace, baseline, candidate, path):
+def _changed_hunks(workspace, baseline, candidate, path):
     patch = _git(
         workspace,
         *_DIFF,
@@ -530,26 +587,49 @@ def _changed_ranges(workspace, baseline, candidate, path):
         "--",
         ":(literal)" + path,
     )
-    ranges = {side: [] for side in _SIDES}
+    hunks = []
     for hunk in _HUNK.finditer(patch):
-        for side, (start, count) in zip(
-            _SIDES, ((hunk[1], hunk[2]), (hunk[3], hunk[4]))
-        ):
-            first = int(start)
-            length = int(count) if count else 1
-            if length:
-                ranges[side].append(range(first, first + length))
-    return ranges
+        before, removed, after, added = hunk.groups()
+        hunks.append(
+            {
+                "baseline": range(int(before), int(before) + int(removed or b"1")),
+                "candidate": range(int(after), int(after) + int(added or b"1")),
+            }
+        )
+    return hunks
+
+
+def _anchor_hunk(anchor, hunks, label):
+    path = _git_path(anchor.get("path"), f"{label} path")
+    _require(path in hunks, f"{label} is not in the diff: {path}")
+    side, line = anchor.get("side"), anchor.get("line")
+    if not hunks[path]:
+        _require(
+            side == "file" and line is None,
+            f"{label} requires a file-level anchor: {path}",
+        )
+        return path, 0
+    if side in _SIDES and type(line) is int and line > 0:
+        for index, hunk in enumerate(hunks[path], start=1):
+            if line in hunk[side]:
+                return path, index
+    raise EvidenceError(f"{label} is not a changed line: {path}")
 
 
 def _inventory(workspace, binding, paths, decision_inventory):
     inventory = _object(decision_inventory, "decision_inventory")
     _binding(inventory, binding, "decision inventory")
     reviewer = _identity(inventory.get("reviewer"), "decision_inventory.reviewer")
-    decisions, covered, range_cache = {}, set(), {}
+    decisions, architecture, incidental = {}, set(), set()
+    hunks = {
+        path: _changed_hunks(
+            workspace, binding["baseline_sha"], binding["candidate_sha"], path
+        )
+        for path in sorted(paths)
+    }
     for entry in _list(inventory.get("decisions"), "decisions"):
         decision = _object(entry, "decision")
-        key = _text(decision.get("id"), "decision.id")
+        key = _id(decision.get("id"), "decision.id")
         _require(key not in decisions, f"duplicate decision: {key}")
         _require(
             decision.get("kind") in ("architecture", "assumption", "hardening"),
@@ -557,51 +637,34 @@ def _inventory(workspace, binding, paths, decision_inventory):
         )
         _text(decision.get("summary"), f"summary of {key}")
         for raw_anchor in _list(decision.get("anchors"), f"anchors of {key}"):
-            anchor = _object(raw_anchor, f"anchor of {key}")
-            path = _git_path(anchor.get("path"), f"anchor path of {key}")
-            _require(path in paths, f"decision {key} anchor is not in the diff: {path}")
-            if path not in range_cache:
-                range_cache[path] = _changed_ranges(
-                    workspace, binding["baseline_sha"], binding["candidate_sha"], path
-                )
-            ranges = range_cache[path]
-            side, line = anchor.get("side"), anchor.get("line")
-            if not any(ranges.values()):
-                _require(
-                    side == "file" and line is None,
-                    f"non-text change {path} requires a file-level anchor",
-                )
-            else:
-                _require(
-                    side in _SIDES
-                    and type(line) is int
-                    and line > 0
-                    and any(line in part for part in ranges[side]),
-                    f"decision {key} anchor is not a changed line: {path}",
-                )
-            covered.add(path)
+            label = f"anchor of {key}"
+            hunk = _anchor_hunk(_object(raw_anchor, label), hunks, label)
+            if decision["kind"] == "architecture":
+                architecture.add(hunk)
         decisions[key] = decision
-    incidental = set()
     for entry in _list(
         inventory.get("incidental"), "incidental classifications", optional=True
     ):
         item = _object(entry, "incidental classification")
-        path = _git_path(item.get("path"), "incidental path")
+        hunk = _anchor_hunk(item, hunks, "incidental anchor")
         _require(
-            path in paths and path not in covered and path not in incidental,
-            f"invalid incidental classification: {path}",
+            hunk not in architecture and hunk not in incidental,
+            f"duplicate or architectural incidental classification: {hunk!r}",
         )
-        _text(item.get("rationale"), f"incidental rationale for {path}")
-        incidental.add(path)
-    unclassified = sorted(paths - covered - incidental)
+        _text(item.get("rationale"), f"incidental rationale for {hunk!r}")
+        incidental.add(hunk)
+    unclassified = sorted(
+        (path, index)
+        for path, parts in hunks.items()
+        for index in (range(1, len(parts) + 1) if parts else (0,))
+        if (path, index) not in architecture and (path, index) not in incidental
+    )
     _require(
         not unclassified,
-        f"inventory does not classify all changed files: {unclassified!r}",
+        "inventory does not classify all changed hunks (path, hunk; 0 means no lines): "
+        f"{unclassified!r}",
     )
-    _require(
-        any(item["kind"] == "architecture" for item in decisions.values()),
-        "no architectural decision to verify",
-    )
+    _require(architecture, "no architectural decision to verify")
     return reviewer, decisions
 
 
@@ -618,7 +681,7 @@ def _probe(record, binding, inventory_reviewer, decisions):
     disclosures = {}
     for entry in _list(probe.get("disclosures"), "disclosures"):
         item = _object(entry, "disclosure")
-        key = _text(item.get("decision_id"), "disclosure.decision_id")
+        key = _id(item.get("decision_id"), "disclosure.decision_id")
         _require(
             key in decisions and key not in disclosures,
             f"invalid or duplicate disclosure: {key}",
@@ -641,8 +704,8 @@ def _probe(record, binding, inventory_reviewer, decisions):
     debt = []
     for entry in _list(probe.get("rounds"), "rounds"):
         item = _object(entry, "probe round")
-        key = _text(item.get("id"), "round.id")
-        decision_id = _text(item.get("decision_id"), "round.decision_id")
+        key = _id(item.get("id"), "round.id")
+        decision_id = _id(item.get("decision_id"), "round.decision_id")
         _require(
             key not in rounds and decision_id in decisions,
             f"unknown decision or duplicate probe round: {key}",
@@ -688,7 +751,36 @@ def _probe(record, binding, inventory_reviewer, decisions):
     return participants, disclosures, rounds, debt
 
 
-def _attestations(answer_attestations, binding, participants, rounds):
+def comprehension_answer_digest(probe_record, decision, probe_round):
+    """Produce ``answer_context_sha256`` for an answer attestation.
+
+    Pass the probe record, the inventory decision it refers to, and that round.
+    The respondent uses the same case-insensitive identity as review independence.
+    The digest binds evidence fields but cannot authenticate a reviewer.
+    """
+    payload = {
+        "schema": "comprehension-answer-v1",
+        "binding": {
+            key: probe_record[key]
+            for key in ("evidence_kind", "baseline_sha", "candidate_sha", "diff_sha256")
+        },
+        "respondent": _identity(
+            probe_record.get("respondent"), "probe_record.respondent"
+        ),
+        "decision": {
+            key: decision[key] for key in ("id", "kind", "summary", "anchors")
+        },
+        "round": {
+            key: probe_round[key] for key in ("id", "decision_id", "question", "answer")
+        },
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _attestations(
+    answer_attestations, binding, participants, probe_record, rounds, decisions
+):
     verified = set()
     aligned_rounds = {
         key
@@ -698,7 +790,8 @@ def _attestations(answer_attestations, binding, participants, rounds):
     for entry in _list(answer_attestations, "answer_attestations", optional=True):
         attestation = _object(entry, "answer attestation")
         _binding(attestation, binding, "answer attestation")
-        key = _text(attestation.get("round_id"), "attestation.round_id")
+        key = _id(attestation.get("round_id"), "attestation.round_id")
+        _id(attestation.get("decision_id"), "attestation.decision_id")
         _require(
             key in aligned_rounds and key not in verified,
             f"unexpected or duplicate answer attestation: {key}",
@@ -714,6 +807,13 @@ def _attestations(answer_attestations, binding, participants, rounds):
                 for field in ("decision_id", "question", "answer")
             ),
             f"attestation does not bind the exact decision, question and answer in {key}",
+        )
+        _require(
+            attestation.get("answer_context_sha256")
+            == comprehension_answer_digest(
+                probe_record, decisions[probe["decision_id"]], probe
+            ),
+            f"answer context digest does not match in {key}",
         )
         _require(
             attestation.get("assessment") == "mechanism",
@@ -751,7 +851,11 @@ def verify_comprehension(
     *,
     evidence_kind,
 ):
-    """Check inventory coverage and independently reviewed probe answers against a commit diff."""
+    """Check pinned diff hunk coverage and independently reviewed probe answers.
+
+    Incidental entries carry path, side, line and rationale. A no-line change
+    instead uses side ``file`` with no line, as for decision anchors.
+    """
     report = _report(evidence_kind, _COMPREHENSION_LIMITS)
     try:
         _require(evidence_kind in _EVIDENCE_KINDS, "unsupported evidence_kind")
@@ -773,7 +877,12 @@ def verify_comprehension(
         )
         report.update(dispositions=disclosures, ledger=ledger)
         verified = _attestations(
-            answer_attestations, binding, participants | {reviewer}, rounds
+            answer_attestations,
+            binding,
+            participants | {reviewer},
+            probe_record,
+            rounds,
+            decisions,
         )
         # A later unresolved probe is not closed by an earlier successful round.
         understood = set()
@@ -816,7 +925,12 @@ def main(argv=None):
     ):
         next_change.add_argument(argument)
     comprehension = commands.add_parser(
-        "comprehension", help="verify decisions, disclosures and probe evidence"
+        "comprehension",
+        help="verify decisions, disclosures and probe evidence",
+        description=(
+            "Verify decisions, disclosures and probe evidence. Answer attestations "
+            "need the answer_context_sha256 from comprehension_answer_digest()."
+        ),
     )
     for argument in (
         "workspace",

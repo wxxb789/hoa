@@ -1,11 +1,13 @@
 """Offline advisory scoring of the frozen 20×20 public challenge trial."""
 
 import hashlib
+import json
 import math
 import re
 from sys import float_info
 from urllib.parse import SplitResult, unquote, urlsplit
 
+_TRIAL_ID = "challenge-20x20-real-trial"
 _EVIDENCE_KIND = "measured_public_pinned"
 _PER_CATEGORY = 20
 _MIN_DETECTED = 14
@@ -36,6 +38,20 @@ _CASE_FIELDS = {
 _CHANGE_FIELDS = {"candidate_commit", "patch_sha256"}
 _CATEGORY_FIELDS = {"reviewer", "justification", "source"}
 _RESULT_FIELDS = {"case_id", "change_sha256", "assessor", "status", "elapsed_seconds"}
+_PROVENANCE_FIELDS = {
+    "id",
+    "repository",
+    "base_commit",
+    "candidate_commit",
+    "receipt_sha256",
+}
+_PLACEHOLDERS = {
+    "example",
+    "example-org",
+    "example-user",
+    "eval-fixture",
+    "synthetic-fixture",
+}
 
 
 def _text(value: object, name: str) -> str:
@@ -195,12 +211,94 @@ def _result(case: dict, case_id: str, digest: str) -> tuple[str, float]:
     return status, float(elapsed)
 
 
-def score_challenge(cases: list[dict]) -> dict:
-    """Score submitted public-pinned evidence; raise ValueError on invalid input.
+def _json_digest(value: object) -> str:
+    try:
+        encoded = json.dumps(
+            value, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            "provenance and receipts must be canonicalizable JSON"
+        ) from error
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _verify_provenance(
+    cases: list[dict], manifest: dict | None, trusted_sha256: str | None
+) -> str:
+    if manifest is None or trusted_sha256 is None:
+        raise ValueError(
+            "challenge requires an independent frozen provenance manifest and trusted SHA-256"
+        )
+    if (
+        not isinstance(manifest, dict)
+        or manifest.keys() != {"trial_id", "cases"}
+        or manifest["trial_id"] != _TRIAL_ID
+        or not isinstance(manifest["cases"], list)
+        or len(manifest["cases"]) != len(cases)
+    ):
+        raise ValueError("invalid frozen challenge provenance manifest")
+    if (manifest_digest := _json_digest(manifest)) != trusted_sha256:
+        raise ValueError(
+            "frozen provenance manifest does not match its trusted SHA-256"
+        )
+
+    remaining = {case["id"]: case for case in cases}
+    heads = set()
+    for pin in manifest["cases"]:
+        if not isinstance(pin, dict) or not isinstance(pin.get("id"), str):
+            raise ValueError("invalid case in frozen provenance manifest")
+        case_id = pin["id"]
+        case = remaining.pop(case_id, None)
+        if case is None:
+            raise ValueError(
+                f"duplicate or unknown case in frozen provenance: {case_id}"
+            )
+        fields = _PROVENANCE_FIELDS
+        if "patch_sha256" in case:
+            fields = fields | {"patch_sha256"}
+        if pin.keys() != fields:
+            raise ValueError(f"{case_id}: invalid frozen provenance fields")
+        repo = _repository(pin["repository"])
+        if _PLACEHOLDERS.intersection(repo.path.casefold().split("/")):
+            raise ValueError(
+                f"{case_id}: frozen provenance must identify a non-placeholder public repository"
+            )
+        head = _text(pin["candidate_commit"], "frozen candidate_commit")
+        base = case["base_commit"]
+        if (
+            pin["repository"] != case["repository"]
+            or pin["base_commit"] != base
+            or not _object_id(head)
+            or len(head) != len(base)
+            or head == base
+            or ("candidate_commit" in case and head != case["candidate_commit"])
+            or pin.get("patch_sha256") != case.get("patch_sha256")
+        ):
+            raise ValueError(
+                f"{case_id}: receipt does not match the frozen repository and change pins"
+            )
+        if head in heads:
+            raise ValueError(f"{case_id}: replayed head in frozen provenance")
+        heads.add(head)
+        _locator(case["source"], repo, candidate_commit=head)
+        if pin["receipt_sha256"] != _json_digest(case):
+            raise ValueError(f"{case_id}: receipt does not match its frozen SHA-256")
+    return manifest_digest
+
+
+def score_challenge(
+    cases: list[dict],
+    *,
+    provenance_manifest: dict | None = None,
+    provenance_sha256: str | None = None,
+) -> dict:
+    """Score public-pinned evidence only against independently trusted provenance.
 
     The input schema and collection protocol are in trial_specs/challenge-20x20-real-trial.json.
-    This function checks the receipt structure offline, not live repository existence, public
-    visibility, or the truth of the underlying measurements. No outcome authorizes blocking.
+    Take provenance_sha256 from the independent verifier, never from the submitted trial bundle
+    or from hashing an unchecked manifest. The verifier checks actual public repositories and
+    pins; this offline scorer binds the receipts to that attestation. No outcome authorizes blocking.
     """
     if not isinstance(cases, list):
         raise ValueError("challenge input must be a list of cases")
@@ -269,13 +367,17 @@ def score_challenge(cases: list[dict]) -> dict:
         raise ValueError(
             "challenge requires exactly 20 real weakening and 20 legitimate test changes"
         )
+    provenance_digest = _verify_provenance(
+        cases, provenance_manifest, provenance_sha256
+    )
     times.sort()
     lower, upper = times[_PER_CATEGORY - 1], times[_PER_CATEGORY]
     middle_sum = lower + upper
     median_seconds = lower / 2 + upper / 2 if math.isinf(middle_sum) else middle_sum / 2
     return {
         "evidence_kind": _EVIDENCE_KIND,
-        "provenance_validation": "offline_structure_only",
+        "provenance_validation": "frozen_manifest_bound",
+        "provenance_sha256": provenance_digest,
         "feasibility": "advisory",
         "causal_claims_allowed": False,
         "case_counts": counts,

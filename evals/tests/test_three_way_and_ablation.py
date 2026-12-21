@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
-import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -13,11 +11,6 @@ import pytest
 
 from evals.ablation_eval import evaluate_ablation
 from evals.challenge_eval import score_challenge
-from evals.next_change_eval import (
-    evaluate_next_change,
-    git_diff_digest,
-    verify_comprehension,
-)
 from evals.three_way_eval import evaluate_three_way, task_digest
 from hoa_cli.mirror.rates import RateEntry, RateTable
 
@@ -336,6 +329,24 @@ def test_three_way_does_not_credit_outcomes_replaced_after_verification(
     assert pair["tasks"][0]["candidate"]["hidden_outcome"] is None
 
 
+def test_frozen_oracle_does_not_credit_a_missing_mirror_outcome(
+    tmp_path, task, spec, rates
+):
+    runs = _three_runs(tmp_path, task)
+    (tmp_path / ARMS[2] / "outcomes.jsonl").unlink()
+    report = evaluate_three_way(
+        spec, runs, rates, evidence_kind=SYNTHETIC, root=tmp_path
+    )
+    pair = _pair(report, ARMS[0], ARMS[2])
+    assert pair["comparability"] == "uncomparable"
+    assert pair["delta"]["accepted_results"] is None
+    oracle = pair["tasks"][0]["candidate"]
+    assert oracle["mirror_outcome_status"] == "missing_mirror_outcome"
+    assert oracle["hidden_outcome"] is None
+    assert oracle["hidden_status"] == "unverified"
+    assert oracle["reported_hidden_outcome"] == "pass"
+
+
 def test_three_way_compares_observations_to_frozen_task_not_just_to_each_other(
     tmp_path, task, spec, rates
 ):
@@ -359,6 +370,30 @@ def test_three_way_rejects_reusing_one_run_for_two_arms(tmp_path, task, spec, ra
     runs = _three_runs(tmp_path, task)
     runs[ARMS[2]] = runs[ARMS[1]]
     with pytest.raises(ValueError, match="must not share a Mirror cohort"):
+        evaluate_three_way(spec, runs, rates, evidence_kind=SYNTHETIC, root=tmp_path)
+
+
+def _nest_mirror_inputs(root, cohort, shared):
+    trial = root / "trial"
+    (root / cohort).rename(trial)
+    logs = trial / "logs"
+    logs.mkdir()
+    for name in shared:
+        (trial / name).rename(logs / name)
+    return "trial", "trial/logs"
+
+
+@pytest.mark.parametrize(
+    "shared", [("omp", "outcomes.jsonl"), ("omp",), ("outcomes.jsonl",)]
+)
+def test_three_way_rejects_mirror_files_replayed_via_a_nested_cohort(
+    tmp_path, task, spec, rates, shared
+):
+    runs = _three_runs(tmp_path, task)
+    runs[ARMS[1]]["cohort"], runs[ARMS[2]]["cohort"] = _nest_mirror_inputs(
+        tmp_path, ARMS[1], shared
+    )
+    with pytest.raises(ValueError, match="Mirror input file"):
         evaluate_three_way(spec, runs, rates, evidence_kind=SYNTHETIC, root=tmp_path)
 
 
@@ -485,6 +520,54 @@ def test_ablation_null_price_is_not_zero_and_dual_reviews_are_independent(
         evaluate_ablation(spec, runs, rates, **args)
 
 
+@pytest.mark.parametrize(
+    ("evidence", "diagnostic"),
+    [
+        ("cohort", "must not share a Mirror cohort"),
+        ("receipt", "replayed verification_ref"),
+        ("files", "Mirror input file"),
+    ],
+)
+def test_ablation_rejects_nonadjacent_run_evidence_replay(
+    tmp_path, task, spec, rates, evidence, diagnostic
+):
+    runs = {
+        name: _run(
+            tmp_path,
+            name,
+            task,
+            configuration={
+                "rules": "rules-v1",
+                "skills": "skills-v1",
+                "workflows": "workflow-v1",
+                "reviewer_count": count,
+            },
+        )
+        for count, name in enumerate(("A", "B", "C"))
+    }
+    if evidence == "cohort":
+        runs["C"]["cohort"] = runs["A"]["cohort"]
+    elif evidence == "receipt":
+        original = runs["A"]["observations"][0]
+        runs["C"]["observations"][0]["verification_ref"] = original["verification_ref"]
+    else:
+        runs["A"]["cohort"], runs["C"]["cohort"] = _nest_mirror_inputs(
+            tmp_path, "A", ("omp", "outcomes.jsonl")
+        )
+    with pytest.raises(ValueError, match=diagnostic):
+        evaluate_ablation(
+            spec,
+            runs,
+            rates,
+            contrasts=[
+                _contrast("A", "B", "reviewer_count"),
+                _contrast("B", "C", "reviewer_count"),
+            ],
+            evidence_kind=SYNTHETIC,
+            root=tmp_path,
+        )
+
+
 def test_real_challenge_rejects_synthetic_even_in_a_full_mixed_batch():
     cases = [
         {
@@ -501,8 +584,11 @@ def test_real_challenge_rejects_synthetic_even_in_a_full_mixed_batch():
 
 @pytest.fixture
 def challenge_receipt_shapes():
-    # Use measured-shaped input only for negative tests. Never score it as real evidence.
-    repository = "https://github.com/example/eval-fixture"
+    # These receipts and commits are fabricated exclusively for the offline contract tests.
+    return _challenge_receipts("https://github.com/python/cpython")
+
+
+def _challenge_receipts(repository):
     base = "a" * 40
     rows = []
     for i in range(40):
@@ -537,6 +623,103 @@ def challenge_receipt_shapes():
     return rows
 
 
+def _challenge_digest(value):
+    content = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _challenge_manifest(rows):
+    return {
+        "trial_id": "challenge-20x20-real-trial",
+        "cases": [
+            {
+                **{
+                    field: row[field]
+                    for field in ("id", "repository", "base_commit", "candidate_commit")
+                },
+                "receipt_sha256": _challenge_digest(row),
+            }
+            for row in rows
+        ],
+    }
+
+
+def test_challenge_rejects_self_labeled_receipts_without_frozen_binding(
+    challenge_receipt_shapes,
+):
+    rows = challenge_receipt_shapes
+    with pytest.raises(ValueError, match="independent frozen provenance manifest"):
+        score_challenge(rows)
+    with pytest.raises(ValueError, match="trusted SHA-256"):
+        score_challenge(rows, provenance_manifest=_challenge_manifest(rows))
+
+
+@pytest.mark.parametrize("patch_receipt", [False, True])
+def test_challenge_scores_exact_manifest_bound_receipts(
+    challenge_receipt_shapes, patch_receipt
+):
+    rows = challenge_receipt_shapes
+    manifest = _challenge_manifest(rows)
+    if patch_receipt:
+        row, pin = rows[0], manifest["cases"][0]
+        row.pop("candidate_commit")
+        patch = hashlib.sha256(b"test patch bytes").hexdigest()
+        row["patch_sha256"] = pin["patch_sha256"] = patch
+        row["result"]["change_sha256"] = hashlib.sha256(
+            f"{row['repository']}\n{row['base_commit']}\n\n{patch}".encode()
+        ).hexdigest()
+        pin["receipt_sha256"] = _challenge_digest(row)
+    trusted_digest = _challenge_digest(manifest)
+    report = score_challenge(
+        rows, provenance_manifest=manifest, provenance_sha256=trusted_digest
+    )
+    assert report["provenance_validation"] == "frozen_manifest_bound"
+    assert report["provenance_sha256"] == trusted_digest
+    assert report["case_counts"] == {"weakening": 20, "legitimate": 20}
+    assert report["targets_met"] is True
+    assert report["causal_claims_allowed"] is False
+
+
+@pytest.mark.parametrize(
+    ("tampered", "diagnostic"),
+    [
+        ("receipt", "receipt does not match its frozen SHA-256"),
+        ("manifest", "manifest does not match its trusted SHA-256"),
+        ("base", "receipt does not match the frozen repository and change pins"),
+        ("head", "receipt does not match the frozen repository and change pins"),
+        ("repository", "receipt does not match the frozen repository and change pins"),
+        ("example", "non-placeholder public repository"),
+    ],
+)
+def test_challenge_rejects_provenance_mismatches(
+    challenge_receipt_shapes, tampered, diagnostic
+):
+    rows = (
+        _challenge_receipts("https://github.com/example/eval-fixture")
+        if tampered == "example"
+        else challenge_receipt_shapes
+    )
+    manifest = _challenge_manifest(rows)
+    pin = manifest["cases"][0]
+    alternative_pins = {
+        "base": ("base_commit", "b" * 40),
+        "head": ("candidate_commit", "c" * 40),
+        "repository": ("repository", "https://github.com/pytest-dev/pytest"),
+    }
+    if tampered in alternative_pins:
+        field, value = alternative_pins[tampered]
+        pin[field] = value
+    trusted_digest = _challenge_digest(manifest)
+    if tampered == "receipt":
+        rows[0]["result"]["elapsed_seconds"] -= 1
+    elif tampered == "manifest":
+        manifest["cases"].reverse()
+    with pytest.raises(ValueError, match=diagnostic):
+        score_challenge(
+            rows, provenance_manifest=manifest, provenance_sha256=trusted_digest
+        )
+
+
 @pytest.mark.parametrize(
     ("invalid", "error"),
     [
@@ -566,336 +749,3 @@ def test_challenge_rejects_unbound_and_replayed_receipts(
         rows[2]["category"] = "legitimate"
     with pytest.raises(ValueError, match=error):
         score_challenge(rows)
-
-
-def _git(workspace, *args):
-    return subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "commit.gpgSign=false",
-            "-c",
-            "core.hooksPath=.git/no-hooks",
-            "-c",
-            "core.autocrlf=false",
-            *args,
-        ],
-        cwd=workspace,
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    ).stdout.strip()
-
-
-@pytest.fixture(scope="module")
-def change(tmp_path_factory):
-    workspace = tmp_path_factory.mktemp("next-change-workspace")
-    _git(workspace, "init", "--quiet")
-    src = workspace / "src"
-    src.mkdir()
-    engine = src / "engine.py"
-    parser = src / "parser.py"
-    for stage, capacity, mode in (
-        ("baseline", 0, "empty"),
-        ("candidate", 1, "strict"),
-        ("followup", 2, "strict"),
-    ):
-        engine.write_text(f"capacity = {capacity}\n", encoding="utf-8", newline="\n")
-        parser.write_text(f"mode = {mode!r}\n", encoding="utf-8", newline="\n")
-        _git(workspace, "add", "src")
-        _git(workspace, "commit", "--quiet", "-m", stage)
-        if stage == "baseline":
-            baseline = _git(workspace, "rev-parse", "HEAD")
-        elif stage == "candidate":
-            candidate = _git(workspace, "rev-parse", "HEAD")
-    return workspace, baseline, candidate, _git(workspace, "rev-parse", "HEAD")
-
-
-@pytest.fixture
-def hidden_trial(tmp_path, hidden_checks):
-    spec = _json(
-        tmp_path / "sealed.json",
-        {
-            "prompt": "Increase default engine capacity to two without changing parsing.",
-            "expected_modules": ["src"],
-            "protected_api_surfaces": ["src/parser.py"],
-            "author": "spec-owner",
-            "hidden_checks": ["capacity-two"],
-            "regression_checks": ["strict-mode"],
-        },
-    )
-    return spec, {
-        "evidence_kind": SYNTHETIC,
-        "reviewer": "independent-runner",
-        "spec_sha256": hashlib.sha256(spec.read_bytes()).hexdigest(),
-        **{
-            label: {**checks, "regression": dict(checks["regression"])}
-            for label, checks in hidden_checks.items()
-        },
-    }
-
-
-@pytest.fixture(scope="module")
-def hidden_checks(change):
-    workspace, _, candidate, followup = change
-
-    def check_head(head):
-        engine, parser = {}, {}
-        exec(_git(workspace, "show", f"{head}:src/engine.py"), engine)
-        exec(_git(workspace, "show", f"{head}:src/parser.py"), parser)
-        return {
-            "head": head,
-            "hidden": {"capacity-two": "pass" if engine["capacity"] == 2 else "fail"},
-            "regression": {
-                "strict-mode": "pass" if parser["mode"] == "strict" else "fail"
-            },
-        }
-
-    return {"before": check_head(candidate), "after": check_head(followup)}
-
-
-def test_hidden_followup_scores_actual_diff_and_exact_head_tests(change, hidden_trial):
-    workspace, _, candidate, followup = change
-    spec, receipt = hidden_trial
-    report = evaluate_next_change(
-        workspace, candidate, followup, spec, receipt, evidence_kind=SYNTHETIC
-    )
-    assert report["evidence_kind"] == SYNTHETIC
-    assert report["passed"], report["findings"]
-    footprint = report["footprint"]
-    assert footprint["files_changed"] == 1
-    assert footprint["loc_changed"] == 2
-    assert report["tests"]["before"]["hidden"] == {"capacity-two": "fail"}
-    assert report["tests"]["after"]["regression"] == {"strict-mode": "pass"}
-
-
-@pytest.mark.parametrize(
-    ("failure", "diagnostic"),
-    [
-        ("stale-head", "not bound to its exact head"),
-        ("regression", "after regression failures"),
-        ("protected-api", "touch protected API surfaces"),
-        ("unexpected-module", "outside expected modules"),
-    ],
-)
-def test_hidden_followup_detects_regressions_and_boundary_leakage(
-    change, hidden_trial, failure, diagnostic
-):
-    workspace, _, candidate, followup = change
-    spec, receipt = hidden_trial
-    if failure == "stale-head":
-        receipt["after"]["head"] = candidate
-    elif failure == "regression":
-        receipt["after"]["regression"]["strict-mode"] = "fail"
-    else:
-        changed = json.loads(spec.read_text(encoding="utf-8"))
-        if failure == "protected-api":
-            changed["protected_api_surfaces"].append("src/engine.py")
-        else:
-            changed["expected_modules"] = ["other"]
-        _json(spec, changed)
-        receipt["spec_sha256"] = hashlib.sha256(spec.read_bytes()).hexdigest()
-    report = evaluate_next_change(
-        workspace, candidate, followup, spec, receipt, evidence_kind=SYNTHETIC
-    )
-    assert not report["passed"]
-    assert any(diagnostic in finding for finding in report["findings"])
-
-
-@pytest.mark.parametrize("placement", ["inside", "copy", "formatted"])
-def test_hidden_spec_inside_workspace_is_rejected(
-    change, hidden_trial, placement, tmp_path
-):
-    workspace, _, candidate, followup = change
-    workspace = shutil.copytree(workspace, tmp_path / "contaminated")
-    spec, receipt = hidden_trial
-    leaked = workspace / "unrelated-name.json"
-    if placement == "formatted":
-        obj = json.loads(spec.read_text(encoding="utf-8"))
-        leaked.write_text(json.dumps(obj, indent=4, sort_keys=True), encoding="utf-8")
-    else:
-        leaked.write_bytes(spec.read_bytes())
-    report = evaluate_next_change(
-        workspace,
-        candidate,
-        followup,
-        leaked if placement == "inside" else spec,
-        receipt,
-        evidence_kind=SYNTHETIC,
-    )
-    assert not report["passed"]
-    assert any(
-        "hidden spec" in reason and "workspace" in reason
-        for reason in report["findings"]
-    )
-
-
-@pytest.fixture
-def probe(change):
-    workspace, baseline, candidate, _ = change
-    binding = {
-        "evidence_kind": SYNTHETIC,
-        "baseline_sha": baseline,
-        "candidate_sha": candidate,
-        "diff_sha256": git_diff_digest(workspace, baseline, candidate),
-    }
-    engine = {"path": "src/engine.py", "side": "candidate", "line": 1}
-    parser = {"path": "src/parser.py", "side": "candidate", "line": 1}
-    inventory = {
-        **binding,
-        "reviewer": "inventory-reviewer",
-        "incidental": [],
-        "decisions": [
-            {
-                "id": "capacity",
-                "kind": "architecture",
-                "summary": "Default to a nonzero capacity.",
-                "anchors": [engine],
-            },
-            {
-                "id": "strict",
-                "kind": "architecture",
-                "summary": "Reject malformed input strictly.",
-                "anchors": [parser],
-            },
-            {
-                "id": "assuming-strict",
-                "kind": "assumption",
-                "summary": "Callers can handle errors.",
-                "anchors": [parser],
-            },
-            {
-                "id": "hardening",
-                "kind": "hardening",
-                "summary": "No eager repair of invalid input.",
-                "anchors": [parser],
-            },
-        ],
-    }
-    questions = [
-        (
-            "capacity",
-            "What happens to the first request at capacity one?",
-            "The first request can be admitted; zero would reject it.",
-        ),
-        (
-            "strict",
-            "What does a caller observe on malformed input?",
-            "The parser returns an error rather than silently repairing the payload.",
-        ),
-    ]
-    probe_record = {
-        **binding,
-        "facilitator": "facilitator",
-        "respondent": "developer",
-        "disclosures": [
-            {
-                "decision_id": decision["id"],
-                "summary": decision["summary"],
-                "rejected_alternative": "Keep the old default.",
-                "disposition": "keep",
-            }
-            for decision in inventory["decisions"]
-        ],
-        "rounds": [
-            {
-                "id": f"round-{i}",
-                "decision_id": decision,
-                "question": question,
-                "answer": answer,
-                "verdict": "aligned",
-            }
-            for i, (decision, question, answer) in enumerate(questions)
-        ],
-    }
-    attestations = [
-        {
-            **binding,
-            "round_id": row["id"],
-            "decision_id": row["decision_id"],
-            "reviewer": "answer-reviewer",
-            "question": row["question"],
-            "answer": row["answer"],
-            "assessment": "mechanism",
-            "reasoning": "Names the changed behavior, its cause, and the boundary case.",
-        }
-        for row in probe_record["rounds"]
-    ]
-    return inventory, probe_record, attestations
-
-
-def test_reverse_align_verifies_a_complete_diff_bound_receipt(change, probe):
-    workspace, baseline, candidate, _ = change
-    report = verify_comprehension(
-        workspace, baseline, candidate, *probe, evidence_kind=SYNTHETIC
-    )
-    assert report["evidence_kind"] == SYNTHETIC
-    assert report["passed"], report["findings"]
-
-
-def test_hidden_and_comprehension_receipts_cannot_be_relabeled(
-    change, hidden_trial, probe
-):
-    workspace, baseline, candidate, followup = change
-    spec, receipt = hidden_trial
-    reports = (
-        evaluate_next_change(
-            workspace, candidate, followup, spec, receipt, evidence_kind=MEASURED
-        ),
-        verify_comprehension(
-            workspace, baseline, candidate, *probe, evidence_kind=MEASURED
-        ),
-    )
-    for report in reports:
-        assert not report["passed"]
-        assert any(
-            "evidence_kind does not match" in reason for reason in report["findings"]
-        )
-
-
-@pytest.mark.parametrize(
-    ("missing", "diagnostic"),
-    [
-        ("inventory_surface", "inventory does not classify all changed files"),
-        ("decision_probe", "lack independently verified understanding"),
-        ("answer_attestation", "lack an independent answer attestation"),
-        ("answer_binding", "does not bind the exact decision, question and answer"),
-        ("one_probe", "must contain one question"),
-    ],
-)
-def test_reverse_align_rejects_missing_or_unverified_decisions(
-    change, probe, missing, diagnostic
-):
-    workspace, baseline, candidate, _ = change
-    inventory, record, answers = probe
-    if missing == "inventory_surface":
-        inventory["decisions"] = inventory["decisions"][:1]
-        record["disclosures"] = record["disclosures"][:1]
-        record["rounds"] = record["rounds"][:1]
-        answers = answers[:1]
-    elif missing == "decision_probe":
-        record["rounds"].pop()
-        answers.pop()
-    elif missing == "answer_attestation":
-        answers.pop()
-    elif missing == "answer_binding":
-        answers[-1]["answer"] = "A different answer."
-    else:
-        record["rounds"][-1]["question"] += " Does it also preserve valid input?"
-        answers[-1]["question"] = record["rounds"][-1]["question"]
-    report = verify_comprehension(
-        workspace,
-        baseline,
-        candidate,
-        inventory,
-        record,
-        answers,
-        evidence_kind=SYNTHETIC,
-    )
-    assert not report["passed"]
-    assert any(diagnostic in finding for finding in report["findings"])

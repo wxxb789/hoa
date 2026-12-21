@@ -29,10 +29,15 @@
     "rules": "All three thresholds are inclusive and must hold. Detection is blocked on weakening cases; false blocks are blocked on legitimate cases. Use the median over all 40 elapsed times."
   },
   "offline_api": {
-    "entry_point": "evals.challenge_eval.score_challenge(cases)",
-    "input": "Pass the parsed array of measured case records matching input_schema.",
+    "entry_point": "evals.challenge_eval.score_challenge(cases, provenance_manifest=manifest, provenance_sha256=trusted_sha256)",
+    "input": "Pass the parsed array of measured case records matching input_schema and the independent verifier's frozen provenance manifest and digest.",
     "invalid_input": "Raises ValueError. Reject synthetic_fixture evidence before checking the denominator or provenance.",
-    "validation_scope": "Checks structure, unique identities, change-result binding and measurement constraints without network access. It does not independently verify source availability, repository visibility, authentic reviewer identity or truth of the measurements; the collection protocol requires the trial operators to verify those facts."
+    "frozen_provenance": {
+      "authority": "A verifier independent of the receipt submitter checks that the frozen draw uses real, publicly retrievable repositories and exact base/head commits, and checks the final raw receipts against that draw. Publish the final manifest SHA-256 over a trusted channel separate from the submitted bundle. A digest supplied by the submitter or computed from an unchecked manifest is not a trust anchor.",
+      "manifest": "A JSON object with trial_id equal to challenge-20x20-real-trial and cases listing the exact drawn cases in the frozen order. Each item contains id, repository, base_commit, candidate_commit and receipt_sha256. For patch-digest receipts include patch_sha256 too, and pin the original historical head in candidate_commit.",
+      "digests": "For a receipt hash the entire case object (including result); for the manifest hash the entire manifest. Serialize with Python json.dumps(sort_keys=True, separators=(',', ':'), allow_nan=False), then SHA-256 the UTF-8 bytes, with no trailing newline."
+    },
+    "validation_scope": "Checks structure, unique identities, measurement constraints and exact frozen-manifest/receipt binding offline. The independently published manifest digest anchors public repository visibility and exact commit provenance; the scorer does not contact the forge or authenticate reviewer identities."
   },
   "input_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

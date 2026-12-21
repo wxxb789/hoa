@@ -22,11 +22,12 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Iterable, Iterator
 from itertools import combinations
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from hoa_cli.mirror.analyze import CohortInputs, discover_cohort
+from hoa_cli.mirror.analyze import CohortInputs, _claim_usage_files, discover_cohort
 from hoa_cli.mirror.compare import compare_cohorts
 from hoa_cli.mirror.rates import RateTable, load_rate_table
 
@@ -459,6 +460,8 @@ def _run_details(
         warnings.extend(observation["warnings"])
         mirror_task = rows.get(task_id, {})
         outcome = mirror_task.get("outcomes")
+        hidden_status = observation["hidden_status"]
+        hidden_outcome = observation["hidden_outcome"]
         if outcome is None:
             outcome_status = "missing_mirror_outcome"
             warnings.append(
@@ -471,10 +474,8 @@ def _run_details(
             )
         elif observation["verification_status"] != "exact_head":
             outcome_status = "unverified"
-            outcome = None
         elif observation["outcomes_sha256"] != artifact_digest:
             outcome_status = "unbound_mirror_outcome"
-            outcome = None
             warnings.append(
                 _warning(
                     "uncomparable",
@@ -483,24 +484,21 @@ def _run_details(
                     task_id,
                 )
             )
-        elif (
-            inputs.label == "frozen_oracle_exact_head"
-            and observation["hidden_status"] != "bound"
-        ):
+        elif inputs.label == "frozen_oracle_exact_head" and hidden_status != "bound":
             outcome_status = "unverified_frozen_oracle"
-            outcome = None
         else:
             outcome_status = "verified"
+        if outcome_status != "verified":
+            outcome = None
+            hidden_outcome = None
+            if hidden_status == "bound":
+                hidden_status = "unverified"
         outcomes_bound &= outcome is not None
         rework = mirror_task.get("roles", {}).get("rework")
         details[task_id] = {
             **{key: value for key, value in observation.items() if key != "warnings"},
-            **(
-                {"hidden_outcome": None, "hidden_status": "unverified"}
-                if outcome_status == "unbound_mirror_outcome"
-                and observation["hidden_status"] == "bound"
-                else {}
-            ),
+            "hidden_status": hidden_status,
+            "hidden_outcome": hidden_outcome,
             "mirror_outcome_status": outcome_status,
             "accepted": outcome["accepted"] if outcome is not None else None,
             "unique_defects_by_severity": outcome["unique_defects_by_severity"]
@@ -533,19 +531,29 @@ def _timing_deltas(baseline: list[dict], candidate: list[dict]) -> dict:
     return delta
 
 
-def compare_runs(
-    baseline: PreparedRun,
-    candidates: list[PreparedRun],
-    table: RateTable,
-    evidence_kind: str,
-) -> list[dict]:
-    """Return Mirror's pair deltas with explicit trial-integrity limits."""
-    cohorts, receipts = set(), set()
-    for inputs, observations in (baseline, *candidates):
-        cohort = inputs.fixture_paths[0].resolve()
-        if cohort in cohorts:
-            raise ValueError("compared runs must not share a Mirror cohort directory")
-        cohorts.add(cohort)
+def _mirror_input_paths(inputs: CohortInputs) -> Iterator[Path]:
+    for paths in (inputs.gdd_ledgers, inputs.outcomes_paths):
+        for path in paths:
+            yield path.expanduser().resolve()
+    for roots in _claim_usage_files(inputs).values():
+        for files in roots.values():
+            for _, realpath in files:
+                yield realpath
+
+
+def _validate_comparison_inputs(
+    runs: Iterable[PreparedRun], evidence_kind: str
+) -> None:
+    cohorts: dict[Path, int] = {}
+    files: dict[Path, int] = {}
+    receipts: set[str] = set()
+    for index, (inputs, observations) in enumerate(runs):
+        for path in inputs.fixture_paths:
+            cohort = path.expanduser().resolve()
+            if cohorts.setdefault(cohort, index) != index:
+                raise ValueError(
+                    "compared runs must not share a Mirror cohort directory"
+                )
         if any(
             row.get("evidence_kind") != evidence_kind for row in observations.values()
         ):
@@ -559,6 +567,30 @@ def compare_runs(
                         f"{inputs.label}/{task_id}: replayed verification_ref"
                     )
                 receipts.add(receipt)
+        for path in _mirror_input_paths(inputs):
+            if files.setdefault(path, index) != index:
+                raise ValueError(
+                    f"{inputs.label}: compared runs must not share a Mirror input file: {path}"
+                )
+
+
+def compare_runs(
+    baseline: PreparedRun,
+    candidates: list[PreparedRun],
+    table: RateTable,
+    evidence_kind: str,
+) -> list[dict]:
+    """Return Mirror's pair deltas with explicit trial-integrity limits."""
+    _validate_comparison_inputs((baseline, *candidates), evidence_kind)
+    return _compare_validated_runs(baseline, candidates, table, evidence_kind)
+
+
+def _compare_validated_runs(
+    baseline: PreparedRun,
+    candidates: list[PreparedRun],
+    table: RateTable,
+    evidence_kind: str,
+) -> list[dict]:
     mirror = compare_cohorts(
         baseline[0],
         [run[0] for run in candidates],
@@ -695,7 +727,9 @@ def evaluate_three_way(
         prepare_run(name, runs[name], tasks, evidence_kind, root) for name in ARMS
     ]
     comparisons = compare_runs(prepared[0], prepared[1:], table, evidence_kind)
-    comparisons.extend(compare_runs(prepared[1], prepared[2:], table, evidence_kind))
+    comparisons.extend(
+        _compare_validated_runs(prepared[1], prepared[2:], table, evidence_kind)
+    )
     return {
         "schema_version": "hoa.eval.three-way.v1",
         "evidence_kind": evidence_kind,

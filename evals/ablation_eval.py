@@ -18,7 +18,13 @@ from pathlib import Path
 
 from hoa_cli.mirror.rates import RateTable, load_rate_table
 
-from evals.three_way_eval import compare_runs, load_json_object, prepare_run, task_index
+from evals.three_way_eval import (
+    _compare_validated_runs,
+    _validate_comparison_inputs,
+    load_json_object,
+    prepare_run,
+    task_index,
+)
 
 FACTORS = ("rules", "skills", "workflows", "reviewer_count")
 
@@ -142,6 +148,7 @@ def evaluate_ablation(
     for name in dict.fromkeys(name for pair in pairs for name in pair):
         prepared[name] = prepare_run(name, runs[name], tasks, evidence_kind, root)
         configs[name] = _configuration(name, runs[name])
+    _validate_comparison_inputs(prepared.values(), evidence_kind)
 
     by_pair = {}
     for baseline, candidates in by_baseline.items():
@@ -150,7 +157,7 @@ def evaluate_ablation(
                 raise ValueError(
                     f"{baseline!r} to {candidate!r}: {factor} did not change"
                 )
-        comparisons = compare_runs(
+        comparisons = _compare_validated_runs(
             prepared[baseline],
             [prepared[name] for name in candidates],
             table,
