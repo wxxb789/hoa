@@ -73,12 +73,16 @@ _NEGATED_MODALS = {
     "wouldn't": "would not",
 }
 _CLAUSE = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead(?!\s+of\b))\b")
-# A coordinated imperative does not negate the preceding clause. Keep
-# coordinated subjects ("gdd and others are not allowed") together.
+_AND = re.compile(r"(?<=\s)and(?=\s)")
+_COMMAND_HEAD = re.compile(r"\s*(?:please\s+)?(?:(?:i|we|you|they)\s+)?(\w+)\s+(?=\S)")
+# Contractions have already been expanded by the time clauses are split.
+_NEGATIVE_COMMAND = re.compile(
+    r"\s+(?:please\s+)?(?:do\s+not|never|avoid|skip|without|not\s+use)\b"
+)
 _NEGATION = re.compile(
-    r"\b(?:(?:(?:and\s+do|(?P<modal>"
+    r"\b(?:(?:(?P<modal>"
     r"must|should|shall|will|can|could|would|may|might|is|are|was|were|be|do|does|did"
-    r"))\s+)?"
+    r")\s+)?"
     r"(?:not(?!\s+only\b)|never|no\s+longer)"
     r"|no|avoid|skip|exclude|omit|without|rather than|instead of)\b"
 )
@@ -138,17 +142,26 @@ _NON_CUE_WORDS = frozenset(map(_singular, STOP_WORDS)) | frozenset(
     could may might just some there these those yet
     """.split()
 )
-_NON_DOMAIN_WORDS = _NON_CUE_WORDS | frozenset(
+_COMMAND_VERBS = frozenset(
     """
-    shall add apply audit build change check clean close compare create describe
+    add apply audit build change check clean close compare create describe
     design explain find fix generate get implement inspect list make open plan
-    read remove review run set show start test update validate verify write
+    read remove review run set show start test update use validate verify write
+    """.split()
+)
+_NON_DOMAIN_WORDS = (
+    _NON_CUE_WORDS
+    | _COMMAND_VERBS
+    | frozenset(
+        """
+    shall
     adding applying auditing building changing checking cleaning closing comparing
     creating describing designing explaining finding fixing generating getting
     implementing inspecting listing making opening planning reading removing
     reviewing running setting showing starting testing updating validating
     verifying writing
     """.split()
+    )
 )
 
 
@@ -173,19 +186,41 @@ def _expand_contraction(match: re.Match[str]) -> str:
     return _NEGATED_MODALS.get(match[0].replace("’", "'"), "not")
 
 
+def _coordinated_clauses(clause: str) -> Iterator[str]:
+    start = 0
+    for conjunction in _AND.finditer(clause):
+        end = conjunction.start()
+        if not _NEGATIVE_COMMAND.match(clause, conjunction.end()):
+            head = _COMMAND_HEAD.match(clause, start, end)
+            # Keep coordinated subjects and objects of an existing negation intact.
+            if (
+                not head
+                or head[1] not in _COMMAND_VERBS
+                or _NEGATION.search(clause, start, end)
+            ):
+                continue
+        yield clause[start:end]
+        start = conjunction.end()
+    yield clause[start:]
+
+
 def _query_lexical(query: str) -> tuple[_Lexical, _Lexical, _Lexical]:
     clauses = _CLAUSE.split(_CONTRACTION.sub(_expand_contraction, query.casefold()))
     positive = []
     negative = []
     for clause in clauses:
-        negation = _NEGATION.search(clause)
-        if negation is None:
+        if not _NEGATION.search(clause):
             positive.append(clause)
-        elif negation["modal"] is not None:
-            negative.append(clause)
-        else:
-            positive.append(clause[: negation.start()])
-            negative.append(clause[negation.end() :])
+            continue
+        for part in _coordinated_clauses(clause):
+            negation = _NEGATION.search(part)
+            if negation is None:
+                positive.append(part)
+            elif negation["modal"] is not None:
+                negative.append(part)
+            else:
+                positive.append(part[: negation.start()])
+                negative.append(part[negation.end() :])
     return _lexical(clauses), _lexical(positive), _lexical(negative)
 
 

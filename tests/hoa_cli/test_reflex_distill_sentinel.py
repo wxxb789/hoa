@@ -83,6 +83,7 @@ def test_retrieve_abstains_on_out_of_domain_queries(tmp_path, capsys, query):
         "Run the next goal; gdd does not apply.",
         "gdd does not apply here",
         "Run the next goal; gdd should not be used.",
+        "Run the next goal; gdd and others must not be used.",
         "Run the next goal; gdd shall not be used.",
         "Run the next goal; gdd will not be used.",
         "Run the next goal; gdd can not be used.",
@@ -129,15 +130,21 @@ def test_retrieve_vetoes_a_negated_skill_despite_positive_evidence(
 @pytest.mark.parametrize(
     "query",
     [
+        "Use gdd and please do not use sentinel.",
         "Use gdd and do not use sentinel.",
         "Use gdd, do not use sentinel",
         "Use gdd and don't use sentinel.",
+        "gdd and please do not use sentinel.",
+        "Run the next goal and never use sentinel.",
+        "Apply gdd and sentinel is not allowed.",
     ],
 )
 def test_retrieve_keeps_positive_skill_before_negated_imperative(
     tmp_path, capsys, query
 ):
-    _skill(tmp_path, "gdd", "Run the next stage of a goal")
+    skill = _skill(tmp_path, "gdd", "Run the next stage of a goal")
+    with skill.open("a", encoding="utf-8") as stream:
+        stream.write('\n## Triggers\n\n- "Run the next goal"\n')
     _skill(tmp_path, "sentinel", "Detect stalled review rounds")
     args = ("retrieve", "--skills-dir", tmp_path, "--query", query)
     for opts in ((), ("--explicit-skill", "gdd")):
@@ -147,6 +154,24 @@ def test_retrieve_keeps_positive_skill_before_negated_imperative(
     result = _run(capsys, *args, "--explicit-skill", "sentinel")
     assert result["selected"] == []
     assert result["reason"] == "negated"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "gdd and sentinel are not allowed.",
+        "Run the next goal without invoking gdd and sentinel.",
+    ],
+)
+def test_retrieve_vetoes_both_coordinated_skills(tmp_path, capsys, query):
+    _skill(tmp_path, "gdd", "Run the next stage of a goal")
+    _skill(tmp_path, "sentinel", "Detect stalled review rounds")
+    args = ("retrieve", "--skills-dir", tmp_path, "--query", query)
+    for opts in ((), ("--explicit-skill", "gdd"), ("--explicit-skill", "sentinel")):
+        result = _run(capsys, *args, *opts)
+        assert result["status"] == "abstain"
+        assert result["selected"] == []
+        assert result["reason"] == "negated"
 
 
 def test_retrieve_vetoes_a_negated_authored_trigger(tmp_path, capsys):
