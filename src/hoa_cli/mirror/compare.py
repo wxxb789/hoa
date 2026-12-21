@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
 from dataclasses import replace
 
 from .analyze import CohortInputs, build_analysis
 from .models import TOKEN_SCHEMA
-from .proposals import comparison_evidence_ref, validate_proposal
+from .proposals import _GATE_WEAKENING_RE, comparison_evidence_ref, validate_proposal
 from .rates import RateTable
 
 REQUIRED_METADATA = ("task_scope", "baseline", "model_profile", "quality_bar")
 PROFILE_ORDER = ("balanced", "strict-quality", "budget-capped", "custom")
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
 
 def _delta(
@@ -38,6 +38,8 @@ def _usage_complete(analysis: dict) -> bool:
     return bool(
         summary["turns_total"] > 0
         and summary["turns_with_usage"] == summary["turns_total"]
+        and summary["coverage"]["turns_pct"] == 100.0
+        and summary["coverage"]["sessions_pct"] == 100.0
         and summary["tokens"]["total_tokens"] is not None
     )
 
@@ -110,6 +112,20 @@ def _compare_metadata(base_meta: dict, cand_meta: dict) -> list[dict]:
     return warnings
 
 
+def _same_model_proportions(
+    base_mix: dict, base_turns: int, cand_mix: dict, cand_turns: int
+) -> bool:
+    # Compare joint proportions exactly; workflows can use different numbers of turns.
+    return base_mix.keys() == cand_mix.keys() and all(
+        base_models.keys() == cand_mix[provider].keys()
+        and all(
+            count * cand_turns == cand_mix[provider][model] * base_turns
+            for model, count in base_models.items()
+        )
+        for provider, base_models in base_mix.items()
+    )
+
+
 def _compare_observed_models(baseline: dict, candidate: dict) -> list[dict]:
     base_mix = baseline["provider_models"]
     cand_mix = candidate["provider_models"]
@@ -129,15 +145,8 @@ def _compare_observed_models(baseline: dict, candidate: dict) -> list[dict]:
             )
     if warnings:
         return warnings
-    # Compare joint proportions exactly; workflows can use different numbers of turns.
-    if base_mix.keys() != cand_mix.keys() or any(
-        base_models.keys() != cand_mix[provider].keys()
-        or any(
-            count * candidate["turns_total"]
-            != cand_mix[provider][model] * baseline["turns_total"]
-            for model, count in base_models.items()
-        )
-        for provider, base_models in base_mix.items()
+    if not _same_model_proportions(
+        base_mix, baseline["turns_total"], cand_mix, candidate["turns_total"]
     ):
         warnings.append(
             {
@@ -151,6 +160,15 @@ def _compare_observed_models(baseline: dict, candidate: dict) -> list[dict]:
     return warnings
 
 
+def _linked_outcome_task_ids(analysis: dict) -> set[str]:
+    return {
+        task["task_id"]
+        for task in analysis["tasks"]
+        if task["outcomes"] is not None
+        and task["outcomes"]["task_id"] == task["task_id"]
+    }
+
+
 def _compare_task_scope(baseline: dict, candidate: dict) -> list[dict]:
     warnings = []
     scopes = []
@@ -159,12 +177,7 @@ def _compare_task_scope(baseline: dict, candidate: dict) -> list[dict]:
             task["task_id"] for task in analysis["tasks"] if not task["parent_task_id"]
         }
         outcome_ids = set(analysis["outcomes"]["task_ids"])
-        linked_ids = {
-            task["task_id"]
-            for task in analysis["tasks"]
-            if task["outcomes"] is not None
-            and task["outcomes"]["task_id"] == task["task_id"]
-        }
+        linked_ids = _linked_outcome_task_ids(analysis)
         scopes.append((root_ids, outcome_ids))
         if not root_ids or not outcome_ids:
             warnings.append(
@@ -204,6 +217,36 @@ def _compare_task_scope(baseline: dict, candidate: dict) -> list[dict]:
                 }
             )
             break
+    return warnings
+
+
+def _compare_task_models(baseline: dict, candidate: dict) -> list[dict]:
+    # Outcome-bearing task rollups include worker turns without requiring worker IDs to match.
+    task_ids = baseline["outcomes"]["task_ids"]
+    baseline_tasks = {task["task_id"]: task for task in baseline["tasks"]}
+    candidate_tasks = {task["task_id"]: task for task in candidate["tasks"]}
+    warnings = []
+    for task_id in task_ids:
+        base_task = baseline_tasks[task_id]
+        cand_task = candidate_tasks[task_id]
+        base_mix = base_task["provider_models"]
+        cand_mix = cand_task["provider_models"]
+        if not _same_model_proportions(
+            base_mix,
+            base_task["coverage"]["turns_total"],
+            cand_mix,
+            cand_task["coverage"]["turns_total"],
+        ):
+            warnings.append(
+                {
+                    "code": "confounded",
+                    "field": "provider_models",
+                    "task_id": task_id,
+                    "baseline": base_mix,
+                    "candidate": cand_mix,
+                    "reason": f"observed provider/model turn proportions differ for task {task_id!r}",
+                }
+            )
     return warnings
 
 
@@ -282,7 +325,8 @@ def _marginal_metrics(
             },
         }
     tokens_metric: dict
-    if _usage_complete(base_analysis) and _usage_complete(cand_analysis):
+    usage_complete = _usage_complete(base_analysis) and _usage_complete(cand_analysis)
+    if usage_complete:
         base_total = base_analysis["summary"]["tokens"]["total_tokens"]
         cand_total = cand_analysis["summary"]["tokens"]["total_tokens"]
         tokens_metric = {
@@ -298,7 +342,7 @@ def _marginal_metrics(
         }
     base_cost = base_analysis["summary"]["cost"]
     cand_cost = cand_analysis["summary"]["cost"]
-    if base_cost["complete"] and cand_cost["complete"]:
+    if usage_complete and base_cost["complete"] and cand_cost["complete"]:
         provenance = (
             "estimated"
             if "estimated" in (base_cost["provenance"], cand_cost["provenance"])
@@ -349,6 +393,8 @@ def _point_from_analysis(analysis: dict, point_id: str, role: str) -> dict:
         missing.append("total_cost_usd")
     if not present or verified is None:
         missing.append("verified_outcomes")
+    elif set(outcomes["task_ids"]) - _linked_outcome_task_ids(analysis):
+        missing.append("linked_outcomes")
     return {
         "id": point_id,
         "label": point_id,
@@ -497,15 +543,13 @@ def _build_profiles(
             "reason": reason,
         }
 
-    default_weights = {"tokens": 1.0, "cost": 1.0, "quality": 1.0}
-    balanced_weights = (
-        {
-            "tokens": float(weights.get("tokens", 1.0)),
-            "cost": float(weights.get("cost", 1.0)),
-            "quality": float(weights.get("quality", 1.0)),
-        }
-        if weights is not None
-        else dict(default_weights)
+    supplied_weights = weights if weights is not None else {}
+    balanced_weights = {
+        key: float(supplied_weights.get(key, 1.0))
+        for key in ("tokens", "cost", "quality")
+    }
+    weight_description = ", ".join(
+        f"{key}={value}" for key, value in balanced_weights.items()
     )
     balanced_criteria = {
         "weights": balanced_weights,
@@ -523,7 +567,7 @@ def _build_profiles(
             "eligible": rankable_ids,
             "selected": selected,
             "scores": scores,
-            "reason": f"selected {selected} by equal-weight normalized tokens/cost/quality"
+            "reason": f"selected {selected} by normalized weights ({weight_description})"
             if selected
             else "no eligible point",
         }
@@ -632,7 +676,7 @@ def _build_profiles(
             key=lambda pid: (
                 point_map[pid]["total_cost_usd"],
                 -(point_map[pid]["verified_outcomes"] or 0),
-                point_map[pid]["total_tokens"] or math.inf,
+                point_map[pid]["total_tokens"],
                 pid,
             ),
         )
@@ -652,20 +696,15 @@ def _build_profiles(
         }
 
     if weights is not None:
-        normalized_weights = {
-            "tokens": float(weights.get("tokens", 1.0)),
-            "cost": float(weights.get("cost", 1.0)),
-            "quality": float(weights.get("quality", 1.0)),
-        }
         custom_criteria = {
-            "weights": normalized_weights,
+            "weights": balanced_weights,
             "budget_cap_usd": budget_cap,
             "min_quality_gain": float(min_quality_gain),
             "normalization": "min-max across eligible matched rankable points; lower tokens/cost, higher verified_outcomes",
         }
         if baseline_problem:
             all_profiles["custom"] = unavailable(custom_criteria, baseline_problem)
-        elif not any(value > 0 for value in normalized_weights.values()):
+        elif not any(value > 0 for value in balanced_weights.values()):
             all_profiles["custom"] = unavailable(
                 custom_criteria, "all custom weights are zero"
             )
@@ -696,7 +735,7 @@ def _build_profiles(
                 }
             else:
                 subset_map = {pid: point_map[pid] for pid in eligible}
-                scores = _score_points(subset_map, normalized_weights)
+                scores = _score_points(subset_map, balanced_weights)
                 selected = _select_highest(scores, subset_map, eligible)
                 all_profiles["custom"] = {
                     "criteria": custom_criteria,
@@ -704,7 +743,7 @@ def _build_profiles(
                     "eligible": eligible,
                     "selected": selected,
                     "scores": scores,
-                    "reason": f"selected {selected} by custom weights"
+                    "reason": f"selected {selected} by custom weights ({weight_description})"
                     if selected
                     else "no eligible point",
                 }
@@ -728,6 +767,10 @@ def _slugify(text: str) -> str:
     return slug or "proposal"
 
 
+def _plain_label(text: str, fallback: str) -> str:
+    return re.sub(r"[\W_]+", " ", re.sub(r"<[^>]*>", " ", text)).strip() or fallback
+
+
 def _build_proposals(
     *,
     origin: str,
@@ -737,12 +780,14 @@ def _build_proposals(
     comparisons: list[dict],
     candidates: list[dict],
 ) -> list[dict]:
-    if not _usage_complete(baseline_analysis):
+    # Evidence refs carry the exact comparison names and must be valid UTF-8.
+    if not _usage_complete(baseline_analysis) or _SURROGATE_RE.search(baseline_id):
         return []
     proposals: list[dict] = []
     seen_ids: set[str] = set()
-    task_scope = (
-        baseline_analysis["cohort"].get("task_scope") or "the matched task scope"
+    baseline_label = _plain_label(baseline_id, "the baseline configuration")
+    task_scope = _plain_label(
+        baseline_analysis["cohort"].get("task_scope") or "", "the matched task scope"
     )
     for comparison, candidate in zip(comparisons, candidates):
         if not comparison["matched"] or not _usage_complete(candidate):
@@ -763,13 +808,18 @@ def _build_proposals(
         if not improved:
             continue
         candidate_name = comparison["name"]
+        if _SURROGATE_RE.search(candidate_name):
+            continue
         ratio = delta.get("tokens_ratio")
         marginal = comparison["marginal"]
         marginal_tokens = marginal["tokens_per_additional_verified_outcome"]
         marginal_spend = marginal["spend_usd_per_additional_verified_outcome"]
-        pid = _slugify(f"mirror-{baseline_id}-to-{candidate_name}")
-        if pid in seen_ids:
-            pid = f"{pid}-{hashlib.sha1(candidate_name.encode()).hexdigest()[:6]}"
+        base_pid = _slugify(f"mirror-{baseline_id}-to-{candidate_name}")
+        pid = base_pid
+        suffix = 2
+        while pid in seen_ids:
+            pid = f"{base_pid}-{suffix}"
+            suffix += 1
         seen_ids.add(pid)
         origin_note = (
             "Labeled synthetic scenario data (not personal measured evidence). "
@@ -790,45 +840,44 @@ def _build_proposals(
             else f"marginal spend per additional verified outcome: {marginal_spend['status']}"
         )
         rationale = (
-            f"{origin_note}Cohort {candidate_name} versus {baseline_id} for {task_scope}: "
+            f"{origin_note}The candidate configuration versus the baseline on the matched task scope: "
             f"{ratio_text} for {verified_delta:+d} verified outcome(s); {marginal_text}; {spend_text}."
         )
+        candidate_label = _plain_label(candidate_name, "the candidate configuration")
+        recommendation = f'For tasks in "{task_scope}", consider the "{candidate_label}" configuration'
+        if _GATE_WEAKENING_RE.search(recommendation) or (
+            origin == "measured" and "synthetic" in recommendation.lower()
+        ):
+            recommendation = "For the matched task scope, consider the configuration cited in this proposal"
         proposed_markdown = (
-            f"- For {task_scope} tasks, consider the {candidate_name} configuration when its observed "
+            f"- {recommendation} when its observed "
             f"tradeoff is acceptable ({ratio_text} for {verified_delta:+d} additional verified outcome(s)). "
             "Keep verification, review, and merge gates unchanged, and re-check findings on your own measured cohorts."
         )
         if origin == "synthetic":
             proposed_markdown += " Labeled synthetic scenario; illustrative only, not personal measured evidence."
-        # Personal's trigger validator treats any shared 3+ character term as a match.
-        # Keep the hard negative out of scope even when cohort names are user-supplied.
-        hard_negative = "Transpose a piano melody into E-flat major."
-        terms = r"[a-z0-9][a-z0-9_-]{2,}"
-        if set(re.findall(terms, hard_negative.lower())).intersection(
-            re.findall(terms, proposed_markdown.lower())
-        ):
-            hard_negative = "7 + 12 = ?"
         proposal = {
             "schema_version": "hoa.proposal.v1",
             "proposal_id": pid,
-            "title": f"Consider {candidate_name} over {baseline_id} for {task_scope}",
+            "title": f"Consider {candidate_label} over {baseline_label} for {task_scope}",
             "rationale": rationale,
             "target_skill": None,
             "target_section": "Preferences",
             "proposed_markdown": proposed_markdown,
             "positive_examples": [
                 {
-                    "prompt": f"Review a {task_scope} change using the {candidate_name} configuration",
+                    "prompt": "Review a scoped change using the candidate configuration",
                     "expected_match": True,
                 },
                 {
-                    "prompt": f"Compare {candidate_name} and {baseline_id} cost per verified outcome for {task_scope}",
+                    "prompt": "Compare baseline and candidate cost per verified outcome for the matched task scope",
                     "expected_match": True,
                 },
             ],
             "hard_negatives": [
                 {
-                    "prompt": hard_negative,
+                    # No 3+ character terms for the Personal trigger matcher.
+                    "prompt": "7 + 12 = ?",
                     "expected_match": False,
                 },
             ],
@@ -908,10 +957,14 @@ def compare_cohorts(
     for candidate_id, analysis in zip(candidate_ids, candidate_analyses):
         cand_metrics = _metrics(analysis, candidate_id)
         warnings = _compare_metadata(baseline_analysis["cohort"], analysis["cohort"])
-        warnings.extend(
-            _compare_observed_models(baseline_analysis["summary"], analysis["summary"])
+        model_warnings = _compare_observed_models(
+            baseline_analysis["summary"], analysis["summary"]
         )
-        warnings.extend(_compare_task_scope(baseline_analysis, analysis))
+        scope_warnings = _compare_task_scope(baseline_analysis, analysis)
+        warnings.extend(model_warnings)
+        warnings.extend(scope_warnings)
+        if not model_warnings and not scope_warnings:
+            warnings.extend(_compare_task_models(baseline_analysis, analysis))
         if origin == "synthetic":
             warnings.append(
                 {
@@ -1065,7 +1118,7 @@ def compare_cohorts(
     )
     limitations = [
         *baseline_analysis["limitations"],
-        "Marginal tokens/spend per additional verified outcome require matching cohort metadata, observed provider/model turn proportions, and task/outcome scope.",
+        "Marginal tokens/spend per additional verified outcome require matching cohort metadata, task/outcome scope, and observed provider/model turn proportions overall and by outcome-bearing task.",
         "Observational comparisons never imply causation. Descriptive savings require complete, matched measured cohorts.",
         "The frontier is descriptive; profiles only rank complete, matched configurations against the baseline.",
         "Distribution uncertainty uses deterministic bootstrap median CIs for n>=5; smaller samples report a warning instead.",

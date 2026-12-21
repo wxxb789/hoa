@@ -9,11 +9,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..history.usage import (
+    _parse_claude_roots,
     _select_codex_representation,
     _source_stats,
     gdd_roles_for_rows,
     parse_agy_root,
-    parse_claude_root,
     parse_codex_root,
     parse_cursor_root,
     parse_omp_root,
@@ -148,7 +148,6 @@ def _parse_all_inputs(
     for roots, parser, options in (
         (inputs.omp_roots, parse_omp_root, {"source": "omp"}),
         (inputs.pi_roots, parse_omp_root, {"source": "pi"}),
-        (inputs.claude_roots, parse_claude_root, {}),
         (inputs.cursor_roots, parse_cursor_root, {}),
         (inputs.agy_roots, parse_agy_root, {}),
     ):
@@ -156,6 +155,15 @@ def _parse_all_inputs(
             records, stats = parser(root, label=root.name, **options)
             observe(records, stats)
             raw_records.extend(records)
+
+    claude_roots = dict.fromkeys(
+        path.expanduser().resolve() for path in inputs.claude_roots
+    )
+    for records, stats in _parse_claude_roots(
+        (root, root.name) for root in claude_roots
+    ):
+        observe(records, stats)
+        raw_records.extend(records)
 
     codex_roots = list(
         dict.fromkeys(path.expanduser().resolve() for path in inputs.codex_roots)
@@ -189,6 +197,7 @@ def _parse_all_inputs(
             state_path = (root / record["source_file"]).resolve()
             if state_path not in state_paths:
                 state_paths.add(state_path)
+                record["run_dir"] = record["run_dir"] or str(state_path.parent)
                 run_records.append(record)
 
     ledgers = list(
@@ -357,42 +366,45 @@ def _reconcile_gdd_sessions(
             combined.append(record)
     reconciled: dict[int, list[dict]] = {}
     for key, states in groups.items():
-        owner = states[0]  # Linked dispatches precede standalone states.
-        best = next((state for state in states if state["has_usage"]), owner)
+        executions: dict[tuple[str, str | None, str | None], list[dict]] = {}
+        for state in states:
+            execution = state["run_dir"], state["started"], state["resumed_from"]
+            executions.setdefault(execution, []).append(state)
         raw = raw_by_session.get(key, ())
-        attribution = {
-            field: owner[field] for field in ("task_id", "role", "stage", "attempt")
-        }
-        if not best["has_usage"] and raw:
-            # Count every raw turn, but only one dispatch for the session.
-            reconciled[id(owner)] = [{**raw[0], **attribution}]
-            reconciled[id(owner)].extend(
-                {**record, **attribution, "stage": None, "attempt": None}
-                for record in raw[1:]
+        for snapshots in executions.values():
+            owner = snapshots[0]  # Linked dispatches precede standalone states.
+            best = max(
+                snapshots, key=lambda state: (state["has_usage"], state["terminal"])
             )
-        else:
-            reconciled[id(owner)] = [{**best, **attribution}]
-        if len(states) > 1:
-            warnings.append(
-                {
-                    "code": "duplicate_gdd_session",
-                    "session_id": key[1],
-                    "reason": "multiple GDD runs reference the same runner session; usage attributed once",
-                }
-            )
-        for state in states[1:]:
-            if state["stage"]:
-                reconciled[id(state)] = [
-                    {
-                        **state,
-                        "session_id": state["run_name"],
-                        **dict.fromkeys(ALL_TOKEN_FIELDS),
-                        "latency_ms": None,
-                        "has_usage": False,
-                    }
+            attribution = {
+                field: owner[field] for field in ("task_id", "role", "stage", "attempt")
+            }
+            if (
+                best["terminal"]
+                and not best["has_usage"]
+                and raw
+                and len(executions) == 1
+            ):
+                # Raw session totals cannot be split across resumed executions.
+                reconciled[id(owner)] = [
+                    {**raw[0], **attribution},
+                    *(
+                        {**record, **attribution, "stage": None, "attempt": None}
+                        for record in raw[1:]
+                    ),
                 ]
             else:
-                reconciled[id(state)] = []
+                reconciled[id(owner)] = [{**best, **attribution}]
+            if len(snapshots) > 1:
+                warnings.append(
+                    {
+                        "code": "duplicate_gdd_execution",
+                        "session_id": key[1],
+                        "reason": "multiple GDD snapshots describe the same execution; usage attributed once",
+                    }
+                )
+                for duplicate in snapshots[1:]:
+                    reconciled[id(duplicate)] = []
     for record in gdd_records:
         if id(record) in reconciled:
             combined.extend(reconciled[id(record)])
@@ -509,7 +521,7 @@ def _task_parent_map(records: list[UsageRecord]) -> dict[str, str]:
     return parents
 
 
-def _coverage(records: list[UsageRecord]) -> dict:
+def _coverage(records: list[UsageRecord], *, source_incomplete: bool) -> dict:
     total = len(records)
     with_usage = sum(1 for record in records if record.has_usage)
     return {
@@ -522,7 +534,9 @@ def _coverage(records: list[UsageRecord]) -> dict:
             and record.input_tokens is not None
             and record.output_tokens is not None
         ),
-        "pct": round(100.0 * with_usage / total, 4) if total else None,
+        "pct": round(100.0 * with_usage / total, 4)
+        if total and not source_incomplete
+        else None,
     }
 
 
@@ -619,7 +633,7 @@ def distribution(
 def _cost_per_accepted_result(
     outcomes: dict,
     tasks: list[dict],
-    all_records: list[UsageRecord],
+    coverage: dict,
     summary_tokens: dict,
     cost: dict,
 ) -> dict:
@@ -638,22 +652,20 @@ def _cost_per_accepted_result(
         base.update(status="undefined", reason="zero accepted results")
         return base
     missing_tasks = set(outcomes["task_ids"]) - {task["task_id"] for task in tasks}
-    turns_total = len(all_records)
-    turns_with = sum(1 for record in all_records if record.has_usage)
-    usage_complete = turns_total > 0 and turns_with == turns_total and not missing_tasks
-    cost_ok = bool(cost["complete"])
+    turns_total = coverage["turns_total"]
+    turns_with = coverage["turns_with_usage"]
     result = dict(base)
     result["provenance"] = cost["provenance"]
-    if not usage_complete:
+    if coverage["pct"] is None or turns_with != turns_total or missing_tasks:
         result.update(
             status="incomplete_usage",
             provenance="unknown" if missing_tasks else result["provenance"],
-            reason=f"usage coverage incomplete ({turns_with}/{turns_total} turns; {len(missing_tasks)} outcome task(s) without usage records)",
+            reason=f"usage coverage incomplete ({turns_with}/{turns_total} observed turns with usage; {len(missing_tasks)} outcome task(s) without usage records)",
         )
         return result
     if summary_tokens.get("total_tokens") is not None:
         result["value_tokens"] = round(summary_tokens["total_tokens"] / accepted, 6)
-    if not cost_ok:
+    if not cost["complete"]:
         reasons = sorted(cost["unknown"]["reasons"].keys())
         result.update(
             status="unknown_cost",
@@ -672,6 +684,14 @@ def _cost_per_accepted_result(
     return result
 
 
+def _count_provider_model(
+    counts: dict[str, dict[str, int]], record: UsageRecord
+) -> None:
+    models = counts.setdefault(record.provider or "unknown", {})
+    model = record.model or "unknown"
+    models[model] = models.get(model, 0) + 1
+
+
 def _provider_breakdown(
     records: list[UsageRecord], table: RateTable
 ) -> tuple[dict, dict, dict]:
@@ -683,8 +703,7 @@ def _provider_breakdown(
         model = record.model or "unknown"
         by_provider.setdefault(provider, []).append(record)
         by_model.setdefault(model, []).append(record)
-        counts = provider_models.setdefault(provider, {})
-        counts[model] = counts.get(model, 0) + 1
+        _count_provider_model(provider_models, record)
 
     def describe(group: list[UsageRecord]) -> dict:
         return {
@@ -730,6 +749,27 @@ def _fixture_path(inputs: CohortInputs) -> Path | None:
 
 def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
     records, sources, origins, warnings = _parse_all_inputs(inputs)
+    source_incomplete = False
+    for source in sources:
+        if (
+            source["skipped_lines"]
+            or source["errors"]
+            or source["status"] == "not-found"
+        ):
+            source_incomplete = True
+            warnings.append(
+                {
+                    "code": "incomplete_source",
+                    "reason": f"{source['source']} source {source['root']!r} could not be read completely",
+                }
+            )
+
+    def covered_cost(group: list[UsageRecord]) -> dict:
+        cost = summarize_cost(group, table)
+        if source_incomplete:
+            cost.update(complete=False, total_usd=None, provenance="unknown")
+        return cost
+
     outcomes: dict[str, OutcomeRecord] = {}
     for path in inputs.outcomes_paths:
         loaded, origin = load_outcomes(path)
@@ -818,15 +858,20 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
             role_payloads[role] = {
                 "records": len(role_records),
                 "tokens": sum_tokens(role_records),
-                "cost": summarize_cost(role_records, table),
+                "cost": covered_cost(role_records),
                 "latency_ms": _latency_summary(role_records),
-                "coverage": _coverage(role_records),
+                "coverage": _coverage(
+                    role_records, source_incomplete=source_incomplete
+                ),
             }
         tokens = sum_tokens(rollup)
-        cost = summarize_cost(rollup, table)
-        coverage = _coverage(rollup)
+        cost = covered_cost(rollup)
+        coverage = _coverage(rollup, source_incomplete=source_incomplete)
+        latency = _latency_summary(rollup)
+        provider_models: dict[str, dict[str, int]] = {}
         stage_meta: dict[str, dict] = {}
         for record in rollup:
+            _count_provider_model(provider_models, record)
             if record.stage:
                 entry = stage_meta.setdefault(
                     record.stage, {"attempts": 0, "roles": []}
@@ -847,7 +892,8 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
             "roles": role_payloads,
             "tokens": tokens,
             "cost": cost,
-            "latency_ms": _latency_summary(rollup),
+            "latency_ms": latency,
+            "provider_models": provider_models,
             "coverage": coverage,
             "stages": stage_meta,
             "retry_attempts": sum(
@@ -858,22 +904,24 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
         if outcome is not None:
             outcome["task_id"] = task_id
         tasks.append(task)
-        usage_complete = coverage["turns_with_usage"] == coverage["turns_total"]
+        usage_complete = (
+            not source_incomplete
+            and coverage["turns_with_usage"] == coverage["turns_total"]
+        )
         if usage_complete and tokens["total_tokens"] is not None:
             task_token_totals.append(float(tokens["total_tokens"]))
         if usage_complete and cost["total_usd"] is not None:
             task_cost_totals.append(cost["total_usd"])
         else:
             excluded_cost += 1
-        latency_total = task["latency_ms"]["total_ms"]
-        if usage_complete and latency_total is not None:
-            task_latency_totals.append(latency_total)
+        if usage_complete and latency["records_with_latency"] == len(rollup):
+            task_latency_totals.append(latency["total_ms"])
         else:
             excluded_latency += 1
 
     summary_tokens = sum_tokens(resolved)
-    summary_cost = summarize_cost(resolved, table)
-    coverage = _coverage(resolved)
+    summary_cost = covered_cost(resolved)
+    coverage = _coverage(resolved, source_incomplete=source_incomplete)
     turns_total = coverage["turns_total"]
     turns_with = coverage["turns_with_usage"]
     session_flags: dict[tuple[str, str], bool] = {}
@@ -886,7 +934,7 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
     outcomes_payload = aggregate_outcomes(list(outcomes.values()))
     outcomes_payload["task_ids"] = sorted(outcomes)
     outcomes_payload["cost_per_accepted_result"] = _cost_per_accepted_result(
-        outcomes_payload, tasks, resolved, summary_tokens, summary_cost
+        outcomes_payload, tasks, coverage, summary_tokens, summary_cost
     )
     if turns_with < turns_total:
         warnings.append(
@@ -918,7 +966,11 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
         "Canonical token rule: input_tokens includes cache read/write subsets and output_tokens includes reasoning; total_tokens = input_tokens + output_tokens, and subsets are never added again.",
         "Cost provenance is limited to the supplied local rate table: priced = exact model entry, estimated = heuristic/prefix entry, unknown = missing usage, model rate, or token breakdown (null, never 0).",
     ]
-    if turns_with < turns_total:
+    if source_incomplete:
+        limitations.append(
+            "One or more sources could not be read completely. Coverage percentages and complete totals are unavailable; usage and spend subtotals describe readable records only."
+        )
+    elif turns_with < turns_total:
         limitations.append(
             f"Usage coverage is {turns_with}/{turns_total} turns; ratios requiring complete usage are null with status incomplete_usage."
         )
@@ -957,7 +1009,7 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
             "coverage": {
                 "turns_pct": coverage["pct"],
                 "sessions_pct": round(100.0 * sessions_with / sessions_total, 4)
-                if sessions_total
+                if sessions_total and not source_incomplete
                 else None,
             },
             "tokens": summary_tokens,

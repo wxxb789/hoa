@@ -214,6 +214,81 @@ def test_html_bundle_location_self_contained_escaping_and_text_view(
     assert "small sample (n=1): bootstrap CI unavailable" in analyze_text
 
 
+def test_latency_distribution_does_not_count_partially_timed_tasks(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "omp"
+    root.mkdir()
+    for task, latencies in (("complete", (10, 20)), ("partial", (50, None))):
+        rows = [{"type": "session", "id": task}]
+        for latency in latencies:
+            rows.append(
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "usage": {"input": 6, "output": 4},
+                        **({"latency_ms": latency} if latency is not None else {}),
+                    },
+                }
+            )
+        (root / f"{task}.jsonl").write_text(
+            "\n".join(json.dumps(row) for row in rows), encoding="utf-8"
+        )
+
+    out, _ = _run(["mirror", "analyze", "--omp-root", str(root)])
+    report = json.loads(out)
+    latency = report["distributions"]["task_latency_ms"]
+    assert (latency["n"], latency["excluded_unknown"], latency["median"]) == (1, 1, 30)
+    assert report["summary"]["latency_ms"]["records_with_latency"] == 3
+
+
+@pytest.mark.parametrize(
+    "fault", ["unreadable-log", "corrupt-state", "invalid-utf8-state"]
+)
+def test_source_errors_do_not_report_complete_cost_or_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    cohort = tmp_path / "cohort"
+    shutil.copytree(FIXTURES / "baseline", cohort)
+    if fault == "unreadable-log":
+        bad_path = cohort / "omp" / "unreadable.jsonl"
+        bad_path.touch()
+        original_open = Path.open
+
+        def guarded_open(path, *args, **kwargs):
+            if path == bad_path:
+                raise PermissionError("fixture: unreadable log")
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", guarded_open)
+    else:
+        bad_path = cohort / "gdd-runs" / "bad" / "state.json"
+        bad_path.parent.mkdir(parents=True)
+        bad_path.write_bytes(b'{"state":' if fault == "corrupt-state" else b"\xff")
+
+    out, _ = _run(
+        [
+            "mirror",
+            "analyze",
+            "--logs-root",
+            str(cohort),
+            "--rates-file",
+            str(FIXTURES / "rates.json"),
+        ]
+    )
+    report = json.loads(out)
+    assert any(source["errors"] for source in report["sources"])
+    summary = report["summary"]
+    assert summary["turns_with_usage"] == summary["turns_total"] == 1
+    assert summary["coverage"] == {"turns_pct": None, "sessions_pct": None}
+    assert summary["cost"]["total_known_usd"] == pytest.approx(0.001)
+    assert summary["cost"]["total_usd"] is None
+    assert (
+        report["outcomes"]["cost_per_accepted_result"]["status"] == "incomplete_usage"
+    )
+
+
 def test_artifact_root_inside_repo_or_tmp_artifacts_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

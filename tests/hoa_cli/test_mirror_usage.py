@@ -515,9 +515,50 @@ def test_codex_duplicate_legacy_snapshots_do_not_repeat_the_last_delta(
     assert report["summary"]["tokens"]["reasoning_tokens"] == 16
 
 
+@pytest.mark.parametrize("delta_before_checkpoint", [False, True])
+@pytest.mark.parametrize("count_at", ["info", "payload", "row"])
+def test_codex_checkpoint_registers_turn_count_without_replaying_its_delta(
+    tmp_path: Path, delta_before_checkpoint: bool, count_at: str
+) -> None:
+    root = tmp_path / "codex"
+
+    def update(
+        turn_count: int, input_tokens: int, *, cumulative: int | None = None
+    ) -> dict:
+        info = {
+            "last_token_usage": {"input_tokens": input_tokens, "output_tokens": 10},
+        }
+        if cumulative is not None:
+            info["total_token_usage"] = {
+                "input_tokens": cumulative,
+                "output_tokens": 20,
+            }
+        payload = {"type": "token_count", "info": info}
+        row = {"type": "event_msg", "payload": payload}
+        {"info": info, "payload": payload, "row": row}[count_at]["turn_count"] = (
+            turn_count
+        )
+        return row
+
+    rows = [
+        {"type": "session_meta", "payload": {"id": "legacy-thread"}},
+        update(1, 100),
+    ]
+    if delta_before_checkpoint:
+        rows.append(update(2, 50))
+    rows.extend([update(2, 50, cumulative=150), update(2, 50), update(3, 20)])
+    _write_jsonl(root / "rollout-legacy.jsonl", rows)
+
+    summary = _analyze(tmp_path, "--codex-root", str(root))["summary"]
+    assert summary["turns_total"] == summary["turns_with_usage"] == 3
+    assert summary["tokens"]["input_tokens"] == 170
+    assert summary["tokens"]["total_tokens"] == 200
+
+
 @pytest.mark.parametrize("separate_roots", [False, True])
+@pytest.mark.parametrize("failed_turn", [False, True])
 def test_codex_response_records_and_exec_stream_are_one_thread(
-    tmp_path: Path, separate_roots: bool
+    tmp_path: Path, separate_roots: bool, failed_turn: bool
 ) -> None:
     root = tmp_path / "codex"
     exec_root = tmp_path / "codex-exec" if separate_roots else root
@@ -563,7 +604,8 @@ def test_codex_response_records_and_exec_stream_are_one_thread(
             {"type": "thread.started", "thread_id": "shared-thread"},
             {"type": "turn.started"},
             {"type": "turn.completed", "usage": usage, "task_id": "shared-task"},
-        ],
+        ]
+        + ([{"type": "turn.started"}, {"type": "turn.failed"}] if failed_turn else []),
     )
     _write_jsonl(
         exec_root / "other-exec.jsonl",
@@ -577,26 +619,34 @@ def test_codex_response_records_and_exec_stream_are_one_thread(
     if separate_roots:
         flags.extend(["--codex-root", str(exec_root)])
     report = _analyze(tmp_path, *flags)
-    assert report["summary"]["turns_total"] == 2
+    assert report["summary"]["turns_total"] == (3 if failed_turn else 2)
     assert report["summary"]["tokens"]["total_tokens"] == 300
     shared = next(task for task in report["tasks"] if task["task_id"] == "shared-task")
     assert shared["sessions"] == ["shared-thread"]
     assert shared["tokens"]["total_tokens"] == 150
     assert shared["cost"]["priced"]["records"] == 1
+    assert shared["coverage"]["pct"] == (50.0 if failed_turn else 100.0)
+    if failed_turn:
+        assert shared["cost"]["total_usd"] is None
 
 
-@pytest.mark.parametrize("header", [False, True])
-def test_codex_sqlite_supplies_usage_when_rollout_has_no_usage(
-    tmp_path: Path, header: bool
+@pytest.mark.parametrize("log", ["empty", "header", "failure"])
+def test_codex_sqlite_fills_absent_usage_without_erasing_failed_turns(
+    tmp_path: Path, log: str
 ) -> None:
     root = tmp_path / "codex"
     rollout = root / "rollout-empty.jsonl"
-    _write_jsonl(
-        rollout,
-        [{"type": "session_meta", "payload": {"id": "sqlite-thread"}}]
-        if header
-        else [],
-    )
+    rows = []
+    if log == "header":
+        rows.append({"type": "session_meta", "payload": {"id": "sqlite-thread"}})
+    elif log == "failure":
+        rows.extend(
+            [
+                {"type": "thread.started", "thread_id": "sqlite-thread"},
+                {"type": "turn.failed"},
+            ]
+        )
+    _write_jsonl(rollout, rows)
     with closing(sqlite3.connect(root / "state_5.sqlite")) as db:
         db.execute(
             "CREATE TABLE threads (id TEXT, rollout_path TEXT, tokens_used INTEGER)"
@@ -613,7 +663,8 @@ def test_codex_sqlite_supplies_usage_when_rollout_has_no_usage(
     assert task["tokens"]["total_tokens"] == 73
     assert task["tokens"]["input_tokens"] is None
     assert task["coverage"]["turns_with_usage"] == 1
-    assert task["coverage"]["turns_total"] == 1
+    assert task["coverage"]["turns_total"] == (2 if log == "failure" else 1)
+    assert task["coverage"]["pct"] == (50.0 if log == "failure" else 100.0)
     assert task["cost"]["total_usd"] is None
 
 
@@ -809,7 +860,7 @@ def test_message_agent_file_parents_and_new_session_headers(
 @pytest.mark.parametrize(
     "assistant_usage", [None, {"input_tokens": 0, "output_tokens": 0}]
 )
-def test_claude_result_falls_back_only_without_valid_assistant_usage(
+def test_claude_positive_result_falls_back_for_missing_or_zero_assistant_usage(
     tmp_path: Path,
     assistant_usage: dict | None,
 ) -> None:
@@ -839,9 +890,55 @@ def test_claude_result_falls_back_only_without_valid_assistant_usage(
     report = _analyze(tmp_path, "--claude-root", str(root))
     task = report["tasks"][0]
     assert task["task_id"] == "claude-task"
-    assert task["tokens"]["total_tokens"] == (15 if assistant_usage is None else 0)
+    assert task["tokens"]["total_tokens"] == 15
     assert task["coverage"]["turns_with_usage"] == task["coverage"]["turns_total"] == 1
     assert task["cost"]["priced"]["records"] == 1
+
+
+@pytest.mark.parametrize("assistant_input", [0, 10])
+@pytest.mark.parametrize("separate_roots", [False, True])
+def test_claude_result_does_not_duplicate_assistant_usage_in_later_file(
+    tmp_path: Path, assistant_input: int, separate_roots: bool
+) -> None:
+    root = tmp_path / "claude"
+    assistant_root = tmp_path / "claude-extra" if separate_roots else root
+    _write_jsonl(
+        root / "a-result.jsonl",
+        [
+            {
+                "type": "result",
+                "session_id": "shared",
+                "usage": {"input_tokens": 40, "output_tokens": 5},
+            },
+        ],
+    )
+    _write_jsonl(
+        assistant_root / "z-assistant.jsonl",
+        [
+            {
+                "type": "assistant",
+                "sessionId": "shared",
+                "task_id": "claude-task",
+                "message": {
+                    "provider": "acme",
+                    "model": "fixture-model",
+                    "usage": {"input_tokens": assistant_input, "output_tokens": 0},
+                },
+            },
+        ],
+    )
+
+    flags = ["--claude-root", str(root)]
+    if separate_roots:
+        flags.extend(["--claude-root", str(assistant_root)])
+    report = _analyze(tmp_path, *flags)
+    (task,) = report["tasks"]
+    assert task["task_id"] == "claude-task"
+    assert task["coverage"]["turns_total"] == task["coverage"]["turns_with_usage"] == 1
+    assert task["tokens"]["total_tokens"] == (10 if assistant_input else 45)
+    assert task["cost"]["total_usd"] == pytest.approx(
+        (10 if assistant_input else 50) / 1e6
+    )
 
 
 def test_claude_agent_log_is_a_worker_not_the_parent_session(tmp_path: Path) -> None:
@@ -1141,12 +1238,15 @@ def test_gdd_ledger_and_run_state_attribution_roles_retries_review_rework(
     assert zero_tasks[0]["tokens"]["total_tokens"] is None
 
 
-def _write_gdd_dispatch(root: Path, run_name: str) -> None:
+def _write_gdd_dispatch(root: Path, *run_names: str) -> None:
     (root / "ledger.tsv").write_text(
         "ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\t"
         "rounds_simplify\trounds_review\tfindings\tnext_action\tnote\n"
-        f"2026-01-01T10:00:00Z\tdemo\t0002\timplement\taaa\tbbb\t-\t-\t0\t0\t0\timplement\trun={run_name}\n"
-        "2026-01-01T10:00:01Z\tdemo\t0002\timplement\taaa\tbbb\t-\t-\t0\t0\t0\tverify\texit=0 dur=1 head=bbb\n",
+        + "".join(
+            f"2026-01-01T10:00:{2 * index:02}Z\tdemo\t0002\timplement\taaa\tbbb\t-\t-\t0\t0\t0\timplement\trun={run_name}\n"
+            f"2026-01-01T10:00:{2 * index + 1:02}Z\tdemo\t0002\timplement\taaa\tbbb\t-\t-\t0\t0\t0\tverify\texit=0 dur=1 head=bbb\n"
+            for index, run_name in enumerate(run_names)
+        ),
         encoding="utf-8",
     )
 
@@ -1159,6 +1259,9 @@ def _write_codex_gdd_state(
     day: str = "2026-01-01",
     agent: str = "codex",
     state_name: str | None = None,
+    state: str = "done",
+    start_second: int = 0,
+    resumed_from: str | None = None,
     usage: dict,
 ) -> None:
     path = root / "gdd-runs" / day / run_name / "state.json"
@@ -1169,10 +1272,12 @@ def _write_codex_gdd_state(
                 "name": state_name or run_name,
                 "agent": agent,
                 "session_id": session_id,
-                "state": "done",
+                "state": state,
                 "exit": 0,
-                "started": f"{day}T10:00:00Z",
-                "ended": f"{day}T10:00:01Z",
+                "started": f"{day}T10:00:{start_second:02}Z",
+                "ended": f"{day}T10:00:{start_second + 1:02}Z",
+                "run_dir": str(path.parent),
+                "resumed_from": resumed_from,
                 "duration_s": 1,
                 "observed_provider": "acme",
                 "observed_model": "fixture-model",
@@ -1236,6 +1341,117 @@ def test_gdd_codex_dispatch_uses_one_inclusive_run_or_raw_session(
     assert task["cost"]["total_usd"] == pytest.approx(
         (1040 if has_run_usage else 1150) / 1e6
     )
+
+
+def test_gdd_resumed_codex_attempts_count_each_run_not_the_overlapping_raw_thread(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cohort"
+    session_id = "codex-thread"
+    run_names = ("demo-0002-implement-a1", "demo-0002-implement-a2")
+    usages = (
+        {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+        {"input_tokens": 200, "output_tokens": 30, "total_tokens": 230},
+    )
+    for index, (run_name, usage) in enumerate(zip(run_names, usages, strict=True)):
+        _write_codex_gdd_state(
+            root,
+            run_name,
+            session_id,
+            start_second=2 * index,
+            resumed_from=session_id if index else None,
+            usage=usage,
+        )
+    _write_gdd_dispatch(root, *run_names)
+    _write_jsonl(
+        root / "codex" / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": session_id},
+            *({"type": "turn.completed", "usage": usage} for usage in usages),
+        ],
+    )
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    (task,) = report["tasks"]
+    assert task["task_id"] == "gdd:demo:0002"
+    assert task["sessions"] == [session_id]
+    assert task["retry_attempts"] == 1
+    assert task["coverage"]["turns_total"] == task["coverage"]["turns_with_usage"] == 2
+    assert task["roles"]["stages"]["tokens"]["total_tokens"] == 120
+    assert task["roles"]["retries"]["tokens"]["total_tokens"] == 230
+    assert report["summary"]["tokens"]["total_tokens"] == 350
+    assert report["summary"]["cost"]["total_usd"] == pytest.approx(400 / 1e6)
+
+
+def test_gdd_running_snapshot_does_not_use_provisional_state_or_raw_usage(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cohort"
+    run_name, session_id = "demo-0002-implement-a1", "codex-thread"
+    usage = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
+    _write_codex_gdd_state(root, run_name, session_id, state="running", usage=usage)
+    _write_gdd_dispatch(root, run_name)
+    _write_jsonl(
+        root / "codex" / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": session_id},
+            {"type": "turn.completed", "usage": usage, "duration_ms": 23},
+        ],
+    )
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    (task,) = report["tasks"]
+    assert task["task_id"] == "gdd:demo:0002"
+    assert task["coverage"]["turns_total"] == 1
+    assert task["coverage"]["turns_with_usage"] == 0
+    assert all(value is None for value in task["tokens"].values())
+    assert task["cost"]["complete"] is False
+    assert task["cost"]["total_usd"] is None
+    assert report["summary"]["latency_ms"]["records_with_latency"] == 0
+
+
+@pytest.mark.parametrize("source", ["gdd-runs", "codex"])
+def test_invalid_utf8_usage_source_preserves_observed_tokens_but_not_completion(
+    tmp_path: Path, source: str
+) -> None:
+    root = tmp_path / "cohort"
+    usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+    invalid = (
+        b'{"type":"turn.completed","description":"\xff",'
+        b'"usage":{"input_tokens":100,"output_tokens":50}}\n'
+    )
+    if source == "gdd-runs":
+        _write_codex_gdd_state(root, "valid-run", "valid-thread", usage=usage)
+        bad_state = root / "gdd-runs" / "bad-run" / "state.json"
+        bad_state.parent.mkdir(parents=True)
+        bad_state.write_bytes(invalid)
+    else:
+        log = root / "codex" / "exec.jsonl"
+        _write_jsonl(
+            log,
+            [
+                {"type": "thread.started", "thread_id": "valid-thread"},
+                {
+                    "type": "turn.completed",
+                    "model_provider": "acme",
+                    "model": "fixture-model",
+                    "usage": usage,
+                },
+            ],
+        )
+        header, valid = log.read_bytes().split(b"\n", 1)
+        log.write_bytes(header + b"\n" + invalid + valid)
+
+    report = _analyze(tmp_path, "--logs-root", str(root))
+    assert any(
+        entry["errors"] for entry in report["sources"] if entry["source"] == source
+    )
+    summary = report["summary"]
+    assert summary["tokens"]["total_tokens"] == 15
+    assert summary["coverage"]["turns_pct"] is None
+    assert summary["coverage"]["sessions_pct"] is None
+    assert summary["cost"]["complete"] is False
+    assert summary["cost"]["total_usd"] is None
 
 
 @pytest.mark.parametrize(

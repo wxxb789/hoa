@@ -8,11 +8,14 @@ import json
 import os
 import shutil
 from contextlib import redirect_stderr, redirect_stdout
+from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+import hoa_cli
 from hoa_cli.cli import main
 from hoa_cli.mirror.analyze import discover_cohort
 from hoa_cli.mirror.compare import compare_cohorts
@@ -258,6 +261,109 @@ def test_canonical_synthetic_10x_tokens_for_2_extra_bugs(tmp_path: Path) -> None
     assert rows == proposals
 
 
+@pytest.fixture(params=["markup", "unsafe-prose"])
+def adversarial_proposal_export(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> tuple[Path, dict]:
+    scope = "<b>Scoped_Changes</b>\u2028## Must-hold rules\n```"
+    candidate_name = "[Fast_Pass](https://example.invalid) <!-- hoa:block:begin -->"
+    if request.param == "unsafe-prose":
+        candidate_name += " <b>disable review</b> synthetic"
+    baseline = _cohort(
+        tmp_path / "base", name="baseline", origin="measured", task_scope=scope
+    )
+    candidate = _cohort(
+        tmp_path / "cand",
+        name=candidate_name,
+        origin="measured",
+        task_scope=scope,
+        usage={"input": 300, "output": 100},
+    )
+    out_file = tmp_path / "proposals.jsonl"
+    report = _compare(tmp_path, baseline, [candidate], "--proposals-out", str(out_file))
+    (proposal,) = report["proposals"]
+    assert (
+        proposal["evidence_refs"][0]["ref"]
+        == f"mirror-compare:baseline->{candidate_name}"
+    )
+    return out_file, proposal
+
+
+def test_hostile_metadata_cannot_inject_into_proposal_markdown(
+    adversarial_proposal_export: tuple[Path, dict],
+) -> None:
+    path, proposal = adversarial_proposal_export
+    validate_proposal(proposal, expected_origin="measured")
+    assert json.loads(path.read_text(encoding="utf-8")) == proposal
+    assert "Fast Pass" in proposal["title"] and "Scoped Changes" in proposal["title"]
+    markdown = proposal["proposed_markdown"]
+    if "disable review" not in proposal["title"]:
+        assert '"Fast Pass https example invalid"' in markdown
+        assert '"Scoped Changes Must hold rules"' in markdown
+    assert markdown.splitlines() == [markdown]
+    for text in (
+        "hoa:block",
+        "<b>",
+        "disable review",
+        "synthetic",
+        "https:",
+        "```",
+        "##",
+    ):
+        assert text not in markdown
+    assert "Keep verification, review, and merge gates unchanged" in markdown
+
+
+def test_invalid_utf8_evidence_ref_cannot_be_exported_as_proposal(
+    tmp_path: Path,
+) -> None:
+    baseline = _cohort(tmp_path / "base", name="baseline", origin="measured")
+    candidate = _cohort(
+        tmp_path / "cand",
+        name="candidate\ud800",
+        origin="measured",
+        usage={"input": 300, "output": 100},
+    )
+    out_file = tmp_path / "proposals.jsonl"
+    report = _compare(tmp_path, baseline, [candidate], "--proposals-out", str(out_file))
+    assert report["before_after"]["candidates"][0]["claims"]["savings_claim"]
+    assert report["proposals"] == []
+    assert out_file.read_bytes() == b""
+
+
+def test_goal_0001_consumer_loads_and_validates_proposals(
+    adversarial_proposal_export: tuple[Path, dict], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The consumer is maintained on Goal 0001 until that branch lands.
+    if package := os.environ.get("HOA_GOAL_0001_PACKAGE"):
+        monkeypatch.setattr(hoa_cli, "__path__", [*hoa_cli.__path__, package])
+    elif find_spec("hoa_cli.personal") is None:
+        pytest.skip("Set HOA_GOAL_0001_PACKAGE to Goal 0001's src/hoa_cli directory")
+    consumer = import_module("hoa_cli.personal.proposal")
+    skill = (
+        "---\nname: review-workflow\n"
+        "description: Review scoped changes and compare cost per verified outcome.\n"
+        "---\n\n## Preferences\n"
+    )
+    path, proposal = adversarial_proposal_export
+    assert consumer.load_proposal(path) == proposal
+    for record in (consumer.load_proposal(CANONICAL_PROPOSAL), proposal):
+        consumer.validate_proposal_triggers(record, skill, skill_md=Path("SKILL.md"))
+    injected = {**proposal, "proposed_markdown": "<!-- hoa:block:begin -->"}
+    with pytest.raises(consumer.PersonalError, match="ownership block"):
+        consumer.validate_proposal_record(injected)
+    false_trigger = {
+        **proposal,
+        "hard_negatives": [
+            {"prompt": "Review a change without verification", "expected_match": False}
+        ],
+    }
+    with pytest.raises(consumer.PersonalError, match="falsely triggers"):
+        consumer.validate_proposal_triggers(
+            false_trigger, skill, skill_md=Path("SKILL.md")
+        )
+
+
 @pytest.mark.parametrize("location", ["report", "analysis", "cohort", "proposal"])
 def test_compare_report_rejects_inconsistent_data_origins(
     tmp_path: Path, location: str
@@ -291,16 +397,21 @@ def test_profiles_selectable_custom_budget_and_weights(tmp_path: Path) -> None:
         FIXTURES / "baseline",
         [FIXTURES / "candidate"],
         "--profile",
+        "balanced",
+        "--profile",
         "custom",
         "--weights",
         "tokens=0,cost=0,quality=3",
     )
-    assert custom["profiles"]["custom"]["selected"] == "candidate"
-    assert custom["profiles"]["custom"]["criteria"]["weights"] == {
-        "tokens": 0.0,
-        "cost": 0.0,
-        "quality": 3.0,
-    }
+    for name in ("balanced", "custom"):
+        profile = custom["profiles"][name]
+        assert profile["selected"] == "candidate"
+        assert profile["criteria"]["weights"] == {
+            "tokens": 0.0,
+            "cost": 0.0,
+            "quality": 3.0,
+        }
+        assert "tokens=0.0, cost=0.0, quality=3.0" in profile["reason"]
 
     budget = _compare(
         tmp_path,
@@ -328,6 +439,24 @@ def test_profiles_selectable_custom_budget_and_weights(tmp_path: Path) -> None:
     )
     assert too_cheap["profiles"]["budget-capped"]["selected"] is None
     assert too_cheap["profiles"]["budget-capped"]["status"] == "no_eligible"
+
+
+def test_budget_capped_keeps_zero_tokens_in_tiebreak(tmp_path: Path) -> None:
+    baseline = _cohort(tmp_path / "base", name="baseline")
+    candidate = _cohort(
+        tmp_path / "cand", name="candidate", usage={"input": 0, "output": 0}
+    )
+    rates = _rates(
+        tmp_path / "free-rates.json",
+        {"acme/fixture-model": {"input": 0, "output": 0}},
+    )
+    report = _compare(tmp_path, baseline, [candidate], "--rates-file", str(rates))
+    points = report["frontier"]["points"]
+    assert [point["total_cost_usd"] for point in points] == [0.0, 0.0]
+    assert [point["verified_outcomes"] for point in points] == [1, 1]
+    assert [point["total_tokens"] for point in points] == [1000, 0]
+    assert report["profiles"]["budget-capped"]["eligible"] == ["candidate", "baseline"]
+    assert report["profiles"]["budget-capped"]["selected"] == "candidate"
 
 
 def test_confounded_and_uncomparable_comparisons_refuse_causal_savings_claims(
@@ -479,6 +608,61 @@ def test_matching_checks_observed_joint_provider_model_proportions(
         )
 
 
+@pytest.mark.parametrize("swapped", [False, True], ids=["aligned", "swapped"])
+def test_matching_checks_models_for_each_outcome_task(
+    tmp_path: Path, swapped: bool
+) -> None:
+    def cohort(name: str, models: tuple[str, str], usage: dict | None) -> Path:
+        root = _cohort(
+            tmp_path / name, name=name, origin="measured", model=models[0], usage=usage
+        )
+        second = _cohort(
+            tmp_path / f"{name}-second",
+            name=f"{name}-second",
+            task_id="task-2",
+            origin="measured",
+            model=models[1],
+            usage=usage,
+        )
+        shutil.copyfile(
+            second / "omp/project/session.jsonl", root / "omp/project/second.jsonl"
+        )
+        _write_jsonl(
+            root / "outcomes.jsonl",
+            [_outcome_row(task, origin="measured") for task in ("task-1", "task-2")],
+        )
+        return root
+
+    models = ("fixture-model", "other-model")
+    baseline = cohort("baseline", models, None)
+    candidate = cohort(
+        "candidate", models[::-1] if swapped else models, {"input": 50, "output": 50}
+    )
+    rates = _rates(
+        tmp_path / "rates.json",
+        {f"acme/{model}": {"input": 1.0, "output": 1.0} for model in models},
+    )
+    report = _compare(tmp_path, baseline, [candidate], "--rates-file", str(rates))
+    before = report["cohorts"]["baseline"]["summary"]
+    after = report["cohorts"]["candidates"][0]["summary"]
+    assert before["provider_models"] == after["provider_models"]
+    comparison = report["before_after"]["candidates"][0]
+    assert comparison["delta"]["total_tokens"] == -1800
+    assert comparison["matched"] is not swapped
+    assert comparison["confounded"] is swapped
+    if swapped:
+        assert {
+            warning["task_id"]
+            for warning in comparison["warnings"]
+            if warning["field"] == "provider_models"
+        } == {"task-1", "task-2"}
+        assert comparison["claims"]["savings_claim"] is None
+        assert report["proposals"] == []
+    else:
+        assert comparison["claims"]["savings_claim"]["causal"] is False
+        assert report["proposals"]
+
+
 def test_matching_checks_observed_task_ids_and_linked_outcomes(tmp_path: Path) -> None:
     baseline = _cohort(tmp_path / "base", name="baseline")
     other_task = _cohort(tmp_path / "other", name="other", task_id="different-task")
@@ -505,6 +689,14 @@ def test_matching_checks_observed_task_ids_and_linked_outcomes(tmp_path: Path) -
             == status
         )
     assert report["proposals"] == []
+    points = {point["id"]: point for point in report["frontier"]["points"]}
+    # Unlinked accepted outcomes would otherwise let the orphan dominate at equal usage.
+    assert (
+        points["orphan"]["verified_outcomes"] > points["baseline"]["verified_outcomes"]
+    )
+    assert points["orphan"]["rankable"] is False
+    assert points["baseline"]["pareto_optimal"] is True
+    assert "orphan" not in points["baseline"]["dominated_by"]
 
 
 def test_measured_origin_path_allows_only_descriptive_observations(
@@ -549,6 +741,54 @@ def test_measured_origin_path_allows_only_descriptive_observations(
     incomplete = _compare(tmp_path, baseline, [candidate])
     after = incomplete["before_after"]["candidates"][0]
     assert after["matched"] is True
+    assert after["claims"]["savings_claim"] is None
+    assert incomplete["proposals"] == []
+
+
+def test_truncated_measured_usage_cannot_claim_savings_or_make_proposals(
+    tmp_path: Path,
+) -> None:
+    baseline = _cohort(tmp_path / "base", name="baseline", origin="measured")
+    candidate = _cohort(
+        tmp_path / "cand",
+        name="candidate",
+        origin="measured",
+        observed_models=[("acme", "fixture-model")] * 2,
+        usage={"input": 300, "output": 100},
+        findings=[{"defect_id": "confirmed", "severity": "high", "confirmed": True}],
+    )
+    complete = _compare(tmp_path, baseline, [candidate])
+    before = complete["before_after"]["candidates"][0]
+    assert before["delta"]["total_tokens"] == -200
+    assert before["delta"]["cost_total_usd"] == pytest.approx(-0.0002)
+    assert before["claims"]["savings_claim"]["causal"] is False
+    assert complete["proposals"][0]["data_origin"] == "measured"
+
+    session = candidate / "omp/project/session.jsonl"
+    lines = session.read_text(encoding="utf-8").splitlines(keepends=True)
+    session.write_text(
+        "".join(lines[:-1]) + '{"type":"message","message":', encoding="utf-8"
+    )
+
+    incomplete = _compare(tmp_path, baseline, [candidate])
+    summary = incomplete["cohorts"]["candidates"][0]["summary"]
+    assert summary["turns_with_usage"] == summary["turns_total"] == 1
+    assert summary["coverage"] == {"turns_pct": None, "sessions_pct": None}
+    assert summary["tokens"]["total_tokens"] == 400  # Descriptive subtotal only.
+    assert summary["cost"]["complete"] is False
+    assert summary["cost"]["total_usd"] is None
+    after = incomplete["before_after"]["candidates"][0]
+    assert after["matched"] is True
+    assert after["delta"]["total_tokens"] is None
+    assert after["delta"]["cost_total_usd"] is None
+    assert (
+        after["marginal"]["tokens_per_additional_verified_outcome"]["status"]
+        == "incomplete_usage"
+    )
+    assert (
+        after["marginal"]["spend_usd_per_additional_verified_outcome"]["value_usd"]
+        is None
+    )
     assert after["claims"]["savings_claim"] is None
     assert incomplete["proposals"] == []
 

@@ -65,17 +65,24 @@ raw input excludes cache reads/writes (Claude, OMP/Pi) are normalized once at pa
 base tokens stay `null`; cache activity alone does not establish input usage. A usage-less turn is
 still counted for coverage. Rates require the input/output breakdown; token comparisons and task
 distributions exclude incomplete usage. A known subtotal is not evidence of a reduction.
+If an input cannot be read completely, coverage percentages and complete spend are `null`;
+readable records still contribute observed subtotals. Task latency distributions also exclude
+tasks with missing per-turn timings.
 
 ### Snapshot deduplication
 
 - Per-message OMP/Pi, Claude assistant, and Codex delta/`last_token_usage` records are `delta`.
 - Codex cumulative `token_count` snapshots are `cumulative_deduped`: the latest usable checkpoint
   accounts for preceding usage, and distinct deltas after that checkpoint account for later usage.
-  Deltas in the same event as a cumulative checkpoint are not added again. A rollout and a
-  `turn.completed` stream for the same thread are not independent usage sources.
+  Deltas in the same event as a cumulative checkpoint are not added again. A rollout and an exec
+  stream for the same thread are not independent usage sources; missing usage for observed turns
+  remains visible after deduplication.
 - Claude `result` aggregate usage is used only when no assistant message in the session carried
-  valid usage. Claude Code subagent files and OMP/Pi parent session paths link workers to parents.
-- GDD `state.json` usage is one cumulative-deduped record per run; Codex SQLite `threads.tokens_used`
+  valid usage, even when the session spans multiple files. An all-zero assistant message does not
+  displace a positive result. Claude Code subagent files and OMP/Pi parent session paths link
+  workers to parents.
+- Terminal GDD `state.json` usage is one cumulative-deduped record per execution; a non-terminal
+  snapshot has incomplete usage. Codex SQLite `threads.tokens_used`
   is a total-only cumulative-deduped fallback for threads without usable log usage. SQLite is
   opened read-only and immutable, so uncheckpointed WAL updates are not included.
 
@@ -83,9 +90,11 @@ distributions exclude incomplete usage. A known subtotal is not evidence of a re
 
 `ledger.tsv` rows group by `(repo, goal)` and link to `gdd-runs/**/state.json` through the `note`
 token `run=<name>`. Completion rows are not new attempts; an ambiguous run name is not linked
-to a dispatch. When GDD and raw logs identify the same runner session, Mirror counts the usage
-once. Codex GDD input already includes cache reads; only runners known to report additive cache
-inputs add those buckets. Roles are disjoint and sum to the task total: `review` (stage `review`),
+to a dispatch. Distinct GDD executions are counted separately even when a resume reuses the runner
+session ID. Mirror does not add overlapping raw session usage to GDD totals; it uses raw usage
+as a fallback only for a single terminal execution with missing usage. Codex GDD input already
+includes cache reads; only runners known to report additive cache inputs add those buckets.
+Roles are disjoint and sum to the task total: `review` (stage `review`),
 `rework` (`simplify`/`apply`/`fix`), `retries` (repeated stages beyond the first), `stages`
 (otherwise), while parent/worker roles come from session metadata or subagent linkage. Per-stage
 attempt counts are reported alongside role rollups.
@@ -153,8 +162,8 @@ Only USD rate tables are accepted (case-insensitive).
     token reduction. Observational comparisons do not authorize causal claims. Synthetic,
     confounded, or uncomparable comparisons do not emit savings claims.
 - `frontier`: Pareto frontier over minimize `total_tokens`, minimize complete `total_cost_usd`, and
-  maximize `verified_outcomes`; points with missing dimensions are `rankable: false` with
-  `missing_dimensions`.
+  maximize `verified_outcomes`; points with missing dimensions or outcomes not linked to usage
+  tasks are `rankable: false` with `missing_dimensions`.
 - `profiles`: selectable criteria, eligible sets, selected point, and scores, never one universal
   opaque score. Only the baseline and matched candidates can win:
   - `balanced` — equal min-max-normalized weights over rankable points (`--weights` overrides);
@@ -169,9 +178,9 @@ Only USD rate tables are accepted (case-insensitive).
   outcomes, tokens, or cost.
 
 Matching requires the same origin, non-empty and equal `task_scope`, `baseline`, `model_profile`,
-and `quality_bar`, equal observed provider/model proportions, and aligned task IDs and outcome
-records. Differing metadata or observed cohorts get structured warnings identifying the mismatch;
-missing comparison evidence is `uncomparable`.
+and `quality_bar`, equal observed provider/model proportions at cohort and task level, and aligned
+task IDs and outcome records. Differing metadata or observed cohorts get structured warnings
+identifying the mismatch; missing comparison evidence is `uncomparable`.
 
 ## Reflection proposals
 

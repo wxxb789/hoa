@@ -91,7 +91,9 @@ def _check_cost(cost: object, loc: str) -> None:
             raise ValueError(f"{loc}: complete cost must have numeric total_usd")
 
 
-def _check_coverage(counts: dict, loc: str, *, pct: object) -> bool:
+def _check_coverage(
+    counts: dict, loc: str, *, pct: object, source_incomplete: bool
+) -> bool:
     keys = ("turns_total", "turns_with_usage", "turns_with_token_breakdown")
     for key in keys:
         value = counts.get(key)
@@ -102,10 +104,10 @@ def _check_coverage(counts: dict, loc: str, *, pct: object) -> bool:
         raise ValueError(
             f"{loc}: coverage invalid: expected 0 <= turns_with_token_breakdown <= turns_with_usage <= turns_total"
         )
-    if total == 0:
+    if total == 0 or source_incomplete:
         if pct is not None:
             raise ValueError(
-                f"{loc}: coverage percentage must be null when turns_total == 0"
+                f"{loc}: coverage percentage must be null when sources are incomplete or turns_total == 0"
             )
     else:
         expected = round(100.0 * with_usage / total, 4)
@@ -140,12 +142,25 @@ def _validate_analysis_core(report: dict, loc: str = "report") -> None:
     coverage = summary.get("coverage")
     if not isinstance(coverage, dict):
         raise ValueError(f"{loc}.summary: coverage must be an object")
+    source_incomplete = any(
+        source.get("skipped_lines")
+        or source.get("errors")
+        or source.get("status") == "not-found"
+        for source in report.get("sources", ())
+    )
     require_sum = _check_coverage(
-        summary, f"{loc}.summary", pct=coverage.get("turns_pct")
+        summary,
+        f"{loc}.summary",
+        pct=coverage.get("turns_pct"),
+        source_incomplete=source_incomplete,
     )
     _check_tokens(summary.get("tokens"), f"{loc}.summary", require_sum=require_sum)
     _check_cost(summary.get("cost"), f"{loc}.summary")
     sessions_pct = coverage.get("sessions_pct")
+    if source_incomplete and (sessions_pct is not None or summary["cost"]["complete"]):
+        raise ValueError(
+            f"{loc}.summary: incomplete sources cannot report complete coverage or cost"
+        )
     if sessions_pct is not None and not (0 <= float(sessions_pct) <= 100):
         raise ValueError(
             f"{loc}.summary: coverage sessions_pct out of range: {sessions_pct!r}"
@@ -161,7 +176,9 @@ def _validate_analysis_core(report: dict, loc: str = "report") -> None:
         coverage = task.get("coverage")
         if not isinstance(coverage, dict):
             raise ValueError(f"{tloc}: coverage must be an object")
-        require_sum = _check_coverage(coverage, tloc, pct=coverage.get("pct"))
+        require_sum = _check_coverage(
+            coverage, tloc, pct=coverage.get("pct"), source_incomplete=source_incomplete
+        )
         _check_tokens(task.get("tokens"), tloc, require_sum=require_sum)
         _check_cost(task.get("cost"), tloc)
         roles = task.get("roles")
@@ -189,7 +206,12 @@ def _validate_analysis_core(report: dict, loc: str = "report") -> None:
             coverage = role_obj.get("coverage")
             if not isinstance(coverage, dict):
                 raise ValueError(f"{rloc}: coverage must be an object")
-            require_sum = _check_coverage(coverage, rloc, pct=coverage.get("pct"))
+            require_sum = _check_coverage(
+                coverage,
+                rloc,
+                pct=coverage.get("pct"),
+                source_incomplete=source_incomplete,
+            )
             _check_tokens(role_obj.get("tokens"), rloc, require_sum=require_sum)
             _check_cost(role_obj.get("cost"), rloc)
     outcomes = report.get("outcomes")

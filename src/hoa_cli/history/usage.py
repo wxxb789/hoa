@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Iterable
 from contextlib import closing
 from itertools import islice
 from pathlib import Path
@@ -36,6 +37,8 @@ GDD_COLUMNS = (
 AGENT_GDD_STAGES = frozenset(
     {"implement", "verify", "simplify", "apply", "review", "fix"}
 )
+# The persisted terminal states accepted by gdd_plan.py, not live process probes.
+TERMINAL_GDD_RUN_STATES = ("done", "failed", "killed", "stale")
 
 
 def _source_stats(source: str, label: str, *, status: str = "ok") -> dict:
@@ -89,13 +92,13 @@ def _iter_jsonl_tolerant(path: Path, stats: dict) -> list[dict]:
     skipped = 0
     origins = set(stats.get("data_origins", ()))
     try:
-        with path.open(encoding="utf-8", errors="replace") as handle:
+        with path.open("rb") as handle:
             for line in handle:
                 if not line.strip():
                     continue
                 try:
-                    row = json.loads(line)
-                except json.JSONDecodeError:
+                    row = json.loads(line.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
                     skipped += 1
                     continue
                 if isinstance(row, dict):
@@ -114,8 +117,11 @@ def _iter_jsonl_tolerant(path: Path, stats: dict) -> list[dict]:
                             origins.add(origin)
                 else:
                     skipped += 1
-    except OSError:
-        skipped += 1
+    except OSError as exc:
+        stats["errors"].append(f"{path.name}: unreadable JSONL ({exc.strerror})")
+        stats["skipped_lines"] += 1
+    if skipped:
+        stats["errors"].append(f"{path.name}: skipped {skipped} malformed JSONL rows")
     stats["skipped_lines"] += skipped
     if origins:
         stats["data_origins"] = sorted(origins)
@@ -572,12 +578,18 @@ def parse_omp_root(
 
 
 def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict], dict]:
+    return _parse_claude_roots(((root, label),))[0]
+
+
+def _read_claude_root(
+    root: Path, label: str, results: dict[str, tuple[dict, int]], root_index: int
+) -> tuple[list[dict], set[str], dict]:
     stats = _source_stats("claude", label)
     if not root.exists():
         stats["status"] = "not-found"
-        return [], stats
+        return [], set(), stats
     records: list[dict] = []
-    sessions: dict[str, bool] = {}
+    sessions: set[str] = set()
     files = sorted(
         p for p in root.rglob("*.jsonl") if p.is_file() and p.name != "journal.jsonl"
     )
@@ -597,7 +609,6 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
         attempt = None
         init_provider = init_model = ""
         result_event: dict | None = None
-        file_has_usage = False
         file_records = 0
         first_record = len(records)
         seen_ids: set[str] = set()
@@ -716,12 +727,7 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
                     data_origin=row_origin,
                 )
             )
-            file_has_usage = file_has_usage or has_usage
-            if has_usage:
-                stats["turns_with_usage"] += 1
-            stats["turns_total"] += 1
-            stats["snapshot_modes"]["delta"] += 1
-        if not file_has_usage and result_event is not None:
+        if result_event is not None:
             session_id = (
                 _as_str(
                     _first(
@@ -732,32 +738,47 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
                 )
                 or rel
             )
+        session_key = session_id or rel
+        if agent_id:
+            directory = (
+                path.parent.parent if path.parent.name == "subagents" else path.parent
+            )
+            if parent_session is None:
+                parent_session = (
+                    session_id if session_id not in ("", rel, agent_id) else None
+                )
+            if parent_session is None and (
+                path.parent.name == "subagents"
+                or directory.with_name(f"{directory.name}.jsonl").is_file()
+            ):
+                parent_session = directory.name
+            session_key = f"{parent_session or rel}:agent:{agent_id}"
+            for index in range(first_record, len(records)):
+                records[index].update(
+                    session_id=session_key,
+                    parent_session=parent_session,
+                    is_subagent=True,
+                )
+        sessions.add(session_key)
+        if result_event is not None:
             raw_usage = result_event.get("usage")
             tokens, has_usage = _claude_tokens(raw_usage)
-            if has_usage:
-                assistant = records[-1] if file_records else {}
-                # The result covers these messages; do not keep extra missing turns.
-                del records[first_record:]
-                stats["turns_total"] -= file_records
-                stats["snapshot_modes"]["delta"] -= file_records
-                records.append(
+            previous = results.get(session_key)
+            if has_usage and (
+                previous is None or tokens["total_tokens"] > previous[0]["total_tokens"]
+            ):
+                results[session_key] = (
                     _record(
                         record_id=f"claude:{rel}:result",
                         source="claude",
                         source_file=rel,
-                        session_id=session_id,
-                        task_id=_as_str(
-                            _first(
-                                result_event.get("task_id"),
-                                task_id,
-                                assistant.get("task_id"),
-                            )
-                        ),
-                        parent_session=None,
-                        role=role or assistant.get("role"),
-                        stage=stage or assistant.get("stage"),
-                        attempt=_first(attempt, assistant.get("attempt")),
-                        is_subagent=False,
+                        session_id=session_key,
+                        task_id=_as_str(_first(result_event.get("task_id"), task_id)),
+                        parent_session=parent_session,
+                        role=role,
+                        stage=stage,
+                        attempt=attempt,
+                        is_subagent=bool(agent_id),
                         provider=_as_str(
                             _first(result_event.get("provider"), init_provider or None)
                         ),
@@ -777,37 +798,71 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
                         data_origin=_as_str(
                             _first(result_event.get("data_origin"), data_origin)
                         ),
-                    )
+                    ),
+                    root_index,
                 )
-                file_has_usage = True
-                stats["turns_total"] += 1
+    return records, sessions, stats
+
+
+def _parse_claude_roots(
+    roots: Iterable[tuple[Path, str]],
+) -> list[tuple[list[dict], dict]]:
+    results: dict[str, tuple[dict, int]] = {}
+    raw = [
+        _read_claude_root(root, label, results, index)
+        for index, (root, label) in enumerate(roots)
+    ]
+    # A result can be aggregated with assistant rows from any file or root.
+    if results:
+        for records, _, _ in raw:
+            for record in records:
+                sid = record["session_id"]
+                candidate = results.get(sid)
+                if candidate is None:
+                    continue
+                result, _ = candidate
+                if record["has_usage"] and (
+                    record["total_tokens"] > 0
+                    or record["reasoning_tokens"]
+                    or result["total_tokens"] == 0
+                ):
+                    del results[sid]
+                    continue
+                for key in (
+                    "task_id",
+                    "role",
+                    "stage",
+                    "attempt",
+                    "provider",
+                    "model",
+                    "data_origin",
+                ):
+                    if result[key] is None:
+                        result[key] = record[key]
+    fallbacks: dict[int, list[dict]] = defaultdict(list)
+    for record, root_index in results.values():
+        fallbacks[root_index].append(record)
+
+    parsed: list[tuple[list[dict], dict]] = []
+    for index, (records, sessions, stats) in enumerate(raw):
+        if results:
+            records = [
+                record for record in records if record["session_id"] not in results
+            ]
+            records.extend(fallbacks.get(index, ()))
+        used_sessions: set[str] = set()
+        for record in records:
+            sid = record["session_id"]
+            sessions.add(sid)
+            if record["has_usage"]:
+                used_sessions.add(sid)
                 stats["turns_with_usage"] += 1
-                stats["snapshot_modes"]["cumulative_deduped"] += 1
-        session_key = session_id or rel
-        if agent_id:
-            directory = (
-                path.parent.parent if path.parent.name == "subagents" else path.parent
-            )
-            if parent_session is None:
-                parent_session = (
-                    session_id if session_id not in ("", rel, agent_id) else None
-                )
-            if parent_session is None and (
-                path.parent.name == "subagents"
-                or directory.with_name(f"{directory.name}.jsonl").is_file()
-            ):
-                parent_session = directory.name
-            session_key = f"{parent_session or rel}:agent:{agent_id}"
-            for record in records[first_record:]:
-                record.update(
-                    session_id=session_key,
-                    parent_session=parent_session,
-                    is_subagent=True,
-                )
-        sessions[session_key] = sessions.get(session_key, False) or file_has_usage
-    stats["sessions"] = len(sessions)
-    stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
-    return records, stats
+            stats["snapshot_modes"][record["snapshot_mode"]] += 1
+        stats["turns_total"] = len(records)
+        stats["sessions"] = len(sessions)
+        stats["sessions_with_usage"] = len(used_sessions)
+        parsed.append((records, stats))
+    return parsed
 
 
 def _codex_meta(record: dict) -> dict:
@@ -942,7 +997,15 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                 contexts = _codex_usage_container(payload)
                 if (
                     contexts
-                    and (counter := _nonneg_int(contexts[0][2].get("turn_count")))
+                    and (
+                        counter := _nonneg_int(
+                            _first(
+                                contexts[0][2].get("turn_count"),
+                                payload.get("turn_count"),
+                                row.get("turn_count"),
+                            )
+                        )
+                    )
                     is not None
                 ):
                     update_key = ("count", counter)
@@ -966,12 +1029,15 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                 ),
                 None,
             )
-            if update_key is not None and (
-                update_key[0] != "count" or checkpoint is None
-            ):
+            repeated_count = False
+            if update_key is not None:
                 if update_key in seen_updates:
-                    continue
-                seen_updates.add(update_key)
+                    if update_key[0] != "count" or checkpoint is None:
+                        continue
+                    # An advancing checkpoint can supersede this count's earlier delta.
+                    repeated_count = True
+                else:
+                    seen_updates.add(update_key)
             if checkpoint is not None:
                 # Legacy rate-limit updates can replay both the increment and
                 # the counter. Modern response IDs already identify replays.
@@ -985,6 +1051,8 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                 last_checkpoint = checkpoint_total
             row_meta = _session_meta(row)
             for mode, tokens, has_usage, ctx in normalized:
+                if mode == "delta" and repeated_count:
+                    continue
                 if (
                     mode == "cumulative_deduped"
                     and not has_usage
@@ -1166,6 +1234,7 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                 data_origin=base_origin,
             )
         )
+        records[-1]["_coverage_placeholder"] = True
     return records
 
 
@@ -1341,7 +1410,7 @@ def _parse_codex_sqlite(
         source_name = _as_str(row.get("thread_source")) or ""
         base = parsed[0] if parsed else {}
         sessions.pop(parsed_id, None)
-        sessions[tid] = [
+        sqlite_records = [
             _record(
                 record_id=f"codex-sqlite:{db_path.name}:{tid}",
                 source="codex-sqlite",
@@ -1364,27 +1433,54 @@ def _parse_codex_sqlite(
                 data_origin=base.get("data_origin"),
             )
         ]
+        if not has_usage:
+            sqlite_records[0]["_coverage_placeholder"] = True
+        sessions[tid] = (
+            _select_codex_representation(sqlite_records, parsed)
+            if parsed
+            else sqlite_records
+        )
+        for record in sessions[tid]:
+            record["session_id"] = tid
 
 
 def _select_codex_representation(
     current: list[dict], alternate: list[dict]
 ) -> list[dict]:
-    """Keep one observed usage representation for a thread, not overlapping sums."""
+    """Keep one token representation without erasing evidence of unmeasured turns."""
 
-    def rank(records: list[dict]) -> tuple[bool, bool, int, bool, bool]:
-        covered = sum(record["has_usage"] for record in records)
+    def rank(records: list[dict]) -> tuple[bool, bool, bool, int, bool]:
         first = records[0]
         return (
-            bool(covered),
+            any(record["has_usage"] for record in records),
+            not first.get("_coverage_placeholder", False),
             first["source"] != "codex-sqlite",
             sum(record["total_tokens"] or 0 for record in records),
-            covered == len(records),
             first["record_id"].startswith("codex-rollout:"),
         )
 
     if rank(alternate) > rank(current):
         current, alternate = alternate, current
     fallback = alternate[0]
+    # Without a shared turn identity, missing turns may overlap one another, but
+    # a token aggregate cannot prove that a missing turn was measured.
+    missing = sum(
+        not record["has_usage"] and not record.get("_coverage_placeholder")
+        for record in current
+    )
+    for record in alternate:
+        if not record["has_usage"] and not record.get("_coverage_placeholder"):
+            if missing:
+                missing -= 1
+            else:
+                record.update(
+                    _empty_tokens()
+                )  # Partial buckets could overlap chosen usage.
+                record["source"] = current[0][
+                    "source"
+                ]  # Keep thread-level task attribution.
+                record["session_id"] = current[0]["session_id"]
+                current.append(record)
     for record in current:
         for key in (
             "task_id",
@@ -1693,7 +1789,7 @@ def read_gdd_run_states(
         rel = path.relative_to(root).as_posix()
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             stats["errors"].append(f"{rel}: {exc}")
             continue
         if not isinstance(state, dict):
@@ -1703,9 +1799,16 @@ def read_gdd_run_states(
         runner_session_id = _as_str(state.get("session_id"))
         agent = _as_str(state.get("agent"))
         agent = agent.casefold() if agent else None
-        tokens, has_usage = _gdd_run_tokens(state.get("usage"), agent)
-        duration = _nonneg_number(state.get("duration_s"))
+        terminal = state.get("state") in TERMINAL_GDD_RUN_STATES
+        tokens, has_usage = (
+            _gdd_run_tokens(state.get("usage"), agent)
+            if terminal
+            else (_empty_tokens(), False)
+        )
+        duration = _nonneg_number(state.get("duration_s")) if terminal else None
         latency = duration * 1000.0 if duration is not None else None
+        started = _as_str(state.get("started"))
+        run_dir = state.get("run_dir")
         model = _as_str(_first(state.get("observed_model"), state.get("model")))
         provider = _as_str(
             _first(state.get("observed_provider"), state.get("provider"))
@@ -1725,12 +1828,20 @@ def read_gdd_run_states(
             model=model,
             tokens=tokens,
             latency_ms=latency,
-            timestamp=_as_str(_first(state.get("started"), state.get("ended"))),
+            timestamp=started or _as_str(state.get("ended")),
             snapshot_mode="cumulative_deduped",
             has_usage=has_usage,
             data_origin=_as_str(state.get("data_origin")),
         )
-        record.update(run_name=name, runner_session_id=runner_session_id, agent=agent)
+        record.update(
+            run_name=name,
+            runner_session_id=runner_session_id,
+            agent=agent,
+            run_dir=run_dir if isinstance(run_dir, str) else None,
+            started=started,
+            resumed_from=_as_str(state.get("resumed_from")),
+            terminal=terminal,
+        )
         records.append(record)
         sessions[rel] = has_usage
         stats["turns_total"] += 1
