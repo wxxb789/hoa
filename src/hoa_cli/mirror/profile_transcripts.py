@@ -1,0 +1,376 @@
+"""Literal correction and retry observations from local native transcripts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+
+from ..history.codex_rollout import _codex_message
+from ..history.redact import EXIT_ERR_RE, _text_blocks, redact_text, strip_omp_reminders
+from ..history.usage import _codex_meta, _session_meta
+
+_CORRECTION = re.compile(
+    r"\A(?:please stop\b(?!\s+by\b)|i (?:already asked|(?:already|just) told you)\b|"
+    r"(?:as i (?:already )?(?:asked|said)|again)\s*[,;:]\s*(?:please\s+)?"
+    r"(?:use|stop|do not|don't)\b)",
+    re.IGNORECASE,
+)
+_CORRECTION_SUMMARY = "User message starts with an explicit correction cue."
+_TOOL_SUMMARY = "Identical tool input failed again after the earlier failure returned."
+_ASSISTANT_SUMMARY = "Distinct assistant attempts recorded the same explicit error."
+
+
+def _mapping(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _string(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _blocks(value: object) -> Iterator[dict]:
+    if isinstance(value, list):
+        yield from (block for block in value if isinstance(block, dict))
+
+
+def _encoded(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+@dataclass(slots=True)
+class Transcript:
+    session_id: str
+    complete: bool
+    observations: set[tuple[str, str, str, str]] = field(default_factory=set)
+    _calls: dict[str, tuple[str, object, int]] = field(default_factory=dict)
+    _results: set[str] = field(default_factory=set)
+    _failed: dict[str, tuple[int, str]] = field(default_factory=dict)
+    _assistant_failures: dict[str, str] = field(default_factory=dict)
+    _assistant_attempts: set[str] = field(default_factory=set)
+    _sequence: int = 0
+
+    def boundary(self) -> None:
+        self._calls.clear()
+        self._failed.clear()
+        self._assistant_failures.clear()
+
+    def user(self, body: str, locator: str) -> None:
+        body = strip_omp_reminders(body).strip()
+        if body.startswith("<chat-history-summary>"):
+            body = body.partition("</chat-history-summary>")[2].strip()
+        if not body or body.startswith("<local-command"):
+            return
+        self.boundary()
+        if _CORRECTION.match(body):
+            normalized = " ".join(redact_text(body).casefold().split()).rstrip(".!?")
+            self.observations.add(
+                (
+                    f"native-correction:{_digest(normalized)}",
+                    "correction",
+                    locator,
+                    _CORRECTION_SUMMARY,
+                )
+            )
+
+    def call(self, identifier: str, name: str, arguments: object) -> None:
+        if (
+            not identifier
+            or not name
+            or arguments is None
+            or identifier in self._results
+            or identifier in self._calls
+        ):
+            return
+        self._sequence += 1
+        self._calls[identifier] = name, arguments, self._sequence
+
+    def result(self, identifier: str, failed: bool, locator: str) -> None:
+        if (call := self._calls.pop(identifier, None)) is None:
+            return
+        self._results.add(identifier)
+        self._sequence += 1
+        name, arguments, started = call
+        encoded = _encoded([name, arguments])
+        # Match exact inputs even when redaction would make distinct inputs look identical.
+        key = _digest(encoded)
+        previous = self._failed.get(key)
+        if failed:
+            if previous is not None and started > previous[0]:
+                signal_id = f"native-tool-retry:{_digest(redact_text(encoded))}"
+                self._retry(signal_id, previous[1], locator, _TOOL_SUMMARY)
+            self._failed[key] = self._sequence, locator
+        else:
+            self._failed.pop(key, None)
+
+    def assistant(self, attempt: str, error: str, locator: str) -> None:
+        if not attempt or attempt in self._assistant_attempts:
+            return
+        self._assistant_attempts.add(attempt)
+        if not error:
+            self._assistant_failures.clear()
+            return
+        normalized = " ".join(error.split())
+        key = _digest(normalized)
+        if previous := self._assistant_failures.get(key):
+            signal_id = f"native-assistant-retry:{_digest(redact_text(normalized))}"
+            self._retry(signal_id, previous, locator, _ASSISTANT_SUMMARY)
+        self._assistant_failures[key] = locator
+
+    def _retry(self, signal_id: str, earlier: str, later: str, summary: str) -> None:
+        for locator in (earlier, later):
+            self.observations.add((signal_id, "waste", locator, summary))
+
+
+def _error(value: object) -> str:
+    fields = _mapping(value)
+    return (
+        _string(value)
+        or _string(fields.get("message"))
+        or _string(_mapping(fields.get("error")).get("message"))
+    )
+
+
+def _failed_output(output: object) -> bool:
+    return bool(EXIT_ERR_RE.search(_text_blocks(output)))
+
+
+def _agent_steps(
+    transcript: Transcript, rows: list[tuple[dict, str]], *, claude: bool
+) -> None:
+    omp_message = (
+        "message"
+        if any(row.get("type") == "message" for row, _ in rows)
+        else "message_end"
+    )
+    previous_id = ""
+    for row, locator in rows:
+        kind = row.get("type")
+        if not row or claude and kind == "result":
+            transcript.boundary()
+        if claude and kind == "system" and row.get("subtype") == "api_error":
+            attempt = row.get("retryAttempt")
+            if type(attempt) is int and attempt > 0:
+                identifier = _string(row.get("uuid")) or locator
+                transcript.assistant(identifier, _error(row.get("error")), locator)
+        # Do not compare retries across branches of an append-only session tree.
+        if not claude and "parentId" in row:
+            if _string(row["parentId"]) != previous_id:
+                transcript.boundary()
+            previous_id = _string(row.get("id"))
+        if kind not in (("user", "assistant") if claude else (omp_message,)):
+            continue
+        message = _mapping(row.get("message"))
+        role = kind if claude else message.get("role")
+        content = message.get("content", row.get("content"))
+        if role == "user":
+            if not any(
+                row.get(key)
+                for key in ("isMeta", "isSynthetic", "isReplay", "isCompactSummary")
+            ):
+                transcript.user(_text_blocks(content), locator)
+            if claude:
+                for block in _blocks(content):
+                    if block.get("type") == "tool_result":
+                        transcript.result(
+                            _string(block.get("tool_use_id")),
+                            block.get("is_error") is True
+                            or _failed_output(block.get("content")),
+                            locator,
+                        )
+        elif role == "assistant":
+            error = _error(row.get("error")) or _string(message.get("errorMessage"))
+            stop = message.get("stopReason", message.get("stop_reason"))
+            if stop not in ("aborted", "length", "max_tokens"):
+                identifier = (
+                    _string(message.get("id"))
+                    or _string(row.get("uuid"))
+                    or _string(row.get("id"))
+                )
+                # Persisted message rows are unique attempts even when no ID is emitted.
+                transcript.assistant(identifier or locator, error, locator)
+            for block in _blocks(content):
+                if block.get("type") == ("tool_use" if claude else "toolCall"):
+                    transcript.call(
+                        _string(block.get("id")),
+                        _string(block.get("name")),
+                        block.get("input" if claude else "arguments"),
+                    )
+        elif role == "toolResult":
+            transcript.result(
+                _string(message.get("toolCallId")),
+                message.get("isError") is True or _failed_output(content),
+                locator,
+            )
+
+
+def _codex_items(rows: list[tuple[dict, str]]) -> Iterator[tuple[str, dict, str, bool]]:
+    for row, locator in rows:
+        kind, payload = row.get("type"), _mapping(row.get("payload"))
+        if not row:
+            yield "gap", row, locator, False
+        elif kind in ("item.completed", "item.started") or (
+            kind == "event_msg"
+            and payload.get("type") in ("item_completed", "item_started")
+        ):
+            item = _mapping(row.get("item") or payload.get("item"))
+            item_type = _string(item.get("type")).replace("_", "").casefold()
+            yield (
+                item_type,
+                item,
+                locator,
+                kind == "item.started" or payload.get("type") == "item_started",
+            )
+        elif kind == "event_msg" and payload.get("type") == "user_message":
+            yield "legacy-user", payload, locator, False
+        elif kind == "event_msg" and payload.get("type") in (
+            "exec_command_begin",
+            "exec_command_end",
+        ):
+            yield (
+                "commandexecution",
+                payload,
+                locator,
+                payload["type"] == "exec_command_begin",
+            )
+        elif kind == "response_item":
+            yield _string(payload.get("type")), payload, locator, False
+        elif kind in ("turn.completed", "turn.failed"):
+            yield kind, row, locator, False
+        elif (
+            kind == "event_msg"
+            and payload.get("type") == "error"
+            and payload.get("will_retry") is True
+        ):
+            yield "turn.failed", payload, locator, False
+        elif kind == "event_msg" and payload.get("type") in (
+            "task_complete",
+            "turn_complete",
+            "turn_aborted",
+        ):
+            yield "turn.completed", payload, locator, False
+
+
+def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
+    items = list(_codex_items(rows))
+    completed_users = any(
+        kind == "usermessage" and not started for kind, _, _, started in items
+    )
+    legacy_users = any(kind == "legacy-user" for kind, _, _, _ in items)
+    modern_tools = any(
+        kind in ("commandexecution", "mcptoolcall") and started
+        for kind, _, _, started in items
+    )
+    for kind, item, locator, started in items:
+        is_user = (
+            (kind == "usermessage" and not started)
+            or (not completed_users and kind == "legacy-user")
+            or (
+                not completed_users
+                and not legacy_users
+                and kind == "message"
+                and item.get("role") == "user"
+            )
+        )
+        if is_user:
+            body = item.get("text") or item.get("message") or item.get("content")
+            transcript.user(_codex_message(body, user=True), locator)
+        elif kind in ("commandexecution", "mcptoolcall"):
+            identifier = _string(item.get("id") or item.get("call_id"))
+            if kind == "commandexecution":
+                name, arguments = "exec", item.get("command")
+                exit_code = item.get("exit_code", item.get("exitCode"))
+                output = item.get("aggregated_output", item.get("aggregatedOutput"))
+                failed = (type(exit_code) is int and exit_code != 0) or _failed_output(
+                    output
+                )
+            else:
+                name = f"mcp:{_string(item.get('server'))}/{_string(item.get('tool'))}"
+                arguments = item.get("arguments")
+                result = _mapping(item.get("result"))
+                failed = result.get("isError") is True or "Err" in result
+            if started:
+                transcript.call(identifier, name, arguments)
+            else:
+                # Ordered completions alone cannot distinguish a retry from parallel calls.
+                failed |= item.get("status") == "failed" or bool(item.get("error"))
+                transcript.result(identifier, failed, locator)
+        elif not modern_tools and kind == "function_call":
+            arguments = item.get("arguments")
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except ValueError:
+                    continue
+            transcript.call(
+                _string(item.get("call_id")), _string(item.get("name")), arguments
+            )
+        elif not modern_tools and kind == "function_call_output":
+            output = item.get("output")
+            failed = _mapping(output).get("isError") is True or _failed_output(output)
+            transcript.result(_string(item.get("call_id")), failed, locator)
+        elif kind == "turn.failed":
+            identifier = (
+                _string(item.get("turn_id"))
+                if item.get("will_retry") is not True
+                else ""
+            )
+            error = _error(item.get("error")) or _string(item.get("message"))
+            transcript.assistant(identifier or locator, error, locator)
+        elif kind in ("turn.completed", "gap"):
+            transcript.boundary()
+
+
+def observe_transcript(
+    kind: str,
+    rows: list[tuple[dict, str]],
+    path: str,
+    usage_sessions: Mapping[str, dict],
+    *,
+    clean: bool,
+) -> Transcript | None:
+    """An explicit coverage assertion on native session metadata is required for absence."""
+    if not rows or kind not in ("omp/pi", "claude", "codex"):
+        return None
+    metadata = []
+    ids = set(usage_sessions) - {path}
+    for row, _ in rows:
+        if kind == "omp/pi" and row.get("type") == "session":
+            metadata.append(row)
+        elif kind == "codex" and row.get("type") in ("session_meta", "thread.started"):
+            metadata.append(row)
+            if row["type"] == "session_meta":
+                metadata.append(_mapping(row.get("payload")))
+            if sid := _codex_meta(row)["session_id"]:
+                ids.add(sid)
+        elif kind == "claude":
+            if row.get("type") in ("mirror_meta", "result") or (
+                row.get("type"),
+                row.get("subtype"),
+            ) == ("system", "init"):
+                metadata.append(row)
+            if not usage_sessions and (
+                sid := _string(row.get("session_id") or row.get("sessionId"))
+            ):
+                ids.add(sid)
+    if kind != "codex":
+        for row in metadata:
+            if sid := _session_meta(row)["session_id"]:
+                ids.add(sid)
+    if len(ids) > 1:
+        return None  # No single session can own this file's observations safely.
+    coverage = [row["complete"] for row in metadata if "complete" in row]
+    complete = clean and bool(coverage) and all(value is True for value in coverage)
+    transcript = Transcript(next(iter(ids), path), complete)
+    if kind == "codex":
+        _codex_steps(transcript, rows)
+    else:
+        _agent_steps(transcript, rows, claude=kind == "claude")
+    transcript.complete &= not transcript._calls
+    return transcript
