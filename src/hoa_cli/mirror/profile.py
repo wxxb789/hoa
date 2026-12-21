@@ -194,6 +194,11 @@ def _refs(entries: list[dict]) -> list[dict]:
 
 def _recurrence(evidence: Evidence) -> dict:
     population = {sid for sid, session in evidence.sessions.items() if session.complete}
+    incomplete_detectors = {
+        detector: covered
+        for detector, sessions in sorted(evidence.incomplete_detectors.items())
+        if (covered := sessions & population)
+    }
     signals = {}
     for (signal_id, signal_kind), entries in sorted(evidence.signals.items()):
         hits, gray, detectors, digest_coverage = [], [], set(), set()
@@ -240,10 +245,24 @@ def _recurrence(evidence: Evidence) -> dict:
                 detector: {
                     source: sorted(covered)
                     for source, sessions in sorted(sources.items())
-                    if (covered := sessions & population)
+                    if (
+                        covered := (sessions & population).difference(
+                            incomplete_detectors.get(detector, ())
+                        )
+                    )
                 }
                 for detector, sources in sorted(evidence.native_coverage.items())
             },
+            **(
+                {
+                    "incomplete_detectors": {
+                        detector: sorted(sessions)
+                        for detector, sessions in incomplete_detectors.items()
+                    }
+                }
+                if incomplete_detectors
+                else {}
+            ),
         },
     }
 

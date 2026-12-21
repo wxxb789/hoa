@@ -42,6 +42,7 @@ from .graph import (
     trigger_terms,
     visible_footprint,
 )
+from .rules import composition_lines
 from .skillfile import (
     DEFAULT_CAPABILITIES,
     MANIFEST_NAME,
@@ -364,6 +365,8 @@ def init_skill(
 ) -> dict[str, Any]:
     dest = Path(dest).absolute()
     skill_dir = entry_path(dest, name)
+    trigger_list = composition_lines(triggers, "Triggers", "--trigger")
+    preference_list = composition_lines(preferences, "Preferences", "--preference")
     selected = _normalize_capabilities(capabilities)
     source_root, catalog = scan_catalog(source)
     closure = _closure_names(catalog, selected)
@@ -372,8 +375,6 @@ def init_skill(
             f"name collision: skill name {name!r} collides with capability {name!r}"
         )
     _disjoint_target(skill_dir, source_root)
-    trigger_list = [item.strip() for item in triggers if item.strip()]
-    preference_list = [item.strip() for item in preferences if item.strip()]
     with skill_writer_lock(dest, create=True):
         return _init_skill(
             dest,

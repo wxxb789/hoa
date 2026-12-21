@@ -8,7 +8,7 @@ from dataclasses import replace
 from .analyze import CohortInputs, build_analysis
 from .compare_profiles import _build_profiles
 from .models import TOKEN_SCHEMA
-from .proposals import comparison_evidence_ref, validate_proposal, weakens_gate_text
+from .proposals import comparison_evidence_ref, validate_proposal
 from .rates import RateTable
 
 REQUIRED_METADATA = ("task_scope", "baseline", "model_profile", "quality_bar")
@@ -536,12 +536,10 @@ def _build_proposals(
         )
         candidate_label = _plain_label(candidate_name, "the candidate configuration")
         recommendation = f'For tasks in "{task_scope}", consider the "{candidate_label}" configuration'
-        if weakens_gate_text(recommendation) or (
-            origin == "measured" and "synthetic" in recommendation.lower()
-        ):
+        if origin == "measured" and "synthetic" in recommendation.lower():
             recommendation = "For the matched task scope, consider the configuration cited in this proposal"
         proposed_markdown = (
-            f"- {recommendation} when its observed "
+            f"- Advisory only: {recommendation} when its observed "
             f"tradeoff is acceptable ({ratio_text} for {verified_delta:+d} additional verified outcome(s)). "
             "Keep verification, review, and merge gates unchanged, and re-check findings on your own measured cohorts."
         )
@@ -555,6 +553,7 @@ def _build_proposals(
             "target_skill": None,
             "target_section": "Preferences",
             "proposed_markdown": proposed_markdown,
+            "pending_suggestions": [proposed_markdown],
             "positive_examples": [
                 {
                     "prompt": "Review a scoped change using the candidate configuration",

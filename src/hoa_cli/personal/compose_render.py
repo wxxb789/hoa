@@ -10,6 +10,7 @@ from typing import Sequence
 import yaml
 
 from .graph import HTML_COMMENT_RE, VISIBLE_DESCRIPTION_MAX
+from .rules import EMPTY_PREFERENCES
 from .skillfile import (
     PersonalError,
     read_text_file,
@@ -82,9 +83,7 @@ def _render_triggers_body(name: str, triggers: Sequence[str]) -> str:
 def _render_preferences_body(preferences: Sequence[str]) -> str:
     entries = [preference.strip() for preference in preferences if preference.strip()]
     if not entries:
-        entries = [
-            "Add personal preferences here; edits inside this block are preserved."
-        ]
+        entries = [EMPTY_PREFERENCES]
     return "\n".join(f"- {entry}" for entry in entries)
 
 

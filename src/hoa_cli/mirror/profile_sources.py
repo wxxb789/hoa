@@ -141,6 +141,9 @@ class Evidence:
     native_coverage: dict[str, dict[str, set[str]]] = field(
         default_factory=lambda: defaultdict(lambda: defaultdict(set))
     )
+    incomplete_detectors: dict[str, set[str]] = field(
+        default_factory=lambda: defaultdict(set)
+    )
     triage: dict[str, dict] = field(default_factory=dict)
     _routes: dict[str, list[tuple[str, str, dict]]] = field(
         default_factory=lambda: defaultdict(list)
@@ -434,6 +437,7 @@ def _runtime(rows: list[tuple[dict, str]]) -> str | None:
         "session_meta",
         "token_usage_record",
         "thread.started",
+        "turn.started",
         "turn.completed",
         "turn_context",
         "event_msg",
@@ -540,6 +544,9 @@ def _native_sessions(
     transcript = observe_transcript(
         kind, rows, path.as_posix(), usage, clean=not errors
     )
+    if transcript:
+        for detector in transcript.incomplete_detectors:
+            evidence.incomplete_detectors[detector].add(transcript.session_id)
     if transcript and (
         transcript.complete or transcript.incomplete or transcript.observations
     ):

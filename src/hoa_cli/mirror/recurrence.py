@@ -59,16 +59,21 @@ def _detection_coverage(
     signal: str,
     signal_kind: str | None,
     expected: set[str] | None,
-) -> tuple[set[str], bool]:
+) -> tuple[set[str], bool, set[str]]:
     # Legacy profiles can identify positives for proposals, but never certify a rate.
     if "coverage" not in recurrence:
-        return set(), False
+        return set(), False, set()
     coverage = recurrence["coverage"]
     root = f"{path}: proof.recurrence.coverage"
     if not isinstance(coverage, dict) or not isinstance(coverage.get("native"), dict):
         raise ValueError(f"{root}: expected structured and native detector coverage")
     structured = _detectors(
         coverage.get("structured"), population, f"{root}.structured"
+    )
+    incomplete_detectors = _detectors(
+        coverage.get("incomplete_detectors", {}),
+        population,
+        f"{root}.incomplete_detectors",
     )
     location = f"{path}: recurrence signal {signal!r}"
     observed = _unique_strings(entry.get("detection_sources", []), location)
@@ -83,6 +88,7 @@ def _detection_coverage(
         ),
         None,
     )
+    incomplete = incomplete_detectors.get(detector, set()) if detector else set()
     if detector and requested - structured.keys() - {"digest"}:
         native = _detectors(
             coverage["native"].get(detector, {}),
@@ -107,7 +113,7 @@ def _detection_coverage(
         and (expected is None or sources == expected)
         and all(set().union(*family.values()) == population for family in families)
     )
-    return sources | observed, comparable
+    return sources | observed, comparable, incomplete
 
 
 def read_recurrence_profile(
@@ -179,9 +185,10 @@ def read_recurrence_profile(
         if expected_sources is None
         else _unique_strings(expected_sources, "expected_sources")
     )
-    detectors, comparable = _detection_coverage(
+    detectors, comparable, incomplete = _detection_coverage(
         recurrence, entry or {}, population, path, signal, signal_kind, expected
     )
+    uncertain.update(incomplete - sessions)
     return {
         "data_origin": origin,
         "signal": signal,
@@ -193,7 +200,7 @@ def read_recurrence_profile(
         "detection_sources": sorted(detectors),
         "rate": (
             len(sessions) / len(population)
-            if population and comparable and not uncertain
+            if population and comparable and not (uncertain or incomplete)
             else None
         ),
         "evidence_refs": refs,

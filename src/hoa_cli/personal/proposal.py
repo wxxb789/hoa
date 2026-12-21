@@ -9,13 +9,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from ..mirror.proposals import GATE_TERM_RE, weakens_gate_text
 from .compose_render import _sync_trigger_description
 from .graph import (
     check_skills_root,
     extract_trigger_terms,
     prompt_matches_terms,
 )
+from .rules import EMPTY_PREFERENCES, bounded_line, validate_lines
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
@@ -61,8 +61,11 @@ EVIDENCE_KEYS = ("source", "ref", "summary")
 DATA_ORIGINS = frozenset({"measured", "synthetic"})
 PROPOSAL_ACTIONS = frozenset({"add", "replace", "remove", "retire", "promote_to_check"})
 SIGNAL_KEYS = ("signal_id", "signal_kind")
-OPTIONAL_KEYS = frozenset({"action", "target_markdown", *SIGNAL_KEYS})
+OPTIONAL_KEYS = frozenset(
+    {"action", "target_markdown", "pending_suggestions", *SIGNAL_KEYS}
+)
 MUST_HOLD_HEADING = "must-hold rules"
+_CAPABILITY_REFERENCE = re.compile(r"Read \.\./[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md")
 PROTECTED_HEADING_RE = re.compile(
     r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
     r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
@@ -136,6 +139,23 @@ def _validate_examples(
     return validated
 
 
+def is_pending_proposal(record: dict[str, Any]) -> bool:
+    if "pending_suggestions" in record:
+        return True
+    # Older comparison exports carried prose in proposed_markdown alone.
+    markdown = record["proposed_markdown"]
+    return (
+        "action" not in record
+        and record["target_skill"] is None
+        and record["target_section"] == "Preferences"
+        and markdown.startswith("- For ")
+        and "Keep verification, review, and merge gates unchanged" in markdown
+        and any(
+            ref["ref"].startswith("mirror-compare:") for ref in record["evidence_refs"]
+        )
+    )
+
+
 def validate_proposal_record(
     record: object, *, source: str = "proposal"
 ) -> dict[str, Any]:
@@ -185,9 +205,7 @@ def validate_proposal_record(
             f"{source}: action must be one of {sorted(PROPOSAL_ACTIONS)}"
         )
     if _is_must_hold(target_section) or (
-        action
-        and action != "promote_to_check"
-        and PROTECTED_HEADING_RE.search(target_section)
+        action != "promote_to_check" and PROTECTED_HEADING_RE.search(target_section)
     ):
         raise PersonalError(
             f"{source}: proposals may not target Must-hold rules or protected checks"
@@ -195,18 +213,6 @@ def validate_proposal_record(
     proposed_markdown = _plain_markdown(
         record["proposed_markdown"], f"{source}: proposed_markdown"
     )
-    if weakens_gate_text(proposed_markdown):
-        raise PersonalError(
-            f"{source}: proposed_markdown must not weaken verification, review, or merge gates"
-        )
-    if action == "retire" and (
-        target_section != "Retirement"
-        or not re.fullmatch(r"sha256:[0-9a-f]{64}", proposed_markdown)
-    ):
-        raise PersonalError(
-            f"{source}: retire requires target_section 'Retirement' and proposed_markdown "
-            "'sha256:<exact current SKILL.md byte digest>'"
-        )
     optional = {"action": action} if action is not None else {}
     if any(key in record for key in SIGNAL_KEYS):
         for key in SIGNAL_KEYS:
@@ -216,6 +222,12 @@ def validate_proposal_record(
     if action == "replace":
         optional["target_markdown"] = _plain_markdown(
             record.get("target_markdown"), f"{source}: target_markdown"
+        )
+        validate_lines(
+            optional["target_markdown"],
+            target_section,
+            f"{source}: exact target_markdown",
+            removable=True,
         )
     elif "target_markdown" in record:
         raise PersonalError(
@@ -263,7 +275,15 @@ def validate_proposal_record(
             f"{source}: weakens_gate: true is rejected fail-closed; "
             "a proposal may not weaken a gate"
         )
-    return {
+    where = f"{source}: proposed_markdown"
+    if "pending_suggestions" in record:
+        pending = record["pending_suggestions"]
+        if action is not None or pending != [proposed_markdown]:
+            raise PersonalError(
+                f"{source}: pending_suggestions must contain only the advisory proposed_markdown without an action"
+            )
+        optional["pending_suggestions"] = pending
+    validated = {
         "schema_version": PROPOSAL_SCHEMA_VERSION,
         "proposal_id": proposal_id,
         "title": title,
@@ -278,6 +298,32 @@ def validate_proposal_record(
         "weakens_gate": weakens_gate,
         **optional,
     }
+    if is_pending_proposal(validated):
+        return validated
+    if action == "retire":
+        if target_section != "Retirement" or not re.fullmatch(
+            r"sha256:[0-9a-f]{64}", proposed_markdown
+        ):
+            raise PersonalError(
+                f"{source}: retire requires target_section 'Retirement' and proposed_markdown "
+                "'sha256:<exact current SKILL.md byte digest>'"
+            )
+    elif action == "promote_to_check":
+        if proposed_markdown.strip("\n") not in (
+            "Keep routing scoped.",
+            "Keep release routing scoped.",
+        ):
+            raise PersonalError(f"{where}: expected a bounded routing check label")
+    elif target_section.casefold() == "conditional capabilities":
+        if not (action is None and _CAPABILITY_REFERENCE.fullmatch(proposed_markdown)):
+            raise PersonalError(
+                f"{where}: use --merge to change Conditional Capabilities"
+            )
+    else:
+        validate_lines(
+            proposed_markdown, target_section, where, removable=action == "remove"
+        )
+    return validated
 
 
 def _decode_json(text: str, source: str) -> object:
@@ -393,14 +439,15 @@ def _structure(text: str, *, protect_checks: bool = False) -> list[tuple[str, st
     return structure
 
 
-def _preserve_gate_lines(original: str, replacement: str, path: Path) -> None:
-    required = Counter(
-        line for line in original.splitlines() if GATE_TERM_RE.search(line)
+def _protected_lines(original: str, replacement: str, section: str) -> Counter[str]:
+    protected = Counter(
+        line
+        for line in original.split("\n")
+        if line.strip()
+        and line != f"- {EMPTY_PREFERENCES}"
+        and not bounded_line(line, section, removable=True)
     )
-    if required and required - Counter(replacement.splitlines()):
-        raise PersonalError(
-            f"{path}: replacement would remove existing gate instructions"
-        )
+    return protected - Counter(replacement.split("\n"))
 
 
 def _proposed_text(
@@ -430,8 +477,19 @@ def _proposed_text(
             inside.append(block)
 
     markdown = record["proposed_markdown"]
+    if target_section.casefold() == "conditional capabilities":
+        # Still diagnose missing/cyclic references in legacy plans, but adoption
+        # cannot edit the capabilities block; merge owns capability changes.
+        return (
+            append_to_section(body, target_section, markdown, skill_md),
+            {},
+            {"mode": "append"},
+        )
     if not inside:
-        _preserve_gate_lines(body[start:end], markdown, skill_md)
+        if _protected_lines(body[start:end], markdown, target_section):
+            raise PersonalError(
+                f"{skill_md}: replacement would remove existing gate instructions or unclassified content"
+            )
         return (
             replace_section_body(body, target_section, markdown, skill_md),
             {},
@@ -458,8 +516,14 @@ def _proposed_text(
             f"{skill_md}: --adopt requires one ownership block in the target section"
         )
     block = inside[0]
+    if block.owner != "user":
+        raise PersonalError(f"{skill_md}: --adopt cannot replace a managed block")
     updated = markdown.strip("\n")
-    _preserve_gate_lines(block.body, updated, skill_md)
+    mode = "replace"
+    if _protected_lines(block.body, updated, target_section):
+        # Explicit adoption can retain manual content, not infer what it is safe to remove.
+        updated = block.body + "\n\n" + updated
+        mode = "append"
     # Edit only the body and the hash token, retaining the original ownership markers.
     marker = BLOCK_RE.match(body, block.start)
     assert marker is not None  # parse_blocks found this same span.
@@ -471,7 +535,7 @@ def _proposed_text(
         + updated
         + body[marker.end("body") :],
         {block.id: {"owner": block.owner, "sha256": digest}},
-        {"mode": "replace", "block_id": block.id},
+        {"mode": mode, "block_id": block.id},
     )
 
 
@@ -508,6 +572,8 @@ def _plan_proposal(
 ) -> tuple[dict[str, Any], dict[str, str]]:
     if "action" in record:
         raise PersonalError("explicit proposal actions require `hoa personal evolve`")
+    if is_pending_proposal(record):
+        raise PersonalError("pending_suggestions are advisory and cannot be adopted")
     target_skill = record["target_skill"]
     if target_skill is not None and name is not None and target_skill != name:
         raise PersonalError(
@@ -571,6 +637,10 @@ def _plan_proposal(
     if findings:
         raise PersonalError(
             "proposal breaks composition checks: " + "; ".join(findings)
+        )
+    if record["target_section"].casefold() == "conditional capabilities":
+        raise PersonalError(
+            f"{skill_md}: use --merge to change Conditional Capabilities"
         )
     relative = f"{resolved_name}/SKILL.md"
     return {

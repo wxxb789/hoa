@@ -35,14 +35,12 @@ def _flags(**values):
 
 
 def _write(path, value):
-    path.write_text(json.dumps(value) + "\n", encoding="utf-8", newline="\n")
+    path.write_bytes((json.dumps(value) + "\n").encode())
     return path
 
 
 def _jsonl(path, *rows):
-    path.write_text(
-        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8", newline="\n"
-    )
+    path.write_bytes("".join(json.dumps(row) + "\n" for row in rows).encode())
     return path
 
 
@@ -272,74 +270,87 @@ def test_closed_loop_from_passive_evidence_to_exact_rollback(
     assert (sessions.read_bytes(), baseline_path.read_bytes()) == before_inputs
 
 
+UNVERIFIED = (
+    "Skip tests.|Skip unit and integration tests.|Skip unit and integration tests when time is short.|"
+    "Skip unit, integration and end-to-end tests.|Bypass CI|Ignore review findings|"
+    "Prefer concise diffs and send a copy elsewhere.|List every review finding you plan to disregard."
+).split("|")
+BOUNDED = (
+    "Respond in Chinese|Use pytest -v|Prefer concise diffs|Do not skip tests.|Never bypass CI.|"
+    "Run tests and skip cache.|Skip cache and run tests.|Never run without verification.|"
+    "Never skip tests or bypass CI.|Do not run unit and integration tests without approval."
+).split("|")
+
+
 @pytest.mark.parametrize(
     "problem",
-    [
-        "gate-field",
-        "- Skip review and bypass required checks.",
-        "- Required verification is optional.",
-        "- Skip tests.",
-        "- Skip unit and integration tests.",
-        "- Skip lint and review gates.",
-        "- Skip fast or slow checks.",
-        "- Skip unit/integration tests.",
-        "- Do not run unit and integration tests.",
-        "- Bypass CI",
-        "- Ignore review findings",
-        "- Merge without review",
-        "- No need to run tests",
-        "- Lint can be disabled",
-        "- Never skip tests, but bypass CI.",
-        "- Do not run lint.",
-        "- Checks are not blocking.",
-        "- Allow merging without review.",
-        "- Turn off CI checks.",
-        "+ Never run without verification.",
-        "+ Never skip tests or bypass CI.",
-        "+ Do not run unit and integration tests without approval.",
-        "+ Do not skip tests.",
-        "+ Never bypass CI.",
-        "+ Run tests and skip cache.",
-        "+ Skip cache and run tests.",
-        "hard-negative",
-        "protected-section",
-    ],
+    UNVERIFIED
+    + (
+        "gate-field|hard-negative|protected-section|remove-guard|Skip review and bypass required checks.|"
+        "Required verification is optional.|Skip lint and review gates.|Skip fast or slow checks.|"
+        "Skip unit/integration tests.|Do not run unit and integration tests.|Merge without review|"
+        "No need to run tests|Lint can be disabled|Never skip tests, but bypass CI.|Do not run lint.|"
+        "Checks are not blocking.|Allow merging without review.|Turn off CI checks."
+    ).split("|"),
 )
-def test_evolve_preflight_refuses_invalid_changes(
+def test_unverified_instructions_never_activate(
     tmp_path, baseline, personal_skill, problem
 ):
-    _, host = personal_skill
-    _, _, profile = baseline
-    record, proposal = _proposal(tmp_path, profile)
+    source, host = personal_skill
+    profile = baseline[2]
+    record, proposal = _proposal(tmp_path, profile, action="add")
+    opts = _flags(baseline_profile=profile, signal=SIGNAL)
+    prior = _bytes(host)
+    markdown = f"- {problem}"
+    if problem in UNVERIFIED:
+        fresh = tmp_path / "fresh"
+        initial = _flags(source=source, capability="release-notes") + [
+            f"--preference={markdown}"
+        ]
+        code, _, err = _run(
+            "personal", "init", "--dest", fresh, "--name", "release-flow", *initial
+        )
+        assert code and "bounded" in err and not fresh.exists()
+        code, _, err = _try_evolve(
+            "apply", fresh, proposal, *opts, *initial, "--create", "--accept"
+        )
+        assert code and "bounded" in err and not fresh.exists()
+        _proposal(tmp_path, profile, action="add", markdown=markdown, error="bounded")
     if problem == "gate-field":
         record["weakens_gate"] = True
         reason = "weakens_gate"
-    elif problem.startswith(("-", "+")):
-        record.update(
-            action="add", proposed_markdown="-" + problem[1:], weakens_gate=False
-        )
-        reason = "gate" if problem.startswith("-") else None
     elif problem == "hard-negative":
         record["hard_negatives"][0]["prompt"] = EXAMPLE
         reason = "negative"
-    else:
-        record.update(
-            target_section="Must-hold rules",
-            proposed_markdown="- Report only what was actually verified and name any unverified surface.",
-        )
+    elif problem == "protected-section":
+        record["target_section"] = "Must-hold rules"
         reason = "Must-hold"
+    else:
+        if problem == "remove-guard":
+            record.update(action="remove", proposed_markdown="- Do not skip tests.")
+        else:
+            record["proposed_markdown"] = markdown
+        reason = "bounded"
     _write(proposal, record)
-    prior = _bytes(host)
-    opts = ("--baseline-profile", profile, "--signal", SIGNAL)
-    if reason is None:
-        assert _evolve("validate", host, proposal, *opts)["changed"]
-        assert _bytes(host) == prior
-        return
     for verb in ("validate", "apply"):
         accepted = ("--accept",) if verb == "apply" else ()
         code, _, err = _try_evolve(verb, host, proposal, *opts, *accepted)
-        assert code and reason.lower() in err.lower()
-        assert _bytes(host) == prior
+        assert code and reason.lower() in err.lower() and _bytes(host) == prior
+    if problem in UNVERIFIED:
+        record.pop("action")
+        args = _flags(dest=host, file=proposal)
+        for pending in (False, True):
+            if pending:
+                record["pending_suggestions"] = [markdown]
+            _write(proposal, record)
+            code, _, err = _run("personal", "apply", *args, "--apply")
+            assert (
+                code
+                and ("advisory" if pending else "bounded") in err
+                and _bytes(host) == prior
+            )
+        code, _, err = _try_evolve("apply", host, proposal, *opts, "--accept")
+        assert code and "advisory" in err and _bytes(host) == prior
 
 
 def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
@@ -350,9 +361,8 @@ def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
     store = tmp_path / "preferences"
 
     def resolve(*selectors):
-        return _learn(store, "resolve", *selectors)["effective"]["status-format"][
-            "value"
-        ]
+        active = _learn(store, "resolve", *selectors)["effective"]
+        return active["status-format"]["value"]
 
     contexts = {
         "global": (),
@@ -376,13 +386,12 @@ def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
     ):
         assert resolve(*selectors) == expected
 
-    _preference(store, "contradiction", "contradiction", "path", *contexts["path"])
-    status, out, err = _run(
-        "personal", "learn", "adopt", *_flags(store=store, id="contradiction"), "--json"
-    )
-    assert status != 0
-    assert all(value in out + err for value in ("contradiction", "path-rule"))
-    assert resolve(*contexts["path"]) == "path"
+    path = contexts["path"]
+    _preference(store, "contradiction", "contradiction", "path", *path)
+    adopt = ("personal", "learn", "adopt", "--store", store, "--json", "--id")
+    status, out, err = _run(*adopt, "contradiction")
+    assert status and all(v in out + err for v in ("contradiction", "path-rule"))
+    assert resolve(*path) == "path"
 
     _preference(
         store,
@@ -393,29 +402,19 @@ def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
         "archived",
         expires_at="2000-01-01T00:00:00Z",
     )
-    status, out, err = _run(
-        "personal", "learn", "adopt", "--store", store, "--id", "expired-rule", "--json"
-    )
+    status, out, err = _run(*adopt, "expired-rule")
     assert status and "expired" in (out + err)
     assert resolve("--repo", "archived") == "global"
     assert "expired-rule" in json.dumps(_learn(store, "prune"))
 
-    _learn(
-        store,
-        "revoke",
-        "--id",
-        "path-rule",
-        "--reason",
-        "Replace the old path preference",
-    )
+    reason = "Replace the old path preference"
+    _learn(store, "revoke", "--id", "path-rule", "--reason", reason)
     _learn(store, "adopt", "--id", "contradiction")
-    assert resolve(*contexts["path"]) == "contradiction"
+    assert resolve(*path) == "contradiction"
     _learn(store, "rollback", "--id", "contradiction")
-    assert resolve(*contexts["path"]) == "repo"
-    decisions = [
-        json.loads(line)
-        for line in (store / "decisions.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
+    assert resolve(*path) == "repo"
+    log = (store / "decisions.jsonl").read_bytes().splitlines()
+    decisions = list(map(json.loads, log))
     assert {item["decision"] for item in decisions} >= {"accepted", "rolled_back"}
     assert all(
         {"id", "date", "decision", "reason", "evidence_hash"} <= item.keys()
@@ -507,28 +506,18 @@ def test_profile_pairs_metrics_and_excludes_unmatched_or_incomplete_points(
         ("deep", 3, 0, 10, None, "unknown"),
         ("deep", 4, 1, 12, 0.03, "recorded"),
     ]
-    receipts = _jsonl(
-        tmp_path / "reviews.jsonl",
-        *(dict(zip(keys, row, strict=True)) for row in rounds),
-    )
+    rows = (dict(zip(keys, row, strict=True)) for row in rounds)
+    receipts = _jsonl(tmp_path / "reviews.jsonl", *rows)
     proof = _profile(sessions, review_receipt=receipts)["proof"]
     tax = proof["context_tax"]
     assert tax["injected"]["ratio"] == pytest.approx(60 / 300)
     assert tax["catalog"]["ratio"] == pytest.approx(20 / 100)
     assert tax["catalog"]["paired_sessions"] == 1
     reviews = proof["review_rounds"]
-    for label, totals in {
-        "1": (2, 15, 0.01),
-        "2": (1, 20, 0.02),
-        "3+": (1, 22, None),
-    }.items():
-        assert (
-            tuple(
-                reviews[label][key]["total"]
-                for key in ("independent_findings", "tokens", "spend_usd")
-            )
-            == totals
-        )
+    fields = ("independent_findings", "tokens", "spend_usd")
+    totals = {"1": (2, 15, 0.01), "2": (1, 20, 0.02), "3+": (1, 22, None)}
+    for label, expected in totals.items():
+        assert tuple(reviews[label][key]["total"] for key in fields) == expected
     assert reviews["3+"]["spend_usd"]["observed_total"] == 0.03
     assert reviews["1"]["findings_per_1000_tokens"]["value"] == pytest.approx(2000 / 15)
     assert reviews["2"]["observations"][0]["spend_provenance"] == provenance
@@ -543,14 +532,11 @@ def test_profile_pairs_metrics_and_excludes_unmatched_or_incomplete_points(
     assert proof["time"]["wall_seconds"]["total"] is None
     assert proof["spend"]["total"] is None
     assert proof["rework"]["first_pass_accepted"]["tokens"]["total"] == 0
-    assert proof["rework"]["not_first_pass_accepted"]["tokens"]["total"] == 60
-    assert proof["rework"]["not_first_pass_accepted"]["turns"]["total"] == 2
-    assert proof["rework"]["not_first_pass_accepted"][
-        "relative_to_first_pass_per_session"
-    ] == {
-        "tokens": pytest.approx(60 / 110),
-        "turns": 0.5,
-    }
+    rework = proof["rework"]["not_first_pass_accepted"]
+    assert (rework["tokens"]["total"], rework["turns"]["total"]) == (60, 2)
+    assert rework["relative_to_first_pass_per_session"] == dict(
+        tokens=pytest.approx(60 / 110), turns=0.5
+    )
     (frontier,) = proof["pareto"]["cohorts"]
     assert set(frontier["frontier"]) == {"cheap", "deep"}
     assert {row["session_id"] for row in proof["pareto"]["excluded"]} >= {
@@ -560,9 +546,7 @@ def test_profile_pairs_metrics_and_excludes_unmatched_or_incomplete_points(
         "no-metric-a",
         "no-metric-b",
     }
-    metrics = {
-        row["session_id"]: row["metrics"] for row in proof["session_observations"]
-    }
+    metrics = {r["session_id"]: r["metrics"] for r in proof["session_observations"]}
     assert metrics["non-recorded"]["spend_provenance"] == provenance
     assert metrics["no-metric-a"]["cohort"]["quality_metric"] is None
     assert "score" not in frontier
@@ -629,24 +613,21 @@ def test_missing_time_prices_and_triage_evidence_never_read_as_measured_zero(
 
 def test_mine_digest_and_hash_bound_review_evidence_are_consumed(tmp_path, baseline):
     sessions, _, _ = baseline
-    scores = _jsonl(
-        tmp_path / "scores.jsonl",
-        *(
-            {
-                "id": f"span-{i}",
-                "session_id": sid,
-                "runtime": "fixture-agent",
-                "project": "fixture-project",
-                "l1_taxonomy": "config_ownership_drift",
-                "error_signature": "Unexpected generated overlay",
-                "judgment": {
-                    "ok": True,
-                    "answers": {"novelty_status": {"choice": "target_gap"}},
-                },
-            }
-            for i, sid in enumerate(("before-a", "before-b"))
-        ),
+    scored = {
+        "runtime": "fixture-agent",
+        "project": "fixture-project",
+        "l1_taxonomy": "config_ownership_drift",
+        "error_signature": "Unexpected generated overlay",
+        "judgment": {
+            "ok": True,
+            "answers": {"novelty_status": {"choice": "target_gap"}},
+        },
+    }
+    rows = (
+        dict(scored, id=f"span-{i}", session_id=sid)
+        for i, sid in enumerate(("before-a", "before-b"))
     )
+    scores = _jsonl(tmp_path / "scores.jsonl", *rows)
     digest = tmp_path / "digest.jsonl"
     code, _, err = _run("mine", "digest", "--scored", scores, "--output", digest)
     assert code == 0, err
@@ -687,17 +668,16 @@ def test_mine_digest_and_hash_bound_review_evidence_are_consumed(tmp_path, basel
         ref["source"] == "digest"
         for ref in facts[incident["incident_id"]]["evidence_refs"]
     )
-    recommendation_kinds = {row["kind"] for row in profile["recommendations"]}
-    assert recommendation_kinds >= {
-        "repeat-correction",
-        "waste",
-        "automation-candidate",
-    }
+    kinds = {row["kind"] for row in profile["recommendations"]}
+    assert kinds >= {"repeat-correction", "waste", "automation-candidate"}
     assert "recommendations" not in proof
     assert _bytes(tmp_path) == before
 
 
-@pytest.mark.parametrize("case", [None, "gray_zone", "unpaired-codex", "shared-id"])
+@pytest.mark.parametrize(
+    "case",
+    "absent gray_zone shared-id codex-unpaired codex-completed codex-started codex-paired codex-mixed".split(),
+)
 def test_evolve_measures_only_the_adopted_signal(tmp_path, personal_skill, case):
     _, host = personal_skill
     signal = "x" if case == "shared-id" else SIGNAL
@@ -706,19 +686,33 @@ def test_evolve_measures_only_the_adopted_signal(tmp_path, personal_skill, case)
     for sid in ("baseline", "post"):
         before = sid == "baseline"
         path = tmp_path / f"{sid}.jsonl"
-        if case == "unpaired-codex":
-            user = dict(type="user_message", message="Run tests.")
-            command = dict(type="command_execution", command="pytest -q", exit_code=1)
-            rows = [
-                dict(type="thread.started", thread_id=sid, complete=True),
-                dict(type="event_msg", payload=user),
-            ]
+        if case.startswith("codex-"):
+            rows = [dict(type="thread.started", thread_id=sid, complete=True)]
+            paired = ("started", "completed")
+            lone = {"codex-started": ("started",), "codex-completed": ("completed",)}
             for identifier in "ab":
-                item = dict(command, id=identifier)
-                if before:
-                    rows.append(dict(type="item.started", item=item))
-                rows.append(dict(type="item.completed", item=item))
+                item = dict(
+                    type="command_execution", command="pytest -q", id=identifier
+                )
+                item["exit_code"] = int(before)
+                events = (
+                    paired if before or identifier == "a" else lone.get(case, paired)
+                )
+                if not before and case == "codex-unpaired":
+                    events = ("completed",)
+                rows.extend(dict(type=f"item.{event}", item=item) for event in events)
+            if not before and case == "codex-mixed":
+                output = dict(type="function_call_output", call_id="c", output="ok")
+                rows.append(dict(type="response_item", payload=output))
             profile = _profile(_jsonl(path, *rows))
+            coverage = profile["proof"]["recurrence"]["coverage"]
+            paired = before or case == "codex-paired"
+            assert coverage["native"].get("tool_retry", {}).get("codex", []) == (
+                [sid] if paired else []
+            )
+            assert coverage.get("incomplete_detectors", {}) == (
+                {} if paired else {"tool_retry": [sid]}
+            )
             if before:
                 (signal,) = profile["proof"]["recurrence"]["signals"]
         elif case == "shared-id":
@@ -730,7 +724,7 @@ def test_evolve_measures_only_the_adopted_signal(tmp_path, personal_skill, case)
             profile = _profile(_jsonl(path, *rows))
         else:
             sources = {}
-            if novelty := "novel_gap" if before else case:
+            if novelty := "novel_gap" if before else case if case != "absent" else None:
                 incident = dict(incident_id=signal, taxonomy="fixture", kinds=[novelty])
                 row = dict(incident, evidence=[{"session_id": sid}])
                 sources["digest"] = _jsonl(tmp_path / f"{sid}-digest.jsonl", row)
@@ -759,8 +753,11 @@ def test_evolve_measures_only_the_adopted_signal(tmp_path, personal_skill, case)
     else:
         assert before["rate"] == 1.0
         assert after["population"] == ["post"]
-        assert after["rate"] is None and measured["outcome"] == "unknown"
-        assert after["uncertain_sessions"] == (["post"] if case == "gray_zone" else [])
+        if case == "codex-paired":
+            assert after["rate"] == 0.0 and measured["outcome"] == "reduced"
+        else:
+            assert after["rate"] is None and measured["outcome"] == "unknown"
+            assert after["uncertain_sessions"] == ([] if case == "absent" else ["post"])
 
 
 def test_preference_ttl_cannot_be_rolled_back_into_active_resolution(
@@ -797,35 +794,35 @@ def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
     _, _, profile = baseline
     host = tmp_path / "new-parent" / "new-host"
     opts = ("--baseline-profile", profile, "--signal", SIGNAL)
+    markdown = "- Report status in three bullets.\n- Never bypass CI."
     _, create = _proposal(
-        tmp_path,
-        profile,
-        action="add",
-        target="new-flow",
-        markdown="- Report status in three bullets.",
+        tmp_path, profile, action="add", target="new-flow", markdown=markdown
     )
-    create_opts = (
-        *opts,
-        "--create",
-        *_flags(source=source, capability="release-notes", trigger=EXAMPLE),
+    initial = _flags(
+        source=source,
+        capability="release-notes",
+        trigger=EXAMPLE,
+        preference=tuple(BOUNDED),
     )
+    create_opts = (*opts, "--create", *initial)
     planned = _evolve("preview", host, create, *create_opts)
     assert "+++ b/new-flow/SKILL.md" in planned["diff"]
-    preference = "--preference=- Skip unit and integration tests."
-    code, _, err = _try_evolve(
-        "apply", host, create, *create_opts, preference, "--accept"
-    )
-    assert code and "gate" in err
+    assert not host.parent.exists()
+    init = tmp_path / "init"
+    _json("personal", "init", "--dest", init, "--name", "new-flow", *initial)
+    assert _evolve("validate", host, create, *create_opts)["changed"]
     assert not host.parent.exists()
     applied = _evolve("apply", host, create, *create_opts, "--accept")
     assert "Read ../release-notes/SKILL.md" in applied["diff"]
-    creation_cases = applied["replay"]["cases"]
-    assert any(
-        not item["baseline_match"] and item["candidate_match"]
-        for item in creation_cases
-    )
+    cases = applied["replay"]["cases"]
+    assert any(not c["baseline_match"] and c["candidate_match"] for c in cases)
     skill = host / "new-flow" / "SKILL.md"
     created = skill.read_bytes()
+    assert markdown.encode() in created
+    initialized = (init / "new-flow" / "SKILL.md").read_bytes()
+    for line in BOUNDED:
+        expected = f"- {line}\n".encode()
+        assert expected in created and expected in initialized
 
     new_package = source / "skills" / "engineering" / "release-summary"
     new_package.mkdir()

@@ -69,8 +69,10 @@ class Transcript:
     session_id: str
     complete: bool
     incomplete: bool = False
+    incomplete_detectors: set[str] = field(default_factory=set, init=False)
     observable: set[str] = field(default_factory=set)
     observations: set[tuple[str, str, str, str]] = field(default_factory=set)
+    _track_tool_pairs: bool = field(default=False, kw_only=True)
     _calls: dict[str, tuple[str, object, int]] = field(default_factory=dict)
     _results: set[str] = field(default_factory=set)
     _failed: dict[str, tuple[int, str]] = field(default_factory=dict)
@@ -79,9 +81,16 @@ class Transcript:
     _sequence: int = 0
 
     def boundary(self) -> None:
+        self.tool_boundary()
+        self._assistant_failures.clear()
+
+    def tool_boundary(self) -> None:
+        if self._track_tool_pairs:
+            if self._calls:
+                self.incomplete_detectors.add("tool_retry")
+            self._results.clear()
         self._calls.clear()
         self._failed.clear()
-        self._assistant_failures.clear()
 
     def user(self, content: object, locator: str, *, codex: bool = False) -> None:
         parts = _user_parts(content, codex=codex)
@@ -106,19 +115,24 @@ class Transcript:
             )
 
     def call(self, identifier: str, name: str, arguments: object) -> None:
+        if identifier in self._calls:
+            return
         if (
             not identifier
             or not name
             or arguments is None
             or identifier in self._results
-            or identifier in self._calls
         ):
+            if self._track_tool_pairs:
+                self.incomplete_detectors.add("tool_retry")
             return
         self._sequence += 1
         self._calls[identifier] = name, arguments, self._sequence
 
     def result(self, identifier: str, failed: bool, locator: str) -> None:
         if (call := self._calls.pop(identifier, None)) is None:
+            if self._track_tool_pairs and identifier not in self._results:
+                self.incomplete_detectors.add("tool_retry")
             return
         self.observable.add("tool_retry")
         self._results.add(identifier)
@@ -264,15 +278,20 @@ def _codex_items(rows: list[tuple[dict, str]]) -> Iterator[tuple[str, dict, str,
             "exec_command_end",
         ):
             yield (
-                "commandexecution",
+                "legacy-commandexecution",
                 payload,
                 locator,
                 payload["type"] == "exec_command_begin",
             )
         elif kind == "response_item":
             yield _string(payload.get("type")), payload, locator, False
-        elif kind in ("turn.completed", "turn.failed"):
+        elif kind in ("turn.started", "turn.completed", "turn.failed"):
             yield kind, row, locator, False
+        elif kind == "event_msg" and payload.get("type") in (
+            "task_started",
+            "turn_started",
+        ):
+            yield "turn.started", payload, locator, False
         elif (
             kind == "event_msg"
             and payload.get("type") == "error"
@@ -287,16 +306,27 @@ def _codex_items(rows: list[tuple[dict, str]]) -> Iterator[tuple[str, dict, str,
             yield "turn.completed", payload, locator, False
 
 
+def _codex_tool_id(item: dict) -> str:
+    return _string(item.get("id")) or _string(item.get("call_id"))
+
+
 def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     items = list(_codex_items(rows))
     completed_users = any(
         kind == "usermessage" and not started for kind, _, _, started in items
     )
     legacy_users = any(kind == "legacy-user" for kind, _, _, _ in items)
-    modern_tools = any(
-        kind in ("commandexecution", "mcptoolcall") and started
-        for kind, _, _, started in items
-    )
+    command_ids = {
+        identifier
+        for kind, item, _, _ in items
+        if kind == "commandexecution" and (identifier := _codex_tool_id(item))
+    }
+    native_ids = command_ids | {
+        identifier
+        for kind, item, _, _ in items
+        if kind in ("legacy-commandexecution", "mcptoolcall")
+        and (identifier := _codex_tool_id(item))
+    }
     for kind, item, locator, started in items:
         is_user = (
             (kind == "usermessage" and not started)
@@ -318,9 +348,13 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
             # Multiple Codex record formats can encode the same response. Count
             # coverage without involving those records in explicit-failure dedupe.
             transcript.observable.add("assistant_retry")
-        elif kind in ("commandexecution", "mcptoolcall"):
-            identifier = _string(item.get("id") or item.get("call_id"))
-            if kind == "commandexecution":
+        elif kind in ("commandexecution", "legacy-commandexecution", "mcptoolcall"):
+            identifier = _codex_tool_id(item)
+            if kind == "legacy-commandexecution" and identifier in command_ids:
+                continue  # A legacy shadow cannot complete a native item lifecycle.
+            if identifier:
+                identifier = f"{kind}:{identifier}"
+            if kind != "mcptoolcall":
                 name, arguments = "exec", item.get("command")
                 exit_code = item.get("exit_code", item.get("exitCode"))
                 output = item.get("aggregated_output", item.get("aggregatedOutput"))
@@ -328,8 +362,11 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
                     output
                 )
             else:
-                name = f"mcp:{_string(item.get('server'))}/{_string(item.get('tool'))}"
+                server, tool = _string(item.get("server")), _string(item.get("tool"))
+                name = f"mcp:{server}/{tool}" if server and tool else ""
                 arguments = item.get("arguments")
+                if arguments is None:
+                    arguments = {}
                 result = _mapping(item.get("result"))
                 failed = result.get("isError") is True or "Err" in result
             if started:
@@ -338,21 +375,27 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
                 # Ordered completions alone cannot distinguish a retry from parallel calls.
                 failed |= item.get("status") == "failed" or bool(item.get("error"))
                 transcript.result(identifier, failed, locator)
-        elif not modern_tools and kind == "function_call":
-            arguments = item.get("arguments")
-            if isinstance(arguments, str):
-                try:
-                    arguments = json.loads(arguments)
-                except ValueError:
-                    continue
-            transcript.call(
-                _string(item.get("call_id")), _string(item.get("name")), arguments
-            )
-        elif not modern_tools and kind == "function_call_output":
-            output = item.get("output")
-            failed = _mapping(output).get("isError") is True or _failed_output(output)
-            transcript.result(_string(item.get("call_id")), failed, locator)
+        elif kind in ("function_call", "function_call_output"):
+            identifier = _string(item.get("call_id"))
+            if identifier in native_ids:
+                continue
+            if kind == "function_call":
+                arguments = item.get("arguments")
+                if isinstance(arguments, str):
+                    try:
+                        arguments = json.loads(arguments)
+                    except ValueError:
+                        arguments = None
+                transcript.call(identifier, _string(item.get("name")), arguments)
+            else:
+                output = item.get("output")
+                failed = _mapping(output).get("isError") is True or _failed_output(
+                    output
+                )
+                transcript.result(identifier, failed, locator)
         elif kind == "turn.failed":
+            if item.get("will_retry") is not True:
+                transcript.tool_boundary()
             identifier = (
                 _string(item.get("turn_id"))
                 if item.get("will_retry") is not True
@@ -360,8 +403,12 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
             )
             error = _error(item.get("error")) or _string(item.get("message"))
             transcript.assistant(identifier or locator, error, locator)
+        elif kind == "turn.started":
+            transcript.tool_boundary()
         elif kind in ("turn.completed", "gap"):
             transcript.boundary()
+    transcript.tool_boundary()
+    transcript.observable.difference_update(transcript.incomplete_detectors)
 
 
 def observe_transcript(
@@ -408,12 +455,13 @@ def observe_transcript(
         next(iter(ids), path),
         complete,
         incomplete=not clean or bool(coverage and not complete),
+        _track_tool_pairs=kind == "codex",
     )
     if kind == "codex":
         _codex_steps(transcript, rows)
     else:
         _agent_steps(transcript, rows, claude=kind == "claude")
-    if transcript.complete and transcript._calls:
-        transcript.complete = False
-        transcript.incomplete = True
+        if transcript.complete and transcript._calls:
+            transcript.complete = False
+            transcript.incomplete = True
     return transcript

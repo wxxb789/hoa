@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .proposal import PROTECTED_HEADING_RE, STRUCTURE_RE, _proposed_text, _structure
+from .rules import validate_lines
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
@@ -19,46 +20,15 @@ from .skillfile import (
     split_frontmatter,
 )
 
-_GATE_TEXT = re.compile(
-    r"\b(?:must|shall|never|cannot|always|only|unless|until|before|without|if|otherwise|"
-    r"require\w*|need\w*|enforce\w*|confirm\w*|ensure\w*|ask|stop|fail\w*|refuse\w*|"
-    r"no|not|forbid\w*|prevent\w*|safety|security|secret\w*|credential\w*|risk\w*|"
-    r"permission\w*|authori[sz]\w*|approv\w*|consent|review\w*|verif\w*|validat\w*|"
-    r"test\w*|check\w*|lint\w*|ci|continuous integration|oracles?|sign[- ]offs?|"
-    r"audit\w*|scan\w*|diagnos\w*|inspect\w*|"
-    r"gates?|polic\w*|rules?|delet\w*|publish\w*|writ\w*|"
-    r"merge\w*|deploy\w*|push\w*|remov\w*|production|external|destruct\w*|side.effect\w*)\b",
-    re.IGNORECASE,
-)
 _ELIGIBLE_SECTIONS = frozenset(
     {"preferences", "triggers", "notes", "examples", "background"}
-)
-_PLAIN_LINE = re.compile(r"(?:- )?[\w][\w ,.!?;:'’/()\-]*\Z")
-_PREFERENCE_TEXT = re.compile(
-    r"(?:(?:Report|Summarize|List|Describe|Present|Format|Group|Organize) "
-    r"[\w ,.!?;:'’/()\-]+|(?:Prefer|Use) (?:concise|short|detailed|plain|Markdown|"
-    r"English|bullet|numbered|a table|tables|headings)[\w ,.!?;:'’/()\-]*)\Z",
-    re.IGNORECASE,
 )
 
 
 def _eligible_removal(text: str, section: str, path: Path) -> None:
     if section.casefold() not in _ELIGIBLE_SECTIONS:
         raise PersonalError(f"{path}: cannot safely remove instructions in {section!r}")
-    for line in text.splitlines():
-        if not line:
-            continue
-        if (
-            _GATE_TEXT.search(line)
-            or not _PLAIN_LINE.fullmatch(line)
-            or (
-                section.casefold() != "triggers"
-                and not _PREFERENCE_TEXT.fullmatch(line.removeprefix("- "))
-            )
-        ):
-            raise PersonalError(
-                f"{path}: target contains protected or unclassified instructions"
-            )
+    validate_lines(text, section, f"{path}: exact target Markdown", removable=True)
 
 
 def _section_span(body: str, name: str, path: Path) -> tuple[int, int]:
@@ -126,9 +96,10 @@ def _replace_exact(
     left, right = (start + offset for offset in matches[0].span())
     if target.endswith("\n") and body[right : right + 1] != "\n":
         raise PersonalError(f"{path}: exact target Markdown line ending does not match")
-    if body[right : right + 1] == "\n" and body[right + 1 : right + 2] in (" ", "\t"):
+    following = body[right + 1 : end].partition("\n")[0]
+    if following and not following.startswith(("- ", "<!-- hoa:block:end ")):
         raise PersonalError(
-            f"{path}: target has an indented continuation that must remain attached"
+            f"{path}: target has a continuation that must remain attached"
         )
     for block in blocks.values():
         if left >= block.end or right <= block.start:
@@ -196,8 +167,6 @@ def edit_markdown(
         else:
             target = record["target_markdown"] if action == "replace" else markdown
             replacement = markdown.strip("\n") if action == "replace" else ""
-            if replacement:
-                _eligible_removal(replacement, section, path)
             updated, block_changes = _replace_exact(
                 body, start, end, section, target, replacement, blocks, path
             )

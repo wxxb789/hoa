@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from .commands import _emit, _proposal_input, _source_path
+from .rules import PREFERENCE_HELP, TRIGGER_HELP
 
 
 def _plan(args: argparse.Namespace) -> int:
@@ -273,13 +274,13 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
                 "--trigger",
                 action="append",
                 default=[],
-                help="routing trigger for --create (repeatable)",
+                help=TRIGGER_HELP,
             )
             cmd.add_argument(
                 "--preference",
                 action="append",
                 default=[],
-                help="initial preference for --create (repeatable)",
+                help=PREFERENCE_HELP,
             )
             cmd.add_argument(
                 "--source",

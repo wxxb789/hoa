@@ -440,7 +440,10 @@ def _register_propose(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("--target-skill", help="user-owned skill name")
     parser.add_argument("--target-section", required=True)
     parser.add_argument(
-        "--markdown", type=Path, required=True, help="local Markdown input file"
+        "--markdown",
+        type=Path,
+        required=True,
+        help="local Markdown file with bounded rules or an action operand",
     )
     parser.add_argument(
         "--target-markdown", type=Path, help="exact old Markdown for replacement"

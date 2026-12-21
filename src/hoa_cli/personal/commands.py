@@ -161,7 +161,7 @@ def _run_propose(args: argparse.Namespace) -> int:
 
 
 def _run_validate(args: argparse.Namespace) -> int:
-    from .proposal import load_proposal, plan_proposal
+    from .proposal import is_pending_proposal, load_proposal, plan_proposal
 
     record = load_proposal(args.file, proposal_id=args.proposal_id)
     payload = {
@@ -172,7 +172,9 @@ def _run_validate(args: argparse.Namespace) -> int:
     }
     if args.dest is None:
         message = (
-            "schema-only validation (pass --dest to run trigger & composition checks)"
+            "schema-only validation: pending suggestions are advisory"
+            if is_pending_proposal(record)
+            else "schema-only validation (pass --dest to run trigger & composition checks)"
         )
         payload.update(validation="schema-only", message=message)
         _emit(payload, args, f"valid proposal {record['proposal_id']}: {message}")
@@ -283,6 +285,7 @@ def _proposal_input(parser: argparse.ArgumentParser) -> None:
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     from . import evolve_commands, learn_commands
+    from .rules import PREFERENCE_HELP, TRIGGER_HELP
 
     personal = subparsers.add_parser(
         "personal",
@@ -312,12 +315,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         default=[],
         help="comma-separated capability names (alias of --capability)",
     )
-    init.add_argument(
-        "--trigger", action="append", default=[], help="sharpened trigger phrase"
-    )
-    init.add_argument(
-        "--preference", action="append", default=[], help="user preference line"
-    )
+    init.add_argument("--trigger", action="append", default=[], help=TRIGGER_HELP)
+    init.add_argument("--preference", action="append", default=[], help=PREFERENCE_HELP)
     init.add_argument(
         "--source",
         type=_source_path,

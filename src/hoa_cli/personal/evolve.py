@@ -10,7 +10,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from ..mirror.proposals import weakens_gate_text
 from .compose import (
     _closure_names,
     _disjoint_target,
@@ -32,7 +31,15 @@ from .compose_render import (
 from .evolve_markdown import _eligible_removal, _replace_block_body, edit_markdown
 from .evolve_replay import paired_replay
 from .graph import inspect_root
-from .proposal import PROTECTED_HEADING_RE, _is_must_hold, _structure, record_digest
+from .proposal import (
+    PROTECTED_HEADING_RE,
+    _is_must_hold,
+    _structure,
+    is_pending_proposal,
+    record_digest,
+    validate_proposal_record,
+)
+from .rules import EMPTY_PREFERENCES, composition_lines
 from .skill_tree import _SkillsTree
 from .skillfile import (
     PersonalError,
@@ -117,14 +124,13 @@ def _stage_capabilities(
 
 def _create_entry(
     skill_dir: Path,
-    composition: Composition,
     staged: dict[Path, Path],
     capabilities: list[str],
+    triggers: list[str],
+    preferences: list[str],
 ) -> tuple[dict[str, Any], str]:
     name = skill_dir.name
     extras = {target.name: path for target, path in staged.items()}
-    triggers = [item.strip() for item in composition.triggers if item.strip()]
-    preferences = [item.strip() for item in composition.preferences if item.strip()]
     blocks = _render_blocks(
         name,
         capabilities,
@@ -241,11 +247,7 @@ def _validate_retirement(
         )
     for key in ("triggers", "preferences"):
         value = blocks[key].body
-        if (
-            key == "preferences"
-            and value
-            == "- Add personal preferences here; edits inside this block are preserved."
-        ):
+        if key == "preferences" and value == f"- {EMPTY_PREFERENCES}":
             continue
         _eligible_removal(value, key, path)
     # Only ordinary composed instructions can be removed from host discovery automatically.
@@ -373,15 +375,21 @@ def evolve_proposal(
     baseline: dict[str, Any] | None,
     apply: bool,
 ) -> dict[str, Any]:
+    record = validate_proposal_record(record)
+    if is_pending_proposal(record):
+        raise PersonalError("pending_suggestions are advisory and cannot be adopted")
+    if record["target_section"].casefold() == "conditional capabilities":
+        raise PersonalError("use --merge to change Conditional Capabilities")
     root = dest.absolute()
     name = target_name(record, name)
-    if composition.create and any(
-        weakens_gate_text(line)
-        for line in (*composition.triggers, *composition.preferences)
-    ):
-        raise PersonalError("initial triggers and preferences must not weaken a gate")
+    triggers = composition_lines(composition.triggers, "Triggers", "--trigger")
+    preferences = composition_lines(
+        composition.preferences, "Preferences", "--preference"
+    )
     with skill_writer_lock(root, create=composition.create) if apply else nullcontext():
-        return _evolve_proposal(record, root, name, composition, baseline, apply)
+        return _evolve_proposal(
+            record, root, name, composition, baseline, apply, triggers, preferences
+        )
 
 
 def _evolve_proposal(
@@ -391,6 +399,8 @@ def _evolve_proposal(
     composition: Composition,
     baseline: dict[str, Any] | None,
     apply: bool,
+    triggers: list[str],
+    preferences: list[str],
 ) -> dict[str, Any]:
     skill_dir = entry_path(root, name)
     path = skill_dir / "SKILL.md"
@@ -522,7 +532,9 @@ def _evolve_proposal(
         )
         candidate = dict(original)
         if composition.create:
-            updated, text = _create_entry(skill_dir, composition, staged, selected)
+            updated, text = _create_entry(
+                skill_dir, staged, selected, triggers, preferences
+            )
             manifest = initial if initial is not None else updated
             newline = "\n"
         else:
