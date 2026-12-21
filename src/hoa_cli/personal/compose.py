@@ -51,6 +51,7 @@ from .skillfile import (
     package_digest,
     parse_blocks,
     protected_path,
+    read_openai_policy,
     read_text_file,
     render_block,
     rollback_snapshot,
@@ -198,10 +199,11 @@ def _copy_skill_dir(source: Path, destination: Path) -> None:
     shutil.copytree(source, destination, ignore=ignore)
 
 
-def _disjoint_target(target: Path, source: Path) -> None:
+def _disjoint_target(target: Path, *sources: Path) -> None:
     physical = target.resolve()
-    if physical.is_relative_to(source) or source.is_relative_to(physical):
-        raise PersonalError(f"{target}: destination overlaps upstream source {source}")
+    for source in sources:
+        if physical.is_relative_to(source) or source.is_relative_to(physical):
+            raise PersonalError(f"{target}: destination overlaps upstream source {source}")
 
 
 def _stage_packages(
@@ -217,8 +219,7 @@ def _stage_packages(
     for name in names:
         target = protected_path(dest, name)
         source = catalog[name]
-        _disjoint_target(target, source_root)
-        _disjoint_target(target, source.path)
+        _disjoint_target(target, source_root, source.path)
         visible_files = _visible_files(source.path) if name in enable else {}
         payload = staging / name
         if target.exists():
@@ -398,7 +399,7 @@ def _render_skill_text(
     summary = _render_summary(name, capabilities)
     parts = [
         "---",
-        f"name: {name}",
+        f"name: {json.dumps(name, ensure_ascii=False)}",
         f"description: {json.dumps(description, ensure_ascii=False)}",
         "metadata:",
         '  revision: "1"',
@@ -850,15 +851,35 @@ def discover_skills(
     for host in host_names:
         if host not in HOSTS:
             raise PersonalError(f"unknown host {host!r}; expected one of {', '.join(HOSTS)}")
-    changed_paths: list[str] = []
-    enabled_closure: list[str] = []
     if enable and dest is None:
         raise PersonalError("--enable requires --dest <skills-root>")
+
+    for skill in catalog.values():
+        sidecar = skill.path / "agents" / "openai.yaml"
+        try:
+            _policy, policy_error = read_openai_policy(sidecar)
+        except (OSError, UnicodeError) as error:
+            raise PersonalError(f"{sidecar}: cannot read UTF-8 text ({error})") from error
+        if policy_error is not None:
+            raise PersonalError(f"source catalog is invalid: {policy_error}")
+
+    def footprints(root: Path, *, catalog_layout: bool) -> dict[str, Any]:
+        return {
+            host: {
+                "visible": host_visible_names(root, host, catalog=catalog_layout),
+                "footprint": visible_footprint(root, host=host, catalog=catalog_layout),
+            }
+            for host in host_names
+        }
+
+    source_footprint = visible_footprint(source_root)
+    source_hosts = footprints(source_root, catalog_layout=True)
+    changed_paths: list[str] = []
+    enabled_closure: list[str] = []
     if dest is not None:
         dest = Path(dest).absolute()
         if enable:
-            if dest.resolve().is_relative_to(source_root):
-                raise PersonalError(f"{dest}: destination overlaps upstream source {source_root}")
+            _disjoint_target(dest, source_root, *(skill.path for skill in catalog.values()))
             for name in enable:
                 validate_slug(name, label="skill name")
                 if name in EXPLICIT_ONLY:
@@ -889,15 +910,6 @@ def discover_skills(
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
 
-    def footprints(root: Path, *, catalog_layout: bool) -> dict[str, Any]:
-        return {
-            host: {
-                "visible": host_visible_names(root, host, catalog=catalog_layout),
-                "footprint": visible_footprint(root, host=host, catalog=catalog_layout),
-            }
-            for host in host_names
-        }
-
     destination_report = (
         {
             "path": str(dest),
@@ -921,8 +933,8 @@ def discover_skills(
         "enabled": list(enabled_closure) if enable else [],
         "changed": changed_paths,
         "dest": destination_report,
-        "source_footprint": visible_footprint(source_root),
-        "source_hosts": footprints(source_root, catalog_layout=True),
+        "source_footprint": source_footprint,
+        "source_hosts": source_hosts,
     }
 
 

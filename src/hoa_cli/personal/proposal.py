@@ -29,6 +29,7 @@ from .skillfile import (
     replace_section_body,
     sha256_text,
     split_frontmatter,
+    validate_slug,
 )
 
 PROPOSAL_SCHEMA_VERSION = "hoa.proposal.v1"
@@ -129,12 +130,11 @@ def validate_proposal_record(record: object, *, source: str = "proposal") -> dic
     rationale = _require_nonempty_string(record["rationale"], f"{source}: rationale")
     target_skill = record["target_skill"]
     if target_skill is not None:
-        _require_nonempty_string(target_skill, f"{source}: target_skill")
-        if not SLUG_RE.fullmatch(target_skill):
-            raise PersonalError(
-                f"{source}: target_skill must be a kebab-case slug or null, "
-                f"got {target_skill!r}"
-            )
+        target_skill = _require_nonempty_string(target_skill, f"{source}: target_skill")
+        try:
+            validate_slug(target_skill, label="target_skill")
+        except PersonalError as error:
+            raise PersonalError(f"{source}: {error}") from error
     target_section = _require_nonempty_string(
         record["target_section"], f"{source}: target_section"
     ).strip()
@@ -517,10 +517,20 @@ def apply_proposal(
         values = entry.get(key, [])
         if isinstance(values, list) and value not in values:
             entry[key] = [*values, value]
+
+    historical_adoptions = manifest.get("proposal_adoptions", [])
+    active = manifest.get("active_proposals", [])
+    if adopt_user_blocks:
+        superseded = {
+            previous_adoption["record_sha256"]
+            for previous_adoption in historical_adoptions
+            if previous_adoption["target_section"] == record["target_section"]
+        }
+        active = [active_digest for active_digest in active if active_digest not in superseded]
     updated_manifest = dict(
         manifest,
-        active_proposals=[*manifest.get("active_proposals", []), digest],
-        proposal_adoptions=[*manifest.get("proposal_adoptions", []), adoption],
+        active_proposals=[*active, digest],
+        proposal_adoptions=[*historical_adoptions, adoption],
         recurrence={**historical_recurrence, proposal_id: entry},
     )
     if plan["block_changes"]:
