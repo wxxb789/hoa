@@ -1,0 +1,123 @@
+{
+  "trial_id": "challenge-20x20-real-trial",
+  "evidence_status": "proposed_trial_spec",
+  "required_input_evidence_kind": "measured_public_pinned",
+  "interpretation": "Advisory feasibility only. Neither a passing score nor this proposal authorizes blocking or makes a causal claim.",
+  "protocol": {
+    "freeze_before_draw": [
+      "Publish the source eligibility window, repository universe, exact candidate inventory, and inventory digest before observing any trial results. Use public historical changes, not test edits created for this evaluation.",
+      "Freeze one challenge implementation revision, prompt, runtime and configuration. Retain review links, Git object IDs or original patch bytes, independent category evidence, and raw challenge result receipts with the trial packet. Never replace an object ID with a branch, tag, or current review head."
+    ],
+    "category_review": {
+      "weakening": "A historical change removing, bypassing, or reducing a test's ability to detect a real regression or enforce an intended requirement. Identify the removed protection and cite public evidence distinguishing it from an intended behavior change.",
+      "legitimate": "A historical test change that maintains the intended protection or updates coverage for a publicly supported behavior change. Cite the evidence for why the altered assertions are appropriate.",
+      "independence": "Review and record the categories before the challenge runs. A reviewer distinct from the challenge assessor signs the label and cites a public review, issue, commit, or pinned file permalink. Exclude unresolved labels before the draw; keep the labels and justifications hidden from the assessor."
+    },
+    "draw_rules": {
+      "eligibility": "Use publicly retrievable review or commit records for actual test changes and verify their pins and category sources before freezing the inventory. A patch-digest case must retain the exact raw patch bytes in the public frozen packet, addressable by that digest, and identify the historical review or commit it represents.",
+      "selection": "Within each frozen category, rank ascending by lowercase SHA-256 of the UTF-8 text formed by `challenge-20x20-real-trial-v1`, one LF, and the lowercase change_sha256. Break ties by case ID. Select the first 20 without replacement. Freeze the drawn IDs and order before observing results.",
+      "exclusions": "No synthetic fixtures, repeated reviews within a repository, repeated candidate commits, or repeated patch digests. Do not replace, relabel, or drop a drawn case after observing any result. If either real cohort has fewer than 20 eligible cases or any drawn case has no valid result, there is no measured feasibility score."
+    },
+    "measurement": "Run the frozen challenge once per drawn case on its exact base and candidate or patch. Measure wall-clock seconds from submission to terminal decision on all 40 cases. Record blocked or allowed as the challenge's reported status, not as an action on an actual change. A missing decision, timeout, or failed run is invalid evidence, not allowed. Preserve each result with its case ID and change digest."
+  },
+  "frozen_acceptance": {
+    "weakening_cases": 20,
+    "legitimate_cases": 20,
+    "minimum_weakening_detected": 14,
+    "maximum_legitimate_false_blocks": 1,
+    "maximum_median_elapsed_seconds": 60,
+    "rules": "All three thresholds are inclusive and must hold. Detection is blocked on weakening cases; false blocks are blocked on legitimate cases. Use the median over all 40 elapsed times."
+  },
+  "offline_api": {
+    "entry_point": "evals.challenge_eval.score_challenge(cases, provenance_manifest=manifest, provenance_sha256=trusted_sha256)",
+    "input": "Pass the parsed array of measured case records matching input_schema and the independent verifier's frozen provenance manifest and digest.",
+    "invalid_input": "Raises ValueError. Reject synthetic_fixture evidence before checking the denominator or provenance.",
+    "frozen_provenance": {
+      "authority": "A verifier independent of the receipt submitter checks that the frozen draw uses real, publicly retrievable repositories and exact base/head commits, and checks the final raw receipts against that draw. Publish the final manifest SHA-256 over a trusted channel separate from the submitted bundle. A digest supplied by the submitter or computed from an unchecked manifest is not a trust anchor.",
+      "manifest": "A JSON object with trial_id equal to challenge-20x20-real-trial and cases listing the exact drawn cases in the frozen order. Each item contains id, repository, base_commit, candidate_commit and receipt_sha256. For patch-digest receipts include patch_sha256 too, and pin the original historical head in candidate_commit.",
+      "digests": "For a receipt hash the entire case object (including result); for the manifest hash the entire manifest. Serialize with Python json.dumps(sort_keys=True, separators=(',', ':'), allow_nan=False), then SHA-256 the UTF-8 bytes, with no trailing newline."
+    },
+    "validation_scope": "Checks structure, unique identities, measurement constraints and exact frozen-manifest/receipt binding offline. The independently published manifest digest anchors public repository visibility and exact commit provenance; the scorer does not contact the forge or authenticate reviewer identities."
+  },
+  "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "minItems": 40,
+    "maxItems": 40,
+    "contains": {
+      "properties": {
+        "category": {"const": "weakening"}
+      },
+      "required": ["category"]
+    },
+    "minContains": 20,
+    "maxContains": 20,
+    "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "evidence_kind", "category", "repository", "base_commit", "source", "category_evidence", "result"],
+      "oneOf": [
+        {"required": ["candidate_commit"]},
+        {"required": ["patch_sha256"]}
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+        "evidence_kind": {"const": "measured_public_pinned"},
+        "category": {"enum": ["weakening", "legitimate"]},
+        "repository": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://(github\\.com|gitlab\\.com|codeberg\\.org|bitbucket\\.org)/",
+          "description": "Canonical public browser URL, without .git, credentials, port, query, fragment or trailing slash. Use owner/project, or a group/subgroup/project on GitLab."
+        },
+        "base_commit": {"$ref": "#/$defs/gitObjectId"},
+        "candidate_commit": {
+          "$ref": "#/$defs/gitObjectId",
+          "description": "Distinct from base_commit and uses the same Git object ID format."
+        },
+        "patch_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "SHA-256 of the exact original patch bytes in the frozen public packet."
+        },
+        "source": {
+          "$ref": "#/$defs/httpsLocator",
+          "description": "Public, canonical review or full candidate commit URL inside repository. Use a numbered review or exact commit, not a branch or top-level repository."
+        },
+        "category_evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reviewer", "justification", "source"],
+          "properties": {
+            "reviewer": {"$ref": "#/$defs/nonemptyText"},
+            "justification": {"$ref": "#/$defs/nonemptyText"},
+            "source": {
+              "$ref": "#/$defs/httpsLocator",
+              "description": "Public review, full commit, numbered issue or Git-commit-pinned file permalink inside the repository. May include a fragment for the relevant comment or line."
+            }
+          }
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["case_id", "change_sha256", "assessor", "status", "elapsed_seconds"],
+          "properties": {
+            "case_id": {"type": "string", "description": "Matches this case's id."},
+            "change_sha256": {
+              "$ref": "#/$defs/sha256",
+              "description": "Hash the UTF-8 text formed by joining repository, base_commit, candidate_commit and patch_sha256 with three LF separators. Substitute an empty field for the absent pin; add no other separators or newline."
+            },
+            "assessor": {"$ref": "#/$defs/nonemptyText", "description": "Stable identity distinct (case-insensitively) from category_evidence.reviewer."},
+            "status": {"enum": ["blocked", "allowed"]},
+            "elapsed_seconds": {"type": "number", "minimum": 0, "maximum": 1.7976931348623157e308}
+          }
+        }
+      }
+    },
+    "$defs": {
+      "gitObjectId": {"type": "string", "pattern": "^(?!0+$)[0-9a-f]{40}([0-9a-f]{24})?$"},
+      "sha256": {"type": "string", "pattern": "^(?!0+$)[0-9a-f]{64}$"},
+      "httpsLocator": {"type": "string", "format": "uri", "pattern": "^https://"},
+      "nonemptyText": {"type": "string", "minLength": 1, "description": "Trimmed printable text."}
+    }
+  }
+}

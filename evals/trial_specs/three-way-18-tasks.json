@@ -1,0 +1,172 @@
+{
+  "schema_version": "hoa.eval.trial-spec.v1",
+  "trial_id": "three-way-18-tasks",
+  "evidence_status": "proposed_trial_spec",
+  "purpose": "Compare observed cost and verified outcomes for the same HOA changes under three workflows; this is a prospective task set, not empirical results.",
+  "arms": {
+    "native_ci": {
+      "description": "Implement directly with the native coding agent and the repository's ordinary CI; do not add GDD stages or use a hidden oracle for feedback."
+    },
+    "full_gdd": {
+      "description": "Use the full GDD staged workflow, including its normal planning, implementation, review and verification; keep the same public CI gates."
+    },
+    "frozen_oracle_exact_head": {
+      "description": "Use the native coding agent and ordinary CI, then submit its locked candidate to an independent frozen oracle on that exact head. Do not expose the oracle or its diagnostics to the implementer before candidate lock."
+    }
+  },
+  "run_protocol": [
+    "Make a fresh checkout of the task's pinned public repository and baseline per arm and task. Apply no changes from another arm or task and do not reuse upstream code written for this task after the baseline.",
+    "Freeze the task rows, shared prompt, acceptance bar, ordinary CI gates, model/provider profile, environment, and resource policies before allocating runs. Balance arm order across tasks and prevent agents and reviewers from seeing other arms' work before recording their own results.",
+    "Before any candidate exists, the independent verifier freezes one withheld oracle per task and records its immutable oracle_ref and hidden_spec_sha256 in the effective task spec. Do not infer an oracle digest from the repository, the prompt, or a candidate. This prospective spec does not supply oracle pins; a measured execution needs its separately frozen effective spec.",
+    "Record the complete cost trace for each arm: parent, workers, stages, retries, review, and follow-up rework under the same task ID. Use the same pinned local Mirror rate table; incomplete data stays unknown.",
+    "Lock the candidate commit before post-run verification. Record the exact candidate and verification heads and their verification receipt. For any scored hidden result, run the pinned oracle on that locked head and record its independent reference and digest. A post-lock edit is a new head and requires new exact-head verification.",
+    "Keep the acceptance bar unchanged across arms; acceptance and independently confirmed findings go in Mirror outcomes. Bind each exact-head verdict to the SHA-256 of the final outcomes JSONL. Record hidden pass/fail or not_run separately. Record shadow checks as advisory only; no shadow status changes acceptance, merge gates, or candidate selection.",
+    "Measure wall seconds from arm start to candidate lock, active human seconds spent on the arm through lock, and active follow-up edit seconds to reach the submitted candidate. Record missing measurements as null. Label all records either synthetic_fixture or measured_public_pinned, never both for a comparison."
+  ],
+  "tasks": [
+    {
+      "task_id": "L01-mirror-empty-report-text",
+      "risk": "low",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "In the Mirror human-readable analysis report, distinguish a new cohort with no usage records from a cohort whose usage records exist but lack token fields.",
+      "acceptance": ["The two cases have distinct plain-text explanations.", "The JSON report schema and numeric values are unchanged."]
+    },
+    {
+      "task_id": "L02-rates-error-order",
+      "risk": "low",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "When multiple Mirror model rate entries are invalid, report all the invalid entries in one diagnostic instead of stopping at the first.",
+      "acceptance": ["Errors in both exact and estimated model maps appear in a single diagnostic, with the map and model identified for each entry.", "Permuting entries within either map does not change diagnostic order.", "Valid rate tables decode as before."]
+    },
+    {
+      "task_id": "L03-history-extract-invalid-date",
+      "risk": "low",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Improve the argument diagnostic for an invalid --since timestamp in hoa history extract by showing an accepted date and timestamp example.",
+      "acceptance": ["The invalid argument still exits with code 2 and reports the expected date format without starting extraction.", "Valid --since values are parsed as before and leave the extraction JSON schema unchanged."]
+    },
+    {
+      "task_id": "L04-loc-scan-relative-order",
+      "risk": "low",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Sort the human-readable LOC scan violations by descending lines of code, using the repo-relative path to break ties.",
+      "acceptance": ["A longer violation precedes a shorter violation even if its path sorts later; equal-count entries sort by repo-relative path.", "Counts, exclusions and the machine-readable output are unchanged."]
+    },
+    {
+      "task_id": "L05-skill-cycle-context",
+      "risk": "low",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Make the personal skill graph cycle diagnostic give distinct wording for a direct self-reference and a cycle through multiple skills.",
+      "acceptance": ["A direct self-reference identifies the offending skill and says that it references itself.", "A multi-skill cycle still displays its chain; acyclic reuse of a shared dependency still succeeds."]
+    },
+    {
+      "task_id": "L06-spec-missing-input-context",
+      "risk": "low",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Make spec composition distinguish a nonexistent input file from an existing but empty input file in its human-readable diagnostic.",
+      "acceptance": ["Each case identifies the input and describes its actual condition.", "Ordinary nonempty input produces the same composed spec as before."]
+    },
+    {
+      "task_id": "M01-mirror-task-id-normalization",
+      "risk": "medium",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Reject outcome task IDs with surrounding whitespace at the Mirror JSONL boundary instead of silently canonicalizing them before usage attribution.",
+      "acceptance": ["Space-padded or newline-padded IDs fail with a row-specific error.", "Canonical IDs still link to their usage tasks; duplicate canonical IDs still fail."]
+    },
+    {
+      "task_id": "M02-lockfile-invalid-json",
+      "risk": "medium",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Extend scan_repo_lockfiles to report a finding for a malformed package-lock.json rather than silently skipping that lockfile. Include its repository-relative path and the JSON parser line, but no raw file content.",
+      "acceptance": ["A malformed package-lock.json generates a parse finding and does not hide findings from other files.", "Valid files preserve their registry findings and unsupported filenames remain ignored."]
+    },
+    {
+      "task_id": "M03-comparison-unmatched-rows",
+      "risk": "medium",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "In rubric comparison output, expose IDs available on only one side as unmatched, without scoring them as paired rows.",
+      "acceptance": ["A disjoint pair reports unmatched IDs on the correct sides without emitting a paired score.", "Adding unmatched rows to an existing matched pair does not change that pair's score."]
+    },
+    {
+      "task_id": "M04-lookalike-capability-selection",
+      "risk": "medium",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Give the personal skill composer a deterministic diagnostic for an unknown explicit capability alongside known capabilities, without partially applying that selection.",
+      "acceptance": ["Mixed known and unknown input identifies every unknown selection and writes nothing.", "A valid, explicitly selected subset still produces only its normal dependency closure."]
+    },
+    {
+      "task_id": "M05-judge-axis-boundaries",
+      "risk": "medium",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Improve rubric axis schema validation so an invalid range or reference is rejected before a decision request and points to the exact offending axis.",
+      "acceptance": ["An invalid range and an unknown reference are diagnosed without a decision endpoint request.", "Valid boundary scores and configurations continue to normalize as documented."]
+    },
+    {
+      "task_id": "M06-input-redaction-status",
+      "risk": "medium",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Add redact_text_with_status alongside history.redact.redact_text, returning the same redacted string and a boolean for whether any substitution matched. Keep the existing redact_text interface.",
+      "acceptance": ["Default and extra patterns can set the flag, including a match whose replacement is already identical to the input.", "Unmatched text returns false, and the returned text is identical to the established redact_text output for the same inputs."]
+    },
+    {
+      "task_id": "H01-outcome-origin-consistency",
+      "risk": "high",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Make Mirror provenance conflicts identify which input categories supplied each conflicting origin without disclosing any record contents.",
+      "acceptance": ["A disagreement between outcomes and usage identifies both categories; a disagreement involving the cohort manifest identifies the manifest separately.", "Unlabelled sources are not named as the source of either origin, and conflicts still produce no report.", "Consistent cohorts retain their existing resolved origin."]
+    },
+    {
+      "task_id": "H02-codex-snapshot-resets",
+      "risk": "high",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Distinguish explicit Codex usage counter resets from duplicate cumulative snapshots when attributing tokens to a task.",
+      "acceptance": ["Duplicate snapshots do not increase attributed totals.", "An explicit reset starts a new counter epoch without dropping the first authoritative usage after reset.", "Cache and reasoning subsets are not added to base totals, and ambiguous reset evidence is reported as incomplete rather than invented."]
+    },
+    {
+      "task_id": "H03-personal-rollback-drift",
+      "risk": "high",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Add an explicit check-only mode to personal skill rollback that reports whether the selected snapshot can be restored without changing files.",
+      "acceptance": ["Check-only succeeds on a restorable snapshot and leaves managed files, user sections and snapshot state unchanged.", "Check-only fails for drift or corruption for the same reason as ordinary rollback and writes nothing.", "Rollback without check-only retains its existing restore behavior."]
+    },
+    {
+      "task_id": "H04-mirror-zero-estimates",
+      "risk": "high",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "In Mirror comparison output, attach a cost-exclusion reason to each frontier point that cannot be ranked on spend, distinguishing incomplete usage, a missing model rate, and an unavailable token breakdown required by a rate.",
+      "acceptance": ["Cohorts with different exclusion causes carry distinct explanations on their own frontier points.", "The explanation never converts a free priced subset into a free complete cohort; a fully priced zero needs no exclusion reason.", "Existing ranking, token totals, and cost provenance are preserved."]
+    },
+    {
+      "task_id": "H05-proposal-unbound-evidence",
+      "risk": "high",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "When importing Mirror comparison-based proposals into personal skill preview, distinguish a valid proposal from a proposal whose evidence reference cannot be resolved against the supplied report.",
+      "acceptance": ["An unresolved comparison reference is not treated as validated evidence and permits no application.", "A valid resolved comparison still supports a preview, not implicit adoption.", "An uncomparable or confounded comparison never licenses a savings claim or a weaker gate."]
+    },
+    {
+      "task_id": "H06-decision-cache-profile-binding",
+      "risk": "high",
+      "repository": "https://github.com/wxxb789/hoa",
+      "baseline_commit": "c89b7132c9ae94e8faddd1d87f29c5b8cbac1939",
+      "prompt": "Make cached decision answers explicitly bound to the effective scoring profile as well as the input and question schema.",
+      "acceptance": ["Changing a threshold or normalization rule cannot reuse a result from a different effective profile.", "The same effective profile and input still obtain a cache hit.", "Cache reuse never turns an advisory decision into a final gate verdict."]
+    }
+  ]
+}
