@@ -136,12 +136,11 @@ def test_retrieve_vetoes_a_negated_skill_despite_positive_evidence(
         "Use gdd and don't use sentinel.",
         "gdd and please do not use sentinel.",
         "Run the next goal and never use sentinel.",
-        "Apply gdd and sentinel is not allowed.",
+        "Do not use sentinel and please use gdd.",
+        "Do not use sentinel and use gdd.",
     ],
 )
-def test_retrieve_keeps_positive_skill_before_negated_imperative(
-    tmp_path, capsys, query
-):
+def test_retrieve_distinguishes_positive_and_negated_commands(tmp_path, capsys, query):
     skill = _skill(tmp_path, "gdd", "Run the next stage of a goal")
     with skill.open("a", encoding="utf-8") as stream:
         stream.write('\n## Triggers\n\n- "Run the next goal"\n')
@@ -159,7 +158,11 @@ def test_retrieve_keeps_positive_skill_before_negated_imperative(
 @pytest.mark.parametrize(
     "query",
     [
+        "Use of gdd and sentinel is not allowed.",
+        "Use of gdd and the sentinel is not allowed.",
         "gdd and sentinel are not allowed.",
+        "Apply gdd and sentinel is not allowed.",
+        "Do not use sentinel and use of gdd is not allowed.",
         "Run the next goal without invoking gdd and sentinel.",
     ],
 )

@@ -74,16 +74,24 @@ _NEGATED_MODALS = {
 }
 _CLAUSE = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead(?!\s+of\b))\b")
 _AND = re.compile(r"(?<=\s)and(?=\s)")
-_COMMAND_HEAD = re.compile(r"\s*(?:please\s+)?(?:(?:i|we|you|they)\s+)?(\w+)\s+(?=\S)")
+_COMMAND_HEAD = re.compile(
+    r"\s*(?:please\s+)?(?:(?:i|we|you|they)\s+)?(\w+)\s+(?!of\b)(?=\S)"
+)
 # Contractions have already been expanded by the time clauses are split.
 _NEGATIVE_COMMAND = re.compile(
     r"\s+(?:please\s+)?(?:do\s+not|never|avoid|skip|without|not\s+use)\b"
 )
-_NEGATION = re.compile(
-    r"\b(?:(?:(?P<modal>"
+_POSITIVE_COMMAND = re.compile(
+    r"\s+(?:please\s+)?(?:use|run|invoke|apply|call|enable|prefer|select|keep|follow)\b"
+    r"(?!\s+of\b)"
+)
+_MODALS = (
     r"must|should|shall|will|can|could|would|may|might|is|are|was|were|be|do|does|did"
-    r")\s+)?"
-    r"(?:not(?!\s+only\b)|never|no\s+longer)"
+)
+_NEGATED = r"not(?!\s+only\b)|never|no\s+longer"
+_SUBJECT_NEGATION = re.compile(rf"\s+[\w-]+\s+(?:{_MODALS})\s+(?:{_NEGATED})\b")
+_NEGATION = re.compile(
+    rf"\b(?:(?:(?P<modal>{_MODALS})\s+)?(?:{_NEGATED})"
     r"|no|avoid|skip|exclude|omit|without|rather than|instead of)\b"
 )
 _SKILL_NEGATION = re.compile(
@@ -190,17 +198,20 @@ def _coordinated_clauses(clause: str) -> Iterator[str]:
     start = 0
     for conjunction in _AND.finditer(clause):
         end = conjunction.start()
-        if not _NEGATIVE_COMMAND.match(clause, conjunction.end()):
-            head = _COMMAND_HEAD.match(clause, start, end)
-            # Keep coordinated subjects and objects of an existing negation intact.
-            if (
-                not head
-                or head[1] not in _COMMAND_VERBS
-                or _NEGATION.search(clause, start, end)
-            ):
+        right = conjunction.end()
+        if not _NEGATIVE_COMMAND.match(clause, right):
+            if _SUBJECT_NEGATION.match(clause, right):
                 continue
+            if not _POSITIVE_COMMAND.match(clause, right):
+                head = _COMMAND_HEAD.match(clause, start, end)
+                if (
+                    not head
+                    or head[1] not in _COMMAND_VERBS
+                    or _NEGATION.search(clause, start, end)
+                ):
+                    continue
         yield clause[start:end]
-        start = conjunction.end()
+        start = right
     yield clause[start:]
 
 
