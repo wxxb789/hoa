@@ -5,16 +5,15 @@ from __future__ import annotations
 import json
 import math
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..history.usage import (
     _parse_claude_roots,
-    _select_codex_representation,
-    _source_stats,
+    _parse_codex_roots,
     gdd_roles_for_rows,
     parse_agy_root,
-    parse_codex_root,
     parse_cursor_root,
     parse_omp_root,
     read_gdd_ledger,
@@ -165,27 +164,11 @@ def _parse_all_inputs(
         observe(records, stats)
         raw_records.extend(records)
 
-    codex_roots = list(
-        dict.fromkeys(path.expanduser().resolve() for path in inputs.codex_roots)
+    codex_roots = dict.fromkeys(
+        path.expanduser().resolve() for path in inputs.codex_roots
     )
-    codex_sessions: dict[str, list[dict]] = {}
-    for root in codex_roots:
-        records, stats = parse_codex_root(root, label=root.name)
+    for records, stats in _parse_codex_roots((root, root.name) for root in codex_roots):
         observe(records, stats)
-        if len(codex_roots) == 1:
-            raw_records.extend(records)
-            break
-        root_sessions: dict[str, list[dict]] = {}
-        for record in records:
-            root_sessions.setdefault(record["session_id"], []).append(record)
-        for session_id, alternate in root_sessions.items():
-            current = codex_sessions.get(session_id)
-            codex_sessions[session_id] = (
-                _select_codex_representation(current, alternate)
-                if current
-                else alternate
-            )
-    for records in codex_sessions.values():
         raw_records.extend(records)
 
     run_records: list[dict] = []
@@ -233,7 +216,7 @@ def _combine_gdd(
     combined: list[dict] = []
     stats_list: list[dict] = []
     for ledger in ledgers:
-        rows = read_gdd_ledger(ledger)
+        rows, stats = read_gdd_ledger(ledger)
         groups: dict[tuple[str, str], list[dict]] = {}
         for row in rows:
             key = (str(row.get("repo") or "-"), str(row.get("goal") or "-"))
@@ -308,8 +291,6 @@ def _combine_gdd(
                             "data_origin": None,
                         }
                     )
-        stats = _source_stats("gdd-ledger", ledger.name)
-        stats["files"] = 1
         stats["sessions"] = len(groups)
         stats["turns_total"] = agent_rows
         stats["turns_with_usage"] = linked_with_usage
@@ -371,6 +352,7 @@ def _reconcile_gdd_sessions(
             execution = state["run_dir"], state["started"], state["resumed_from"]
             executions.setdefault(execution, []).append(state)
         raw = raw_by_session.get(key, ())
+        kept_raw_missing = False
         for snapshots in executions.values():
             owner = snapshots[0]  # Linked dispatches precede standalone states.
             best = max(
@@ -394,7 +376,25 @@ def _reconcile_gdd_sessions(
                     ),
                 ]
             else:
-                reconciled[id(owner)] = [{**best, **attribution}]
+                selected = [{**best, **attribution}]
+                if best["has_usage"] and not kept_raw_missing:
+                    # The run accounts for tokens and duration, not whether every turn reported usage.
+                    selected.extend(
+                        {
+                            **record,
+                            **dict.fromkeys(ALL_TOKEN_FIELDS),
+                            **attribution,
+                            "source": best["source"],
+                            "stage": None,
+                            "attempt": None,
+                            "latency_ms": None,
+                        }
+                        for record in raw
+                        if not record["has_usage"]
+                        and not record.get("_coverage_placeholder")
+                    )
+                    kept_raw_missing = True
+                reconciled[id(owner)] = selected
             if len(snapshots) > 1:
                 warnings.append(
                     {
@@ -693,7 +693,7 @@ def _count_provider_model(
 
 
 def _provider_breakdown(
-    records: list[UsageRecord], table: RateTable
+    records: list[UsageRecord], cost_for: Callable[[list[UsageRecord]], dict]
 ) -> tuple[dict, dict, dict]:
     by_provider: dict[str, list[UsageRecord]] = {}
     by_model: dict[str, list[UsageRecord]] = {}
@@ -709,7 +709,7 @@ def _provider_breakdown(
         return {
             "records": len(group),
             "tokens": sum_tokens(group),
-            "cost": summarize_cost(group, table),
+            "cost": cost_for(group),
         }
 
     return (
@@ -930,7 +930,7 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
         session_flags[key] = session_flags.get(key, False) or record.has_usage
     sessions_total = len(session_flags)
     sessions_with = sum(1 for value in session_flags.values() if value)
-    providers, models, provider_models = _provider_breakdown(resolved, table)
+    providers, models, provider_models = _provider_breakdown(resolved, covered_cost)
     outcomes_payload = aggregate_outcomes(list(outcomes.values()))
     outcomes_payload["task_ids"] = sorted(outcomes)
     outcomes_payload["cost_per_accepted_result"] = _cost_per_accepted_result(

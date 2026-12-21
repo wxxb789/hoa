@@ -582,7 +582,11 @@ def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict],
 
 
 def _read_claude_root(
-    root: Path, label: str, results: dict[str, tuple[dict, int]], root_index: int
+    root: Path,
+    label: str,
+    results: dict[str, tuple[dict, int]],
+    root_index: int,
+    seen_files: set[Path],
 ) -> tuple[list[dict], set[str], dict]:
     stats = _source_stats("claude", label)
     if not root.exists():
@@ -594,6 +598,10 @@ def _read_claude_root(
         p for p in root.rglob("*.jsonl") if p.is_file() and p.name != "journal.jsonl"
     )
     for path in files:
+        realpath = path.resolve()
+        if realpath in seen_files:
+            continue
+        seen_files.add(realpath)
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rows = _iter_jsonl_tolerant(path, stats)
@@ -611,7 +619,6 @@ def _read_claude_root(
         result_event: dict | None = None
         file_records = 0
         first_record = len(records)
-        seen_ids: set[str] = set()
         for row in rows:
             kind = row.get("type")
             if agent_id:
@@ -641,10 +648,6 @@ def _read_claude_root(
             message_id = _as_str(
                 _first(message.get("id"), row.get("uuid"), row.get("message_id"))
             )
-            if message_id is not None:
-                if message_id in seen_ids:
-                    continue
-                seen_ids.add(message_id)
             session_id = (
                 _as_str(
                     _first(
@@ -727,6 +730,8 @@ def _read_claude_root(
                     data_origin=row_origin,
                 )
             )
+            if message_id is not None:
+                records[-1]["message_id"] = message_id
         if result_event is not None:
             session_id = (
                 _as_str(
@@ -752,7 +757,11 @@ def _read_claude_root(
                 or directory.with_name(f"{directory.name}.jsonl").is_file()
             ):
                 parent_session = directory.name
-            session_key = f"{parent_session or rel}:agent:{agent_id}"
+            session_key = (
+                f"{parent_session}:agent:{agent_id}"
+                if parent_session
+                else f"agent:{agent_id}"
+            )
             for index in range(first_record, len(records)):
                 records[index].update(
                     session_id=session_key,
@@ -808,10 +817,25 @@ def _parse_claude_roots(
     roots: Iterable[tuple[Path, str]],
 ) -> list[tuple[list[dict], dict]]:
     results: dict[str, tuple[dict, int]] = {}
+    seen_files: set[Path] = set()
     raw = [
-        _read_claude_root(root, label, results, index)
+        _read_claude_root(root, label, results, index, seen_files)
         for index, (root, label) in enumerate(roots)
     ]
+    messages: dict[tuple[str, str], dict] = {}
+    duplicates = False
+    for records, _, _ in raw:
+        for record in records:
+            if message_id := record.get("message_id"):
+                key = record["session_id"], message_id
+                previous = messages.get(key)
+                if previous is not None:
+                    duplicates = True
+                if previous is None or (
+                    record["has_usage"]
+                    and (not previous["has_usage"] or not previous["total_tokens"])
+                ):
+                    messages[key] = record
     # A result can be aggregated with assistant rows from any file or root.
     if results:
         for records, _, _ in raw:
@@ -845,9 +869,15 @@ def _parse_claude_roots(
 
     parsed: list[tuple[list[dict], dict]] = []
     for index, (records, sessions, stats) in enumerate(raw):
-        if results:
+        if results or duplicates:
             records = [
-                record for record in records if record["session_id"] not in results
+                record
+                for record in records
+                if record["session_id"] not in results
+                and messages.get(
+                    (record["session_id"], record.get("message_id")), record
+                )
+                is record
             ]
             records.extend(fallbacks.get(index, ()))
         used_sessions: set[str] = set()
@@ -978,6 +1008,7 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
             current_model = _as_str(_first(payload.get("model"), current_model)) or ""
             continue
         contexts: list[tuple[str, dict, dict]] = []
+        response_id = None
         update_key = None
         if kind == "token_usage_record":
             contexts = _codex_usage_container(payload)
@@ -1049,9 +1080,16 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                 ):
                     continue
                 last_checkpoint = checkpoint_total
+            exact_delta = response_id is not None and any(
+                mode == "delta" for mode, _, _, _ in normalized
+            )
             row_meta = _session_meta(row)
             for mode, tokens, has_usage, ctx in normalized:
                 if mode == "delta" and repeated_count:
+                    continue
+                if exact_delta and mode != "delta":
+                    # The thread checkpoint also covers responses in other files.
+                    # Check it after the exact response IDs are reconciled.
                     continue
                 if (
                     mode == "cumulative_deduped"
@@ -1130,6 +1168,10 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
                         )
                     ),
                 }
+                if exact_delta:
+                    context["response_id"] = response_id
+                    if checkpoint is not None:
+                        context["response_checkpoint"] = checkpoint["total_tokens"]
                 item = (
                     mode,
                     tokens,
@@ -1211,6 +1253,10 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str) -> list[dict]:
         )
         if ctx.get("mixed_model"):
             records[-1]["mixed_model"] = True
+        if "response_id" in ctx:
+            records[-1]["response_id"] = ctx["response_id"]
+        if "response_checkpoint" in ctx:
+            records[-1]["response_checkpoint"] = ctx["response_checkpoint"]
     if not chosen and session_meta:
         records.append(
             _record(
@@ -1333,8 +1379,9 @@ def _parse_codex_stream_file(rows: list[dict], rel: str) -> list[dict]:
 def _parse_codex_sqlite(
     root: Path,
     stats: dict,
-    jsonl_sessions: dict[str, str],
+    jsonl_sessions: dict[Path, str],
     sessions: dict[str, list[dict]],
+    root_index: int,
 ) -> None:
     db_path = root / "state_5.sqlite"
     if not db_path.is_file():
@@ -1387,18 +1434,17 @@ def _parse_codex_sqlite(
         parsed_id = tid
         if rollout_raw:
             try:
-                rel = (
-                    (root / rollout_raw)
-                    .resolve()
-                    .relative_to(root.resolve())
-                    .as_posix()
-                )
+                rollout_path = (root / rollout_raw).resolve()
             except (OSError, ValueError):
                 pass
             else:
-                parsed_id = jsonl_sessions.get(rel, tid)
+                parsed_id = jsonl_sessions.get(rollout_path, tid)
         parsed = sessions.get(tid) or sessions.get(parsed_id) or []
-        if any(record["has_usage"] for record in parsed):
+        if (
+            parsed
+            and parsed[0]["source"] != "codex-sqlite"
+            and any(record["has_usage"] for record in parsed)
+        ):
             continue
         tokens_used = _nonneg_int(row.get("tokens_used"))
         has_usage = tokens_used is not None and tokens_used > 0
@@ -1435,6 +1481,7 @@ def _parse_codex_sqlite(
         ]
         if not has_usage:
             sqlite_records[0]["_coverage_placeholder"] = True
+        sqlite_records[0]["root_index"] = root_index
         sessions[tid] = (
             _select_codex_representation(sqlite_records, parsed)
             if parsed
@@ -1445,31 +1492,96 @@ def _parse_codex_sqlite(
 
 
 def _select_codex_representation(
-    current: list[dict], alternate: list[dict]
+    current: list[dict],
+    alternate: list[dict],
+    *,
+    stats: dict | None = None,
+    alternate_view: bool = False,
 ) -> list[dict]:
-    """Keep one token representation without erasing evidence of unmeasured turns."""
+    """Merge identifiable responses; keep one view of anonymous overlapping usage."""
 
-    def rank(records: list[dict]) -> tuple[bool, bool, bool, int, bool]:
+    def rank(records: list[dict]) -> tuple[bool, bool, bool, bool, int, bool]:
         first = records[0]
         return (
             any(record["has_usage"] for record in records),
             not first.get("_coverage_placeholder", False),
             first["source"] != "codex-sqlite",
+            any(record.get("response_id") for record in records),
             sum(record["total_tokens"] or 0 for record in records),
             first["record_id"].startswith("codex-rollout:"),
         )
 
-    if rank(alternate) > rank(current):
+    current_rank, alternate_rank = rank(current), rank(alternate)
+    if alternate_rank > current_rank:
         current, alternate = alternate, current
+        current_rank, alternate_rank = alternate_rank, current_rank
     fallback = alternate[0]
+    if stats is not None:
+
+        def ambiguous() -> bool:
+            if not current_rank[0] or not alternate_rank[0]:
+                return False
+            if alternate_view:
+                # A rollout and exec stream are two views of one thread. Their
+                # aggregate input/output must agree before discarding measured turns.
+                return any(
+                    sum(record[key] or 0 for record in current if record["has_usage"])
+                    != sum(
+                        record[key] or 0 for record in alternate if record["has_usage"]
+                    )
+                    for key in ("input_tokens", "output_tokens")
+                )
+            return any(
+                record["has_usage"]
+                and not record.get("response_id")
+                and (record["snapshot_mode"] == "delta" or current_rank[3])
+                for group in (current, alternate)
+                for record in group
+            )
+
+        if ambiguous():
+            stats["errors"].append(
+                f"{fallback['session_id']}: ambiguous Codex usage overlap between "
+                f"{current[0]['source_file']} and {fallback['source_file']}"
+            )
+
+        exact = {
+            record["response_id"]: index
+            for index, record in enumerate(current)
+            if record.get("response_id")
+        }
+        for record in alternate:
+            if not (response_id := record.get("response_id")):
+                continue
+            index = exact.get(response_id)
+            if index is None:
+                exact[response_id] = len(current)
+                current.append(record)
+                continue
+            previous = current[index]
+            if record["has_usage"] and not previous["has_usage"]:
+                current[index] = record
+            checkpoint = max(
+                previous.get("response_checkpoint", 0),
+                record.get("response_checkpoint", 0),
+            )
+            if checkpoint:
+                current[index]["response_checkpoint"] = checkpoint
+
     # Without a shared turn identity, missing turns may overlap one another, but
     # a token aggregate cannot prove that a missing turn was measured.
     missing = sum(
-        not record["has_usage"] and not record.get("_coverage_placeholder")
+        not record["has_usage"]
+        and not record.get("_coverage_placeholder")
+        and not record.get("response_id")
         for record in current
     )
     for record in alternate:
-        if not record["has_usage"] and not record.get("_coverage_placeholder"):
+        if (
+            not record["has_usage"]
+            and not record.get("_coverage_placeholder")
+            and not (stats is not None and record.get("response_id"))
+        ):
             if missing:
                 missing -= 1
             else:
@@ -1499,44 +1611,86 @@ def _select_codex_representation(
     return current
 
 
-def parse_codex_root(root: Path, *, label: str = "codex") -> tuple[list[dict], dict]:
-    stats = _source_stats("codex", label)
-    if not root.exists():
-        stats["status"] = "not-found"
-        return [], stats
+def _parse_codex_roots(
+    roots: Iterable[tuple[Path, str]],
+) -> list[tuple[list[dict], dict]]:
+    inputs: list[tuple[Path, dict]] = []
+    seen_files: set[Path] = set()
+    jsonl_sessions: dict[Path, str] = {}
     sessions: dict[str, list[dict]] = {}
-    jsonl_sessions: dict[str, str] = {}
-    for path in sorted(p for p in root.rglob("*.jsonl") if p.is_file()):
-        stats["files"] += 1
-        rel = path.relative_to(root).as_posix()
-        rows = _iter_jsonl_tolerant(path, stats)
-        is_rollout = any(
-            row.get("type")
-            in ("session_meta", "token_usage_record", "turn_context", "event_msg")
-            for row in rows
-        )
-        parse = _parse_codex_rollout_file if is_rollout else _parse_codex_stream_file
-        parsed = parse(rows, rel)
-        if not parsed:
+    streams: dict[str, list[dict]] = {}
+    for root_index, (root, label) in enumerate(roots):
+        stats = _source_stats("codex", label)
+        inputs.append((root, stats))
+        if not root.exists():
+            stats["status"] = "not-found"
             continue
-        sid = parsed[0]["session_id"]
-        jsonl_sessions[rel] = sid
+        for path in sorted(p for p in root.rglob("*.jsonl") if p.is_file()):
+            realpath = path.resolve()
+            if realpath in seen_files:
+                continue
+            seen_files.add(realpath)
+            stats["files"] += 1
+            rel = path.relative_to(root).as_posix()
+            rows = _iter_jsonl_tolerant(path, stats)
+            is_rollout = any(
+                row.get("type")
+                in ("session_meta", "token_usage_record", "turn_context", "event_msg")
+                for row in rows
+            )
+            parse = (
+                _parse_codex_rollout_file if is_rollout else _parse_codex_stream_file
+            )
+            parsed = parse(rows, rel)
+            if not parsed:
+                continue
+            sid = parsed[0]["session_id"]
+            jsonl_sessions[realpath] = sid
+            for record in parsed:
+                record["root_index"] = root_index
+            by_thread = sessions if is_rollout else streams
+            current = by_thread.get(sid)
+            by_thread[sid] = (
+                _select_codex_representation(current, parsed, stats=stats)
+                if current
+                else parsed
+            )
+    for sid, stream in streams.items():
+        rollout = sessions.get(sid)
         sessions[sid] = (
-            _select_codex_representation(sessions[sid], parsed)
-            if sid in sessions
-            else parsed
+            _select_codex_representation(
+                rollout,
+                stream,
+                stats=inputs[stream[0]["root_index"]][1],
+                alternate_view=True,
+            )
+            if rollout
+            else stream
         )
-    _parse_codex_sqlite(root, stats, jsonl_sessions, sessions)
-    records = [record for group in sessions.values() for record in group]
-    for record in records:
-        stats["snapshot_modes"][record["snapshot_mode"]] += 1
-    stats["turns_total"] = len(records)
-    stats["turns_with_usage"] = sum(record["has_usage"] for record in records)
-    stats["sessions"] = len(sessions)
-    stats["sessions_with_usage"] = sum(
-        any(record["has_usage"] for record in group) for group in sessions.values()
-    )
-    return records, stats
+    for index, (root, stats) in enumerate(inputs):
+        _parse_codex_sqlite(root, stats, jsonl_sessions, sessions, index)
+
+    parsed: list[tuple[list[dict], dict]] = [([], stats) for _, stats in inputs]
+    for sid, group in sessions.items():
+        checkpoint = max(record.get("response_checkpoint", 0) for record in group)
+        if checkpoint > sum(
+            record["total_tokens"] or 0 for record in group if record.get("response_id")
+        ):
+            inputs[group[0]["root_index"]][1]["errors"].append(
+                f"{sid}: Codex thread checkpoint exceeds usage linked to response IDs"
+            )
+        for record in group:
+            records, stats = parsed[record.pop("root_index")]
+            records.append(record)
+            stats["snapshot_modes"][record["snapshot_mode"]] += 1
+    for records, stats in parsed:
+        stats["turns_total"] = len(records)
+        stats["turns_with_usage"] = sum(record["has_usage"] for record in records)
+        stats["sessions"] = len({record["session_id"] for record in records})
+        stats["sessions_with_usage"] = len(
+            {record["session_id"] for record in records if record["has_usage"]}
+        )
+    return parsed
 
 
 def parse_cursor_root(root: Path, *, label: str = "cursor") -> tuple[list[dict], dict]:
@@ -1713,21 +1867,35 @@ def parse_agy_root(root: Path, *, label: str = "agy") -> tuple[list[dict], dict]
     return records, stats
 
 
-def read_gdd_ledger(path: Path) -> list[dict]:
-    if not path.is_file():
-        raise FileNotFoundError(f"GDD ledger not found: {path}")
+def read_gdd_ledger(path: Path) -> tuple[list[dict], dict]:
+    stats = _source_stats("gdd-ledger", path.name)
     rows: list[dict] = []
-    with path.open(encoding="utf-8", errors="replace") as handle:
-        for index, line in enumerate(handle):
-            raw = line.rstrip("\n\r")
-            if not raw.strip():
-                continue
-            cells = raw.split("\t")
-            if index == 0 and tuple(cells) == GDD_COLUMNS:
-                continue
-            cells += ["-"] * (len(GDD_COLUMNS) - len(cells))
-            rows.append(dict(zip(GDD_COLUMNS, cells[: len(GDD_COLUMNS)])))
-    return rows
+    try:
+        with path.open("rb") as handle:
+            stats["files"] = 1
+            for index, line in enumerate(handle, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    cells = line.decode("utf-8").rstrip("\n\r").split("\t")
+                except UnicodeDecodeError:
+                    stats["errors"].append(f"{path.name}:{index}: invalid UTF-8")
+                    stats["skipped_lines"] += 1
+                    continue
+                if index == 1 and tuple(cells) == GDD_COLUMNS:
+                    continue
+                if len(cells) != len(GDD_COLUMNS):
+                    stats["errors"].append(
+                        f"{path.name}:{index}: expected {len(GDD_COLUMNS)} columns, got {len(cells)}"
+                    )
+                    stats["skipped_lines"] += 1
+                    continue
+                rows.append(dict(zip(GDD_COLUMNS, cells, strict=True)))
+    except FileNotFoundError:
+        stats["status"] = "not-found"
+    except OSError as exc:
+        stats["errors"].append(f"{path.name}: unreadable TSV ({exc.strerror})")
+    return rows, stats
 
 
 def _gdd_run_tokens(usage: object, agent: str | None) -> tuple[dict, bool]:

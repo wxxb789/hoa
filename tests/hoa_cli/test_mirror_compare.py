@@ -695,8 +695,34 @@ def test_matching_checks_observed_task_ids_and_linked_outcomes(tmp_path: Path) -
         points["orphan"]["verified_outcomes"] > points["baseline"]["verified_outcomes"]
     )
     assert points["orphan"]["rankable"] is False
+    assert {"linked_outcomes", "complete_outcomes"} <= set(
+        points["orphan"]["missing_dimensions"]
+    )
     assert points["baseline"]["pareto_optimal"] is True
     assert "orphan" not in points["baseline"]["dominated_by"]
+
+
+def test_frontier_excludes_candidate_missing_root_outcome(tmp_path: Path) -> None:
+    baseline = _cohort(tmp_path / "base", name="baseline")
+    cheap_usage = {"input": 50, "output": 50}
+    candidate = _cohort(tmp_path / "cand", name="candidate", usage=cheap_usage)
+    extra_root = _cohort(
+        tmp_path / "extra", name="extra", task_id="task-2", usage=cheap_usage
+    )
+    shutil.copyfile(
+        extra_root / "omp/project/session.jsonl", candidate / "omp/project/second.jsonl"
+    )
+
+    report = _compare(tmp_path, baseline, [candidate])
+    before, after = report["frontier"]["points"]
+    assert after["total_tokens"] < before["total_tokens"]
+    assert after["total_cost_usd"] < before["total_cost_usd"]
+    assert after["verified_outcomes"] == before["verified_outcomes"]
+    assert after["rankable"] is False
+    assert after["missing_dimensions"] == ["complete_outcomes"]
+    assert after["pareto_optimal"] is None
+    assert report["frontier"]["pareto_ids"] == ["baseline"]
+    assert before["dominated_by"] == []
 
 
 def test_measured_origin_path_allows_only_descriptive_observations(
@@ -745,8 +771,10 @@ def test_measured_origin_path_allows_only_descriptive_observations(
     assert incomplete["proposals"] == []
 
 
+@pytest.mark.parametrize("source", ["omp", "gdd-ledger"])
 def test_truncated_measured_usage_cannot_claim_savings_or_make_proposals(
     tmp_path: Path,
+    source: str,
 ) -> None:
     baseline = _cohort(tmp_path / "base", name="baseline", origin="measured")
     candidate = _cohort(
@@ -764,17 +792,28 @@ def test_truncated_measured_usage_cannot_claim_savings_or_make_proposals(
     assert before["claims"]["savings_claim"]["causal"] is False
     assert complete["proposals"][0]["data_origin"] == "measured"
 
-    session = candidate / "omp/project/session.jsonl"
-    lines = session.read_text(encoding="utf-8").splitlines(keepends=True)
-    session.write_text(
-        "".join(lines[:-1]) + '{"type":"message","message":', encoding="utf-8"
-    )
+    if source == "omp":
+        session = candidate / "omp/project/session.jsonl"
+        lines = session.read_text(encoding="utf-8").splitlines(keepends=True)
+        session.write_text(
+            "".join(lines[:-1]) + '{"type":"message","message":', encoding="utf-8"
+        )
+    else:
+        (candidate / "ledger.tsv").write_text(
+            "ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\t"
+            "rounds_simplify\trounds_review\tfindings\tnext_action\tnote\n"
+            "2026-01-01T11:00:00Z\tdemo\t0002",
+            encoding="utf-8",
+        )
 
     incomplete = _compare(tmp_path, baseline, [candidate])
     summary = incomplete["cohorts"]["candidates"][0]["summary"]
-    assert summary["turns_with_usage"] == summary["turns_total"] == 1
+    count = 1 if source == "omp" else 2
+    assert summary["turns_with_usage"] == summary["turns_total"] == count
     assert summary["coverage"] == {"turns_pct": None, "sessions_pct": None}
-    assert summary["tokens"]["total_tokens"] == 400  # Descriptive subtotal only.
+    assert (
+        summary["tokens"]["total_tokens"] == 400 * count
+    )  # Descriptive subtotal only.
     assert summary["cost"]["complete"] is False
     assert summary["cost"]["total_usd"] is None
     after = incomplete["before_after"]["candidates"][0]
@@ -791,6 +830,7 @@ def test_truncated_measured_usage_cannot_claim_savings_or_make_proposals(
     )
     assert after["claims"]["savings_claim"] is None
     assert incomplete["proposals"] == []
+    assert incomplete["frontier"]["pareto_ids"] == ["baseline"]
 
 
 def test_zero_and_negative_quality_gains_are_undefined_or_dominated(

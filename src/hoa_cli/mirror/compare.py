@@ -160,24 +160,23 @@ def _compare_observed_models(baseline: dict, candidate: dict) -> list[dict]:
     return warnings
 
 
-def _linked_outcome_task_ids(analysis: dict) -> set[str]:
-    return {
-        task["task_id"]
-        for task in analysis["tasks"]
-        if task["outcomes"] is not None
-        and task["outcomes"]["task_id"] == task["task_id"]
-    }
+def _outcome_scope(analysis: dict) -> tuple[set[str], set[str], set[str]]:
+    root_ids: set[str] = set()
+    linked_ids: set[str] = set()
+    for task in analysis["tasks"]:
+        task_id = task["task_id"]
+        if not task["parent_task_id"]:
+            root_ids.add(task_id)
+        if task["outcomes"] is not None and task["outcomes"]["task_id"] == task_id:
+            linked_ids.add(task_id)
+    return root_ids, set(analysis["outcomes"]["task_ids"]), linked_ids
 
 
 def _compare_task_scope(baseline: dict, candidate: dict) -> list[dict]:
     warnings = []
     scopes = []
     for label, analysis in (("baseline", baseline), ("candidate", candidate)):
-        root_ids = {
-            task["task_id"] for task in analysis["tasks"] if not task["parent_task_id"]
-        }
-        outcome_ids = set(analysis["outcomes"]["task_ids"])
-        linked_ids = _linked_outcome_task_ids(analysis)
+        root_ids, outcome_ids, linked_ids = _outcome_scope(analysis)
         scopes.append((root_ids, outcome_ids))
         if not root_ids or not outcome_ids:
             warnings.append(
@@ -386,6 +385,7 @@ def _point_from_analysis(analysis: dict, point_id: str, role: str) -> dict:
     )
     total_cost = summary["cost"]["total_usd"]
     verified = outcomes.get("verified_outcomes") if present else None
+    root_ids, outcome_ids, linked_ids = _outcome_scope(analysis)
     missing: list[str] = []
     if total_tokens is None:
         missing.append("total_tokens")
@@ -393,8 +393,10 @@ def _point_from_analysis(analysis: dict, point_id: str, role: str) -> dict:
         missing.append("total_cost_usd")
     if not present or verified is None:
         missing.append("verified_outcomes")
-    elif set(outcomes["task_ids"]) - _linked_outcome_task_ids(analysis):
+    elif not outcome_ids <= linked_ids:
         missing.append("linked_outcomes")
+    if not root_ids <= outcome_ids or outcome_ids != linked_ids:
+        missing.append("complete_outcomes")
     return {
         "id": point_id,
         "label": point_id,
