@@ -14,6 +14,12 @@ Read only the adapters for the sources you intend to mine:
 | Pi sessions | [Pi](sources/pi.md) |
 | Codex rollouts, SQLite history, subagents, or memories | [Codex](sources/codex.md) |
 
+For Antigravity/Orca history, use repeatable `--agy-root <path>` with the store
+directory or its immediate parent. `--agy-root auto` uses `HOA_HISTORY_AGY_DIR`
+if set, otherwise `~/.gemini/antigravity-cli`. If no `--agy-root` is supplied,
+the CLI still uses a nonblank `HOA_HISTORY_AGY_DIR`; unset it to leave
+Antigravity/Orca out of the run.
+
 Supply only the roots in scope. Use `--allow-regex '<pattern>'` and/or
 `--deny-regex '<pattern>'` when personal and work projects share a supplied root.
 For additional local redaction of secrets or fixed workflow frames, add
@@ -34,6 +40,7 @@ hoa history extract \
   --omp-root "<omp-sessions-root>" \
   --pi-root "<pi-sessions-root>" \
   --codex-root "<codex-history-root>" \
+  --agy-root "<antigravity-orca-history-root>" \
   --include-memories \
   --cursor-file "$OUT/extract-cursor.json" \
   --attach-brief \

@@ -91,6 +91,8 @@ def judge_records(
     retrieval_max_chars: int = DEFAULT_RETRIEVAL_MAX_CHARS,
     cache_dir: Path | None = None,
     cache_namespace: str = "mine",
+    cache_backend: str | None = None,
+    incident_evidence: bool = False,
 ) -> list[dict]:
     retrieval_meta: list[dict | None]
     if baseline_index is not None:
@@ -110,8 +112,11 @@ def judge_records(
         retrieval_meta = [None] * len(records)
     results = evaluate_batch(endpoint.base_url, endpoint.model, stage_cfg["questions"], states,
                              workers=endpoint.workers, max_rps=endpoint.max_rps,
-                             cache_dir=cache_dir, cache_namespace=cache_namespace,
+                             cache_dir=cache_dir, cache_namespace=cache_namespace, cache_backend=cache_backend,
                              **endpoint.request_options())
+    if incident_evidence:
+        from .bridge import span_fingerprints
+
     rows = []
     for row, result, meta_info in zip(records, results, retrieval_meta, strict=True):
         if result["ok"]:
@@ -120,11 +125,15 @@ def judge_records(
                 kind = answer["type"]
                 if kind in ("score", "choice"):
                     answer[kind] = answer.pop("value")
-            meta = {k: result[k] for k in ("api", "model") if k in result}
+            meta = {k: result[k] for k in ("api", "model", "usage", "elapsed_ms", "cached") if k in result}
             result = {"ok": True, **meta, "answers": answers}
             if has_refusal(answers):
                 result["reason"] = "model_refusal"
         out_row = {**{key: value for key, value in row.items() if key != "text"}, "judgment": result}
+        if incident_evidence:
+            signature, evidence = span_fingerprints(row["text"])
+            out_row.setdefault("error_signature", signature)
+            out_row.setdefault("span_evidence_hash", evidence)
         if meta_info is not None:
             out_row["retrieval"] = meta_info
         rows.append(out_row)
@@ -339,10 +348,11 @@ def compute_residuals(scored: list[dict], spans: Iterable[dict], stage_cfg: dict
 
 
 def _anchor_scores(stage: dict, anchors: list[dict], endpoint: Endpoint, *,
-                   cache_dir: Path | None = None, min_score: float = MIN_STRONG_SCORE) -> tuple[dict, float | None]:
+                   cache_dir: Path | None = None, cache_backend: str | None = None,
+                   min_score: float = MIN_STRONG_SCORE) -> tuple[dict, float | None]:
     results = evaluate_batch(endpoint.base_url, endpoint.model, stage["questions"], (row["text"] for row in anchors),
                              workers=endpoint.workers, max_rps=endpoint.max_rps,
-                             cache_dir=cache_dir, cache_namespace="anchors",
+                             cache_dir=cache_dir, cache_namespace="anchors", cache_backend=cache_backend,
                              **endpoint.request_options())
     positives, negatives, false_negatives, false_positives = [], [], [], []
     refusals, failed = [], []
@@ -375,7 +385,7 @@ def _anchor_scores(stage: dict, anchors: list[dict], endpoint: Endpoint, *,
 
 
 def anchor_check(baseline: dict, candidate: dict, anchors: list[dict], endpoint: Endpoint, *,
-                 min_per_class: int = 1, cache_dir: Path | None = None) -> dict:
+                 min_per_class: int = 1, cache_dir: Path | None = None, cache_backend: str | None = None) -> dict:
     if isinstance(min_per_class, bool) or not isinstance(min_per_class, int) or min_per_class < 1:
         raise ValueError("min_per_class must be an integer >= 1")
     if not isinstance(anchors, list) or not anchors or not all(
@@ -391,7 +401,8 @@ def anchor_check(baseline: dict, candidate: dict, anchors: list[dict], endpoint:
     if pos_count < min_per_class or neg_count < min_per_class:
         raise ValueError(f"anchors must include at least {min_per_class} positive and {min_per_class} negative records")
     (before, before_gap), (after, after_gap) = (
-        _anchor_scores(stage, anchors, endpoint, cache_dir=cache_dir) for stage in (baseline, candidate)
+        _anchor_scores(stage, anchors, endpoint, cache_dir=cache_dir, cache_backend=cache_backend)
+        for stage in (baseline, candidate)
     )
     valid = not any(result[key] for result in (before, after) for key in ("refusal_count", "failed_anchors"))
     passed = (valid and not after["false_negatives"] and not after["false_positives"]

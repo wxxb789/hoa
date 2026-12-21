@@ -1,14 +1,14 @@
 ---
 name: hoa-mine
 description: >-
-  Mine local Claude Code, OMP, Pi, and Codex session history and project memory stores for
-  reusable operational guardrails and unknown unknowns using two-level pruning, multi-head
+  Mine local Claude Code, OMP, Pi, Codex, and Antigravity/Orca session history and project
+  memory stores for reusable operational guardrails and unknown unknowns using two-level pruning, multi-head
   `/v1/decisions` probes, residual active learning, and raw-line verification. Explicit invocation
   only. Use hoa-retro for periodic cross-repo retros and rubric-tune for iterative rubric
   refinement.
 disable-model-invocation: true
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "mine local session history and memory stores for reusable guardrails and unknown unknowns using a decision model"
@@ -19,8 +19,8 @@ metadata:
 # hoa-mine
 
 Extract reusable operational guardrails, hidden failure modes, and workflow rules
-from local Claude Code, OMP, Pi, and Codex session history without linear full-text
-rereads, closed-set Softmax blind spots, or prompt calibration drift.
+from local Claude Code, OMP, Pi, Codex, and Antigravity/Orca session history without
+linear full-text rereads, closed-set Softmax blind spots, or prompt calibration drift.
 
 ## Gates
 
