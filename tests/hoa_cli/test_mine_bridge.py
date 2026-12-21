@@ -10,6 +10,7 @@ import pytest
 from hoa_cli.cli import main
 from hoa_cli.decisions import client
 from hoa_cli.io import read_json, read_jsonl, write_jsonl
+from hoa_cli.rubrics import bridge
 
 _AUDIT = Path(__file__).resolve().parents[2] / "skills/skill-authoring/hoa-retro/scripts/audit.py"
 
@@ -24,6 +25,39 @@ def _scored(span, session, *, status="target_gap", taxonomy="config_ownership_dr
         "error_signature": "Overlay cannot load", **fields, "l1_taxonomy": taxonomy,
         "judgment": {"ok": True, "answers": {"novelty_status": {"choice": status}}},
     }
+
+
+@pytest.mark.parametrize("flag", ["scored", "spans", "decisions", "outcomes"])
+def test_digest_rejects_hardlinked_inputs(tmp_path, capsys, flag):
+    scored, output = (tmp_path / name for name in ("scored.jsonl", "signals.jsonl"))
+    write_jsonl(scored, [_scored("a", "s1")])
+    source = scored if flag == "scored" else tmp_path / f"{flag}.jsonl"
+    if source != scored:
+        source.touch()
+    before = source.read_bytes()
+    output.hardlink_to(source)
+    optional = () if flag == "scored" else (f"--{flag}", source)
+
+    assert _run("digest", "--scored", scored, *optional, "--output", output) == 2
+    assert "--output must not overwrite an input" in capsys.readouterr().err
+    assert source.samefile(output)
+    assert source.read_bytes() == before
+
+
+def test_digest_keeps_previous_output_if_atomic_replace_fails(tmp_path, monkeypatch, capsys):
+    scored, output = (tmp_path / name for name in ("scored.jsonl", "signals.jsonl"))
+    write_jsonl(scored, [_scored("a", "s1")])
+    write_jsonl(output, [{"id": "prior"}])
+    before = output.read_bytes()
+
+    def fail_replace(source, target):
+        raise OSError("fixture replacement failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("hoa_cli.io.os.replace", fail_replace)
+        assert _run("digest", "--scored", scored, "--output", output) == 2
+    assert "fixture replacement failure" in capsys.readouterr().err
+    assert output.read_bytes() == before
 
 
 def test_digest_collapses_replayed_origins_and_groups_incidents_without_endpoint(tmp_path, monkeypatch):
@@ -78,6 +112,26 @@ def test_digest_collapses_replayed_origins_and_groups_incidents_without_endpoint
     assert active["guard_breach_rate"]["breaches"] == 2
 
 
+def test_digest_excludes_failed_and_refused_judgments_from_rates_and_signals(tmp_path):
+    scored, outcomes, signals = (tmp_path / name for name in ("scored.jsonl", "outcomes.jsonl", "signals.jsonl"))
+    breach = _scored("breach", "s1", status="already_covered", rule_id="fixture:overlay")
+    routine = _scored("clean", "s2", status="false_alarm_or_local_detail")
+    failed = _scored("failed", "s3", taxonomy="novel_systemic_lesson",
+                     external_outcomes=[{"is_negative": True, "summary": "Failed check"}])
+    failed["judgment"] = {"ok": False, "error": "request_failed"}
+    refused = _scored("refused", "s4", taxonomy="novel_systemic_lesson")
+    refused["judgment"]["answers"]["coverage_grounding"] = {"type": "refusal", "value": None}
+    later_failure = {**failed, "id": "later", "session_id": "s1", "l_end": 100}
+    write_jsonl(scored, [breach, routine, failed, refused, later_failure])
+    write_jsonl(outcomes, [{"join_key": {"session_id": "s1"}, "outcome": "ci_failed", "summary": "Check failed"}])
+
+    assert _run("digest", "--scored", scored, "--outcomes", outcomes, "--output", signals) == 0
+    signal, = read_jsonl(signals)
+    assert signal["guard_breach_rate"] == {"breaches": 1, "scored_sessions": 2, "per_100_scored_sessions": 50.0}
+    assert signal["kinds"] == ["guard_breach", "negative_outcome"]
+    assert [item["span_id"] for item in signal["evidence"]] == ["breach"]
+
+
 def test_digest_recovers_legacy_failure_identity_without_using_line_numbers_or_generic_pivots(tmp_path):
     scored, spans, output = (tmp_path / name for name in ("l3-scored.jsonl", "spans.jsonl", "signals.jsonl"))
     write_jsonl(scored, [_scored(span, f"omp:fixture-project:{session}", runtime="omp", error_signature=" ",
@@ -97,7 +151,55 @@ def test_digest_recovers_legacy_failure_identity_without_using_line_numbers_or_g
     signals = read_jsonl(output)
     assert sorted(signal["recurrence_count"] for signal in signals) == [1, 2]
     repeated = next(signal for signal in signals if "repeat_friction" in signal["kinds"])
-    assert {row["span_id"] for row in repeated["evidence"]} == {"a", "b", "child"}
+    assert {row["span_id"] for row in repeated["evidence"]} == {"a", "b"}
+
+
+@pytest.mark.parametrize(("runtime", "child_parent", "nested_parent"), [
+    ("agy", "root", "agy:fixture-project:child"),
+    ("omp", "store\\fixture-project\\root.jsonl", "store/fixture-project/child.jsonl"),
+    ("codex", "root", "child"),
+])
+def test_digest_and_bridge_canonicalize_multilevel_session_origins(tmp_path, runtime, child_parent, nested_parent):
+    scored, signals, spans, bundle = (tmp_path / name for name in ("scored.jsonl", "signals.jsonl", "spans.jsonl", "retro.json"))
+    root = _scored("root-span", f"{runtime}:fixture-project:root", runtime=runtime, span_evidence_hash="root-evidence")
+    child = _scored("child-span", f"{runtime}:fixture-project:child", runtime=runtime, parent_session=child_parent,
+                    span_evidence_hash="child-evidence")
+    nested = _scored("nested-span", f"{runtime}:fixture-project:nested", runtime=runtime, parent_session=nested_parent,
+                     span_evidence_hash="nested-evidence")
+    write_jsonl(spans, [{**row, "text": row["id"]} for row in (nested, child, root)])
+    for rows, extra in (([nested, child, root], ()), ([nested, root], ("--spans", spans))):
+        write_jsonl(scored, rows)
+        assert _run("digest", "--scored", scored, *extra, "--output", signals) == 0
+        signal, = read_jsonl(signals)
+        origin, = signal["origin_fingerprints"]
+        assert signal["recurrence_count"] == 1
+        assert {item["span_id"]: item["origin_fingerprint"] for item in signal["evidence"]} == {
+            row["id"]: origin for row in rows
+        }
+    for extra in ((), ("--signals", signals)):
+        assert _run("bridge-retro", "--spans", spans, *extra, "--output", bundle) == 0
+        record, = read_json(bundle)["records"]
+        assert record["origin_fingerprint"] == origin
+        assert record["text_or_summary"] == "nested-span"
+
+
+def test_digest_ignores_line_number_edits_for_feedback_and_outcomes_for_incident_identity(tmp_path):
+    scored, output, ledger = (tmp_path / name for name in ("scored.jsonl", "signals.jsonl", "decisions.jsonl"))
+
+    def digest(text, *flags):
+        write_jsonl(scored, [_scored("a", "s1", text=text, error_signature="")])
+        assert _run("digest", "--scored", scored, "--output", output, *flags) == 0
+        return read_jsonl(output)
+
+    original, = digest("SPAN before\n[L4 USER] Fix the overlay.\n[L5->8 ASST] Fixed it.")
+    write_jsonl(ledger, [{"id": original["id"], "decision": "done", "date": "2026-01-01", "reason": "Fixed",
+                          "evidence_hash": original["evidence_hash"]}])
+    renumbered = "SPAN after\n[L81 USER] Fix the overlay.\n[L82-L85 ASST] Fixed it."
+    assert digest(renumbered, "--decisions", ledger) == []
+    changed, = digest(renumbered + "\n[EXTERNAL_OUTCOME]\n[L99 TOOL_ERR] CI failed.\n[/EXTERNAL_OUTCOME]",
+                      "--decisions", ledger)
+    assert changed["incident_id"] == original["incident_id"]
+    assert changed["evidence_hash"] != original["evidence_hash"]
 
 
 @pytest.mark.parametrize("decision", ["rejected", "done"])
@@ -131,6 +233,48 @@ def test_digest_suppresses_same_evidence_and_resurfaces_new_evidence(tmp_path, d
     assert changed["recurrence_count"] == 1
     write_jsonl(ledger, [{**record, "decision": "accepted", "date": "2026-01-02"}, record])
     assert digest([original], "--decisions", ledger) == [signal]
+
+
+@pytest.mark.parametrize("enrichment", ["spans", "scored", "both"])
+def test_bridge_only_enriches_unsuppressed_evidence(tmp_path, enrichment):
+    scored, spans, signals, ledger, bundle = (
+        tmp_path / name for name in ("scored.jsonl", "spans.jsonl", "signals.jsonl", "decisions.jsonl", "retro.json")
+    )
+    a = _scored("a", "s1", span_evidence_hash="before")
+    b = _scored("b", "s1", error_signature="Overlay cannot save")
+    c = _scored("c", "s2", error_signature="Overlay cannot validate")
+    # A same-ID span from another session must not be accepted as enrichment.
+    foreign = {**b, "session_id": "unrelated"}
+    rows = [a, foreign, b, c]
+    write_jsonl(spans, [{**row, "text": row["error_signature"]} for row in rows])
+    write_jsonl(scored, [a, b, c])
+    assert _run("digest", "--scored", scored, "--output", signals) == 0
+    decisions = {row["error_signature"]: {"id": row["id"], "decision": "rejected", "date": "2026-01-01",
+                                          "reason": "Reviewed", "evidence_hash": row["evidence_hash"]}
+                 for row in read_jsonl(signals)}
+    flags = [part for name, path in (("spans", spans), ("scored", scored)) if enrichment in (name, "both")
+             for part in (f"--{name}", path)]
+
+    def build():
+        assert _run("digest", "--scored", scored, "--decisions", ledger, "--output", signals) == 0
+        assert _run("bridge-retro", "--signals", signals, *flags, "--output", bundle) == 0
+        return read_json(bundle)["records"]
+
+    write_jsonl(ledger, [decisions[row["error_signature"].casefold()] for row in (a, c)])
+    kept, = build()
+    source, line = ("scored.jsonl", 2) if enrichment == "scored" else ("spans.jsonl", 3)
+    assert kept["locator"] == {"file": source, "line": line}
+    assert kept["session_id"] == "s1"
+
+    write_jsonl(ledger, decisions.values())
+    assert build() == []
+    assert read_jsonl(signals) == []
+    write_jsonl(scored, [{**a, "span_evidence_hash": "after"}, b, c])
+    resurfaced, = build()
+    assert resurfaced["locator"] == {"file": source, "line": 1}
+    signal, = read_jsonl(signals)
+    previous = decisions[a["error_signature"].casefold()]
+    assert signal["id"] == previous["id"] and signal["evidence_hash"] != previous["evidence_hash"]
 
 
 @pytest.mark.parametrize("mode", ["spans", "scored", "signals", "combined"])
@@ -183,6 +327,56 @@ def test_bridge_rejects_range_locators(tmp_path, capsys, extra):
     assert _run("bridge-retro", "--spans", spans, "--output", bundle) == 2
     assert "retro locator requires exactly" in capsys.readouterr().err
     assert not bundle.exists()
+
+
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_bridge_source_line_limit_is_measured_in_utf8_bytes(tmp_path, capsys, extra_bytes):
+    spans, bundle = (tmp_path / name for name in ("spans.jsonl", "bundle.json"))
+    prefix, suffix = b'{"id":"a","text":"Evidence","padding":"', b'"}\r\n'
+    # audit.py reads in universal-newline mode, so CRLF counts as one byte toward the line limit.
+    padding = bridge.MAX_LINE_BYTES + extra_bytes - len(prefix) - len(suffix) + 1
+    spans.write_bytes(prefix + "é".encode() * (padding // 2) + b"x" * (padding % 2) + suffix)
+
+    assert _run("bridge-retro", "--spans", spans, "--output", bundle) == (2 if extra_bytes else 0)
+    if extra_bytes:
+        assert "source line exceeds maximum size" in capsys.readouterr().err
+        assert not bundle.exists()
+    else:
+        record, = read_json(bundle)["records"]
+        assert record["locator"] == {"file": "spans.jsonl", "line": 1}
+
+
+def test_bridge_rejects_oversized_source_before_publishing(tmp_path, capsys):
+    spans, bundle = (tmp_path / name for name in ("spans.jsonl", "bundle.json"))
+    with spans.open("wb") as source:
+        source.truncate(bridge.MAX_FILE_BYTES + 1)
+    bundle.write_bytes(b"previous bundle")
+
+    assert _run("bridge-retro", "--spans", spans, "--output", bundle) == 2
+    assert f"{spans}: source exceeds maximum file size" in capsys.readouterr().err
+    assert bundle.read_bytes() == b"previous bundle"
+
+
+@pytest.mark.parametrize("invalid", [b"not json\n", b"[]\n", b"\xff\n"])
+def test_bridge_rejects_unparseable_source_before_publishing(tmp_path, invalid):
+    spans, bundle = (tmp_path / name for name in ("spans.jsonl", "bundle.json"))
+    spans.write_bytes(b'{"id":"a","text":"Evidence"}\n' + invalid)
+    assert _run("bridge-retro", "--spans", spans, "--output", bundle) == 2
+    assert not bundle.exists()
+
+
+def test_bridge_bundle_size_limit_is_inclusive_and_preserves_existing_output(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle.json"
+    value = {"coverage_manifest": {}, "records": [{"text_or_summary": "é"}]}
+    expected = (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    monkeypatch.setattr(bridge, "MAX_FILE_BYTES", len(expected))
+    bridge.write_retrieval_bundle(bundle, value)
+    assert bundle.read_bytes() == expected
+
+    monkeypatch.setattr(bridge, "MAX_FILE_BYTES", len(expected) - 1)
+    with pytest.raises(ValueError, match="bundle exceeds maximum file size"):
+        bridge.write_retrieval_bundle(bundle, value)
+    assert bundle.read_bytes() == expected
 
 
 def test_mine_judge_retains_provider_usage_elapsed_and_local_cache_status(tmp_path, monkeypatch):

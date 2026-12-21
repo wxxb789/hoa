@@ -212,3 +212,52 @@ def parse_chat_response(payload: dict, questions: list[dict]) -> dict[str, dict]
     if obj.keys() != {question["name"] for question in questions}:
         raise ValueError("chat answer names do not match questions")
     return {question["name"]: _chat_answer(question, obj[question["name"]]) for question in questions}
+
+
+def _canonical_number(value: object, maximum: int) -> bool:
+    return type(value) in (int, float) and 0 <= value <= maximum
+
+
+def _valid_cached_answer(question: dict, answer: object, allow_legacy_predicate: bool) -> bool:
+    if not isinstance(answer, dict) or "value" not in answer:
+        return False
+    kind, value = answer.get("type"), answer["value"]
+    fields = answer.keys()
+    if kind == "refusal":
+        return fields == {"type", "value"} and value is None
+    if kind != question["type"]:
+        return False
+    if kind == "predicate":
+        if not isinstance(value, bool):
+            return False
+        if allow_legacy_predicate and fields == {"type", "value"}:
+            return True
+        probability = answer.get("probability")
+        return (fields == {"type", "value", "probability"}
+                and _canonical_number(probability, 1) and value == (probability >= 0.5))
+
+    expected = {"type", "value", "confidence", "probabilities"}
+    if kind == "choice":
+        allowed = {choice["value"] for choice in question["choices"]}
+        if not isinstance(value, str) or value not in allowed:
+            return False
+    elif kind == "score":
+        allowed = {level["label"] for level in question["levels"]}
+        if not _canonical_number(value, len(question["levels"]) - 1):
+            return False
+        expected.add("top_label")
+    else:
+        return False
+    probabilities = answer.get("probabilities")
+    if (fields != expected or not _canonical_number(answer.get("confidence"), 1)
+            or not isinstance(probabilities, dict)
+            or not all(label in allowed and _canonical_number(probability, 1)
+                       for label, probability in probabilities.items())):
+        return False
+    return kind != "score" or answer["top_label"] == max(probabilities, key=probabilities.get, default=None)
+
+
+def valid_cached_answers(answers: object, questions: list[dict], *, allow_legacy_predicate: bool) -> bool:
+    return (isinstance(answers, dict) and bool(answers) and answers.keys() == {question["name"] for question in questions}
+            and all(_valid_cached_answer(question, answers[question["name"]], allow_legacy_predicate)
+                    for question in questions))

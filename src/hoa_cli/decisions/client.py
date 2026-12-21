@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 from ..io import atomic_write_bytes
 from .responses import (
     ModelRefusal, is_blocked_error, is_refusal, parse_chat_response, parse_decisions_response,
-    parse_named_answers,
+    parse_named_answers, valid_cached_answers,
 )
 
 DEFAULT_API = "decisions"
@@ -315,17 +315,22 @@ def _usage(payload: dict) -> dict[str, int]:
         "output_tokens": _first_usage_count(usage.get("output_tokens"), usage.get("completion_tokens"),
                                             usage.get("total_output_tokens")) or 0,
     }
+    cached_tokens = cache_write_tokens = None
     for field in ("input_tokens_details", "prompt_tokens_details"):
         details = usage.get(field)
-        if isinstance(details, dict) and details.get("cached_tokens") is not None:
-            counts["cached_tokens"] = details["cached_tokens"]
-            break
-    else:
-        cached_tokens = _first_usage_count(usage.get("cached_tokens"), usage.get("cache_read_tokens"),
-                                           payload.get("cached_tokens"), payload.get("cache_read_tokens"))
-        if cached_tokens is not None:
-            counts["cached_tokens"] = cached_tokens
-    cache_write_tokens = _first_usage_count(usage.get("cache_write_tokens"), payload.get("cache_write_tokens"))
+        if not isinstance(details, dict):
+            continue
+        if cached_tokens is None:
+            cached_tokens = details.get("cached_tokens")
+        if cache_write_tokens is None:
+            cache_write_tokens = _first_usage_count(details.get("cache_write_tokens"),
+                                                  details.get("cache_creation_input_tokens"))
+    cached_tokens = _first_usage_count(cached_tokens, usage.get("cached_tokens"), usage.get("cache_read_tokens"),
+                                       payload.get("cached_tokens"), payload.get("cache_read_tokens"))
+    if cached_tokens is not None:
+        counts["cached_tokens"] = cached_tokens
+    cache_write_tokens = _first_usage_count(cache_write_tokens, usage.get("cache_write_tokens"),
+                                            payload.get("cache_write_tokens"))
     if cache_write_tokens is not None:
         counts["cache_write_tokens"] = cache_write_tokens
     return counts
@@ -411,7 +416,8 @@ def _sqlite_cache(cache_path: Path) -> Iterator[sqlite3.Connection]:
         yield db
 
 
-def _read_cache(cache_path: Path, key: str, backend: str) -> dict | None:
+def _read_cache(cache_path: Path, key: str, backend: str, questions: list[dict], *,
+                allow_legacy_predicate: bool) -> dict | None:
     if backend == "sqlite":
         with _sqlite_cache(cache_path) as db:
             row = db.execute("SELECT result FROM decision_cache WHERE key = ?", (key,)).fetchone()
@@ -426,11 +432,14 @@ def _read_cache(cache_path: Path, key: str, backend: str) -> dict | None:
             raw = path.read_text(encoding="utf-8")
         except (OSError, ValueError):
             return None
+    if not isinstance(raw, str):
+        return None
     try:
         data = json.loads(raw)
     except ValueError:
         return None
-    if isinstance(data, dict) and isinstance(data.get("answers"), dict):
+    if isinstance(data, dict) and valid_cached_answers(data.get("answers"), questions,
+                                                        allow_legacy_predicate=allow_legacy_predicate):
         return data
     return None
 
@@ -476,9 +485,10 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
     backend = _resolve_cache_backend(cache_dir, cache_backend)
     key = None
     if cache_dir is not None and backend is not None:
+        legacy_key = backend == "json" and not has_decisions_controls
         key = _cache_key(base_url, model, api, effort, questions, state, cache_namespace,
-                         backend=backend, request_body=body if has_decisions_controls or backend == "sqlite" else None)
-        cached = _read_cache(cache_dir, key, backend)
+                         backend=backend, request_body=None if legacy_key else body)
+        cached = _read_cache(cache_dir, key, backend, questions, allow_legacy_predicate=legacy_key)
         if cached is not None:
             return {**cached, "cached": True}
     if limiter is not None and not limiter.acquire(abort):
@@ -501,7 +511,12 @@ def evaluate_one(base_url: str, model: str, questions: list[dict], state: object
               "usage": usage,
               "answers": answers}
     if cache_dir is not None and backend is not None and key is not None:
-        _write_cache(cache_dir, key, result, backend)
+        try:
+            _write_cache(cache_dir, key, result, backend)
+        except sqlite3.OperationalError as exc:
+            if backend != "sqlite" or exc.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            result["cache_write_error"] = f"{exc.sqlite_errorname}: {exc}"
         result["cached"] = False
     return result
 

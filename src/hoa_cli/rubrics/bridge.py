@@ -13,6 +13,7 @@ from pathlib import Path
 from ..decisions.rubric import extract_row_answers, normalized_choice_probabilities
 from ..history.enrich import _record_field, _session_matches_join_key, _span_target_rank, load_outcomes
 from ..history.redact import redact_text
+from ..io import atomic_write_bytes
 
 _FEEDBACK = {"accepted", "rejected", "done", "deferred", "rolled_back"}
 _GAPS = {"target_gap", "route_to_sibling_repo"}
@@ -20,6 +21,11 @@ _OOD = {"novel_systemic_lesson", "unclassified_novel_lesson", "unclassified_nove
 _LINE_PREFIX = r"^\[L\d+(?:->\d+|-L\d+)?\s+"
 _LINE = re.compile(_LINE_PREFIX, re.MULTILINE)
 _ERROR = re.compile(_LINE_PREFIX + r"((?:TOOL_ERR|HOOK_ERROR|SYS:\S+|ASST_STOP)\b.*)$", re.MULTILINE)
+_OUTCOME_BLOCK = re.compile(r"^\[EXTERNAL_OUTCOME\]\r?\n.*?^\[/EXTERNAL_OUTCOME\](?:\r?\n|$)", re.MULTILINE | re.DOTALL)
+# Match hoa-retro/scripts/audit.py's object-bundle and line-locator limits.
+MAX_FILE_BYTES = 64 * 1024 * 1024
+MAX_LINE_BYTES = 1024 * 1024
+_Session = tuple[str, str, str]
 
 
 def _json(value: object) -> str:
@@ -46,32 +52,60 @@ def span_fingerprints(text: str) -> tuple[str, str]:
     """Keep failure identity and detect new evidence after L3 drops the span text."""
     body = text.partition("\n")[2] if text.startswith("SPAN ") else text
     body = redact_text(body)
-    match = _ERROR.search(body)
-    evidence = _hash(body)
-    signature = _hash(_normalize(match[1] if match else _LINE.sub("[", body)))
+    evidence = _hash(_LINE.sub("[", body))
+    identity = _OUTCOME_BLOCK.sub("", body)
+    match = _ERROR.search(identity)
+    signature = _hash(_normalize(match[1] if match else _LINE.sub("[", identity)))
     return f"sha256:{signature}", evidence
 
 
-def _session(row: dict) -> tuple[str, str, str]:
+def _session(row: dict, *, fallback: str = "id") -> _Session:
+    session_id = _record_field(row, "session_id") or _record_field(row, fallback)
+    if session_id is None:
+        raise ValueError(f"expected a non-empty session_id or {fallback}")
     return (
         _text(row.get("agent")) or _text(row.get("runtime")) or "unknown",
         _record_field(row, "project") or "unknown",
-        _record_field(row, "session_id") or row["id"],
+        session_id,
     )
 
 
-def _origin(row: dict) -> str:
-    if fingerprint := _text(row.get("origin_fingerprint")):
-        return fingerprint
-    agent, project, session_id = _session(row)
-    parent = _text(row.get("parent_session"))
-    if parent and agent in {"omp", "pi"} and session_id.startswith(prefix := f"{agent}:{project}:"):
-        relative_path = parent.replace("\\", "/").rpartition(f"/{project}/")[2]
-        if relative_path.endswith(".jsonl"):
-            parent = prefix + relative_path.removesuffix(".jsonl").replace("/", ":")
-        elif "/" not in parent and "\\" not in parent and not parent.startswith(prefix):
+class _Origins:
+    def __init__(self) -> None:
+        self.parents: dict[_Session, _Session] = {}
+        self.fingerprints: dict[_Session, str] = {}
+        self.resolved: dict[_Session, str] = {}
+
+    def add(self, session: _Session, row: dict) -> None:
+        if fingerprint := _text(row.get("origin_fingerprint")):
+            self.fingerprints.setdefault(session, fingerprint)
+        if not (parent := _text(row.get("parent_session"))):
+            return
+        agent, project, session_id = session
+        prefix = f"{session_id.partition(':')[0]}:{project}:"
+        if session_id.startswith(prefix) and not parent.startswith(prefix):
+            path = parent.replace("\\", "/")
+            if path.endswith(".jsonl"):
+                _, separator, relative = f"/{path}".rpartition(f"/{project}/")
+                parent = (relative if separator else path).removesuffix(".jsonl").replace("/", ":")
             parent = prefix + parent
-    return _hash((agent, project, parent or session_id))
+        parent_key = agent, project, parent
+        if self.parents.setdefault(session, parent_key) != parent_key:
+            raise ValueError(f"conflicting parent_session values for {session_id}")
+
+    def get(self, session: _Session) -> str:
+        root = session
+        chain = set()
+        while root not in self.resolved and (parent := self.parents.get(root)) is not None:
+            if root in chain:
+                raise ValueError(f"parent_session cycle for {session[2]}")
+            chain.add(root)
+            root = parent
+        origin = self.resolved.get(root) or self.fingerprints.get(root) or _hash(root)
+        self.resolved[root] = origin
+        for descendant in chain:
+            self.resolved[descendant] = origin
+        return origin
 
 
 def _decision_states(rows: Iterable[dict]) -> dict[str, str]:
@@ -92,10 +126,10 @@ def _decision_states(rows: Iterable[dict]) -> dict[str, str]:
     return {key: evidence for key, (_, decision, evidence) in latest.items() if decision in {"rejected", "done"}}
 
 
-def _linked_outcomes(rows: list[dict], path: Path) -> dict[tuple[tuple[str, str, str], str], list[dict]]:
+def _linked_outcomes(rows: Iterable[tuple[_Session, dict]], path: Path) -> dict[tuple[_Session, str], list[dict]]:
     sessions = defaultdict(list)
-    for row in rows:
-        sessions[_session(row)].append(row)
+    for session, row in rows:
+        sessions[session].append(row)
     by_session_id = defaultdict(list)
     for key in sessions:
         by_session_id[key[2]].append(key)
@@ -125,10 +159,10 @@ def _target(row: dict, status: str | None, grounding: str | None) -> tuple[str, 
     return target, rule_id or None
 
 
-def _retro_metadata(row: dict) -> dict:
-    agent, project, session_id = _session(row)
+def _retro_metadata(row: dict, session: _Session) -> dict:
+    agent, project, session_id = session
     return {"source": row.get("source") or "hoa-mine", "agent": agent, "project": project, "session_id": session_id,
-            "timestamp": row.get("timestamp"), "dur_min": row.get("dur_min"), "origin_fingerprint": _origin(row)}
+            "timestamp": row.get("timestamp"), "dur_min": row.get("dur_min")}
 
 
 def digest_signals(
@@ -137,21 +171,26 @@ def digest_signals(
 ) -> Iterator[dict]:
     """Emit active incidents and unsuppressed guard breaches per 100 scored sessions."""
     suppressed = _decision_states(decisions)
-    if spans is not None or outcomes_path is not None:
-        scored = list(scored)
-    span_text = {}
-    if spans is not None:
-        missing = {row["id"] for row in scored if not (row.get("span_evidence_hash") or row.get("text"))}
-        if missing:
-            span_text = {row["id"]: row["text"] for row in spans if row["id"] in missing}
-    linked = _linked_outcomes(scored, outcomes_path) if outcomes_path is not None else {}
-    sessions = set()
-    incidents = {}
+    origins = _Origins()
+    successful = []
     for row in scored:
         session = _session(row)
-        sessions.add(session)
+        origins.add(session, row)
         answers, _ = extract_row_answers(row)
-        answers = answers or {}
+        if answers:
+            successful.append((session, row, answers))
+    span_text = {}
+    if spans is not None:
+        missing = {row["id"] for _, row, _ in successful if not (row.get("span_evidence_hash") or row.get("text"))}
+        for row in spans:
+            origins.add(_session(row), row)
+            if row["id"] in missing:
+                span_text[row["id"]] = row["text"]
+    linked = (_linked_outcomes(((session, row) for session, row, _ in successful), outcomes_path)
+              if outcomes_path is not None else {})
+    sessions = {session for session, _, _ in successful}
+    incidents = {}
+    for session, row, answers in successful:
         novelty = answers.get("novelty_status") or {}
         status = _choice(novelty)
         grounding = _choice(answers.get("coverage_grounding") or {})
@@ -187,9 +226,9 @@ def digest_signals(
             "error_signature": signature, "kinds": set(), "evidence": {}, "breach_origins": set(),
         })
         incident["kinds"].update(kinds)
-        meta = _retro_metadata(row)
-        origin = meta["origin_fingerprint"]
-        evidence = {**meta, "span_id": row["id"], "novelty_status": status, "coverage_grounding": grounding}
+        origin = origins.get(session)
+        evidence = {**_retro_metadata(row, session), "origin_fingerprint": origin,
+                    "span_id": row["id"], "novelty_status": status, "coverage_grounding": grounding}
         evidence_key = _hash((origin, status, grounding, span_hash))
         existing = incident["evidence"].get(evidence_key)
         if existing is None:
@@ -213,16 +252,16 @@ def digest_signals(
             continue
         if breaches:
             guard_counts[incident["target_or_rule_id"], incident["taxonomy"]] += len(breaches)
-        origins = sorted({item["origin_fingerprint"] for item, _ in evidence.values()})
-        if len(origins) > 1:
+        incident_origins = sorted({item["origin_fingerprint"] for item, _ in evidence.values()})
+        if len(incident_origins) > 1:
             kinds.add("repeat_friction")
         refs = []
         for item, outcomes in (evidence[ref] for ref in sorted(evidence)):
             if outcomes:
                 item["outcomes"] = [json.loads(outcome) for outcome in sorted(outcomes)]
             refs.append(item)
-        signal = {**incident, "kinds": sorted(kinds), "recurrence_count": len(origins),
-                  "origin_fingerprints": origins, "evidence_hash": evidence_hash,
+        signal = {**incident, "kinds": sorted(kinds), "recurrence_count": len(incident_origins),
+                  "origin_fingerprints": incident_origins, "evidence_hash": evidence_hash,
                   "evidence": refs}
         active.append(signal)
     for signal in active:
@@ -242,12 +281,18 @@ def _validate_locator(locator: object) -> None:
 
 def _located_rows(path: Path, root: Path) -> Iterator[tuple[dict, dict]]:
     resolved = path.resolve()
+    if not resolved.is_file():
+        raise ValueError(f"{path}: expected a JSONL source file")
+    if resolved.stat().st_size > MAX_FILE_BYTES:
+        raise ValueError(f"{path}: source exceeds maximum file size of {MAX_FILE_BYTES} bytes")
     try:
         reference = Path(os.path.relpath(resolved, root)).as_posix()
     except ValueError:  # Different Windows drives cannot be expressed as a relative path.
         reference = resolved.as_posix()
     with resolved.open(encoding="utf-8") as source:
-        for number, line in enumerate(source, 1):
+        for number, line in enumerate(iter(lambda: source.readline(MAX_LINE_BYTES + 1), ""), 1):
+            if len(line) > MAX_LINE_BYTES or (not line.isascii() and len(line.encode("utf-8")) > MAX_LINE_BYTES):
+                raise ValueError(f"{path}:{number}: source line exceeds maximum size of {MAX_LINE_BYTES} bytes")
             if not line.strip():
                 continue
             try:
@@ -256,6 +301,8 @@ def _located_rows(path: Path, root: Path) -> Iterator[tuple[dict, dict]]:
                     raise ValueError("expected a JSON object")
             except ValueError as exc:
                 raise ValueError(f"{path}:{number}: {exc}") from exc
+            if "locator" in row:
+                _validate_locator(row["locator"])
             yield row, {"file": reference, "line": number}
 
 
@@ -266,35 +313,55 @@ def retrieval_bundle(
     if spans is None and scored is None and signals is None:
         raise ValueError("bridge-retro needs at least one of --spans, --scored or --signals")
     records = {}
-    preferred_spans = defaultdict(set)
-    for role, path in (("mined_signal", signals), ("mined_span", spans), ("mined_score", scored)):
+    eligible = {}
+    if signals is not None:
+        for row, locator in _located_rows(signals, root):
+            for item in row["evidence"]:
+                if "locator" in item:
+                    _validate_locator(item["locator"])
+                session = _session(item, fallback="span_id")
+                origin = _text(item.get("origin_fingerprint")) or _hash(session)
+                eligible[session, item["span_id"]] = origin
+                if origin in records:
+                    continue
+                summary = f"{row['taxonomy']}: {', '.join(row['kinds'])} ({row['incident_id']})"
+                outcomes = [outcome["summary"] for outcome in item.get("outcomes", ()) if outcome.get("summary")]
+                records[origin] = {**_retro_metadata(item, session), "origin_fingerprint": origin,
+                                   "role_or_type": "mined_signal", "text_or_summary": redact_text("; ".join([summary, *outcomes])),
+                                   "locator": locator, "status_or_confidence": "available"}
+
+    origins = _Origins()
+    candidates = {}
+    for role, path in (("mined_span", spans), ("mined_score", scored)):
         if path is None:
             continue
         for row, locator in _located_rows(path, root):
-            if "locator" in row:
-                _validate_locator(row["locator"])
-            is_signal = role == "mined_signal"
-            evidence = row["evidence"] if is_signal else (row,)
-            for item in evidence:
-                if is_signal and "locator" in item:
-                    _validate_locator(item["locator"])
-                meta = _retro_metadata({"id": item["span_id"], **item} if is_signal else item)
-                origin = meta["origin_fingerprint"]
-                if is_signal:
-                    preferred_spans[origin].add(item["span_id"])
-                preferred_span = role == "mined_span" and row["id"] in preferred_spans.get(origin, ())
-                if origin in records and not (preferred_span and records[origin]["role_or_type"] == "mined_signal"):
+            session = _session(row)
+            if signals is not None:
+                origin = eligible.get((session, row["id"]))
+                if origin is None or records[origin]["role_or_type"] != "mined_signal":
                     continue
-                if is_signal:
-                    summary = f"{row['taxonomy']}: {', '.join(row['kinds'])} ({row['incident_id']})"
-                    summaries = [outcome["summary"] for outcome in item.get("outcomes", ()) if outcome.get("summary")]
-                    summary = "; ".join([summary, *summaries])
-                else:
-                    answers, _ = extract_row_answers(row)
-                    status = _choice((answers or {}).get("novelty_status") or {})
-                    summary = row.get("text") or f"{row.get('l1_taxonomy') or 'Unclassified span'}: {status or 'unscored'}"
-                records[origin] = {**meta, "role_or_type": role, "text_or_summary": redact_text(summary),
-                                   "locator": locator, "status_or_confidence": "available"}
+            else:
+                origins.add(session, row)
+                if session in candidates:
+                    continue
+            summary = row.get("text")
+            if not summary:
+                answers, _ = extract_row_answers(row)
+                status = _choice((answers or {}).get("novelty_status") or {})
+                summary = f"{row.get('l1_taxonomy') or 'Unclassified span'}: {status or 'unscored'}"
+            record = {**_retro_metadata(row, session), "role_or_type": role, "text_or_summary": redact_text(summary),
+                      "locator": locator, "status_or_confidence": "available"}
+            if signals is not None:
+                records[origin].update(record)
+            else:
+                candidates[session] = record
+
+    for session, record in candidates.items():
+        origin = origins.get(session)
+        if origin not in records:
+            record["origin_fingerprint"] = origin
+            records[origin] = record
 
     sources = defaultdict(Counter)
     dates = []
@@ -309,3 +376,11 @@ def retrieval_bundle(
                     for agent, paths in sorted(sources.items()) for path, count in sorted(paths.items())],
     }
     return {"coverage_manifest": manifest, "records": list(records.values())}
+
+
+def write_retrieval_bundle(path: Path, bundle: dict) -> None:
+    """Publish an object bundle only if the retro auditor can load its serialized size."""
+    data = (json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError(f"{path}: bundle exceeds maximum file size of {MAX_FILE_BYTES} bytes")
+    atomic_write_bytes(path, data)

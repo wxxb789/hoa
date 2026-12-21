@@ -438,6 +438,15 @@ class DecisionsBackendTests(unittest.TestCase):
             ({"input_tokens": 20, "output_tokens": 3, "cache_write_tokens": 0}, {"cache_write_tokens": 0}),
             ({"input_tokens": 20, "output_tokens": 3, "input_tokens_details": {"cached_tokens": 0},
               "cached_tokens": 7, "cache_read_tokens": 6}, {"cached_tokens": 0}),
+            ({"input_tokens": 20, "output_tokens": 3, "input_tokens_details": {"cache_write_tokens": 0},
+              "cache_write_tokens": 7}, {"cache_write_tokens": 0}),
+            ({"input_tokens": 20, "output_tokens": 3, "input_tokens_details": {"cache_creation_input_tokens": 4}},
+             {"cache_write_tokens": 4}),
+            ({"prompt_tokens": 20, "completion_tokens": 3, "prompt_tokens_details": {"cache_write_tokens": 5}},
+             {"cache_write_tokens": 5}),
+            ({"prompt_tokens": 20, "completion_tokens": 3, "input_tokens_details": {"cached_tokens": 8},
+              "prompt_tokens_details": {"cache_creation_input_tokens": 6}},
+             {"cached_tokens": 8, "cache_write_tokens": 6}),
             ({"input_tokens": 0, "prompt_tokens": 20, "output_tokens": 3}, {"input_tokens": 0}),
             ({"input_tokens": 20, "output_tokens": 3}, {}),
         )
@@ -512,6 +521,98 @@ class DecisionsBackendTests(unittest.TestCase):
         result = evaluate_one(url, "fixture-model", q, "legacy state", cache_dir=cache_dir)
         self.assertEqual(result, {**legacy_result, "cached": True})
         self.assertEqual(self.server.requests, [])
+
+    def test_invalid_cached_answers_are_rejudged_and_replaced(self):
+        from hoa_cli.decisions.client import evaluate_one
+
+        url = f"http://127.0.0.1:{self.port}"
+        q = questions()
+        q[1]["name"] = "novelty_status"
+        for backend, path in (("json", self.root / "answers"), ("sqlite", self.root / "answers.sqlite")):
+            args = {"cache_dir": path, "cache_backend": backend}
+            first = evaluate_one(url, "fixture-model", q, "example", **args)
+            answers = first["answers"]
+            novelty, flag, strength = (answers[name] for name in ("novelty_status", "flag", "strength"))
+            variants = {
+                "empty": {},
+                "partial with empty answer": {"novelty_status": {}},
+                "empty answer": {**answers, "novelty_status": {}},
+                "wrong name": {"flag": flag, "other": novelty, "strength": strength},
+                "extra name": {**answers, "other": novelty},
+                "wrong type": {**answers, "novelty_status": flag},
+                "invalid choice": {**answers, "novelty_status": {**novelty, "value": "unlisted"}},
+                "missing field": {**answers, "novelty_status": {"type": "choice", "value": "routine"}},
+                "wrong predicate value": {**answers, "flag": {**flag, "value": False}},
+                "string probability": {**answers, "flag": {**flag, "probability": "0.9"}},
+                "boolean score": {**answers, "strength": {**strength, "value": False}},
+                "unknown probability label": {**answers, "strength": {**strength, "probabilities": {"other": 1}}},
+                "wrong top label": {**answers, "strength": {**strength, "top_label": "low"}},
+                "invalid refusal": {**answers, "novelty_status": {"type": "refusal", "value": "routine"}},
+            }
+            corrupt = {case: json.dumps({**first, "answers": bad}) for case, bad in variants.items()}
+            for case, raw in {**corrupt, "malformed JSON": "{"}.items():
+                with self.subTest(backend=backend, corruption=case):
+                    if backend == "sqlite":
+                        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+                            db.execute("UPDATE decision_cache SET result = ?", (raw,))
+                    else:
+                        next(path.glob("*.json")).write_text(raw, encoding="utf-8")
+                    before = len(self.server.requests)
+                    fresh = evaluate_one(url, "fixture-model", q, "example", **args)
+                    self.assertIs(fresh["cached"], False)
+                    self.assertEqual(fresh["answers"], answers)
+                    self.assertEqual(evaluate_one(url, "fixture-model", q, "example", **args),
+                                     {**fresh, "cached": True})
+                    self.assertEqual(len(self.server.requests), before + 1)
+
+    def test_cache_preserves_named_and_chat_answers_and_refusals(self):
+        from hoa_cli.decisions.client import evaluate_one
+
+        url = f"http://127.0.0.1:{self.port}"
+        q = questions()
+        for api, state in (("gemini-decisions", "positive"), ("systemone", "blocked")):
+            with self.subTest(api=api):
+                args = {"api": api, "cache_dir": self.root / f"{api}.sqlite"}
+                fresh = evaluate_one(url, "fixture-model", q, state, **args)
+                self.assertEqual(evaluate_one(url, "fixture-model", q, state, **args), {**fresh, "cached": True})
+        self.assertEqual(len(self.server.requests), 2)
+
+        chat = {"choices": [{"message": {"content": json.dumps(
+            {"flag": {"type": "refusal"}, "kind": "routine", "strength": "low"})}}]}
+        with patch("hoa_cli.decisions.client._post", return_value=chat) as posted:
+            args = {"api": "chat-completions", "cache_dir": self.root / "chat"}
+            fresh = evaluate_one(url, "fixture-model", q, "example", **args)
+            self.assertEqual(evaluate_one(url, "fixture-model", q, "example", **args), {**fresh, "cached": True})
+        posted.assert_called_once()
+
+    def test_sqlite_cache_write_contention_does_not_discard_completed_judgment(self):
+        from hoa_cli.decisions import client
+
+        url = f"http://127.0.0.1:{self.port}"
+        path = self.root / "contended.sqlite"
+        q = questions()[:1]
+        self.server.native_usage = {"input_tokens": 10, "output_tokens": 1, "cache_write_tokens": 3}
+        real_post = client._post
+        with closing(sqlite3.connect(path, isolation_level=None, check_same_thread=False)) as lock:
+            def post_and_lock(request, timeout):
+                payload = real_post(request, timeout)
+                lock.execute("BEGIN EXCLUSIVE")
+                return payload
+
+            with patch.object(client, "_SQLITE_TIMEOUT", 0.03), patch.object(client, "_post", post_and_lock):
+                [result] = client.evaluate_batch(url, "fixture-model", q, ["example"], cache_dir=path,
+                                                 workers=1, max_rps=0)
+
+        self.assertIs(result["ok"], True)
+        self.assertIs(result["cached"], False)
+        self.assertTrue(result["cache_write_error"].startswith("SQLITE_BUSY"))
+        self.assertEqual(result["answers"], {"flag": {"type": "predicate", "value": True, "probability": 0.9}})
+        self.assertEqual(result["usage"], {"input_tokens": 10, "output_tokens": 1, "cache_write_tokens": 3})
+        self.assertGreaterEqual(result["elapsed_ms"], 0)
+        self.assertEqual(len(self.server.requests), 1)
+        fresh = client.evaluate_one(url, "fixture-model", q, "example", cache_dir=path)
+        self.assertIs(fresh["cached"], False)
+        self.assertNotIn("cache_write_error", fresh)
 
     def test_sqlite_wal_cache_shares_concurrent_writes_across_clients(self):
         from hoa_cli.decisions.client import evaluate_batch, evaluate_one

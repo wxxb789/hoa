@@ -260,8 +260,15 @@ def _contrast(args: argparse.Namespace) -> int:
 
 def _protect_inputs(output: Path, *inputs: Path | None) -> None:
     target = output.resolve()
-    if any(path is not None and path.resolve() == target for path in inputs):
-        raise ValueError(f"--output must not overwrite an input: {output}")
+    for path in inputs:
+        if path is None:
+            continue
+        try:
+            aliases_input = path.resolve() == target or path.samefile(target)
+        except FileNotFoundError:
+            continue
+        if aliases_input:
+            raise ValueError(f"--output must not overwrite an input: {output}")
 
 
 def _digest(args: argparse.Namespace) -> int:
@@ -271,17 +278,18 @@ def _digest(args: argparse.Namespace) -> int:
     decisions = iter_jsonl(args.decisions) if args.decisions else ()
     spans = iter_jsonl(args.spans) if args.spans else None
     signals = list(digest_signals(iter_jsonl(args.scored), spans=spans, outcomes_path=args.outcomes, decisions=decisions))
-    write_jsonl(args.output, signals)
+    atomic_write_text(args.output, "".join(json.dumps(signal, ensure_ascii=False, allow_nan=False) + "\n"
+                                          for signal in signals))
     _report({"signals": len(signals), "output": str(args.output)})
     return 0
 
 
 def _bridge_retro(args: argparse.Namespace) -> int:
-    from .bridge import retrieval_bundle
+    from .bridge import retrieval_bundle, write_retrieval_bundle
 
     _protect_inputs(args.output, args.spans, args.scored, args.signals)
-    bundle = retrieval_bundle(args.output.resolve().parent, spans=args.spans, scored=args.scored, signals=args.signals)
-    atomic_write_text(args.output, json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+    bundle = retrieval_bundle(args.output.parent.resolve(), spans=args.spans, scored=args.scored, signals=args.signals)
+    write_retrieval_bundle(args.output, bundle)
     _report({"records": len(bundle["records"]), "output": str(args.output)})
     return 0
 
@@ -328,7 +336,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     bridge = commands.add_parser("bridge-retro", aliases=["bridge"], help="build an offline hoa-retro Retrieval Bundle")
     bridge.add_argument("--spans", type=Path, help="extracted spans JSONL")
     bridge.add_argument("--scored", type=Path, help="L3 scored spans JSONL")
-    bridge.add_argument("--signals", type=Path, help="digested signals JSONL")
+    bridge.add_argument("--signals", type=Path, help="digested signals JSONL; limits evidence to active signals")
     bridge.add_argument("--output", type=Path, required=True, help="Retrieval Bundle JSON output")
     bridge.set_defaults(func=_bridge_retro)
 

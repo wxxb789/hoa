@@ -125,7 +125,8 @@ def judge_records(
                 kind = answer["type"]
                 if kind in ("score", "choice"):
                     answer[kind] = answer.pop("value")
-            meta = {k: result[k] for k in ("api", "model", "usage", "elapsed_ms", "cached") if k in result}
+            meta = {k: result[k] for k in ("api", "model", "usage", "elapsed_ms", "cached", "cache_write_error")
+                    if k in result}
             result = {"ok": True, **meta, "answers": answers}
             if has_refusal(answers):
                 result["reason"] = "model_refusal"
