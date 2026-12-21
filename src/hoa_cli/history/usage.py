@@ -404,26 +404,37 @@ def _session_meta(record: dict) -> dict:
     }
 
 
-def _unique_jsonl_paths(
-    root: Path, seen_files: set[Path] | None, *, skip_name: str | None = None
+def _usage_files(
+    root: Path, source: str, seen: set[Path]
 ) -> Iterable[tuple[Path, Path]]:
-    if seen_files is None:
-        seen_files = set()
-    for path in sorted(
-        p for p in root.rglob("*.jsonl") if p.name != skip_name and p.is_file()
-    ):
+    pattern = "state.json" if source == "gdd-runs" else "*.jsonl"
+    skip_name = {
+        "omp": "changes.jsonl",
+        "pi": "changes.jsonl",
+        "claude": "journal.jsonl",
+    }.get(source)
+    paths = sorted(
+        p for p in root.rglob(pattern) if p.name != skip_name and p.is_file()
+    )
+    if source == "codex":
+        for name in ("state_5.sqlite", "state.sqlite"):
+            path = root / name
+            if path.is_file():
+                paths.append(path)
+                break
+    for path in paths:
         realpath = path.resolve()
-        if realpath not in seen_files:
-            seen_files.add(realpath)
+        if realpath not in seen:
+            seen.add(realpath)
             yield path, realpath
 
 
 def parse_omp_root(
     root: Path,
+    files: Iterable[tuple[Path, Path]],
     *,
     source: str = "omp",
     label: str | None = None,
-    seen_files: set[Path] | None = None,
 ) -> tuple[list[dict], dict]:
     label = label or source
     stats = _source_stats(source, label)
@@ -433,9 +444,7 @@ def parse_omp_root(
     records: list[dict] = []
     sessions: dict[str, bool] = {}
     path_sessions: dict[Path, set[str]] = defaultdict(set)
-    for path, realpath in _unique_jsonl_paths(
-        root, seen_files, skip_name="changes.jsonl"
-    ):
+    for path, realpath in files:
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rel_parts = path.relative_to(root).parts
@@ -596,7 +605,7 @@ def parse_omp_root(
 
 
 def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict], dict]:
-    return _parse_claude_roots(((root, label),))[0]
+    return _parse_claude_roots(((root, label, _usage_files(root, "claude", set())),))[0]
 
 
 def _read_claude_root(
@@ -604,7 +613,7 @@ def _read_claude_root(
     label: str,
     results: dict[str, tuple[dict, int]],
     root_index: int,
-    seen_files: set[Path],
+    files: Iterable[tuple[Path, Path]],
 ) -> tuple[list[dict], set[str], dict]:
     stats = _source_stats("claude", label)
     if not root.exists():
@@ -612,14 +621,7 @@ def _read_claude_root(
         return [], set(), stats
     records: list[dict] = []
     sessions: set[str] = set()
-    files = sorted(
-        p for p in root.rglob("*.jsonl") if p.is_file() and p.name != "journal.jsonl"
-    )
-    for path in files:
-        realpath = path.resolve()
-        if realpath in seen_files:
-            continue
-        seen_files.add(realpath)
+    for path, _ in files:
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rows = _iter_jsonl_tolerant(path, stats)
@@ -832,13 +834,12 @@ def _read_claude_root(
 
 
 def _parse_claude_roots(
-    roots: Iterable[tuple[Path, str]],
+    roots: Iterable[tuple[Path, str, Iterable[tuple[Path, Path]]]],
 ) -> list[tuple[list[dict], dict]]:
     results: dict[str, tuple[dict, int]] = {}
-    seen_files: set[Path] = set()
     raw = [
-        _read_claude_root(root, label, results, index, seen_files)
-        for index, (root, label) in enumerate(roots)
+        _read_claude_root(root, label, results, index, files)
+        for index, (root, label, files) in enumerate(roots)
     ]
     messages: dict[tuple[str, str], dict] = {}
     duplicates = False
@@ -986,7 +987,12 @@ def _codex_usage_container(raw: object) -> list[tuple[str, dict, dict]]:
 
 
 def _append_codex_record(
-    records: list[dict], exact: dict[str, int], record: dict, stats: dict
+    records: list[dict],
+    exact: dict[str, int],
+    record: dict,
+    stats: dict,
+    *,
+    complete_usage: bool = True,
 ) -> None:
     if response_id := record.get("response_id"):
         index = exact.setdefault(response_id, len(records))
@@ -1014,6 +1020,25 @@ def _append_codex_record(
                 previous.setdefault(
                     "reported_total_tokens", record["reported_total_tokens"]
                 )
+            if previous["total_tokens"] is None:
+                input_tokens = previous["input_tokens"]
+                output_tokens = previous["output_tokens"]
+                if input_tokens is not None and output_tokens is not None:
+                    total = input_tokens + output_tokens
+                    reported = previous.get("reported_total_tokens")
+                    if reported is not None and reported != total:
+                        stats["errors"].append(
+                            f"{record['session_id']}: Codex response {response_id!r} "
+                            f"has conflicting total_tokens: {reported} reported vs "
+                            f"{total} from input and output"
+                        )
+                    if not complete_usage or (total == 0 and reported):
+                        # Anonymous usage may already cover this response. A
+                        # positive total with zero base tokens is a context estimate.
+                        previous.update(_empty_tokens())
+                    else:
+                        previous["total_tokens"] = total
+                        previous["has_usage"] = True
             for key in (
                 "provider",
                 "model",
@@ -1497,21 +1522,15 @@ def _parse_codex_stream_file(
 
 
 def _parse_codex_sqlite(
-    root: Path,
+    db_path: Path,
+    resolved: Path,
     stats: dict,
     jsonl_sessions: dict[Path, str],
     sessions: dict[str, list[dict]],
     root_index: int,
 ) -> None:
-    db_path = root / "state_5.sqlite"
-    if not db_path.is_file():
-        alt = root / "state.sqlite"
-        if not alt.is_file():
-            return
-        db_path = alt
     stats["files"] += 1
     try:
-        resolved = db_path.resolve()
         wal = resolved.with_name(f"{resolved.name}-wal")
         if wal.is_file() and wal.stat().st_size:
             stats["errors"].append(
@@ -1554,7 +1573,7 @@ def _parse_codex_sqlite(
         parsed_id = tid
         if rollout_raw:
             try:
-                rollout_path = (root / rollout_raw).resolve()
+                rollout_path = (db_path.parent / rollout_raw).resolve()
             except (OSError, ValueError):
                 pass
             else:
@@ -1724,7 +1743,9 @@ def _select_codex_representation(
                     current_anonymous and not current[index]["has_usage"]
                 ):
                     continue
-            _append_codex_record(current, exact, record, stats)
+            _append_codex_record(
+                current, exact, record, stats, complete_usage=not current_anonymous
+            )
 
     # Without a shared turn identity, missing turns may overlap one another, but
     # a token aggregate cannot prove that a missing turn was measured.
@@ -1767,25 +1788,24 @@ def _select_codex_representation(
 
 
 def _parse_codex_roots(
-    roots: Iterable[tuple[Path, str]],
+    roots: Iterable[tuple[Path, str, Iterable[tuple[Path, Path]]]],
 ) -> list[tuple[list[dict], dict]]:
-    inputs: list[tuple[Path, dict]] = []
-    seen_files: set[Path] = set()
+    inputs: list[dict] = []
+    databases: list[tuple[int, Path, Path]] = []
     jsonl_sessions: dict[Path, str] = {}
     sessions: dict[str, list[dict]] = {}
     streams: dict[str, list[dict]] = {}
     pending_summaries: dict[str, list[_CodexTurnSummary]] = defaultdict(list)
-    for root_index, (root, label) in enumerate(roots):
+    for root_index, (root, label, files) in enumerate(roots):
         stats = _source_stats("codex", label)
-        inputs.append((root, stats))
+        inputs.append(stats)
         if not root.exists():
             stats["status"] = "not-found"
             continue
-        for path in sorted(p for p in root.rglob("*.jsonl") if p.is_file()):
-            realpath = path.resolve()
-            if realpath in seen_files:
+        for path, realpath in files:
+            if path.suffix == ".sqlite":
+                databases.append((root_index, path, realpath))
                 continue
-            seen_files.add(realpath)
             stats["files"] += 1
             rel = path.relative_to(root).as_posix()
             rows = _iter_jsonl_tolerant(path, stats)
@@ -1818,16 +1838,18 @@ def _parse_codex_roots(
             _select_codex_representation(
                 rollout,
                 stream,
-                stats=inputs[stream[0]["root_index"]][1],
+                stats=inputs[stream[0]["root_index"]],
                 alternate_view=True,
             )
             if rollout
             else stream
         )
-    for index, (root, stats) in enumerate(inputs):
-        _parse_codex_sqlite(root, stats, jsonl_sessions, sessions, index)
+    for index, path, realpath in databases:
+        _parse_codex_sqlite(
+            path, realpath, inputs[index], jsonl_sessions, sessions, index
+        )
 
-    parsed: list[tuple[list[dict], dict]] = [([], stats) for _, stats in inputs]
+    parsed: list[tuple[list[dict], dict]] = [([], stats) for stats in inputs]
     for sid, group in sessions.items():
         if summaries := pending_summaries.get(sid):
             # Only the reconciled views have all known fields for these responses.
@@ -1865,7 +1887,7 @@ def _parse_codex_roots(
                 if record.get("response_id")
             )
         ):
-            inputs[group[0]["root_index"]][1]["errors"].append(
+            inputs[group[0]["root_index"]]["errors"].append(
                 f"{sid}: Codex thread checkpoint exceeds usage linked to response IDs"
             )
         for record in group:
@@ -1883,7 +1905,7 @@ def _parse_codex_roots(
 
 
 def parse_cursor_root(
-    root: Path, *, label: str = "cursor", seen_files: set[Path] | None = None
+    root: Path, files: Iterable[tuple[Path, Path]], *, label: str = "cursor"
 ) -> tuple[list[dict], dict]:
     stats = _source_stats("cursor", label)
     if not root.exists():
@@ -1891,7 +1913,7 @@ def parse_cursor_root(
         return [], stats
     records: list[dict] = []
     sessions: dict[str, bool] = {}
-    for path, _ in _unique_jsonl_paths(root, seen_files):
+    for path, _ in files:
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rows = _iter_jsonl_tolerant(path, stats)
@@ -1985,7 +2007,7 @@ def parse_cursor_root(
 
 
 def parse_agy_root(
-    root: Path, *, label: str = "agy", seen_files: set[Path] | None = None
+    root: Path, files: Iterable[tuple[Path, Path]], *, label: str = "agy"
 ) -> tuple[list[dict], dict]:
     stats = _source_stats("agy", label)
     if not root.exists():
@@ -1993,7 +2015,7 @@ def parse_agy_root(
         return [], stats
     records: list[dict] = []
     sessions: dict[str, bool] = {}
-    for path, _ in _unique_jsonl_paths(root, seen_files):
+    for path, _ in files:
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rows = _iter_jsonl_tolerant(path, stats)
@@ -2148,7 +2170,7 @@ def _gdd_run_tokens(usage: object, agent: str | None) -> tuple[dict, bool]:
 
 
 def read_gdd_run_states(
-    root: Path, *, label: str = "gdd-runs"
+    root: Path, files: Iterable[tuple[Path, Path]], *, label: str = "gdd-runs"
 ) -> tuple[list[dict], dict]:
     stats = _source_stats("gdd-runs", label)
     if not root.exists():
@@ -2156,9 +2178,7 @@ def read_gdd_run_states(
         return [], stats
     records: list[dict] = []
     sessions: dict[str, bool] = {}
-    for path in sorted(root.rglob("state.json")):
-        if not path.is_file():
-            continue
+    for path, realpath in files:
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         try:
@@ -2211,7 +2231,9 @@ def read_gdd_run_states(
             run_name=name,
             runner_session_id=runner_session_id,
             agent=agent,
-            run_dir=run_dir if isinstance(run_dir, str) else None,
+            run_dir=run_dir
+            if isinstance(run_dir, str) and run_dir
+            else str(realpath.parent),
             started=started,
             resumed_from=_as_str(state.get("resumed_from")),
             terminal=terminal,

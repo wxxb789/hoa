@@ -12,6 +12,7 @@ from pathlib import Path
 from ..history.usage import (
     _parse_claude_roots,
     _parse_codex_roots,
+    _usage_files,
     gdd_roles_for_rows,
     parse_agy_root,
     parse_cursor_root,
@@ -130,12 +131,46 @@ def discover_cohort(path: Path, *, label: str | None = None) -> CohortInputs:
     return inputs
 
 
+def _claim_usage_files(
+    inputs: CohortInputs,
+) -> dict[str, dict[Path, list[tuple[Path, Path]]]]:
+    sources = {
+        "omp": inputs.omp_roots,
+        "pi": inputs.pi_roots,
+        "cursor": inputs.cursor_roots,
+        "agy": inputs.agy_roots,
+        "claude": inputs.claude_roots,
+        "codex": inputs.codex_roots,
+        "gdd-runs": inputs.gdd_runs,
+    }
+    files: dict[str, dict[Path, list[tuple[Path, Path]]]] = {
+        source: {path.expanduser().resolve(): [] for path in roots}
+        for source, roots in sources.items()
+    }
+    roots = [(root, source) for source, by_root in files.items() for root in by_root]
+    seen: set[Path] = set()
+    merged: set[tuple[str, Path]] = set()
+    # The deepest root claims its files first; equal-depth ties keep source order.
+    for root, source in sorted(roots, key=lambda entry: -len(entry[0].parts)):
+        by_root = files[source]
+        # Keep same-source paths relative to their enclosing root so identically
+        # named files in different directories remain distinct sessions.
+        base = next((p for p in reversed(root.parents) if p in by_root), root)
+        by_root[base].extend(_usage_files(root, source, seen))
+        if base != root:
+            merged.add((source, base))
+    for source, base in merged:
+        files[source][base].sort()
+    return files
+
+
 def _parse_all_inputs(
     inputs: CohortInputs,
 ) -> tuple[list[UsageRecord], list[dict], set[str], list[dict]]:
     raw_records: list[dict] = []
     sources: list[dict] = []
     origins: set[str] = set()
+    files = _claim_usage_files(inputs)
 
     def observe(records: list[dict], stats: dict) -> None:
         sources.append(stats)
@@ -144,48 +179,34 @@ def _parse_all_inputs(
             if record.get("data_origin"):
                 origins.add(str(record["data_origin"]))
 
-    for roots, parser, options in (
-        (inputs.omp_roots, parse_omp_root, {"source": "omp"}),
-        (inputs.pi_roots, parse_omp_root, {"source": "pi"}),
-        (inputs.cursor_roots, parse_cursor_root, {}),
-        (inputs.agy_roots, parse_agy_root, {}),
+    for source, parser, options in (
+        ("omp", parse_omp_root, {"source": "omp"}),
+        ("pi", parse_omp_root, {"source": "pi"}),
+        ("cursor", parse_cursor_root, {}),
+        ("agy", parse_agy_root, {}),
     ):
-        seen_files: set[Path] = set()
-        # Enclosing roots supply the relative paths used for session attribution.
-        for root in sorted({path.expanduser().resolve() for path in roots}):
-            records, stats = parser(
-                root, label=root.name, seen_files=seen_files, **options
-            )
+        for root, paths in sorted(files[source].items()):
+            records, stats = parser(root, paths, label=root.name, **options)
             observe(records, stats)
             raw_records.extend(records)
 
-    claude_roots = dict.fromkeys(
-        path.expanduser().resolve() for path in inputs.claude_roots
-    )
     for records, stats in _parse_claude_roots(
-        (root, root.name) for root in claude_roots
+        (root, root.name, paths) for root, paths in files["claude"].items()
     ):
         observe(records, stats)
         raw_records.extend(records)
 
-    codex_roots = dict.fromkeys(
-        path.expanduser().resolve() for path in inputs.codex_roots
-    )
-    for records, stats in _parse_codex_roots((root, root.name) for root in codex_roots):
+    for records, stats in _parse_codex_roots(
+        (root, root.name, paths) for root, paths in files["codex"].items()
+    ):
         observe(records, stats)
         raw_records.extend(records)
 
     run_records: list[dict] = []
-    state_paths: set[Path] = set()
-    for root in dict.fromkeys(path.expanduser().resolve() for path in inputs.gdd_runs):
-        records, stats = read_gdd_run_states(root, label=root.name)
+    for root, paths in files["gdd-runs"].items():
+        records, stats = read_gdd_run_states(root, paths, label=root.name)
         observe(records, stats)
-        for record in records:
-            state_path = (root / record["source_file"]).resolve()
-            if state_path not in state_paths:
-                state_paths.add(state_path)
-                record["run_dir"] = record["run_dir"] or str(state_path.parent)
-                run_records.append(record)
+        run_records.extend(records)
 
     ledgers = list(
         dict.fromkeys(path.expanduser().resolve() for path in inputs.gdd_ledgers)

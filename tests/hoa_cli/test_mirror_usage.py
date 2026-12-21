@@ -889,6 +889,119 @@ def test_codex_turn_summary_uses_reconciled_response_fields(
 
 
 @pytest.mark.parametrize(
+    ("input_count", "output_count", "reported_total"),
+    [(100, 20, None), (100, 20, 130), (0, 0, 5000)],
+    ids=["complementary", "conflicting-total", "context-estimate"],
+)
+def test_codex_turn_summary_uses_complementary_response_counts(
+    tmp_path: Path, input_count: int, output_count: int, reported_total: int | None
+) -> None:
+    rollout_root, exec_root = tmp_path / "rollout", tmp_path / "exec"
+    rollout_usage = {"input_tokens": input_count}
+    if reported_total is not None:
+        rollout_usage["total_tokens"] = reported_total
+    _write_jsonl(
+        rollout_root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {
+                "type": "token_usage_record",
+                "payload": {"response_id": "r1", "usage": rollout_usage},
+            },
+        ],
+    )
+    _write_jsonl(
+        exec_root / "exec.jsonl",
+        [
+            {
+                "type": "thread.started",
+                "thread_id": "shared-thread",
+                "provider": "acme",
+                "model": "fixture-model",
+            },
+            {"type": "turn.started"},
+            {
+                "type": "response.completed",
+                "response_id": "r1",
+                "usage": {"output_tokens": output_count},
+            },
+            {
+                "type": "turn.completed",
+                "usage": {
+                    "input_tokens": input_count,
+                    "output_tokens": output_count,
+                    "total_tokens": input_count + output_count,
+                },
+            },
+        ],
+    )
+
+    report = _analyze(
+        tmp_path, "--codex-root", str(rollout_root), "--codex-root", str(exec_root)
+    )
+    summary = report["summary"]
+    measured = input_count + output_count > 0
+    assert summary["turns_total"] == 1
+    assert summary["turns_with_usage"] == int(measured)
+    assert summary["tokens"]["input_tokens"] == (input_count if measured else None)
+    assert summary["tokens"]["output_tokens"] == (output_count if measured else None)
+    assert summary["tokens"]["total_tokens"] == (120 if measured else None)
+    errors = [error for source in report["sources"] for error in source["errors"]]
+    if reported_total is None:
+        assert not errors
+        assert summary["coverage"]["turns_pct"] == 100.0
+        assert summary["cost"]["complete"] is True
+    else:
+        assert any(
+            "response 'r1' has conflicting total_tokens" in error for error in errors
+        )
+        assert summary["cost"]["complete"] is False
+
+
+def test_codex_partial_responses_do_not_double_count_anonymous_usage(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "codex"
+    _write_jsonl(
+        root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "last_token_usage": {"input_tokens": 100, "output_tokens": 20}
+                    },
+                },
+            },
+            {
+                "type": "token_usage_record",
+                "payload": {"response_id": "r1", "usage": {"input_tokens": 100}},
+            },
+        ],
+    )
+    _write_jsonl(
+        root / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": "shared-thread"},
+            {
+                "type": "response.completed",
+                "response_id": "r1",
+                "usage": {"output_tokens": 20},
+            },
+        ],
+    )
+
+    summary = _analyze(tmp_path, "--codex-root", str(root))["summary"]
+    assert summary["turns_total"] == 2
+    assert summary["turns_with_usage"] == 1
+    assert summary["tokens"]["input_tokens"] == 100
+    assert summary["tokens"]["output_tokens"] == 20
+    assert summary["tokens"]["total_tokens"] == 120
+
+
+@pytest.mark.parametrize(
     ("turn_usage", "field", "delta"),
     [
         ({"input_tokens": 100, "output_tokens": 20}, None, 0),
@@ -2288,6 +2401,62 @@ def test_nested_omp_and_cursor_roots_preserve_both_sources(tmp_path: Path) -> No
         task["task_id"]: task["tokens"]["total_tokens"] for task in report["tasks"]
     }
     assert totals == {"omp-task": 120, "cursor-task": 75}
+
+
+@pytest.mark.parametrize(
+    ("other_source", "subdirectory", "owner"),
+    [("cursor", "cursor", "cursor"), ("pi", "", "omp")],
+    ids=["deepest-root", "equal-root"],
+)
+def test_cross_source_roots_assign_a_shared_message_to_one_parser(
+    tmp_path: Path, other_source: str, subdirectory: str, owner: str
+) -> None:
+    root = tmp_path / "logs"
+    other_root = root / subdirectory
+    _write_jsonl(
+        other_root / "session.jsonl",
+        [
+            {
+                "type": "message",
+                "message": {"role": "assistant", "usage": {"input": 7, "output": 3}},
+            },
+        ],
+    )
+
+    report = _analyze(
+        tmp_path, "--omp-root", str(root), f"--{other_source}-root", str(other_root)
+    )
+    parsed_files = [
+        (entry["source"], entry["files"])
+        for entry in report["sources"]
+        if entry["files"]
+    ]
+    assert parsed_files == [(owner, 1)]
+    summary = report["summary"]
+    assert summary["turns_total"] == summary["turns_with_usage"] == 1
+    assert summary["tokens"]["total_tokens"] == 10
+
+
+def test_nested_codex_roots_keep_same_named_logs_as_distinct_threads(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "codex"
+    child = root / "project"
+    for directory in (root, child):
+        _write_jsonl(
+            directory / "exec.jsonl",
+            [
+                {
+                    "type": "response.completed",
+                    "response_id": "r1",
+                    "usage": {"input_tokens": 7, "output_tokens": 3},
+                },
+            ],
+        )
+
+    report = _analyze(tmp_path, "--codex-root", str(root), "--codex-root", str(child))
+    assert report["summary"]["turns_total"] == 2
+    assert report["summary"]["tokens"]["total_tokens"] == 20
 
 
 def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:
