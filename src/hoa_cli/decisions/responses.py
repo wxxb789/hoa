@@ -8,12 +8,21 @@ class ModelRefusal(ValueError):
 
 _REFUSAL_VALUES = {"refusal", "model_refusal", "content_filter"}
 # Gemini Decisions rejects blocked input with these HTTP 400 error codes.
-_BLOCK_VALUES = {"safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"}
+_BLOCK_VALUES = {
+    "safety",
+    "prohibited_content",
+    "blocklist",
+    "image_safety",
+    "content_blocked",
+}
 
 
 def is_refusal(obj: object) -> bool:
     if isinstance(obj, dict):
-        return any(is_refusal(obj.get(key)) for key in ("type", "code", "reason", "block_reason"))
+        return any(
+            is_refusal(obj.get(key))
+            for key in ("type", "code", "reason", "block_reason")
+        )
     return isinstance(obj, str) and obj in _REFUSAL_VALUES
 
 
@@ -38,7 +47,11 @@ def _number(value: object, maximum: float) -> float:
         number = float(value)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"expected a number in [0, {maximum}]") from exc
-    if isinstance(value, bool) or not math.isfinite(number) or not 0 <= number <= maximum:
+    if (
+        isinstance(value, bool)
+        or not math.isfinite(number)
+        or not 0 <= number <= maximum
+    ):
         raise ValueError(f"expected a number in [0, {maximum}]")
     return number
 
@@ -73,14 +86,22 @@ def _decision_answer(question: dict, answer: dict) -> dict:
         value = answer.get("choice")
         if not isinstance(value, str) or value not in options:
             raise ValueError(f"invalid choice for question {question['name']!r}")
-        return {"type": kind, "value": value, "confidence": confidence,
-                "probabilities": _probabilities(answer, "value", options)}
+        return {
+            "type": kind,
+            "value": value,
+            "confidence": confidence,
+            "probabilities": _probabilities(answer, "value", options),
+        }
     if kind == "score":
         levels = question["levels"]
         probs = _probabilities(answer, "label", {level["label"] for level in levels})
-        return {"type": kind, "value": _number(answer.get("score"), len(levels) - 1),
-                "top_label": max(probs, key=probs.get, default=None), "confidence": confidence,
-                "probabilities": probs}
+        return {
+            "type": kind,
+            "value": _number(answer.get("score"), len(levels) - 1),
+            "top_label": max(probs, key=probs.get, default=None),
+            "confidence": confidence,
+            "probabilities": probs,
+        }
     raise ValueError(f"unsupported question type {kind!r}")
 
 
@@ -98,25 +119,33 @@ def parse_decisions_response(payload: dict, questions: list[dict]) -> dict[str, 
         for name, answer in zip(names, raw, strict=True):
             answer_name = answer.get("name", name if is_refusal(answer) else None)
             if not isinstance(answer_name, str) or answer_name in named:
-                raise ValueError("decision answers must have unique question names or be positional")
+                raise ValueError(
+                    "decision answers must have unique question names or be positional"
+                )
             named[answer_name] = answer
         if named.keys() != set(names):
             raise ValueError("decision answer names do not match questions")
         raw = [named[name] for name in names]
-    return {name: _decision_answer(question, answer)
-            for name, question, answer in zip(names, questions, raw, strict=True)}
+    return {
+        name: _decision_answer(question, answer)
+        for name, question, answer in zip(names, questions, raw, strict=True)
+    }
 
 
 _NAMED_TYPES = {"predicate": "noul", "choice": "choice", "score": "score"}
 
 
-def _probability_entries(raw: object, allowed: list[str], name: str) -> dict[str, float]:
+def _probability_entries(
+    raw: object, allowed: list[str], name: str
+) -> dict[str, float]:
     if not isinstance(raw, dict):
         raise ValueError(f"probabilities for question {name!r} must be an object")
     probabilities = {}
     for label, value in raw.items():
         if label not in allowed:
-            raise ValueError(f"probabilities for question {name!r} contain an invalid label")
+            raise ValueError(
+                f"probabilities for question {name!r} contain an invalid label"
+            )
         probabilities[label] = _number(value, 1)
     return probabilities
 
@@ -137,30 +166,83 @@ def _named_answer(question: dict, answer: dict) -> dict:
         value = answer.get("choice")
         if not isinstance(value, str) or value not in options:
             raise ValueError(f"invalid choice for question {name!r}")
-        return {"type": kind, "value": value, "confidence": confidence,
-                "probabilities": _probability_entries(answer.get("probabilities"), options, name)}
+        return {
+            "type": kind,
+            "value": value,
+            "confidence": confidence,
+            "probabilities": _probability_entries(
+                answer.get("probabilities"), options, name
+            ),
+        }
     levels = question["levels"]
-    probabilities = _probability_entries(answer.get("probabilities"),
-                                         [str(index) for index in range(len(levels))], name)
-    labeled = {levels[int(index)]["label"]: probability for index, probability in probabilities.items()}
-    return {"type": kind, "value": _number(answer.get("score"), len(levels) - 1),
-            "top_label": max(labeled, key=labeled.get, default=None), "confidence": confidence,
-            "probabilities": labeled}
+    probabilities = _probability_entries(
+        answer.get("probabilities"), [str(index) for index in range(len(levels))], name
+    )
+    labeled = {
+        levels[int(index)]["label"]: probability
+        for index, probability in probabilities.items()
+    }
+    return {
+        "type": kind,
+        "value": _number(answer.get("score"), len(levels) - 1),
+        "top_label": max(labeled, key=labeled.get, default=None),
+        "confidence": confidence,
+        "probabilities": labeled,
+    }
 
 
-def parse_named_answers(payload: dict, questions: list[dict], source: str) -> dict[str, dict]:
+def parse_named_answers(
+    payload: dict, questions: list[dict], source: str
+) -> dict[str, dict]:
     """Parse a Gemini Decisions or TypeSafe System One answer map into canonical answers."""
     _check_payload(payload, source)
     raw = payload.get("answers")
     if not isinstance(raw, dict):
-        raise ValueError(f"{source} response answers must be an object keyed by question name")
+        raise ValueError(
+            f"{source} response answers must be an object keyed by question name"
+        )
     names = {question["name"] for question in questions}
     if set(raw) != names:
         raise ValueError(f"{source} answer names do not match questions")
     for answer in raw.values():
         if not isinstance(answer, dict):
             raise ValueError(f"each {source} answer must be an object")
-    return {question["name"]: _named_answer(question, raw[question["name"]]) for question in questions}
+    return {
+        question["name"]: _named_answer(question, raw[question["name"]])
+        for question in questions
+    }
+
+
+def parse_advisory_metadata(payload: dict) -> dict:
+    """Extract optional pack extensions without weakening the canonical answer schema."""
+    fields = ("ood", "rare_class", "suggestion")
+    answers = payload.get("answers")
+    if isinstance(answers, dict):
+        answers = answers.values()
+    elif not isinstance(answers, list):
+        answers = ()
+    result = {}
+    for owner in (payload, *answers):
+        if not isinstance(owner, dict):
+            continue
+        for part in (owner, owner.get("metadata"), owner.get("raw")):
+            if not isinstance(part, dict):
+                continue
+            for field in fields:
+                if field not in part:
+                    continue
+                value = part[field]
+                if field in result and (
+                    type(result[field]) is not type(value) or result[field] != value
+                ):
+                    raise ValueError(
+                        f"conflicting decision response metadata for {field}"
+                    )
+                result[field] = value
+    result["advisory_capabilities"] = {
+        field: "reported" if field in result else "not_reported" for field in fields
+    }
+    return result
 
 
 def _chat_answer(question: dict, value: object) -> dict:
@@ -174,15 +256,27 @@ def _chat_answer(question: dict, value: object) -> dict:
     if kind == "choice":
         if value not in [option["value"] for option in question["choices"]]:
             raise ValueError(f"invalid choice for question {name!r}")
-        return {"type": kind, "value": value, "confidence": 1.0, "probabilities": {value: 1.0}}
+        return {
+            "type": kind,
+            "value": value,
+            "confidence": 1.0,
+            "probabilities": {value: 1.0},
+        }
     if kind == "score":
         levels = [level["label"] for level in question["levels"]]
         if isinstance(value, str) and value in levels:
             value = levels.index(value)
         if type(value) is not int or not 0 <= value < len(levels):
-            raise ValueError(f"chat answer for {name!r} must be a valid level index or label")
-        return {"type": kind, "value": float(value), "top_label": levels[value], "confidence": 1.0,
-                "probabilities": {levels[value]: 1.0}}
+            raise ValueError(
+                f"chat answer for {name!r} must be a valid level index or label"
+            )
+        return {
+            "type": kind,
+            "value": float(value),
+            "top_label": levels[value],
+            "confidence": 1.0,
+            "probabilities": {levels[value]: 1.0},
+        }
     raise ValueError(f"unsupported question type {kind!r}")
 
 
@@ -193,7 +287,9 @@ def parse_chat_response(payload: dict, questions: list[dict]) -> dict[str, dict]
         raise ValueError("chat response has no choices")
     first = choices[0]
     message = first.get("message")
-    if is_refusal(first.get("finish_reason")) or (isinstance(message, dict) and message.get("refusal")):
+    if is_refusal(first.get("finish_reason")) or (
+        isinstance(message, dict) and message.get("refusal")
+    ):
         raise ModelRefusal("model_refusal")
     content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, str) or not content.strip():
@@ -211,14 +307,19 @@ def parse_chat_response(payload: dict, questions: list[dict]) -> dict[str, dict]
     _check_payload(obj, "chat content")
     if obj.keys() != {question["name"] for question in questions}:
         raise ValueError("chat answer names do not match questions")
-    return {question["name"]: _chat_answer(question, obj[question["name"]]) for question in questions}
+    return {
+        question["name"]: _chat_answer(question, obj[question["name"]])
+        for question in questions
+    }
 
 
 def _canonical_number(value: object, maximum: int) -> bool:
     return type(value) in (int, float) and 0 <= value <= maximum
 
 
-def _valid_cached_answer(question: dict, answer: object, allow_legacy_predicate: bool) -> bool:
+def _valid_cached_answer(
+    question: dict, answer: object, allow_legacy_predicate: bool
+) -> bool:
     if not isinstance(answer, dict) or "value" not in answer:
         return False
     kind, value = answer.get("type"), answer["value"]
@@ -233,8 +334,11 @@ def _valid_cached_answer(question: dict, answer: object, allow_legacy_predicate:
         if allow_legacy_predicate and fields == {"type", "value"}:
             return True
         probability = answer.get("probability")
-        return (fields == {"type", "value", "probability"}
-                and _canonical_number(probability, 1) and value == (probability >= 0.5))
+        return (
+            fields == {"type", "value", "probability"}
+            and _canonical_number(probability, 1)
+            and value == (probability >= 0.5)
+        )
 
     expected = {"type", "value", "confidence", "probabilities"}
     if kind == "choice":
@@ -249,15 +353,32 @@ def _valid_cached_answer(question: dict, answer: object, allow_legacy_predicate:
     else:
         return False
     probabilities = answer.get("probabilities")
-    if (fields != expected or not _canonical_number(answer.get("confidence"), 1)
-            or not isinstance(probabilities, dict)
-            or not all(label in allowed and _canonical_number(probability, 1)
-                       for label, probability in probabilities.items())):
+    if (
+        fields != expected
+        or not _canonical_number(answer.get("confidence"), 1)
+        or not isinstance(probabilities, dict)
+        or not all(
+            label in allowed and _canonical_number(probability, 1)
+            for label, probability in probabilities.items()
+        )
+    ):
         return False
-    return kind != "score" or answer["top_label"] == max(probabilities, key=probabilities.get, default=None)
+    return kind != "score" or answer["top_label"] == max(
+        probabilities, key=probabilities.get, default=None
+    )
 
 
-def valid_cached_answers(answers: object, questions: list[dict], *, allow_legacy_predicate: bool) -> bool:
-    return (isinstance(answers, dict) and bool(answers) and answers.keys() == {question["name"] for question in questions}
-            and all(_valid_cached_answer(question, answers[question["name"]], allow_legacy_predicate)
-                    for question in questions))
+def valid_cached_answers(
+    answers: object, questions: list[dict], *, allow_legacy_predicate: bool
+) -> bool:
+    return (
+        isinstance(answers, dict)
+        and bool(answers)
+        and answers.keys() == {question["name"] for question in questions}
+        and all(
+            _valid_cached_answer(
+                question, answers[question["name"]], allow_legacy_predicate
+            )
+            for question in questions
+        )
+    )
