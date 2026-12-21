@@ -2,7 +2,7 @@ import math
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
-from ..io import read_json
+from ..io import STRICT_JSON, read_json
 from .responses import is_refusal
 
 _DATA = Path(__file__).resolve().parents[1] / "data"
@@ -26,22 +26,38 @@ def _questions(config: dict, source: str) -> dict[str, dict]:
         name, kind = q.get("name"), q.get("type")
         if not isinstance(name, str) or not name or name in by_name:
             raise ValueError(f"{source}: question names must be non-empty and unique")
-        if kind not in ("predicate", "choice", "score") or not isinstance(q.get("instructions"), str):
-            raise ValueError(f"{source}: {name} needs a supported type and string instructions")
+        if kind not in ("predicate", "choice", "score") or not isinstance(
+            q.get("instructions"), str
+        ):
+            raise ValueError(
+                f"{source}: {name} needs a supported type and string instructions"
+            )
         if kind in ("choice", "score"):
-            field, key = ("choices", "value") if kind == "choice" else ("levels", "label")
+            field, key = (
+                ("choices", "value") if kind == "choice" else ("levels", "label")
+            )
             options = q.get(field)
-            if (not isinstance(options, list) or not options or any(
-                not isinstance(opt, dict) or not isinstance(opt.get(key), str) or not opt[key] for opt in options
-            ) or len({opt[key] for opt in options}) != len(options)):
-                raise ValueError(f"{source}: {name}.{field} needs distinct, non-empty {key} strings")
+            if (
+                not isinstance(options, list)
+                or not options
+                or any(
+                    not isinstance(opt, dict)
+                    or not isinstance(opt.get(key), str)
+                    or not opt[key]
+                    for opt in options
+                )
+                or len({opt[key] for opt in options}) != len(options)
+            ):
+                raise ValueError(
+                    f"{source}: {name}.{field} needs distinct, non-empty {key} strings"
+                )
         by_name[name] = q
     return by_name
 
 
 def load_presets(path: Path | None = None) -> dict[str, dict]:
     path = path or DEFAULT_PRESETS
-    root = _object(read_json(path), str(path))
+    root = _object(STRICT_JSON.decode(path.read_text(encoding="utf-8")), str(path))
     presets = _object(root.get("presets"), f"{path}: presets")
     if not presets:
         raise ValueError(f"{path}: presets must not be empty")
@@ -62,29 +78,48 @@ def _validate_axes(cfg: dict, by_name: dict[str, dict], source: str) -> None:
     labels = [opt["value"] for opt in by_name[mech]["choices"]]
     routine, novel = cfg.get("routine_labels"), cfg.get("novel_label")
     if not isinstance(routine, list) or any(label not in labels for label in routine):
-        raise ValueError(f"{source}: routine_labels must be an array of mechanism labels")
+        raise ValueError(
+            f"{source}: routine_labels must be an array of mechanism labels"
+        )
     if novel not in labels or novel in routine:
-        raise ValueError(f"{source}: novel_label must name a non-routine mechanism label")
+        raise ValueError(
+            f"{source}: novel_label must name a non-routine mechanism label"
+        )
     exclude = cfg.get("exclude_choices")
     if exclude is not None:
         if not isinstance(exclude, dict):
-            raise ValueError(f"{source}: exclude_choices must be an object mapping choice question names to label arrays")
+            raise ValueError(
+                f"{source}: exclude_choices must be an object mapping choice question names to label arrays"
+            )
         for q_name, blocked in exclude.items():
             q_def = by_name.get(q_name)
             if q_def is None or q_def.get("type") != "choice":
-                raise ValueError(f"{source}: exclude_choices key {q_name!r} must name a choice question")
+                raise ValueError(
+                    f"{source}: exclude_choices key {q_name!r} must name a choice question"
+                )
             valid_labels = {opt["value"] for opt in q_def["choices"]}
-            if not isinstance(blocked, list) or not blocked or any(
-                not isinstance(label, str) or label not in valid_labels for label in blocked
+            if (
+                not isinstance(blocked, list)
+                or not blocked
+                or any(
+                    not isinstance(label, str) or label not in valid_labels
+                    for label in blocked
+                )
             ):
-                raise ValueError(f"{source}: exclude_choices[{q_name!r}] must be a non-empty array of valid choice labels")
+                raise ValueError(
+                    f"{source}: exclude_choices[{q_name!r}] must be a non-empty array of valid choice labels"
+                )
     min_anom = cfg.get("survivor_min_anomaly")
     if min_anom is not None:
         if not _is_finite_number(min_anom) or not 0 <= min_anom <= 1:
-            raise ValueError(f"{source}: survivor_min_anomaly must be a number in [0, 1]")
+            raise ValueError(
+                f"{source}: survivor_min_anomaly must be a number in [0, 1]"
+            )
 
 
-def stage_from_document(root: object, stage: str | None, source: str, *, require_axes: bool = False) -> dict:
+def stage_from_document(
+    root: object, stage: str | None, source: str, *, require_axes: bool = False
+) -> dict:
     root = _object(root, source)
     config = root
     if "stages" in root:
@@ -94,17 +129,26 @@ def stage_from_document(root: object, stage: str | None, source: str, *, require
         if stage is None and len(stages) == 1:
             stage = next(iter(stages))
         if stage not in stages:
-            raise ValueError(f"{source}: supply --stage with one of {', '.join(stages)}")
+            raise ValueError(
+                f"{source}: supply --stage with one of {', '.join(stages)}"
+            )
         config = _object(stages[stage], f"{source}: stage {stage!r}")
     by_name = _questions(config, source)
     if require_axes:
         _validate_axes(config, by_name, source)
-        config = {**config, "routine_labels": list(dict.fromkeys(config["routine_labels"]))}
+        config = {
+            **config,
+            "routine_labels": list(dict.fromkeys(config["routine_labels"])),
+        }
     return {**config, "anchors": config.get("anchors", root.get("anchors"))}
 
 
-def load_stage(path: Path, stage: str | None = None, *, require_axes: bool = False) -> dict:
-    return stage_from_document(read_json(path), stage, str(path), require_axes=require_axes)
+def load_stage(
+    path: Path, stage: str | None = None, *, require_axes: bool = False
+) -> dict:
+    return stage_from_document(
+        read_json(path), stage, str(path), require_axes=require_axes
+    )
 
 
 def normalize_score(raw_score: float, question_def: dict) -> float:
@@ -170,14 +214,18 @@ def _value(answer: dict, old_key: str) -> object:
 def choice_probabilities(answer: dict) -> dict[str, float]:
     probabilities = answer.get("probabilities") or {}
     finite = (
-        {label: float(p) for label, p in probabilities.items() if _is_finite_number(p) and p >= 0}
+        {
+            label: float(p)
+            for label, p in probabilities.items()
+            if _is_finite_number(p) and p >= 0
+        }
         if isinstance(probabilities, Mapping)
         else {}
     )
     total = sum(finite.values())
     if not total or not _is_finite_number(total):
         return {_value(answer, "choice"): 1.0}
-    return ({label: p / total for label, p in finite.items()} if total != 1 else finite)
+    return {label: p / total for label, p in finite.items()} if total != 1 else finite
 
 
 def normalized_choice_probabilities(answer: dict) -> dict[str, float] | None:
@@ -225,7 +273,9 @@ def _declared_choices(stage_cfg: Mapping, question_name: str) -> set[str] | None
                 values = {
                     opt["value"]
                     for opt in choices
-                    if isinstance(opt, Mapping) and isinstance(opt.get("value"), str) and opt["value"]
+                    if isinstance(opt, Mapping)
+                    and isinstance(opt.get("value"), str)
+                    and opt["value"]
                 }
                 if values:
                     return values
@@ -264,7 +314,9 @@ def is_admitted_positive(
         or (allowed_mech is not None and choice not in allowed_mech)
     ):
         return False
-    raw_score = score_ans.get("value") if "value" in score_ans else score_ans.get("score")
+    raw_score = (
+        score_ans.get("value") if "value" in score_ans else score_ans.get("score")
+    )
     if not _is_finite_number(raw_score):
         return False
     score_question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
@@ -275,7 +327,9 @@ def is_admitted_positive(
             return False
     elif norm_score < min_score:
         return False
-    effective_min_anomaly = stage_cfg.get("survivor_min_anomaly") if min_anomaly is None else min_anomaly
+    effective_min_anomaly = (
+        stage_cfg.get("survivor_min_anomaly") if min_anomaly is None else min_anomaly
+    )
     if effective_min_anomaly is not None:
         anom = answers.get("anomaly_probe")
         if not isinstance(anom, Mapping):
@@ -299,8 +353,12 @@ def is_admitted_positive(
             return False
     return True
 
-def overlap(probabilities: Mapping[str, float], routine_labels: Collection[str], novel_label: str
-            ) -> tuple[tuple[str, str], float] | None:
+
+def overlap(
+    probabilities: Mapping[str, float],
+    routine_labels: Collection[str],
+    novel_label: str,
+) -> tuple[tuple[str, str], float] | None:
     ranked = sorted(probabilities.items(), key=lambda item: (-item[1], item[0]))
     if len(ranked) < 2 or ranked[1][1] <= 0:
         return None
@@ -312,7 +370,9 @@ def overlap(probabilities: Mapping[str, float], routine_labels: Collection[str],
     return tuple(sorted((a, b))), entropy * pb
 
 
-def confusion_pairs(counts: Mapping[tuple[str, str], int], limit: int = 10) -> list[dict]:
+def confusion_pairs(
+    counts: Mapping[tuple[str, str], int], limit: int = 10
+) -> list[dict]:
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
     return [{"labels": list(pair), "count": count} for pair, count in ranked]
 
@@ -387,7 +447,12 @@ def summarize_distribution(
             raw_s = _value(score_ans, "score")
             if _is_number(raw_s):
                 norm_score = normalize_score(float(raw_s), score_question)
-        elif score_question_name and score_max and score_max > 0 and score_question_name in answers:
+        elif (
+            score_question_name
+            and score_max
+            and score_max > 0
+            and score_question_name in answers
+        ):
             score_ans = answers[score_question_name]
             raw_s = _value(score_ans, "score")
             if _is_number(raw_s):
@@ -396,34 +461,57 @@ def summarize_distribution(
         if p_val is not None and choice_val is not None and routine:
             if p_val >= 0.80 and choice_val in routine:
                 pred_high_routine += 1
-            if p_val < 0.30 and choice_val not in routine and (norm_score is None or norm_score >= min_strong_score):
+            if (
+                p_val < 0.30
+                and choice_val not in routine
+                and (norm_score is None or norm_score >= min_strong_score)
+            ):
                 pred_low_strong += 1
 
     grid_001_frac = (
         sum(abs(round(p * 100) - p * 100) < 1e-6 for p in all_probs) / len(all_probs)
-        if all_probs else None
+        if all_probs
+        else None
     )
-    binary_hard = bool(all_probs) and all(p <= 1e-6 or p >= 1.0 - 1e-6 for p in all_probs)
-    quantized_001 = (
-        bool(grid_001_frac is not None and grid_001_frac >= 0.98 and valid_rows >= 20 and not binary_hard)
+    binary_hard = bool(all_probs) and all(
+        p <= 1e-6 or p >= 1.0 - 1e-6 for p in all_probs
+    )
+    quantized_001 = bool(
+        grid_001_frac is not None
+        and grid_001_frac >= 0.98
+        and valid_rows >= 20
+        and not binary_hard
     )
     extreme_rate = (
         round(sum(p <= 0.05 or p >= 0.95 for p in pred_probs) / len(pred_probs), 4)
-        if pred_probs else None
+        if pred_probs
+        else None
     )
     return {
         "valid_rows": valid_rows,
-        "unique_predicate_probs": len({round(p, 6) for p in pred_probs}) if pred_probs else None,
-        "grid_001_fraction": round(grid_001_frac, 4) if grid_001_frac is not None else None,
+        "unique_predicate_probs": len({round(p, 6) for p in pred_probs})
+        if pred_probs
+        else None,
+        "grid_001_fraction": round(grid_001_frac, 4)
+        if grid_001_frac is not None
+        else None,
         "quantized_001": quantized_001,
         "binary_hard": binary_hard,
         "extreme_predicate_rate": extreme_rate,
-        "choice_missing_probs_rate": round(choice_missing_probs / choice_total, 4) if choice_total else None,
-        "choice_onehot_rate": round(choice_onehot / choice_total, 4) if choice_total else None,
+        "choice_missing_probs_rate": round(choice_missing_probs / choice_total, 4)
+        if choice_total
+        else None,
+        "choice_onehot_rate": round(choice_onehot / choice_total, 4)
+        if choice_total
+        else None,
         "head_discordance_pred_high_routine_rate": (
-            round(pred_high_routine / valid_rows, 4) if (valid_rows and pred_probs and routine) else None
+            round(pred_high_routine / valid_rows, 4)
+            if (valid_rows and pred_probs and routine)
+            else None
         ),
         "head_discordance_pred_low_strong_rate": (
-            round(pred_low_strong / valid_rows, 4) if (valid_rows and pred_probs and routine) else None
+            round(pred_low_strong / valid_rows, 4)
+            if (valid_rows and pred_probs and routine)
+            else None
         ),
     }

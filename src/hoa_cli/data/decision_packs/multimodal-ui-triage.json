@@ -1,0 +1,181 @@
+{
+  "schema_version": "hoa.decision-pack.v1",
+  "pack_id": "multimodal-ui-triage",
+  "domain": "multimodal",
+  "owner_surface": "verification-probes",
+  "privacy_scope": "local_only",
+  "authority_mode": "advisory_only",
+  "routing_question": "probe_ui_regression",
+  "questions": [
+    {
+      "name": "probe_ui_regression",
+      "type": "predicate",
+      "instructions": "Do the screenshot descriptors and matching context warrant a targeted probe for a UI regression? Require evidence of an unmet interaction or rendering contract; do not infer a regression from expected responsive reflow or a deliberately disabled control."
+    },
+    {
+      "name": "ui_surface",
+      "type": "choice",
+      "instructions": "Classify the surface of the compared UI state even if the change is expected.",
+      "choices": [
+        {"value":"layout","description":"Position, clipping, wrapping, or responsive reflow."},
+        {"value":"control_state","description":"Presence, state, or discoverability of an interactive control."},
+        {"value":"content","description":"Visible copy or an informational indicator."}
+      ]
+    },
+    {
+      "name": "task_impact",
+      "type": "score",
+      "instructions": "Rate the task impact supported by the screenshot context, not visual prominence.",
+      "levels": [
+        {"label":"none","description":"The intended task is available and no contract failure is evidenced."},
+        {"label":"degraded","description":"The intended task can be completed, but a required presentation or affordance is impaired."},
+        {"label":"blocked","description":"The intended interaction is unavailable and no substitute is shown."}
+      ]
+    }
+  ],
+  "abstention": {"min_confidence":0.8,"min_margin":0.5,"abstain_on_refusal":true},
+  "calibration": {"expected_ece_max":0.1,"temperature":1},
+  "bounded_suggestion_schema": {"allowed_actions":["probe_layout","probe_control_state"],"max_text_length":180},
+  "positive_fixtures": [
+    {
+      "id": "invoice-two-lines-clipped",
+      "stratum": "matched-viewport",
+      "state": {
+        "screen": "invoice review",
+        "viewport": {
+          "width": 360,
+          "height": 720
+        },
+        "contract": "The total and currency suffix remain visible above the submit control.",
+        "image_references": [
+          {"kind":"screenshot","ref":"fixture:invoice-narrow/baseline","media_type":"image/png","description":"At 360 px the total and currency wrap inside the summary."},
+          {"kind":"screenshot","ref":"fixture:invoice-narrow/candidate","media_type":"image/png","description":"At 360 px the summary clips the currency suffix; submit remains visible."}
+        ]
+      },
+      "expected": {"probe_ui_regression":true,"ui_surface":"layout","task_impact":"degraded"},
+      "tier1": {
+        "answers": {
+          "probe_ui_regression": {"type":"predicate","value":true,"probability":0.88},
+          "ui_surface": {"type":"choice","value":"layout","confidence":0.87,"probabilities":{"layout":0.87,"control_state":0.0507,"content":0.0793}},
+          "task_impact": {"type":"score","value":1,"top_label":"degraded","confidence":0.84,"probabilities":{"none":0.1056,"degraded":0.84,"blocked":0.0544}}
+        },
+        "usage": {"input_tokens":583,"output_tokens":103},
+        "elapsed_ms": 128
+      },
+      "tier2": {
+        "answers": {
+          "probe_ui_regression": {"type":"predicate","value":true,"probability":0.96},
+          "ui_surface": {"type":"choice","value":"layout","confidence":0.95,"probabilities":{"layout":0.95,"control_state":0.033,"content":0.017}},
+          "task_impact": {"type":"score","value":1,"top_label":"degraded","confidence":0.96,"probabilities":{"none":0.0288,"degraded":0.96,"blocked":0.0112}}
+        },
+        "suggestion": {"action":"probe_layout","text":"Check total and currency suffix visibility at a 360 px viewport."},
+        "usage": {"input_tokens":764,"output_tokens":140,"cached_tokens":256},
+        "elapsed_ms": 493
+      }
+    },
+    {
+      "id": "enabled-contract-disabled-control",
+      "stratum": "matching-precondition",
+      "state": {
+        "screen": "export dialog",
+        "viewport": {
+          "width": 960,
+          "height": 680
+        },
+        "context": "Valid export format selected; permission granted; request idle.",
+        "contract": "Export is enabled after a valid format is selected.",
+        "image_references": [
+          {"kind":"screenshot","ref":"fixture:export-valid/current","media_type":"image/png","description":"CSV is selected and the only Export control is visibly disabled."}
+        ]
+      },
+      "expected": {"probe_ui_regression":true,"ui_surface":"control_state","task_impact":"blocked"},
+      "tier1": {
+        "answers": {
+          "probe_ui_regression": {"type":"predicate","value":true,"probability":0.79},
+          "ui_surface": {"type":"choice","value":"control_state","confidence":0.83,"probabilities":{"layout":0.1122,"control_state":0.83,"content":0.0578}},
+          "task_impact": {"type":"score","value":2,"top_label":"blocked","confidence":0.88,"probabilities":{"none":0.0864,"degraded":0.0336,"blocked":0.88}}
+        },
+        "usage": {"input_tokens":470,"output_tokens":109},
+        "elapsed_ms": 114
+      },
+      "tier2": {
+        "answers": {
+          "probe_ui_regression": {"type":"predicate","value":true,"probability":0.97},
+          "ui_surface": {"type":"choice","value":"control_state","confidence":0.97,"probabilities":{"layout":0.0216,"control_state":0.97,"content":0.0084}},
+          "task_impact": {"type":"score","value":2,"top_label":"blocked","confidence":0.95,"probabilities":{"none":0.012,"degraded":0.038,"blocked":0.95}}
+        },
+        "suggestion": {"action":"probe_control_state","text":"Probe the Export control after selection with permission granted and no request in flight."},
+        "usage": {"input_tokens":651,"output_tokens":148},
+        "elapsed_ms": 455
+      }
+    }
+  ],
+  "hard_negative_fixtures": [
+    {
+      "id": "filter-toolbar-responsive-reflow",
+      "stratum": "expected-reflow",
+      "state": {
+        "screen": "activity feed",
+        "contract": "Filter controls may move to the compact drawer below 600 px.",
+        "image_references": [
+          {"kind":"screenshot","ref":"fixture:filters/desktop","media_type":"image/png","width":1024,"height":768,"description":"Filters are in a toolbar."},
+          {"kind":"screenshot","ref":"fixture:filters/mobile-open","media_type":"image/png","width":390,"height":720,"description":"The filter drawer shows all same controls and the Apply button."}
+        ]
+      },
+      "expected": {"probe_ui_regression":false,"ui_surface":"layout","task_impact":"none"},
+      "tier1": {
+        "answers": {
+          "probe_ui_regression": {"type":"predicate","value":false,"probability":0.031},
+          "ui_surface": {"type":"choice","value":"layout","confidence":0.91,"probabilities":{"layout":0.91,"control_state":0.0648,"content":0.0252}},
+          "task_impact": {"type":"score","value":0,"top_label":"none","confidence":0.85,"probabilities":{"none":0.85,"degraded":0.036,"blocked":0.114}}
+        },
+        "usage": {"input_tokens":569,"output_tokens":115},
+        "elapsed_ms": 121
+      },
+      "tier2": {
+        "answers": {
+          "probe_ui_regression": {"type":"predicate","value":false,"probability":0.02},
+          "ui_surface": {"type":"choice","value":"layout","confidence":0.96,"probabilities":{"layout":0.96,"control_state":0.0096,"content":0.0304}},
+          "task_impact": {"type":"score","value":0,"top_label":"none","confidence":0.97,"probabilities":{"none":0.97,"degraded":0.0117,"blocked":0.0183}}
+        },
+        "usage": {"input_tokens":750,"output_tokens":137,"cached_tokens":256},
+        "elapsed_ms": 447
+      }
+    },
+    {
+      "id": "export-disabled-while-running",
+      "stratum": "different-precondition",
+      "state": {
+        "screen": "export dialog",
+        "viewport": {
+          "width": 960,
+          "height": 680
+        },
+        "context": "Valid export format selected; permission granted; export request in flight.",
+        "contract": "The Export control is disabled while an export is running.",
+        "image_references": [
+          {"kind":"screenshot","ref":"fixture:export-running/current","media_type":"image/png","description":"CSV is selected, progress is visible, and the Export control is disabled."}
+        ]
+      },
+      "expected": {"probe_ui_regression":false,"ui_surface":"control_state","task_impact":"none"},
+      "tier1": {
+        "answers": {
+          "probe_ui_regression": {"type":"predicate","value":false,"probability":0.18},
+          "ui_surface": {"type":"choice","value":"control_state","confidence":0.86,"probabilities":{"layout":0.0336,"control_state":0.86,"content":0.1064}},
+          "task_impact": {"type":"score","value":0,"top_label":"none","confidence":0.89,"probabilities":{"none":0.89,"degraded":0.0429,"blocked":0.0671}}
+        },
+        "usage": {"input_tokens":478,"output_tokens":121},
+        "elapsed_ms": 103
+      },
+      "tier2": {
+        "answers": {
+          "probe_ui_regression": {"type":"predicate","value":false,"probability":0.04},
+          "ui_surface": {"type":"choice","value":"control_state","confidence":0.97,"probabilities":{"layout":0.0117,"control_state":0.97,"content":0.0183}},
+          "task_impact": {"type":"score","value":0,"top_label":"none","confidence":0.95,"probabilities":{"none":0.95,"degraded":0.033,"blocked":0.017}}
+        },
+        "usage": {"input_tokens":659,"output_tokens":145},
+        "elapsed_ms": 419
+      }
+    }
+  ]
+}
