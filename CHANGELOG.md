@@ -6,6 +6,16 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-21
 
+- `hoa mirror analyze` / `hoa mirror compare`: add a passive, local read-only cost–quality Mirror
+  over existing OMP/Pi, Claude Code, Codex (rollout + SQLite), Cursor, Agy, GDD ledger/run state,
+  and verified-outcome records. It normalizes canonical token buckets without double-counting cache/
+  reasoning subsets or cumulative snapshots, attributes roles/stages/retries/review/rework, prices
+  via a pinned local rate table (`priced` / `estimated` / `unknown`, missing data stays `null`),
+  computes matched-cohort marginal tokens/spend per additional verified outcome, distributions with
+  sample size and uncertainty warnings, a Pareto frontier, selectable preference/budget profiles,
+  and schema-valid `hoa.proposal.v1` reflection proposals (`weakens_gate: false`). Adds JSON/text/
+  self-contained HTML bundle output under the configured `artifacts_dir` with measured idle/analysis
+  overhead reporting; synthetic fixtures carry visible labels and refuse causal/savings claims.
 - **Default-lean personal skill base & user-owned composer (Goal 0001):**
   - Hid 38 non-base HOA skills with `disable-model-invocation: true` + `agents/openai.yaml`
     (`allow_implicit_invocation: false`); the default model-visible base is 5 entry skills
