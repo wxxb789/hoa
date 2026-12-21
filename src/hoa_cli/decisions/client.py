@@ -394,7 +394,9 @@ def _post(request: Request, timeout: float) -> dict:
                 )
             )
         ):
-            raise ModelRefusal("model_refusal") from exc
+            raise ModelRefusal(
+                "model_refusal", payload=error if isinstance(error, dict) else None
+            ) from exc
         message = f"HTTP endpoint returned status {exc.code}"
         if exc.code in _RETRYABLE_HTTP_CODES:
             raise RetryableEndpointError(
@@ -714,10 +716,12 @@ def evaluate_one(
     )
     started = time.perf_counter()
     payload = {}
+    refusal_payload = None
     try:
         payload = _post(request, timeout)
         answers = parse(payload, questions)
-    except ModelRefusal:
+    except ModelRefusal as exc:
+        refusal_payload = exc.payload
         answers = {q["name"]: {"type": "refusal", "value": None} for q in questions}
     if limiter is not None:
         limiter.record_success()
@@ -730,7 +734,7 @@ def evaluate_one(
         "answers": answers,
     }
     if advisory_metadata:
-        result.update(parse_advisory_metadata(payload))
+        result.update(parse_advisory_metadata(refusal_payload or payload))
     if cache_dir is not None and backend is not None and key is not None:
         try:
             _write_cache(cache_dir, key, result, backend)

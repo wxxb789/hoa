@@ -3,7 +3,9 @@ import math
 
 
 class ModelRefusal(ValueError):
-    pass
+    def __init__(self, message: str, *, payload: dict | None = None):
+        super().__init__(message)
+        self.payload = payload
 
 
 _REFUSAL_VALUES = {"refusal", "model_refusal", "content_filter"}

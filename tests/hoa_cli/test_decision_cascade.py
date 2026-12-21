@@ -1,8 +1,9 @@
 import hashlib
 import json
 from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
-from threading import Barrier
+from threading import Barrier, Thread
 from urllib.error import HTTPError
 
 import pytest
@@ -24,7 +25,7 @@ def live_cascade(runtime_pack, monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("HOA_RUBRIC_JUDGE_API_KEY", "fixture-key")
 
-    def run(rows, mode):
+    def run(rows, mode, *, base_url=None):
         path = tmp_path / "inputs.jsonl"
         write_jsonl(path, rows)
         assert (
@@ -44,11 +45,11 @@ def live_cascade(runtime_pack, monkeypatch, tmp_path, capsys):
                     "--max-rps",
                     "0",
                     "--tier1-base-url",
-                    "https://fast.example.org",
+                    base_url or "https://fast.example.org",
                     "--tier1-model",
                     "fixture-fast",
                     "--tier2-base-url",
-                    "https://slow.example.org",
+                    base_url or "https://slow.example.org",
                     "--tier2-model",
                     "fixture-slow",
                 ]
@@ -419,6 +420,69 @@ def test_live_cascade_preserves_wire_advisory_fields(
     assert rows["omitted"]["tier1"]["advisory_capabilities"] == dict.fromkeys(
         ("ood", "rare_class", "suggestion"), "not_reported"
     )
+
+
+def test_http_ood_refusal_vetoes_positive_tier2(runtime_pack, live_cascade):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if request["model"] == "fixture-fast":
+                status, payload = 400, {"ood": True, "error": {"code": "safety"}}
+            else:
+                status = 200
+                payload = {
+                    "answers": [
+                        {"name": "investigate_now", "probability": 0.99},
+                        {
+                            "name": "evidence_kind",
+                            "choice": "blocked_progress",
+                            "probabilities": [
+                                {"value": option, "probability": probability}
+                                for option, probability in (
+                                    ("blocked_progress", 1),
+                                    ("contradicted_completion", 0),
+                                    ("recovered_or_historical", 0),
+                                )
+                            ],
+                        },
+                        {
+                            "name": "impact",
+                            "score": 2,
+                            "probabilities": [
+                                {"label": label, "probability": probability}
+                                for label, probability in (
+                                    ("none", 0),
+                                    ("contained", 0),
+                                    ("widespread", 1),
+                                )
+                            ],
+                        },
+                    ]
+                }
+            data = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            report = live_cascade(
+                [_record(runtime_pack, "http-ood-refusal")],
+                "adaptive",
+                base_url=f"http://127.0.0.1:{server.server_port}",
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+
+    row = report["rows"][0]
+    assert row["tier2"]["label"] is True
+    assert row["adaptive_route"] == "abstain"
+    assert row["adaptive_reason"] == "ood"
 
 
 @pytest.mark.parametrize("mode", ["adaptive", "shadow"])
