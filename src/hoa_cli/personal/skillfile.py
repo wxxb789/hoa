@@ -39,6 +39,7 @@ BLOCK_RE = re.compile(
     r"\n<!--\s*hoa:block:end\s+(?P=id)\s*-->",
     re.DOTALL,
 )
+BLOCK_OWNERS = {"capabilities": "managed", "triggers": "user", "preferences": "user"}
 
 
 class PersonalError(ValueError):
@@ -471,7 +472,6 @@ def _base_refs(value: object, source: str) -> list[str]:
 def _validate_manifest_blocks(blocks: object, where: str) -> None:
     if not isinstance(blocks, dict):
         raise PersonalError(f"{where} must be an object")
-    owners = {"capabilities": "managed", "triggers": "user", "preferences": "user"}
     if "capabilities" not in blocks:
         raise PersonalError(f"{where}.capabilities is required")
     for block_id, record in blocks.items():
@@ -479,7 +479,7 @@ def _validate_manifest_blocks(blocks: object, where: str) -> None:
                 or not isinstance(record, dict)):
             raise PersonalError(f"{where}: invalid block entry {block_id!r}")
         owner = record.get("owner")
-        if owner not in ("user", "managed") or owner != owners.get(block_id, owner):
+        if owner not in ("user", "managed") or owner != BLOCK_OWNERS.get(block_id, owner):
             raise PersonalError(f"{where}.{block_id}.owner is invalid: {owner!r}")
         if not _is_sha256(record.get("sha256")):
             raise PersonalError(f"{where}.{block_id}.sha256 must be a SHA-256 digest")
@@ -562,6 +562,7 @@ def commit_skill_change(
     """Publish a validated change; undo file and package changes on a failed save."""
     root = skill_dir.parent
     skill_dir = entry_path(root, skill_dir.name)
+    _validate_manifest_blocks(updated_manifest.get("blocks"), f"{manifest_path(skill_dir)}: manifest blocks")
     original = _tracked_bytes(skill_dir)
     sequence = manifest.get("next_snapshot", 1)
     snapshot_id = snapshot_id_for(sequence, skill_dir)
@@ -677,14 +678,14 @@ def _read_snapshot_file(snapshot_dir: Path, relative: str, digest: str) -> bytes
 def _check_rollback_sibling_references(
     skill_dir: Path, kept_snapshots: list[dict[str, Any]], sibling_dirs: set[Path]
 ) -> None:
-    from .graph import REFERENCE_RE, inspect_root
+    from .graph import REFERENCE_RE, _clean_token, inspect_root
 
     root = skill_dir.parent
     retiring = {path.name for path in sibling_dirs} | {skill_dir.name}
 
-    def needs_sibling(name: str, parents: set[Path]) -> bool:
+    def needs_sibling(target: str, parents: set[Path]) -> bool:
         for parent in parents:
-            resolved = (parent / name).resolve()
+            resolved = (parent / target).resolve()
             if any(resolved.is_relative_to(directory) for directory in sibling_dirs):
                 return True
         return False
@@ -719,15 +720,18 @@ def _check_rollback_sibling_references(
             continue
         for entry in snapshots:
             snapshot_dir, files, _ = _snapshot_layout(directory, entry)
-            refs = set(_snapshot_state(entry, snapshot_dir)["base_refs"])
+            refs = {(name, name) for name in _snapshot_state(entry, snapshot_dir)["base_refs"]}
             data = _read_snapshot_file(snapshot_dir, "SKILL.md", files["SKILL.md"])
             try:
                 snapshot_text = data.decode("utf-8")
             except UnicodeError as error:
                 raise PersonalError(f"{snapshot_dir / 'SKILL.md'}: invalid snapshot UTF-8 ({error})") from error
-            refs.update(match[2] for match in REFERENCE_RE.finditer(snapshot_text) if match[1] == "../")
-            for name in sorted(refs):
-                if needs_sibling(name, parents):
+            refs.update(
+                (match[2], _clean_token(match[0]).removeprefix("../"))
+                for match in REFERENCE_RE.finditer(snapshot_text) if match[1] == "../"
+            )
+            for name, target in sorted(refs):
+                if needs_sibling(target, parents):
                     raise PersonalError(f"{snapshot_dir}: rollback snapshot still needs sibling {name!r}")
 
 

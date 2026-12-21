@@ -594,6 +594,27 @@ def test_changes_reject_invalid_current_managed_block_record(
     assert not (skill_dir / ".hoa-snapshots").exists()
 
 
+def test_commit_rejects_invalid_updated_block_owner_without_writes(tmp_path: Path) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill_dir = host / "my-flow"
+    skill_md = skill_dir / "SKILL.md"
+    manifest = json.loads(_manifest(host).read_bytes())
+    blocks = manifest["blocks"]
+    updated = dict(manifest, blocks={**blocks, "preferences": {**blocks["preferences"], "owner": "managed"}})
+    edited = skill_md.read_text(encoding="utf-8").replace(
+        "begin preferences owner=user", "begin preferences owner=managed"
+    )
+    before = _tree_hash(host)
+
+    with pytest.raises(P.PersonalError, match=r"blocks\.preferences\.owner"):
+        skillfile.commit_skill_change(
+            skill_dir, manifest, updated, "proposal", skill_text=edited, newline="\n",
+        )
+
+    assert _tree_hash(host) == before
+    assert not (skill_dir / ".hoa-snapshots").exists()
+
+
 @pytest.mark.parametrize("fault", ["id", "path", "digest", "state", "sibling", "sibling-record"])
 def test_rollback_preflights_snapshot_before_writes(tmp_path: Path, fault: str) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
@@ -689,7 +710,16 @@ def test_rollback_keeps_sibling_needed_by_another_entry(tmp_path: Path, referenc
     _assert_rollback_refused(host, "beta-cap")
 
 
-def test_rollback_keeps_sibling_with_a_historical_reference_into_a_subdirectory(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("link", "target", "reference"),
+    [
+        pytest.param("beta-notes", "beta-cap/references", "../beta-notes/notes.md", id="subdirectory"),
+        pytest.param("portal", ".", "../portal/beta-cap/references/notes.md", id="full-target"),
+    ],
+)
+def test_rollback_keeps_sibling_with_a_historical_reference_into_a_subdirectory(
+    tmp_path: Path, link: str, target: str, reference: str,
+) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
     beta = _write_skill(source / "skills", "engineering", "beta-cap")
     docs = beta / "references"
@@ -697,19 +727,19 @@ def test_rollback_keeps_sibling_with_a_historical_reference_into_a_subdirectory(
     (docs / "notes.md").write_text("Capability notes.\n", encoding="utf-8")
     _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
     P.init_skill(name="other-flow", dest=host, source=source, capabilities=["alpha-cap"], triggers=["ship release"])
-    alias = host / "beta-notes"
-    if not _make_dir_link(host / "beta-cap" / "references", alias):
+    alias = host / link
+    if not _make_dir_link(host / target, alias):
         pytest.skip("directory links are unavailable on this host")
     try:
         skill_md = host / "other-flow" / "SKILL.md"
-        note = b"\nRead ../beta-notes/notes.md for extra context.\n"
+        note = f"\nRead {reference} for extra context.\n".encode()
         skill_md.write_bytes(skill_md.read_bytes() + note)
         proposal = dict(json.loads(FIXTURE.read_bytes()), target_skill="other-flow")
         P.apply_proposal(proposal, dest=host, name="other-flow")
         skill_md.write_bytes(skill_md.read_bytes().replace(note, b""))
         assert not P.check_skills_root(host)
 
-        _assert_rollback_refused(host, "rollback snapshot still needs sibling 'beta-notes'")
+        _assert_rollback_refused(host, f"rollback snapshot still needs sibling {link!r}")
     finally:
         _remove_dir_link(alias)
 
@@ -1539,6 +1569,26 @@ def test_proposal_explicitly_adopts_user_edits_and_rolls_them_back(tmp_path: Pat
     assert "- Report status in three bullets." in adopted_text
     _personal_json(host, "rollback")
     assert skill_md.read_bytes() == edited_bytes
+
+
+@pytest.mark.parametrize(
+    ("command", "flags"), [("propose", ()), ("apply", ("--apply",)), ("apply", ("--apply", "--adopt"))],
+)
+def test_proposal_rejects_managed_preferences_marker_without_writes(
+    tmp_path: Path, command: str, flags: tuple[str, ...],
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill_dir = host / "my-flow"
+    skill_md = skill_dir / "SKILL.md"
+    skill_md.write_bytes(skill_md.read_bytes().replace(
+        b"begin preferences owner=user", b"begin preferences owner=managed"
+    ))
+    before = _tree_hash(host)
+
+    code, _, err = _personal(host, command, "--file", FIXTURE, *flags)
+    assert code != 0 and "block 'preferences' must be user-owned" in err, err
+    assert _tree_hash(host) == before
+    assert not (skill_dir / ".hoa-snapshots").exists()
 
 
 def test_adopting_block_replacement_keeps_appends_and_other_sections(tmp_path: Path) -> None:

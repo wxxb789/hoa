@@ -14,8 +14,10 @@ from .graph import (
     prompt_matches_terms,
 )
 from .skillfile import (
+    BLOCK_OWNERS,
     BLOCK_RE,
     SLUG_RE,
+    Block,
     PersonalError,
     append_to_section,
     commit_skill_change,
@@ -321,6 +323,7 @@ def _proposed_text(
     record: dict[str, Any],
     body: str,
     *,
+    blocks: dict[str, Block],
     skill_md: Path,
     manifest: dict[str, Any],
     adopt_user_blocks: bool,
@@ -334,7 +337,7 @@ def _proposed_text(
     start = sum(len(line) for line in lines[:body_start])
     end = start + sum(len(line) for line in lines[body_start:body_end])
     inside = []
-    for block in parse_blocks(body, skill_md).values():
+    for block in blocks.values():
         if block.start < end and block.end > start:
             if block.start < start or block.end > end:
                 raise PersonalError(f"{skill_md}: section boundary cuts ownership block {block.id!r}")
@@ -427,6 +430,14 @@ def _plan_proposal(
     old_raw = read_text_file(skill_md)
     newline = detect_newline(old_raw)
     old_text = normalize_newlines(old_raw)
+    _, _, body = split_frontmatter(old_text, skill_md)
+    blocks = parse_blocks(body, skill_md)
+    for block in blocks.values():
+        owner = BLOCK_OWNERS.get(block.id)
+        if owner is not None and block.owner != owner:
+            raise PersonalError(
+                f"{skill_md}: block {block.id!r} must be {owner}-owned, got {block.owner!r}"
+            )
     digest = sha256_text(json.dumps(record, sort_keys=True, separators=(",", ":")))
     active = manifest.get("active_proposals", [])
     if not isinstance(active, list):
@@ -436,10 +447,10 @@ def _plan_proposal(
     block_changes: dict[str, dict[str, str]] = {}
     placement: dict[str, str] = {}
     if not already_adopted:
-        _, _, body = split_frontmatter(old_text, skill_md)
         new_body, block_changes, placement = _proposed_text(
             record,
             body,
+            blocks=blocks,
             skill_md=skill_md,
             manifest=manifest,
             adopt_user_blocks=adopt_user_blocks,
