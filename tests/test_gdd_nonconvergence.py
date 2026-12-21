@@ -105,23 +105,37 @@ run_dir.mkdir(parents=True)
 mode = os.environ.get("GDD_FIXTURE_MODE", "author")
 if round_input:
     round_data = json.loads(Path(round_input).read_bytes())
-    (repo / "app.txt").write_bytes(b"after\\n")
-    (repo / "details.txt").write_bytes(b"detail\\n" * round_data["lines"])
-    findings = round_data["findings"]
-    (run_dir / "findings.json").write_text(json.dumps({"findings": findings}), encoding="utf-8")
-    evidence = {"run_name": name, "failures": findings, "open_findings": len(findings)}
-    (run_dir / "gate-evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
+    stage = prompt.name.split("-", 1)[0]
+    if "lines" in round_data:
+        (repo / "app.txt").write_bytes(b"after\\n")
+        (repo / "details.txt").write_bytes(b"detail\\n" * round_data["lines"])
+    result = {
+        "stage": stage, "verdict": "MUST_FIX" if round_data["findings"] else "DONE",
+        "summary": "Fixture findings and gates", "changed_files": [], "unmet_criteria": [],
+        "findings": round_data["findings"], "gates": round_data["gates"],
+    }
+    schema = Path(option("--schema"))
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(schema.parent.parent / "scripts"))
+    import stage_result
+    result_state = stage_result.record(run_dir, "", result, schema)
+    assert result_state["result"] == "valid", result_state
 elif "implement" in prompt.name and mode == "author":
     (repo / "app.txt").write_bytes(b"after\\n")
 elif mode == "rogue":
     (repo / "rogue.txt").write_bytes(b"unexpected\\n")
+elif mode == "mixed":
+    (repo / "app.txt").write_bytes(b"after\\n")
+    with (repo / "oracle.py").open("ab") as oracle:
+        oracle.write(b"# changed oracle\\n")
 elif mode == "repeat":
     evidence = {"run_name": name, "failures": [
         {"gate": "contract", "path": "app.txt", "signature": "wrong-reader"},
     ]}
     (run_dir / "gate-evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
 (run_dir / "state.json").write_text(json.dumps({
-    "name": name, "cwd": str(repo), "state": "done", "exit": 0,
+    "name": name, "cwd": str(repo), "state": "done", "exit": int(os.environ.get("GDD_FIXTURE_STAGE_EXIT", "0")),
+    **(result_state if round_input else {}),
 }), encoding="utf-8")
 (run_dir / "answer.md").write_text("Finished", encoding="utf-8")
 print(f"started: {name}")
@@ -132,6 +146,34 @@ print(f"run dir: {run_dir}")
 
 def stage(repo, name, launcher, *flags):
     return invoke(repo, "stage", "--stage", name, "--launcher", launcher, *flags)
+
+
+def premise_record(refused, oracle):
+    payload, = outputs(refused.stderr)
+    path = Path(payload.pop("receipt"))
+    assert path.parent == Path(oracle["path"]).with_suffix(".runs")
+    assert path.name.startswith("premise-reopen-") and path.suffix == ".json"
+    assert json.loads(path.read_bytes()) == payload
+    return payload
+
+
+@pytest.fixture
+def counting_verifier(workflow, tmp_path, monkeypatch):
+    repo, _, _ = workflow
+    counter = tmp_path / "verifier-invocations"
+    monkeypatch.setenv("GDD_FIXTURE_COUNTER", str(counter))
+    (repo / "oracle.py").write_text('''import os
+from pathlib import Path
+
+log = Path(os.environ["GDD_FIXTURE_COUNTER"])
+with log.open("a", encoding="utf-8") as handle:
+    handle.write("run\\n")
+count = len(log.read_bytes().splitlines())
+print(f"invocation {count}")
+raise SystemExit(int(os.environ.get("GDD_FIXTURE_VERIFY_EXIT", "0")))
+''', encoding="utf-8")
+    git(repo, "update-ref", "refs/remotes/origin/main", commit(repo, "install counting verifier"))
+    return counter
 
 
 def test_freeze_is_immutable_and_scoped_to_the_checkout(workflow, tmp_path):
@@ -247,24 +289,177 @@ def test_invariant_command_failure_does_not_mint_evidence(workflow, launcher, tm
     assert "receipt" not in failure
 
 
+@pytest.mark.parametrize("preverified", [False, True])
+def test_review_after_manual_commit_verifies_the_new_head_once(
+    workflow, launcher, counting_verifier, preverified, monkeypatch,
+):
+    repo, _, runs = workflow
+    monkeypatch.setenv("GDD_FIXTURE_MODE", "passive")
+    frozen = freeze(repo)
+    assert frozen.returncode == 0, frozen.stderr
+    oracle, = outputs(frozen.stdout)
+    (repo / "app.txt").write_bytes(b"review one\n")
+    first_head = commit(repo, "first review candidate")
+    first = stage(repo, "review", launcher, "--wait")
+    assert first.returncode == 0, first.stdout + first.stderr
+    first_evidence, = outputs(first.stdout)
+    assert first_evidence["head_sha"] == first_head
+    assert counting_verifier.read_bytes().splitlines() == [b"run"]
+
+    (repo / "app.txt").write_bytes(b"review two\n")
+    first_state, = runs.glob("*/*/state.json")
+    observation = Path(oracle["path"]).with_suffix(".runs") / f"run-{first_state.parent.name}.json"
+    original = observation.read_bytes()
+    dirty_review = stage(repo, "review", launcher, "--force", "--over-budget")
+    assert dirty_review.returncode == 3
+    assert outputs(dirty_review.stderr)[0]["reasons"] == [{"code": "oracle_requires_commit"}]
+    assert observation.read_bytes() == original
+    second_head = commit(repo, "manually revise the reviewed candidate")
+    if preverified:
+        explicit = invoke(repo, "oracle-verify")
+        assert explicit.returncode == 0, explicit.stdout + explicit.stderr
+        assert outputs(explicit.stdout)[0]["head_sha"] == second_head
+    second = stage(repo, "review", launcher, "--wait", "--over-budget")
+    assert second.returncode == 0, second.stdout + second.stderr
+    current, = outputs(second.stdout)
+    assert (current["status"], current["head_sha"], current["oracle_sha256"]) == (
+        "VERIFIED", second_head, oracle["oracle_sha256"],
+    )
+    assert current["receipt"] != first_evidence["receipt"]
+    assert json.loads(Path(current["receipt"]).read_bytes())["head_sha"] == second_head
+    assert counting_verifier.read_bytes().splitlines() == [b"run", b"run"]
+
+
+def test_explicit_exact_head_verification_allows_review_after_failed_stage(
+    workflow, launcher, counting_verifier, monkeypatch,
+):
+    repo, _, _ = workflow
+    monkeypatch.setenv("GDD_FIXTURE_MODE", "passive")
+    assert freeze(repo).returncode == 0
+    monkeypatch.setenv("GDD_FIXTURE_STAGE_EXIT", "1")
+    assert stage(repo, "implement", launcher).returncode == 0
+    monkeypatch.delenv("GDD_FIXTURE_STAGE_EXIT")
+    (repo / "app.txt").write_bytes(b"manually repaired\n")
+    head = commit(repo, "repair after failed stage")
+
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    evidence, = outputs(checked.stdout)
+    reviewed = stage(repo, "review", launcher, "--wait")
+    assert reviewed.returncode == 0, reviewed.stdout + reviewed.stderr
+    verified, = outputs(reviewed.stdout)
+    assert verified["head_sha"] == head
+    assert verified["receipt"] == evidence["receipt"]
+    assert counting_verifier.read_bytes().splitlines() == [b"run"]
+
+
+def test_explicit_verification_runs_once_and_invalidates_prior_success_at_exact_head(
+    workflow, launcher, counting_verifier, monkeypatch,
+):
+    repo, _, _ = workflow
+    monkeypatch.setenv("GDD_FIXTURE_MODE", "passive")
+    frozen = freeze(repo)
+    assert frozen.returncode == 0, frozen.stderr
+    oracle, = outputs(frozen.stdout)
+    initial = stage(repo, "implement", launcher, "--wait")
+    assert initial.returncode == 0, initial.stdout + initial.stderr
+    (repo / "app.txt").write_bytes(b"author candidate\n")
+    head = commit(repo, "candidate to verify")
+
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    verified, = outputs(checked.stdout)
+    receipt_path = Path(verified["receipt"])
+    assert receipt_path.is_file()
+    assert verified["head_sha"] == head
+    assert verified["commands"][0]["output"] == "invocation 2"
+    assert counting_verifier.read_bytes().splitlines() == [b"run", b"run"]
+
+    monkeypatch.setenv("GDD_FIXTURE_VERIFY_EXIT", "7")
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 3, checked.stdout + checked.stderr
+    failed, = outputs(checked.stdout)
+    assert (failed["status"], failed["head_sha"], failed["oracle_sha256"]) == (
+        "FAILED", head, oracle["oracle_sha256"],
+    )
+    command, = failed["commands"]
+    assert (command["exit_code"], command["output"]) == (7, "invocation 3")
+    assert "receipt" not in failed and not receipt_path.exists()
+    assert counting_verifier.read_bytes().splitlines() == [b"run"] * 3
+    refused = stage(repo, "review", launcher)
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    assert outputs(refused.stderr)[0]["reasons"] == [{"code": "oracle_verification_failed"}]
+    assert counting_verifier.read_bytes().splitlines() == [b"run"] * 4
+
+    # Authors may attempt a fix despite a failed gate; completion still reports the fresh failure.
+    findings = repo / "docs" / "goals" / f"{GOAL}-fixture.md"
+    fix = stage(repo, "fix", launcher, "--wait", "--findings", str(findings))
+    assert fix.returncode == 3, fix.stdout + fix.stderr
+    completed, = outputs(fix.stdout)
+    assert (completed["status"], completed["head_sha"]) == ("FAILED", head)
+    assert completed["commands"][0]["output"] == "invocation 6"
+    assert not receipt_path.exists()
+
+
+def test_silent_nonzero_verifier_is_repeated_failure(workflow, launcher, monkeypatch):
+    repo, _, _ = workflow
+    monkeypatch.setenv("GDD_FIXTURE_MODE", "passive")
+    (repo / "oracle.py").write_bytes(b"raise SystemExit(7)\n")
+    commit(repo, "silent verifier")
+    frozen = freeze(repo, "after", "--scope", "app.txt")
+    assert frozen.returncode == 0, frozen.stderr
+    oracle, = outputs(frozen.stdout)
+    initial = stage(repo, "implement", launcher)
+    assert initial.returncode == 0, initial.stdout + initial.stderr
+    rogue = repo / "rogue.txt"
+    rogue.write_bytes(b"out of scope\n")
+    refused = invoke(repo, "oracle-verify")
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    stop = premise_record(refused, oracle)
+    assert stop["reasons"] == [{"code": "out_of_scope", "paths": ["rogue.txt"]}]
+    attempt, = stop["compared_attempts"]
+    attempt_record = Path(oracle["path"]).with_suffix(".runs") / f"run-{attempt}.json"
+    assert "observation" not in json.loads(attempt_record.read_bytes())
+    rogue.unlink()
+
+    first = invoke(repo, "oracle-verify")
+    assert first.returncode == 3, first.stdout + first.stderr
+    assert outputs(first.stdout)[0]["commands"][0]["output"] == ""
+    second = stage(repo, "implement", launcher, "--wait", "--over-budget")
+    assert second.returncode == 3, second.stdout + second.stderr
+    signal = premise_record(second, oracle)
+    assert signal["status"] == "NONCONVERGENT"
+    reason, = signal["reasons"]
+    assert reason == {"code": "repeated_failure", "signatures": [[
+        shlex.join([sys.executable, "oracle.py", "after", "argument with spaces"]), "",
+        f"nonzero_exit:7:{hashlib.sha256(b'').hexdigest()}",
+    ]]}
+
+
 def test_gate_evidence_stops_repeat_even_with_dispatch_overrides(workflow, launcher, monkeypatch):
     repo, _, runs = workflow
     monkeypatch.setenv("GDD_FIXTURE_MODE", "repeat")
-    assert freeze(repo, "before").returncode == 0
+    frozen = freeze(repo, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    oracle, = outputs(frozen.stdout)
     first = stage(repo, "implement", launcher, "--wait")
     assert first.returncode == 0, first.stdout + first.stderr
     second = stage(repo, "implement", launcher, "--wait", "--force", "--over-budget")
     assert second.returncode == 3, second.stdout + second.stderr
-    refusal, = outputs(second.stderr)
-    assert refusal == {
-        "status": "NONCONVERGENT",
-        "recommended_action": "diagnostic_probe",
-        "hard_gates_bypassed": False,
-        "reasons": [{"code": "repeated_failure", "signatures": [["contract", "app.txt", "wrong-reader"]]}],
-    }
+    refusal = premise_record(second, oracle)
+    assert refusal["status"] == "NONCONVERGENT"
+    assert refusal["reasons"] == [{"code": "repeated_failure", "signatures": [["contract", "app.txt", "wrong-reader"]]}]
     third = stage(repo, "implement", launcher, "--force", "--over-budget")
     assert third.returncode == 3
     assert len(list(runs.glob("*/*/state.json"))) == 2
+
+
+def finding(ident, location, claim, severity="P1"):
+    return {"id": ident, "severity": severity, "location": location, "claim": claim, "fix": None}
+
+
+def gate(counts, exit_code=1, command="pytest tests"):
+    return {"command": command, "exit_code": exit_code, "counts": counts}
 
 
 @pytest.fixture
@@ -274,49 +469,58 @@ def convergence_rounds(workflow, launcher, tmp_path, monkeypatch):
     launches = control.with_suffix(".launches")
     monkeypatch.setenv("GDD_FIXTURE_ROUND", str(control))
 
-    def run(second_failures):
+    def run(second_findings, second_gates):
         frozen = freeze(repo, "after", "--scope", "app.txt", "--scope", "details.txt")
         assert frozen.returncode == 0, frozen.stderr
         oracle, = outputs(frozen.stdout)
         git(repo, "switch", "-c", "fixture")
-        findings = None
-        for name, lines, failures in (
-            ("implement", 4, [("contract", "app.txt", "wrong-reader"), ("contract", "details.txt", "defaults")]),
-            ("fix", 1, second_failures),
+        report = None
+        for name, change, findings, gates in (
+            ("implement", {"lines": 4}, [], []),
+            ("review", {}, [
+                finding("R1", "app.txt:7", "reader cap 17 failed in 0.12s"),
+                finding("R2", "details.txt:1", "wrong defaults"),
+            ], [gate("2 failed, 12 passed in 0.12s"), gate("12 passed", 0, "pytest smoke")]),
+            ("fix", {"lines": 1}, [], []),
+            ("review", {}, second_findings, second_gates),
         ):
-            control.write_text(json.dumps({"lines": lines, "findings": [
-                {"gate": gate, "path": path, "signature": signature, "status": "open"}
-                for gate, path, signature in failures
-            ]}), encoding="utf-8")
-            flags = ("--findings", str(findings)) if findings else ()
+            control.write_text(json.dumps({**change, "findings": findings, "gates": gates}), encoding="utf-8")
+            flags = ("--findings", str(report)) if name == "fix" else ("--over-budget",) if name == "review" else ()
             result = stage(repo, name, launcher, *flags)
             assert result.returncode == 0, result.stdout + result.stderr
             run_dir = Path(launches.read_text(encoding="utf-8").splitlines()[-1])
-            findings = run_dir / "findings.json"
-            head = commit(repo, name)
-            assert git(repo, "diff", "--numstat", base, head, "--", "details.txt") == f"{lines}\t0\tdetails.txt"
+            report = run_dir / "result.json"
+            if change:
+                head = commit(repo, name)
+                assert git(repo, "diff", "--numstat", base, head, "--", "details.txt") == f"{change['lines']}\t0\tdetails.txt"
 
-        assert len(launches.read_text(encoding="utf-8").splitlines()) == 2
-        return oracle, head, findings, launches
+        assert len(launches.read_text(encoding="utf-8").splitlines()) == 4
+        return oracle, head, report, launches
 
     return run
 
 
 def test_shrinking_review_evidence_allows_next_fix(workflow, launcher, convergence_rounds):
     repo, _, _ = workflow
-    oracle, head, findings, launches = convergence_rounds([("contract", "app.txt", "wrong-writer")])
+    oracle, head, findings, launches = convergence_rounds(
+        [finding("R1", "app.txt:7", "reader cap 23 failed in 0.70s")],
+        [gate("1 failed, 12 passed in 0.70s")],
+    )
 
-    launches.with_suffix(".json").write_text('{"lines": 0, "findings": []}', encoding="utf-8")
+    launches.with_suffix(".json").write_text('{"lines": 0, "findings": [], "gates": []}', encoding="utf-8")
     retried = stage(repo, "fix", launcher, "--findings", str(findings))
     assert retried.returncode == 0, retried.stdout + retried.stderr
-    implemented, fixed, next_fix = map(Path, launches.read_text(encoding="utf-8").splitlines())
-    assert len({implemented, fixed, next_fix}) == 3
+    implemented, reviewed, fixed, reinspected, next_fix = map(Path, launches.read_text(encoding="utf-8").splitlines())
+    assert len({implemented, reviewed, fixed, reinspected, next_fix}) == 5
     attempts = Path(oracle["path"]).with_suffix(".runs")
-    first, second = [json.loads((attempts / f"run-{run_dir.name}.json").read_bytes())["observation"]
-                     for run_dir in (implemented, fixed)]
-    assert (first["open_after"], second["open_before"], second["open_after"]) == (2, 2, 1)
+    first, fix, second = [json.loads((attempts / f"run-{run_dir.name}.json").read_bytes())["observation"]
+                          for run_dir in (reviewed, fixed, reinspected)]
+    assert (first["open_after"], fix["open_before"], fix["open_after"], second["open_after"]) == (2, 2, None, 1)
     assert (first["net_loc"], second["net_loc"]) == (4, 1)
-    assert second["failures"] == [["contract", "app.txt", "wrong-writer"]]
+    assert second["failures"] == [
+        ["result:finding", "R1", "P1", "app.txt:7", "reader cap 23 failed in <time>"],
+        ["result:gate", "pytest tests", "1", "1 failed, 12 passed in <time>"],
+    ]
     receipt_path, = attempts.glob(f"verify-{head}-*.json")
     receipt = json.loads(receipt_path.read_bytes())
     assert (receipt["status"], receipt["head_sha"], receipt["oracle_sha256"]) == (
@@ -329,31 +533,68 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     workflow, launcher, convergence_rounds, monkeypatch, capsys,
 ):
     repo, _, _ = workflow
-    # The last three rows each differ from a prior failure on only one coordinate.
+    # Timing alone can vary; near matches differing in a meaningful coordinate do not repeat.
     oracle, head, findings, launches = convergence_rounds([
-        ("contract", "app.txt", "wrong-reader"),
-        ("compatibility", "details.txt", "defaults"),
-        ("contract", "app.txt", "defaults"),
-        ("contract", "details.txt", "default-writer"),
+        finding("R1", "app.txt:7", "reader cap 17 failed in 0.95s"),
+        finding("R3", "details.txt:1", "wrong defaults"),
+        finding("R2", "details.txt:1", "wrong defaults", "P2"),
+        finding("R2", "details.txt:2", "wrong defaults"),
+    ], [
+        gate("2 failed, 12 passed in 0.95s"),
+        gate("2 failed, 12 passed in 0.95s", 2),
+        gate("2 failed, 12 passed in 0.95s", command="pytest other"),
+        gate("2 failed, 12 passed in 0.95s", 0, "pytest smoke"),
     ])
     prior_launches = launches.read_bytes()
+    implemented, reviewed, fixed, reinspected = map(Path, prior_launches.decode().splitlines())
+    attempts = Path(oracle["path"]).with_suffix(".runs")
+    prior_receipt, = attempts.glob(f"verify-{head}-*.json")
+    prior_bytes = prior_receipt.read_bytes()
     refused = stage(repo, "fix", launcher, "--findings", str(findings))
     assert refused.returncode == 3, refused.stdout + refused.stderr
-    assert outputs(refused.stderr) == [{
+    signal = premise_record(refused, oracle)
+    assert head in Path(outputs(refused.stderr)[0]["receipt"]).name
+    repeated = [
+        ["result:finding", "R1", "P1", "app.txt:7", "reader cap 17 failed in <time>"],
+        ["result:gate", "pytest tests", "1", "2 failed, 12 passed in <time>"],
+    ]
+    assert signal == {
+        "schema": "gdd-premise-reopen:v1",
         "status": "NONCONVERGENT",
+        "goal": GOAL,
+        "head_sha": head,
+        "oracle_sha256": oracle["oracle_sha256"],
         "recommended_action": "diagnostic_probe",
         "hard_gates_bypassed": False,
-        "reasons": [{"code": "repeated_failure", "signatures": [["contract", "app.txt", "wrong-reader"]]}],
-    }]
+        "reasons": [{"code": "repeated_failure", "signatures": repeated}],
+        "compared_attempts": [implemented.name, reviewed.name, fixed.name, reinspected.name],
+        "root_cause_matrix": [
+            {"attempt": implemented.name, "stage": "implement", "failures": [],
+             "open_before": None, "open_after": None, "net_loc": 4},
+            {"attempt": reviewed.name, "stage": "review", "failures": [
+                repeated[0], ["result:finding", "R2", "P1", "details.txt:1", "wrong defaults"], repeated[1],
+            ], "open_before": None, "open_after": 2, "net_loc": 4},
+            {"attempt": fixed.name, "stage": "fix", "failures": [],
+             "open_before": 2, "open_after": None, "net_loc": 1},
+            {"attempt": reinspected.name, "stage": "review", "failures": [
+                repeated[0], ["result:finding", "R2", "P1", "details.txt:2", "wrong defaults"],
+                ["result:finding", "R2", "P2", "details.txt:1", "wrong defaults"],
+                ["result:finding", "R3", "P1", "details.txt:1", "wrong defaults"],
+                ["result:gate", "pytest other", "1", "2 failed, 12 passed in <time>"], repeated[1],
+                ["result:gate", "pytest tests", "2", "2 failed, 12 passed in <time>"],
+            ], "open_before": None, "open_after": 4, "net_loc": 1},
+        ],
+    }
     assert launches.read_bytes() == prior_launches
     assert git(repo, "rev-parse", "HEAD") == head
     assert git(repo, "status", "--porcelain") == ""
-    attempt = Path(oracle["path"]).with_suffix(".runs") / f"run-{findings.parent.name}.json"
+    attempt = attempts / f"run-{findings.parent.name}.json"
     stopped = json.loads(attempt.read_bytes())["observation"]
     verified = stopped["verification"]
     assert (verified["status"], verified["head_sha"]) == ("VERIFIED", head)
-    gate, = verified["commands"]
-    assert gate["exit_code"] == 0
+    command, = verified["commands"]
+    assert command["exit_code"] == 0
+    assert prior_receipt.read_bytes() == prior_bytes
 
     # Fetch a real base from the local fixture; only GitHub observations are synthetic.
     git(repo, "remote", "add", "origin", str(repo))
@@ -361,7 +602,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     merge = importlib.import_module("pr-merge-check")
     machine_review = importlib.import_module("machine_review")
     monkeypatch.setattr(sys, "argv", [
-        "pr-merge-check.py", "7", "--repo", str(repo), "--gates-rc", str(gate["exit_code"]),
+        "pr-merge-check.py", "7", "--repo", str(repo), "--gates-rc", str(command["exit_code"]),
         "--verified-head", verified["head_sha"], "--json",
     ])
     comments = []
@@ -388,7 +629,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
 
     monkeypatch.setattr(merge, "sh_raw", github_observations)
     report = findings.read_bytes()
-    open_findings = [row for row in json.loads(report)["findings"] if row["status"] == "open"]
+    open_findings = json.loads(report)["findings"]
     assert len(open_findings) == stopped["open_after"] == 4
     # Hold the same head and report bytes fixed; only the structured findings flag changes.
     for has_findings, exit_code, verdict, reasons in (
@@ -449,9 +690,38 @@ def test_mixed_retry_requires_exact_nonvacuous_challenge_but_cannot_refreeze(wor
         receipt.write_text(json.dumps({"status": "PRESERVED", "base_sha": base, "head_sha": candidate, "cells": cells}), encoding="utf-8")
         result = invoke(repo, "oracle-verify", "--challenge-receipt", str(receipt))
         assert result.returncode == 3
-        codes = {row["code"] for row in outputs(result.stdout)[0]["reasons"]}
+        codes = {row["code"] for row in outputs(result.stderr or result.stdout)[0]["reasons"]}
         assert ("mixed_without_preserved_challenge" in codes) == expected
         assert "frozen_oracle_drift" in codes
+
+
+@pytest.mark.parametrize("completion", [False, True])
+def test_apply_is_a_mixed_retry_at_dispatch_and_completion(
+    workflow, launcher, completion, tmp_path, monkeypatch,
+):
+    repo, head, runs = workflow
+    frozen = freeze(repo, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    oracle, = outputs(frozen.stdout)
+    findings = tmp_path / "findings.json"
+    findings.write_text(json.dumps({"findings": [finding("R1", "app.txt:1", "wrong default")]}), encoding="utf-8")
+    if completion:
+        monkeypatch.setenv("GDD_FIXTURE_MODE", "mixed")
+    else:
+        (repo / "app.txt").write_bytes(b"after\n")
+        with (repo / "oracle.py").open("ab") as handle:
+            handle.write(b"# changed oracle\n")
+        head = commit(repo, "mixed apply inputs")
+    result = stage(repo, "apply", launcher, "--force", "--wait", "--findings", str(findings))
+    assert result.returncode == 3, result.stdout + result.stderr
+    signal = premise_record(result, oracle)
+    assert signal["head_sha"] == head
+    assert [reason["code"] for reason in signal["reasons"]] == [
+        "mixed_without_preserved_challenge", "frozen_oracle_drift",
+    ]
+    states = list(runs.glob("*/*/state.json"))
+    assert len(states) == int(completion)
+    assert signal["compared_attempts"] == [state.parent.name for state in states]
 
 
 def test_growth_floor_and_ratio_are_both_strict(monkeypatch):
@@ -483,3 +753,13 @@ def test_two_fixing_transitions_churn_or_stalled_findings(monkeypatch):
     assert not rules.stop_reasons([first, {**second, "open_after": 1}])
     assert not rules.stop_reasons([first, {**second, "open_after": None}])
     assert rules.refusal(rules.stop_reasons([first, second]))["recommended_action"] == "escalate_role"
+
+    reviews = [{"stage": "review", "failures": [sig]} for sig in (a, b, c)]
+    fix = {"stage": "fix", "open_before": 2, "open_after": 0, "failures": []}
+    assert [reason["code"] for reason in rules.stop_reasons([
+        reviews[0], fix, reviews[1], fix, reviews[2],
+    ])] == ["fixes_not_converging"]
+    assert [reason["code"] for reason in rules.stop_reasons([
+        {**reviews[0], "open_after": 2}, fix, {**reviews[1], "open_after": 2},
+        fix, {**reviews[2], "open_after": 3, "failures": []},
+    ])] == ["fixes_not_converging"]

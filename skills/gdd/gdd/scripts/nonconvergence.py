@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -25,10 +26,16 @@ from repo_identity import normalize_repo
 ORACLE_SCHEMA = "gdd-oracle:v1"
 TIMEOUT = 120
 FIX_STAGES = frozenset({"fix", "apply"})
+INSPECTION_STAGES = frozenset({"review", "simplify"})
 STOP_CODES = frozenset({
     "repeated_failure", "fixes_not_converging", "diff_growth", "out_of_scope",
     "mixed_without_preserved_challenge",
 })
+TIMING = re.compile(
+    r"(?i)\b((?:elapsed|duration(?:_s)?|time|wall(?:_time)?)\s*[:=]\s*"
+    r"|(?:(?:passed|failed|errors?|skipped|deselected|completed|finished|ran)\s+in|took)\s+)"
+    r"\d+(?:\.\d+)?\s*(?:ns|[µu]s|ms|s|seconds?|milliseconds?|minutes?|min)\b"
+)
 
 
 def _sha(data):
@@ -307,7 +314,12 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
     reasons = []
     if len(history) >= 2:
         before, after = history[-2:]
-        repeated = sorted(set(map(tuple, before.get("failures") or ())) & set(map(tuple, after.get("failures") or ())))
+        prior = set(map(tuple, before.get("failures") or ()))
+        if after["stage"] in INSPECTION_STAGES and before["stage"] != after["stage"]:
+            # A fix's green gates do not close findings on behalf of the next reviewer.
+            inspection = next((row for row in reversed(history) if row is not after and row["stage"] == after["stage"]), {})
+            prior.update(map(tuple, inspection.get("failures") or ()))
+        repeated = sorted(prior & set(map(tuple, after.get("failures") or ())))
         if repeated:
             reasons.append({"code": "repeated_failure", "signatures": repeated})
 
@@ -318,7 +330,8 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
     for i, end in zip(fixing, [*fixing[1:], len(history)]):
         before = history[i - 1] if i else {}
         after = history[i]
-        old, new = before.get("failures"), after.get("failures")
+        followup = next((history[j] for j in range(end - 1, i, -1) if history[j]["stage"] in INSPECTION_STAGES), after)
+        old, new = before.get("failures"), followup.get("failures")
         old_set = set(map(tuple, old or ()))
         new_set = set(map(tuple, new or ()))
         additions = (
@@ -328,7 +341,8 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         open_before = after.get("open_before")
         if open_before is None:
             open_before = before.get("open_after")
-        open_after = next((row["open_after"] for row in history[i:end] if row.get("open_after") is not None), None)
+        open_after = next((history[j]["open_after"] for j in range(end - 1, i - 1, -1)
+                           if history[j].get("open_after") is not None), None)
         stalled = (
             open_before is not None and open_after is not None
             and open_after > 0 and open_after >= open_before
@@ -365,6 +379,29 @@ def refusal(reasons):
     }
 
 
+def record_premise_reopen(oracle, stage, comparison, signal):
+    head, dirty, attempts = comparison
+    names = [name for name, _ in attempts]
+    record = {
+        **signal, "schema": "gdd-premise-reopen:v1", "goal": oracle.goal,
+        "head_sha": head, "oracle_sha256": oracle.digest,
+        "compared_attempts": names,
+        "root_cause_matrix": [
+            {
+                "attempt": name, "stage": row["stage"], "failures": row["failures"],
+                "open_before": row["open_before"], "open_after": row["open_after"],
+                "net_loc": row["net_loc"],
+            }
+            for name, row in attempts
+        ],
+    }
+    attempt = names[-1] if names else "undispatched"
+    tree = f"{head}-dirty" if dirty else head
+    path = oracle.attempts / f"premise-reopen-{attempt}-{stage}-{tree}.json"
+    _write_record(path, record, immutable=False)
+    return {**record, "receipt": str(path)}
+
+
 def _changes(oracle, dirty):
     changes = {}
     stats = _git(
@@ -399,13 +436,11 @@ def _scope_matches(path, pattern):
     return PurePosixPath(path).full_match(pattern, case_sensitive=True)
 
 
-def _tree_reasons(oracle, history, stage, challenge, *, completing=False, dirty=None):
-    dirty = git_inventory(oracle.repo) if dirty is None else dirty
-    changed = _changes(oracle, dirty)
+def _tree_reasons(oracle, history, stage, challenge, *, completing, head, dirty, changed):
     drift = _drift(oracle)
     prior = history[:-1] if completing else history
     mixed = (
-        (stage == "fix" or (stage == "implement" and any(row["stage"] == "implement" for row in prior)))
+        (stage in FIX_STAGES or (stage == "implement" and any(row["stage"] == "implement" for row in prior)))
         and bool(set(changed) & oracle.targets.keys())
         and bool(set(changed) - oracle.targets.keys() - oracle.invariants.keys())
     )
@@ -417,7 +452,7 @@ def _tree_reasons(oracle, history, stage, challenge, *, completing=False, dirty=
             or oracle.scope and not any(_scope_matches(name, pattern) for pattern in oracle.scope)
         )],
         mixed=mixed,
-        preserved=mixed and _challenge_preserved(challenge, oracle, _head(oracle.repo), dirty=dirty),
+        preserved=mixed and _challenge_preserved(challenge, oracle, head, dirty=dirty),
     )
     for kind, paths in drift.items():
         code = "frozen_oracle_drift" if kind == "verifier" else "frozen_invariant_drift"
@@ -425,10 +460,8 @@ def _tree_reasons(oracle, history, stage, challenge, *, completing=False, dirty=
     return reasons
 
 
-def verify_tree(oracle):
+def verify_tree(oracle, head, dirty):
     """Execute frozen argv on live results. Only an unchanged clean HEAD can get a receipt."""
-    head = _head(oracle.repo)
-    dirty = git_inventory(oracle.repo)
     commands = []
     drift = _drift(oracle)
     if not drift:
@@ -457,14 +490,40 @@ def verify_tree(oracle):
     }
 
 
+def _verification_path(oracle, head):
+    return oracle.attempts / f"verify-{head}-{oracle.digest}.json"
+
+
+def _verification_record(oracle, head):
+    return {
+        "schema": "gdd-oracle-verification:v1", "status": "VERIFIED", "head_sha": head,
+        "oracle_sha256": oracle.digest, "changed_paths": {}, "tree_stable": True,
+        "commands": [
+            {"kind": kind, "argv": list(argv), "exit_code": 0, "signature": None}
+            for kind, argv in oracle.commands
+        ],
+    }
+
+
+def _cached_verification(oracle, head):
+    path = _verification_path(oracle, head)
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        record = _read_object(path)
+    except ValueError:
+        return None
+    if _json_bytes(record) != _json_bytes(_verification_record(oracle, head)):
+        return None
+    return {**record, "receipt": str(path)}
+
+
 def _save_verification(oracle, evidence):
-    if evidence["status"] != "VERIFIED":
+    if evidence["status"] != "VERIFIED" or "receipt" in evidence:
         return evidence
-    record = {**evidence, "commands": [
-        {key: value for key, value in row.items() if key != "output"} for row in evidence["commands"]
-    ]}
-    path = oracle.attempts / f"verify-{evidence['head_sha']}-{oracle.digest}.json"
-    _write_record(path, record, immutable=True)
+    head = evidence["head_sha"]
+    path = _verification_path(oracle, head)
+    _write_record(path, _verification_record(oracle, head), immutable=False)
     return {**evidence, "receipt": str(path)}
 
 
@@ -500,31 +559,45 @@ def _gate_evidence(run_dir, name):
     return data
 
 
-def _observed_failures(result, evidence, verification):
+def _normalize_diagnostic(text):
+    return TIMING.sub(lambda match: f"{match[1].rstrip()} <time>", " ".join(text.split()))
+
+
+def _observed_failures(result, evidence, verification, *, terminal_ok):
     failures = set()
     gates = result.get("gates", [])
+    failures.update(
+        ("result:finding", row["id"].strip(), row["severity"], row["location"].strip(),
+         _normalize_diagnostic(row["claim"]))
+        for row in result.get("findings", [])
+    )
+    failures.update(
+        ("result:gate", row["command"].strip(), str(row["exit_code"]),
+         _normalize_diagnostic(row["counts"] or ""))
+        for row in gates if row["exit_code"] != 0
+    )
     if evidence:
         failures.update((entry["gate"], entry["path"], entry["signature"]) for entry in evidence["failures"])
     if verification:
         for row in verification["commands"]:
-            if row["signature"] and (row["output"] or row["signature"] != "nonzero_exit"):
-                normalized = " ".join(row["output"].split())
+            if row["signature"]:
+                normalized = _normalize_diagnostic(row.get("output", ""))
                 digest = _sha(normalized.encode("utf-8"))
                 failures.add((shlex.join(row["argv"]), "", f"{row['signature']}:{row['exit_code']}:{digest}"))
-    known_green = (gates or verification and verification["commands"]) and all(
-        gate.get("exit_code") == 0 for gate in gates
-    ) and (not verification or verification["status"] in ("VERIFIED", "PENDING_COMMIT"))
+    known_green = (verification["status"] in ("VERIFIED", "PENDING_COMMIT") if verification else
+                   terminal_ok and result.get("verdict") in ("DONE", "APPROVE"))
     return sorted(failures) if failures or evidence or known_green else None
 
 
-def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False):
-    """Reconcile the last dispatched stage, including detached completion and a later commit."""
+def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False, explicit=False):
+    """Observe dispatch lineage and select one verification for the current worktree."""
+    head = _head(oracle.repo)
     ancestor = gdd_process.run(
-        ["git", "-C", oracle.repo, "merge-base", "--is-ancestor", oracle.base, "HEAD"],
+        ["git", "-C", oracle.repo, "merge-base", "--is-ancestor", oracle.base, head],
         capture_output=True,
     )
     if ancestor.returncode != 0:
-        return None, [{"code": "oracle_missing_or_invalid", "detail": f"frozen head {oracle.base} is not an ancestor of HEAD"}]
+        return None, [{"code": "oracle_missing_or_invalid", "detail": f"frozen head {oracle.base} is not an ancestor of HEAD"}], None
     history = []
     attempts = []
     for recorded_stage, note in ledger_rows(state_file(), repo_name, oracle.goal, exact=True):
@@ -539,70 +612,94 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False):
         record = _read_object(path)
         if record.get("oracle_sha256") != oracle.digest or record.get("stage") != recorded_stage:
             raise ValueError(f"oracle dispatch identity mismatch: {path}")
-        attempts.append((path, record))
-    for path, record in attempts[:-1]:
+        attempts.append((name, path, record))
+    for _, path, record in attempts[:-1]:
         if "observation" not in record:
             raise ValueError(f"unreconciled earlier oracle attempt: {path}")
         history.append(record["observation"])
 
-    verification = None
+    dirty = git_inventory(oracle.repo)
+    changed = _changes(oracle, dirty)
+    old = None
+    terminal_ok = False
+    result, evidence = {}, {}
     if attempts:
-        path, last = attempts[-1]
+        name, path, last = attempts[-1]
         old = last.get("observation")
         run_dir = last["run_dir"]
         state = agent_run.read_state(run_dir)
         observed = agent_run.observed_state(run_dir, state) if state else "unknown"
         if not old and observed not in ("done", "failed", "killed", "stale"):
-            return None, [{"code": "previous_attempt_not_terminal", "run_dir": run_dir}]
+            return None, [{"code": "previous_attempt_not_terminal", "run_dir": run_dir}], None
+        terminal_ok = observed == "done" and type(state.get("exit")) is int and state["exit"] == 0
         if old:
             history.append(old)
-            verification = old.get("verification")
-        refresh = (
-            old and last["stage"] in AUTHORING_STAGES and not git_inventory(oracle.repo)
-            and (not verification or verification["head_sha"] != _head(oracle.repo))
-        )
-        if not old or refresh:
-            result_path = Path(run_dir) / "result.json"
-            result = _read_object(result_path) if state.get("result") == "valid" else {}
-            evidence = _gate_evidence(run_dir, Path(run_dir).name)
-            dirty = git_inventory(oracle.repo)
-            if (not old and observed == "done" and state.get("exit") == 0) or refresh:
-                verification = verify_tree(oracle)
-            observation = {
+        else:
+            result = _read_object(Path(run_dir) / "result.json") if state.get("result") == "valid" else {}
+            evidence = _gate_evidence(run_dir, name)
+            open_after = evidence.get("open_findings")
+            if open_after is None and "findings" in result and (
+                last["stage"] in INSPECTION_STAGES or result["findings"]
+            ):
+                open_after = len(result["findings"])
+            history.append({
                 "stage": last["stage"],
                 "open_before": last["open_before"],
-                "open_after": evidence.get("open_findings") if evidence else (
-                    count_open_json_findings(str(result_path)) if result and last["stage"] in ("review", "simplify") else None
-                ),
-                "failures": _observed_failures(result, evidence, verification),
-                "net_loc": sum(_changes(oracle, dirty).values()),
-                "verification": verification,
-            }
-            # A later commit adds exact-head evidence, not a second attempt or a new baseline.
-            if old:
-                observation = {**old, "verification": verification}
-                history[-1] = observation
-            else:
-                history.append(observation)
-            _write_record(path, {**last, "observation": observation}, immutable=False)
-        if completing and observed == "done" and (type(state.get("exit")) is not int or state["exit"] != 0):
-            return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}]
-        if not completing and not verification and stage not in AUTHORING_STAGES:
-            return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}]
+                "open_after": open_after,
+                "failures": _observed_failures(result, evidence, None, terminal_ok=terminal_ok),
+                "net_loc": sum(changed.values()),
+                "verification": None,
+            })
 
-    stage_for_diff = history[-1]["stage"] if history and stage not in ("fix", "implement") else stage
-    reasons = _tree_reasons(
-        oracle, history, stage_for_diff, challenge,
-        completing=completing or stage_for_diff != stage,
-    )
-    if not reasons and verification:
-        if verification["head_sha"] == _head(oracle.repo) and not git_inventory(oracle.repo):
-            verification = _save_verification(oracle, verification)
-        elif verification["status"] == "VERIFIED":
-            verification = {
-                **verification, "status": "PENDING_COMMIT", "head_sha": None, "commands": [],
-            }
-    return verification, reasons
+    stage_for_diff = history[-1]["stage"] if history and stage not in AUTHORING_STAGES else stage
+
+    def tree_reasons():
+        return _tree_reasons(
+            oracle, history, stage_for_diff, challenge, completing=completing or stage_for_diff != stage,
+            head=head, dirty=dirty, changed=changed,
+        )
+
+    # Explicit verification never consumes cached evidence. Structural refusals take priority.
+    reasons = tree_reasons() if explicit else []
+    verification = None
+    automatic = terminal_ok and (not old or not dirty)
+    if not explicit and not dirty and (automatic or old):
+        verification = _cached_verification(oracle, head)
+    if not verification and not reasons and (explicit or automatic):
+        verification = verify_tree(oracle, head, dirty)
+        if explicit and not dirty and verification["status"] == "FAILED":
+            _verification_path(oracle, head).unlink(missing_ok=True)
+        if not verification["tree_stable"]:
+            head, dirty = _head(oracle.repo), git_inventory(oracle.repo)
+            changed = _changes(oracle, dirty)
+
+    if attempts:
+        # Reverification adds exact-head evidence, not a new attempt or baseline.
+        observation = history[-1]
+        if verification:
+            observation = {**observation, "verification": verification}
+            if not old:
+                observation["failures"] = _observed_failures(result, evidence, verification, terminal_ok=terminal_ok)
+            history[-1] = observation
+        if observation != old and not reasons:
+            _write_record(path, {**last, "observation": observation}, immutable=False)
+        if not verification and not explicit and dirty and old and (prior := old.get("verification")):
+            verification = prior
+            if prior["status"] == "VERIFIED":
+                verification = {
+                    **{key: value for key, value in prior.items() if key != "receipt"},
+                    "status": "PENDING_COMMIT", "head_sha": None, "commands": [],
+                }
+        if (completing and observed == "done" and not terminal_ok) or (
+            not completing and not explicit and not verification and stage not in AUTHORING_STAGES
+        ):
+            return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}], None
+
+    reasons = reasons or tree_reasons()
+    if reasons:
+        compared = [(attempt[0], row) for attempt, row in zip(attempts, history, strict=True)]
+        return verification, reasons, (head, dirty, compared)
+    return _save_verification(oracle, verification) if verification else None, [], None
 
 
 def add_freeze_arguments(parser):
@@ -629,10 +726,15 @@ def run_verify_cli(args):
     oracle = load_oracle(repo_root(args.repo), args.goal)
     if active_runs(str(oracle.repo)):
         raise ValueError(f"cannot verify while a writer is active in {oracle.repo}")
-    _, reasons = reconcile(oracle, normalize_repo(str(oracle.repo)), "fix", args.challenge_receipt)
+    verification, reasons, comparison = reconcile(
+        oracle, normalize_repo(str(oracle.repo)), "fix", args.challenge_receipt, explicit=True,
+    )
     if reasons:
-        print(json.dumps(refusal(reasons)))
+        signal = refusal(reasons)
+        if signal["status"] == "NONCONVERGENT":
+            print(json.dumps(record_premise_reopen(oracle, "oracle-verify", comparison, signal)), file=sys.stderr)
+        else:
+            print(json.dumps(signal))
         return 3
-    verification = _save_verification(oracle, verify_tree(oracle))
     print(json.dumps(verification))
     return 0 if verification["status"] == "VERIFIED" else 3

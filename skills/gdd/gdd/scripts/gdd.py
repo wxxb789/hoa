@@ -219,8 +219,11 @@ def resolve_ref(repo, value):
     return resolved if proc.returncode == 0 and resolved else value
 
 
-def _stage_refusal(reasons):
-    print(json.dumps(nonconvergence.refusal(reasons)), file=sys.stderr)
+def _stage_refusal(reasons, *, oracle=None, stage=None, comparison=None):
+    signal = nonconvergence.refusal(reasons)
+    if signal["status"] == "NONCONVERGENT":
+        signal = nonconvergence.record_premise_reopen(oracle, stage, comparison, signal)
+    print(json.dumps(signal), file=sys.stderr)
     return 3
 
 
@@ -333,13 +336,13 @@ def cmd_stage(args):
             oracle = nonconvergence.stage_oracle(
                 repo, args.goal, goal_file, required=args.require_oracle or bool(args.challenge_receipt),
             )
-            verification, reasons = nonconvergence.reconcile(
+            verification, reasons, comparison = nonconvergence.reconcile(
                 oracle, repo_name, args.stage, args.challenge_receipt,
-            ) if oracle else (None, [])
+            ) if oracle else (None, [], None)
         except (OSError, ValueError) as error:
             return _stage_refusal([{"code": "oracle_missing_or_invalid", "detail": str(error)}])
         if reasons:
-            return _stage_refusal(reasons)
+            return _stage_refusal(reasons, oracle=oracle, stage=args.stage, comparison=comparison)
         if verification and verification["status"] != "VERIFIED" and args.stage not in AUTHORING_STAGES:
             code = "oracle_requires_commit" if verification["status"] == "PENDING_COMMIT" else "oracle_verification_failed"
             return _stage_refusal([{"code": code}])
@@ -610,11 +613,11 @@ def cmd_stage(args):
 def _finish_oracle(oracle, repo_name, stage, challenge_receipt):
     if not oracle:
         return 0
-    verification, reasons = nonconvergence.reconcile(
+    verification, reasons, comparison = nonconvergence.reconcile(
         oracle, repo_name, stage, challenge_receipt, completing=True,
     )
     if reasons:
-        return _stage_refusal(reasons)
+        return _stage_refusal(reasons, oracle=oracle, stage=stage, comparison=comparison)
     if verification:
         print(json.dumps(verification))
     if verification and verification["status"] == "FAILED":

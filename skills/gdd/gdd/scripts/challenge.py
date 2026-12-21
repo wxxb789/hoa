@@ -20,14 +20,21 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
-import sysconfig
 import tempfile
 import tomllib
-import xml.etree.ElementTree as ET
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+
+if __package__:
+    from ._challenge_runner import run_cell
+else:
+    import importlib.util
+
+    _spec = importlib.util.spec_from_file_location("_challenge_runner", Path(__file__).with_name("_challenge_runner.py"))
+    _runner = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_runner)
+    run_cell = _runner.run_cell
 
 
 DEFAULT_TIMEOUT = 60.0
@@ -44,7 +51,6 @@ TEST_DIRS = {"test", "tests", "testing", "spec", "specs", "__tests__"}
 PYTEST_CONFIGS = {"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml"}
 MIXED_CONFIGS = {"pyproject.toml", "tox.ini", "setup.cfg"}
 DEFAULT_PATTERNS = ("test_*.py", "*_test.py")
-OUTPUT_LIMIT = 6000
 
 
 class Refusal(Exception):
@@ -76,11 +82,27 @@ def _commit(repo, ref):
 
 def _snapshot(repo):
     status = _git(repo, "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all")
-    header, _, _ = status.partition(b"\0")
+    rows = iter(status.split(b"\0"))
+    header = next(rows)
     head = header.removeprefix(b"# branch.oid ")
     if head == header or not re.fullmatch(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?", head):
         raise Refusal("caller Git status does not identify a committed HEAD")
-    return head.decode("ascii"), status
+    digests = {}
+    for row in rows:
+        fields = {b"1": 8, b"2": 9, b"u": 10, b"?": 1}.get(row[:1])
+        if fields is None:
+            continue
+        names = [row.split(b" ", fields)[-1]]
+        if row.startswith(b"2 "):
+            names.append(next(rows))
+        for name in names:
+            path = repo / os.fsdecode(name)
+            if path.is_symlink():
+                digests[name] = ("link", os.readlink(path))
+            elif path.is_file():
+                with path.open("rb") as stream:
+                    digests[name] = ("file", hashlib.file_digest(stream, "sha256").digest())
+    return head.decode("ascii"), status, digests
 
 
 def _relative(name):
@@ -161,12 +183,74 @@ def _check_links(root):
     return resolved
 
 
+def _top_level_tests(path):
+    return len(path.parts) > 1 and path.parts[0].casefold() in TEST_DIRS
+
+
 def _is_test(path, patterns):
     return (
-        bool(TEST_DIRS.intersection(part.casefold() for part in path.parts[:-1]))
+        _top_level_tests(path)
         or path.name in {"conftest.py", *PYTEST_CONFIGS}
         or any(fnmatch.fnmatchcase(path.name, pattern) for pattern in patterns)
     )
+
+
+def _module_names(path):
+    parts = path.with_suffix("").parts
+    if path.name == "__init__.py":
+        parts = parts[:-1]
+    # Pytest may prepend a test directory. Do not alias its helpers to stdlib names.
+    short = parts[1:] if path.parts[0] == "src" or (
+        _top_level_tests(path) and len(parts) > 1 and parts[1] not in sys.stdlib_module_names
+    ) else ()
+    for name in (parts, short):
+        if name and all(part.isidentifier() for part in name):
+            yield name
+
+
+def _guard_imports(tree, head, test_paths, changed):
+    """Reject static imports of changed overlay modules from production (including via helpers)."""
+    changed = {path for path in changed if path.suffix == ".py"}
+    if not changed:
+        return
+    modules = {}
+    for path in head.keys() | changed:
+        if path.suffix == ".py":
+            for name in _module_names(path):
+                modules.setdefault(name, set()).add(path)
+    importers = {}
+    for path in head.keys() - changed:
+        if path.suffix != ".py" or not (tree / path).is_file():
+            continue
+        try:
+            source = ast.parse((tree / path).read_bytes(), filename=str(path))
+        except SyntaxError:
+            continue  # This file cannot perform imports; execution evidence still has to pass.
+        packages = [name if path.name == "__init__.py" else name[:-1] for name in _module_names(path)]
+        for node in ast.walk(source):
+            if isinstance(node, ast.Import):
+                names = [tuple(alias.name.split(".")) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                suffix = tuple(node.module.split(".")) if node.module else ()
+                prefixes = ([p[:len(p) + 1 - node.level] + suffix for p in packages if len(p) >= node.level]
+                            if node.level else [suffix])
+                names = [name + (alias.name,) for name in prefixes for alias in node.names]
+            else:
+                continue
+            for name in names:
+                for i in range(1, len(name) + 1):
+                    for imported in modules.get(name[:i], ()):
+                        importers.setdefault(imported, set()).add(path)
+    pending = [(path, path) for path in sorted(changed)]
+    seen = set(changed)
+    while pending:
+        imported, overlay = pending.pop()
+        for path in sorted(importers.get(imported, ())):
+            if path not in test_paths:
+                raise Refusal(f"production Python file {path} imports changed test overlay file {overlay}")
+            if path not in seen:
+                seen.add(path)
+                pending.append((path, overlay))
 
 
 def _command_paths(argv, all_paths):
@@ -185,11 +269,13 @@ def _command_paths(argv, all_paths):
         path = PurePosixPath(*argv[2].split("."))
         if not path.name:
             raise Refusal("test command has no Python module name")
-        paths.update({path.with_suffix(".py"), path / "__init__.py", path / "__main__.py"} & all_paths)
-        paths.update(p / "__init__.py" for p in path.parents if p / "__init__.py" in all_paths)
+        for root in (PurePosixPath("."), PurePosixPath("src")):
+            module = root / path
+            paths.update({module.with_suffix(".py"), module / "__main__.py"} & all_paths)
+            paths.update({p / "__init__.py" for p in (module, *module.parents) if root in p.parents} & all_paths)
     else:
         command = argv[1] if argv[0] == sys.executable and len(argv) > 1 else argv[0]
-        path = PurePosixPath(command)
+        path = PurePosixPath(Path(command).as_posix())
         if path in all_paths:
             paths.add(path)
     return paths
@@ -221,9 +307,9 @@ def _config(path, name):
 def _test_layout(repo, scratch, baseline, head, head_tree, old_cmd, new_cmd, oracle_files):
     all_paths = baseline.keys() | head.keys()
     configs = {path for path in all_paths if path.name in PYTEST_CONFIGS | MIXED_CONFIGS
-               and not TEST_DIRS.intersection(part.casefold() for part in path.parts[:-1])}
+               and not _top_level_tests(path)}
     command_paths = _command_paths(old_cmd, all_paths) | _command_paths(new_cmd, all_paths)
-    explicit = {_relative(path) for path in oracle_files}
+    explicit = set(oracle_files)
     if unknown := explicit - all_paths:
         raise Refusal(f"oracle path is not tracked at base or head: {min(unknown)}")
     config_tree = scratch / "base-config"
@@ -250,6 +336,7 @@ def _test_layout(repo, scratch, baseline, head, head_tree, old_cmd, new_cmd, ora
 
 def _overlay(repo, scratch, baseline, head, head_tree, test_paths, head_links):
     changed = {path for path in test_paths if baseline.get(path) != head.get(path)}
+    _guard_imports(head_tree, head, test_paths, changed)
     overlay, links = head_tree, head_links
     if changed:
         overlay = scratch / "old"
@@ -261,81 +348,11 @@ def _overlay(repo, scratch, baseline, head, head_tree, test_paths, head_links):
         _materialize(repo, dict(sorted(entries.items())), overlay)
         links = _check_links(overlay)
     source_changes = {p for p in (baseline.keys() | head.keys()) - test_paths if baseline.get(p) != head.get(p)}
-    for link, target in links.items():
+    for link, target in head_links.items() | links.items():
         crossed = source_changes if link in test_paths else changed
         if any(p == target or target in p.parents or p in target.parents for p in crossed):
             raise Refusal(f"symbolic link crosses changed test and production files: {link}")
     return overlay
-
-
-# pytest's report object carries the exception type and phase; its terminal text does not.
-PYTEST_PROBE = '''\
-import json
-import os
-from pathlib import Path
-import pytest
-
-collected = []
-executed = []
-assertions = []
-errors = []
-oracle_errors = []
-prohibited = set(json.loads(Path(os.environ["CHALLENGE_PROHIBITED_TESTS"]).read_text(encoding="utf-8")))
-
-def pytest_configure(config):
-    if config.getoption("numprocesses", 0):
-        raise pytest.UsageError("Challenge requires serial pytest execution")
-
-def _inside(path):
-    resolved = path.resolve()
-    root = Path.cwd()
-    return resolved.is_relative_to(root) and resolved.relative_to(root).as_posix() not in prohibited
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_pycollect_makemodule(module_path, parent):
-    if not _inside(module_path):
-        oracle_errors.append("test file is outside the selected revision's test overlay: " + str(module_path))
-        raise pytest.UsageError(oracle_errors[-1])
-
-def pytest_collection_finish(session):
-    collected.extend(item.nodeid for item in session.items)
-    if any(not _inside(item.path) for item in session.items):
-        oracle_errors.append("collection outside the selected revision's test overlay")
-        pytest.exit(oracle_errors[-1])
-
-def pytest_collectreport(report):
-    if report.failed:
-        errors.append("collection: " + report.nodeid)
-
-@pytest.hookimpl(hookwrapper=True, tryfirst=True)
-def pytest_runtest_makereport(item, call):
-    report = (yield).get_result()
-    if report.when == "call" and not report.skipped:
-        executed.append(item.nodeid)
-    if report.failed:
-        if report.when == "call" and call.excinfo and call.excinfo.errisinstance(AssertionError):
-            assertions.append(item.nodeid)
-        else:
-            errors.append(report.when + ": " + item.nodeid)
-
-def pytest_sessionfinish(session):
-    _save()
-
-@pytest.hookimpl(hookwrapper=True, tryfirst=True)
-def pytest_load_initial_conftests(early_config, parser, args):
-    outcome = yield
-    if outcome.excinfo:
-        from _pytest.config import ConftestImportFailure
-        if isinstance(outcome.excinfo[1], ConftestImportFailure):
-            errors.append("collection: " + str(outcome.excinfo[1]))
-            _save()
-
-def _save():
-    Path(os.environ["CHALLENGE_PYTEST_REPORT"]).write_text(json.dumps({
-        "collected": collected, "executed": executed, "assertions": assertions, "errors": errors,
-        "oracle_errors": oracle_errors,
-    }), encoding="utf-8")
-'''
 
 
 def _command(command):
@@ -343,160 +360,44 @@ def _command(command):
     if not argv or not argv[0]:
         raise Refusal("test command is empty")
     executable = Path(argv[0])
-    if executable.name in {"python", "python.exe", "python3", "python3.exe"} and executable == Path(executable.name):
+    if (executable.name in {"python", "python.exe", "python3", "python3.exe"} and executable == Path(executable.name)
+            or executable.is_absolute() and executable.resolve() == Path(sys.executable).resolve()):
         argv[0] = sys.executable
     elif executable.name in {"pytest", "pytest.exe", "py.test"} and executable == Path(executable.name):
         argv = [sys.executable, "-m", "pytest", *argv[1:]]
     return argv
 
 
-def _junit(report):
-    root = ET.parse(report).getroot()
-    if root.tag not in {"testsuite", "testsuites"}:
-        raise Refusal("unsupported JUnit root element")
-    collected, executed, assertions, errors = [], [], [], []
-    failure_excerpt = ""
-    cases = list(root.iter("testcase"))
-    for case in cases:
-        identity = "::".join(case.get(key, "") for key in ("file", "classname", "name"))
-        collected.append(identity)
-        if case.find("skipped") is not None:
-            if case.find("error") is not None or case.find("failure") is not None:
-                errors.append(identity)
-            continue
-        if case.find("error") is not None:
-            errors.append(identity)
-            continue
-        executed.append(identity)
-        for failure in case.findall("failure"):
-            category = failure.get("type", "")
-            message = failure.get("message", "")
-            if category in {"AssertionError", "builtins.AssertionError"} or (
-                    not category and re.match(r"^(?:builtins\.)?AssertionError(?::|$)", message)):
-                assertions.append(identity)
-                if not failure_excerpt:
-                    failure_excerpt = (failure.text or message)[-OUTPUT_LIMIT:]
-            else:
-                errors.append(identity)
-    if len(set(collected)) != len(collected) or any(not case.get("name") for case in cases):
-        raise Refusal("JUnit evidence does not uniquely identify test cases")
-    for suite in (root, *root.iterfind(".//testsuite")):
-        total = suite.get("tests")
-        if total is not None and int(total) != (len(cases) if suite is root else sum(1 for _ in suite.iter("testcase"))):
-            raise Refusal("JUnit total disagrees with the reported test cases")
-    return collected, executed, assertions, errors, failure_excerpt
-
-
-def _environment(home, tree, support, report, isolated_python):
-    keep = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL"}
-    env = {k: v for k, v in os.environ.items() if k.upper() in keep}
-    imports = [support, tree, tree / "src"]
-    if isolated_python:
-        # Add installed dependencies without executing .pth files (including editable installs).
-        sites = {sysconfig.get_path(key) for key in ("purelib", "platlib")}
-        imports.extend(sorted(sites))
-    env.update({
-        "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home), "LOCALAPPDATA": str(home),
-        "XDG_CONFIG_HOME": str(home), "XDG_CACHE_HOME": str(home), "XDG_STATE_HOME": str(home),
-        "TEMP": str(home), "TMP": str(home), "TMPDIR": str(home),
-        "PYTHONPATH": os.pathsep.join(map(str, imports)), "PYTHONNOUSERSITE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0", "PYTHONIOENCODING": "utf-8",
-        "PYTEST_PLUGINS": "_challenge_pytest_probe", "CHALLENGE_PYTEST_REPORT": str(report),
-        "CHALLENGE_PROHIBITED_TESTS": str(support / "prohibited.json"),
-    })
-    return env
-
-
-def _tail(path):
-    with path.open("rb") as stream:
-        stream.seek(max(0, path.stat().st_size - OUTPUT_LIMIT))
-        return stream.read(OUTPUT_LIMIT).decode("utf-8", "replace")
-
-
-def _kill(process, env):
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], env=env,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        process.kill()
-    else:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-
-
-def _run_cell(scratch, seed, command, timeout, fault=None, prohibited=()):
-    observation = {"status": "RUNNER_ERROR", "collected": 0, "executed": 0, "returncode": None, "output": ""}
-    with tempfile.TemporaryDirectory(prefix="cell-", dir=scratch) as temp:
-        area = Path(temp)
-        tree, home, support = area / "repo", area / "home", area / "support"
-        shutil.copytree(seed, tree, symlinks=True)
-        home.mkdir()
-        support.mkdir()
-        (support / "_challenge_pytest_probe.py").write_text(PYTEST_PROBE, encoding="utf-8", newline="\n")
-        (support / "prohibited.json").write_text(json.dumps(prohibited), encoding="utf-8", newline="\n")
-        for name, replacement in (fault or {}).items():
-            if replacement is None:
-                (tree / name).unlink()
-            else:
-                shutil.copyfile(replacement, tree / name)
-        junit, report = area / "junit.xml", area / "pytest.json"
-        argv = [arg.replace("{junit}", str(junit)) for arg in command]
-        if not Path(argv[0]).is_absolute() and Path(argv[0]).parent != Path("."):
-            argv[0] = str(tree / argv[0])
-        isolated = Path(argv[0]).resolve() == Path(sys.executable).resolve()
-        if isolated:
-            argv[1:1] = ["-S", "-P"]
-        env = _environment(home, tree, support, report, isolated)
-        output = area / "output.log"
-        try:
-            with output.open("wb") as stream, subprocess.Popen(
-                argv, cwd=tree, env=env, stdout=stream, stderr=subprocess.STDOUT,
-                start_new_session=os.name != "nt",
-            ) as process:
-                try:
-                    returncode = process.wait(timeout)
-                except subprocess.TimeoutExpired:
-                    _kill(process, env)
-                    return {**observation, "status": "TIMEOUT", "output": _tail(output)}, ([], [])
-                finally:
-                    if os.name != "nt" and process.returncode is not None:
-                        _kill(process, env)
-        except OSError as error:
-            return {**observation, "output": str(error)}, ([], [])
-        observation.update(returncode=returncode, output=_tail(output))
-        try:
-            using_pytest = report.is_file()
-            failure_excerpt = ""
-            if using_pytest:
-                evidence = json.loads(report.read_text(encoding="utf-8"))
-                collected, executed, assertions, errors = (evidence[key] for key in (
-                    "collected", "executed", "assertions", "errors"))
-                if evidence["oracle_errors"]:
-                    raise Refusal(evidence["oracle_errors"][0])
-            elif junit.is_file():
-                collected, executed, assertions, errors, failure_excerpt = _junit(junit)
-            else:
-                raise Refusal("runner produced neither pytest evidence nor {junit} report")
-        except (Refusal, ET.ParseError, OSError, ValueError, KeyError) as error:
-            observation["reason"] = str(error)
-            return observation, ([], [])
-        observation.update(collected=len(collected), executed=len(executed), assertions=len(assertions))
-        if errors:
-            observation.update(status="TEST_ERROR", errors=errors[:10])
-        elif not executed and (not returncode or using_pytest and returncode == 5):
-            observation["status"] = "NO_TESTS"
-        elif executed and returncode == 0 and not assertions:
-            observation["status"] = "PASS"
-        elif executed and returncode == 1 and assertions:
-            observation.update(status="ASSERTION_FAILURE", assertion_cases=assertions[:10],
-                               failure_excerpt=failure_excerpt or observation["output"] or assertions[0])
-        else:
-            observation["reason"] = "runner exit status disagrees with its test evidence"
-        return observation, (collected, executed)
+def _guard_commands(root, *commands):
+    for argv in commands:
+        for index, token in enumerate(argv):
+            # The trusted interpreter may be installed in the caller's virtualenv.
+            if index == 0 and token == sys.executable:
+                continue
+            if re.search(r"(?<![\w.-])\.\.[\\/]", token):
+                raise Refusal("test command uses parent path traversal; use a cell-relative path")
+            # Include assignment values, selectors, path lists and attached short-option values.
+            for match in re.finditer(r"(?<!\w)[A-Za-z]:|(?:(?<![\w./\\-])|(?<=^-\w))[\\/]", token):
+                suffix = token[match.start():].split("::", 1)[0]
+                prefix = suffix[:2] if PureWindowsPath(suffix).drive.endswith(":") else ""
+                fragment = prefix + re.split(r"[=:;,\"'<>|@()\[\]{}?*]", suffix[len(prefix):], maxsplit=1)[0]
+                for value in {suffix, fragment}:
+                    path = Path(value)
+                    if os.name == "nt" and path.drive and not path.root:
+                        raise Refusal("test command uses a drive-relative path; use a cell-relative path")
+                    if os.name == "nt" and path.root and not path.drive:
+                        path = Path(root.drive + value)
+                    if not path.is_absolute():
+                        continue
+                    try:
+                        inside = path.is_relative_to(root) or path.resolve().is_relative_to(root)
+                    except OSError as error:
+                        if getattr(error, "winerror", None) != 123:  # Invalid Windows path syntax in an argv value.
+                            raise
+                        continue
+                    if inside:
+                        raise Refusal("test command uses an absolute path inside the caller checkout; "
+                                      "use a cell-relative path")
 
 
 COMPARE_FLIPS = {
@@ -648,8 +549,8 @@ def _fault_cells(scratch, old_tree, new_tree, old_cmd, new_cmd, timeout, patch, 
             return (observation, ([], [])), (observation, ([], []))
         fault = {name: fault_tree / name if (fault_tree / name).is_file() else None for name in paths}
         return (
-            _run_cell(scratch, old_tree, old_cmd, timeout, fault, prohibited),
-            _run_cell(scratch, new_tree, new_cmd, timeout, fault),
+            run_cell(scratch, old_tree, old_cmd, timeout, fault, prohibited),
+            run_cell(scratch, new_tree, new_cmd, timeout, fault),
         )
 
 
@@ -695,11 +596,18 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
     old_tree = _overlay(repo, scratch, base, head, new_tree, test_paths, head_links)
     prohibited = sorted(str(p) for p in head.keys() - test_paths if base.get(p) != head[p])
     cells = receipt["cells"]
-    old, old_tests = _run_cell(scratch, old_tree, old_cmd, timeout, prohibited=prohibited)
-    new, new_tests = _run_cell(scratch, new_tree, new_cmd, timeout)
+    old, old_tests = run_cell(scratch, old_tree, old_cmd, timeout, prohibited=prohibited)
+    new, new_tests = run_cell(scratch, new_tree, new_cmd, timeout)
     cells.update(clean_old=old, clean_new=new)
     if old["status"] in {"ASSERTION_FAILURE", "TEST_ERROR"}:
-        return "INCONCLUSIVE_CONTRACT_CHANGE", "baseline tests fail against clean head production"
+        base_tree = scratch / "base"
+        _materialize(repo, base, base_tree)
+        _check_links(base_tree)
+        cells["base_old"], _ = run_cell(scratch, base_tree, old_cmd, timeout)
+        if cells["base_old"]["status"] != "PASS":
+            return "INVALID_ORACLE", "baseline verifier must pass on its original base commit"
+        if new["status"] == "PASS":
+            return "INCONCLUSIVE_CONTRACT_CHANGE", "baseline tests fail against clean head production"
     if old["status"] != "PASS" or new["status"] != "PASS":
         return "INVALID_ORACLE", "both clean cells must pass after running at least one test"
 
@@ -733,7 +641,8 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
                 continue
             if new_status == "PASS":
                 cells.update(fault_old=old, fault_new=new)
-                receipt.update(fault_id=trial["fault_id"], fault_patch=patch,
+                receipt.update(repo=str(repo), fault_id=trial["fault_id"], fault_patch=patch,
+                               target_files=sorted(str(path) for path in paths),
                                old_failure_excerpt=old["failure_excerpt"],
                                new_output=new["output"])
                 return "WEAKENED", "a baseline assertion detects a fault that head tests miss"
@@ -755,7 +664,7 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
 def run_challenge(repo, base, head="HEAD", *, old_cmd=DEFAULT_COMMAND, new_cmd=DEFAULT_COMMAND,
                   target_files=(), oracle_files=(), fault_patch=None, timeout=DEFAULT_TIMEOUT,
                   max_faults=DEFAULT_MAX_FAULTS):
-    """Run the clean and fault cells, returning a JSON-ready receipt; never check out into repo."""
+    """Run trusted verifiers in isolated checkouts, not in a hostile-code sandbox."""
     receipt = {"status": "INVALID_ORACLE", "base_sha": None, "head_sha": None, "cells": {}, "faults": []}
     try:
         if not math.isfinite(timeout) or timeout <= 0 or not isinstance(max_faults, int) or max_faults < 1:
@@ -763,15 +672,11 @@ def run_challenge(repo, base, head="HEAD", *, old_cmd=DEFAULT_COMMAND, new_cmd=D
         if fault_patch is not None and target_files:
             raise Refusal("choose either --fault-patch or --target-file")
         old_cmd, new_cmd = _command(old_cmd), _command(new_cmd)
-        receipt.update(old_cmd=old_cmd, new_cmd=new_cmd)
+        oracle_files = sorted({_relative(path) for path in oracle_files})
+        receipt.update(old_cmd=old_cmd, new_cmd=new_cmd, command={"old": old_cmd, "new": new_cmd},
+                       oracle_files=[str(path) for path in oracle_files], timeout=timeout)
         root = Path(_git(Path(repo).resolve(), "rev-parse", "--show-toplevel").decode("utf-8").strip()).resolve()
-        for command in (old_cmd, new_cmd):
-            executable = Path(command[0])
-            if executable.is_absolute() and executable.resolve() != Path(sys.executable).resolve():
-                if executable.resolve().is_relative_to(root):
-                    raise Refusal(f"test executable must not use the caller checkout: {executable}")
-            if any(Path(arg).is_absolute() and Path(arg).resolve().is_relative_to(root) for arg in command[1:]):
-                raise Refusal("test command uses an absolute path inside the caller checkout; use a sandbox-relative path")
+        _guard_commands(root, old_cmd, new_cmd)
         before = _snapshot(root)
         try:
             receipt.update(
@@ -786,7 +691,7 @@ def run_challenge(repo, base, head="HEAD", *, old_cmd=DEFAULT_COMMAND, new_cmd=D
                                             target_files, oracle_files, fault_patch, timeout, max_faults)
         finally:
             if _snapshot(root) != before:
-                raise Refusal("caller Git HEAD or working-tree status changed during Challenge")
+                raise Refusal("caller Git HEAD, working-tree status, or dirty file contents changed during Challenge")
         receipt.update(status=status, reason=reason)
     except (Refusal, OSError, RuntimeError, ValueError, configparser.Error) as error:
         receipt.update(reason=str(error))
@@ -903,7 +808,8 @@ def add_arguments(parser):
     parser.add_argument("--head", default="HEAD", help="head production and test commit (default: HEAD)")
     for arm in ("old", "new"):
         parser.add_argument(f"--{arm}-cmd", default=DEFAULT_COMMAND,
-                            help="POSIX-shlex command; pytest is detected automatically; other runners must "
+                            help="trusted POSIX-shlex command (not a hostile-code sandbox); "
+                                 "pytest is detected automatically; other runners must "
                                  "write JUnit to {junit} (default: python -m pytest -q)")
     parser.add_argument("--oracle-file", action="append", default=[],
                         help="additional tracked oracle or support file to overlay from base; repeatable")

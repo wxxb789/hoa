@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -125,6 +126,8 @@ def test_auto_challenge_finds_and_replays_counterexample(tmp_path, challenge, ca
          "def under_limit(x):\n    return x < 3\n", 0, "PRESERVED", ""),
         (OLD_ORACLE.replace("under_limit", "is_allowed"), CLEAN.replace("under_limit", "is_allowed"),
          "def is_allowed(x):\n    return x < 3\n", 4, "INCONCLUSIVE_CONTRACT_CHANGE", "under_limit"),
+        ("# No tests.\n", CLEAN.replace("under_limit", "is_allowed"),
+         "def is_allowed(x):\n    return x < 3\n", 2, "INVALID_ORACLE", "NO_TESTS"),
         ("# No tests.\n", CLEAN,
          "def under_limit(x):\n    return x < 3\n", 2, "INVALID_ORACLE", ""),
         ("import pytest\n\n@pytest.mark.skip\ndef test_cap():\n    pass\n", CLEAN,
@@ -137,7 +140,7 @@ def test_auto_challenge_finds_and_replays_counterexample(tmp_path, challenge, ca
          CLEAN, "def under_limit(x):\n    return x < 3\n", 2, "INVALID_FAULT", "ValueError"),
         (OLD_ORACLE, CLEAN, "def under_limit(x):\n    while True: pass\n", 2, "INVALID_FAULT", "timeout"),
     ],
-    ids=["preserved", "changed-contract", "zero-tests", "all-skipped", "syntax-error", "runtime-error",
+    ids=["preserved", "changed-contract", "broken-new-oracle", "zero-tests", "all-skipped", "syntax-error", "runtime-error",
          "fault-new-runtime-error", "timeout"],
 )
 def test_cli_truth_table(tmp_path, challenge, capsys, oracle, clean, fault, exit_code, verdict, diagnostic):
@@ -150,8 +153,190 @@ def test_cli_truth_table(tmp_path, challenge, capsys, oracle, clean, fault, exit
     ])
     out = capsys.readouterr().out
     assert result == exit_code, out
-    assert json.loads(out)["status"] == verdict
+    report = json.loads(out)
+    assert report["status"] == verdict
+    if exit_code == 4:
+        assert report["cells"]["base_old"]["status"] == "PASS"
     assert diagnostic.lower() in out.lower()
+
+
+def test_nested_testing_helper_remains_head_production(tmp_path, challenge):
+    repo = tmp_path / "source"
+    init(repo)
+    limits = "src/product/testing/limits.py"
+    write(repo, limits, BEFORE)
+    write(repo, "tests/test_cap.py", OLD_ORACLE.replace("from subject", "from product.testing.limits"))
+    base = commit(repo, "nested product helper")
+    write(repo, limits, CLEAN)
+    head = commit(repo, "equivalent production limits")
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST,
+                                     max_faults=1, target_files=[limits])
+    assert report["status"] == "PRESERVED", report
+
+
+def test_test_helper_name_does_not_match_stdlib_import(tmp_path, challenge):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "subject.py", "import json\n\n" + BEFORE)
+    write(repo, "tests/test_cap.py", OLD_ORACLE)
+    write(repo, "tests/json.py", "value = 'base'\n")
+    base = commit(repo, "stdlib import and same-name test helper")
+    write(repo, "subject.py", "import json\n\n" + CLEAN)
+    write(repo, "tests/json.py", "value = 'head'\n")
+    head = commit(repo, "change only the overlay helper and equivalent subject")
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST, target_files=["subject.py"])
+    assert report["status"] == "PRESERVED", report
+
+
+@pytest.mark.parametrize(("mode", "statement"), [
+    ("pattern", "from product.testing.test_limits import under_limit\n"),
+    ("oracle", "from .testing.limits import under_limit\n"),
+    ("runner", "from .testing import limits\nunder_limit = limits.under_limit\n"),
+    ("transitive", "from bridge import under_limit\n"),
+])
+def test_production_cannot_import_changed_overlay(tmp_path, challenge, mode, statement):
+    repo = tmp_path / "source"
+    init(repo)
+    module = "test_limits" if mode == "pattern" else "limits"
+    limits = f"src/product/testing/{module}.py"
+    write(repo, limits, BEFORE)
+    write(repo, "src/product/service.py", statement)
+    write(repo, "tests/test_cap.py", OLD_ORACLE.replace("from subject", "from product.service"))
+    if mode == "transitive":
+        write(repo, "tests/bridge.py", "from product.testing.limits import under_limit\n")
+    base = commit(repo, "production imports an oracle candidate")
+    write(repo, limits, CLEAN)
+    head = commit(repo, "changed overlay candidate")
+
+    oracle_files = [limits] if mode in {"oracle", "transitive"} else []
+    old_cmd = [sys.executable, "-m", "product.testing.limits"] if mode == "runner" else PYTEST
+    report = challenge.run_challenge(repo, base, head, old_cmd=old_cmd, new_cmd=PYTEST, oracle_files=oracle_files)
+    assert report["status"] == "INVALID_ORACLE", report
+    assert "src/product/service.py imports changed test overlay file " + limits in report["reason"]
+    assert report["cells"] == {}
+
+
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "traversal"])
+def test_junit_option_cannot_write_to_caller_checkout(tmp_path, challenge, monkeypatch, relative):
+    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE)
+    output = repo / "out.xml"
+    monkeypatch.setattr(challenge.tempfile, "tempdir", str(tmp_path))
+    destination = os.path.relpath(output, tmp_path / "challenge" / "cell" / "repo") if relative else output
+    cmd = [sys.executable, "-m", "pytest", f"--junitxml={destination}", "tests"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=cmd)
+    assert report["status"] == "INVALID_ORACLE", report
+    assert ("parent path traversal" if relative else "inside the caller checkout") in report["reason"]
+    assert report["cells"] == {}
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("name", ["tracked.txt", "untracked.txt"])
+def test_caller_dirty_content_changes_are_detected(tmp_path, challenge, name):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "tracked.txt", "original\n")
+    write(repo, "verify.py", "from pathlib import Path\nimport sys\n"
+          f"Path({str(repo / name)!r}).write_text('second dirty contents', encoding='utf-8')\n"
+          "Path(sys.argv[1]).write_text('<testsuite><testcase name=\"case\"/></testsuite>', encoding='utf-8')\n")
+    base = commit(repo, "runner with a stale absolute path")
+    write(repo, name, "first dirty contents")
+    status = git(repo, "status", "--porcelain")
+    cmd = [sys.executable, "verify.py", "{junit}"]
+
+    report = challenge.run_challenge(repo, base, old_cmd=cmd, new_cmd=cmd)
+    assert git(repo, "status", "--porcelain") == status
+    assert (repo / name).read_text(encoding="utf-8") == "second dirty contents"
+    assert report["status"] == "INVALID_ORACLE", report
+    assert "dirty file contents changed" in report["reason"]
+
+
+@pytest.mark.parametrize(("xml", "status", "reason"), [
+    ('<testsuite tests="1" errors="1"><testcase name="case"/></testsuite>', "RUNNER_ERROR", "JUnit errors total"),
+    ('<testsuites failures="1"><testsuite><testcase name="case"/></testsuite></testsuites>',
+     "RUNNER_ERROR", "JUnit failures total"),
+    ('<testsuites skipped="0"><testsuite skipped="1"><testcase name="case"><skipped/></testcase>'
+     '</testsuite></testsuites>', "RUNNER_ERROR", "JUnit skipped total"),
+    ('<testsuites tests="1"><testsuite tests="0"><testcase name="case"/></testsuite></testsuites>',
+     "RUNNER_ERROR", "JUnit tests total"),
+    ('<testsuite tests="1" errors="1"><testcase name="case"><error/></testcase></testsuite>',
+     "RUNNER_ERROR", "exit status disagrees"),
+    ('<testsuite failures="1"><testcase name="case"><failure type="AssertionError"/></testcase></testsuite>',
+     "RUNNER_ERROR", "exit status disagrees"),
+    ('<testsuites tests="2" errors="0" failures="0" skipped="1"><testsuite tests="2">'
+     '<testcase name="pass"/><testsuite tests="1" skipped="1"><testcase name="skip"><skipped/></testcase>'
+     '</testsuite></testsuite></testsuites>', "PASS", ""),
+], ids=["errors-total", "aggregate-failures", "aggregate-skipped", "nested-tests", "zero-exit-error",
+        "zero-exit-assertion", "valid-nested-counts"])
+def test_custom_junit_must_reconcile_report_and_exit(tmp_path, challenge, xml, status, reason):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "verify.py", "from pathlib import Path\nimport sys\n"
+          f"Path(sys.argv[1]).write_text({xml!r}, encoding='utf-8')\n")
+    base = commit(repo, "custom JUnit verifier")
+    cmd = [sys.executable, "verify.py", "{junit}"]
+    report = challenge.run_challenge(repo, base, old_cmd=cmd, new_cmd=cmd)
+    for arm in ("clean_old", "clean_new"):
+        assert report["cells"][arm]["status"] == status, report
+        assert reason in report["cells"][arm].get("reason", "")
+    assert report["status"] == ("INVALID_FAULT" if status == "PASS" else "INVALID_ORACLE")
+
+
+def test_old_verifier_broken_on_base_is_not_contract_change(tmp_path, challenge, capsys):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "subject.py", BEFORE.replace("<=", "<"))
+    write(repo, "tests/test_cap.py", OLD_ORACLE)
+    base = commit(repo, "already broken baseline verifier")
+    write(repo, "subject.py", BEFORE.replace("<= 3", "< 2"))
+    write(repo, "tests/test_cap.py", WEAK_ORACLE)
+    head = commit(repo, "head verifier passes")
+
+    assert challenge.main(["--repo", str(repo), "--base", base, "--head", head,
+                           "--old-cmd", PYTEST, "--new-cmd", PYTEST]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "INVALID_ORACLE"
+    assert {arm: result["status"] for arm, result in report["cells"].items()} == {
+        "clean_old": "ASSERTION_FAILURE", "clean_new": "PASS", "base_old": "ASSERTION_FAILURE",
+    }
+
+
+def test_weakened_receipt_replays_distinct_commands_and_explicit_oracle(tmp_path, challenge, capsys):
+    repo = tmp_path / "source"
+    init(repo)
+    oracle = "tooling/contract.py"
+    write(repo, "subject.py", BEFORE)
+    write(repo, "tests/test_cap.py", "from tooling.contract import check\n\ndef test_cap():\n    check()\n")
+    write(repo, oracle, OLD_ORACLE.replace("def test_cap", "def check"))
+    base = commit(repo, "strong imported oracle helper")
+    write(repo, "subject.py", CLEAN)
+    write(repo, oracle, WEAK_ORACLE.replace("def test_cap", "def check"))
+    head = commit(repo, "weakened imported oracle helper")
+    old = shlex.split(PYTEST)
+    new = [*old[:-1], "tests/test_cap.py::test_cap"]
+    assert challenge.main(["--repo", str(repo), "--base", base, "--head", head, "--oracle-file", oracle,
+                           "--target-file", "subject.py", "--timeout", "15", "--old-cmd", "pytest -q tests",
+                           "--new-cmd", shlex.join(new)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert Path(report["repo"]) == repo.resolve()
+    assert (report["base_sha"], report["head_sha"]) == (base, head)
+    assert report["oracle_files"] == [oracle]
+    assert report["target_files"] == ["subject.py"]
+    assert report["command"] == {"old": old, "new": new}
+    assert report["timeout"] == 15
+    assert all(report[key] for key in ("fault_id", "fault_patch", "old_failure_excerpt", "new_output"))
+
+    patch = write(tmp_path, "replay.diff", report["fault_patch"])
+    assert challenge.main([
+        "--repo", report["repo"], "--base", report["base_sha"], "--head", report["head_sha"],
+        "--old-cmd", shlex.join(report["command"]["old"]), "--new-cmd", shlex.join(report["command"]["new"]),
+        "--timeout", str(report["timeout"]), "--fault-patch", str(patch),
+        *(arg for path in report["oracle_files"] for arg in ("--oracle-file", path)),
+    ]) == 1
+    replay = json.loads(capsys.readouterr().out)
+    assert replay["status"] == "WEAKENED"
+    assert replay["fault_id"] == report["fault_id"]
 
 
 def test_new_only_tests_cannot_supply_old_oracle(tmp_path, challenge):
