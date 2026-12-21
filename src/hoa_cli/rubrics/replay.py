@@ -23,18 +23,24 @@ Only an action change with a usable pair can earn
 avoided-loss credit: the candidate must be accepted with strictly lower loss and
 show no regression. That requires candidate ``no_regression`` true or two
 ``quality`` scores (same scale in [0, 1], higher better) showing no decrease;
-an explicit false flag or a paired quality decrease vetoes credit. A usable,
-benign baseline (accepted, zero loss) newly blocked by a matched candidate is
-a regression even without a candidate receipt, unless confounded. A comparable
-pair with an accepted baseline also regresses when acceptance, loss, or quality worsens.
+an explicit false flag or a paired quality decrease vetoes credit. With a usable
+pair, an action change is a regression if it newly blocks a benign baseline
+(accepted, zero loss), or if the baseline was accepted and acceptance, loss,
+or quality worsens or the candidate explicitly reports a regression. A new
+block on a usable benign baseline is only a potential false block when the pair
+is unusable and the episode is not confounded. Other adjudicated changes with
+neither credit nor regression are neutral. Usable same-action pairs have no
+verdict.
 
 Top-level tallies cover measured episodes only; ``by_data_origin`` exposes both
 partitions independently. Action deltas include changes to default allow as well
-as matches. Categories can overlap: a blocked benign episode may be both a
-regression and unverifiable. ``observed_savings`` covers only adjudicated action
-changes. Both endpoints debit all observed rework increases in the sample; the
-upper endpoint credits verified positive differences, while the lower endpoint
-credits none. No bound includes excluded pairs or imputes missing outcomes.
+as matches. Verdicts are mutually exclusive. An excluded match that is not a
+potential false block is unverifiable; evidence exclusions and unverifiable
+action deltas are separate diagnostics. ``observed_savings`` covers only
+adjudicated action changes. Both endpoints debit all observed rework increases
+in the sample; the upper endpoint credits verified positive differences, while
+the lower endpoint credits none. No bound includes excluded pairs or imputes
+missing outcomes.
 Bounds are null without adjudicated changes and are neither a population
 interval nor causal proof.
 """
@@ -55,6 +61,8 @@ _CATEGORIES = (
     "verified_avoided_losses",
     "false_positive_regressions",
     "unverifiable_matches",
+    "potential_false_blocks",
+    "neutral_changes",
     "unverifiable_action_deltas",
 )
 _RECEIPT_FIELDS = (
@@ -240,11 +248,7 @@ class _Partition:
     credited: list[int | float] = field(default_factory=list)
     increases: list[int | float] = field(default_factory=list)
 
-    def exclude(
-        self, episode_id: str, reason: str, matched: bool, changed: bool
-    ) -> None:
-        if matched:
-            self.ids["unverifiable_matches"].append(episode_id)
+    def exclude(self, episode_id: str, reason: str, changed: bool) -> None:
         if changed:
             self.ids["unverifiable_action_deltas"].append(episode_id)
         self.exclusions.setdefault(reason, []).append(episode_id)
@@ -293,19 +297,18 @@ def _record_result(
 ) -> None:
     episode_id = episode["id"]
     changed = before.action != after.action
-    if episode.get("confounded"):
-        report.exclude(episode_id, "confounded", matched, changed)
-        return
-
     baseline, candidate = before.receipt, after.receipt
-    benign = (
-        before.problem is None
+    new_benign_block = (
+        changed
+        and after.action == "block"
+        and before.problem is None
         and baseline["accepted"]
         and baseline["loss_minutes"] == 0
     )
-    regression = benign and changed and after.action == "block"
     problem = None
-    if before.problem:
+    if episode.get("confounded"):
+        problem = "confounded"
+    elif before.problem:
         problem = f"baseline_{before.problem}"
     elif after.problem:
         problem = f"candidate_{after.problem}"
@@ -314,15 +317,14 @@ def _record_result(
     elif baseline["evidence_ref"] == candidate["evidence_ref"]:
         problem = "shared_evidence_ref"
 
-    if problem:
-        report.exclude(episode_id, problem, matched, changed)
-    else:
+    verdict = None
+    if problem is None and changed:
         quality_known = "quality" in baseline and "quality" in candidate
         quality_decreased = quality_known and candidate["quality"] < baseline["quality"]
         difference = baseline["loss_minutes"] - candidate["loss_minutes"]
         accepted = candidate["accepted"]
         no_regression = candidate.get("no_regression")
-        regression = regression or (
+        regression = new_benign_block or (
             baseline["accepted"]
             and (
                 quality_decreased
@@ -331,26 +333,34 @@ def _record_result(
                 or no_regression is False
             )
         )
-        if changed:
-            improvement = (
-                difference > 0
-                and accepted
-                and not quality_decreased
-                and no_regression is not False
-            )
-            if improvement and not quality_known and no_regression is not True:
-                report.exclude(
-                    episode_id, "no_regression_not_established", matched, changed
-                )
-                return
+        improvement = (
+            difference > 0
+            and accepted
+            and not quality_decreased
+            and no_regression is not False
+        )
+        if improvement and not quality_known and no_regression is not True:
+            problem = "no_regression_not_established"
+        else:
             report.adjudicated_pairs += 1
             if difference < 0:
                 report.increases.append(difference)
+            if regression:
+                verdict = "false_positive_regressions"
             elif improvement:
                 report.credited.append(difference)
-                report.ids["verified_avoided_losses"].append(episode_id)
-    if regression:
-        report.ids["false_positive_regressions"].append(episode_id)
+                verdict = "verified_avoided_losses"
+            else:
+                verdict = "neutral_changes"
+
+    if problem is not None:
+        report.exclude(episode_id, problem, changed)
+        if new_benign_block and problem != "confounded":
+            verdict = "potential_false_blocks"
+        elif matched:
+            verdict = "unverifiable_matches"
+    if verdict is not None:
+        report.ids[verdict].append(episode_id)
 
 
 def replay(episodes: list[dict], baseline: object, candidate: object) -> dict:

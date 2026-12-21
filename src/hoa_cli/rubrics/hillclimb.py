@@ -17,7 +17,13 @@ from hoa_cli.decisions.rubric import (
     stage_from_document,
 )
 from hoa_cli.io import write_jsonl
-from .hillclimb_data import output_paths, read_anchors, read_records, record_step
+from .hillclimb_data import (
+    output_paths,
+    read_anchors,
+    read_records,
+    read_strict_json,
+    record_step,
+)
 from .hillclimb_scoring import (
     OVERLAP_CUTOFF,
     Prediction,
@@ -101,10 +107,14 @@ def evaluate_dataset(
         from .temporal import validate_windows
 
         try:
-            windows = [("train", read_records(temporal_train, labeled=True))]
+            windows = [
+                ("train", read_records(temporal_train, labeled=True, strict=True))
+            ]
             if temporal_dev is not None:
-                windows.append(("dev", read_records(temporal_dev, labeled=True)))
-            rows = read_records(dataset, labeled=True)
+                windows.append(
+                    ("dev", read_records(temporal_dev, labeled=True, strict=True))
+                )
+            rows = read_records(dataset, labeled=True, strict=True)
         except (OSError, ValueError):
             raise ValueError(
                 "invalid temporal-group dataset; no holdout diagnostics disclosed"
@@ -114,10 +124,20 @@ def evaluate_dataset(
         validate_scoring(threshold, beta)
         if max_errors < 0:
             raise ValueError("--max-errors must be non-negative")
-        config = load_stage(rubric, stage, require_axes=True)
         if temporal_train is None:
+            config = load_stage(rubric, stage, require_axes=True)
             rows = read_records(dataset, labeled=True)
-        anchor_rows = read_anchors(rubric, config["anchors"], anchors, check_anchors)
+        else:
+            config = stage_from_document(
+                read_strict_json(rubric), stage, str(rubric), require_axes=True
+            )
+        anchor_rows = read_anchors(
+            rubric,
+            config["anchors"],
+            anchors,
+            check_anchors,
+            strict=temporal_train is not None,
+        )
         if temporal_train is not None and anchor_rows is not None:
             validate_windows(("anchors", anchor_rows), ("holdout", rows))
         resolved = endpoint() if callable(endpoint) else endpoint

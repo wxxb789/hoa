@@ -93,7 +93,14 @@ def temporal_split(
         *(() if dev_out is None else (dev_out,)),
         holdout_out,
     )
-    rows = read_records(source, labeled=True)
+    destinations = set(paths)
+    for path in paths:
+        if path.is_dir():
+            raise ValueError(f"{path}: output is a directory")
+        for parent in path.parents:
+            if parent in destinations:
+                raise ValueError(f"{parent}: output would be a directory for {path}")
+    rows = read_records(source, labeled=True, strict=True)
     timed_rows = sorted(_indexed("dataset", rows), key=lambda item: (item[2], item[0]))
     last_in_group = {group: index for index, (_, group, _, _) in enumerate(timed_rows)}
     cuts = []

@@ -1,7 +1,8 @@
 """Recommend autonomy levels offline from independently verified outcomes.
 
 Each JSONL object has a globally unique nonblank string ``id`` and nonblank string
-``risk_class``, ``scope``, and ``workflow``. The latter three form the group key.
+``risk_class``, ``scope``, and ``workflow``. The latter three form the group key
+and must not have surrounding whitespace.
 Only ``data_origin: "measured"`` rows can contribute. Evidence requires a nonblank
 ``evidence_ref``, ``verified: true``, ``comparable: true``, ``confounded: false``,
 and explicit booleans ``accepted``, ``regression``, and ``reviewed``. A reviewed
@@ -89,6 +90,14 @@ def _nonblank(value: object, location: str) -> str:
     return value
 
 
+def _group_label(value: object, location: str) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError(
+            f"{location} must be a nonblank string without surrounding whitespace"
+        )
+    return value
+
+
 def _level(value: object, key: str) -> int:
     if not isinstance(value, str) or value not in _LEVELS:
         raise ValueError(f"caps.{key} must be one of {', '.join(_LEVELS)}")
@@ -96,7 +105,7 @@ def _level(value: object, key: str) -> int:
 
 
 def _scope(value: object, location: str) -> str:
-    scope = _nonblank(value, location)
+    scope = _group_label(value, location)
     if "\\" in scope or any(
         not part or part != part.strip() or part in {".", ".."}
         for part in scope.split("/")
@@ -294,9 +303,9 @@ def recommend_autonomy(outcomes: list[dict], caps: object) -> dict:
             raise ValueError(f"{location} has duplicate id {identity!r}")
         seen.add(identity)
         group_key = (
-            _nonblank(row.get("risk_class"), f"{location}.risk_class"),
+            _group_label(row.get("risk_class"), f"{location}.risk_class"),
             _scope(row.get("scope"), f"{location}.scope"),
-            _nonblank(row.get("workflow"), f"{location}.workflow"),
+            _group_label(row.get("workflow"), f"{location}.workflow"),
         )
         group = groups.get(group_key)
         if group is None:

@@ -6,9 +6,9 @@ from functools import partial
 from pathlib import Path
 
 from hoa_cli.config import SUPPORTED_APIS, resolve_endpoint
-from hoa_cli.io import read_json, read_jsonl
 
 from .hillclimb import evaluate_dataset, run_step, sample_unlabeled, stratified_split
+from .hillclimb_data import read_strict_json, read_strict_jsonl
 
 
 def _endpoint(args: argparse.Namespace):
@@ -129,9 +129,9 @@ def _discover(args: argparse.Namespace) -> int:
 
     return _emit(
         discover(
-            read_jsonl(args.train),
-            read_jsonl(args.holdout),
-            dev=read_jsonl(args.dev) if args.dev is not None else None,
+            read_strict_jsonl(args.train),
+            read_strict_jsonl(args.holdout),
+            dev=read_strict_jsonl(args.dev) if args.dev is not None else None,
             max_hypotheses=args.max_hypotheses,
             max_examples=args.max_examples,
             min_support=args.min_support,
@@ -145,9 +145,9 @@ def _replay(args: argparse.Namespace) -> int:
 
     return _emit(
         replay(
-            read_jsonl(args.episodes),
-            read_json(args.baseline),
-            read_json(args.candidate),
+            read_strict_jsonl(args.episodes),
+            read_strict_json(args.baseline),
+            read_strict_json(args.candidate),
         )
     )
 
@@ -155,7 +155,11 @@ def _replay(args: argparse.Namespace) -> int:
 def _autonomy(args: argparse.Namespace) -> int:
     from .autonomy import recommend_autonomy
 
-    return _emit(recommend_autonomy(read_jsonl(args.outcomes), read_json(args.caps)))
+    return _emit(
+        recommend_autonomy(
+            read_strict_jsonl(args.outcomes), read_strict_json(args.caps)
+        )
+    )
 
 
 def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
@@ -223,7 +227,11 @@ def _scratch_flag(parser: argparse.ArgumentParser) -> None:
 
 def _offline_commands(commands: argparse._SubParsersAction) -> None:
     discovery = commands.add_parser(
-        "discover", help="test residual hypotheses on later, disjoint groups"
+        "discover",
+        help="test residual and out-of-distribution (OOD) hypotheses on later, disjoint groups",
+        description="Find training hypotheses about residual errors and, separately, "
+        "out-of-distribution (OOD) samples, including correctly classified samples. "
+        "Test both on later, disjoint groups.",
     )
     discovery.add_argument(
         "--train",
@@ -240,7 +248,12 @@ def _offline_commands(commands: argparse._SubParsersAction) -> None:
         required=True,
         help="future evaluated JSONL; only aggregate validation is shown",
     )
-    discovery.add_argument("--max-hypotheses", type=int, default=12)
+    discovery.add_argument(
+        "--max-hypotheses",
+        type=int,
+        default=12,
+        help="maximum number of training hypotheses to test per target, residual and OOD (default: %(default)s)",
+    )
     discovery.add_argument("--max-examples", type=int, default=3)
     discovery.add_argument(
         "--min-support",

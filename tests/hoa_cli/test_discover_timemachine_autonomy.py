@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from itertools import combinations
 
 import pytest
 
@@ -46,6 +47,36 @@ def row(item, day, *, group=None, expected=False, **fields):
         "timestamp": f"2026-01-{day:02d}T00:00:00Z",
         **fields,
     }
+
+
+def duplicate_key_file(path, value, key, first, *, following=()):
+    key_token = f"{json.dumps(key)}:"
+    payload = json.dumps(value).replace(
+        key_token, f"{key_token} {json.dumps(first)}, {key_token}", 1
+    )
+    path.write_text(
+        "\n" + payload + "\n" + "".join(json.dumps(item) + "\n" for item in following),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_temporal_split_rejects_duplicate_keys_without_changing_default_split(
+    cli, tmp_path
+):
+    source = duplicate_key_file(
+        tmp_path / "source.jsonl",
+        row("a", 1),
+        "group_id",
+        "shadow",
+        following=[row("b", 2)],
+    )
+    paths = {f"{name}_out": tmp_path / f"{name}.jsonl" for name in ("train", "holdout")}
+    err = cli("split", strategy="temporal-group", input=source, status=2, **paths)
+    assert "duplicate" in err and "group_id" in err and "source.jsonl:2" in err
+    assert not any(path.exists() for path in paths.values())
+
+    assert cli("split", input=source, **paths) == {"train_count": 1, "holdout_count": 1}
 
 
 def test_temporal_group_split_uses_legal_cuts_and_is_order_independent(cli, tmp_path):
@@ -139,6 +170,31 @@ def test_temporal_split_does_not_replace_outputs_when_a_window_cannot_be_seriali
     assert holdout.read_bytes() == b"old holdout\n"
 
 
+@pytest.mark.parametrize("existing", [True, False], ids=["directory", "nested-output"])
+def test_temporal_split_rejects_directory_output_before_writing_other_windows(
+    cli, tmp_path, existing
+):
+    train = tmp_path / "train.jsonl"
+    train.write_bytes(b"old train\n")
+    holdout = tmp_path / "holdout-target"
+    if existing:
+        holdout.mkdir()
+    dev = (tmp_path if existing else holdout) / "not-staged" / "dev.jsonl"
+    err = cli(
+        "split",
+        strategy="temporal-group",
+        input=[row("past", 1), row("middle", 2), row("future", 3)],
+        train_out=train,
+        dev_out=dev,
+        holdout_out=holdout,
+        dev_ratio=0.25,
+        status=2,
+    )
+    assert "directory" in err and holdout.name in err
+    assert train.read_bytes() == b"old train\n"
+    assert holdout.is_dir() is existing and not dev.parent.exists()
+
+
 @pytest.mark.parametrize(
     "holdout",
     [
@@ -165,6 +221,49 @@ def test_blind_holdout_rejects_group_and_future_leaks_before_scoring(
     )
     assert not attempts
     assert "no holdout diagnostics disclosed" in err and "private-row" not in err
+
+
+@pytest.mark.parametrize(
+    "source", ["train", "dev", "dataset", "anchors", "anchors_jsonl", "rubric"]
+)
+def test_blind_temporal_eval_rejects_duplicate_evidence_before_scoring(
+    cli, tmp_path, monkeypatch, rubric, source
+):
+    attempts = []
+    monkeypatch.setattr(hillclimb_commands, "_endpoint", attempts.append)
+    args = {
+        "train": [row("early", 2)],
+        "dev": [row("middle", 7)],
+        "dataset": [row("future", 9)],
+        "rubric": rubric,
+    }
+    flag = "anchors" if source == "anchors_jsonl" else source
+    if flag in ("train", "dev", "dataset"):
+        args[flag] = duplicate_key_file(
+            tmp_path / f"{flag}.jsonl", args[flag][0], "group_id", "private-group"
+        )
+    else:
+        anchors = [row("anchor-negative", 1), row("anchor-positive", 1, expected=True)]
+        if source == "anchors_jsonl":
+            args[flag] = duplicate_key_file(
+                tmp_path / "anchors.jsonl",
+                anchors[0],
+                "group_id",
+                "private-group",
+                following=anchors[1:],
+            )
+        else:
+            value = (
+                {"anchors": anchors}
+                if flag == "anchors"
+                else {**rubric, "anchors": anchors}
+            )
+            args[flag] = duplicate_key_file(
+                tmp_path / f"{flag}.json", value, "group_id", "private-group"
+            )
+    err = cli("eval-holdout", strategy="temporal-group", status=2, **args)
+    assert not attempts
+    assert "no holdout diagnostics disclosed" in err and "private-group" not in err
 
 
 @pytest.fixture
@@ -290,11 +389,98 @@ def evaluated_window(prefix, day, *, drift=False):
     ]
 
 
-def hypothesis(report, feature, value):
+def hypothesis(report, feature, value, *, target="hypotheses"):
     return next(
         h
-        for h in report["hypotheses"]
+        for h in report[target]
         if h["predicate"] == {"feature": feature, "value": value}
+    )
+
+
+@pytest.mark.parametrize("window", ["train", "dev", "holdout"])
+def test_discover_rejects_duplicate_keys_in_any_window(cli, tmp_path, window):
+    windows = {
+        name: [row(name, day, predicted=False)]
+        for day, name in enumerate(("train", "dev", "holdout"), 1)
+    }
+    windows[window] = duplicate_key_file(
+        tmp_path / f"{window}.jsonl", windows[window][0], "predicted", True
+    )
+    err = cli("discover", status=2, **windows)
+    assert "duplicate" in err and "predicted" in err and f"{window}.jsonl:2" in err
+
+
+@pytest.mark.parametrize("future", ["stable", "one_group", "no_enrichment"])
+def test_discover_mines_ood_clusters_without_any_classification_errors(cli, future):
+    def window(prefix, day):
+        return [
+            row(
+                f"{prefix}-ood-a",
+                day,
+                predicted=False,
+                ood=True,
+                files=["data/a.json"],
+                text="Schema variant",
+            ),
+            row(
+                f"{prefix}-ood-b",
+                day,
+                expected=True,
+                predicted=True,
+                ood=True,
+                files=["data/b.json"],
+                text="Schema alternate",
+            ),
+            row(
+                f"{prefix}-control",
+                day,
+                predicted=False,
+                ood=False,
+                files=["data/c.json"],
+                text="Schema standard",
+            ),
+            row(
+                f"{prefix}-other",
+                day,
+                predicted=False,
+                files=["main.py"],
+                text="Routine edit",
+            ),
+        ]
+
+    train, dev, holdout = [
+        window(prefix, day) for day, prefix in enumerate(("train", "dev", "future"), 1)
+    ]
+    if future == "one_group":
+        holdout[1]["group_id"] = holdout[0]["group_id"]
+    elif future == "no_enrichment":
+        holdout[0]["ood"] = holdout[1]["ood"] = False
+        holdout[-1]["ood"] = True
+    report = cli("discover", train=train, dev=dev, holdout=holdout, max_hypotheses=2)
+
+    assert not report["hypotheses"]
+    for residuals in report["residuals"].values():
+        assert residuals["errors"] == residuals["ood_error"] == 0
+    for feature, value in (("file_extension", ".json"), ("text_token", "schema")):
+        signal = hypothesis(report, feature, value, target="ood_hypotheses")
+        assert [item["id"] for item in signal["examples"]] == [
+            "train-ood-a",
+            "train-ood-b",
+        ]
+        assert [item["id"] for item in signal["counterexamples"]] == ["train-control"]
+        assert signal["windows"]["dev"]["matched_ood_groups"] == 2
+        later = signal["windows"]["holdout"]
+        assert (
+            signal["status"],
+            later["matched_ood"],
+            later["matched_ood_groups"],
+        ) == {
+            "stable": ("supported", 2, 2),
+            "one_group": ("unsupported", 2, 1),
+            "no_enrichment": ("overfitted", 0, 0),
+        }[future]
+    assert "future-ood" not in json.dumps(report) and "dev-ood" not in json.dumps(
+        report
     )
 
 
@@ -382,13 +568,17 @@ def test_discover_does_not_count_repeat_errors_from_one_group_as_independent_sup
 
 def test_discover_new_future_features_cannot_change_training_candidate_selection(cli):
     train, holdout = evaluated_window("train", 1), evaluated_window("future", 3)
-    before = cli("discover", train=train, holdout=holdout, max_hypotheses=3)
+    before = cli("discover", train=train, holdout=holdout, max_hypotheses=1)
     for record in holdout[:2]:
         record.update(surface="future-only", retry_count=12)
-    after = cli("discover", train=train, holdout=holdout, max_hypotheses=3)
-    assert [(h["predicate"], h["examples"]) for h in before["hypotheses"]] == [
-        (h["predicate"], h["examples"]) for h in after["hypotheses"]
-    ]
+    after = cli("discover", train=train, holdout=holdout, max_hypotheses=1)
+    for target in ("hypotheses", "ood_hypotheses"):
+        (prior,) = before[target]
+        (later,) = after[target]
+        assert (prior["predicate"], prior["examples"]) == (
+            later["predicate"],
+            later["examples"],
+        )
     assert (
         hypothesis(after, "surface", "parser")["windows"]["holdout"]["matched_errors"]
         == 0
@@ -436,9 +626,16 @@ def test_replay_distinguishes_verified_avoidance_benign_regressions_and_unknown_
     episodes = [
         episode("verified"),
         episode("unverified", baseline_outcome=None),
-        episode("same-action", score=0.99),
-        episode("confounded", confounded=True),
-        episode("benign", loss=0, candidate_outcome=None),
+        episode("same-action", score=0.99, loss=0),
+        episode("confounded", loss=0, confounded=True),
+        episode("benign-missing", loss=0, candidate_outcome=None),
+        episode(
+            "benign-paired",
+            loss=0,
+            candidate_outcome=receipt(
+                candidate, "benign-paired/after", "block", True, 0, no_regression=True
+            ),
+        ),
         episode(
             "wrong-policy",
             candidate_outcome=receipt(
@@ -486,13 +683,29 @@ def test_replay_distinguishes_verified_avoidance_benign_regressions_and_unknown_
         episode("score-below-threshold", score=0.2),
     ]
     report = cli("replay", episodes=episodes, baseline=baseline, candidate=candidate)
-    assert report["surface_matches"] == 11
+    assert report["surface_matches"] == 12
+    assert "same-action" in report["surface_matches_episode_ids"]
+    assert "same-action" not in report["action_deltas_episode_ids"]
     assert report["verified_avoided_losses"] == 1
     assert report["verified_avoided_losses_episode_ids"] == ["verified"]
-    assert report["false_positive_regressions_episode_ids"] == ["benign"]
+    assert report["false_positive_regressions_episode_ids"] == ["benign-paired"]
+    assert report["potential_false_blocks_episode_ids"] == ["benign-missing"]
+    assert report["neutral_changes_episode_ids"] == ["lower-quality", "not-accepted"]
     assert {"unverified", "confounded", "wrong-policy", "no-quality-proof"}.issubset(
         report["unverifiable_matches_episode_ids"]
     )
+    assert "benign-missing" in report["unverifiable_action_deltas_episode_ids"]
+    verdicts = (
+        "verified_avoided_losses",
+        "false_positive_regressions",
+        "unverifiable_matches",
+        "potential_false_blocks",
+        "neutral_changes",
+    )
+    for partition in report["by_data_origin"].values():
+        ids = [set(partition[f"{verdict}_episode_ids"]) for verdict in verdicts]
+        assert "same-action" not in set().union(*ids)
+        assert all(not (left & right) for left, right in combinations(ids, 2))
     assert report["by_data_origin"]["synthetic"][
         "verified_avoided_losses_episode_ids"
     ] == ["synthetic"]
@@ -547,6 +760,42 @@ def test_replay_debits_regressions_when_threshold_stops_a_rule_from_firing(cli):
     assert report["observed_savings"]["bounds_minutes"] == {"lower": -6, "upper": -6}
 
 
+@pytest.mark.parametrize(
+    "flag,key,first",
+    [
+        ("episodes", "verified", False),
+        ("episodes", "confounded", True),
+        ("baseline", "surface", "shadow"),
+        ("candidate", "threshold", 0.95),
+    ],
+)
+def test_replay_rejects_duplicate_json_keys_in_policies_and_receipts(
+    cli, tmp_path, flag, key, first
+):
+    episode = {
+        "id": "example",
+        "features": {"surface": "formatting", "score": 0.8},
+        "data_origin": "measured",
+        "confounded": False,
+        "candidate_outcome": {"verified": True},
+    }
+    args = {
+        "episodes": [episode],
+        "baseline": {"action": "allow", "match": {"surface": "formatting"}},
+        "candidate": {"action": "review", "threshold": 0.5},
+    }
+    if flag == "episodes":
+        args[flag] = duplicate_key_file(
+            tmp_path / "episodes.jsonl", episode, key, first
+        )
+    else:
+        args[flag] = duplicate_key_file(
+            tmp_path / f"{flag}.json", args[flag], key, first
+        )
+    err = cli("replay", status=2, **args)
+    assert "duplicate" in err and key in err and args[flag].name in err
+
+
 def outcome(item, **fields):
     return {
         "id": str(item),
@@ -574,6 +823,36 @@ def caps(**fields):
         "hard_gate_protected_scopes": [],
         **fields,
     }
+
+
+@pytest.mark.parametrize(
+    "flag,key,first",
+    [
+        ("outcomes", "verified", False),
+        ("outcomes", "confounded", True),
+        ("caps", "max_autonomy_level", "advisory_only"),
+    ],
+)
+def test_autonomy_rejects_duplicate_keys_in_outcomes_and_owner_caps(
+    cli, tmp_path, flag, key, first
+):
+    rows = [outcome(n) for n in range(3)]
+    args = {"outcomes": rows, "caps": caps()}
+    if flag == "outcomes":
+        args[flag] = duplicate_key_file(
+            tmp_path / "outcomes.jsonl", rows[0], key, first, following=rows[1:]
+        )
+    else:
+        args[flag] = duplicate_key_file(tmp_path / "caps.json", caps(), key, first)
+    err = cli("autonomy", status=2, **args)
+    assert "duplicate" in err and key in err and args[flag].name in err
+
+
+@pytest.mark.parametrize("key", ["risk_class", "scope", "workflow"])
+@pytest.mark.parametrize("value", [" padded", "padded\t"])
+def test_autonomy_rejects_surrounding_whitespace_in_group_keys(cli, key, value):
+    err = cli("autonomy", outcomes=[outcome(0, **{key: value})], caps=caps(), status=2)
+    assert f"row 1.{key}" in err and "surrounding whitespace" in err
 
 
 def test_autonomy_respects_owner_caps_and_protected_scope_hierarchy(cli):
