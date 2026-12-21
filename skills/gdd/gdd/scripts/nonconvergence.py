@@ -1,0 +1,638 @@
+"""Frozen stage oracles and deterministic stop rules for GDD."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import ntpath
+import os
+import re
+import shlex
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+import agent_run
+import gdd_process
+from gdd_commit import git_inventory
+from gdd_launch import active_runs, resolve_lineage_dir
+from gdd_plan import dispatch_run_name, ledger_rows, run_state_for, state_file
+from gdd_stage import AUTHORING_STAGES, _validate_repo_relative_pattern, goal_requires_oracle
+from gdd_wave2 import count_open_json_findings
+from repo_identity import normalize_repo
+
+ORACLE_SCHEMA = "gdd-oracle:v1"
+TIMEOUT = 120
+FIX_STAGES = frozenset({"fix", "apply"})
+STOP_CODES = frozenset({
+    "repeated_failure", "fixes_not_converging", "diff_growth", "out_of_scope",
+    "mixed_without_preserved_challenge",
+})
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _json_bytes(value):
+    return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+
+def _read_object(path, *, raw=None):
+    try:
+        data = json.loads(path.read_bytes() if raw is None else raw)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"expected a JSON object: {path}")
+    return data
+
+
+def _write_record(path, value, *, immutable):
+    data = _json_bytes(value)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
+        temporary = Path(scratch) / "record.json"
+        temporary.write_bytes(data)
+        if immutable:
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                if path.is_symlink() or path.read_bytes() != data:
+                    raise ValueError(f"immutable record already exists: {path}") from None
+        else:
+            temporary.replace(path)
+
+
+def _git(repo, *argv):
+    return gdd_process.run(
+        ["git", "-C", str(repo), *argv], capture_output=True, check=True
+    ).stdout
+
+
+def repo_root(repo):
+    return Path(os.fsdecode(_git(repo, "rev-parse", "--show-toplevel").strip())).resolve()
+
+
+def _head(repo):
+    return _git(repo, "rev-parse", "HEAD^{commit}").decode("ascii").strip()
+
+
+def _segment(name):
+    if (
+        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name)
+        or name.endswith(".")
+        or ntpath.isreserved(name)
+    ):
+        raise ValueError(f"invalid portable state name: {name!r}")
+    return name
+
+
+def _oracle_path(repo, goal, *, require_safe=True):
+    key = _sha(os.fsencode(os.path.normcase(repo)))
+    state = Path(state_file()).expanduser().resolve().parent
+    folder = (state / key / "oracles").resolve()
+    path = folder / f"{_segment(goal)}.json"
+    if require_safe and (not folder.is_relative_to(state) or path.resolve().is_relative_to(repo) or path.is_symlink()):
+        raise ValueError(f"oracle state must be outside the worktree and not a symlink: {path}")
+    return path
+
+
+def _path(repo, name):
+    if not isinstance(name, str) or "\\" in name or ":" in name:
+        raise ValueError(f"expected a portable repo-relative file path: {name!r}")
+    _validate_repo_relative_pattern(name, label="oracle path")
+    path = repo / name
+    if (
+        path.relative_to(repo).as_posix() != name
+        or path.resolve() != path
+        or path.relative_to(repo).parts[0] == ".git"
+        or not path.is_file()
+    ):
+        raise ValueError(f"oracle path must name a regular repo file without symlinks: {name!r}")
+    return path
+
+
+def _paths(repo, names):
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError("oracle paths must be a list of file paths")
+    return {name: _file_hash(repo, name) for name in sorted(set(names))}
+
+
+def _file_hash(repo, name):
+    with _path(repo, name).open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _argv(value):
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(token, str) and "\0" not in token for token in value)
+        or not value[0].strip()
+    ):
+        raise ValueError(f"expected a non-empty command argv array: {value!r}")
+    return value
+
+
+def _scope(patterns):
+    if not isinstance(patterns, (list, tuple)) or not all(isinstance(p, str) for p in patterns):
+        raise ValueError("scope must be a list of repo-relative globs")
+    for pattern in patterns:
+        _validate_repo_relative_pattern(pattern, label="scope pattern")
+        if "\\" in pattern or ":" in pattern:
+            raise ValueError(f"scope patterns must use portable relative paths: {pattern!r}")
+    return tuple(sorted(set(patterns)))
+
+
+def _other_checkout(name, repo):
+    state, _ = run_state_for(name)
+    return isinstance(state.get("cwd"), str) and Path(state["cwd"]).resolve() != repo
+
+
+@dataclass(frozen=True)
+class Oracle:
+    repo: Path
+    goal: str
+    path: Path
+    digest: str
+    base: str
+    targets: dict[str, str]
+    invariants: dict[str, str]
+    commands: tuple[tuple, ...]
+    scope: tuple[str, ...]
+    out_of_scope: tuple[str, ...]
+
+    @property
+    def attempts(self):
+        path = self.path.with_suffix(".runs")
+        if path.is_symlink() or path.resolve().is_relative_to(self.repo):
+            raise ValueError(f"attempt state must be outside the worktree and not a symlink: {path}")
+        return path
+
+
+def stage_oracle(repo, goal, goal_file, *, required):
+    repo = Path(repo)
+    if required or goal_requires_oracle(goal_file):
+        return load_oracle(repo, goal)
+    try:
+        path = _oracle_path(repo, goal, require_safe=False)
+    except ValueError:
+        return None
+    attempts = path.with_suffix(".runs")
+    if path.exists() or path.is_symlink() or attempts.exists() or attempts.is_symlink():
+        return load_oracle(repo, goal)
+    return None
+
+
+def load_oracle(repo, goal):
+    path = _oracle_path(repo, goal)
+    if not path.exists():
+        raise ValueError(f"oracle freeze required before authoring: run oracle-freeze for {goal} ({path})")
+    raw = path.read_bytes()
+    data = _read_object(path, raw=raw)
+    if data.get("schema") != ORACLE_SCHEMA or data.get("repo") != str(repo) or data.get("goal") != goal:
+        raise ValueError(f"oracle identity mismatch: {path}")
+    targets, invariants = data.get("targets"), data.get("invariants")
+    if not targets or not all(
+        isinstance(paths, dict) and all(
+            isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) for digest in paths.values()
+        ) for paths in (targets, invariants)
+    ):
+        raise ValueError(f"invalid oracle path hashes: {path}")
+    base = data.get("frozen_head")
+    if not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
+        raise ValueError(f"invalid frozen head: {path}")
+    if not isinstance(data.get("invariant_commands"), list):
+        raise ValueError(f"invalid invariant commands: {path}")
+    commands = (("oracle", tuple(_argv(data.get("verifier")))),) + tuple(
+        ("invariant", tuple(_argv(argv))) for argv in data["invariant_commands"]
+    )
+    return Oracle(
+        repo, goal, path, _sha(raw), base, targets, invariants, commands,
+        _scope(data.get("scope")), _scope(data.get("out_of_scope")),
+    )
+
+
+def freeze_oracle(repo, goal, verifier, targets, *, manifest=None, scope=(), out_of_scope=()):
+    path = _oracle_path(repo, goal)
+    if active_runs(str(repo)):
+        raise ValueError(f"cannot freeze an oracle while a writer is active in {repo}")
+    if any(
+        stage == "implement" and (name := dispatch_run_name(note)) and not _other_checkout(name, repo)
+        for stage, note in ledger_rows(state_file(), normalize_repo(str(repo)), goal, exact=True)
+    ) and not path.is_file():
+        raise ValueError(f"cannot freeze oracle after implementation was dispatched for {goal}")
+    if not targets:
+        raise ValueError("at least one frozen verifier target is required")
+    if manifest is not None and set(manifest) - {"paths", "commands"}:
+        raise ValueError("invariant manifest accepts only paths and commands")
+    manifest = manifest or {}
+    commands = manifest.get("commands", [])
+    if not isinstance(commands, list):
+        raise ValueError("invariant commands must be a list of argv arrays")
+    head = _head(repo)
+    target_hashes = _paths(repo, targets)
+    invariant_hashes = _paths(repo, manifest.get("paths", []))
+    protected = target_hashes.keys() | invariant_hashes.keys()
+    blobs = _git(repo, "ls-tree", "-rz", head, "--", *sorted(protected))
+    tracked = {
+        os.fsdecode(row.split(b"\t", 1)[1]) for row in blobs.split(b"\0")
+        if row.startswith((b"100644 blob ", b"100755 blob "))
+    }
+    dirty = {name for _, name in git_inventory(repo)}
+    uncommitted = (dirty & protected) | (protected - tracked)
+    if uncommitted or _head(repo) != head:
+        raise ValueError(f"commit frozen oracle paths before freezing: {', '.join(sorted(uncommitted)) or 'HEAD moved'}")
+    data = {
+        "schema": ORACLE_SCHEMA,
+        "repo": str(repo),
+        "goal": goal,
+        "frozen_head": head,
+        "verifier": _argv(verifier),
+        "targets": target_hashes,
+        "invariants": invariant_hashes,
+        "invariant_commands": [_argv(argv) for argv in commands],
+        "scope": _scope(scope),
+        "out_of_scope": _scope(out_of_scope),
+    }
+    _write_record(path, data, immutable=True)
+    return {"status": "FROZEN", "path": str(path), "head_sha": head, "oracle_sha256": _sha(_json_bytes(data))}
+
+
+def _drift(oracle):
+    changed = {}
+    for kind, paths in (("verifier", oracle.targets), ("invariant", oracle.invariants)):
+        for name, expected in paths.items():
+            try:
+                observed = _file_hash(oracle.repo, name)
+            except (OSError, ValueError):
+                observed = None
+            if observed != expected:
+                changed.setdefault(kind, []).append(name)
+    return changed
+
+
+def _challenge_preserved(path, oracle, head, *, dirty):
+    if not path or dirty:
+        return False
+    try:
+        receipt = _read_object(Path(path).expanduser())
+    except ValueError:
+        return False
+    if (
+        receipt.get("status") != "PRESERVED"
+        or receipt.get("base_sha") != oracle.base
+        or receipt.get("head_sha") != head
+    ):
+        return False
+    cells = receipt.get("cells")
+    if not isinstance(cells, dict):
+        return False
+    for name, status in (
+        ("clean_old", "PASS"), ("clean_new", "PASS"),
+        ("fault_old", "ASSERTION_FAILURE"), ("fault_new", "ASSERTION_FAILURE"),
+    ):
+        item = cells.get(name)
+        if not isinstance(item, dict) or item.get("status") != status or any(
+            type(item.get(key)) is not int or item[key] < 1 for key in ("collected", "executed")
+        ):
+            return False
+    return True
+
+
+def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=False):
+    """Return mechanical stop reasons; unknown observations never count as zero."""
+    reasons = []
+    if len(history) >= 2:
+        before, after = history[-2:]
+        repeated = sorted(set(map(tuple, before.get("failures") or ())) & set(map(tuple, after.get("failures") or ())))
+        if repeated:
+            reasons.append({"code": "repeated_failure", "signatures": repeated})
+
+    fixing = [i for i, row in enumerate(history) if row["stage"] in FIX_STAGES or (
+        i and row["stage"] == history[i - 1]["stage"] == "implement"
+    )]
+    transitions = []
+    for i, end in zip(fixing, [*fixing[1:], len(history)]):
+        before = history[i - 1] if i else {}
+        after = history[i]
+        old, new = before.get("failures"), after.get("failures")
+        old_set = set(map(tuple, old or ()))
+        new_set = set(map(tuple, new or ()))
+        additions = (
+            old is not None and new is not None and old_set - new_set and new_set - old_set
+            and len(new_set) >= len(old_set)
+        )
+        open_before = after.get("open_before")
+        if open_before is None:
+            open_before = before.get("open_after")
+        open_after = next((row["open_after"] for row in history[i:end] if row.get("open_after") is not None), None)
+        stalled = (
+            open_before is not None and open_after is not None
+            and open_after > 0 and open_after >= open_before
+        )
+        transitions.append(additions or stalled)
+    if len(transitions) >= 2 and all(transitions[-2:]):
+        reasons.append({"code": "fixes_not_converging"})
+
+    initial = next((row.get("net_loc") for row in history if row["stage"] == "implement"), None)
+    if initial is not None and net_loc - initial > 150 and 2 * (net_loc - initial) > max(0, initial):
+        reasons.append({"code": "diff_growth", "initial_net_loc": initial, "net_loc": net_loc})
+    if out_of_scope:
+        reasons.append({"code": "out_of_scope", "paths": sorted(out_of_scope)})
+    if mixed and not preserved:
+        reasons.append({"code": "mixed_without_preserved_challenge"})
+    return reasons
+
+
+def refusal(reasons):
+    codes = {reason["code"] for reason in reasons}
+    if codes & {"diff_growth", "out_of_scope", "mixed_without_preserved_challenge"}:
+        action = "reverse_align"
+    elif "fixes_not_converging" in codes:
+        action = "escalate_role"
+    elif codes & {"oracle_missing_or_invalid", "frozen_oracle_drift", "frozen_invariant_drift"}:
+        action = "rethink_premise"
+    else:
+        action = "diagnostic_probe"
+    return {
+        "status": "NONCONVERGENT" if codes & STOP_CODES else "BLOCKED",
+        "reasons": reasons,
+        "recommended_action": action,
+        "hard_gates_bypassed": False,
+    }
+
+
+def _changes(oracle, dirty):
+    changes = {}
+    stats = _git(
+        oracle.repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", oracle.base, "--",
+    )
+    for row in stats.split(b"\0"):
+        if row:
+            adds, deletes, name = row.split(b"\t", 2)
+            changes[os.fsdecode(name)] = int(adds) - int(deletes) if adds != b"-" else 0
+    for status, name in dirty:
+        if status != "??":
+            continue
+        path = oracle.repo / name
+        changes[name] = changes.get(name, 0) + _untracked_loc(path)
+    return changes
+
+
+def _untracked_loc(path):
+    if path.is_symlink() or not path.is_file():
+        return 0
+    lines, unterminated = 0, False
+    with path.open("rb") as handle:
+        while block := handle.read(65536):
+            if b"\0" in block:
+                return 0
+            lines += block.count(b"\n")
+            unterminated = not block.endswith(b"\n")
+    return lines + int(unterminated)
+
+
+def _scope_matches(path, pattern):
+    return PurePosixPath(path).full_match(pattern, case_sensitive=True)
+
+
+def _tree_reasons(oracle, history, stage, challenge, *, completing=False, dirty=None):
+    dirty = git_inventory(oracle.repo) if dirty is None else dirty
+    changed = _changes(oracle, dirty)
+    drift = _drift(oracle)
+    prior = history[:-1] if completing else history
+    mixed = (
+        (stage == "fix" or (stage == "implement" and any(row["stage"] == "implement" for row in prior)))
+        and bool(set(changed) & oracle.targets.keys())
+        and bool(set(changed) - oracle.targets.keys() - oracle.invariants.keys())
+    )
+    net_loc = sum(changed.values())
+    reasons = stop_reasons(
+        history, net_loc=net_loc,
+        out_of_scope=[name for name in changed if (
+            any(_scope_matches(name, pattern) for pattern in oracle.out_of_scope)
+            or oracle.scope and not any(_scope_matches(name, pattern) for pattern in oracle.scope)
+        )],
+        mixed=mixed,
+        preserved=mixed and _challenge_preserved(challenge, oracle, _head(oracle.repo), dirty=dirty),
+    )
+    for kind, paths in drift.items():
+        code = "frozen_oracle_drift" if kind == "verifier" else "frozen_invariant_drift"
+        reasons.append({"code": code, "paths": paths})
+    return reasons
+
+
+def verify_tree(oracle):
+    """Execute frozen argv on live results. Only an unchanged clean HEAD can get a receipt."""
+    head = _head(oracle.repo)
+    dirty = git_inventory(oracle.repo)
+    commands = []
+    drift = _drift(oracle)
+    if not drift:
+        for kind, argv in oracle.commands:
+            try:
+                proc = gdd_process.run(argv, cwd=oracle.repo, capture_output=True, timeout=TIMEOUT)
+                exit_code = proc.returncode
+                signature = "nonzero_exit" if exit_code else None
+                output = (proc.stderr or proc.stdout).decode("utf-8", "replace").strip()[-2000:]
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                exit_code = None
+                signature = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "launch_error"
+                output = str(exc)
+            commands.append({"kind": kind, "argv": list(argv), "exit_code": exit_code, "signature": signature, "output": output})
+    post_drift = _drift(oracle)
+    stable = _head(oracle.repo) == head and not post_drift and git_inventory(oracle.repo) == dirty
+    success = stable and not drift and all(row["exit_code"] == 0 for row in commands)
+    return {
+        "schema": "gdd-oracle-verification:v1",
+        "status": ("PENDING_COMMIT" if dirty else "VERIFIED") if success else "FAILED",
+        "head_sha": head if not dirty and stable else None,
+        "oracle_sha256": oracle.digest,
+        "commands": commands,
+        "changed_paths": drift or post_drift,
+        "tree_stable": stable,
+    }
+
+
+def _save_verification(oracle, evidence):
+    if evidence["status"] != "VERIFIED":
+        return evidence
+    record = {**evidence, "commands": [
+        {key: value for key, value in row.items() if key != "output"} for row in evidence["commands"]
+    ]}
+    path = oracle.attempts / f"verify-{evidence['head_sha']}-{oracle.digest}.json"
+    _write_record(path, record, immutable=True)
+    return {**evidence, "receipt": str(path)}
+
+
+def _attempt_path(oracle, name):
+    return oracle.attempts / f"run-{_segment(name)}.json"
+
+
+def record_dispatch(oracle, name, run_dir, root, stage, findings):
+    run_dir = resolve_lineage_dir(root, name, run_dir)
+    record = {
+        "oracle_sha256": oracle.digest,
+        "run_dir": str(run_dir),
+        "stage": stage,
+        "open_before": count_open_json_findings(findings),
+    }
+    _write_record(_attempt_path(oracle, name), record, immutable=True)
+
+
+def _gate_evidence(run_dir, name):
+    path = Path(run_dir) / "gate-evidence.json"
+    if not path.exists():
+        return {}
+    data = _read_object(path)
+    if data.get("run_name") != name or not isinstance(data.get("failures"), list):
+        raise ValueError(f"expected matching run_name and failures list: {path}")
+    for entry in data["failures"]:
+        if not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) and entry[key].strip() for key in (
+            "gate", "path", "signature",
+        )):
+            raise ValueError(f"each gate failure needs gate, path, and signature: {path}")
+    if "open_findings" in data and (type(data["open_findings"]) is not int or data["open_findings"] < 0):
+        raise ValueError(f"open_findings must be a nonnegative integer: {path}")
+    return data
+
+
+def _observed_failures(result, evidence, verification):
+    failures = set()
+    gates = result.get("gates", [])
+    if evidence:
+        failures.update((entry["gate"], entry["path"], entry["signature"]) for entry in evidence["failures"])
+    if verification:
+        for row in verification["commands"]:
+            if row["signature"] and (row["output"] or row["signature"] != "nonzero_exit"):
+                normalized = " ".join(row["output"].split())
+                digest = _sha(normalized.encode("utf-8"))
+                failures.add((shlex.join(row["argv"]), "", f"{row['signature']}:{row['exit_code']}:{digest}"))
+    known_green = (gates or verification and verification["commands"]) and all(
+        gate.get("exit_code") == 0 for gate in gates
+    ) and (not verification or verification["status"] in ("VERIFIED", "PENDING_COMMIT"))
+    return sorted(failures) if failures or evidence or known_green else None
+
+
+def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False):
+    """Reconcile the last dispatched stage, including detached completion and a later commit."""
+    ancestor = gdd_process.run(
+        ["git", "-C", oracle.repo, "merge-base", "--is-ancestor", oracle.base, "HEAD"],
+        capture_output=True,
+    )
+    if ancestor.returncode != 0:
+        return None, [{"code": "oracle_missing_or_invalid", "detail": f"frozen head {oracle.base} is not an ancestor of HEAD"}]
+    history = []
+    attempts = []
+    for recorded_stage, note in ledger_rows(state_file(), repo_name, oracle.goal, exact=True):
+        name = dispatch_run_name(note)
+        if not name:
+            continue
+        path = _attempt_path(oracle, name)
+        if not path.is_file():
+            if recorded_stage in AUTHORING_STAGES and not _other_checkout(name, oracle.repo):
+                raise ValueError(f"missing oracle dispatch state for {name}")
+            continue
+        record = _read_object(path)
+        if record.get("oracle_sha256") != oracle.digest or record.get("stage") != recorded_stage:
+            raise ValueError(f"oracle dispatch identity mismatch: {path}")
+        attempts.append((path, record))
+    for path, record in attempts[:-1]:
+        if "observation" not in record:
+            raise ValueError(f"unreconciled earlier oracle attempt: {path}")
+        history.append(record["observation"])
+
+    verification = None
+    if attempts:
+        path, last = attempts[-1]
+        old = last.get("observation")
+        run_dir = last["run_dir"]
+        state = agent_run.read_state(run_dir)
+        observed = agent_run.observed_state(run_dir, state) if state else "unknown"
+        if not old and observed not in ("done", "failed", "killed", "stale"):
+            return None, [{"code": "previous_attempt_not_terminal", "run_dir": run_dir}]
+        if old:
+            history.append(old)
+            verification = old.get("verification")
+        refresh = (
+            old and last["stage"] in AUTHORING_STAGES and not git_inventory(oracle.repo)
+            and (not verification or verification["head_sha"] != _head(oracle.repo))
+        )
+        if not old or refresh:
+            result_path = Path(run_dir) / "result.json"
+            result = _read_object(result_path) if state.get("result") == "valid" else {}
+            evidence = _gate_evidence(run_dir, Path(run_dir).name)
+            dirty = git_inventory(oracle.repo)
+            if (not old and observed == "done" and state.get("exit") == 0) or refresh:
+                verification = verify_tree(oracle)
+            observation = {
+                "stage": last["stage"],
+                "open_before": last["open_before"],
+                "open_after": evidence.get("open_findings") if evidence else (
+                    count_open_json_findings(str(result_path)) if result and last["stage"] in ("review", "simplify") else None
+                ),
+                "failures": _observed_failures(result, evidence, verification),
+                "net_loc": sum(_changes(oracle, dirty).values()),
+                "verification": verification,
+            }
+            # A later commit adds exact-head evidence, not a second attempt or a new baseline.
+            if old:
+                observation = {**old, "verification": verification}
+                history[-1] = observation
+            else:
+                history.append(observation)
+            _write_record(path, {**last, "observation": observation}, immutable=False)
+        if completing and observed == "done" and (type(state.get("exit")) is not int or state["exit"] != 0):
+            return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}]
+        if not completing and not verification and stage not in AUTHORING_STAGES:
+            return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}]
+
+    stage_for_diff = history[-1]["stage"] if history and stage not in ("fix", "implement") else stage
+    reasons = _tree_reasons(
+        oracle, history, stage_for_diff, challenge,
+        completing=completing or stage_for_diff != stage,
+    )
+    if not reasons and verification:
+        if verification["head_sha"] == _head(oracle.repo) and not git_inventory(oracle.repo):
+            verification = _save_verification(oracle, verification)
+        elif verification["status"] == "VERIFIED":
+            verification = {
+                **verification, "status": "PENDING_COMMIT", "head_sha": None, "commands": [],
+            }
+    return verification, reasons
+
+
+def add_freeze_arguments(parser):
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--goal", required=True)
+    parser.add_argument("--verifier", required=True, help="exact verifier command using POSIX argv quoting")
+    parser.add_argument("--target", action="append", required=True, help="repo-relative verifier file (repeatable)")
+    parser.add_argument("--invariants", type=Path, help="JSON manifest with paths and commands argv arrays")
+    parser.add_argument("--scope", action="append", default=[], help="allowed repo-relative glob (repeatable)")
+    parser.add_argument("--out-of-scope", action="append", default=[], help="excluded repo-relative glob (repeatable, takes precedence)")
+
+
+def run_freeze_cli(args):
+    result = freeze_oracle(
+        repo_root(args.repo), args.goal, shlex.split(args.verifier), args.target,
+        manifest=_read_object(args.invariants) if args.invariants else None,
+        scope=args.scope, out_of_scope=args.out_of_scope,
+    )
+    print(json.dumps(result))
+    return 0
+
+
+def run_verify_cli(args):
+    oracle = load_oracle(repo_root(args.repo), args.goal)
+    if active_runs(str(oracle.repo)):
+        raise ValueError(f"cannot verify while a writer is active in {oracle.repo}")
+    _, reasons = reconcile(oracle, normalize_repo(str(oracle.repo)), "fix", args.challenge_receipt)
+    if reasons:
+        print(json.dumps(refusal(reasons)))
+        return 3
+    verification = _save_verification(oracle, verify_tree(oracle))
+    print(json.dumps(verification))
+    return 0 if verification["status"] == "VERIFIED" else 3

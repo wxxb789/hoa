@@ -291,8 +291,10 @@ def count_open_json_findings(findings_path: str | None) -> int | None:
             if isinstance(data.get(key), list):
                 items = data[key]
                 break
-        if items is None and isinstance(data.get("open_count"), int) and not isinstance(data.get("open_count"), bool):
-            return max(0, data["open_count"])
+        if items is None:
+            for key in ("open_findings", "open_count"):
+                if type(data.get(key)) is int and data[key] >= 0:
+                    return data[key]
     if items is None:
         return None
 

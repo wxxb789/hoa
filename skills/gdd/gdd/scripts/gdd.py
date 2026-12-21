@@ -77,12 +77,11 @@ sidecar failure warns on stderr and never affects the run or the ledger.
 """
 
 import argparse
-from dataclasses import dataclass
 import json
 import os
 import shlex
 import sys
-import time
+import time as time
 from datetime import datetime
 from subprocess import CalledProcessError
 
@@ -90,7 +89,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 sys.dont_write_bytecode = True  # no __pycache__ inside an installed skill
-import agent_run
+import agent_run as agent_run
 import gdd_process
 import skill_config
 import stage_result
@@ -108,9 +107,8 @@ from gdd_launch import (
     active_runs,
     launch,
     lineage_payload as lineage_payload,
-    print_answer_head,
     resolve_lineage_dir as resolve_lineage_dir,
-    still_running,
+    still_running as still_running,
     write_lineage_sidecar as write_lineage_sidecar,
 )
 from gdd_plan import (
@@ -133,11 +131,9 @@ from gdd_plan import (
     plan_run_name as plan_run_name,
     read_plan_source,
     read_run_plan,
-    reported_field,
     resolve_field,
     run_plan_path,
     run_root,
-    run_usage,
     state_file,
     task_root,
     unused_plan_run_name as unused_plan_run_name,
@@ -147,7 +143,6 @@ from gdd_stage import (
     AUTHORING_STAGES,
     DIFF_STAGES,
     dispatch_problems,
-    final_head_for,
     goal_sizing_header,
     goal_state_header,
     inject_probe_report,
@@ -155,10 +150,13 @@ from gdd_stage import (
     render_template,
     resolve_goal_file,
     resolve_guidance_file,
+    StageRun,
+    wait_for_stage,
     write_stage_prompt,
 )
 import gdd_wave2
 import freeze_gate
+import nonconvergence
 from repo_identity import normalize_repo as repo_key
 
 STAGES = [
@@ -221,92 +219,9 @@ def resolve_ref(repo, value):
     return resolved if proc.returncode == 0 and resolved else value
 
 
-@dataclass(frozen=True)
-class _StageRun:
-    repo: str
-    goal: str
-    stage: str
-    base: str
-    head: str
-    head_supplied: bool
-    gates: str
-    has_plan: bool
-    agent: str | None
-    model: str | None
-    thinking: str | None
-    rounds_seen: int
-    run_name: str
-    run_dir: str
-
-
-def _wait_for_stage(run: _StageRun):
-    deadline, delay = time.time() + 6 * 3600, 1
-    while True:
-        state = agent_run.read_state(run.run_dir)
-        if state and not still_running(run.run_dir, state):
-            break
-        if time.time() > deadline:
-            fail(f"wait: run still not finished after 6h: {run.run_name}", 1)
-        time.sleep(delay)
-        delay = min(
-            delay * 2, 30
-        )  # a short stage returns in seconds, a long one polls every 30 s
-
-    final_state = agent_run.observed_state(run.run_dir, state)
-    exit_code = state.get("exit")
-    duration = state.get("duration_s")
-    if final_state != "done":
-        ended = (
-            f"wait: run ended in {final_state} "
-            f"(exit={exit_code if exit_code is not None else '-'}) instead of done"
-        )
-        # Reconciliation is phase 7's job; the attempt is already recorded, and a raw
-        # launcher resume would spend no round and skip the plan's routing and budgets.
-        remedy = (
-            "the attempt is recorded; the operator reconciles the run's partial work "
-            "first (phase 7); a further attempt is a new gdd.py stage dispatch that "
-            "spends a round (or --over-budget with the owner's approval)"
-        )
-        fail(f"{ended} — {remedy}", 1)
-
-    post_head = git(run.repo, "rev-parse", "HEAD")
-    final_head = final_head_for(run.stage, run.head_supplied, run.head, post_head)
-    result = agent_run.read_json(os.path.join(run.run_dir, "result.json"), {})
-    verdict = result.get("verdict") if state.get("result") == "valid" else None
-    tokens = run_usage(state)
-    wall = f"{duration}s" if duration is not None else "unknown"
-    note = (
-        f"exit={exit_code if exit_code is not None else '-'} "
-        f"dur={duration if duration is not None else '-'} "
-        f"head={post_head[:7]}"
-    )
-    if run.has_plan:
-        note += (
-            f" role={run.stage} route={reported_field(state, 'agent', run.agent)}"
-            f" model={reported_field(state, 'model', run.model, observed=True)}"
-            f" thinking={reported_field(state, 'thinking', run.thinking, observed=True)}"
-            f" wall={wall} tokens={tokens if tokens is not None else 'unknown'}"
-        )
-    if verdict:
-        note += f" verdict={verdict}"
-    ledger_append(
-        run.repo,
-        run.goal,
-        run.stage,
-        run.base,
-        final_head,
-        run.gates,
-        note=note,
-        rounds=run.rounds_seen + 1 if run.stage in ("simplify", "review") else None,
-    )
-    print(f"finished: state={final_state} {note}")
-    print_answer_head(run.run_dir)
-    if verdict:
-        print(f"result: {verdict}")
-        for criterion in result.get("unmet_criteria") or []:
-            print(f"  unmet: {criterion}")
-    elif state.get("result"):
-        print(f"result: {state['result']} {state.get('result_error') or ''}".rstrip())
+def _stage_refusal(reasons):
+    print(json.dumps(nonconvergence.refusal(reasons)), file=sys.stderr)
+    return 3
 
 
 def cmd_stage(args):
@@ -411,6 +326,25 @@ def cmd_stage(args):
             print(f"gdd: {problem}", file=sys.stderr)
         print("gdd: dispatch refused (use --force to override)", file=sys.stderr)
         return 3
+
+    oracle = None
+    if not args.dry_run:
+        try:
+            oracle = nonconvergence.stage_oracle(
+                repo, args.goal, goal_file, required=args.require_oracle or bool(args.challenge_receipt),
+            )
+            verification, reasons = nonconvergence.reconcile(
+                oracle, repo_name, args.stage, args.challenge_receipt,
+            ) if oracle else (None, [])
+        except (OSError, ValueError) as error:
+            return _stage_refusal([{"code": "oracle_missing_or_invalid", "detail": str(error)}])
+        if reasons:
+            return _stage_refusal(reasons)
+        if verification and verification["status"] != "VERIFIED" and args.stage not in AUTHORING_STAGES:
+            code = "oracle_requires_commit" if verification["status"] == "PENDING_COMMIT" else "oracle_verification_failed"
+            return _stage_refusal([{"code": code}])
+        if verification and verification.get("receipt"):
+            print(f"oracle evidence: {verification['receipt']}")
 
     rounds_state = os.path.expanduser(state_file())
     # A plan governs accounting with the exact repo key; without one, keep the legacy match.
@@ -599,7 +533,7 @@ def cmd_stage(args):
             model,
             thinking,
             max_time,
-            attempt=rounds_seen + 1 if plan is not None else None,
+            attempt=rounds_seen + 1 if plan is not None or oracle else None,
             profile=profile,
             stage_omp_skills=stage_omp_skills,
             with_skills=args.with_skills,
@@ -637,6 +571,11 @@ def cmd_stage(args):
         note=dispatch_note,
         rounds=rounds_seen + 1 if args.stage in ("simplify", "review") else None,
     )
+    if oracle:
+        nonconvergence.record_dispatch(
+            oracle, run_name, run_dir, launch_run_root, args.stage,
+            findings if findings != "-" else None,
+        )
     print(f"run: {run_name}")
     print(f"run_dir: {run_dir}")
     print(
@@ -644,8 +583,8 @@ def cmd_stage(args):
     )
 
     if args.wait:
-        _wait_for_stage(
-            _StageRun(
+        return wait_for_stage(
+            StageRun(
                 repo=repo,
                 goal=args.goal,
                 stage=args.stage,
@@ -660,8 +599,26 @@ def cmd_stage(args):
                 rounds_seen=rounds_seen,
                 run_name=run_name,
                 run_dir=run_dir,
-            )
+            ),
+            fail=fail,
+            git=git,
+            complete=lambda: _finish_oracle(oracle, repo_name, args.stage, args.challenge_receipt),
         )
+    return 0
+
+
+def _finish_oracle(oracle, repo_name, stage, challenge_receipt):
+    if not oracle:
+        return 0
+    verification, reasons = nonconvergence.reconcile(
+        oracle, repo_name, stage, challenge_receipt, completing=True,
+    )
+    if reasons:
+        return _stage_refusal(reasons)
+    if verification:
+        print(json.dumps(verification))
+    if verification and verification["status"] == "FAILED":
+        return _stage_refusal([{"code": "oracle_verification_failed"}])
     return 0
 
 
@@ -895,6 +852,8 @@ def build_parser():
         default=None,
         help="same-worktree failover from an incomplete provider-error/quota run (selects next fallback_roles entry without charging a semantic round on implement/fix)",
     )
+    stage.add_argument("--challenge-receipt", help="exact-head Challenge JSON receipt")
+    stage.add_argument("--require-oracle", action="store_true", help="refuse dispatch without a frozen oracle")
     stage.add_argument("--dry-run", action="store_true", help="render only")
     stage.add_argument("--wait", action="store_true", help="poll until the run ends")
     stage.add_argument("--force", action="store_true", help="ignore active-run guard")
@@ -931,6 +890,16 @@ def build_parser():
     )
     freeze_gate.add_freeze_arguments(freeze)
     freeze.set_defaults(func=cmd_freeze)
+
+    oracle_freeze = sub.add_parser("oracle-freeze", help="freeze the goal's oracle before implementation")
+    nonconvergence.add_freeze_arguments(oracle_freeze)
+    oracle_freeze.set_defaults(func=nonconvergence.run_freeze_cli)
+
+    oracle_verify = sub.add_parser("oracle-verify", help="verify the frozen oracle and invariants on HEAD")
+    oracle_verify.add_argument("--repo", required=True)
+    oracle_verify.add_argument("--goal", required=True)
+    oracle_verify.add_argument("--challenge-receipt", help="exact-head Challenge JSON receipt")
+    oracle_verify.set_defaults(func=nonconvergence.run_verify_cli)
 
     commit = sub.add_parser(
         "commit", help="seal, verify and optionally push a goal's increment"

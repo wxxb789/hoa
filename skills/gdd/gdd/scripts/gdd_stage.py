@@ -6,10 +6,14 @@ import glob
 import json
 import os
 import re
+import time
+from dataclasses import dataclass
 from datetime import datetime
 
+import agent_run
 import skill_config
-from gdd_plan import SKILL, config
+from gdd_launch import print_answer_head, still_running
+from gdd_plan import SKILL, config, ledger_append, reported_field, run_usage
 
 DEFAULT_GOAL_GLOB = "docs/goals/*<goal>*.md"
 NOT_READY_STATES = ("provisional", "superseded", "completed", "draft")
@@ -331,6 +335,14 @@ def goal_sizing_header(goal_file):
     return found.group(1).lower() if found else ""
 
 
+def goal_requires_oracle(goal_file):
+    if goal_file == "-":
+        return False
+    with open(goal_file, encoding="utf-8") as handle:
+        header = "".join(handle.readline() for _ in range(15))
+    return bool(re.search(r"(?im)^\s*\**oracle\**\s*:\s*\**required\**\s*$", header))
+
+
 def dispatch_problems(
     stage, goal_file, goal_state, dirty_paths, base, head, has_baseline, force=False
 ):
@@ -384,6 +396,96 @@ def final_head_for(stage, head_supplied, head, post_head):
     if stage in AUTHORING_STAGES:
         return post_head
     return head
+
+
+@dataclass(frozen=True)
+class StageRun:
+    repo: str
+    goal: str
+    stage: str
+    base: str
+    head: str
+    head_supplied: bool
+    gates: str
+    has_plan: bool
+    agent: str | None
+    model: str | None
+    thinking: str | None
+    rounds_seen: int
+    run_name: str
+    run_dir: str
+
+
+def wait_for_stage(run: StageRun, *, fail, git, complete):
+    deadline, delay = time.time() + 6 * 3600, 1
+    while True:
+        state = agent_run.read_state(run.run_dir)
+        if state and not still_running(run.run_dir, state):
+            break
+        if time.time() > deadline:
+            fail(f"wait: run still not finished after 6h: {run.run_name}", 1)
+        time.sleep(delay)
+        delay = min(delay * 2, 30)
+
+    final_state = agent_run.observed_state(run.run_dir, state)
+    exit_code = state.get("exit")
+    duration = state.get("duration_s")
+    completion = complete()
+    if final_state != "done":
+        if completion:
+            return completion
+        ended = (
+            f"wait: run ended in {final_state} "
+            f"(exit={exit_code if exit_code is not None else '-'}) instead of done"
+        )
+        remedy = (
+            "the attempt is recorded; the operator reconciles the run's partial work "
+            "first (phase 7); a further attempt is a new gdd.py stage dispatch that "
+            "spends a round (or --over-budget with the owner's approval)"
+        )
+        fail(f"{ended} — {remedy}", 1)
+
+    post_head = git(run.repo, "rev-parse", "HEAD")
+    final_head = final_head_for(run.stage, run.head_supplied, run.head, post_head)
+    result = agent_run.read_json(os.path.join(run.run_dir, "result.json"), {})
+    verdict = result.get("verdict") if state.get("result") == "valid" else None
+    tokens = run_usage(state)
+    wall = f"{duration}s" if duration is not None else "unknown"
+    note = (
+        f"exit={exit_code if exit_code is not None else '-'} "
+        f"dur={duration if duration is not None else '-'} "
+        f"head={post_head[:7]}"
+    )
+    if run.has_plan:
+        note += (
+            f" role={run.stage} route={reported_field(state, 'agent', run.agent)}"
+            f" model={reported_field(state, 'model', run.model, observed=True)}"
+            f" thinking={reported_field(state, 'thinking', run.thinking, observed=True)}"
+            f" wall={wall} tokens={tokens if tokens is not None else 'unknown'}"
+        )
+    if verdict:
+        note += f" verdict={verdict}"
+    if completion:
+        note += " oracle_blocked=true"
+    ledger_append(
+        run.repo,
+        run.goal,
+        run.stage,
+        run.base,
+        final_head,
+        run.gates,
+        note=note,
+        rounds=run.rounds_seen + 1 if run.stage in ("simplify", "review") else None,
+    )
+    print(f"finished: state={final_state} {note}")
+    print_answer_head(run.run_dir)
+    if verdict:
+        print(f"result: {verdict}")
+        for criterion in result.get("unmet_criteria") or []:
+            print(f"  unmet: {criterion}")
+    elif state.get("result"):
+        print(f"result: {state['result']} {state.get('result_error') or ''}".rstrip())
+    return completion
 
 
 def write_stage_prompt(root_dir, repo_name, goal, stage, rendered, notes):
