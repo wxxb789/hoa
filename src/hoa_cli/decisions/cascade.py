@@ -595,6 +595,19 @@ _FEEDBACK = {"accepted", "rejected", "done", "deferred", "rolled_back"}
 _VERDICTS = {"MERGE-OK", "MERGE-QUEUED", "BLOCKED"}
 _REVIEW_STATUSES = {"completed", "pending", "in_progress", "failed", "skipped"}
 _REVIEW_FACTS = ("has_any_findings", "pass", "head_match", "report_valid")
+_REVIEW_PAYLOAD_FIELDS = {
+    "code_review",
+    "status",
+    "findings",
+    "verdict",
+    "checks",
+    *_REVIEW_FACTS,
+}
+_REVIEW_RECEIPT_FIELDS = _REVIEW_PAYLOAD_FIELDS | {
+    "report_sha256",
+    "commit_sha",
+    "body",
+}
 _OUTCOME_SCHEMA = "hoa.outcomes.v1"
 _REVIEW_MARKER = "machine-review-state:v1"
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -664,17 +677,7 @@ def _review_comment(row: dict, parent: str | None) -> tuple[dict, str | None]:
     if (
         not isinstance(body, str)
         or _REVIEW_MARKER not in body
-        or any(
-            field in row
-            for field in (
-                "code_review",
-                "status",
-                "findings",
-                "verdict",
-                "checks",
-                *_REVIEW_FACTS,
-            )
-        )
+        or not _REVIEW_PAYLOAD_FIELDS.isdisjoint(row)
     ):
         return row, parent
     marker = _marker_review(body)
@@ -713,7 +716,14 @@ def _load_source(kind: str, path: Path) -> list[tuple[dict, str | None]]:
     }[kind]
     rows = []
     for row in top:
-        key = next((name for name in keys if name in row), None)
+        if (
+            kind == "review"
+            and "comments" in row
+            and not _REVIEW_RECEIPT_FIELDS.isdisjoint(row)
+        ):
+            key = None
+        else:
+            key = next((name for name in keys if name in row), None)
         scope = _record_scope(row, None, children=key) if key is not None else None
         items = _objects(row[key]) if key is not None else (row,)
         for item in items:

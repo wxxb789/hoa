@@ -799,6 +799,53 @@ def test_cloud_cursor_rejects_local_only_marker_on_cloud_safe_prior(tmp_path, ca
     assert not later.exists()
 
 
+def test_private_review_receipt_with_comments_overrides_duplicate_in_cloud_export(
+    tmp_path,
+):
+    source, output, prior, later = (
+        tmp_path / name
+        for name in ("reviews.json", "outcomes.jsonl", "prior.json", "later.json")
+    )
+    receipts = [
+        {
+            "repo": "fixture/project",
+            "pr": 7,
+            "privacy_scope": "cloud_safe",
+            "code_review": {"status": "pending"},
+        },
+        {
+            "repo": "fixture/project",
+            "pr": 7,
+            "privacy_scope": "local_only",
+            "code_review": {"status": "pending"},
+            "comments": [],
+        },
+    ]
+    command = [
+        "decide",
+        "export-outcomes",
+        "--review",
+        str(source),
+        "--output",
+        str(output),
+    ]
+    cloud = [*command, "--privacy-scope", "cloud_safe"]
+    source.write_text(json.dumps(receipts[:1]), encoding="utf-8")
+    assert main([*cloud, "--snapshot", str(prior)]) == 0
+    (public_row,) = read_jsonl(output)
+
+    source.write_text(json.dumps(receipts), encoding="utf-8")
+    assert main(command) == 0
+    (local_row,) = read_jsonl(output)
+    assert local_row["origin_fingerprint"] == public_row["origin_fingerprint"]
+    assert local_row["privacy_scope"] == "local_only"
+
+    assert main([*cloud, "--snapshot", str(later), "--since", str(prior)]) == 0
+    assert read_jsonl(output) == []
+    incremental = json.loads(later.read_text(encoding="utf-8"))
+    assert incremental["records"] == incremental["evidence_ids"] == []
+
+
 def test_outcome_export_reads_machine_review_marker_and_pr_check_receipt(tmp_path):
     marker, merge, output = (
         tmp_path / name for name in ("review.txt", "merge.json", "outcomes.jsonl")
@@ -810,7 +857,12 @@ def test_outcome_export_reads_machine_review_marker_and_pr_check_receipt(tmp_pat
     )
     merge.write_text(
         json.dumps(
-            {"pr": "12", "verdict": "BLOCKED", "gates": {"pass": False, "rc": 1}}
+            {
+                "pr": "12",
+                "verdict": "BLOCKED",
+                "gates": {"pass": False, "rc": 1},
+                "comments": [],
+            }
         ),
         encoding="utf-8",
     )
@@ -877,6 +929,8 @@ def test_outcome_export_reads_github_comment_receipts(tmp_path, shape, restricte
     }
     if shape != "object":
         receipt["updated_at"] = "2026-01-02T09:00:00Z"
+    else:
+        receipt["comments"] = []
     data = receipt
     if shape == "array":
         data = [receipt]
