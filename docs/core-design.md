@@ -1,0 +1,173 @@
+# HOA Core Design — Personal Skill Base, Cost–Quality Mirror & Decision Model Product Series
+
+> Enduring architectural invariants, shared contracts, and anti-drift boundaries governing the
+> numbered goal series in [`docs/goals/`](goals/README.md).
+>
+> Baseline: `wxxb789/hoa` (`dfdfdd3`, 2026-12-20).
+
+## 1. Product Thesis
+
+HOA is a **small, portable personal skill base** that users evolve into their own workflow skills,
+paired with a **passive, measurable cost–quality Mirror** and an **evidence-backed Decision Model
+product series** (`Mirror`, `Learn`, `Reflex`, `Sentinel`, `Discover`, `Radar`, `Evolve`,
+`Time Machine`, and reusable `Decision Packs`).
+
+Product experiences (`Mirror`, `Learn`, `Reflex`, `Sentinel`, `Discover`, `Radar`, `Evolve`,
+`Time Machine`) are **capabilities and CLI/skill experiences**, NOT a mandate to explode the
+top-level skill catalog with one visible skill per feature. HOA stays lean at discovery time and
+grows depth inside composed user skills, opt-in CLI surfaces, and hidden on-demand capability skills.
+
+## 2. Non-Negotiable Invariants
+
+### 2.1 Zero-Overhead & Default-Lean Discovery
+- **Only a few entry points are discoverable by default** (model-visible): the personal base entry
+  points (target: `<= 5` visible HOA base entry points in default install / catalog profile, plus
+  the user's own composed named entry skill when created).
+- **Other HOA skills must not advertise even descriptions or be autonomously selected by default**,
+  while remaining **explicitly addressable** by name (`/skill:<name>`, `/<name>`, `$<name>`,
+  `@<name>`) and **readable on demand** via scoped `Read ../<skill>/SKILL.md` or explicit user-owned
+  skill composition.
+- **Explicit-only workflows stay explicit-only** (`hoa-mine`, `hoa-retro`, `hoa-reckon`,
+  `hoa-skill-audit`, `rubric-judge`, `rubric-tune`, `spin-breaker` keep
+  `disable-model-invocation: true` + `agents/openai.yaml` `policy.allow_implicit_invocation: false`).
+- **Hidden is not authorization.** Every side-effecting step retains its own explicit confirmation
+  or mechanical gate inside the workflow.
+- **Zero idle overhead**: unused features incur zero runtime cost, zero extra prompt/context tokens,
+  zero mandatory hooks, zero background services, zero default network calls, and zero telemetry
+  exports.
+
+### 2.2 User-Owned Skill Composition & Safe Evolution
+- **Fresh setup works out of the box** with zero historical data, zero cloud models, and zero skill
+  authoring knowledge: it creates a working, user-owned, editable, named entry skill composed **by
+  reference** to selected HOA base capabilities with user preferences, sharpened triggers, and
+  conditional loading (following `hoa-skill-create` composition and `writing-for-agents` rules).
+- **Ownership boundary**: HOA never silently rewrites user-edited sections. User edits are preserved
+  via explicit ownership markers/hashes; updates are idempotent, previewed as diffs, opt-in, and
+  reversible (rollback).
+- **Graph hygiene**: composition detects name collisions, reference cycles, missing sibling
+  dependencies, and host-specific discovery conflicts (including Codex `agents/openai.yaml` vs
+  `disable-model-invocation: true`).
+- **Reflection-to-skill loop**: proposed changes to user skills must be evidence-backed, validated
+  with positive examples and hard negatives, previewed as a diff, explicitly adopted by the user,
+  reversible via rollback, and tracked for recurrence reduction.
+
+### 2.3 Passive, Honest Cost–Quality Measurement
+- **Local read-only analysis** of existing structured usage logs (OMP, Pi, Claude Code, Codex,
+  Cursor, Agy), GDD stage ledgers, and verified outcome records. No mandatory hooks, model calls,
+  or prompt injection.
+- **Complete attribution without double-counting**: attribute full task cost across parent, worker,
+  stages, retries, review, and rework. Explicitly deduplicate cumulative snapshots (e.g. Codex
+  `token_count` cumulative totals vs per-turn deltas), never double-count cache read/write or
+  reasoning token subsets into base input/output totals.
+- **Honest provenance**: separate `priced` (verified rate table with effective date/source),
+  `estimated` (explicit heuristic/fallback), and `unknown` (missing usage or price). **Missing data
+  is never zero.**
+- **Fairness & causal discipline**: link cost to verified accepted results, independent confirmed
+  unique defects by severity, regressions, first-pass success, rework, and human intervention when
+  supported. Require comparable task scope, baseline, model, and quality bar before computing
+  marginal tokens/spend per additional verified outcome. Report distributions (median/IQR/p90),
+  sample size $n$, uncertainty, and explicit limitations. Never make causal or savings claims from
+  confounded comparisons. Never auto-weaken gates.
+- **Synthetic vs measured separation**: labeled synthetic scenarios (including the canonical
+  10x-total-tokens-for-2-extra-verified-bugs scenario, duplicate findings, retries, zero/negative
+  gains, missing usage/prices, unequal baselines) must be visibly labeled `synthetic` and never
+  reported as personal measured evidence.
+
+### 2.4 Mechanical Facts vs Native Decision Inference
+- **Pure engineering facts stay mechanical** (AST, schema, git SHA, exit codes, token arithmetic,
+  path/privacy boundaries, dedup hashes, CI/merge gates). Never delegate deterministic checks to a
+  model.
+- **No native decision model as final authority** (per HOA Issue #171): native decision inference
+  ranks, routes, screens, and abstains; deterministic gates and/or raw-evidence verification own
+  final acceptance and mutations.
+- **No default network**: every CLI command works offline without network calls unless the operator
+  explicitly configures a decision endpoint or passes provider/base-url flags. Analysis commands
+  (such as `hoa mirror analyze` / `compare`) stay read-only over source logs and only write
+  explicitly requested local output bundles; authoring commands (`hoa personal init/apply/rollback`)
+  only write to explicitly specified local targets with reversible snapshots. No provider expansion for its
+  own sake; keep existing wire APIs clean, accurate, and cache/usage-complete.
+- **Public repo privacy & portability**: zero personal data, host paths, private repo names,
+  personal handles, or private model IDs in tracked files. All environment values resolve via
+  `CLI flag -> env var -> <repo>/.hoa/skills.* (allowlisted) -> ${XDG_CONFIG_HOME:-~/.config}/hoa/skills.* -> documented default`.
+  `<repo>/.hoa/skills.*` only accepts explicitly allowlisted repo-contained layout keys (never
+  endpoints, models, credentials, or arbitrary host paths).
+- **Language**: public repo code, docs, commits, and PRs in English; Chinese mirrors/reports where
+  the repo already maintains bilingual docs or when requested.
+
+## 3. Shared Data & CLI Contracts
+
+All modules live under `src/hoa_cli/` (stdlib + existing `pyyaml`, `markdown-it-py` only — no new
+third-party runtime dependencies unless justified and lockfile-verified).
+
+| Contract | Owner Module (planned) | Schema / Key Guarantees |
+|---|---|---|
+| **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Default-lean visibility profile (`default-visible` <= 5 base entries; all other curated skills hidden via `disable-model-invocation: true` + `agents/openai.yaml`, opt-in expanded discovery). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
+| **Passive Cost–Quality Mirror** | `src/hoa_cli/mirror/` (`hoa mirror ...`) + history usage extractors in `src/hoa_cli/history/` | Read-only task/session usage records (`UsageRecord`: `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `latency_ms`, `provider`, `model`, `cost_usd`, `cost_provenance` in `{priced, estimated, unknown}`, `snapshot_mode` in `{delta, cumulative_deduped}`). Task rollups link parent + workers + stages + retries + outcomes (`accepted`, `unique_defects_by_severity`, `regressions`, `first_pass`, `rework_count`, `human_interventions`). Tradeoff frontier & selectable preference/budget profiles (`balanced`, `strict-quality`, `budget-capped`, custom). |
+| **Reflection Proposal Record (`hoa.proposal.v1`)** | Shared between `src/hoa_cli/mirror/` (producer) and `src/hoa_cli/personal/` (consumer) | Exact JSON object schema pinned in Section 3.1 below (`schema_version`, `proposal_id`, `title`, `rationale`, `target_skill`, `target_section`, `proposed_markdown`, `positive_examples`, `hard_negatives`, `evidence_refs`, `data_origin`, `weakens_gate`). Both Goal `0001` and Goal `0002` validate against this exact schema. |
+| **Evidence & Incident Identity** | `src/hoa_cli/rubrics/` + `src/hoa_cli/history/` | Deterministic `incident_id` (normalized mechanism + rule/target + error signature hash), `origin_fingerprint`, single-key `locator`, `evidence_hash`. Shared `decisions.jsonl` feedback schema (`accepted`, `rejected`, `done`, `deferred`, `rolled_back`). Bridge from `hoa mine` signals to `hoa-retro` Retrieval Bundle format. |
+| **Decision Engine & Packs** | `src/hoa_cli/decisions/` (`hoa decide`, `hoa pack`, `hoa cascade`) | Typed questions (`predicate`, `choice`, `score`), hard negatives, calibration profiles, explicit abstention, bounded suggestions, SQLite WAL / structured cache + prompt-cache/usage accounting, adaptive Tier-1 -> Tier-2 cascade vs dual-run shadow comparison, sampled negative audit stream. |
+| **Product Experiences** | `src/hoa_cli/reflex/` & `src/hoa_cli/mirror/` (`hoa mirror`, `hoa learn`, `hoa reflex`, `hoa sentinel`, `hoa discover`, `hoa radar`, `hoa evolve`, `hoa replay`) | Thin, composable subcommands over the shared evidence/decision contracts. Each works deterministically offline on local fixtures and optionally enhances ranking/triage with configured native decision endpoints. |
+
+### 3.1 Canonical `hoa.proposal.v1` JSON Schema
+
+Every reflection proposal produced by `hoa mirror` (Goal `0002`) and consumed by `hoa personal
+propose` (Goal `0001`) MUST be a UTF-8 JSON object with these exact required keys and types:
+
+```json
+{
+  "schema_version": "hoa.proposal.v1",
+  "proposal_id": "string (kebab-case unique ID)",
+  "title": "string (non-empty concise title)",
+  "rationale": "string (non-empty evidence-backed reason)",
+  "target_skill": "string | null (slug of target user skill, or null for any composed skill)",
+  "target_section": "string (exact Markdown heading name, e.g. 'Preferences' or 'Conditional Capabilities')",
+  "proposed_markdown": "string (non-empty Markdown block to insert/replace in target_section)",
+  "positive_examples": [
+    {"prompt": "string (non-empty user prompt)", "expected_match": true}
+  ],
+  "hard_negatives": [
+    {"prompt": "string (non-empty out-of-scope prompt)", "expected_match": false}
+  ],
+  "evidence_refs": [
+    {"source": "string (e.g. 'mirror', 'mine', 'retro')", "ref": "string (opaque locator/ID)", "summary": "string"}
+  ],
+  "data_origin": "measured | synthetic",
+  "weakens_gate": false
+}
+```
+
+- `positive_examples`, `hard_negatives`, and `evidence_refs` must each be non-empty arrays.
+- `weakens_gate` MUST be boolean `false`; any record with `weakens_gate: true` (or missing/non-bool)
+  is rejected fail-closed by both producer validation and consumer adoption.
+- Both Goal `0001` and Goal `0002` must include an automated contract test validating conformance
+  against a canonical `hoa.proposal.v1` JSON fixture matching this exact schema.
+
+## 4. Goal Series Map & Dependency Order
+
+| Goal | Title | Prerequisite | Status | Sizing |
+|---|---|---|---|---|
+| `0001` | Personal Skill Base, Default-Lean Discovery & User-Owned Composed Entry Skill | none | `ready` | `cohesive` |
+| `0002` | Passive Cost–Quality Mirror, Attribution & Tradeoff Frontier | none | `ready` | `cohesive` |
+| `0003` | Decision Pipeline Defect Fixes, Usage/Cache/Eval Gaps & Mine-to-Retro Bridge | `0001`, `0002` | `provisional` | `cohesive` |
+| `0004` | Mirror Repeat-Corrections, Learn Scoped Preferences & Skill Evolution Loop | `0001`, `0002`, `0003` | `provisional` | `cohesive` |
+| `0005` | Reflex Action-Relevant Selection with Abstention & Sentinel Drift/Spin Guard | `0001`, `0003`, `0004` | `provisional` | `cohesive` |
+| `0006` | Evaluated Decision Packs, Adaptive Cascade vs Dual-Run Shadow & Cost Attribution | `0002`, `0003` | `provisional` | `cohesive` |
+| `0007` | Discover, Radar, Evolve & Time Machine Counterfactual Replay | `0004`, `0005`, `0006` | `provisional` | `cohesive` |
+
+Goals `0001` and `0002` are the two lead vertical slices and have no mutual dependency (both build
+directly on `origin/main` + this Core Design). Provisional goals `0003`–`0007` are refined to
+`ready` against accepted prior evidence immediately before activation.
+
+## 5. Integration & Quality Gates
+
+- **One integration owner** coordinates shared catalog (`index.md`, manifests, `llms.txt`,
+  `evals/trigger-cases.json`), `src/hoa_cli/cli.py`, shared evidence schemas, and installer surfaces.
+- Every goal PR must pass:
+  1. `uv run --locked python .harness/check.py` (default `core` + `evals` groups, including
+     `public-privacy`, `frontmatter`, `contract-graph`, `skill-links`, `catalog-index`,
+     `manifests`, `ruff-lint`, `ruff-format`, `eol`, `trigger-evals`, `pytest-core`,
+     `pytest-evals`, plus `--group cli-harness` where targeted).
+  2. Each goal's own observable `Done when` evidence and **must-fail control** (proving the test
+     or gate fails when the invariant is violated).
+  3. Independent exact-head code review (different model from author, zero unresolved findings,
+     exact 40-hex `commit_sha` marker) and green GitHub CI before squash merge.
