@@ -1,12 +1,13 @@
 ---
 name: claim-boundary
+disable-model-invocation: true
 description: >-
   Revise a knowledge page, company profile, monitoring delta, or delivery table without
   overstating cited sources. Align tense to the dateline, match provenance labels, and cite
   factual paragraphs without inferring absence. Not for net-new briefs (sourced-analysis) or count
   audits (report-claim-audit).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "state only what a dated source supports: tense to dateline, provenance-label parity, absence never escalates"

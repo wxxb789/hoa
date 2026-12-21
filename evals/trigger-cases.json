@@ -1,25 +1,13 @@
 {
-  "purpose": "Trigger (routing) evals for the runtime visible skill catalog (visible HOA skills under skills/ plus included external skills from catalog/external-skills.yaml): given a user request, which skill, if any, should a runtime pick? must_pick lists exactly one acceptable choice, including 'none' for requests that need no skill; distractors name visible runtime skills that must NOT be picked.",
+  "purpose": "Trigger (routing) evals for the default-visible runtime skill catalog (the five base HOA skills under skills/ plus included external skills from catalog/external-skills.yaml): given a user request, which skill, if any, should a runtime pick? must_pick lists exactly one acceptable choice, including 'none' for requests that need no skill; hidden HOA skills are never valid must_pick targets but may appear as distractors alongside visible runtime skills that must NOT be picked.",
   "procedure": [
-    "Build the runtime catalog: each visible installed HOA skill's name and SKILL.md frontmatter description plus visible included external skills from catalog/external-skills.yaml (excluding hidden and repo-only artifacts).",
+    "Build the runtime catalog: each default-visible HOA skill's name and SKILL.md frontmatter description plus visible included external skills from catalog/external-skills.yaml (excluding hidden and repo-only artifacts).",
     "For each case, show a fresh-context judge the catalog and user request; ask for one skill name or 'none' if no skill applies.",
     "Grade: pass iff the judge's pick is in must_pick.",
     "Do not reveal must_pick or distractors to the judge.",
-    "This file is data, not a runner; evals/run_trigger_evals.py validates 100% visible HOA skill coverage and schema integrity offline and CI checks that validation."
+    "This file is data, not a runner; evals/run_trigger_evals.py validates 100% default-visible HOA skill coverage, rejects hidden must_pick targets, and checks schema integrity offline in CI."
   ],
   "cases": [
-    {
-      "id": "route-to-search",
-      "request": "Find out what the current stable version of the .NET SDK is; I don't have a URL.",
-      "must_pick": [
-        "ghc-search"
-      ],
-      "distractors": [
-        "define-goal",
-        "dotnet-repo-workflow",
-        "sourced-analysis"
-      ]
-    },
     {
       "id": "route-to-goal-definition",
       "request": "Help me turn 'make our product enterprise-ready' into goal prompts I can run one at a time, getting an inspectable result roughly every half day without dictating implementation.",
@@ -54,30 +42,6 @@
         "writing-for-agents",
         "hoa-skill-review",
         "hoa-skill-port"
-      ]
-    },
-    {
-      "id": "route-to-skill-review",
-      "request": "Audit the existing define-goal skill against its promised behavior and actual goal consumers. Report only evidence-backed findings; do not change it.",
-      "must_pick": [
-        "hoa-skill-review"
-      ],
-      "distractors": [
-        "hoa-skill-create",
-        "hoa-skill-curate",
-        "define-goal"
-      ]
-    },
-    {
-      "id": "route-to-skill-judgment",
-      "request": "Judge whether these two candidate SKILL.md responses satisfy the acceptance rubric, without editing the skill.",
-      "must_pick": [
-        "hoa-skill-review"
-      ],
-      "distractors": [
-        "hoa-skill-create",
-        "writing-for-agents",
-        "accept-handoff"
       ]
     },
     {
@@ -117,88 +81,6 @@
       ]
     },
     {
-      "id": "route-to-hoa-skill-curate",
-      "request": "Trace the provenance and upstream freshness of the skills installed on this machine using installer receipts and lock records, then recommend which stale or overlapping skills to merge or retire without deleting anything until I confirm.",
-      "must_pick": [
-        "hoa-skill-curate"
-      ],
-      "distractors": [
-        "hoa-skill-port",
-        "hoa-skill-review",
-        "hoa-skill-create"
-      ]
-    },
-    {
-      "id": "route-to-hoa-skill-port",
-      "request": "Port my working private runtime skill into our shared public repository by externalizing its hardcoded home paths, personal identifiers, and model IDs into config and adapter contracts, then validate the canonical package before publication.",
-      "must_pick": [
-        "hoa-skill-port"
-      ],
-      "distractors": [
-        "hoa-skill-curate",
-        "hoa-skill-create",
-        "hoa-skill-review"
-      ]
-    },
-    {
-      "id": "route-to-harness-restructure",
-      "request": "The repo's scheduled drift checkers and watchdog scripts have multiplied and repeat the same logic. Help me restructure that harness into self-contained modules and a thin runner tied to owner decisions.",
-      "must_pick": [
-        "harness-engineering"
-      ],
-      "distractors": [
-        "harness-parity",
-        "git-auto-sync",
-        "gdd"
-      ]
-    },
-    {
-      "id": "route-to-harness-parity",
-      "request": "Enforce the exact same model, thinking effort, auto-compaction threshold, and approval mode across Codex, Pi, and OpenCode, reconciling token-vs-percent unit differences and verifying effective values with config readback and session traces.",
-      "must_pick": [
-        "harness-parity"
-      ],
-      "distractors": [
-        "agent-contract",
-        "harness-engineering"
-      ]
-    },
-    {
-      "id": "route-to-agent-contract",
-      "request": "Rewrite our assistant's standing instructions, persona, and delegation/publishing permissions across its identity file, AGENTS.md, and memory so the new role boundaries stick across handoffs while measuring prompt compression without dropping rules.",
-      "must_pick": [
-        "agent-contract"
-      ],
-      "distractors": [
-        "harness-parity",
-        "writing-for-agents"
-      ]
-    },
-    {
-      "id": "route-to-exact-deliverable",
-      "request": "Assemble this submission draft to an exact 2,500-character limit with required section numbering and source citations per table row; freeze the admissible packet, combine the drafts, and verify the final document against the brief's counting rule.",
-      "must_pick": [
-        "exact-deliverable"
-      ],
-      "distractors": [
-        "report-claim-audit",
-        "sourced-analysis",
-        "writing"
-      ]
-    },
-    {
-      "id": "route-to-dotnet-repo-workflow",
-      "request": "Build, test, and prepare this C# patch for merge through the repository's .NET build script after updating a NuGet package that touched packages.lock.json and hitting CS1061 in Roslyn in-memory tests.",
-      "must_pick": [
-        "dotnet-repo-workflow"
-      ],
-      "distractors": [
-        "release-verify",
-        "ce-debug",
-        "gdd"
-      ]
-    },
-    {
       "id": "route-detached-omp-stage-to-gdd",
       "request": "Launch a detached oh-my-pi (omp -p) headless print-mode job with a timeout so it survives my session, poll its runner status, inspect the NDJSON event log, and resume from the saved session ID if a turn gets killed midway.",
       "must_pick": [
@@ -206,65 +88,6 @@
       ],
       "distractors": [
         "tmux-agent-control"
-      ]
-    },
-    {
-      "id": "route-to-git-auto-sync",
-      "request": "Set up unattended Git commit-and-push automation for my hand-edited research notes vault with a branch guard, path allowlist, binary size cap, staged secret scan before rebase and push, plus a heartbeat and deduplicated alerts.",
-      "must_pick": [
-        "git-auto-sync"
-      ],
-      "distractors": [
-        "gdd",
-        "harness-engineering",
-        "release-verify"
-      ]
-    },
-    {
-      "id": "route-to-release-verify",
-      "request": "Cut version 2.4.0 of our npm package and verify the registry actually serves 2.4.0 instead of the old version: check the changelog, release tag, passing gates on the exact release commit, and package provenance.",
-      "must_pick": [
-        "release-verify"
-      ],
-      "distractors": [
-        "gdd",
-        "dotnet-repo-workflow",
-        "bench-evidence"
-      ]
-    },
-    {
-      "id": "route-to-reverse-align",
-      "request": "Now that this verifiable increment is built, run a checkpoint reverse-alignment loop: expose key decisions, unasked hardening, and implicit assumptions so I can steer priorities early, explain unfamiliar mechanisms plainly, and check my grasp one probe at a time.",
-      "must_pick": [
-        "reverse-align"
-      ],
-      "distractors": [
-        "spec-convergence",
-        "grilling",
-        "define-goal"
-      ]
-    },
-    {
-      "id": "route-to-tmux-agent-control",
-      "request": "Take over and monitor an interactive coding agent already running in a tmux pane: find its process and pane, read the terminal state, wait until the TUI is idle after the current turn, and then send the whole next instruction.",
-      "must_pick": [
-        "tmux-agent-control"
-      ],
-      "distractors": [
-        "gdd",
-        "privileged-host-handoff"
-      ]
-    },
-    {
-      "id": "route-to-writing",
-      "request": "Adapt these engineering release notes into a technical blog post and companion X thread for developers: find the sharp point worth publishing, follow each channel's conventions, and remove stock AI phrasing.",
-      "must_pick": [
-        "writing"
-      ],
-      "distractors": [
-        "exact-deliverable",
-        "sourced-analysis",
-        "unslop"
       ]
     },
     {
@@ -323,30 +146,6 @@
       ]
     },
     {
-      "id": "route-out-of-scope-defect-to-accept-handoff",
-      "request": "The shared checkout's failing file belongs to another agent. Reproduce the failure under the reporter's PATH and working directory, route it to the path owner, and give me one scoped landing decision. Do not patch it yourself.",
-      "must_pick": [
-        "accept-handoff"
-      ],
-      "distractors": [
-        "ce-code-review",
-        "report-claim-audit",
-        "gdd"
-      ]
-    },
-    {
-      "id": "route-to-accept-handoff-vs-ce-code-review",
-      "request": "The worker says the migration batch is done. Inspect its actual patch against the assigned file list, recount which migrations were delivered, and decide whether I should accept the handoff or send it back. Do not fix it yourself.",
-      "must_pick": [
-        "accept-handoff"
-      ],
-      "distractors": [
-        "ce-code-review",
-        "report-claim-audit",
-        "revise-candidate"
-      ]
-    },
-    {
       "id": "route-to-ce-code-review-vs-accept-handoff",
       "request": "Run a structured multi-lens code review on my own PR diff for bugs, security risks, regressions, tests, and code standards before I ship it.",
       "must_pick": [
@@ -356,18 +155,6 @@
         "accept-handoff",
         "revise-candidate",
         "ce-simplify-code"
-      ]
-    },
-    {
-      "id": "route-milestone-closeout-to-report-claim-audit",
-      "request": "Before we start the next project phase, inventory what is still open, reconcile the goal files and index with the release and the version production actually loads, and give me the one remaining closeout decision. Leave everything unchanged.",
-      "must_pick": [
-        "report-claim-audit"
-      ],
-      "distractors": [
-        "claim-boundary",
-        "define-goal",
-        "accept-handoff"
       ]
     },
     {
@@ -383,41 +170,6 @@
       ]
     },
     {
-      "id": "route-to-report-claim-audit",
-      "request": "Before I approve the next sprint, audit this weekly dispatch digest: recompute its completion counts from the per-ticket records, reconcile missing deliverables against the manifest, and list the decisions still open. Leave the digest and deliverables unchanged.",
-      "must_pick": [
-        "report-claim-audit"
-      ],
-      "distractors": [
-        "claim-boundary",
-        "accept-handoff"
-      ]
-    },
-    {
-      "id": "route-to-claim-boundary",
-      "request": "Revise this regulator profile using only the two dated press releases I supplied. The page treats a planned launch as current and calls an unmentioned pilot canceled. Fix the tense, citations, and provenance labels without looking for new sources.",
-      "must_pick": [
-        "claim-boundary"
-      ],
-      "distractors": [
-        "report-claim-audit",
-        "sourced-analysis",
-        "revise-candidate"
-      ]
-    },
-    {
-      "id": "route-to-bench-evidence",
-      "request": "Our release is acceptable only if the packaged candidate's p95 import latency stays under 250 ms at three dataset sizes. Pin that exact package, run the candidate and comparator serially, and leave one reproducible measurement report as acceptance evidence.",
-      "must_pick": [
-        "bench-evidence"
-      ],
-      "distractors": [
-        "ce-optimize",
-        "report-claim-audit",
-        "release-verify"
-      ]
-    },
-    {
       "id": "route-to-ce-optimize-vs-bench-evidence",
       "request": "Profile our working indexing pipeline to attribute where CPU time goes, then iterate through candidate optimizations in a measured loop, scoring variants and keeping only the fastest winners.",
       "must_pick": [
@@ -427,66 +179,6 @@
         "bench-evidence",
         "ce-debug",
         "ce-simplify-code"
-      ]
-    },
-    {
-      "id": "route-to-merge-research",
-      "request": "Two researchers collected overlapping material in separate project folders. Move the newer collection into the canonical project, deduplicate identical files, and repair the manifests and citations that point to the old paths. Preserve both researchers' provenance.",
-      "must_pick": [
-        "merge-research"
-      ],
-      "distractors": [
-        "sourced-analysis",
-        "exact-deliverable",
-        "accept-handoff"
-      ]
-    },
-    {
-      "id": "route-to-revise-candidate",
-      "request": "The reviewer rejected v2 of the policy page patch with four numbered fixes. Use only those fixes to build a v3 patch in scratch and map its hunks to the review items. Leave v2 and the working tree unchanged.",
-      "must_pick": [
-        "revise-candidate"
-      ],
-      "distractors": [
-        "claim-boundary",
-        "accept-handoff",
-        "ce-resolve-pr-feedback"
-      ]
-    },
-    {
-      "id": "route-to-sourced-analysis",
-      "request": "Write a new Chinese policy brief on why regional grid batteries are being deployed unevenly. Start from my hypotheses, look up recent sources, and explain what mechanism each key figure supports and where the evidence falls short.",
-      "must_pick": [
-        "sourced-analysis"
-      ],
-      "distractors": [
-        "claim-boundary",
-        "report-claim-audit",
-        "writing"
-      ]
-    },
-    {
-      "id": "route-to-privileged-host-handoff",
-      "request": "The cluster bootstrap script has to run on our locked-down admin workstation, which you can't access. Give me the commands to paste there, and I'll send you the output so you can check it before we apply anything.",
-      "must_pick": [
-        "privileged-host-handoff"
-      ],
-      "distractors": [
-        "wizard",
-        "accept-handoff",
-        "gdd"
-      ]
-    },
-    {
-      "id": "route-to-gdd-consolidate",
-      "request": "Six GDD goals merged over the last two days. Run a human-steered post-batch consolidation sweep on a clean branch to collapse cross-goal helper duplication, split two files past 1,000 LOC along deep-module seams, prune accumulated defensive bloat, and reconcile docs/core-design.md.",
-      "must_pick": [
-        "gdd-consolidate"
-      ],
-      "distractors": [
-        "ce-simplify-code",
-        "improve-codebase-architecture",
-        "gdd"
       ]
     },
     {
@@ -502,18 +194,6 @@
       ]
     },
     {
-      "id": "route-to-mechanical-gate-design",
-      "request": "Audit our PR merge gate so an empty check list, truncated GitHub GraphQL reviewThreads pagination, a short commit SHA prefix, or a caller-inherited TMPDIR cannot let a broken PR read green.",
-      "must_pick": [
-        "mechanical-gate-design"
-      ],
-      "distractors": [
-        "harness-engineering",
-        "verification-probes",
-        "gdd"
-      ]
-    },
-    {
       "id": "route-to-verification-probes",
       "request": "Prove that our new regression test actually fails on the pre-fix implementation and that the test suite is truly hermetic by shadowing external binaries on PATH and verifying byte-identical restore after the probe.",
       "must_pick": [
@@ -523,88 +203,6 @@
         "mechanical-gate-design",
         "accept-handoff",
         "ce-debug"
-      ]
-    },
-    {
-      "id": "route-to-inference-latency",
-      "request": "Our hosted LLM endpoint feels slower this week. Mine per-call API latency logs normalized by input/output bands, check reasoning-to-output token ratios, and run a streaming context-sweep and concurrency probe to separate decode rate from queueing.",
-      "must_pick": [
-        "inference-latency"
-      ],
-      "distractors": [
-        "web-perf-audit",
-        "bench-evidence",
-        "ce-optimize"
-      ]
-    },
-    {
-      "id": "route-to-web-perf-audit",
-      "request": "Our static site's search page feels slower after the last build. Attribute transfer bytes vs WASM query time vs DOM table layout on a single page-side clock, check whether the deployed origin matches HEAD, and verify virtualized-list reachability.",
-      "must_pick": [
-        "web-perf-audit"
-      ],
-      "distractors": [
-        "inference-latency",
-        "bench-evidence",
-        "ce-optimize"
-      ]
-    },
-    {
-      "id": "route-to-secret-leak-audit",
-      "request": "An API token showed up in a local session receipt before our first push. Run a full secret-leak audit across the working tree, gitignored folders, git history, remote blobs, and local SQLite log stores with masked reporting and safe log-only redaction.",
-      "must_pick": [
-        "secret-leak-audit"
-      ],
-      "distractors": [
-        "mechanical-gate-design",
-        "harness-engineering",
-        "git-auto-sync"
-      ]
-    },
-    {
-      "id": "route-to-upstream-tree-carry",
-      "request": "We carry a large verbatim upstream Go repository inside our repo and want to move it into its own subfolder module with a pinned revision, importer-generated byte-parity ledger, named deviations, and a portability gate against a pristine upstream checkout.",
-      "must_pick": [
-        "upstream-tree-carry"
-      ],
-      "distractors": [
-        "mechanical-gate-design",
-        "release-verify",
-        "git-auto-sync"
-      ]
-    },
-    {
-      "id": "route-to-llm-corpus-structuring",
-      "request": "Turn this 300-page scanned PDF exam book into verified structured JSON records for our practice app: recover unit boundaries where question numbers repeat, pair questions with answer pages per unit, anchor verbatim evidence quotes to the shipped page text, and validate against the importer.",
-      "must_pick": [
-        "llm-corpus-structuring"
-      ],
-      "distractors": [
-        "sourced-analysis",
-        "exact-deliverable",
-        "report-claim-audit"
-      ]
-    },
-    {
-      "id": "route-to-ssh-access-forensics",
-      "request": "Our Linux host saw a sudden spike of SSH logins from several unfamiliar Azure IPs overnight. Check journalctl ssh logs, correlate authorized_keys fingerprints, and verify whether port 8443 is actually exposed on IPv4/IPv6 without changing sshd_config yet.",
-      "must_pick": [
-        "ssh-access-forensics"
-      ],
-      "distractors": [
-        "privileged-host-handoff",
-        "ce-debug"
-      ]
-    },
-    {
-      "id": "route-to-site-media",
-      "request": "We are adding WebP and AVIF transcoding to our static site generator's build-time image pipeline. Help design the container completeness checks, intrinsic width/height header reading with EXIF orientation handling, and byte-smaller passthrough policy.",
-      "must_pick": [
-        "site-media"
-      ],
-      "distractors": [
-        "bench-evidence",
-        "ce-optimize"
       ]
     },
     {

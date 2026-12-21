@@ -1,11 +1,12 @@
 ---
 name: hoa-skill-port
+disable-model-invocation: true
 description: >-
   Port a private runtime skill into a shared repository as canonical: externalize environment
   literals to config, desensitize personal data, verify destination gates, and separate live swap
   from publication. Not for creating new skills (hoa-skill-create).
 metadata:
-  revision: "11"
+  revision: "12"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "make a shared repo canonical for a private skill: externalize environment values, verify destination gates, and separate live swap from publication"

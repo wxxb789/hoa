@@ -1,11 +1,12 @@
 ---
 name: reverse-align
+disable-model-invocation: true
 description: >-
   Run a post-increment reverse-alignment checkpoint: expose key AI decisions, unasked hardening,
   and implicit assumptions so the human can steer priorities early, orient unfamiliar mechanisms
   plainly, and check grasp with one probe per round. Not for pre-work specs (spec-convergence).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "checkpoint reverse-alignment loop on verifiable increments: surface AI decisions, implicit assumptions and unasked hardening, orient unfamiliar mechanisms, probe one question per round, and log comprehension debt plus overridden assumptions"

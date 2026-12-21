@@ -1,11 +1,12 @@
 ---
 name: revise-candidate
+disable-model-invocation: true
 description: >-
   Build vN+1 of a rejected patch, draft, or page edit from numbered reviewer corrections without
   touching the working tree: keep vN immutable and deliver revised files, a new patch, and exact
   anchors. Not for PR comment threads (ce-resolve-pr-feedback) or hoa-skill-review.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "run a rejected candidate's revision round: the numbered list is the whole change set"

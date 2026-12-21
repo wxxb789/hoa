@@ -229,6 +229,7 @@ class CollectTests(unittest.TestCase):
             "path": "skills/engineering/unlisted-skill/",
             "note_en": "unlisted-skill does one thing.",
             "note_zh": "unlisted-skill does one thing.", "closure": [],
+            "visibility": "visible",
             "areas": "software-development", "targets": "runtime-agnostic", "revision": "1"}])
 
     def test_frontmatter_summary_beats_description_for_both_languages(self):
@@ -371,7 +372,7 @@ class LibraryCollectTests(unittest.TestCase):
         self.assertEqual(lib["version"], "9.8.7")
         self.assertEqual(lib["note_en"], "A reviewer role does things.")
         self.assertIn("| reviewer | agent | software-development | repo-only | "
-                      "`agents/reviewer.md` |", content)
+                      "- | `agents/reviewer.md` |", content)
 
     def test_library_comment_summary_keeps_semicolons_and_falls_back_in_chinese(self):
         self._write_library_doc(

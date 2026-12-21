@@ -1,12 +1,13 @@
 ---
 name: gdd-consolidate
+disable-model-invocation: true
 description: >-
   Run a human-steered architectural deepening and anti-rot sweep across a landed batch of GDD
   goals: collapse cross-goal duplication, split >1,000 LOC files along deep-module seams, prune AI
   slop, and reconcile Core Design. Not for single-PR cleanup (ce-simplify-code), single-module
   design (codebase-design), or read-only review (hoa-reckon).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "post-batch human-steered architectural deepening, anti-rot sweep, and Core Design reconciliation after GDD goals land"

@@ -1,12 +1,13 @@
 ---
 name: secret-leak-audit
+disable-model-invocation: true
 description: >-
   Run a pre-commit or post-incident secret-leak audit across working trees, ignored directories, git
   history, remotes, and local agent/log/SQLite stores with masked reporting, full-population regex
   verification, and safe log-only redaction. Not for routine CI gate design (use
   mechanical-gate-design).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "find, classify, redact, and re-verify leaked credentials across working trees, git history, remotes, and SQLite log stores without leaking values or breaking operational auth stores"
