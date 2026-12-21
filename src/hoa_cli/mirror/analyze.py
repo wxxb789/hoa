@@ -144,14 +144,18 @@ def _parse_all_inputs(
             if record.get("data_origin"):
                 origins.add(str(record["data_origin"]))
 
+    seen_files: set[Path] = set()
     for roots, parser, options in (
         (inputs.omp_roots, parse_omp_root, {"source": "omp"}),
         (inputs.pi_roots, parse_omp_root, {"source": "pi"}),
         (inputs.cursor_roots, parse_cursor_root, {}),
         (inputs.agy_roots, parse_agy_root, {}),
     ):
-        for root in dict.fromkeys(path.expanduser().resolve() for path in roots):
-            records, stats = parser(root, label=root.name, **options)
+        # Enclosing roots supply the relative paths used for session attribution.
+        for root in sorted({path.expanduser().resolve() for path in roots}):
+            records, stats = parser(
+                root, label=root.name, seen_files=seen_files, **options
+            )
             observe(records, stats)
             raw_records.extend(records)
 

@@ -698,15 +698,88 @@ def test_codex_mixed_rollout_is_not_added_to_identified_stream_usage(
 
 
 @pytest.mark.parametrize(
-    ("turn_usage", "delta"),
+    ("conflict", "override"),
     [
-        ({"input_tokens": 100, "output_tokens": 20}, 0),
-        ({"input_tokens": 150, "output_tokens": 30}, 60),
-        ({"total_tokens": 180}, 60),
+        (None, None),
+        ("cache_read_tokens", 0),
+        ("cache_write_tokens", 1),
+        ("reasoning_tokens", 5),
+    ],
+)
+def test_codex_dual_views_merge_subsets_of_the_same_response(
+    tmp_path: Path, conflict: str | None, override: int | None
+) -> None:
+    rollout_root, exec_root = tmp_path / "rollout", tmp_path / "exec"
+    second = {"input_tokens": 50, "output_tokens": 10}
+    subsets = {"cache_read_tokens": 40, "cache_write_tokens": 0, "reasoning_tokens": 4}
+    _write_jsonl(
+        rollout_root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {
+                "type": "token_usage_record",
+                "payload": {"response_id": "r2", "usage": {**second, **subsets}},
+            },
+        ],
+    )
+    exec_second = {**second, "cache_read_tokens": None}
+    if conflict is not None:
+        exec_second[conflict] = override
+    _write_jsonl(
+        exec_root / "exec.jsonl",
+        [
+            {
+                "type": "thread.started",
+                "thread_id": "shared-thread",
+                "model_provider": "acme",
+                "model": "fixture-model",
+            },
+            {
+                "type": "response.completed",
+                "response_id": "r1",
+                "usage": {"input_tokens": 100, "output_tokens": 20},
+            },
+            {"type": "response.completed", "response_id": "r2", "usage": exec_second},
+        ],
+    )
+
+    report = _analyze(
+        tmp_path, "--codex-root", str(rollout_root), "--codex-root", str(exec_root)
+    )
+    summary = report["summary"]
+    assert summary["turns_total"] == summary["turns_with_usage"] == 2
+    assert summary["tokens"]["total_tokens"] == 180
+    if conflict is None:
+        for field, count in subsets.items():
+            assert summary["tokens"][field] == count
+        assert summary["coverage"]["turns_pct"] == 100.0
+        assert summary["cost"]["total_usd"] == pytest.approx(0.000174)
+    else:
+        assert summary["coverage"]["turns_pct"] is None
+        assert summary["cost"]["complete"] is False
+        assert summary["cost"]["total_usd"] is None
+        assert any(
+            f"response 'r2' has conflicting {conflict}" in error
+            for source in report["sources"]
+            for error in source["errors"]
+        )
+
+
+@pytest.mark.parametrize(
+    ("turn_usage", "field", "delta"),
+    [
+        ({"input_tokens": 100, "output_tokens": 20}, None, 0),
+        ({"input_tokens": 150, "output_tokens": 30}, "total_tokens", 60),
+        ({"total_tokens": 180}, "total_tokens", 60),
+        ({"input_tokens": 150}, "input_tokens", 50),
+        ({"output_tokens": 30}, "output_tokens", 10),
+        ({"cached_input_tokens": 15}, "cache_read_tokens", 5),
+        ({"cache_write_input_tokens": 4}, "cache_write_tokens", 3),
+        ({"reasoning_output_tokens": 7}, "reasoning_tokens", 5),
     ],
 )
 def test_codex_anonymous_turn_summary_reports_unexplained_response_usage(
-    tmp_path: Path, turn_usage: dict, delta: int
+    tmp_path: Path, turn_usage: dict, field: str | None, delta: int
 ) -> None:
     root = tmp_path / "codex"
     _write_jsonl(
@@ -717,7 +790,13 @@ def test_codex_anonymous_turn_summary_reports_unexplained_response_usage(
             {
                 "type": "response.completed",
                 "response_id": "r1",
-                "usage": {"input_tokens": 100, "output_tokens": 20},
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 20,
+                    "cache_read_tokens": 10,
+                    "cache_write_tokens": 1,
+                    "reasoning_tokens": 2,
+                },
                 "provider": "acme",
                 "model": "fixture-model",
             },
@@ -727,13 +806,24 @@ def test_codex_anonymous_turn_summary_reports_unexplained_response_usage(
 
     report = _analyze(tmp_path, "--codex-root", str(root))
     summary = report["summary"]
-    assert summary["tokens"]["total_tokens"] == 120
+    assert summary["tokens"] == {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_read_tokens": 10,
+        "cache_write_tokens": 1,
+        "reasoning_tokens": 2,
+        "total_tokens": 120,
+    }
     assert summary["turns_total"] == summary["turns_with_usage"] == 1
     assert summary["coverage"]["turns_pct"] == (None if delta else 100.0)
     assert summary["cost"]["complete"] is (not delta)
     errors = report["sources"][0]["errors"]
     if delta:
-        assert any(f"unexplained delta of {delta} tokens" in error for error in errors)
+        assert any(
+            f"unexplained delta of {delta} tokens over observed responses ({field})"
+            in error
+            for error in errors
+        )
     else:
         assert not errors
 
@@ -2007,6 +2097,32 @@ def test_gdd_ambiguous_run_name_does_not_assign_a_state_to_dispatch(
     assert tasks["gdd-run:first-thread"]["tokens"]["total_tokens"] == 20
     assert tasks["gdd-run:second-thread"]["tokens"]["total_tokens"] == 40
     assert any(warning["code"] == "ambiguous_gdd_run" for warning in report["warnings"])
+
+
+@pytest.mark.parametrize("source", ["omp", "pi", "cursor", "agy"])
+@pytest.mark.parametrize("child_first", [False, True])
+def test_overlapping_usage_roots_count_each_file_once(
+    tmp_path: Path, source: str, child_first: bool
+) -> None:
+    root = tmp_path / source
+    child = root / "project"
+    usage = {"input_tokens": 900, "output_tokens": 100}
+    if source in ("omp", "pi"):
+        row = {"type": "message", "message": {"role": "assistant", "usage": usage}}
+    elif source == "cursor":
+        row = {"type": "usage", "usage": usage}
+    else:
+        row = {"type": "PLANNER_RESPONSE", "usage": usage}
+    _write_jsonl(child / "logs" / "session.jsonl", [row])
+
+    first, second = (child, root) if child_first else (root, child)
+    flag = f"--{source}-root"
+    report = _analyze(tmp_path, flag, str(first), flag, str(second))
+    assert sum(entry["files"] for entry in report["sources"]) == 1
+    assert report["summary"]["turns_total"] == 1
+    assert report["summary"]["tokens"]["total_tokens"] == 1000
+    if source in ("omp", "pi"):
+        assert report["tasks"][0]["roles"]["worker"]["tokens"]["total_tokens"] == 1000
 
 
 def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:

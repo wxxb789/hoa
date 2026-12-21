@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROLES = ("parent", "worker", "stages", "retries", "review", "rework")
 SNAPSHOT_MODES = ("delta", "cumulative_deduped")
+_TOKEN_SUBSETS = ("cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
 GDD_COLUMNS = (
     "ts",
     "repo",
@@ -402,8 +403,26 @@ def _session_meta(record: dict) -> dict:
     }
 
 
+def _unique_jsonl_paths(
+    root: Path, seen_files: set[Path] | None, *, skip_name: str | None = None
+) -> Iterable[tuple[Path, Path]]:
+    if seen_files is None:
+        seen_files = set()
+    for path in sorted(
+        p for p in root.rglob("*.jsonl") if p.name != skip_name and p.is_file()
+    ):
+        realpath = path.resolve()
+        if realpath not in seen_files:
+            seen_files.add(realpath)
+            yield path, realpath
+
+
 def parse_omp_root(
-    root: Path, *, source: str = "omp", label: str | None = None
+    root: Path,
+    *,
+    source: str = "omp",
+    label: str | None = None,
+    seen_files: set[Path] | None = None,
 ) -> tuple[list[dict], dict]:
     label = label or source
     stats = _source_stats(source, label)
@@ -413,10 +432,9 @@ def parse_omp_root(
     records: list[dict] = []
     sessions: dict[str, bool] = {}
     path_sessions: dict[Path, set[str]] = defaultdict(set)
-    files = sorted(
-        p for p in root.rglob("*.jsonl") if p.is_file() and p.name != "changes.jsonl"
-    )
-    for path in files:
+    for path, realpath in _unique_jsonl_paths(
+        root, seen_files, skip_name="changes.jsonl"
+    ):
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rel_parts = path.relative_to(root).parts
@@ -426,7 +444,7 @@ def parse_omp_root(
         seen_ids: set[str] = set()
         turn_index = 0
         session_id = ""
-        file_sessions = path_sessions[path.resolve()]
+        file_sessions = path_sessions[realpath]
         for row in rows:
             kind = row.get("type")
             if kind == "session":
@@ -967,7 +985,7 @@ def _codex_usage_container(raw: object) -> list[tuple[str, dict, dict]]:
 
 
 def _append_codex_record(
-    records: list[dict], exact: dict[str, int], record: dict
+    records: list[dict], exact: dict[str, int], record: dict, stats: dict
 ) -> None:
     if response_id := record.get("response_id"):
         index = exact.setdefault(response_id, len(records))
@@ -976,6 +994,16 @@ def _append_codex_record(
             if record["has_usage"] and not previous["has_usage"]:
                 records[index] = record
                 previous, record = record, previous
+            for key in _TOKEN_SUBSETS:
+                value = record[key]
+                if previous[key] is None:
+                    previous[key] = value
+                elif value is not None and value != previous[key]:
+                    stats["errors"].append(
+                        f"{record['session_id']}: Codex response {response_id!r} has "
+                        f"conflicting {key}: {previous[key]} ({previous['source_file']}) "
+                        f"vs {value} ({record['source_file']})"
+                    )
             for key in (
                 "provider",
                 "model",
@@ -1291,7 +1319,7 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str, stats: dict) -> list[d
             record["response_id"] = ctx["response_id"]
         if "response_checkpoint" in ctx:
             record["response_checkpoint"] = ctx["response_checkpoint"]
-        _append_codex_record(records, exact, record)
+        _append_codex_record(records, exact, record, stats)
     if not chosen and session_meta:
         records.append(
             _record(
@@ -1361,19 +1389,19 @@ def _parse_codex_stream_file(rows: list[dict], rel: str, stats: dict) -> list[di
                 usage = row.get("usage")
                 if isinstance(usage, dict):
                     tokens, _ = _codex_tokens(usage)
-                    total = tokens["total_tokens"]
-                    if total is None:
-                        total = _nonneg_int(usage.get("total_tokens"))
-                    if total:
+                    if tokens["total_tokens"] is None:
+                        tokens["total_tokens"] = _nonneg_int(usage.get("total_tokens"))
+                    for field, count in tokens.items():
+                        if not count:
+                            continue
                         observed = sum(
-                            records[exact[rid]]["total_tokens"] or 0
-                            for rid in responses_in_turn
+                            records[exact[rid]][field] or 0 for rid in responses_in_turn
                         )
-                        if total > observed:
+                        if count > observed:
                             stats["errors"].append(
                                 f"{rel}: {session_id}: Codex turn.completed has an "
-                                f"unexplained delta of {total - observed} tokens over "
-                                "observed responses"
+                                f"unexplained delta of {count - observed} tokens over "
+                                f"observed responses ({field})"
                             )
                 responses_in_turn.clear()
                 continue  # Never count the summary as an additional response.
@@ -1412,7 +1440,7 @@ def _parse_codex_stream_file(rows: list[dict], rel: str, stats: dict) -> list[di
                 checkpoint, valid = _codex_tokens(checkpoint_usage)
                 if valid:
                     record["response_checkpoint"] = checkpoint["total_tokens"]
-        _append_codex_record(records, exact, record)
+        _append_codex_record(records, exact, record, stats)
     if pending_turns and responses_in_turn:
         pending_turns -= 1
     if pending_turns > 0:
@@ -1671,7 +1699,7 @@ def _select_codex_representation(
                     current_anonymous and not current[index]["has_usage"]
                 ):
                     continue
-            _append_codex_record(current, exact, record)
+            _append_codex_record(current, exact, record, stats)
 
     # Without a shared turn identity, missing turns may overlap one another, but
     # a token aggregate cannot prove that a missing turn was measured.
@@ -1807,14 +1835,16 @@ def _parse_codex_roots(
     return parsed
 
 
-def parse_cursor_root(root: Path, *, label: str = "cursor") -> tuple[list[dict], dict]:
+def parse_cursor_root(
+    root: Path, *, label: str = "cursor", seen_files: set[Path] | None = None
+) -> tuple[list[dict], dict]:
     stats = _source_stats("cursor", label)
     if not root.exists():
         stats["status"] = "not-found"
         return [], stats
     records: list[dict] = []
     sessions: dict[str, bool] = {}
-    for path in sorted(p for p in root.rglob("*.jsonl") if p.is_file()):
+    for path, _ in _unique_jsonl_paths(root, seen_files):
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rows = _iter_jsonl_tolerant(path, stats)
@@ -1907,14 +1937,16 @@ def parse_cursor_root(root: Path, *, label: str = "cursor") -> tuple[list[dict],
     return records, stats
 
 
-def parse_agy_root(root: Path, *, label: str = "agy") -> tuple[list[dict], dict]:
+def parse_agy_root(
+    root: Path, *, label: str = "agy", seen_files: set[Path] | None = None
+) -> tuple[list[dict], dict]:
     stats = _source_stats("agy", label)
     if not root.exists():
         stats["status"] = "not-found"
         return [], stats
     records: list[dict] = []
     sessions: dict[str, bool] = {}
-    for path in sorted(p for p in root.rglob("*.jsonl") if p.is_file()):
+    for path, _ in _unique_jsonl_paths(root, seen_files):
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
         rows = _iter_jsonl_tolerant(path, stats)
