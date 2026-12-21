@@ -18,7 +18,7 @@ from ..io import atomic_write_bytes
 _FEEDBACK = {"accepted", "rejected", "done", "deferred", "rolled_back"}
 _GAPS = {"target_gap", "route_to_sibling_repo"}
 _OOD = {"novel_systemic_lesson", "unclassified_novel_lesson", "unclassified_novel_friction"}
-_LINE_PREFIX = r"^\[L\d+(?:->\d+|-L\d+)?\s+"
+_LINE_PREFIX = r"^\[L\d+(?:->\d+|[-–]L?\d+)?(?:[ \t]*:[ \t]*|[ \t]+)"
 _LINE = re.compile(_LINE_PREFIX, re.MULTILINE)
 _ERROR = re.compile(_LINE_PREFIX + r"((?:TOOL_ERR|HOOK_ERROR|SYS:\S+|ASST_STOP)\b.*)$", re.MULTILINE)
 _OUTCOME_BLOCK = re.compile(r"^\[EXTERNAL_OUTCOME\]\r?\n.*?^\[/EXTERNAL_OUTCOME\](?:\r?\n|$)", re.MULTILINE | re.DOTALL)
@@ -72,16 +72,34 @@ def _session(row: dict, *, fallback: str = "id") -> _Session:
 
 class _Origins:
     def __init__(self) -> None:
-        self.parents: dict[_Session, _Session] = {}
+        self.parents: dict[_Session, set[str]] = defaultdict(set)
+        self.conversations: dict[tuple[str, str], set[_Session]] = defaultdict(set)
         self.fingerprints: dict[_Session, str] = {}
         self.resolved: dict[_Session, str] = {}
 
     def add(self, session: _Session, row: dict) -> None:
+        runtime, _, session_id = session
+        if session_id.startswith("agy:"):
+            self.conversations[runtime, session_id.rsplit(":", 1)[-1]].add(session)
         if fingerprint := _text(row.get("origin_fingerprint")):
             self.fingerprints.setdefault(session, fingerprint)
-        if not (parent := _text(row.get("parent_session"))):
-            return
-        agent, project, session_id = session
+        if parent := _text(row.get("parent_session")):
+            self.parents[session].add(parent)
+
+    def _parent_key(self, session: _Session, parent: str) -> _Session:
+        runtime, project, session_id = session
+        if session_id.startswith("agy:"):
+            if parent.startswith("agy:"):
+                parent_project, separator, _ = parent.removeprefix("agy:").rpartition(":")
+                if separator:
+                    return runtime, parent_project, parent
+            matches = self.conversations.get((runtime, parent))
+            if not matches:
+                return runtime, project, f"agy:{project}:{parent}"
+            if len(matches) != 1:
+                raise ValueError(f"ambiguous parent_session {parent!r} for {session_id}")
+            return next(iter(matches))
+
         prefix = f"{session_id.partition(':')[0]}:{project}:"
         if session_id.startswith(prefix) and not parent.startswith(prefix):
             path = parent.replace("\\", "/")
@@ -89,17 +107,19 @@ class _Origins:
                 _, separator, relative = f"/{path}".rpartition(f"/{project}/")
                 parent = (relative if separator else path).removesuffix(".jsonl").replace("/", ":")
             parent = prefix + parent
-        parent_key = agent, project, parent
-        if self.parents.setdefault(session, parent_key) != parent_key:
-            raise ValueError(f"conflicting parent_session values for {session_id}")
+        return runtime, project, parent
 
     def get(self, session: _Session) -> str:
         root = session
         chain = set()
-        while root not in self.resolved and (parent := self.parents.get(root)) is not None:
+        while root not in self.resolved and (references := self.parents.get(root)):
             if root in chain:
                 raise ValueError(f"parent_session cycle for {session[2]}")
             chain.add(root)
+            refs = iter(references)
+            parent = self._parent_key(root, next(refs))
+            if any(self._parent_key(root, ref) != parent for ref in refs):
+                raise ValueError(f"conflicting parent_session values for {root[2]}")
             root = parent
         origin = self.resolved.get(root) or self.fingerprints.get(root) or _hash(root)
         self.resolved[root] = origin

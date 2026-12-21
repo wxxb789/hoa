@@ -702,6 +702,43 @@ class DecisionsBackendTests(unittest.TestCase):
                              "--cache-backend", "sqlite", status=2, raw=True)
         self.assertIn("--cache-backend requires --cache-dir", err)
 
+    def test_decide_batch_reports_sqlite_cache_write_contention_without_stale_input(self):
+        from hoa_cli.decisions import client
+
+        input_jsonl = self.root / "input.jsonl"
+        input_jsonl.write_text(
+            '{"id":"fixture","text":"scored state","cache_write_error":"stale input diagnostic"}\n',
+            encoding="utf-8",
+        )
+        output_jsonl = self.root / "scored.jsonl"
+        path = self.root / "contended.sqlite"
+        args = ("--base-url", f"http://127.0.0.1:{self.port}", "--model", "fixture-model",
+                "--input-jsonl", input_jsonl, "--output-jsonl", output_jsonl,
+                "--cache-dir", path, "--concurrency", "1", "--max-rps", "0")
+        real_post = client._post
+        with closing(sqlite3.connect(path, isolation_level=None, check_same_thread=False)) as lock:
+            def post_and_lock(request, timeout):
+                payload = real_post(request, timeout)
+                lock.execute("BEGIN EXCLUSIVE")
+                return payload
+
+            with patch.object(client, "_SQLITE_TIMEOUT", 0.03), patch.object(client, "_post", post_and_lock):
+                report = self.decide(*args)
+
+        row = json.loads(output_jsonl.read_text(encoding="utf-8"))
+        self.assertEqual((report["ok"], report["failed"]), (1, 0))
+        self.assertIs(row["ok"], True)
+        self.assertEqual(row["answers"]["flag"], {"type": "predicate", "value": True, "probability": 0.9})
+        self.assertRegex(row["cache_write_error"], r"^SQLITE_(?:BUSY|LOCKED): ")
+
+        retry = self.decide(*args)
+        fresh = json.loads(output_jsonl.read_text(encoding="utf-8"))
+        self.assertEqual((retry["ok"], retry["failed"]), (1, 0))
+        self.assertEqual(fresh["answers"], row["answers"])
+        self.assertIs(fresh["cached"], False)
+        self.assertNotIn("cache_write_error", fresh)
+        self.assertEqual(len(self.server.requests), 2)
+
     def test_atomic_write_retries_permission_error_and_cleans_temp_on_failure(self):
         from hoa_cli.io import atomic_write_bytes, atomic_write_text
 
