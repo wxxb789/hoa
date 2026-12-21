@@ -83,6 +83,7 @@ import shlex
 import sys
 import time as time
 from datetime import datetime
+from pathlib import Path
 from subprocess import CalledProcessError
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -207,11 +208,11 @@ def validate_stage(stage):
 
 
 def resolve_ref(repo, value):
-    """Full SHA for a supplied endpoint; the value unchanged when git cannot resolve it."""
+    """Commit SHA for a supplied endpoint; the value unchanged when git cannot resolve it."""
     if not value:
         return value
     proc = gdd_process.run(
-        ["git", "-C", repo, "rev-parse", "--verify", "--quiet", str(value)],
+        ["git", "-C", repo, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{value}^{{commit}}"],
         capture_output=True,
         text=True,
     )
@@ -336,16 +337,23 @@ def cmd_stage(args):
             oracle = nonconvergence.stage_oracle(
                 repo, args.goal, goal_file, required=args.require_oracle or bool(args.challenge_receipt),
             )
+            target_head = head if args.head or args.stage not in AUTHORING_STAGES else None
             verification, reasons, comparison = nonconvergence.reconcile(
-                oracle, repo_name, args.stage, args.challenge_receipt,
+                oracle, repo_name, args.stage, args.challenge_receipt, target_head=target_head,
             ) if oracle else (None, [], None)
         except (OSError, ValueError) as error:
             return _stage_refusal([{"code": "oracle_missing_or_invalid", "detail": str(error)}])
         if reasons:
             return _stage_refusal(reasons, oracle=oracle, stage=args.stage, comparison=comparison)
-        if verification and verification["status"] != "VERIFIED" and args.stage not in AUTHORING_STAGES:
-            code = "oracle_requires_commit" if verification["status"] == "PENDING_COMMIT" else "oracle_verification_failed"
-            return _stage_refusal([{"code": code}])
+        if oracle and args.stage not in AUTHORING_STAGES:
+            if verification is None:
+                code = "oracle_requires_commit" if git_inventory(repo) else "oracle_verification_required"
+                return _stage_refusal([{"code": code, "detail": "run oracle-verify on the exact clean HEAD before inspection"}])
+            if verification["status"] != "VERIFIED":
+                code = "oracle_requires_commit" if verification["status"] == "PENDING_COMMIT" else "oracle_verification_failed"
+                return _stage_refusal([{"code": code}])
+            if verification["head_sha"] != head:
+                return _stage_refusal([{"code": "oracle_head_mismatch", "target_head": head, "verified_head": verification["head_sha"]}])
         if verification and verification.get("receipt"):
             print(f"oracle evidence: {verification['receipt']}")
 
@@ -525,6 +533,8 @@ def cmd_stage(args):
         lineage_extra["failover_from"] = failover_from
     if escalated:
         lineage_extra["escalated"] = True
+    if oracle and args.stage not in AUTHORING_STAGES and (git_inventory(repo) or git(repo, "rev-parse", "HEAD") != head):
+        return _stage_refusal([{"code": "oracle_worktree_changed_before_dispatch", "target_head": head}])
     try:
         run_name, run_dir, launch_run_root = launch(
             launcher,
@@ -605,16 +615,19 @@ def cmd_stage(args):
             ),
             fail=fail,
             git=git,
-            complete=lambda: _finish_oracle(oracle, repo_name, args.stage, args.challenge_receipt),
+            complete=lambda: _finish_oracle(
+                oracle, repo_name, args.stage, args.challenge_receipt,
+                target_head=head if args.stage not in AUTHORING_STAGES else None,
+            ),
         )
     return 0
 
 
-def _finish_oracle(oracle, repo_name, stage, challenge_receipt):
+def _finish_oracle(oracle, repo_name, stage, challenge_receipt, *, target_head):
     if not oracle:
         return 0
     verification, reasons, comparison = nonconvergence.reconcile(
-        oracle, repo_name, stage, challenge_receipt, completing=True,
+        oracle, repo_name, stage, challenge_receipt, target_head=target_head, completing=True,
     )
     if reasons:
         return _stage_refusal(reasons, oracle=oracle, stage=stage, comparison=comparison)
@@ -622,6 +635,10 @@ def _finish_oracle(oracle, repo_name, stage, challenge_receipt):
         print(json.dumps(verification))
     if verification and verification["status"] == "FAILED":
         return _stage_refusal([{"code": "oracle_verification_failed"}])
+    if target_head is not None and (not verification or verification["status"] != "VERIFIED"):
+        return _stage_refusal([{"code": "oracle_requires_commit"}])
+    if target_head is not None and verification["head_sha"] != target_head:
+        return _stage_refusal([{"code": "oracle_head_mismatch", "target_head": target_head, "verified_head": verification["head_sha"]}])
     return 0
 
 
@@ -903,6 +920,14 @@ def build_parser():
     oracle_verify.add_argument("--goal", required=True)
     oracle_verify.add_argument("--challenge-receipt", help="exact-head Challenge JSON receipt")
     oracle_verify.set_defaults(func=nonconvergence.run_verify_cli)
+
+    oracle_reopen = sub.add_parser("oracle-reopen", help="audit a new premise and start a fresh convergence epoch")
+    oracle_reopen.add_argument("--repo", required=True)
+    oracle_reopen.add_argument("--goal", required=True)
+    oracle_reopen.add_argument("--stop-receipt", type=Path, required=True, help="persisted premise-reopen JSON from the refusal")
+    oracle_reopen.add_argument("--reason", required=True, help="what assumption changed and why this candidate is different")
+    oracle_reopen.add_argument("--challenge-receipt", help="exact-head Challenge JSON receipt")
+    oracle_reopen.set_defaults(func=nonconvergence.run_reopen_cli)
 
     commit = sub.add_parser(
         "commit", help="seal, verify and optionally push a goal's increment"

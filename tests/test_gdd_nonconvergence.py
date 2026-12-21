@@ -300,6 +300,8 @@ def test_review_after_manual_commit_verifies_the_new_head_once(
     oracle, = outputs(frozen.stdout)
     (repo / "app.txt").write_bytes(b"review one\n")
     first_head = commit(repo, "first review candidate")
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
     first = stage(repo, "review", launcher, "--wait")
     assert first.returncode == 0, first.stdout + first.stderr
     first_evidence, = outputs(first.stdout)
@@ -327,7 +329,58 @@ def test_review_after_manual_commit_verifies_the_new_head_once(
     )
     assert current["receipt"] != first_evidence["receipt"]
     assert json.loads(Path(current["receipt"]).read_bytes())["head_sha"] == second_head
+    assert observation.read_bytes() == original
     assert counting_verifier.read_bytes().splitlines() == [b"run", b"run"]
+
+
+def test_first_inspection_requires_passing_verification_after_manual_commit(workflow, launcher):
+    repo, _, runs = workflow
+    assert freeze(repo).returncode == 0
+    (repo / "app.txt").write_bytes(b"not yet fixed\n")
+    head = commit(repo, "initial manual candidate")
+
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 3, checked.stdout + checked.stderr
+    failed, = outputs(checked.stdout)
+    assert (failed["status"], failed["head_sha"]) == ("FAILED", head)
+    assert "receipt" not in failed
+    refused = stage(repo, "review", launcher, "--force", "--over-budget")
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    assert outputs(refused.stderr)[0]["reasons"][0]["code"] == "oracle_verification_required"
+    assert not list(runs.glob("*/*/state.json"))
+
+    (repo / "app.txt").write_bytes(b"after\n")
+    repaired = commit(repo, "satisfy the frozen oracle")
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    reviewed = stage(repo, "review", launcher, "--wait")
+    assert reviewed.returncode == 0, reviewed.stdout + reviewed.stderr
+    verification, = outputs(reviewed.stdout)
+    assert verification["head_sha"] == repaired
+
+
+def test_inspection_rejects_explicit_head_from_another_commit(workflow, launcher):
+    repo, _, runs = workflow
+    assert freeze(repo).returncode == 0
+    (repo / "app.txt").write_bytes(b"after\n")
+    a = commit(repo, "candidate A")
+    (repo / "app.txt").write_bytes(b"after\n\n")
+    b = commit(repo, "candidate B")
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    receipt, = outputs(checked.stdout)
+    assert receipt["head_sha"] == b
+
+    refused = stage(repo, "review", launcher, "--head", a, "--force")
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    assert outputs(refused.stderr)[0]["reasons"] == [{
+        "code": "oracle_head_mismatch", "target_head": a, "worktree_head": b,
+    }]
+    assert not list(runs.glob("*/*/state.json"))
+    git(repo, "tag", "-a", "candidate-b", "-m", "annotated tag at the verified head")
+    accepted = stage(repo, "review", launcher, "--head", "candidate-b", "--wait")
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    assert outputs(accepted.stdout)[0]["receipt"] == receipt["receipt"]
 
 
 def test_explicit_exact_head_verification_allows_review_after_failed_stage(
@@ -528,6 +581,19 @@ def test_shrinking_review_evidence_allows_next_fix(workflow, launcher, convergen
     )
     assert [(row["kind"], row["exit_code"]) for row in receipt["commands"]] == [("oracle", 0)]
 
+    # The controller automatically selects just the frozen verifier on the repaired HEAD
+    # before the next review; a previous attempt's receipt cannot cover this change.
+    final_head = commit(repo, "targeted fix of the shrinking finding set")
+    launches.with_suffix(".json").write_text('{"findings": [], "gates": []}', encoding="utf-8")
+    reviewed = stage(repo, "review", launcher, "--wait", "--over-budget")
+    assert reviewed.returncode == 0, reviewed.stdout + reviewed.stderr
+    final_receipt, = outputs(reviewed.stdout)
+    assert (final_receipt["status"], final_receipt["head_sha"]) == ("VERIFIED", final_head)
+    command, = final_receipt["commands"]
+    assert command["argv"] == receipt["commands"][0]["argv"]
+    assert command["exit_code"] == 0
+    assert final_receipt["receipt"] != str(receipt_path)
+
 
 def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     workflow, launcher, convergence_rounds, monkeypatch, capsys,
@@ -562,6 +628,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
         "schema": "gdd-premise-reopen:v1",
         "status": "NONCONVERGENT",
         "goal": GOAL,
+        "generation": 0,
         "head_sha": head,
         "oracle_sha256": oracle["oracle_sha256"],
         "recommended_action": "diagnostic_probe",
@@ -650,6 +717,78 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
         )
 
 
+def test_reopen_audits_new_candidate_and_keeps_verification_mandatory(workflow, launcher, convergence_rounds):
+    repo, base, _ = workflow
+    oracle, stopped_head, findings, launches = convergence_rounds(
+        [finding("R1", "app.txt:7", "reader cap 17 failed in 0.95s")],
+        [gate("2 failed, 12 passed in 0.95s")],
+    )
+    refused = stage(repo, "fix", launcher, "--findings", str(findings), "--force", "--over-budget")
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    stop, = outputs(refused.stderr)
+    assert stop["reasons"][0]["code"] == "repeated_failure"
+    artifact = Path(stop["receipt"])
+    previous = {path: path.read_bytes() for path in artifact.parent.glob("*.json")}
+    launch_log = launches.read_bytes()
+
+    reason = "The reader requires an explicit default; replace the previous fallback premise."
+    flags = ("--stop-receipt", str(artifact), "--reason", reason)
+    same = invoke(repo, "oracle-reopen", *flags)
+    assert same.returncode != 0 and "requires a clean commit with changed content" in same.stderr
+    git(repo, "commit", "--allow-empty", "-qm", "empty commit cannot reopen a premise")
+    empty = invoke(repo, "oracle-reopen", *flags)
+    assert empty.returncode != 0 and "requires a clean commit with changed content" in empty.stderr
+    (repo / "app.txt").write_bytes(b"new premise, verifier still red\n")
+    dirty = invoke(repo, "oracle-reopen", *flags)
+    assert dirty.returncode != 0 and "requires a clean commit with changed content" in dirty.stderr
+    candidate = commit(repo, "reground the premise")
+    blocked = invoke(repo, "oracle-verify")
+    assert blocked.returncode == 3
+    assert outputs(blocked.stderr)[0]["reasons"][0]["code"] == "repeated_failure"
+
+    reopened = invoke(repo, "oracle-reopen", *flags)
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    audit, = outputs(reopened.stdout)
+    audit_path = Path(audit.pop("receipt"))
+    assert audit.pop("status") == "REOPENED"
+    assert json.loads(audit_path.read_bytes()) == audit
+    assert (audit["generation"], audit["frozen_head"], audit["baseline_head"]) == (1, base, candidate)
+    assert audit["oracle_sha256"] == oracle["oracle_sha256"]
+    assert (audit["last_attempt"], audit["reason"]) == (findings.parent.name, reason)
+    assert (audit["stop_artifact"], audit["stop_sha256"]) == (artifact.name, hashlib.sha256(previous[artifact]).hexdigest())
+    assert stop["head_sha"] == stopped_head and not audit["hard_gates_bypassed"]
+    replay = invoke(repo, "oracle-reopen", *flags)
+    assert replay.returncode != 0 and "does not match oracle generation 1" in replay.stderr
+
+    failed = invoke(repo, "oracle-verify")
+    assert failed.returncode == 3
+    evidence, = outputs(failed.stdout)
+    assert (evidence["status"], evidence["head_sha"]) == ("FAILED", candidate)
+    assert "receipt" not in evidence
+    review = stage(repo, "review", launcher, "--force", "--over-budget")
+    assert review.returncode == 3
+    assert outputs(review.stderr)[0]["reasons"][0]["code"] == "oracle_verification_required"
+    assert launches.read_bytes() == launch_log
+
+    (repo / "app.txt").write_bytes(b"after\n")
+    (repo / "details.txt").write_bytes(b"explicit default\n")
+    ready = commit(repo, "make the revised premise pass the same frozen verifier")
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    verified, = outputs(checked.stdout)
+    assert (verified["status"], verified["head_sha"], verified["oracle_sha256"]) == (
+        "VERIFIED", ready, oracle["oracle_sha256"],
+    )
+    assert verified["generation"] == audit["generation"]
+    launches.with_suffix(".json").write_text('{"findings": [], "gates": []}', encoding="utf-8")
+    reviewed = stage(repo, "review", launcher, "--wait", "--over-budget")
+    assert reviewed.returncode == 0, reviewed.stdout + reviewed.stderr
+    assert outputs(reviewed.stdout)[0]["receipt"] == verified["receipt"]
+    assert launches.read_bytes().startswith(launch_log)
+    assert all(path.read_bytes() == raw for path, raw in previous.items())
+    assert json.loads(audit_path.read_bytes()) == audit
+
+
 def test_out_of_scope_detects_untracked_files(workflow, launcher, monkeypatch):
     repo, _, _ = workflow
     monkeypatch.setenv("GDD_FIXTURE_MODE", "rogue")
@@ -659,6 +798,30 @@ def test_out_of_scope_detects_untracked_files(workflow, launcher, monkeypatch):
     refusal, = outputs(attempted.stderr)
     assert refusal["reasons"] == [{"code": "out_of_scope", "paths": ["rogue.txt"]}]
     assert refusal["recommended_action"] == "reverse_align"
+
+
+def test_reopen_keeps_terminal_attempt_observation_from_a_structural_stop(workflow, launcher):
+    repo, _, _ = workflow
+    frozen = freeze(repo, "after", "--scope", "app.txt")
+    assert frozen.returncode == 0, frozen.stderr
+    assert stage(repo, "implement", launcher).returncode == 0
+    rogue = repo / "rogue.txt"
+    rogue.write_bytes(b"out of scope\n")
+    refused = invoke(repo, "oracle-verify")
+    assert refused.returncode == 3
+    stop, = outputs(refused.stderr)
+    assert stop["reasons"] == [{"code": "out_of_scope", "paths": ["rogue.txt"]}]
+    row, = stop["root_cause_matrix"]
+    artifact = Path(stop["receipt"])
+    attempt = artifact.with_name(f"run-{row['attempt']}.json")
+    assert "observation" not in json.loads(attempt.read_bytes())
+
+    rogue.unlink()
+    commit(repo, "reconsider the fix without the out-of-scope file")
+    reopened = invoke(repo, "oracle-reopen", "--stop-receipt", str(artifact), "--reason", "Restrict the fix to the app.")
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    observation = json.loads(attempt.read_bytes())["observation"]
+    assert observation == {**{key: value for key, value in row.items() if key != "attempt"}, "verification": None}
 
 
 def test_excluded_scope_detects_deletion(workflow, launcher):
@@ -681,12 +844,15 @@ def test_mixed_retry_requires_exact_nonvacuous_challenge_but_cannot_refreeze(wor
     cells = {
         name: {"status": status, "collected": 1, "executed": 1}
         for name, status in (
-            ("clean_old", "PASS"), ("clean_new", "PASS"),
+            ("clean_old", "PASS"), ("clean_new", "PASS"), ("base_old", "PASS"),
             ("fault_old", "ASSERTION_FAILURE"), ("fault_new", "ASSERTION_FAILURE"),
         )
     }
-    for candidate, executed, expected in [(base, 1, True), (head, 0, True), (head, 1, False)]:
+    for candidate, executed, base_old, expected in [
+        (base, 1, True, True), (head, 0, True, True), (head, 1, False, True), (head, 1, True, False),
+    ]:
         cells["fault_new"]["executed"] = executed
+        cells["base_old"]["executed"] = int(base_old)
         receipt.write_text(json.dumps({"status": "PRESERVED", "base_sha": base, "head_sha": candidate, "cells": cells}), encoding="utf-8")
         result = invoke(repo, "oracle-verify", "--challenge-receipt", str(receipt))
         assert result.returncode == 3

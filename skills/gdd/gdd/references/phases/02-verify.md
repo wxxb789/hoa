@@ -50,6 +50,25 @@ The agent's report is a claim, never evidence:
   [`references/evidence-fairness.md`](../evidence-fairness.md) before accepting any
   "faster/cheaper" claim.
 
+## Frozen oracle: inspect or reopen the premise
+
+With a frozen oracle, an inspection stage needs a passing receipt for its exact clean `HEAD`.
+After a manual implementation with no prior dispatch, run `gdd.py oracle-verify --repo <repo>
+--goal <goal>` before review. An explicit `stage --head` must resolve to the worktree's `HEAD`.
+
+When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
+assumption to change instead of dispatching the same fix again. Commit a genuinely different
+candidate, then record that decision with:
+
+```sh
+gdd.py oracle-reopen --repo <repo> --goal <goal> --stop-receipt <receipt> --reason '<revised premise>'
+gdd.py oracle-verify --repo <repo> --goal <goal>
+```
+
+Reopening starts a fresh comparison run without erasing prior attempts or changing the frozen
+oracle, scope, invariants, or merge gates. It does not issue a passing receipt or resolve any
+findings; verify the new candidate and review it before considering a merge.
+
 ## When a gate is red for a reason the change did not cause
 
 Gate red for a reason the change did not cause, on a branch that must ship: fix it as its own

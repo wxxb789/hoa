@@ -37,6 +37,7 @@ CONSUMERS: dict[str, list[str]] = {
     "external-skills.yaml": ["src/hoa_cli/data"],
     "challenge.py": ["skills/gdd/gdd/scripts"],
     "_challenge_runner.py": ["skills/gdd/gdd/scripts"],
+    "gdd_process.py": ["skills/gdd/gdd/scripts"],
     "skill_config.py": [
         "skills/gdd/gdd/scripts",
         "skills/engineering/inference-latency/scripts",
@@ -91,6 +92,7 @@ CONSUMERS: dict[str, list[str]] = {
 CHALLENGE_MODULES = {
     "challenge.py": "_challenge_engine.py",
     "_challenge_runner.py": "_challenge_runner.py",
+    "gdd_process.py": "gdd_process.py",
 }
 
 
@@ -161,8 +163,10 @@ def run(ctx: CheckContext) -> CheckResult:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--check", action="store_true",
-                    help="verify vendored copies match shared/; exit 1 on drift")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="verify vendored copies match shared/; exit 1 on drift")
+    mode.add_argument("--sync", dest="check", action="store_false", help="synchronize vendored copies (default)")
+    ap.set_defaults(check=False)
     args = ap.parse_args(argv)
 
     status = 0

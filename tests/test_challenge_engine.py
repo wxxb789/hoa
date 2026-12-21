@@ -232,6 +232,138 @@ def test_junit_option_cannot_write_to_caller_checkout(tmp_path, challenge, monke
     assert not output.exists()
 
 
+@pytest.mark.parametrize("ignore", [["--ignore", "subject.py"], ["--ignore=subject.py"]])
+def test_pytest_ignore_value_is_not_a_test_overlay(tmp_path, challenge, ignore):
+    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE)
+    cmd = [sys.executable, "-m", "pytest", "-q", *ignore, "tests"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=cmd, new_cmd=cmd,
+                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+    assert report["status"] == "PRESERVED", report
+
+
+def test_pytest_plugin_value_must_not_be_mistaken_for_a_selector(tmp_path, challenge):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "conftest.py", "def pytest_addoption(parser):\n    parser.addoption('--subject-label')\n")
+    write(repo, "subject.py", BEFORE)
+    write(repo, "tests/test_cap.py", OLD_ORACLE)
+    base = commit(repo, "test plugin accepts a label")
+    write(repo, "subject.py", CLEAN)
+    head = commit(repo, "change production without changing the oracle")
+    command = [sys.executable, "-m", "pytest", "-q"]
+    detached = [*command, "--subject-label", "subject.py", "tests"]
+    attached = [*command, "--subject-label=subject.py", "tests"]
+    patch = patch_text(CLEAN, CLEAN.replace("< 4", "< 3"))
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=detached, new_cmd=detached, fault_patch=patch)
+    assert report["status"] == "INVALID_ORACLE", report
+    assert "ambiguous pytest option '--subject-label' before 'subject.py'" in report["reason"]
+    assert report["cells"] == {}
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=attached, new_cmd=attached, fault_patch=patch)
+    assert report["status"] == "PRESERVED", report
+
+
+def test_pytest_selector_after_double_dash_is_an_overlay(tmp_path, challenge):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "subject.py", BEFORE)
+    write(repo, "-oracle.py", OLD_ORACLE)
+    base = commit(repo, "strong oracle selected by name")
+    write(repo, "subject.py", CLEAN)
+    write(repo, "-oracle.py", WEAK_ORACLE)
+    head = commit(repo, "weaken the explicit oracle")
+    cmd = [sys.executable, "-m", "pytest", "-q", "--", "-oracle.py"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=cmd, new_cmd=cmd,
+                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+    assert report["status"] == "WEAKENED", report
+
+
+@pytest.mark.parametrize(("name", "source", "config_args"), [
+    ("pytest.ini", "[pytest]\naddopts = {arg}\n", []),
+    ("tox.ini", "[pytest]\naddopts = {arg}\n", []),
+    ("setup.cfg", "[tool:pytest]\naddopts = {arg}\n", []),
+    ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = {arg}\n", []),
+    ("pytest.toml", "[pytest]\naddopts = [{arg}]\n", []),
+    ("tests/pytest.ini", "[pytest]\naddopts = {arg}\n", []),
+    ("tooling/custom.ini", "[pytest]\naddopts = {arg}\n", ["-c", "tooling/custom.ini"]),
+    ("tooling/custom.ini", "[pytest]\naddopts = {arg}\n", ["--config-file=tooling/custom.ini"]),
+    ("tooling/custom.ini", "[pytest]\naddopts = {arg}\n", ["-qc=tooling/custom.ini"]),
+], ids=["pytest-ini", "tox-ini", "setup-cfg", "pyproject-toml", "pytest-toml", "nested-ini",
+        "custom-short", "custom-long-attached", "custom-short-attached"])
+def test_committed_pytest_addopts_cannot_write_to_caller_checkout(tmp_path, challenge, name, source, config_args):
+    repo, base, _ = comparison_repo(tmp_path, OLD_ORACLE)
+    output = repo / "out.xml"
+    arg = f"--junitxml={output.as_posix()}"
+    if name == "pytest.toml":
+        arg = json.dumps(arg, ensure_ascii=False)
+    else:
+        arg = shlex.quote(arg)
+        if name == "pyproject.toml":
+            arg = json.dumps(arg, ensure_ascii=False)
+    write(repo, name, source.format(arg=arg))
+    head = commit(repo, "configure pytest with an output in the caller checkout")
+    cmd = [sys.executable, "-m", "pytest", "-q", *config_args, "tests"]
+    old_cmd = cmd if not config_args else PYTEST
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=old_cmd, new_cmd=cmd)
+    assert report["status"] == "INVALID_ORACLE", report
+    assert f"pytest addopts in {name}" in report["reason"]
+    assert "inside the caller checkout" in report["reason"]
+    assert report["cells"] == {}
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("option", ["-o", "--override-ini="])
+def test_pytest_addopts_override_cannot_write_to_caller_checkout(tmp_path, challenge, option):
+    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE)
+    output = repo / "out.xml"
+    # The adjacent shell fragments become a caller path only when pytest expands addopts.
+    destination = f"'{output.parent.parent.as_posix()}'/'{output.parent.name}'/{output.name}"
+    value = f"addopts=--junitxml={destination}"
+    options = [option + value] if option.endswith("=") else [option, value]
+    cmd = [sys.executable, "-m", "pytest", "-q", *options, "tests"]
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=cmd)
+    assert report["status"] == "INVALID_ORACLE", report
+    assert "inside the caller checkout" in report["reason"]
+    assert report["cells"] == {}
+    assert not output.exists()
+
+
+def test_pytest_addopts_cannot_load_unchecked_arguments_from_a_file(tmp_path, challenge):
+    repo, base, _ = comparison_repo(tmp_path, OLD_ORACLE)
+    output = repo / "out.xml"
+    write(repo, "pytest.ini", "[pytest]\naddopts = @pytest-args.txt\n")
+    write(repo, "pytest-args.txt", f"--junitxml={output.as_posix()}\n")
+    head = commit(repo, "configure pytest with an indirect output path")
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST)
+    assert report["status"] == "INVALID_ORACLE", report
+    assert "pytest argument files" in report["reason"]
+    assert report["cells"] == {}
+    assert not output.exists()
+
+
+def test_safe_addopts_in_explicit_config_preserve_the_oracle_contract(tmp_path, challenge):
+    repo = tmp_path / "source"
+    init(repo)
+    name = "tooling/custom.ini"
+    write(repo, "subject.py", BEFORE)
+    write(repo, "tests/test_cap.py", OLD_ORACLE + "\n" + WEAK_ORACLE.replace("test_cap", "test_weak"))
+    write(repo, name, "[pytest]\naddopts = -k test_cap --junitxml=cell-output.xml\n")
+    base = commit(repo, "select the strong oracle in explicit config")
+    write(repo, "subject.py", CLEAN)
+    write(repo, name, "[pytest]\naddopts = -k test_weak --junitxml=cell-output.xml\n")
+    head = commit(repo, "select the weaker oracle in explicit config")
+    cmd = [sys.executable, "-m", "pytest", "-qc" + name, "tests"]
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=cmd, new_cmd=cmd,
+                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+    assert report["status"] == "WEAKENED", report
+    assert not (repo / "cell-output.xml").exists()
+
+
 @pytest.mark.parametrize("name", ["tracked.txt", "untracked.txt"])
 def test_caller_dirty_content_changes_are_detected(tmp_path, challenge, name):
     repo = tmp_path / "source"
@@ -300,6 +432,27 @@ def test_old_verifier_broken_on_base_is_not_contract_change(tmp_path, challenge,
     assert {arm: result["status"] for arm, result in report["cells"].items()} == {
         "clean_old": "ASSERTION_FAILURE", "clean_new": "PASS", "base_old": "ASSERTION_FAILURE",
     }
+
+
+def test_cli_rejects_broken_base_even_when_both_clean_head_cells_pass(tmp_path, capsys):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "subject.py", BEFORE.replace("<=", "<"))
+    write(repo, "tests/test_cap.py", OLD_ORACLE)
+    base = commit(repo, "old verifier is already failing")
+    write(repo, "subject.py", CLEAN)
+    write(repo, "tests/test_cap.py", WEAK_ORACLE)
+    head = commit(repo, "head production makes either clean verifier pass")
+    patch = write(tmp_path, "replay.diff", patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+
+    assert hoa_main(["harness", "challenge", "--repo", str(repo), "--base", base, "--head", head,
+                     "--old-cmd", PYTEST, "--new-cmd", PYTEST, "--fault-patch", str(patch)]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "INVALID_ORACLE"
+    assert {arm: result["status"] for arm, result in report["cells"].items()} == {
+        "clean_old": "PASS", "clean_new": "PASS", "base_old": "ASSERTION_FAILURE",
+    }
+    assert not report["faults"]
 
 
 def test_weakened_receipt_replays_distinct_commands_and_explicit_oracle(tmp_path, challenge, capsys):

@@ -15,6 +15,15 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+if __package__:
+    from . import gdd_process
+else:
+    import importlib.util
+
+    _spec = importlib.util.spec_from_file_location("gdd_process", Path(__file__).with_name("gdd_process.py"))
+    gdd_process = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(gdd_process)
+
 OUTPUT_LIMIT = 6000
 
 
@@ -159,8 +168,8 @@ def _tail(path):
 def _kill(process, env):
     if os.name == "nt":
         try:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], env=env,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+            gdd_process.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
         except (OSError, subprocess.TimeoutExpired):
             pass
         process.kill()
@@ -196,7 +205,7 @@ def run_cell(scratch, seed, command, timeout, fault=None, prohibited=()):
         env = _environment(home, tree, support, report, isolated)
         output = area / "output.log"
         try:
-            with output.open("wb") as stream, subprocess.Popen(
+            with output.open("wb") as stream, gdd_process.popen(
                 argv, cwd=tree, env=env, stdout=stream, stderr=subprocess.STDOUT,
                 start_new_session=os.name != "nt",
             ) as process:

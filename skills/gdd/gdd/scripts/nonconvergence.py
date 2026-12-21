@@ -24,6 +24,8 @@ from gdd_wave2 import count_open_json_findings
 from repo_identity import normalize_repo
 
 ORACLE_SCHEMA = "gdd-oracle:v1"
+STOP_SCHEMA = "gdd-premise-reopen:v1"
+EPOCH_SCHEMA = "gdd-oracle-epoch:v1"
 TIMEOUT = 120
 FIX_STAGES = frozenset({"fix", "apply"})
 INSPECTION_STAGES = frozenset({"review", "simplify"})
@@ -298,7 +300,7 @@ def _challenge_preserved(path, oracle, head, *, dirty):
     if not isinstance(cells, dict):
         return False
     for name, status in (
-        ("clean_old", "PASS"), ("clean_new", "PASS"),
+        ("clean_old", "PASS"), ("clean_new", "PASS"), ("base_old", "PASS"),
         ("fault_old", "ASSERTION_FAILURE"), ("fault_new", "ASSERTION_FAILURE"),
     ):
         item = cells.get(name)
@@ -309,7 +311,7 @@ def _challenge_preserved(path, oracle, head, *, dirty):
     return True
 
 
-def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=False):
+def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=False, initial_net_loc=None):
     """Return mechanical stop reasons; unknown observations never count as zero."""
     reasons = []
     if len(history) >= 2:
@@ -351,7 +353,9 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
     if len(transitions) >= 2 and all(transitions[-2:]):
         reasons.append({"code": "fixes_not_converging"})
 
-    initial = next((row.get("net_loc") for row in history if row["stage"] == "implement"), None)
+    initial = initial_net_loc if initial_net_loc is not None else next(
+        (row.get("net_loc") for row in history if row["stage"] == "implement"), None,
+    )
     if initial is not None and net_loc - initial > 150 and 2 * (net_loc - initial) > max(0, initial):
         reasons.append({"code": "diff_growth", "initial_net_loc": initial, "net_loc": net_loc})
     if out_of_scope:
@@ -380,10 +384,10 @@ def refusal(reasons):
 
 
 def record_premise_reopen(oracle, stage, comparison, signal):
-    head, dirty, attempts = comparison
+    head, dirty, attempts, generation = comparison
     names = [name for name, _ in attempts]
     record = {
-        **signal, "schema": "gdd-premise-reopen:v1", "goal": oracle.goal,
+        **signal, "schema": STOP_SCHEMA, "goal": oracle.goal, "generation": generation,
         "head_sha": head, "oracle_sha256": oracle.digest,
         "compared_attempts": names,
         "root_cause_matrix": [
@@ -395,11 +399,69 @@ def record_premise_reopen(oracle, stage, comparison, signal):
             for name, row in attempts
         ],
     }
-    attempt = names[-1] if names else "undispatched"
     tree = f"{head}-dirty" if dirty else head
-    path = oracle.attempts / f"premise-reopen-{attempt}-{stage}-{tree}.json"
-    _write_record(path, record, immutable=False)
+    digest = _sha(_json_bytes(record))
+    path = oracle.attempts / f"premise-reopen-{stage}-{tree}-{digest}.json"
+    _write_record(path, record, immutable=True)
     return {**record, "receipt": str(path)}
+
+
+def _stop_artifact(oracle, path, generation):
+    if path.parent != oracle.attempts or path.is_symlink() or not path.name.startswith("premise-reopen-"):
+        raise ValueError(f"expected a premise-reopen artifact in {oracle.attempts}: {path}")
+    raw = path.read_bytes()
+    stop = _read_object(path, raw=raw)
+    digest = _sha(raw)
+    if (
+        not path.name.endswith(f"-{digest}.json")
+        or stop.get("schema") != STOP_SCHEMA or stop.get("status") != "NONCONVERGENT"
+        or stop.get("goal") != oracle.goal or stop.get("oracle_sha256") != oracle.digest
+        or stop.get("generation") != generation or stop.get("hard_gates_bypassed") is not False
+    ):
+        raise ValueError(f"premise-reopen artifact does not match oracle generation {generation}: {path}")
+    return stop, digest
+
+
+def _active_epoch(oracle):
+    epoch = {"generation": 0, "baseline_head": oracle.base, "last_attempt": None, "net_loc": None}
+    for generation, path in enumerate(sorted(oracle.attempts.glob("epoch-*.json")), start=1):
+        if path.is_symlink() or path.name != f"epoch-{generation:08d}.json":
+            raise ValueError(f"invalid oracle epoch: {path}")
+        event = _read_object(path)
+        artifact, baseline = event.get("stop_artifact"), event.get("baseline_head")
+        if (
+            event.get("schema") != EPOCH_SCHEMA or event.get("generation") != generation
+            or event.get("goal") != oracle.goal or event.get("oracle_sha256") != oracle.digest
+            or event.get("frozen_head") != oracle.base or event.get("hard_gates_bypassed") is not False
+            or not isinstance(artifact, str) or Path(artifact).name != artifact
+            or not isinstance(baseline, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", baseline)
+            or "last_attempt" not in event or type(event.get("net_loc")) is not int
+        ):
+            raise ValueError(f"invalid oracle epoch: {path}")
+        stop, digest = _stop_artifact(oracle, oracle.attempts / artifact, generation - 1)
+        compared = stop["compared_attempts"]
+        anchor = compared[-1] if compared else epoch["last_attempt"]
+        if event.get("stop_sha256") != digest or event["last_attempt"] != anchor:
+            raise ValueError(f"oracle epoch does not match its stop artifact: {path}")
+        epoch = event
+    return epoch
+
+
+def _is_ancestor(repo, ancestor, head):
+    return gdd_process.run(
+        ["git", "-C", repo, "merge-base", "--is-ancestor", ancestor, head],
+        capture_output=True,
+    ).returncode == 0
+
+
+def _epoch_start(attempts, epoch):
+    anchor = epoch["last_attempt"]
+    if anchor is None:
+        return 0
+    for index, (name, _, _) in enumerate(attempts, start=1):
+        if name == anchor:
+            return index
+    raise ValueError(f"missing dispatch closing oracle generation {epoch['generation'] - 1}: {anchor}")
 
 
 def _changes(oracle, dirty):
@@ -436,17 +498,16 @@ def _scope_matches(path, pattern):
     return PurePosixPath(path).full_match(pattern, case_sensitive=True)
 
 
-def _tree_reasons(oracle, history, stage, challenge, *, completing, head, dirty, changed):
+def _tree_reasons(oracle, history, stage, challenge, *, prior_implementation, head, dirty, changed, initial_net_loc):
     drift = _drift(oracle)
-    prior = history[:-1] if completing else history
     mixed = (
-        (stage in FIX_STAGES or (stage == "implement" and any(row["stage"] == "implement" for row in prior)))
+        (stage in FIX_STAGES or (stage == "implement" and prior_implementation))
         and bool(set(changed) & oracle.targets.keys())
         and bool(set(changed) - oracle.targets.keys() - oracle.invariants.keys())
     )
     net_loc = sum(changed.values())
     reasons = stop_reasons(
-        history, net_loc=net_loc,
+        history, net_loc=net_loc, initial_net_loc=initial_net_loc,
         out_of_scope=[name for name in changed if (
             any(_scope_matches(name, pattern) for pattern in oracle.out_of_scope)
             or oracle.scope and not any(_scope_matches(name, pattern) for pattern in oracle.scope)
@@ -490,14 +551,16 @@ def verify_tree(oracle, head, dirty):
     }
 
 
-def _verification_path(oracle, head):
-    return oracle.attempts / f"verify-{head}-{oracle.digest}.json"
+def _verification_path(oracle, head, generation):
+    suffix = f"-epoch-{generation}" if generation else ""
+    return oracle.attempts / f"verify-{head}-{oracle.digest}{suffix}.json"
 
 
-def _verification_record(oracle, head):
+def _verification_record(oracle, head, generation):
     return {
         "schema": "gdd-oracle-verification:v1", "status": "VERIFIED", "head_sha": head,
         "oracle_sha256": oracle.digest, "changed_paths": {}, "tree_stable": True,
+        **({"generation": generation} if generation else {}),
         "commands": [
             {"kind": kind, "argv": list(argv), "exit_code": 0, "signature": None}
             for kind, argv in oracle.commands
@@ -505,26 +568,26 @@ def _verification_record(oracle, head):
     }
 
 
-def _cached_verification(oracle, head):
-    path = _verification_path(oracle, head)
+def _cached_verification(oracle, head, generation):
+    path = _verification_path(oracle, head, generation)
     if path.is_symlink() or not path.is_file():
         return None
     try:
         record = _read_object(path)
     except ValueError:
         return None
-    if _json_bytes(record) != _json_bytes(_verification_record(oracle, head)):
+    if _json_bytes(record) != _json_bytes(_verification_record(oracle, head, generation)):
         return None
     return {**record, "receipt": str(path)}
 
 
-def _save_verification(oracle, evidence):
+def _save_verification(oracle, evidence, generation):
     if evidence["status"] != "VERIFIED" or "receipt" in evidence:
         return evidence
     head = evidence["head_sha"]
-    path = _verification_path(oracle, head)
-    _write_record(path, _verification_record(oracle, head), immutable=False)
-    return {**evidence, "receipt": str(path)}
+    path = _verification_path(oracle, head, generation)
+    _write_record(path, _verification_record(oracle, head, generation), immutable=False)
+    return {**evidence, **({"generation": generation} if generation else {}), "receipt": str(path)}
 
 
 def _attempt_path(oracle, name):
@@ -589,16 +652,7 @@ def _observed_failures(result, evidence, verification, *, terminal_ok):
     return sorted(failures) if failures or evidence or known_green else None
 
 
-def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False, explicit=False):
-    """Observe dispatch lineage and select one verification for the current worktree."""
-    head = _head(oracle.repo)
-    ancestor = gdd_process.run(
-        ["git", "-C", oracle.repo, "merge-base", "--is-ancestor", oracle.base, head],
-        capture_output=True,
-    )
-    if ancestor.returncode != 0:
-        return None, [{"code": "oracle_missing_or_invalid", "detail": f"frozen head {oracle.base} is not an ancestor of HEAD"}], None
-    history = []
+def _dispatch_attempts(oracle, repo_name):
     attempts = []
     for recorded_stage, note in ledger_rows(state_file(), repo_name, oracle.goal, exact=True):
         name = dispatch_run_name(note)
@@ -613,6 +667,28 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False, exp
         if record.get("oracle_sha256") != oracle.digest or record.get("stage") != recorded_stage:
             raise ValueError(f"oracle dispatch identity mismatch: {path}")
         attempts.append((name, path, record))
+    return attempts
+
+
+def _attempt_state(run_dir):
+    state = agent_run.read_state(run_dir)
+    return state, agent_run.observed_state(run_dir, state) if state else "unknown"
+
+
+def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, completing=False, explicit=False):
+    """Observe dispatch lineage and select one verification for the current worktree."""
+    head = _head(oracle.repo)
+    if target_head is not None and target_head != head:
+        return None, [{"code": "oracle_head_mismatch", "target_head": target_head, "worktree_head": head}], None
+    epoch = _active_epoch(oracle)
+    generation = epoch["generation"]
+    if not _is_ancestor(oracle.repo, epoch["baseline_head"], head):
+        detail = f"oracle baseline {epoch['baseline_head']} is not an ancestor of HEAD"
+        return None, [{"code": "oracle_missing_or_invalid", "detail": detail}], None
+
+    all_attempts = _dispatch_attempts(oracle, repo_name)
+    attempts = all_attempts[_epoch_start(all_attempts, epoch):]
+    history = []
     for _, path, record in attempts[:-1]:
         if "observation" not in record:
             raise ValueError(f"unreconciled earlier oracle attempt: {path}")
@@ -627,8 +703,7 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False, exp
         name, path, last = attempts[-1]
         old = last.get("observation")
         run_dir = last["run_dir"]
-        state = agent_run.read_state(run_dir)
-        observed = agent_run.observed_state(run_dir, state) if state else "unknown"
+        state, observed = _attempt_state(run_dir)
         if not old and observed not in ("done", "failed", "killed", "stale"):
             return None, [{"code": "previous_attempt_not_terminal", "run_dir": run_dir}], None
         terminal_ok = observed == "done" and type(state.get("exit")) is int and state["exit"] == 0
@@ -652,37 +727,39 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False, exp
             })
 
     stage_for_diff = history[-1]["stage"] if history and stage not in AUTHORING_STAGES else stage
+    prior_attempts = all_attempts[:-1] if completing or stage_for_diff != stage else all_attempts
+    prior_implementation = any(record["stage"] == "implement" for _, _, record in prior_attempts)
 
     def tree_reasons():
         return _tree_reasons(
-            oracle, history, stage_for_diff, challenge, completing=completing or stage_for_diff != stage,
-            head=head, dirty=dirty, changed=changed,
+            oracle, history, stage_for_diff, challenge, prior_implementation=prior_implementation,
+            head=head, dirty=dirty, changed=changed, initial_net_loc=epoch["net_loc"],
         )
 
     # Explicit verification never consumes cached evidence. Structural refusals take priority.
     reasons = tree_reasons() if explicit else []
     verification = None
     automatic = terminal_ok and (not old or not dirty)
-    if not explicit and not dirty and (automatic or old):
-        verification = _cached_verification(oracle, head)
+    if not explicit and not dirty and (automatic or old or stage not in AUTHORING_STAGES):
+        verification = _cached_verification(oracle, head, generation)
     if not verification and not reasons and (explicit or automatic):
         verification = verify_tree(oracle, head, dirty)
         if explicit and not dirty and verification["status"] == "FAILED":
-            _verification_path(oracle, head).unlink(missing_ok=True)
+            _verification_path(oracle, head, generation).unlink(missing_ok=True)
         if not verification["tree_stable"]:
             head, dirty = _head(oracle.repo), git_inventory(oracle.repo)
             changed = _changes(oracle, dirty)
 
     if attempts:
-        # Reverification adds exact-head evidence, not a new attempt or baseline.
-        observation = history[-1]
-        if verification:
-            observation = {**observation, "verification": verification}
-            if not old:
+        # Once reconciled, an attempt keeps its own observation. A later candidate
+        # gets separate exact-head verification evidence rather than rewriting it.
+        if old is None:
+            observation = history[-1]
+            if verification:
+                observation["verification"] = verification
                 observation["failures"] = _observed_failures(result, evidence, verification, terminal_ok=terminal_ok)
-            history[-1] = observation
-        if observation != old and not reasons:
-            _write_record(path, {**last, "observation": observation}, immutable=False)
+            if not reasons:
+                _write_record(path, {**last, "observation": observation}, immutable=False)
         if not verification and not explicit and dirty and old and (prior := old.get("verification")):
             verification = prior
             if prior["status"] == "VERIFIED":
@@ -698,8 +775,74 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, completing=False, exp
     reasons = reasons or tree_reasons()
     if reasons:
         compared = [(attempt[0], row) for attempt, row in zip(attempts, history, strict=True)]
-        return verification, reasons, (head, dirty, compared)
-    return _save_verification(oracle, verification) if verification else None, [], None
+        return verification, reasons, (head, dirty, compared, generation)
+    return _save_verification(oracle, verification, generation) if verification else None, [], None
+
+
+def run_reopen_cli(args):
+    oracle = load_oracle(repo_root(args.repo), args.goal)
+    if active_runs(str(oracle.repo)):
+        raise ValueError(f"cannot reopen the premise while a writer is active in {oracle.repo}")
+    reason = args.reason.strip()
+    if not reason:
+        raise ValueError("oracle-reopen requires a reason describing the revised premise")
+    epoch = _active_epoch(oracle)
+    path = args.stop_receipt.expanduser().absolute()
+    stop, digest = _stop_artifact(oracle, path, epoch["generation"])
+    attempts = _dispatch_attempts(oracle, normalize_repo(str(oracle.repo)))
+    current = attempts[_epoch_start(attempts, epoch):]
+    if stop.get("compared_attempts") != [name for name, _, _ in current]:
+        raise ValueError("premise-reopen artifact is stale: dispatch history has changed")
+    pending_observation = None
+    if current:
+        for _, attempt_path, record in current[:-1]:
+            if "observation" not in record:
+                raise ValueError(f"unreconciled earlier oracle attempt: {attempt_path}")
+        name, attempt_path, record = current[-1]
+        _, observed = _attempt_state(record["run_dir"])
+        if observed not in ("done", "failed", "killed", "stale"):
+            raise ValueError(f"cannot reopen before attempt {name} is terminal: {observed}")
+        if "observation" not in record:
+            # A structural stop can precede reconciliation. Close that attempt
+            # with the observation captured at the stop, not the new candidate.
+            row = stop["root_cause_matrix"][-1]
+            if row["attempt"] != name:
+                raise ValueError(f"missing observation for {name} in {path}")
+            observation = {key: value for key, value in row.items() if key != "attempt"}
+            pending_observation = attempt_path, {**record, "observation": {**observation, "verification": None}}
+
+    head = _head(oracle.repo)
+    stopped = stop["head_sha"]
+    dirty = git_inventory(oracle.repo)
+    if (
+        dirty or head == stopped or not _is_ancestor(oracle.repo, stopped, head)
+        or not _is_ancestor(oracle.repo, epoch["baseline_head"], head)
+        or _git(oracle.repo, "rev-parse", f"{head}^{{tree}}") == _git(oracle.repo, "rev-parse", f"{stopped}^{{tree}}")
+    ):
+        raise ValueError(f"oracle-reopen requires a clean commit with changed content descending from stopped HEAD {stopped}")
+    changed = _changes(oracle, dirty)
+    reasons = _tree_reasons(
+        oracle, [], "fix", args.challenge_receipt, prior_implementation=False,
+        head=head, dirty=dirty, changed=changed, initial_net_loc=None,
+    )
+    if reasons:
+        print(json.dumps(refusal(reasons)), file=sys.stderr)
+        return 3
+    if _head(oracle.repo) != head or git_inventory(oracle.repo):
+        raise ValueError("worktree changed during oracle-reopen; commit and retry")
+    generation = epoch["generation"] + 1
+    audit = {
+        "schema": EPOCH_SCHEMA, "generation": generation, "goal": oracle.goal,
+        "oracle_sha256": oracle.digest, "frozen_head": oracle.base, "baseline_head": head,
+        "last_attempt": attempts[-1][0] if attempts else None, "net_loc": sum(changed.values()),
+        "reason": reason, "stop_artifact": path.name, "stop_sha256": digest, "hard_gates_bypassed": False,
+    }
+    receipt = oracle.attempts / f"epoch-{generation:08d}.json"
+    if pending_observation:
+        _write_record(*pending_observation, immutable=False)
+    _write_record(receipt, audit, immutable=True)
+    print(json.dumps({**audit, "status": "REOPENED", "receipt": str(receipt)}))
+    return 0
 
 
 def add_freeze_arguments(parser):

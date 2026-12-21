@@ -27,13 +27,14 @@ import tomllib
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 if __package__:
-    from ._challenge_runner import run_cell
+    from ._challenge_runner import gdd_process, run_cell
 else:
     import importlib.util
 
     _spec = importlib.util.spec_from_file_location("_challenge_runner", Path(__file__).with_name("_challenge_runner.py"))
     _runner = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_runner)
+    gdd_process = _runner.gdd_process
     run_cell = _runner.run_cell
 
 
@@ -51,6 +52,32 @@ TEST_DIRS = {"test", "tests", "testing", "spec", "specs", "__tests__"}
 PYTEST_CONFIGS = {"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml"}
 MIXED_CONFIGS = {"pyproject.toml", "tox.ini", "setup.cfg"}
 DEFAULT_PATTERNS = ("test_*.py", "*_test.py")
+PYTEST_CONFIG_OPTIONS = {"-c", "--config-file"}
+PYTEST_OVERRIDE_OPTIONS = {"-o", "--override-ini"}
+PYTEST_OPTIONAL_VALUES = {"--cache-show", "--debug", "--cov"}
+PYTEST_FLAGS = frozenset("""
+    -V -h -l -q -s -v -x --cache-clear --co --collect-in-virtualenv --collect-only --collectonly
+    --continue-on-collection-errors --cov-append --cov-branch --cov-reset --disable-plugin-autoload
+    --disable-pytest-warnings --disable-warnings --doctest-continue-on-failure --doctest-ignore-import-errors
+    --doctest-modules --exitfirst --failed-first --ff --fixtures --fixtures-per-test --force-short-summary
+    --full-trace --fulltrace --funcargs --help --keep-duplicates --keepduplicates --last-failed --lf --lsof
+    --markers --new-first --nf --no-cov --no-cov-on-fail --no-fold-skipped --no-header --no-showlocals
+    --no-summary --noconftest --pdb --pyargs --quiet --runxfail --setup-only --setup-plan --setup-show
+    --setuponly --setupplan --setupshow --showlocals --stepwise --stepwise-reset --stepwise-skip --strict
+    --strict-config --strict-markers --sw --sw-reset --sw-skip --trace --trace-config --traceconfig --verbose
+    --version --xfail-tb
+""".split())
+PYTEST_REQUIRED_VALUES = PYTEST_CONFIG_OPTIONS | PYTEST_OVERRIDE_OPTIONS | {
+    "-k", "-m", "-n", "-p", "-r", "-W", "--assert", "--basetemp", "--capture", "--code-highlight", "--color",
+    "--cov-config", "--cov-fail-under", "--cov-report", "--dist", "--maxprocesses", "--numprocesses",
+    "--confcutdir", "--deselect", "--doctest-glob", "--doctest-report", "--durations", "--durations-min",
+    "--ignore", "--ignore-glob", "--import-mode", "--junit-xml", "--junit-prefix", "--junitprefix", "--junitxml",
+    "--last-failed-no-failures", "--lfnf", "--log-auto-indent", "--log-cli-date-format", "--log-cli-format",
+    "--log-cli-level", "--log-date-format", "--log-disable", "--log-file", "--log-file-date-format",
+    "--log-file-format", "--log-file-level", "--log-file-mode", "--log-format", "--log-level", "--max-warnings",
+    "--maxfail", "--pastebin", "--pdbcls", "--pythonwarnings", "--report-chars", "--rootdir", "--runpytest",
+    "--session-timeout", "--show-capture", "--tb", "--timeout", "--timeout-method", "--verbosity",
+}
 
 
 class Refusal(Exception):
@@ -66,7 +93,7 @@ def _git(repo, *args, data=None, standalone=False):
     env = _git_env()
     if standalone:
         env["GIT_CEILING_DIRECTORIES"] = str(repo.parent)
-    result = subprocess.run(
+    result = gdd_process.run(
         ["git", *args], cwd=repo, env=env, input=data, capture_output=True,
         check=False,
     )
@@ -136,7 +163,7 @@ def _materialize(repo, entries, root):
         for _, oid in entries.values():
             requests.write(oid.encode("ascii") + b"\n")
         requests.seek(0)
-        with subprocess.Popen(
+        with gdd_process.popen(
             ["git", "cat-file", "--batch"], cwd=repo, env=_git_env(), stdin=requests,
             stdout=subprocess.PIPE,
         ) as child:
@@ -253,18 +280,89 @@ def _guard_imports(tree, head, test_paths, changed):
                 pending.append((path, overlay))
 
 
-def _command_paths(argv, all_paths):
+def _pytest_arguments(args, *, check_selectors=False):
+    """Yield selectors and recognized option values without loading pytest plugins."""
+    if any(arg.startswith("@") for arg in args):
+        raise Refusal("pytest argument files cannot be inspected; pass their contents as explicit arguments")
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == "--":
+            yield from ((None, value) for value in args[i:])
+            return
+        if not arg.startswith("-") or arg == "-":
+            yield None, arg
+            continue
+        detached = i < len(args) and (not args[i].startswith("-") or args[i] == "-")
+        if arg.startswith("--"):
+            option, equals, attached = arg.partition("=")
+        else:
+            # Short flags may cluster before the first value option, e.g. -qqcfile.ini.
+            for index, flag in enumerate(arg[1:], start=1):
+                option = "-" + flag
+                if option in PYTEST_REQUIRED_VALUES:
+                    attached = arg[index + 1:]
+                    equals = bool(attached)
+                    attached = attached.removeprefix("=")
+                    break
+                if option not in PYTEST_FLAGS:
+                    break
+            else:
+                continue
+            if option not in PYTEST_REQUIRED_VALUES:
+                equals = "=" in arg
+        if option not in PYTEST_REQUIRED_VALUES and option not in PYTEST_OPTIONAL_VALUES:
+            if check_selectors and detached and not equals and option not in PYTEST_FLAGS:
+                raise Refusal(f"ambiguous pytest option {arg!r} before {args[i]!r}; "
+                              "use --option=value for plugin values or put selectors after --")
+            continue
+        if equals:
+            yield option, attached
+        elif detached:
+            yield option, args[i]
+            i += 1
+
+
+def _guard_addopts_override(repo, option, value):
+    if option not in PYTEST_OVERRIDE_OPTIONS:
+        return
+    key, equals, addopts = value.partition("=")
+    if equals and key.strip() == "addopts":
+        _guard_addopts(repo, addopts)
+
+
+def _guard_addopts(repo, value):
+    if isinstance(value, str):
+        argv = shlex.split(value)
+    elif isinstance(value, list) and all(isinstance(arg, str) for arg in value):
+        argv = value
+    else:
+        raise Refusal("pytest addopts must be a string or a list of strings")
+    _guard_commands(repo, argv)
+    # Pytest selects its config before expanding addopts. A -c in addopts
+    # is checked for caller paths above, but does not cause another config lookup.
+    for option, arg in _pytest_arguments(argv):
+        _guard_addopts_override(repo, option, arg)
+
+
+def _command_paths(repo, argv, all_paths):
     """Resolve repository-owned runner entry points and explicit pytest selectors."""
-    paths = set()
+    paths, configs = set(), set()
     pytest = argv[0] == sys.executable and argv[1:3] == ["-m", "pytest"]
     if pytest:
-        for arg in argv[3:]:
-            if arg.startswith("--config-file="):
-                arg = arg.split("=", 1)[1]
-            if not arg.startswith("-"):
-                path = PurePosixPath(arg.split("::", 1)[0])
+        for option, arg in _pytest_arguments(argv[3:], check_selectors=True):
+            if option is None:
+                path = PurePosixPath(Path(arg.split("::", 1)[0]).as_posix())
                 if path in all_paths:
                     paths.add(path)
+            elif option in PYTEST_CONFIG_OPTIONS:
+                path = _relative(Path(arg).as_posix())
+                if path not in all_paths:
+                    raise Refusal(f"explicit pytest configuration is not tracked at base or head: {path}")
+                configs.add(path)
+            else:
+                _guard_addopts_override(repo, option, arg)
     elif len(argv) > 2 and argv[1] == "-m":
         path = PurePosixPath(*argv[2].split("."))
         if not path.name:
@@ -278,7 +376,7 @@ def _command_paths(argv, all_paths):
         path = PurePosixPath(Path(command).as_posix())
         if path in all_paths:
             paths.add(path)
-    return paths
+    return paths, configs
 
 
 def _config(path, name):
@@ -287,50 +385,65 @@ def _config(path, name):
         raise Refusal(f"cannot resolve pytest configuration through a symlink: {name}")
     if not path.is_file():
         return {}, {}
-    if name.endswith(".toml"):
+    suffix = path.suffix.casefold()
+    if suffix == ".toml":
         with path.open("rb") as stream:
             rest = tomllib.load(stream)
         if name in PYTEST_CONFIGS:
             return rest.get("pytest", {}), {}
+        if name != "pyproject.toml" and "pytest" in rest:
+            return rest["pytest"], {}
         tools = rest.get("tool", {})
         settings = tools.pop("pytest", {})
         if not tools:
             rest.pop("tool", None)
         return settings.get("ini_options", settings), rest
+    if suffix not in {".ini", ".cfg"}:
+        return {}, {}
     parser = configparser.ConfigParser(interpolation=None, delimiters=("=", ":"))
     parser.read_string(path.read_text(encoding="utf-8-sig"))
-    section = "tool:pytest" if name == "setup.cfg" else "pytest"
+    section = "tool:pytest" if suffix == ".cfg" else "pytest"
     sections = {key: dict(parser[key]) for key in parser}
     return sections.pop(section, {}), {} if name in PYTEST_CONFIGS else sections
 
 
-def _test_layout(repo, scratch, baseline, head, head_tree, old_cmd, new_cmd, oracle_files):
+def _test_layout(repo, baseline, head, base_tree, head_tree, old_cmd, new_cmd, oracle_files):
     all_paths = baseline.keys() | head.keys()
-    configs = {path for path in all_paths if path.name in PYTEST_CONFIGS | MIXED_CONFIGS
-               and not _top_level_tests(path)}
-    command_paths = _command_paths(old_cmd, all_paths) | _command_paths(new_cmd, all_paths)
+    old_paths, old_configs = _command_paths(repo, old_cmd, all_paths)
+    new_paths, new_configs = _command_paths(repo, new_cmd, all_paths)
+    config_names = PYTEST_CONFIGS | MIXED_CONFIGS
+    configs = old_configs | new_configs | {
+        path for path in all_paths if path.name.casefold() in config_names
+    }
     explicit = set(oracle_files)
     if unknown := explicit - all_paths:
         raise Refusal(f"oracle path is not tracked at base or head: {min(unknown)}")
-    config_tree = scratch / "base-config"
-    _materialize(repo, {p: baseline[p] for p in sorted(configs & baseline.keys())}, config_tree)
-    _check_links(config_tree)
     patterns = set(DEFAULT_PATTERNS)
     overlay_configs = set()
     for path in sorted(configs):
-        before, old_rest = _config(config_tree / path, path.name)
-        after, new_rest = _config(head_tree / path, path.name)
-        for settings in (before, after):
+        name = path.name.casefold()
+        before, old_rest = _config(base_tree / path, name)
+        if baseline.get(path) == head.get(path):
+            after, new_rest = before, old_rest
+        else:
+            after, new_rest = _config(head_tree / path, name)
+        for settings in (before,) if before == after else (before, after):
+            if "addopts" in settings:
+                try:
+                    _guard_addopts(repo, settings["addopts"])
+                except (Refusal, ValueError) as error:
+                    raise Refusal(f"pytest addopts in {path}: {error}") from error
             names = settings.get("python_files", ())
             patterns.update(shlex.split(names) if isinstance(names, str) else names)
-        if path.name in MIXED_CONFIGS and before != after:
+        if name not in MIXED_CONFIGS or _top_level_tests(path):
+            overlay_configs.add(path)
+        elif before != after:
             if old_rest != new_rest:
                 raise Refusal(f"pytest and production configuration both changed in {path}")
             overlay_configs.add(path)
     # Mixed files without test configuration changes stay byte-for-byte at head.
-    overlay = (({path for path in all_paths if _is_test(path, patterns)} | command_paths | explicit)
-               - (configs - overlay_configs))
-    overlay.update(path for path in configs if path.name in PYTEST_CONFIGS)
+    overlay = ({path for path in all_paths if _is_test(path, patterns)} | old_paths | new_paths | explicit) - configs
+    overlay.update(overlay_configs)
     return overlay, overlay | configs
 
 
@@ -589,25 +702,24 @@ def _same_tests(fault, clean, passing):
 def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_files, fault_patch, timeout, max_faults):
     base = _tree(repo, receipt["base_sha"])
     head = _tree(repo, receipt["head_sha"])
+    base_tree = scratch / "base"
+    _materialize(repo, base, base_tree)
+    _check_links(base_tree)
     new_tree = scratch / "head"
     _materialize(repo, head, new_tree)
     head_links = _check_links(new_tree)
-    test_paths, protected = _test_layout(repo, scratch, base, head, new_tree, old_cmd, new_cmd, oracle_files)
+    test_paths, protected = _test_layout(repo, base, head, base_tree, new_tree, old_cmd, new_cmd, oracle_files)
     old_tree = _overlay(repo, scratch, base, head, new_tree, test_paths, head_links)
     prohibited = sorted(str(p) for p in head.keys() - test_paths if base.get(p) != head[p])
     cells = receipt["cells"]
     old, old_tests = run_cell(scratch, old_tree, old_cmd, timeout, prohibited=prohibited)
     new, new_tests = run_cell(scratch, new_tree, new_cmd, timeout)
-    cells.update(clean_old=old, clean_new=new)
-    if old["status"] in {"ASSERTION_FAILURE", "TEST_ERROR"}:
-        base_tree = scratch / "base"
-        _materialize(repo, base, base_tree)
-        _check_links(base_tree)
-        cells["base_old"], _ = run_cell(scratch, base_tree, old_cmd, timeout)
-        if cells["base_old"]["status"] != "PASS":
-            return "INVALID_ORACLE", "baseline verifier must pass on its original base commit"
-        if new["status"] == "PASS":
-            return "INCONCLUSIVE_CONTRACT_CHANGE", "baseline tests fail against clean head production"
+    base_old, _ = run_cell(scratch, base_tree, old_cmd, timeout)
+    cells.update(clean_old=old, clean_new=new, base_old=base_old)
+    if base_old["status"] != "PASS":
+        return "INVALID_ORACLE", "baseline verifier must pass on its original base commit"
+    if old["status"] in {"ASSERTION_FAILURE", "TEST_ERROR"} and new["status"] == "PASS":
+        return "INCONCLUSIVE_CONTRACT_CHANGE", "baseline tests fail against clean head production"
     if old["status"] != "PASS" or new["status"] != "PASS":
         return "INVALID_ORACLE", "both clean cells must pass after running at least one test"
 
