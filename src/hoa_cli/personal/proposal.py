@@ -5,10 +5,12 @@ from __future__ import annotations
 import difflib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from ..mirror.proposals import _GATE_WEAKENING_RE
+from ..mirror.proposals import GATE_TERM_RE, weakens_gate_text
+from .compose_render import _sync_trigger_description
 from .graph import (
     check_skills_root,
     extract_trigger_terms,
@@ -31,6 +33,7 @@ from .skillfile import (
     read_text_file,
     replace_section_body,
     sha256_text,
+    skill_writer_lock,
     snapshot_id_for,
     split_frontmatter,
     validate_slug,
@@ -61,19 +64,9 @@ OPTIONAL_KEYS = frozenset({"action", "target_markdown"})
 MUST_HOLD_HEADING = "must-hold rules"
 PROTECTED_HEADING_RE = re.compile(
     r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
-    r"verification|validation|approval|permission|authorization|preflight|constraints?|"
+    r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
+    r"oracles?|approvals?|sign[- ]offs?|permission|authorization|preflight|constraints?|"
     r"stop|never|destructive)\b",
-    re.IGNORECASE,
-)
-_GATE_WORD = r"(?:verification|validation|CI|tests?|checks?|gates?|reviews?|approvals?)"
-_FAILED_CHECK = r"(?:fail\w*|skip\w*|miss\w*|absent|incomplete|red)"
-_GATE_DOWNGRADE_RE = re.compile(
-    rf"\b{_GATE_WORD}\b[^.\n]{{0,45}}\b(?:optional|advisory|non[- ]?blocking|"
-    r"not (?:required|necessary)|unnecessary|may be skipped|can be skipped)\b"
-    rf"|\b(?:proceed|continue|ship|merge|publish|deploy)\b[^.\n]{{0,20}}"
-    rf"\b(?:on|with|despite|even if|regardless of)\b[^.\n]{{0,20}}"
-    rf"\b(?:{_FAILED_CHECK}\b[^.\n]{{0,20}}\b{_GATE_WORD}|"
-    rf"{_GATE_WORD}\b[^.\n]{{0,20}}\b{_FAILED_CHECK})\b",
     re.IGNORECASE,
 )
 STRUCTURE_RE = re.compile(
@@ -201,6 +194,10 @@ def validate_proposal_record(
     proposed_markdown = _plain_markdown(
         record["proposed_markdown"], f"{source}: proposed_markdown"
     )
+    if weakens_gate_text(proposed_markdown):
+        raise PersonalError(
+            f"{source}: proposed_markdown must not weaken verification, review, or merge gates"
+        )
     if action == "retire" and (
         target_section != "Retirement"
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", proposed_markdown)
@@ -208,13 +205,6 @@ def validate_proposal_record(
         raise PersonalError(
             f"{source}: retire requires target_section 'Retirement' and proposed_markdown "
             "'sha256:<exact current SKILL.md byte digest>'"
-        )
-    if action in (None, "add", "replace") and (
-        _GATE_WEAKENING_RE.search(proposed_markdown)
-        or _GATE_DOWNGRADE_RE.search(proposed_markdown)
-    ):
-        raise PersonalError(
-            f"{source}: proposed_markdown must not weaken verification, review, or merge gates"
         )
     optional = {"action": action} if action is not None else {}
     if action == "replace":
@@ -397,6 +387,16 @@ def _structure(text: str, *, protect_checks: bool = False) -> list[tuple[str, st
     return structure
 
 
+def _preserve_gate_lines(original: str, replacement: str, path: Path) -> None:
+    required = Counter(
+        line for line in original.splitlines() if GATE_TERM_RE.search(line)
+    )
+    if required and required - Counter(replacement.splitlines()):
+        raise PersonalError(
+            f"{path}: replacement would remove existing gate instructions"
+        )
+
+
 def _proposed_text(
     record: dict[str, Any],
     body: str,
@@ -425,6 +425,7 @@ def _proposed_text(
 
     markdown = record["proposed_markdown"]
     if not inside:
+        _preserve_gate_lines(body[start:end], markdown, skill_md)
         return (
             replace_section_body(body, target_section, markdown, skill_md),
             {},
@@ -452,6 +453,7 @@ def _proposed_text(
         )
     block = inside[0]
     updated = markdown.strip("\n")
+    _preserve_gate_lines(block.body, updated, skill_md)
     # Edit only the body and the hash token, retaining the original ownership markers.
     marker = BLOCK_RE.match(body, block.start)
     assert marker is not None  # parse_blocks found this same span.
@@ -534,6 +536,7 @@ def _plan_proposal(
         raise PersonalError(f"{skill_dir}: manifest active_proposals must be an array")
     already_adopted = digest in active
     new_text = old_text
+    triggers = manifest["triggers"]
     block_changes: dict[str, dict[str, str]] = {}
     placement: dict[str, str] = {}
     if not already_adopted:
@@ -553,6 +556,10 @@ def _plan_proposal(
                     f"{skill_md}: proposal changes headings, Must-hold rules, or protected checks"
                 )
             new_text = old_text[: len(old_text) - len(body)] + new_body
+            if record["target_section"] == "Triggers":
+                new_text, triggers = _sync_trigger_description(
+                    new_text, skill_md, manifest["base_refs"]
+                )
     _validate_triggers(record, new_text, skill_md)
     findings = check_skills_root(skill_dir.parent, overrides={skill_md: new_text})
     if findings:
@@ -575,6 +582,7 @@ def _plan_proposal(
         "already_adopted": already_adopted,
         "record_sha256": digest,
         "block_changes": block_changes,
+        "triggers": triggers,
     }, placement
 
 
@@ -598,9 +606,15 @@ def apply_proposal(
     name: str | None,
     adopt_user_blocks: bool = False,
 ) -> dict[str, Any]:
-    plan, placement = _plan_proposal(
-        validate_proposal_record(record), dest, name, adopt_user_blocks
-    )
+    record = validate_proposal_record(record)
+    with skill_writer_lock(dest):
+        return _apply_proposal(record, dest, name, adopt_user_blocks)
+
+
+def _apply_proposal(
+    record: dict[str, Any], dest: Path, name: str | None, adopt_user_blocks: bool
+) -> dict[str, Any]:
+    plan, placement = _plan_proposal(record, dest, name, adopt_user_blocks)
     skill_dir: Path = plan["skill_dir"]
     manifest: dict[str, Any] = plan["manifest"]
     record = plan["proposal"]
@@ -666,6 +680,7 @@ def apply_proposal(
             receipt["record_sha256"]
             for receipt in candidates
             if receipt["target_section"] == record["target_section"]
+            and receipt.get("action") != "promote_to_check"
         }
         active = [
             active_digest for active_digest in active if active_digest not in superseded
@@ -675,6 +690,7 @@ def apply_proposal(
         active_proposals=[*active, digest],
         proposal_adoptions=[*historical_adoptions, adoption],
         recurrence={**historical_recurrence, proposal_id: entry},
+        triggers=plan["triggers"],
     )
     if plan["block_changes"]:
         updated_manifest["blocks"] = {**manifest["blocks"], **plan["block_changes"]}

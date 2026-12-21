@@ -7,6 +7,8 @@ from collections import defaultdict
 from .profile_sources import REVIEW_FIELDS, TIME_FIELDS, TRIAGE_STATES, Evidence
 from .rates import RateTable
 
+_NON_ESTIMATED_SPEND = {"priced", "recorded", "runtime-reported"}
+
 
 def _metric(rows: list[dict], key: str) -> dict:
     values = [row[key] for row in rows if row.get(key) is not None]
@@ -44,11 +46,10 @@ def _review_yield(rows: list[dict], denominator: str, scale: int) -> dict:
         count, value = row.get("independent_findings"), row.get(denominator)
         if count is None or value is None:
             continue
-        if denominator == "spend_usd" and row.get("spend_provenance") not in {
-            "priced",
-            "recorded",
-            "runtime-reported",
-        }:
+        if (
+            denominator == "spend_usd"
+            and row.get("spend_provenance") not in _NON_ESTIMATED_SPEND
+        ):
             continue
         findings += count
         cost += value
@@ -135,11 +136,10 @@ def _pareto(evidence: Evidence) -> dict:
             missing.append("verified quality")
         if row.get("total_tokens") is None:
             missing.append("total tokens")
-        if row.get("spend_usd") is None or row.get("spend_provenance") not in {
-            "priced",
-            "recorded",
-            "runtime-reported",
-        }:
+        if (
+            row.get("spend_usd") is None
+            or row.get("spend_provenance") not in _NON_ESTIMATED_SPEND
+        ):
             missing.append("non-estimated spend")
         if missing:
             excluded.append({**point, "missing": missing})
@@ -196,91 +196,111 @@ def _recurrence(evidence: Evidence) -> dict:
     population = {sid for sid, session in evidence.sessions.items() if session.complete}
     signals = {}
     for signal_id, entries in sorted(evidence.signals.items()):
-        in_scope = [
-            entry
-            for entry in entries
-            if entry["session_id"] in population
-            and (
-                entry["kind"] != "mined_friction"
-                or (
-                    "gray_zone" not in entry["incident_kinds"]
-                    and any(
-                        kind in entry["incident_kinds"]
-                        for kind in ("novel_gap", "guard_breach")
-                    )
-                )
-            )
-        ]
-        if in_scope:
+        hits, gray, detectors, digest_coverage = [], [], set(), set()
+        for entry in entries:
+            sid = entry["session_id"]
+            if sid not in population:
+                continue
+            detector = entry["detector"]
+            if detector == "digest":
+                # The digest does not name every scored session; its aggregate count
+                # cannot be joined to the population to supply missing negatives.
+                if not (entry["gray"] or entry["gap"] or entry["breach"]):
+                    continue
+                digest_coverage.add(sid)
+                if entry["gray"]:
+                    gray.append(entry)
+                    detectors.add(detector)
+                    continue
+            hits.append(entry)
+            detectors.add(detector)
+        if detectors:
+            affected = {entry["session_id"] for entry in hits}
             signals[signal_id] = {
-                "sessions": sorted({entry["session_id"] for entry in in_scope}),
-                "evidence_refs": _refs(in_scope),
+                "sessions": sorted(affected),
+                "evidence_refs": _refs(hits),
+                "detection_sources": sorted(detectors),
+                "digest_coverage": sorted(digest_coverage),
+                "uncertain_sessions": sorted(
+                    {entry["session_id"] for entry in gray} - affected
+                ),
+                "uncertain_evidence_refs": _refs(gray),
             }
-    return {"unit": "session", "population": sorted(population), "signals": signals}
+    return {
+        "unit": "session",
+        "population": sorted(population),
+        "signals": signals,
+        "coverage": {
+            family: {
+                source: sorted(covered)
+                for source, sessions in sorted(sources.items())
+                if (covered := sessions & population)
+            }
+            for family, sources in (
+                ("structured", evidence.structured_coverage),
+                ("native", evidence.native_coverage),
+            )
+        },
+    }
+
+
+def _distinct_origins(entries: list[dict]) -> int:
+    fingerprints, identified, sessions = set(), set(), set()
+    for entry in entries:
+        sid = entry["session_id"]
+        sessions.add(sid)
+        if fingerprint := entry.get("origin_fingerprint"):
+            fingerprints.add(fingerprint)
+            identified.add(sid)
+    return len(fingerprints) + len(sessions - identified)
 
 
 def _signals(evidence: Evidence) -> tuple[list[dict], list[dict]]:
     facts, recommendations = [], []
-    for signal_id, entries in sorted(evidence.signals.items()):
-        kinds = {entry["kind"] for entry in entries}
-        origins_by_session = {
-            entry["session_id"]: entry["origin_fingerprint"]
-            for entry in entries
-            if entry.get("origin_fingerprint")
-        }
-        distinct = len(
-            {
-                origins_by_session.get(entry["session_id"], entry["session_id"])
-                for entry in entries
-            }
-        )
+    groups = defaultdict(list)
+    for signal_id, entries in evidence.signals.items():
+        for entry in entries:
+            groups[signal_id, entry["kind"]].append(entry)
+    for (signal_id, signal_kind), entries in sorted(groups.items()):
+        distinct = _distinct_origins(entries)
         refs = _refs(entries)
         facts.append(
             {
                 "id": signal_id,
-                "kinds": sorted(kinds),
+                "kind": signal_kind,
+                "kinds": [signal_kind],
                 "distinct_observed_origins": distinct,
                 "sessions": sorted({entry["session_id"] for entry in entries}),
                 "evidence_refs": refs,
             }
         )
-        # A scored incident is evidence of mined friction, not necessarily a user correction.
-        actionable_gap = distinct > 1 and any(
-            "novel_gap" in entry.get("incident_kinds", ())
-            and "gray_zone" not in entry["incident_kinds"]
-            for entry in entries
+        if signal_kind == "mined_friction":
+            gaps = [entry for entry in entries if entry["gap"] and not entry["gray"]]
+            distinct = _distinct_origins(gaps)
+            if distinct < 2:
+                continue
+            refs = _refs(gaps)
+        if signal_kind == "correction" and distinct > 1:
+            kind = "repeat-correction"
+            rationale = "Review the repeated correction and check whether a scoped rule would prevent it."
+        elif signal_kind == "waste":
+            kind = "waste"
+            rationale = "Inspect the observed waste and measure the effect before changing the workflow."
+        elif signal_kind in {"automation", "mined_friction"}:
+            kind = "automation-candidate"
+            rationale = "Check whether a mechanical rule, lint, or test can prevent this evidence-backed friction."
+        else:
+            continue
+        recommendations.append(
+            {
+                "signal_id": signal_id,
+                "signal_kind": signal_kind,
+                "kind": kind,
+                "distinct_observed_origins": distinct,
+                "rationale": rationale,
+                "evidence_refs": refs,
+            }
         )
-        actions = []
-        if "correction" in kinds and distinct > 1:
-            actions.append(
-                (
-                    "repeat-correction",
-                    "Review the repeated correction and check whether a scoped rule would prevent it.",
-                )
-            )
-        if "waste" in kinds:
-            actions.append(
-                (
-                    "waste",
-                    "Inspect the observed waste and measure the effect before changing the workflow.",
-                )
-            )
-        if "automation" in kinds or actionable_gap:
-            actions.append(
-                (
-                    "automation-candidate",
-                    "Check whether a mechanical rule, lint, or test can prevent this evidence-backed friction.",
-                )
-            )
-        for kind, rationale in actions:
-            recommendations.append(
-                {
-                    "signal_id": signal_id,
-                    "kind": kind,
-                    "rationale": rationale,
-                    "evidence_refs": refs,
-                }
-            )
     return facts, recommendations
 
 

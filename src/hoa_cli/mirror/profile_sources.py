@@ -40,7 +40,7 @@ TIME_FIELDS = ("human_seconds", "autonomous_seconds", "wall_seconds")
 REVIEW_FIELDS = ("independent_findings", "recorded_findings", "tokens", "spend_usd")
 REWORK_FIELDS = ("turns", "tokens")
 _INCOMPLETE_ROUTING = (
-    "Delegation is noted, but complete routing evidence has not been recorded."
+    "Complete routing evidence has not been recorded; reconcile it before proceeding."
 )
 
 
@@ -91,6 +91,13 @@ def _metrics(row: object, fields: tuple[str, ...], name: str) -> dict:
     }
 
 
+def _spend_provenance(row: dict, spend: int | float | None) -> str | None:
+    if "spend_provenance" not in row:
+        return "recorded" if spend is not None else None
+    value = row["spend_provenance"]
+    return "unknown" if value is None else _text(value, "spend_provenance")
+
+
 def _boolean(value: object, name: str) -> bool | None:
     if value is not None and type(value) is not bool:
         raise ValueError(f"{name}: expected a boolean")
@@ -126,8 +133,18 @@ class Evidence:
     sessions: dict[str, Session] = field(default_factory=dict)
     reviews: dict[tuple[str, int | None], dict] = field(default_factory=dict)
     signals: dict[str, list[dict]] = field(default_factory=lambda: defaultdict(list))
+    structured_coverage: dict[str, set[str]] = field(
+        default_factory=lambda: defaultdict(set)
+    )
+    native_coverage: dict[str, set[str]] = field(
+        default_factory=lambda: defaultdict(set)
+    )
     triage: dict[str, dict] = field(default_factory=dict)
-    routing_incomplete: set[str] = field(default_factory=set)
+    _routes: dict[str, list[tuple[str, str, dict]]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    routing_complete: set[str] = field(default_factory=set)
+    incomplete: dict[str, list[dict]] = field(default_factory=lambda: defaultdict(list))
     guard_rates: list[dict] = field(default_factory=list)
     review_receipts: list[dict] = field(default_factory=list)
     ledger_runs: dict[str, set[tuple[str, str, int | None]]] = field(
@@ -185,22 +202,50 @@ class Evidence:
         if ref not in row["evidence_refs"]:
             row["evidence_refs"].append(ref)
 
-    def route(self, sid: str, state: str, rationale: str, ref: dict) -> None:
-        prior = self.triage.get(sid)
-        if prior is None:
+    def route(
+        self, sid: str, state: str, rationale: str, ref: dict, *, complete: bool | None
+    ) -> None:
+        if complete is False or state == "missing-evidence":
+            self.incomplete[sid].append(ref)
+        elif complete:
+            self.routing_complete.add(sid)
+        self._routes[sid].append((state, rationale, ref))
+
+    def resolve_completeness(self) -> None:
+        for sid, observations in self._routes.items():
+            state, rationale = min(
+                (status, reason) for status, reason, _ in observations
+            )
+            refs = [ref for _, _, ref in observations]
+            if any(observed != state for observed, _, _ in observations):
+                self.incomplete[sid].extend(refs)
+                state = "missing-evidence"
+                rationale = "Recorded routing evidence conflicts; reconcile it before proceeding."
+            else:
+                session = self.sessions.get(sid)
+                routing_complete = sid in self.routing_complete or (
+                    session is not None and session.structured_complete
+                )
+                if state in {"delegable", "progressing"} and (
+                    sid in self.incomplete or not routing_complete
+                ):
+                    state, rationale = "missing-evidence", _INCOMPLETE_ROUTING
+            refs.extend(self.incomplete.get(sid, ()))
+            distinct_refs = {
+                (ref["source"], ref["ref"], ref["summary"]): ref for ref in refs
+            }
             self.triage[sid] = {
                 "id": sid,
                 "state": state,
                 "rationale": rationale,
-                "evidence_refs": [ref],
+                "evidence_refs": [distinct_refs[key] for key in sorted(distinct_refs)],
             }
-        elif state != prior["state"]:
-            prior.update(
-                state="missing-evidence",
-                rationale="Recorded routing evidence conflicts; reconcile it before proceeding.",
-            )
-        if ref not in self.triage[sid]["evidence_refs"]:
-            self.triage[sid]["evidence_refs"].append(ref)
+        self._routes.clear()
+        for sid, refs in self.incomplete.items():
+            if (session := self.sessions.get(sid)) is not None:
+                session.complete = False
+                for ref in refs:
+                    session.update({}, ref)
 
 
 def _object(pairs: list[tuple[str, object]]) -> dict:
@@ -275,9 +320,7 @@ def _structured_review(evidence: Evidence, sid: str, row: dict, ref: dict) -> No
     if not number:
         raise ValueError("expected a positive review round")
     metrics = _metrics(row, REVIEW_FIELDS, "review_rounds")
-    metrics["spend_provenance"] = (
-        "recorded" if metrics["spend_usd"] is not None else None
-    )
+    metrics["spend_provenance"] = _spend_provenance(row, metrics["spend_usd"])
     evidence.review(sid, number, metrics, ref)
 
 
@@ -289,12 +332,11 @@ def _observation(evidence: Evidence, source: str, row: dict, locator: str) -> No
     session.complete |= complete is True
     session.structured_complete |= complete is True
     if complete is False:
-        evidence.routing_incomplete.add(sid)
-        if evidence.triage.get(sid, {}).get("state") == "delegable":
-            evidence.route(sid, "missing-evidence", _INCOMPLETE_ROUTING, ref)
+        evidence.incomplete[sid].append(ref)
     values = {}
     if "usage" in row:
-        usage = _metrics(row["usage"], USAGE_FIELDS, "usage")
+        raw_usage = _record(row["usage"], "usage")
+        usage = _metrics(raw_usage, USAGE_FIELDS, "usage")
         input_tokens, output_tokens = usage["input_tokens"], usage["output_tokens"]
         if input_tokens is not None and output_tokens is not None:
             total = input_tokens + output_tokens
@@ -311,8 +353,7 @@ def _observation(evidence: Evidence, source: str, row: dict, locator: str) -> No
             ):
                 raise ValueError(f"usage.{key} exceeds input_tokens")
         values.update(usage)
-        if usage["spend_usd"] is not None:
-            values["spend_provenance"] = "recorded"
+        values["spend_provenance"] = _spend_provenance(raw_usage, usage["spend_usd"])
     if "time" in row:
         values.update(_metrics(row["time"], TIME_FIELDS, "time"))
     if "rework" in row:
@@ -332,7 +373,7 @@ def _observation(evidence: Evidence, source: str, row: dict, locator: str) -> No
         values["cohort"] = {
             **{key: text(cohort.get(key)) for key in ("task", "baseline", "model")},
             "quality": _number(cohort.get("quality"), "cohort.quality"),
-            "quality_metric": text(cohort.get("quality_metric")) or "verified-quality",
+            "quality_metric": text(cohort.get("quality_metric")),
             "verified": _boolean(cohort.get("verified"), "cohort.verified") is True,
         }
     session.update(values, ref)
@@ -340,38 +381,43 @@ def _observation(evidence: Evidence, source: str, row: dict, locator: str) -> No
         _structured_review(evidence, sid, _record(item, "review round"), ref)
     if "round" in row and source == "review-receipt":
         _structured_review(evidence, sid, row, ref)
-    for index, signal in enumerate(_list(row.get("signals", []), "signals")):
-        signal = _record(signal, "signal")
-        kind = _text(signal.get("kind"), "signal.kind")
-        if kind not in SIGNAL_KINDS:
-            raise ValueError(f"unknown signal kind: {kind!r}")
-        signal_ref = _ref(
-            source,
-            f"{locator}/signals/{index}",
-            _text(signal.get("summary"), "signal.summary"),
-        )
-        evidence.signal(_text(signal.get("id"), "signal.id"), kind, sid, signal_ref)
+    if "signals" in row:
+        detector = "digest-observations" if source == "digest" else source
+        evidence.structured_coverage[detector].add(sid)
+        for index, signal in enumerate(_list(row["signals"], "signals")):
+            signal = _record(signal, "signal")
+            kind = _text(signal.get("kind"), "signal.kind")
+            if kind not in SIGNAL_KINDS:
+                raise ValueError(f"unknown signal kind: {kind!r}")
+            signal_ref = _ref(
+                source,
+                f"{locator}/signals/{index}",
+                _text(signal.get("summary"), "signal.summary"),
+            )
+            evidence.signal(
+                _text(signal.get("id"), "signal.id"),
+                kind,
+                sid,
+                signal_ref,
+                detector=detector,
+                origin_fingerprint=text(signal.get("origin_fingerprint")),
+            )
     if "triage" in row:
         triage = _record(row["triage"], "triage")
         state = _text(triage.get("state"), "triage.state")
         if state not in TRIAGE_STATES:
             raise ValueError(f"unknown triage state: {state!r}")
-        rationale = _text(triage.get("rationale"), "triage.rationale")
+        rationale = _text(
+            triage.get("rationale", f"Recorded routing state: {state}."),
+            "triage.rationale",
+        )
         ref = _ref(source, locator, rationale)
         routing_complete = _boolean(
             triage.get("evidence_complete"), "triage.evidence_complete"
         )
-        if state in {"delegable", "progressing"} and (
-            sid in evidence.routing_incomplete
-            or not (
-                session.structured_complete
-                if routing_complete is None
-                else routing_complete
-            )
-        ):
-            state = "missing-evidence"
-            rationale = _INCOMPLETE_ROUTING
-        evidence.route(sid, state, redact_text(rationale), ref)
+        evidence.route(
+            sid, state, redact_text(rationale), ref, complete=routing_complete
+        )
 
 
 def _complete_sum(records: list, key: str) -> int | float | None:
@@ -483,18 +529,27 @@ def _native_sessions(
                 values["rework_tokens"] = (
                     _complete_sum(rework, "total_tokens") if rework else 0
                 )
-        evidence.sessions.setdefault(sid, Session()).update(
-            values, _ref(kind, path.as_posix(), f"Usage for {sid}")
-        )
+        ref = _ref(kind, path.as_posix(), f"Usage for {sid}")
+        evidence.sessions.setdefault(sid, Session()).update(values, ref)
+        if errors:
+            evidence.incomplete[sid].append(ref)
         usage[sid] = values
     transcript = observe_transcript(
         kind, rows, path.as_posix(), usage, clean=not errors
     )
-    if transcript and (transcript.complete or transcript.observations):
+    if transcript and (
+        transcript.complete or transcript.incomplete or transcript.observations
+    ):
         sid = transcript.session_id
         session = evidence.sessions.setdefault(sid, Session())
         session.complete |= transcript.complete
+        if transcript.incomplete:
+            evidence.incomplete[sid].append(
+                _ref(kind, path.as_posix(), "Native transcript evidence is incomplete.")
+            )
         if transcript.complete:
+            if transcript.detectable:
+                evidence.native_coverage[kind].add(sid)
             session.update(
                 {},
                 _ref(
@@ -505,7 +560,7 @@ def _native_sessions(
             )
         for signal_id, signal_kind, locator, summary in sorted(transcript.observations):
             ref = _ref(kind, locator, summary)
-            evidence.signal(signal_id, signal_kind, sid, ref)
+            evidence.signal(signal_id, signal_kind, sid, ref, detector=kind)
             session.update({}, ref)
     return usage
 
@@ -659,7 +714,13 @@ def _ledger(evidence: Evidence, path: Path) -> None:
     for sid, row in latest.items():
         state, rationale = _ledger_route(row, bool(errors))
         locator = f"{path.as_posix()}#{row['ts']}/{sid}/{row['stage']}"
-        evidence.route(sid, state, rationale, _ref("gdd-ledger", locator, rationale))
+        evidence.route(
+            sid,
+            state,
+            rationale,
+            _ref("gdd-ledger", locator, rationale),
+            complete=not errors,
+        )
 
 
 def _link_gdd(evidence: Evidence) -> None:
@@ -698,12 +759,23 @@ def _digest(evidence: Evidence, row: dict, locator: str) -> None:
         sid = _text(item.get("session_id"), "digest evidence session_id")
         span = text(item.get("span_id")) or str(index)
         ref = _ref("digest", f"{locator}#span/{span}", summary)
+        status = item.get("novelty_status")
+        gap = "novel_gap" in kinds and (
+            "novelty_status" not in item
+            or status in ("target_gap", "route_to_sibling_repo")
+        )
+        breach = "guard_breach" in kinds and (
+            "novelty_status" not in item or status == "already_covered"
+        )
         evidence.signal(
             signal_id,
             "mined_friction",
             sid,
             ref,
-            incident_kinds=kinds,
+            detector="digest",
+            gray="gray_zone" in kinds,
+            gap=gap,
+            breach=breach,
             origin_fingerprint=text(item.get("origin_fingerprint")),
         )
     if "guard_breach" in kinds and "guard_breach_rate" in row:
@@ -866,4 +938,5 @@ def read_evidence(
             f"{fixture}: test fixture requires explicit data_origin='synthetic'"
         )
     _link_gdd(evidence)
+    evidence.resolve_completeness()
     return evidence, origin

@@ -24,7 +24,8 @@ _GATE_TEXT = re.compile(
     r"require\w*|need\w*|enforce\w*|confirm\w*|ensure\w*|ask|stop|fail\w*|refuse\w*|"
     r"no|not|forbid\w*|prevent\w*|safety|security|secret\w*|credential\w*|risk\w*|"
     r"permission\w*|authori[sz]\w*|approv\w*|consent|review\w*|verif\w*|validat\w*|"
-    r"test\w*|check\w*|lint\w*|audit\w*|scan\w*|diagnos\w*|inspect\w*|"
+    r"test\w*|check\w*|lint\w*|ci|continuous integration|oracles?|sign[- ]offs?|"
+    r"audit\w*|scan\w*|diagnos\w*|inspect\w*|"
     r"gates?|polic\w*|rules?|delet\w*|publish\w*|writ\w*|"
     r"merge\w*|deploy\w*|push\w*|remov\w*|production|external|destruct\w*|side.effect\w*)\b",
     re.IGNORECASE,

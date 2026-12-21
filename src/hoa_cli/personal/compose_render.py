@@ -9,11 +9,12 @@ from typing import Sequence
 
 import yaml
 
-from .graph import VISIBLE_DESCRIPTION_MAX
+from .graph import HTML_COMMENT_RE, VISIBLE_DESCRIPTION_MAX
 from .skillfile import (
     PersonalError,
     read_text_file,
     render_block,
+    section_body,
     sha256_text,
     split_frontmatter,
 )
@@ -120,6 +121,25 @@ def _render_description(
     if len(trigger_text) > limit:
         trigger_text = trigger_text[: limit - 3].rstrip() + "..."
     return prefix + trigger_text + suffix
+
+
+def _trigger_entries(body: str) -> list[str]:
+    section = section_body(HTML_COMMENT_RE.sub("", body), "Triggers") or ""
+    return [
+        line.strip().removeprefix("- ") for line in section.splitlines() if line.strip()
+    ]
+
+
+def _sync_trigger_description(
+    text: str, path: Path, capabilities: Sequence[str]
+) -> tuple[str, list[str]]:
+    frontmatter, _, body = split_frontmatter(text, path)
+    triggers = _trigger_entries(body)
+    frontmatter["description"] = _render_description(
+        path.parent.name, capabilities, triggers
+    )
+    header = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True)
+    return f"---\n{header}---\n{body}", triggers
 
 
 def _render_summary(name: str, capabilities: Sequence[str]) -> str:

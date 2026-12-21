@@ -23,6 +23,7 @@ from .compose_render import (
     _render_sidecar,
     _render_skill_text,
     _render_summary,
+    _trigger_entries,
 )
 from .graph import (
     HIDDEN_KEY,
@@ -66,6 +67,7 @@ from .skillfile import (
     save_manifest,
     section_body,
     sha256_text,
+    skill_writer_lock,
     split_frontmatter,
     validate_slug,
     write_text_file,
@@ -372,6 +374,30 @@ def init_skill(
     _disjoint_target(skill_dir, source_root)
     trigger_list = [item.strip() for item in triggers if item.strip()]
     preference_list = [item.strip() for item in preferences if item.strip()]
+    with skill_writer_lock(dest, create=True):
+        return _init_skill(
+            dest,
+            name,
+            selected,
+            source_root,
+            catalog,
+            closure,
+            trigger_list,
+            preference_list,
+        )
+
+
+def _init_skill(
+    dest: Path,
+    name: str,
+    selected: list[str],
+    source_root: Path,
+    catalog: dict[str, CatalogSkill],
+    closure: list[str],
+    trigger_list: list[str],
+    preference_list: list[str],
+) -> dict[str, Any]:
+    skill_dir = entry_path(dest, name)
     if skill_dir.exists():
         if manifest_path(skill_dir).is_file():
             existing = load_manifest(skill_dir)
@@ -492,6 +518,21 @@ def update_skill(
     if apply and preview:
         raise PersonalError("pass either --preview or --apply, not both")
     dest = Path(dest).absolute()
+    with skill_writer_lock(dest) if apply else nullcontext():
+        return _update_skill(
+            name, dest, apply, add_capabilities, remove_capabilities, adopt, source
+        )
+
+
+def _update_skill(
+    name: str,
+    dest: Path,
+    apply: bool,
+    add_capabilities: Sequence[str],
+    remove_capabilities: Sequence[str],
+    adopt: bool,
+    source: Path | None,
+) -> dict[str, Any]:
     skill_dir = entry_path(dest, name)
     if not skill_dir.is_dir():
         raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
@@ -593,12 +634,8 @@ def update_skill(
             )
         if changed_config:
             data, _, body = split_frontmatter(new_text, skill_md)
-            trigger_block = blocks.get("triggers")
-            if trigger_block is not None:
-                triggers = trigger_block.body.splitlines()
-            data["description"] = _render_description(
-                name, capabilities, [line.removeprefix("- ") for line in triggers]
-            )
+            triggers = _trigger_entries(body)
+            data["description"] = _render_description(name, capabilities, triggers)
             summary = _render_summary(name, capabilities)
             data["metadata"]["summary"] = summary
             data["metadata"]["summary_zh"] = summary
@@ -655,6 +692,7 @@ def update_skill(
             return result
         updated_manifest = copy.deepcopy(manifest)
         updated_manifest["base_refs"] = capabilities
+        updated_manifest["triggers"] = triggers
         updated_manifest["blocks"] = new_block_map
         result["snapshot"] = commit_skill_change(
             skill_dir,
@@ -671,11 +709,12 @@ def update_skill(
 def rollback_skill(
     *, name: str, dest: Path, snapshot_id: str | None = None
 ) -> dict[str, Any]:
-    skill_dir = entry_path(Path(dest), name)
-    if not skill_dir.is_dir():
-        raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
-    manifest = load_manifest(skill_dir)
-    outcome = rollback_snapshot(skill_dir, manifest, snapshot_id)
+    with skill_writer_lock(Path(dest)):
+        skill_dir = entry_path(Path(dest), name)
+        if not skill_dir.is_dir():
+            raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
+        manifest = load_manifest(skill_dir)
+        outcome = rollback_snapshot(skill_dir, manifest, snapshot_id)
     return {
         "ok": True,
         "name": name,
@@ -791,9 +830,12 @@ def discover_skills(
                         f"cap for a model-visible skill is {VISIBLE_DESCRIPTION_MAX}"
                     )
             enabled_closure = _closure_names(catalog, enable)
-            with tempfile.TemporaryDirectory(
-                prefix=".hoa-discover-", dir=_staging_parent(dest)
-            ) as temporary:
+            with (
+                skill_writer_lock(dest, create=True),
+                tempfile.TemporaryDirectory(
+                    prefix=".hoa-discover-", dir=_staging_parent(dest)
+                ) as temporary,
+            ):
                 staging = Path(temporary)
                 staged = _stage_packages(
                     catalog,

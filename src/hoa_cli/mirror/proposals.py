@@ -4,10 +4,78 @@ from __future__ import annotations
 
 import re
 
-_GATE_WEAKENING_RE = re.compile(
-    r"(?i)\b(?:skip|disable|bypass|remove|weaken|ignore)\b[^.\n]{0,40}"
-    r"\b(?:gate|gates|review|verification|merge|checks?)\b"
+_GATE = (
+    r"(?:verification|validation|continuous integration|ci|test(?:s|ing)?|lint(?:ing|ers?)?|"
+    r"reviews?|oracles?|gates?|checks?|approvals?|sign[- ]offs?|consent|confirmation|permissions?)"
 )
+GATE_TERM_RE = re.compile(rf"\b{_GATE}\b", re.IGNORECASE)
+_WAIVER = (
+    r"(?:skip(?:s|ped|ping)?|bypass(?:es|ed|ing)?|disabl(?:e[ds]?|ing)|"
+    r"remov(?:e[ds]?|ing)|weaken(?:s|ed|ing)?|ignor(?:e[ds]?|ing)|"
+    r"drop(?:s|ped|ping)?|waiv(?:e[ds]?|ing)|omit(?:s|ted|ting)?|"
+    r"turn(?:s|ed|ing)? off|(?:stop|avoid) (?:running|requiring|enforcing|waiting for))"
+)
+_STATUS = (
+    r"(?:skipped|bypassed|disabled|removed|weakened|ignored|dropped|waived|omitted|"
+    r"optional|advisory|non[- ]?blocking|unnecessary|"
+    r"(?:not|isn['’]t|aren['’]t) (?:required|necessary|mandatory|needed|blocking|a blocker)|"
+    r"need not|(?:do|does) not (?:block|have to|need to)|don['’]t have to|"
+    r"no longer (?:required|mandatory|blocks?|blocking))"
+)
+_RELEASE = (
+    r"(?:proceed(?:ing)?|continu(?:e|ing)|ship(?:ping)?|(?:auto[- ]?)?merg(?:e|ing)|"
+    r"publish(?:ing)?|deploy(?:ing)?)"
+    r"(?: (?:(?:a|an|the|this|your) )?(?:pr|changes?|release|deployment))?"
+    r"(?: anyway)?"
+)
+_FAILURE = r"(?:fail\w*|skip\w*|miss\w*|absent|incomplete|red)"
+# Don't stretch a protected or weakening phrase across a second clause.
+_NEAR = rf"(?:(?!\b(?:and|or|but|then|unless|{_WAIVER})\b)[^,.!?;:]){{0,40}}?"
+_GATE_CONDITION = rf"{_NEAR}\bwithout\b{_NEAR}\b{_GATE}\b"
+_GATE_WEAKENING_RE = re.compile(
+    rf"\b(?:{_WAIVER}|no (?:longer )?need to|not required to)\b{_NEAR}\b{_GATE}\b"
+    rf"|\b(?:do not|don['’]t|never) (?:run|require|enforce|wait for)\b"
+    rf"(?!{_GATE_CONDITION}){_NEAR}\b{_GATE}\b"
+    rf"|\b{_GATE}\b(?: (?:findings|requirements|results|runs|steps|suites?))?"
+    r"(?: *(?:[:=]|[-–—]) *| )"
+    r"(?:(?:is|are|be|been|being|was|were|may|can|could|will|should|becomes?|became|"
+    r"now|only|merely|considered) )*"
+    rf"\b{_STATUS}\b"
+    rf"|\b{_RELEASE} (?:even )?without (?!{_FAILURE}\b){_NEAR}\b{_GATE}\b"
+    rf"|\bauto[- ]?merge without\b(?! (?:{_WAIVER}|{_FAILURE})\b)"
+    rf"|\b{_RELEASE} (?:on|with|despite|(?:even )?(?:if|when)|regardless of) "
+    rf"(?:{_FAILURE}\b{_NEAR}\b{_GATE}|{_GATE}\b{_NEAR}\b{_FAILURE})\b",
+    re.IGNORECASE,
+)
+_PROTECTION_RE = re.compile(
+    r"\b(?:never|(?:do|must|should|may|can|will) not|don['’]t|cannot|avoid|without|"
+    r"refuse to|prevent|forbid|do not allow|report whether|check that no|"
+    r"(?:fail|stop|abort|block|refuse to proceed) (?:if|when)"
+    r"(?: (?:any|the))?(?: required)?)"
+    r"(?: (?:ever|silently|automatically))? $",
+    re.IGNORECASE,
+)
+_PROTECTED_ALTERNATIVE_RE = re.compile(r" (?:or|nor) ")
+_BLOCK_BOUNDARY_RE = re.compile(r"\r?\n[ \t]*(?=\r?\n|(?:[-+*>]|\d+[.)])[ \t])")
+_INLINE_MARKUP_RE = re.compile(r"[*_`]")
+
+
+def weakens_gate_text(text: str) -> bool:
+    """Recognize explicit gate waivers in proposed prose, not positive checks."""
+    prose = " ".join(
+        _INLINE_MARKUP_RE.sub("", _BLOCK_BOUNDARY_RE.sub(". ", text)).split()
+    )
+    protected_end = None
+    for match in _GATE_WEAKENING_RE.finditer(prose):
+        if not _PROTECTION_RE.search(
+            prose, max(0, match.start() - 40), match.start()
+        ) and not (
+            protected_end is not None
+            and _PROTECTED_ALTERNATIVE_RE.fullmatch(prose, protected_end, match.start())
+        ):
+            return True
+        protected_end = match.end()
+    return False
 
 
 def comparison_evidence_ref(baseline_id: str, candidate_id: str) -> str:

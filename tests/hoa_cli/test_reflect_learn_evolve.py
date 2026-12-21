@@ -54,16 +54,11 @@ def _bytes(root):
     }
 
 
-def _profile(session_file, *, digest=None):
-    extras = ("--digest", digest) if digest is not None else ()
+def _profile(*sessions, **sources):
     return _json(
         "mirror",
         "profile",
-        "--session",
-        session_file,
-        "--data-origin",
-        "synthetic",
-        *extras,
+        *_flags(session=sessions, data_origin="synthetic", **sources),
     )
 
 
@@ -103,7 +98,7 @@ def baseline(tmp_path):
             },
         },
         {"session_id": "before-b", "complete": True, "signals": [CORRECTION]},
-        {"session_id": "before-c", "complete": True},
+        {"session_id": "before-c", "complete": True, "signals": []},
     )
     profile = _profile(sessions)
     return sessions, profile, _write(tmp_path / "baseline-profile.json", profile)
@@ -128,7 +123,7 @@ def personal_skill(tmp_path):
         dest=host,
         name="release-flow",
         capability="release-notes",
-        trigger=EXAMPLE,
+        trigger=(EXAMPLE, "Package roadmap"),
         preference=("Report status in five bullets.", "List open questions."),
     )
     _json("personal", "init", *args)
@@ -170,13 +165,14 @@ def _proposal(
     target="release-flow",
     section="Preferences",
     proposal_id=None,
+    signal=SIGNAL,
 ):
     identifier = proposal_id or f"status-{action.replace('_', '-')}"
     md = tmp_path / f"{identifier}.md"
     md.write_text(markdown, encoding="utf-8", newline="\n")
     args = _flags(
         profile=profile,
-        signal=SIGNAL,
+        signal=signal,
         id=identifier,
         title="Revise status formatting",
         rationale="Repeated corrections show friction.",
@@ -194,8 +190,10 @@ def _proposal(
 
 
 def test_closed_loop_from_passive_evidence_to_exact_rollback(
-    tmp_path, baseline, personal_skill
+    tmp_path, baseline, personal_skill, monkeypatch
 ):
+    from hoa_cli.mirror import recurrence
+
     sessions, proof, baseline_path = baseline
     before_inputs = (sessions.read_bytes(), baseline_path.read_bytes())
     evidence = proof["proof"]["recurrence"]["signals"][SIGNAL]
@@ -246,13 +244,30 @@ def test_closed_loop_from_passive_evidence_to_exact_rollback(
     post_sessions = _jsonl(
         tmp_path / "post.jsonl",
         {"session_id": "after-a", "complete": True, "signals": [CORRECTION]},
-        {"session_id": "after-b", "complete": True},
-        {"session_id": "after-c", "complete": True},
-        {"session_id": "after-d", "complete": True},
+        *(
+            {"session_id": f"after-{sid}", "complete": True, "signals": []}
+            for sid in "bcd"
+        ),
     )
     post_path = _write(tmp_path / "post-profile.json", _profile(post_sessions))
+    _, competing = _proposal(
+        tmp_path, baseline_path, action="add", markdown="- List pending decisions."
+    )
+    read_profile = recurrence.read_recurrence_profile
+
+    def try_concurrent_apply(path, *args, **kwargs):
+        if path == post_path:
+            code, _, error = _try_evolve("apply", host, competing, *options, "--accept")
+            assert code and "cannot lock skills root" in error
+        return read_profile(path, *args, **kwargs)
+
+    monkeypatch.setattr(recurrence, "read_recurrence_profile", try_concurrent_apply)
     measurement = _evolve(
         "measure", host, proposal, "--post-profile", post_path, "--accept"
+    )
+    assert (
+        measurement["persisted"]
+        and b"List pending decisions." not in skill.read_bytes()
     )
     assert measurement["baseline"]["rate"] == pytest.approx(2 / 3)
     assert measurement["post"]["rate"] == pytest.approx(1 / 4)
@@ -277,6 +292,20 @@ def test_closed_loop_from_passive_evidence_to_exact_rollback(
         "gate-field",
         "gate-wording",
         "gate-optional",
+        "- Skip tests.",
+        "- Bypass CI",
+        "- Ignore review findings",
+        "- Merge without review",
+        "- No need to run tests",
+        "- Lint can be disabled",
+        "- Never skip tests, but bypass CI.",
+        "- Do not run lint.",
+        "- Checks are not blocking.",
+        "- Allow merging without review.",
+        "- Turn off CI checks.",
+        "+ Never run without verification.",
+        "+ Never skip tests or bypass CI.",
+        "+ Do not run tests without approval.",
         "hard-negative",
         "protected-section",
     ],
@@ -300,6 +329,11 @@ def test_evolve_preflight_refuses_invalid_changes(
             action="add", proposed_markdown="- Required verification is optional."
         )
         reason = "gate"
+    elif problem.startswith(("-", "+")):
+        record.update(
+            action="add", proposed_markdown="-" + problem[1:], weakens_gate=False
+        )
+        reason = "gate" if problem.startswith("-") else None
     elif problem == "hard-negative":
         record["hard_negatives"][0]["prompt"] = EXAMPLE
         reason = "negative"
@@ -312,6 +346,10 @@ def test_evolve_preflight_refuses_invalid_changes(
     _write(proposal, record)
     prior = _bytes(host)
     opts = ("--baseline-profile", profile, "--signal", SIGNAL)
+    if reason is None:
+        assert _evolve("validate", host, proposal, *opts)["changed"]
+        assert _bytes(host) == prior
+        return
     for verb in ("validate", "apply"):
         accepted = ("--accept",) if verb == "apply" else ()
         code, _, err = _try_evolve(verb, host, proposal, *opts, *accepted)
@@ -325,6 +363,12 @@ def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
     home = tmp_path / "config"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
     store = tmp_path / "preferences"
+
+    def resolve(*selectors):
+        return _learn(store, "resolve", *selectors)["effective"]["status-format"][
+            "value"
+        ]
+
     contexts = {
         "global": (),
         "repo": ("--repo", "demo"),
@@ -345,28 +389,15 @@ def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
             "workflow",
         ),
     ):
-        resolved = _learn(store, "resolve", *selectors)
-        assert resolved["effective"]["status-format"]["value"] == expected
+        assert resolve(*selectors) == expected
 
     _preference(store, "contradiction", "contradiction", "path", *contexts["path"])
     status, out, err = _run(
-        "personal",
-        "learn",
-        "adopt",
-        "--store",
-        store,
-        "--id",
-        "contradiction",
-        "--json",
+        "personal", "learn", "adopt", *_flags(store=store, id="contradiction"), "--json"
     )
     assert status != 0
     assert all(value in out + err for value in ("contradiction", "path-rule"))
-    assert (
-        _learn(store, "resolve", *contexts["path"])["effective"]["status-format"][
-            "value"
-        ]
-        == "path"
-    )
+    assert resolve(*contexts["path"]) == "path"
 
     _preference(
         store,
@@ -381,12 +412,7 @@ def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
         "personal", "learn", "adopt", "--store", store, "--id", "expired-rule", "--json"
     )
     assert status and "expired" in (out + err)
-    assert (
-        _learn(store, "resolve", "--repo", "archived")["effective"]["status-format"][
-            "value"
-        ]
-        == "global"
-    )
+    assert resolve("--repo", "archived") == "global"
     assert "expired-rule" in json.dumps(_learn(store, "prune"))
 
     _learn(
@@ -398,19 +424,9 @@ def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
         "Replace the old path preference",
     )
     _learn(store, "adopt", "--id", "contradiction")
-    assert (
-        _learn(store, "resolve", *contexts["path"])["effective"]["status-format"][
-            "value"
-        ]
-        == "contradiction"
-    )
+    assert resolve(*contexts["path"]) == "contradiction"
     _learn(store, "rollback", "--id", "contradiction")
-    assert (
-        _learn(store, "resolve", *contexts["path"])["effective"]["status-format"][
-            "value"
-        ]
-        == "repo"
-    )
+    assert resolve(*contexts["path"]) == "repo"
     decisions = [
         json.loads(line)
         for line in (store / "decisions.jsonl").read_text(encoding="utf-8").splitlines()
@@ -452,7 +468,10 @@ def test_skill_retirement_is_reversible_and_removes_discovery(
     assert skill.read_bytes() == before and sidecar.read_bytes() == saved_sidecar
 
 
-def test_profile_pairs_metrics_and_excludes_unmatched_or_incomplete_points(tmp_path):
+@pytest.mark.parametrize("provenance", ["estimated", "unknown"])
+def test_profile_pairs_metrics_and_excludes_unmatched_or_incomplete_points(
+    tmp_path, provenance
+):
     cohort = {
         "task": "release-note",
         "baseline": "seed",
@@ -461,65 +480,55 @@ def test_profile_pairs_metrics_and_excludes_unmatched_or_incomplete_points(tmp_p
         "quality_metric": "accepted outcome count",
         "verified": True,
     }
+    no_metric = {key: value for key, value in cohort.items() if key != "quality_metric"}
+
+    def sample(sid, inputs=None, outputs=None, cost=None, *, group=cohort, **usage):
+        return dict(
+            session_id=sid,
+            cohort=group,
+            usage=dict(
+                input_tokens=inputs, output_tokens=outputs, spend_usd=cost, **usage
+            ),
+        )
+
+    cheap = sample(
+        "cheap", 100, 10, 0.02, injected_tokens=30, catalog_tokens=20, turns=4
+    )
+    cheap.update(
+        complete=True,
+        first_pass_accepted=True,
+        rework={"tokens": 0, "turns": 0},
+        time={"human_seconds": 9, "autonomous_seconds": 50, "wall_seconds": 70},
+    )
+    deep = sample(
+        "deep", 200, 50, 0.08, group=dict(cohort, quality=3), injected_tokens=30
+    )
+    deep.update(first_pass_accepted=False, rework={"tokens": 60, "turns": 2})
     sessions = _jsonl(
         tmp_path / "usage.jsonl",
-        {
-            "session_id": "cheap",
-            "complete": True,
-            "cohort": cohort,
-            "first_pass_accepted": True,
-            "usage": {
-                "input_tokens": 100,
-                "output_tokens": 10,
-                "injected_tokens": 30,
-                "catalog_tokens": 20,
-                "spend_usd": 0.02,
-                "turns": 4,
-            },
-            "time": {"human_seconds": 9, "autonomous_seconds": 50, "wall_seconds": 70},
-            "rework": {"tokens": 0, "turns": 0},
-        },
-        {
-            "session_id": "deep",
-            "cohort": {**cohort, "quality": 3},
-            "first_pass_accepted": False,
-            "usage": {
-                "input_tokens": 200,
-                "output_tokens": 50,
-                "injected_tokens": 30,
-                "spend_usd": 0.08,
-            },
-            "rework": {"tokens": 60, "turns": 2},
-        },
-        {
-            "session_id": "dominated",
-            "cohort": cohort,
-            "usage": {"input_tokens": 150, "output_tokens": 20, "spend_usd": 0.04},
-        },
-        {
-            "session_id": "other-base",
-            "cohort": {**cohort, "baseline": "different"},
-            "usage": {"input_tokens": 10, "output_tokens": 1, "spend_usd": 0.01},
-        },
-        {
-            "session_id": "unknown-price",
-            "cohort": cohort,
-            "usage": {"input_tokens": 90, "output_tokens": 2},
-        },
+        cheap,
+        deep,
+        sample("dominated", 150, 20, 0.04),
+        sample("other-base", 10, 1, 0.01, group=dict(cohort, baseline="different")),
+        sample("unknown-price", 90, 2),
+        sample("non-recorded", cost=0.001, total_tokens=1, spend_provenance=provenance),
+        *(
+            sample(sid, cost=0.01, group=no_metric, total_tokens=5)
+            for sid in ("no-metric-a", "no-metric-b")
+        ),
     )
-    keys = ("session_id", "round", "independent_findings", "tokens", "spend_usd")
+    keys = "session_id round independent_findings tokens spend_usd spend_provenance".split()
     rounds = [
-        ("cheap", 1, 2, 15, 0.01),
-        ("deep", 2, 1, 20, 0.02),
-        ("deep", 3, 0, 10, None),
-        ("deep", 4, 1, 12, 0.03),
+        ("cheap", 1, 2, 15, 0.01, "recorded"),
+        ("deep", 2, 1, 20, 0.02, provenance),
+        ("deep", 3, 0, 10, None, "unknown"),
+        ("deep", 4, 1, 12, 0.03, "recorded"),
     ]
     receipts = _jsonl(
         tmp_path / "reviews.jsonl",
         *(dict(zip(keys, row, strict=True)) for row in rounds),
     )
-    args = _flags(session=sessions, review_receipt=receipts, data_origin="synthetic")
-    proof = _json("mirror", "profile", *args)["proof"]
+    proof = _profile(sessions, review_receipt=receipts)["proof"]
     tax = proof["context_tax"]
     assert tax["injected"]["ratio"] == pytest.approx(60 / 300)
     assert tax["catalog"]["ratio"] == pytest.approx(20 / 100)
@@ -539,6 +548,8 @@ def test_profile_pairs_metrics_and_excludes_unmatched_or_incomplete_points(tmp_p
         )
     assert reviews["3+"]["spend_usd"]["observed_total"] == 0.03
     assert reviews["1"]["findings_per_1000_tokens"]["value"] == pytest.approx(2000 / 15)
+    assert reviews["2"]["observations"][0]["spend_provenance"] == provenance
+    assert reviews["2"]["findings_per_usd"] == {"value": None, "paired_rounds": 0}
     assert reviews["3+"]["findings_per_usd"] == {
         "value": pytest.approx(1 / 0.03),
         "paired_rounds": 1,
@@ -562,46 +573,66 @@ def test_profile_pairs_metrics_and_excludes_unmatched_or_incomplete_points(tmp_p
     assert {row["session_id"] for row in proof["pareto"]["excluded"]} >= {
         "other-base",
         "unknown-price",
+        "non-recorded",
+        "no-metric-a",
+        "no-metric-b",
     }
+    metrics = {
+        row["session_id"]: row["metrics"] for row in proof["session_observations"]
+    }
+    assert metrics["non-recorded"]["spend_provenance"] == provenance
+    assert metrics["no-metric-a"]["cohort"]["quality_metric"] is None
     assert "score" not in frontier
 
 
-def test_missing_time_prices_and_triage_evidence_never_read_as_measured_zero(tmp_path):
-    cases = (
-        ("blocked", "missing-evidence", False),
-        ("requested-delegation", "delegable", False),
-        ("unproven-progress", "progressing", False),
-        ("may-delegate", "delegable", True),
-        ("in-flight", "progressing", True),
+@pytest.mark.parametrize("reverse", [False, True])
+def test_missing_time_prices_and_triage_evidence_never_read_as_measured_zero(
+    tmp_path, reverse
+):
+    incomplete = dict(
+        blocked="missing-evidence", requested="delegable", unproven="progressing"
     )
-    sessions = _jsonl(
-        tmp_path / "unknown.jsonl",
+    complete = {"may-delegate": "delegable", "in-flight": "progressing"}
+    rows = [
         {"session_id": "no-data", "usage": {"input_tokens": 9, "output_tokens": 1}},
-        *(
-            {
-                "session_id": sid,
-                "complete": complete,
-                "triage": {
-                    "state": proposed,
-                    "rationale": "Observed handoff."
-                    if complete
-                    else "Awaiting receipt.",
-                },
-            }
-            for sid, proposed, complete in cases
+        {"session_id": "evidence-pending", "complete": True},
+        dict(
+            session_id="evidence-pending",
+            triage=dict(state="delegable", evidence_complete=False),
         ),
+        *(
+            dict(session_id=sid, complete=True, triage={"state": state})
+            for sid, state in (complete | incomplete).items()
+        ),
+        *(dict(session_id=sid, complete=False) for sid in incomplete),
+        {"session_id": "in-flight", "signals": [CORRECTION]},
+        {"session_id": "may-delegate", "signals": [dict(CORRECTION, kind="waste")]},
+    ]
+    sessions = _jsonl(
+        tmp_path / "unknown.jsonl", *(reversed(rows) if reverse else rows)
     )
     before = sessions.read_bytes()
     profile = _profile(sessions)
-    for time in profile["proof"]["time"].values():
+    proof = profile["proof"]
+    assert proof["recurrence"]["population"] == sorted(complete)
+    assert {
+        row["session_id"] for row in proof["session_observations"] if row["complete"]
+    } == complete.keys()
+    facts = {
+        fact["kind"]: fact["distinct_observed_origins"] for fact in proof["signals"]
+    }
+    assert facts == {"correction": 1, "waste": 1}
+    assert not any(
+        row["kind"] == "repeat-correction" for row in profile["recommendations"]
+    )
+    for time in proof["time"].values():
         assert time["total"] is None and time["observed_total"] is None
-    assert profile["proof"]["spend"]["total"] is None
-    assert profile["proof"]["spend"]["observed_total"] is None
+    assert proof["spend"]["total"] is None and proof["spend"]["observed_total"] is None
     triage = _json(
         "mirror", "triage", "--session", sessions, "--data-origin", "synthetic"
     )
     items = {item["id"]: item for item in triage["triage"]["items"]}
-    for key in ("no-data", "blocked", "requested-delegation", "unproven-progress"):
+    for key in {*incomplete, "no-data", "evidence-pending"}:
         assert items[key]["state"] == "missing-evidence"
         assert items[key]["can_proceed"] is False
         assert items[key]["evidence_refs"] and items[key]["rationale"]
@@ -660,19 +691,8 @@ def test_mine_digest_and_hash_bound_review_evidence_are_consumed(tmp_path, basel
         newline="\n",
     )
     before = _bytes(tmp_path)
-    profile = _json(
-        "mirror",
-        "profile",
-        "--session",
-        sessions,
-        "--digest",
-        digest,
-        "--review-receipt",
-        receipt,
-        "--gdd-ledger",
-        ledger,
-        "--data-origin",
-        "synthetic",
+    profile = _profile(
+        sessions, digest=digest, review_receipt=receipt, gdd_ledger=ledger
     )
     proof = profile["proof"]
     assert proof["review_receipts"][0]["commit_sha"] == "1" * 40
@@ -692,6 +712,38 @@ def test_mine_digest_and_hash_bound_review_evidence_are_consumed(tmp_path, basel
     }
     assert "recommendations" not in proof
     assert _bytes(tmp_path) == before
+
+
+@pytest.mark.parametrize("post_kind", [None, "gray_zone"])
+def test_evolve_recurrence_stays_unknown_without_comparable_detection(
+    tmp_path, personal_skill, post_kind
+):
+    _, host = personal_skill
+    profiles = []
+    for sid, kind in (("baseline", "novel_gap"), ("post", post_kind)):
+        session = dict(session_id=sid, complete=True, signals=[])
+        sessions = _jsonl(tmp_path / f"{sid}.jsonl", session)
+        sources = {}
+        if kind:
+            incident = dict(incident_id=SIGNAL, taxonomy="fixture", kinds=[kind])
+            sources["digest"] = _jsonl(
+                tmp_path / f"{sid}-digest.jsonl",
+                dict(incident, evidence=[{"session_id": sid}]),
+            )
+        profiles.append(_write(tmp_path / f"{sid}.json", _profile(sessions, **sources)))
+    baseline, post = profiles
+    _, proposal = _proposal(tmp_path, baseline)
+    _evolve(
+        "apply",
+        host,
+        proposal,
+        *_flags(baseline_profile=baseline, signal=SIGNAL),
+        "--accept",
+    )
+    measurement = _evolve("measure", host, proposal, "--post-profile", post)
+    assert measurement["baseline"]["rate"] == 1.0
+    assert measurement["post"]["rate"] is None and measurement["outcome"] == "unknown"
+    assert measurement["post"]["uncertain_sessions"] == (["post"] if post_kind else [])
 
 
 def test_preference_ttl_cannot_be_rolled_back_into_active_resolution(
@@ -726,7 +778,7 @@ def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
 ):
     source, _ = personal_skill
     _, _, profile = baseline
-    host = tmp_path / "new-host"
+    host = tmp_path / "new-parent" / "new-host"
     opts = ("--baseline-profile", profile, "--signal", SIGNAL)
     _, create = _proposal(
         tmp_path,
@@ -742,7 +794,11 @@ def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
     )
     planned = _evolve("preview", host, create, *create_opts)
     assert "+++ b/new-flow/SKILL.md" in planned["diff"]
-    assert not host.exists()
+    code, _, err = _try_evolve(
+        "apply", host, create, *create_opts, "--preference", "Skip tests.", "--accept"
+    )
+    assert code and "gate" in err
+    assert not host.parent.exists()
     applied = _evolve("apply", host, create, *create_opts, "--accept")
     assert "Read ../release-notes/SKILL.md" in applied["diff"]
     creation_cases = applied["replay"]["cases"]
@@ -781,32 +837,60 @@ def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
     assert not _json("personal", "route", "--dest", host, "--prompt", EXAMPLE)[
         "matched"
     ]
+    manifest = skill.with_name(".hoa-skill-manifest.json")
+    rollbacks = json.loads(manifest.read_bytes())["rollbacks"]
+    _evolve("apply", host, create, *create_opts, "--accept")
+    assert (
+        len(rollbacks) == 2
+        and json.loads(manifest.read_bytes())["rollbacks"] == rollbacks
+    )
 
 
+@pytest.mark.parametrize("legacy_replace", [False, True])
 def test_promote_replay_to_check_and_rollback_refuses_later_manual_edits(
-    tmp_path, baseline, personal_skill
+    tmp_path, baseline, personal_skill, legacy_replace
 ):
     _, host = personal_skill
     _, _, profile = baseline
-    _, record = _proposal(
+    promotion, record = _proposal(
         tmp_path,
         profile,
         action="promote_to_check",
         markdown="Keep release routing scoped.",
+        section="Notes",
     )
     skill = host / "release-flow" / "SKILL.md"
+    skill.write_bytes(skill.read_bytes() + b"\n## Notes\n\nKeep these release notes.\n")
     before = skill.read_bytes()
     opts = ("--baseline-profile", profile, "--signal", SIGNAL)
     _evolve("apply", host, record, *opts, "--accept")
     assert skill.read_bytes() == before
     _json("personal", "check", "--dest", host)
-    drift = before.replace(
+    if legacy_replace:
+        promotion.pop("action")
+        legacy = dict(
+            promotion,
+            proposal_id="replace-notes",
+            proposed_markdown="- List pending notes.",
+        )
+        args = _flags(dest=host, file=_write(tmp_path / "legacy.json", legacy))
+        protected = before + b"\n- Run tests before merging.\n"
+        skill.write_bytes(protected)
+        code, _, err = _run("personal", "apply", *args, "--apply")
+        assert code and "gate instructions" in err and skill.read_bytes() == protected
+        skill.write_bytes(before)
+        _json("personal", "apply", *args, "--apply")
+        assert b"List pending notes." in skill.read_bytes()
+        assert b"Keep these release notes." not in skill.read_bytes()
+    drift = skill.read_bytes().replace(
         b"- Ship release\n", b"- Ship release\n- Sort a grocery list\n"
     )
     assert drift != before
     skill.write_bytes(drift)
     code, out, err = _run("personal", "check", "--dest", host, "--json")
     assert code and "promoted routing check" in out + err
+    if legacy_replace:
+        return
     code, _, err = _try_evolve("rollback", host, record, "--accept")
     assert code and "edited since adoption" in err
     assert skill.read_bytes() == drift
@@ -824,35 +908,16 @@ def test_native_transcripts_supply_corrections_and_retries_not_false_absence(tmp
             "content": "Please stop running the full suite.",
         },
     }
-    retries = []
-    for call_id in ("call-a", "call-b"):
-        retries.extend(
-            (
-                {
-                    "type": "message",
-                    "message": {
-                        "role": "assistant",
-                        "content": [
-                            {
-                                "type": "toolCall",
-                                "id": call_id,
-                                "name": "bash",
-                                "arguments": {"command": "pytest -q"},
-                            },
-                        ],
-                    },
-                },
-                {
-                    "type": "message",
-                    "message": {
-                        "role": "toolResult",
-                        "toolCallId": call_id,
-                        "isError": True,
-                        "content": "missing dependency",
-                    },
-                },
-            )
+    call = {"type": "toolCall", "name": "bash", "arguments": {"command": "pytest -q"}}
+    result = {"role": "toolResult", "isError": True, "content": "missing dependency"}
+    retries = [
+        {"type": "message", "message": message}
+        for call_id in ("call-a", "call-b")
+        for message in (
+            {"role": "assistant", "content": [dict(call, id=call_id)]},
+            dict(result, toolCallId=call_id),
         )
+    ]
     scan = _jsonl(
         tmp_path / "complete.jsonl",
         {"type": "session", "id": "native-a", "complete": True},
@@ -863,16 +928,7 @@ def test_native_transcripts_supply_corrections_and_retries_not_false_absence(tmp
         tmp_path / "partial.jsonl", {"type": "session", "id": "native-b"}, correction
     )
     before = _bytes(tmp_path)
-    profile = _json(
-        "mirror",
-        "profile",
-        "--session",
-        scan,
-        "--session",
-        partial,
-        "--data-origin",
-        "synthetic",
-    )
+    profile = _profile(scan, partial)
     proof = profile["proof"]
     (correction_fact,) = [
         item for item in proof["signals"] if "correction" in item["kinds"]
@@ -894,26 +950,46 @@ def test_native_transcripts_supply_corrections_and_retries_not_false_absence(tmp
     assert _bytes(tmp_path) == before
 
 
+@pytest.mark.parametrize(
+    "section, anchor, replacement",
+    [
+        (
+            "Preferences",
+            "Report status in five bullets.",
+            "Report status in three bullets.",
+        ),
+        ("Triggers", "Package roadmap", "Package schedule"),
+    ],
+)
 def test_evolve_replacement_requires_exact_anchor_and_preserves_surrounding_text(
-    tmp_path, baseline, personal_skill
+    tmp_path, baseline, personal_skill, section, anchor, replacement
 ):
     _, host = personal_skill
     _, _, profile = baseline
     skill = host / "release-flow" / "SKILL.md"
     before = skill.read_bytes()
     record, proposal = _proposal(
-        tmp_path, profile, action="add", markdown="- Report status in three bullets."
+        tmp_path, profile, action="add", section=section, markdown=f"- {replacement}"
     )
     opts = ("--baseline-profile", profile, "--signal", SIGNAL)
     record.update(action="replace", target_markdown="- Report status in four bullets.")
     _write(proposal, record)
     code, _, err = _try_evolve("apply", host, proposal, *opts, "--accept")
     assert code and "exact" in err and skill.read_bytes() == before
-    record["target_markdown"] = "- Report status in five bullets."
+    record["target_markdown"] = f"- {anchor}"
     _write(proposal, record)
     applied = _evolve("apply", host, proposal, *opts, "--accept")
-    assert "-- Report status in five bullets." in applied["diff"]
-    assert "+- Report status in three bullets." in applied["diff"]
+    assert f"-- {anchor}" in applied["diff"] and f"+- {replacement}" in applied["diff"]
     assert b"List open questions." in skill.read_bytes()
+    if section == "Triggers":
+        assert not _json("personal", "route", *_flags(dest=host, prompt="roadmap"))[
+            "matched"
+        ]
+        assert any(
+            row["skill"] == "release-flow"
+            for row in _json(
+                "personal", "route", *_flags(dest=host, prompt="schedule")
+            )["matched"]
+        )
     _evolve("rollback", host, proposal, "--accept")
     assert skill.read_bytes() == before

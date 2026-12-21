@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from ..mirror.proposals import weakens_gate_text
 from .compose import (
     _closure_names,
     _disjoint_target,
@@ -25,6 +27,7 @@ from .compose_render import (
     _render_description,
     _render_sidecar,
     _render_skill_text,
+    _sync_trigger_description,
 )
 from .evolve_markdown import _eligible_removal, _replace_block_body, edit_markdown
 from .evolve_replay import paired_replay
@@ -47,6 +50,7 @@ from .skillfile import (
     section_body,
     sha256_bytes,
     sha256_text,
+    skill_writer_lock,
     snapshot_id_for,
     split_frontmatter,
     validate_slug,
@@ -116,7 +120,7 @@ def _create_entry(
     composition: Composition,
     staged: dict[Path, Path],
     capabilities: list[str],
-) -> tuple[dict[str, Any], str, bytes]:
+) -> tuple[dict[str, Any], str]:
     name = skill_dir.name
     extras = {target.name: path for target, path in staged.items()}
     triggers = [item.strip() for item in composition.triggers if item.strip()]
@@ -139,10 +143,7 @@ def _create_entry(
     text = _render_skill_text(
         name=name, capabilities=capabilities, triggers=triggers, blocks=blocks
     )
-    sidecar = _render_sidecar(
-        name, _render_description(name, capabilities, triggers)
-    ).encode("utf-8")
-    return manifest, text, sidecar
+    return manifest, text
 
 
 def _merge_entry(
@@ -359,6 +360,7 @@ def _record_adoption(
         ],
         proposal_adoptions=[*manifest.get("proposal_adoptions", []), receipt],
         recurrence={**recurrence, proposal_id: rolled_up},
+        rollbacks=manifest.get("rollbacks", []),
     )
 
 
@@ -373,6 +375,23 @@ def evolve_proposal(
 ) -> dict[str, Any]:
     root = dest.absolute()
     name = target_name(record, name)
+    if composition.create and any(
+        weakens_gate_text(line)
+        for line in (*composition.triggers, *composition.preferences)
+    ):
+        raise PersonalError("initial triggers and preferences must not weaken a gate")
+    with skill_writer_lock(root, create=composition.create) if apply else nullcontext():
+        return _evolve_proposal(record, root, name, composition, baseline, apply)
+
+
+def _evolve_proposal(
+    record: dict[str, Any],
+    root: Path,
+    name: str,
+    composition: Composition,
+    baseline: dict[str, Any] | None,
+    apply: bool,
+) -> dict[str, Any]:
     skill_dir = entry_path(root, name)
     path = skill_dir / "SKILL.md"
     action = record.get("action")
@@ -427,7 +446,7 @@ def evolve_proposal(
                     "record is already active with different composition inputs"
                 )
             if baseline is not None and any(
-                value != receipt["baseline"][key]
+                value != receipt["baseline"].get(key)
                 for key, value in baseline.items()
                 if key != "source"
             ):
@@ -496,9 +515,7 @@ def evolve_proposal(
         )
         candidate = dict(original)
         if composition.create:
-            updated, text, candidate["agents/openai.yaml"] = _create_entry(
-                skill_dir, composition, staged, selected
-            )
+            updated, text = _create_entry(skill_dir, composition, staged, selected)
             manifest = initial if initial is not None else updated
             newline = "\n"
         else:
@@ -521,9 +538,18 @@ def evolve_proposal(
             candidate["SKILL.md"] = None
             placement = {"mode": "retire"}
         else:
-            text, blocks, placement = edit_markdown(record, text, path, updated)
+            edited, blocks, placement = edit_markdown(record, text, path, updated)
             updated = dict(updated, blocks={**updated["blocks"], **blocks})
-            candidate["SKILL.md"] = adapt_newlines(text, newline).encode("utf-8")
+            if record["target_section"] == "Triggers" and edited != text:
+                edited, updated["triggers"] = _sync_trigger_description(
+                    edited, path, updated["base_refs"]
+                )
+            candidate["SKILL.md"] = adapt_newlines(edited, newline).encode("utf-8")
+            if composition.create:
+                description = _render_description(name, selected, updated["triggers"])
+                candidate["agents/openai.yaml"] = _render_sidecar(
+                    name, description
+                ).encode("utf-8")
 
         projected = dict(staged)
         if composition.create and not skill_dir.exists():

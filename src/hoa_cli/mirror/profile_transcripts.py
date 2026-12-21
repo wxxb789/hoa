@@ -48,6 +48,8 @@ def _digest(value: str) -> str:
 class Transcript:
     session_id: str
     complete: bool
+    incomplete: bool = False
+    detectable: bool = False
     observations: set[tuple[str, str, str, str]] = field(default_factory=set)
     _calls: dict[str, tuple[str, object, int]] = field(default_factory=dict)
     _results: set[str] = field(default_factory=set)
@@ -67,6 +69,7 @@ class Transcript:
             body = body.partition("</chat-history-summary>")[2].strip()
         if not body or body.startswith("<local-command"):
             return
+        self.detectable = True
         self.boundary()
         if _CORRECTION.match(body):
             normalized = " ".join(redact_text(body).casefold().split()).rstrip(".!?")
@@ -90,6 +93,7 @@ class Transcript:
             return
         self._sequence += 1
         self._calls[identifier] = name, arguments, self._sequence
+        self.detectable = True
 
     def result(self, identifier: str, failed: bool, locator: str) -> None:
         if (call := self._calls.pop(identifier, None)) is None:
@@ -112,6 +116,7 @@ class Transcript:
     def assistant(self, attempt: str, error: str, locator: str) -> None:
         if not attempt or attempt in self._assistant_attempts:
             return
+        self.detectable = True
         self._assistant_attempts.add(attempt)
         if not error:
             self._assistant_failures.clear()
@@ -367,10 +372,16 @@ def observe_transcript(
         return None  # No single session can own this file's observations safely.
     coverage = [row["complete"] for row in metadata if "complete" in row]
     complete = clean and bool(coverage) and all(value is True for value in coverage)
-    transcript = Transcript(next(iter(ids), path), complete)
+    transcript = Transcript(
+        next(iter(ids), path),
+        complete,
+        incomplete=not clean or bool(coverage and not complete),
+    )
     if kind == "codex":
         _codex_steps(transcript, rows)
     else:
         _agent_steps(transcript, rows, claude=kind == "claude")
-    transcript.complete &= not transcript._calls
+    if transcript.complete and transcript._calls:
+        transcript.complete = False
+        transcript.incomplete = True
     return transcript

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from pathlib import Path
 
 from .commands import _emit, _proposal_input, _source_path
@@ -94,14 +95,15 @@ def _load_adoption(args: argparse.Namespace):
 
 
 def _rollback(args: argparse.Namespace) -> int:
-    from .skillfile import PersonalError, rollback_snapshot
+    from .skillfile import PersonalError, rollback_snapshot, skill_writer_lock
 
     if not args.accept:
         raise PersonalError(
             "explicit --accept is required to roll back an evolution; no files written"
         )
-    directory, manifest, (_, receipt, snapshot) = _load_adoption(args)
-    outcome = rollback_snapshot(directory, manifest, snapshot["id"], evolution=True)
+    with skill_writer_lock(args.dest):
+        directory, manifest, (_, receipt, snapshot) = _load_adoption(args)
+        outcome = rollback_snapshot(directory, manifest, snapshot["id"], evolution=True)
     result = {
         "ok": True,
         "proposal_id": receipt["proposal_id"],
@@ -120,13 +122,41 @@ def _rollback(args: argparse.Namespace) -> int:
 
 
 def _measure(args: argparse.Namespace) -> int:
+    from .skillfile import skill_writer_lock
+
+    with skill_writer_lock(args.dest) if args.accept else nullcontext():
+        result = _measure_adoption(args)
+    delta = result["rate_delta"]
+    rates = (
+        f" ({result['baseline']['rate']:.1%} → {result['post']['rate']:.1%})"
+        if delta is not None
+        else " (no comparable rate)"
+    )
+    _emit(
+        result,
+        args,
+        f"{result['signal']}: recurrence {result['outcome']}{rates}; observational, not causal",
+    )
+    return 0
+
+
+def _measure_adoption(args: argparse.Namespace) -> dict:
     from ..mirror.recurrence import read_recurrence_profile
-    from .skillfile import PersonalError, ensure_evolution_state, save_manifest
+    from .skillfile import (
+        PersonalError,
+        ensure_evolution_state,
+        save_manifest,
+        verify_manifest,
+    )
 
     directory, manifest, (index, receipt, snapshot) = _load_adoption(args)
     ensure_evolution_state(directory, manifest, snapshot)
     baseline = receipt["baseline"]
-    post = read_recurrence_profile(args.post_profile, baseline["signal"])
+    post = read_recurrence_profile(
+        args.post_profile,
+        baseline["signal"],
+        expected_sources=baseline.get("detection_sources", []),
+    )
     if baseline["signal"] != post["signal"] or baseline["unit"] != post["unit"]:
         raise PersonalError(
             "post profile must measure the adopted baseline's signal and recurrence unit"
@@ -160,13 +190,14 @@ def _measure(args: argparse.Namespace) -> int:
     }
     persisted = measurement in receipt.get("measurements", [])
     if args.accept and not persisted:
+        verify_manifest(directory, manifest)
         adoptions = manifest["proposal_adoptions"].copy()
         adoptions[index] = dict(
             receipt, measurements=[*receipt.get("measurements", []), measurement]
         )
         save_manifest(directory, dict(manifest, proposal_adoptions=adoptions))
         persisted = True
-    result = {
+    return {
         "ok": True,
         "proposal_id": receipt["proposal_id"],
         "target_skill": directory.name,
@@ -174,17 +205,6 @@ def _measure(args: argparse.Namespace) -> int:
         "persisted": persisted,
         **measurement,
     }
-    rates = (
-        f" ({before:.1%} → {after:.1%})"
-        if delta is not None
-        else " (no rate for an empty population)"
-    )
-    _emit(
-        result,
-        args,
-        f"{baseline['signal']}: recurrence {outcome}{rates}; observational, not causal",
-    )
-    return 0
 
 
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

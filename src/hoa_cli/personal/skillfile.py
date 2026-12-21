@@ -5,9 +5,12 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -402,6 +405,36 @@ def save_manifest(skill_dir: Path, manifest: dict[str, Any]) -> None:
     atomic_write_bytes(manifest_path(skill_dir), payload.encode("utf-8"))
 
 
+@contextmanager
+def skill_writer_lock(root: Path, *, create: bool = False) -> Iterator[None]:
+    """Serialize skill and sibling writes on the destination filesystem."""
+    root = root.resolve()
+    if create:
+        root.mkdir(parents=True, exist_ok=True)
+    if not root.is_dir():
+        raise PersonalError(f"{root}: skills root does not exist or is not a directory")
+    lock = protected_path(root, ".hoa-skill.lock")
+    with lock.open("ab") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise PersonalError(f"cannot lock skills root {root}: {error}") from error
+        yield
+
+
+def verify_manifest(skill_dir: Path, expected: dict[str, Any]) -> None:
+    if load_manifest(skill_dir) != expected:
+        raise PersonalError(f"{skill_dir}: manifest changed since it was read")
+
+
 def package_digest(
     directory: Path,
     *,
@@ -627,22 +660,20 @@ def commit_skill_change(
     evolution_files: dict[str, bytes | None] | None = None,
     expected_files: dict[str, bytes | None] | None = None,
 ) -> dict[str, Any]:
-    """Publish a validated change; undo file and package changes on a failed save."""
+    """Publish a validated change under the caller's skills-root writer lock."""
     root = skill_dir.parent
     skill_dir = entry_path(root, skill_dir.name)
     _validate_manifest_blocks(
         updated_manifest.get("blocks"), f"{manifest_path(skill_dir)}: manifest blocks"
     )
     evolution = evolution_files is not None
+    if skill_dir.exists() or not evolution:
+        verify_manifest(skill_dir, manifest)
     original = _tracked_bytes(skill_dir, allow_inactive=evolution)
     if evolution_files is not None:
         if set(evolution_files) != set(TRACKED_FILES) or expected_files != original:
             raise PersonalError(
                 f"{skill_dir}: tracked files changed since the evolution was planned"
-            )
-        if manifest_path(skill_dir).exists() and load_manifest(skill_dir) != manifest:
-            raise PersonalError(
-                f"{skill_dir}: manifest changed since the evolution was planned"
             )
         candidate = evolution_files
     else:
@@ -813,6 +844,7 @@ def rollback_snapshot(
         validate_slug(snapshot_id, label="snapshot ID")
     root = skill_dir.parent
     skill_dir = entry_path(root, skill_dir.name)
+    verify_manifest(skill_dir, manifest)
     snapshots = manifest.get("snapshots")
     if not isinstance(snapshots, list) or not snapshots:
         raise PersonalError(
