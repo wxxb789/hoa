@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 
 PROFILE_SCHEMA = "hoa.mirror.profile.v1"
-_NATIVE_PREFIXES = (
-    "native-correction:",
-    "native-tool-retry:",
-    "native-assistant-retry:",
-)
+_NATIVE_DETECTORS = {
+    ("correction", "native-correction:"): "correction",
+    ("waste", "native-tool-retry:"): "tool_retry",
+    ("waste", "native-assistant-retry:"): "assistant_retry",
+}
 
 
 def _unique_strings(value: object, location: str) -> set[str]:
@@ -41,10 +41,8 @@ def _evidence_refs(value: object, path: Path, signal: str, field: str) -> list[d
 
 
 def _detectors(
-    coverage: object, key: str, population: set[str], path: Path
+    rows: object, population: set[str], location: str
 ) -> dict[str, set[str]]:
-    location = f"{path}: proof.recurrence.coverage.{key}"
-    rows = coverage.get(key) if isinstance(coverage, dict) else None
     if not isinstance(rows, dict):
         raise ValueError(f"{location}: expected a detector coverage object")
     return {
@@ -59,23 +57,42 @@ def _detection_coverage(
     population: set[str],
     path: Path,
     signal: str,
+    signal_kind: str | None,
     expected: set[str] | None,
 ) -> tuple[set[str], bool]:
     # Legacy profiles can identify positives for proposals, but never certify a rate.
     if "coverage" not in recurrence:
         return set(), False
-    native = _detectors(recurrence["coverage"], "native", population, path)
-    structured = _detectors(recurrence["coverage"], "structured", population, path)
+    coverage = recurrence["coverage"]
+    root = f"{path}: proof.recurrence.coverage"
+    if not isinstance(coverage, dict) or not isinstance(coverage.get("native"), dict):
+        raise ValueError(f"{root}: expected structured and native detector coverage")
+    structured = _detectors(
+        coverage.get("structured"), population, f"{root}.structured"
+    )
     location = f"{path}: recurrence signal {signal!r}"
     observed = _unique_strings(entry.get("detection_sources", []), location)
     digest = _covered_sessions(entry.get("digest_coverage", []), population, location)
     requested = observed | (expected or set())
     families = []
-    is_native = signal.startswith(_NATIVE_PREFIXES)
-    if is_native and native:
-        families.append(native)
+    detector = next(
+        (
+            name
+            for (kind, prefix), name in _NATIVE_DETECTORS.items()
+            if signal_kind == kind and signal.startswith(prefix)
+        ),
+        None,
+    )
+    if detector and requested - structured.keys() - {"digest"}:
+        native = _detectors(
+            coverage["native"].get(detector, {}),
+            population,
+            f"{root}.native.{detector}",
+        )
+        if native:
+            families.append(native)
     if requested & structured.keys() or (
-        requested and "digest" not in requested and not is_native
+        requested and "digest" not in requested and not detector
     ):
         families.append(structured)
     if "digest" in requested:
@@ -97,6 +114,7 @@ def read_recurrence_profile(
     path: Path,
     signal: str,
     *,
+    signal_kind: str | None = None,
     require_signal: bool = False,
     expected_sources: list[str] | None = None,
 ) -> dict:
@@ -120,40 +138,54 @@ def read_recurrence_profile(
     signals = recurrence.get("signals")
     if not isinstance(signals, dict):
         raise ValueError(f"{path}: expected an object at proof.recurrence.signals")
+    kinds = signals.get(signal, {})
+    if not isinstance(kinds, dict) or any(
+        not isinstance(entry, dict) for entry in kinds.values()
+    ):
+        raise ValueError(
+            f"{path}: expected recurrence entries by kind for signal {signal!r}; regenerate the profile"
+        )
+    if signal_kind is None:
+        if len(kinds) > 1:
+            raise ValueError(
+                f"{path}: ambiguous signal ID {signal!r}; pass --signal-kind ({', '.join(sorted(kinds))})"
+            )
+        signal_kind = next(iter(kinds), None)
     sessions: set[str] = set()
     uncertain: set[str] = set()
     refs: list[dict] = []
     uncertain_refs: list[dict] = []
-    entry: dict = {}
-    if signal in signals:
-        entry = signals[signal]
-        if not isinstance(entry, dict):
-            raise ValueError(f"{path}: recurrence signal {signal!r} must be an object")
-        location = f"{path}: signal {signal!r}"
+    identity = f"{signal_kind}:{signal}"
+    entry = kinds.get(signal_kind)
+    if entry is not None:
+        location = f"{path}: signal {identity!r}"
         sessions = _covered_sessions(entry.get("sessions"), population, location)
         uncertain = _covered_sessions(
             entry.get("uncertain_sessions", []), population, location
         )
-        refs = _evidence_refs(entry.get("evidence_refs"), path, signal, "evidence_refs")
+        refs = _evidence_refs(
+            entry.get("evidence_refs"), path, identity, "evidence_refs"
+        )
         uncertain_refs = _evidence_refs(
             entry.get("uncertain_evidence_refs", []),
             path,
-            signal,
+            identity,
             "uncertain_evidence_refs",
         )
     if require_signal and not (sessions and refs):
-        raise ValueError(f"{path}: signal {signal!r} has no recurrence evidence")
+        raise ValueError(f"{path}: signal {identity!r} has no recurrence evidence")
     expected = (
         None
         if expected_sources is None
         else _unique_strings(expected_sources, "expected_sources")
     )
     detectors, comparable = _detection_coverage(
-        recurrence, entry, population, path, signal, expected
+        recurrence, entry or {}, population, path, signal, signal_kind, expected
     )
     return {
         "data_origin": origin,
         "signal": signal,
+        "signal_kind": signal_kind,
         "unit": "session",
         "population": sorted(population),
         "sessions": sorted(sessions),

@@ -195,7 +195,7 @@ def _refs(entries: list[dict]) -> list[dict]:
 def _recurrence(evidence: Evidence) -> dict:
     population = {sid for sid, session in evidence.sessions.items() if session.complete}
     signals = {}
-    for signal_id, entries in sorted(evidence.signals.items()):
+    for (signal_id, signal_kind), entries in sorted(evidence.signals.items()):
         hits, gray, detectors, digest_coverage = [], [], set(), set()
         for entry in entries:
             sid = entry["session_id"]
@@ -216,7 +216,7 @@ def _recurrence(evidence: Evidence) -> dict:
             detectors.add(detector)
         if detectors:
             affected = {entry["session_id"] for entry in hits}
-            signals[signal_id] = {
+            signals.setdefault(signal_id, {})[signal_kind] = {
                 "sessions": sorted(affected),
                 "evidence_refs": _refs(hits),
                 "detection_sources": sorted(detectors),
@@ -231,15 +231,19 @@ def _recurrence(evidence: Evidence) -> dict:
         "population": sorted(population),
         "signals": signals,
         "coverage": {
-            family: {
+            "structured": {
                 source: sorted(covered)
-                for source, sessions in sorted(sources.items())
+                for source, sessions in sorted(evidence.structured_coverage.items())
                 if (covered := sessions & population)
-            }
-            for family, sources in (
-                ("structured", evidence.structured_coverage),
-                ("native", evidence.native_coverage),
-            )
+            },
+            "native": {
+                detector: {
+                    source: sorted(covered)
+                    for source, sessions in sorted(sources.items())
+                    if (covered := sessions & population)
+                }
+                for detector, sources in sorted(evidence.native_coverage.items())
+            },
         },
     }
 
@@ -257,11 +261,7 @@ def _distinct_origins(entries: list[dict]) -> int:
 
 def _signals(evidence: Evidence) -> tuple[list[dict], list[dict]]:
     facts, recommendations = [], []
-    groups = defaultdict(list)
-    for signal_id, entries in evidence.signals.items():
-        for entry in entries:
-            groups[signal_id, entry["kind"]].append(entry)
-    for (signal_id, signal_kind), entries in sorted(groups.items()):
+    for (signal_id, signal_kind), entries in sorted(evidence.signals.items()):
         distinct = _distinct_origins(entries)
         refs = _refs(entries)
         facts.append(
@@ -355,8 +355,8 @@ def _triage(evidence: Evidence) -> dict:
             "evidence_refs": [ref],
         }
     if not routing:
-        for signal_id, entries in evidence.signals.items():
-            sid = f"signal:{signal_id}"
+        for (signal_id, signal_kind), entries in evidence.signals.items():
+            sid = f"signal:{signal_kind}:{signal_id}"
             routing[sid] = {
                 "id": sid,
                 "state": "missing-evidence",

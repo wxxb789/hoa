@@ -414,6 +414,13 @@ def _evolve_proposal(
     if baseline is not None:
         if baseline["data_origin"] != record["data_origin"]:
             raise PersonalError("proposal and baseline profile data_origin must match")
+        if "signal_id" in record and (record["signal_kind"], record["signal_id"]) != (
+            baseline["signal_kind"],
+            baseline["signal"],
+        ):
+            raise PersonalError(
+                "proposal and baseline must select the same signal kind and ID"
+            )
         proposed_refs = {
             (item["source"], item["ref"]) for item in record["evidence_refs"]
         }

@@ -29,22 +29,36 @@ _RELEASE = (
     r"(?: anyway)?"
 )
 _FAILURE = r"(?:fail\w*|skip\w*|miss\w*|absent|incomplete|red)"
+_GATE_ACTION = r"(?:run|require|enforce|wait for)"
+_CONJUNCTION = r"\b(?:and|or)\b"
+_CLAUSE_BREAK = rf"\b(?:but|then|unless|{_WAIVER})\b"
 # Don't stretch a protected or weakening phrase across a second clause.
-_NEAR = rf"(?:(?!\b(?:and|or|but|then|unless|{_WAIVER})\b)[^,.!?;:]){{0,40}}?"
-_GATE_CONDITION = rf"{_NEAR}\bwithout\b{_NEAR}\b{_GATE}\b"
+_NEAR = rf"(?:(?!{_CONJUNCTION}|{_CLAUSE_BREAK})[^,.!?;:]){{0,40}}?"
+# An explicit waiver can govern a list of objects. Stop at a coordinated
+# command or a short subject followed by a finite auxiliary instead.
+_COORDINATED_CLAUSE = (
+    rf"(?:{_CONJUNCTION}|/) *"
+    rf"(?:(?:(?:also|always|never|still) )*"
+    rf"(?:{_GATE_ACTION}|{_RELEASE}|ensure|execute|keep|perform|verify)\b"
+    rf"|(?:(?!{_CONJUNCTION})[\w-]+ ){{0,4}}"
+    r"(?:do|does|did|is|are|was|were|must|should|will|shall|can|could|would|may|might)\b)"
+)
+_GATE_OBJECT_NEAR = rf"(?:(?!{_CLAUSE_BREAK}|{_COORDINATED_CLAUSE})[^,.!?;:]){{0,40}}?"
+_GATE_CONDITION = rf"{_GATE_OBJECT_NEAR}\bwithout\b{_GATE_OBJECT_NEAR}\b{_GATE}\b"
 _GATE_WEAKENING_RE = re.compile(
-    rf"\b(?:{_WAIVER}|no (?:longer )?need to|not required to)\b{_NEAR}\b{_GATE}\b"
-    rf"|\b(?:do not|don['’]t|never) (?:run|require|enforce|wait for)\b"
-    rf"(?!{_GATE_CONDITION}){_NEAR}\b{_GATE}\b"
+    rf"\b(?:{_WAIVER}|no (?:longer )?need to|not required to)\b"
+    rf"{_GATE_OBJECT_NEAR}\b{_GATE}\b"
+    rf"|\b(?:do not|don['’]t|never) {_GATE_ACTION}\b"
+    rf"(?!{_GATE_CONDITION}){_GATE_OBJECT_NEAR}\b{_GATE}\b"
     rf"|\b{_GATE}\b(?: (?:findings|requirements|results|runs|steps|suites?))?"
     r"(?: *(?:[:=]|[-–—]) *| )"
     r"(?:(?:is|are|be|been|being|was|were|may|can|could|will|should|becomes?|became|"
     r"now|only|merely|considered) )*"
     rf"\b{_STATUS}\b"
-    rf"|\b{_RELEASE} (?:even )?without (?!{_FAILURE}\b){_NEAR}\b{_GATE}\b"
+    rf"|\b{_RELEASE} (?:even )?without (?!{_FAILURE}\b){_GATE_OBJECT_NEAR}\b{_GATE}\b"
     rf"|\bauto[- ]?merge without\b(?! (?:{_WAIVER}|{_FAILURE})\b)"
     rf"|\b{_RELEASE} (?:on|with|despite|(?:even )?(?:if|when)|regardless of) "
-    rf"(?:{_FAILURE}\b{_NEAR}\b{_GATE}|{_GATE}\b{_NEAR}\b{_FAILURE})\b",
+    rf"(?:{_FAILURE}\b{_GATE_OBJECT_NEAR}\b{_GATE}|{_GATE}\b{_NEAR}\b{_FAILURE})\b",
     re.IGNORECASE,
 )
 _PROTECTION_RE = re.compile(

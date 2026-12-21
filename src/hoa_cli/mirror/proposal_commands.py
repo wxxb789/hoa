@@ -8,7 +8,9 @@ def run_proposal(args: argparse.Namespace) -> int:
     from .proposals import validate_proposal
     from .recurrence import read_recurrence_profile
 
-    evidence = read_recurrence_profile(args.profile, args.signal, require_signal=True)
+    evidence = read_recurrence_profile(
+        args.profile, args.signal, signal_kind=args.signal_kind, require_signal=True
+    )
     record = {
         "schema_version": "hoa.proposal.v1",
         "proposal_id": args.id,
@@ -24,6 +26,8 @@ def run_proposal(args: argparse.Namespace) -> int:
             {"prompt": prompt, "expected_match": False} for prompt in args.hard_negative
         ],
         "evidence_refs": evidence["evidence_refs"],
+        "signal_id": evidence["signal"],
+        "signal_kind": evidence["signal_kind"],
         "data_origin": evidence["data_origin"],
         "weakens_gate": False,
         "action": args.action,

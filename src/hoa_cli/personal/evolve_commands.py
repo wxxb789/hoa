@@ -26,6 +26,8 @@ def _plan(args: argparse.Namespace) -> int:
         raise PersonalError(
             "pass --baseline-profile and --signal together; both are required to apply"
         )
+    if args.signal_kind is not None and not args.signal:
+        raise PersonalError("--signal-kind requires --signal")
     if not args.create and (args.capability or args.trigger or args.preference):
         raise PersonalError(
             "--capability, --trigger, and --preference are only valid with --create"
@@ -41,7 +43,12 @@ def _plan(args: argparse.Namespace) -> int:
     )
     record = load_proposal(args.file, proposal_id=args.proposal_id)
     baseline = (
-        read_recurrence_profile(args.baseline_profile, args.signal, require_signal=True)
+        read_recurrence_profile(
+            args.baseline_profile,
+            args.signal,
+            signal_kind=args.signal_kind,
+            require_signal=True,
+        )
         if args.baseline_profile
         else None
     )
@@ -135,7 +142,7 @@ def _measure(args: argparse.Namespace) -> int:
     _emit(
         result,
         args,
-        f"{result['signal']}: recurrence {result['outcome']}{rates}; observational, not causal",
+        f"{result['signal_kind']}:{result['signal']}: recurrence {result['outcome']}{rates}; observational, not causal",
     )
     return 0
 
@@ -152,14 +159,19 @@ def _measure_adoption(args: argparse.Namespace) -> dict:
     directory, manifest, (index, receipt, snapshot) = _load_adoption(args)
     ensure_evolution_state(directory, manifest, snapshot)
     baseline = receipt["baseline"]
+    if not baseline.get("signal_kind"):
+        raise PersonalError(
+            "adopted baseline has no signal kind; roll back and adopt with a regenerated profile"
+        )
     post = read_recurrence_profile(
         args.post_profile,
         baseline["signal"],
+        signal_kind=baseline["signal_kind"],
         expected_sources=baseline.get("detection_sources", []),
     )
-    if baseline["signal"] != post["signal"] or baseline["unit"] != post["unit"]:
+    if baseline["unit"] != post["unit"]:
         raise PersonalError(
-            "post profile must measure the adopted baseline's signal and recurrence unit"
+            "post profile must measure the adopted baseline's recurrence unit"
         )
     if baseline["data_origin"] != post["data_origin"]:
         raise PersonalError("baseline and post profile data_origin must match")
@@ -181,6 +193,7 @@ def _measure_adoption(args: argparse.Namespace) -> dict:
     measurement = {
         "data_origin": baseline["data_origin"],
         "signal": baseline["signal"],
+        "signal_kind": baseline["signal_kind"],
         "unit": baseline["unit"],
         "baseline": baseline,
         "post": post,
@@ -280,6 +293,9 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
             )
             cmd.add_argument(
                 "--signal", help="stable recurrence signal from the baseline profile"
+            )
+            cmd.add_argument(
+                "--signal-kind", help="required when the signal ID is shared"
             )
             cmd.set_defaults(func=_plan)
         else:

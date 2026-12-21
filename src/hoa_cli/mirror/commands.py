@@ -433,6 +433,7 @@ def _register_propose(commands: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--signal", required=True, help="signal ID in proof.recurrence.signals"
     )
+    parser.add_argument("--signal-kind", help="required when the signal ID is shared")
     parser.add_argument("--id", required=True, help="proposal ID (kebab-case)")
     parser.add_argument("--title", required=True)
     parser.add_argument("--rationale", required=True)

@@ -8,8 +8,13 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 
-from ..history.codex_rollout import _codex_message
-from ..history.redact import EXIT_ERR_RE, _text_blocks, redact_text, strip_omp_reminders
+from ..history.redact import (
+    EXIT_ERR_RE,
+    _text_blocks,
+    redact_text,
+    strip_codex_frames,
+    strip_omp_reminders,
+)
 from ..history.usage import _codex_meta, _session_meta
 
 _CORRECTION = re.compile(
@@ -36,6 +41,21 @@ def _blocks(value: object) -> Iterator[dict]:
         yield from (block for block in value if isinstance(block, dict))
 
 
+def _user_parts(content: object, *, codex: bool) -> Iterator[str]:
+    if isinstance(content, str):
+        yield content
+    elif isinstance(content, list):
+        for block in content:
+            if isinstance(block, str):
+                yield block
+            elif isinstance(block, dict) and isinstance(text := block.get("text"), str):
+                kind = block.get("type", "text" if codex else None)
+                if kind == "text" or (
+                    codex and str(kind).lower() in ("text", "input_text", "output_text")
+                ):
+                    yield text
+
+
 def _encoded(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
@@ -49,7 +69,7 @@ class Transcript:
     session_id: str
     complete: bool
     incomplete: bool = False
-    detectable: bool = False
+    observable: set[str] = field(default_factory=set)
     observations: set[tuple[str, str, str, str]] = field(default_factory=set)
     _calls: dict[str, tuple[str, object, int]] = field(default_factory=dict)
     _results: set[str] = field(default_factory=set)
@@ -63,13 +83,16 @@ class Transcript:
         self._failed.clear()
         self._assistant_failures.clear()
 
-    def user(self, body: str, locator: str) -> None:
-        body = strip_omp_reminders(body).strip()
+    def user(self, content: object, locator: str, *, codex: bool = False) -> None:
+        parts = _user_parts(content, codex=codex)
+        if codex:
+            parts = (strip_codex_frames(part).strip() for part in parts)
+        body = strip_omp_reminders("\n".join(parts)).strip()
         if body.startswith("<chat-history-summary>"):
             body = body.partition("</chat-history-summary>")[2].strip()
         if not body or body.startswith("<local-command"):
             return
-        self.detectable = True
+        self.observable.add("correction")
         self.boundary()
         if _CORRECTION.match(body):
             normalized = " ".join(redact_text(body).casefold().split()).rstrip(".!?")
@@ -93,11 +116,11 @@ class Transcript:
             return
         self._sequence += 1
         self._calls[identifier] = name, arguments, self._sequence
-        self.detectable = True
 
     def result(self, identifier: str, failed: bool, locator: str) -> None:
         if (call := self._calls.pop(identifier, None)) is None:
             return
+        self.observable.add("tool_retry")
         self._results.add(identifier)
         self._sequence += 1
         name, arguments, started = call
@@ -116,7 +139,7 @@ class Transcript:
     def assistant(self, attempt: str, error: str, locator: str) -> None:
         if not attempt or attempt in self._assistant_attempts:
             return
-        self.detectable = True
+        self.observable.add("assistant_retry")
         self._assistant_attempts.add(attempt)
         if not error:
             self._assistant_failures.clear()
@@ -179,7 +202,7 @@ def _agent_steps(
                 row.get(key)
                 for key in ("isMeta", "isSynthetic", "isReplay", "isCompactSummary")
             ):
-                transcript.user(_text_blocks(content), locator)
+                transcript.user(content, locator)
             if claude:
                 for block in _blocks(content):
                     if block.get("type") == "tool_result":
@@ -234,6 +257,8 @@ def _codex_items(rows: list[tuple[dict, str]]) -> Iterator[tuple[str, dict, str,
             )
         elif kind == "event_msg" and payload.get("type") == "user_message":
             yield "legacy-user", payload, locator, False
+        elif kind == "event_msg" and payload.get("type") == "agent_message":
+            yield "agentmessage", payload, locator, False
         elif kind == "event_msg" and payload.get("type") in (
             "exec_command_begin",
             "exec_command_end",
@@ -285,7 +310,14 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
         )
         if is_user:
             body = item.get("text") or item.get("message") or item.get("content")
-            transcript.user(_codex_message(body, user=True), locator)
+            transcript.user(body, locator, codex=True)
+        elif not started and (
+            kind == "agentmessage"
+            or (kind == "message" and item.get("role") == "assistant")
+        ):
+            # Multiple Codex record formats can encode the same response. Count
+            # coverage without involving those records in explicit-failure dedupe.
+            transcript.observable.add("assistant_retry")
         elif kind in ("commandexecution", "mcptoolcall"):
             identifier = _string(item.get("id") or item.get("call_id"))
             if kind == "commandexecution":

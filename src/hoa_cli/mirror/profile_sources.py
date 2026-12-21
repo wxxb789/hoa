@@ -132,12 +132,14 @@ class Session:
 class Evidence:
     sessions: dict[str, Session] = field(default_factory=dict)
     reviews: dict[tuple[str, int | None], dict] = field(default_factory=dict)
-    signals: dict[str, list[dict]] = field(default_factory=lambda: defaultdict(list))
+    signals: dict[tuple[str, str], list[dict]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
     structured_coverage: dict[str, set[str]] = field(
         default_factory=lambda: defaultdict(set)
     )
-    native_coverage: dict[str, set[str]] = field(
-        default_factory=lambda: defaultdict(set)
+    native_coverage: dict[str, dict[str, set[str]]] = field(
+        default_factory=lambda: defaultdict(lambda: defaultdict(set))
     )
     triage: dict[str, dict] = field(default_factory=dict)
     _routes: dict[str, list[tuple[str, str, dict]]] = field(
@@ -177,9 +179,10 @@ class Evidence:
         )
 
     def signal(self, signal_id: str, kind: str, sid: str, ref: dict, **details) -> None:
-        entry = {"kind": kind, "session_id": sid, "evidence_ref": ref, **details}
-        if entry not in self.signals[signal_id]:
-            self.signals[signal_id].append(entry)
+        entry = {"session_id": sid, "evidence_ref": ref, **details}
+        entries = self.signals[signal_id, kind]
+        if entry not in entries:
+            entries.append(entry)
 
     def review(self, sid: str, number: int | None, metrics: dict, ref: dict) -> None:
         row = self.reviews.setdefault(
@@ -548,8 +551,8 @@ def _native_sessions(
                 _ref(kind, path.as_posix(), "Native transcript evidence is incomplete.")
             )
         if transcript.complete:
-            if transcript.detectable:
-                evidence.native_coverage[kind].add(sid)
+            for detector in transcript.observable:
+                evidence.native_coverage[detector][kind].add(sid)
             session.update(
                 {},
                 _ref(

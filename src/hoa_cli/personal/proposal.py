@@ -60,7 +60,8 @@ EXAMPLE_KEYS = ("prompt", "expected_match")
 EVIDENCE_KEYS = ("source", "ref", "summary")
 DATA_ORIGINS = frozenset({"measured", "synthetic"})
 PROPOSAL_ACTIONS = frozenset({"add", "replace", "remove", "retire", "promote_to_check"})
-OPTIONAL_KEYS = frozenset({"action", "target_markdown"})
+SIGNAL_KEYS = ("signal_id", "signal_kind")
+OPTIONAL_KEYS = frozenset({"action", "target_markdown", *SIGNAL_KEYS})
 MUST_HOLD_HEADING = "must-hold rules"
 PROTECTED_HEADING_RE = re.compile(
     r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
@@ -207,6 +208,11 @@ def validate_proposal_record(
             "'sha256:<exact current SKILL.md byte digest>'"
         )
     optional = {"action": action} if action is not None else {}
+    if any(key in record for key in SIGNAL_KEYS):
+        for key in SIGNAL_KEYS:
+            optional[key] = _require_nonempty_string(
+                record.get(key), f"{source}: {key}"
+            )
     if action == "replace":
         optional["target_markdown"] = _plain_markdown(
             record.get("target_markdown"), f"{source}: target_markdown"
