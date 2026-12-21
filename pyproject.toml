@@ -20,8 +20,28 @@ dev = [
     "ruff==0.17.5",
 ]
 
+[tool.hatch.build]
+# Keep both direct and sdist-built wheels on the same canonical five skills.
+only-include = [
+    "src/hoa_cli",
+    "skills/engineering/verification-probes",
+    "skills/gdd/define-goal",
+    "skills/gdd/gdd",
+    "skills/productivity/spec-convergence",
+    "skills/skill-authoring/hoa-skill-create",
+]
+exclude = ["tests/", "__pycache__/", "*.pyc"]
+
 [tool.hatch.build.targets.wheel]
-packages = ["src/hoa_cli"]
+dev-mode-dirs = ["src"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src" = ""
+"skills/engineering/verification-probes" = "hoa_cli/data/personal-skills/verification-probes"
+"skills/gdd/define-goal" = "hoa_cli/data/personal-skills/define-goal"
+"skills/gdd/gdd" = "hoa_cli/data/personal-skills/gdd"
+"skills/productivity/spec-convergence" = "hoa_cli/data/personal-skills/spec-convergence"
+"skills/skill-authoring/hoa-skill-create" = "hoa_cli/data/personal-skills/hoa-skill-create"
 
 [[tool.uv.index]]
 name = "pypi"

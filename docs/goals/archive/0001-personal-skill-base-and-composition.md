@@ -3,7 +3,7 @@
 Status: ready
 Sizing: cohesive
 Prerequisite: none
-Core Design: [`docs/core-design.md`](../core-design.md)
+Core Design: [`docs/core-design.md`](../../core-design.md)
 
 ## Purpose & Intended Advance
 

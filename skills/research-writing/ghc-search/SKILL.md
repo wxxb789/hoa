@@ -1,10 +1,11 @@
 ---
 name: ghc-search
+disable-model-invocation: true
 description: >-
   Search live public web pages or X/Twitter posts through a local ghc-proxy Responses API (`gpt`
   web search or `x` handle/date search) returning an answer plus deduplicated source URLs.
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "web and X/Twitter search via a local ghc-proxy Responses API; answer plus deduped sources"

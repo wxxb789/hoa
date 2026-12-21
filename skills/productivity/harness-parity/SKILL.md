@@ -1,12 +1,13 @@
 ---
 name: harness-parity
+disable-model-invocation: true
 description: >-
   Enforce the same model, reasoning budget or thinking effort, auto-compaction threshold, and
   approval mode across installed coding CLIs like Codex, Pi, and OpenCode. Reconcile unit
   differences and verify effective values with config readback and session traces. Not for
   harness-engineering.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "hold one policy across every coding harness despite different config files, knob names and units"

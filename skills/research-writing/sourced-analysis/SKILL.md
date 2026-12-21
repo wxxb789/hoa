@@ -1,11 +1,12 @@
 ---
 name: sourced-analysis
+disable-model-invocation: true
 description: >-
   Draft a net-new sourced Chinese policy brief or capability analysis built on an auditable
   evidence map and claim-evidence-mechanism-limitation spine with recency windows and negative
   findings. Not for revising existing pages (claim-boundary) or general tech posts (writing).
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "evidence map plus a claim → evidence → mechanism → limitation spine for Chinese analytical reports; recency window, status ladder, negative findings"

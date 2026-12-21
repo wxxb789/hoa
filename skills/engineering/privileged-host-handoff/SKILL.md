@@ -1,12 +1,13 @@
 ---
 name: privileged-host-handoff
+disable-model-invocation: true
 description: >-
   Drive a human operator through commands on a host you cannot reach (secure admin workstation, jump
   server, bastion, air-gapped box) and verify the evidence they paste back. Use when a command must
   run on such a host or its pasted output needs checking. Not for wizard scripts or steps you can
   run yourself.
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "probe the host, pin what runs, hand over self-contained gated blocks, dry run before execute, read the paste as evidence"

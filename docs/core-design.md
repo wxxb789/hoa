@@ -146,8 +146,8 @@ propose` (Goal `0001`) MUST be a UTF-8 JSON object with these exact required key
 
 | Goal | Title | Prerequisite | Status | Sizing |
 |---|---|---|---|---|
-| `0001` | Personal Skill Base, Default-Lean Discovery & User-Owned Composed Entry Skill | none | `ready` | `cohesive` |
-| `0002` | Passive Cost–Quality Mirror, Attribution & Tradeoff Frontier | none | `ready` | `cohesive` |
+| `0001` | Personal Skill Base, Default-Lean Discovery & User-Owned Composed Entry Skill | none | `done` ([evidence](../evals/results/2026-12-21-personal-skill-base.md)) | `cohesive` |
+| `0002` | Passive Cost–Quality Mirror, Attribution & Tradeoff Frontier | none | `done` ([evidence](evidence/2026-12-21-0002-passive-cost-quality-mirror.md)) | `cohesive` |
 | `0003` | Decision Pipeline Defect Fixes, Usage/Cache/Eval Gaps & Mine-to-Retro Bridge | `0001`, `0002` | `provisional` | `cohesive` |
 | `0004` | Mirror Repeat-Corrections, Learn Scoped Preferences & Skill Evolution Loop | `0001`, `0002`, `0003` | `provisional` | `cohesive` |
 | `0005` | Reflex Action-Relevant Selection with Abstention & Sentinel Drift/Spin Guard | `0001`, `0003`, `0004` | `provisional` | `cohesive` |

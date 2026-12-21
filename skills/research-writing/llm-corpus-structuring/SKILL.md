@@ -1,12 +1,13 @@
 ---
 name: llm-corpus-structuring
+disable-model-invocation: true
 description: >-
   Turn a scanned PDF or OCR corpus into verified structured JSON records: rule-clean idempotently,
   recover document unit structure first, pair items and answers per unit under pinned prompt
   contracts, anchor verbatim evidence quotes, and validate against the importer. Not for cleanly
   parseable short docs.
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "turn scanned/OCR corpora into verified structured JSON: structure pass first, one call per unit, anchored verbatim evidence, mechanical importer validation"

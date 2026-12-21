@@ -1,0 +1,30 @@
+{
+  "schema_version": "hoa.proposal.v1",
+  "proposal_id": "prefer-terse-status",
+  "title": "Prefer terse status reports",
+  "rationale": "Repeated evidence showed verbose status reports were rewritten or ignored.",
+  "target_skill": "my-flow",
+  "target_section": "Preferences",
+  "proposed_markdown": "- Report status in three bullets.",
+  "positive_examples": [
+    {
+      "prompt": "please ship release now",
+      "expected_match": true
+    }
+  ],
+  "hard_negatives": [
+    {
+      "prompt": "Report status in three bullets",
+      "expected_match": false
+    }
+  ],
+  "evidence_refs": [
+    {
+      "source": "mirror",
+      "ref": "m-1",
+      "summary": "status verbosity evidence row"
+    }
+  ],
+  "data_origin": "synthetic",
+  "weakens_gate": false
+}

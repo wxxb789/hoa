@@ -1,13 +1,8 @@
-"""Automated proof that built wheels contain hoa_cli and ZERO .harness/ entries.
-
-Verifies both static `pyproject.toml` wheel configuration (`packages = ["src/hoa_cli"]`
-and public PyPI `[[tool.uv.index]]`) and a real wheel built via `uv build --wheel`
-(offline-capable using cached build backend), inspecting every ZIP member to prove
-`.harness/` and non-package directories are never packaged into shipped wheels.
-"""
+"""Check package exclusions and offline personal init from an sdist-built wheel."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -18,6 +13,14 @@ from pathlib import Path
 
 HARNESS_DIR = Path(os.path.realpath(__file__)).parents[1]
 REPO_ROOT = HARNESS_DIR.parent
+PERSONAL_SKILLS_DATA = "hoa_cli/data/personal-skills/"
+CANONICAL_BASE = {
+    "define-goal": "gdd",
+    "gdd": "gdd",
+    "hoa-skill-create": "skill-authoring",
+    "spec-convergence": "productivity",
+    "verification-probes": "engineering",
+}
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
@@ -25,17 +28,8 @@ from lib.proc import run_cmd  # noqa: E402
 
 
 class WheelPackagingExclusionTests(unittest.TestCase):
-    def test_pyproject_allowlists_hoa_cli_and_pins_public_pypi(self) -> None:
+    def test_pyproject_pins_public_pypi(self) -> None:
         data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        wheel_cfg = (
-            data.get("tool", {})
-            .get("hatch", {})
-            .get("build", {})
-            .get("targets", {})
-            .get("wheel", {})
-        )
-        self.assertEqual(wheel_cfg.get("packages"), ["src/hoa_cli"])
-
         indexes = data.get("tool", {}).get("uv", {}).get("index", [])
         self.assertTrue(
             any(
@@ -47,24 +41,81 @@ class WheelPackagingExclusionTests(unittest.TestCase):
             f"pyproject.toml must pin public PyPI as default [[tool.uv.index]]; got {indexes!r}",
         )
 
-    def test_built_wheel_contains_hoa_cli_and_zero_harness_entries(self) -> None:
+    def test_built_wheel_exclusions_and_standalone_personal_init(self) -> None:
         with tempfile.TemporaryDirectory(prefix="hoa-wheel-proof-") as tmp:
-            out_dir = Path(tmp)
+            work_dir = Path(tmp)
+            out_dir = work_dir / "dist"
             outcome = run_cmd(
-                ["uv", "build", "--wheel", "--out-dir", str(out_dir)],
+                ["uv", "build", "--out-dir", str(out_dir)],
                 cwd=REPO_ROOT,
                 timeout=120.0,
             )
             self.assertEqual(
                 outcome.returncode,
                 0,
-                f"uv build --wheel failed:\n{outcome.stdout}\n{outcome.stderr}",
+                f"uv build failed:\n{outcome.stdout}\n{outcome.stderr}",
             )
             wheels = sorted(out_dir.glob("*.whl"))
             self.assertEqual(len(wheels), 1, f"expected 1 wheel, found: {wheels}")
             with zipfile.ZipFile(wheels[0]) as zf:
-                names = zf.namelist()
+                self._assert_wheel_contents(zf.namelist())
 
+            target = work_dir / "installed"
+            outcome = run_cmd(
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--offline",
+                    "--no-deps",
+                    "--python",
+                    sys.executable,
+                    "--target",
+                    str(target),
+                    str(wheels[0]),
+                ],
+                cwd=work_dir,
+                timeout=15.0,
+            )
+            self.assertEqual(outcome.returncode, 0, outcome.stdout + outcome.stderr)
+            # Use the wheel's code and the harness environment's locked dependencies.
+            outcome = run_cmd(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    "import os, sys; os.environ.pop('HOA_PERSONAL_SOURCE', None); "
+                    "sys.path.insert(0, sys.argv.pop(1)); "
+                    "from hoa_cli.cli import main; raise SystemExit(main())",
+                    str(target),
+                    "personal",
+                    "init",
+                    "--name",
+                    "workspace-entry",
+                    "--dest",
+                    "output",
+                    "--json",
+                ],
+                cwd=work_dir,
+                timeout=15.0,
+            )
+            self.assertEqual(outcome.returncode, 0, outcome.stdout + outcome.stderr)
+            self.assertEqual(
+                Path(json.loads(outcome.stdout)["source"]),
+                (target / PERSONAL_SKILLS_DATA).resolve(),
+            )
+            output = work_dir / "output"
+            self.assertEqual(
+                {p.parent.name for p in output.glob("*/SKILL.md")},
+                {*CANONICAL_BASE, "workspace-entry"},
+            )
+            for name, category in CANONICAL_BASE.items():
+                source = REPO_ROOT / "skills" / category / name / "SKILL.md"
+                self.assertEqual(
+                    (output / name / "SKILL.md").read_bytes(), source.read_bytes(), name
+                )
+
+    def _assert_wheel_contents(self, names: list[str]) -> None:
         self.assertTrue(names, "built wheel is empty")
         self.assertTrue(
             any(name.startswith("hoa_cli/") and name.endswith(".py") for name in names),
@@ -81,12 +132,22 @@ class WheelPackagingExclusionTests(unittest.TestCase):
             "hoa_cli/data/stacks/python.md",
             "hoa_cli/data/stacks/rust.md",
             "hoa_cli/data/stacks/typescript.md",
+            PERSONAL_SKILLS_DATA + "gdd/scripts/agent_run.py",
+            PERSONAL_SKILLS_DATA + "verification-probes/scripts/mutation_check.py",
         ):
             self.assertIn(
                 required_data,
                 names,
                 f"expected bundled data file {required_data!r} in wheel",
             )
+        self.assertEqual(
+            {
+                name.removeprefix(PERSONAL_SKILLS_DATA).split("/", 1)[0]
+                for name in names
+                if name.startswith(PERSONAL_SKILLS_DATA)
+            },
+            set(CANONICAL_BASE),
+        )
         harness_entries = [
             name
             for name in names
@@ -100,7 +161,13 @@ class WheelPackagingExclusionTests(unittest.TestCase):
             f"wheel must contain zero .harness/ entries, found: {harness_entries}",
         )
         leaked_dirs = [
-            name for name in names if name.startswith(("tests/", "skills/", "evals/"))
+            name
+            for name in names
+            if (
+                not name.startswith("hoa_cli/")
+                and not name.split("/", 1)[0].endswith(".dist-info")
+            )
+            or "tests" in name.split("/")
         ]
         self.assertEqual(
             leaked_dirs,

@@ -3,7 +3,7 @@
 Status: ready
 Sizing: cohesive
 Prerequisite: none
-Core Design: [`docs/core-design.md`](../core-design.md)
+Core Design: [`docs/core-design.md`](../../core-design.md)
 
 ## Purpose & Intended Advance
 
@@ -54,7 +54,7 @@ evidence-backed efficiency/quality proposals without ever auto-weakening quality
 - **Tradeoff frontier, preferences & reflection integration (`hoa mirror ...`)**:
   - Concise before/after view (terminal text + structured JSON + self-contained HTML visual report
     output into a dedicated bundle subfolder `<artifacts_dir>/<bundle>/` resolved via HOA's
-    `workspace_paths` convention in [`docs/generated-artifacts.md`](../generated-artifacts.md) —
+    `workspace_paths` convention in [`docs/generated-artifacts.md`](../../generated-artifacts.md) —
     never inside the git working tree or repo-internal `.tmp-artifacts/` — visually verified).
   - Pareto tradeoff frontier across candidate configurations/workflows and selectable user
     preference/budget profiles (`balanced`, `strict-quality`, `budget-capped`, custom CLI weights/caps)
