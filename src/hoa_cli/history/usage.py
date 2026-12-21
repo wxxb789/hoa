@@ -1319,12 +1319,12 @@ def _parse_codex_rollout_file(rows: list[dict], rel: str, stats: dict) -> list[d
     return records
 
 
-def _parse_codex_stream_file(rows: list[dict], rel: str) -> list[dict]:
+def _parse_codex_stream_file(rows: list[dict], rel: str, stats: dict) -> list[dict]:
     records: list[dict] = []
     exact: dict[str, int] = {}
     session_id = rel
     pending_turns = 0
-    responses_in_turn = False
+    responses_in_turn: set[str] = set()
     current_provider = ""
     current_model = ""
     task_id = role = stage = data_origin = None
@@ -1352,16 +1352,34 @@ def _parse_codex_stream_file(rows: list[dict], rel: str) -> list[dict]:
         if kind == "turn.started":
             if not (pending_turns and responses_in_turn):
                 pending_turns += 1
-            responses_in_turn = False
+            responses_in_turn.clear()
             continue
         if kind in ("turn.completed", "turn.failed"):
             if pending_turns > 0:
                 pending_turns -= 1
-            had_responses, responses_in_turn = responses_in_turn, False
-            if had_responses and not response_id and kind == "turn.completed":
-                continue  # The anonymous terminal event only summarizes the responses.
+            if responses_in_turn and not response_id and kind == "turn.completed":
+                usage = row.get("usage")
+                if isinstance(usage, dict):
+                    tokens, _ = _codex_tokens(usage)
+                    total = tokens["total_tokens"]
+                    if total is None:
+                        total = _nonneg_int(usage.get("total_tokens"))
+                    if total:
+                        observed = sum(
+                            records[exact[rid]]["total_tokens"] or 0
+                            for rid in responses_in_turn
+                        )
+                        if total > observed:
+                            stats["errors"].append(
+                                f"{rel}: {session_id}: Codex turn.completed has an "
+                                f"unexplained delta of {total - observed} tokens over "
+                                "observed responses"
+                            )
+                responses_in_turn.clear()
+                continue  # Never count the summary as an additional response.
+            responses_in_turn.clear()
         elif kind == "response.completed" and response_id:
-            responses_in_turn = True
+            responses_in_turn.add(response_id)
         else:
             continue
         turn_index += 1
@@ -1567,37 +1585,75 @@ def _select_codex_representation(
     if alternate_rank > current_rank:
         current, alternate = alternate, current
         current_rank, alternate_rank = alternate_rank, current_rank
-    fallback = alternate[0]
     if stats is not None:
 
-        def ambiguous() -> bool:
-            if not current_rank[0] or not alternate_rank[0]:
-                return False
-            anonymous_usage = (
+        def anonymous_usage(records: list[dict]) -> Iterable[dict]:
+            return (
                 record
-                for group in (current, alternate)
-                for record in group
+                for record in records
                 if record["has_usage"] and not record.get("response_id")
             )
-            if alternate_view and next(anonymous_usage, None) is not None:
-                # A rollout and exec stream are two views of one thread. Their
-                # aggregate input/output must agree before discarding measured turns.
-                return any(
-                    sum(record[key] or 0 for record in current if record["has_usage"])
-                    != sum(
-                        record[key] or 0 for record in alternate if record["has_usage"]
-                    )
-                    for key in ("input_tokens", "output_tokens")
+
+        current_anonymous = any(anonymous_usage(current))
+        overlapping_views = (
+            alternate_view
+            and current_rank[0]
+            and alternate_rank[0]
+            and (current_anonymous or any(anonymous_usage(alternate)))
+        )
+        ambiguous = False
+        if overlapping_views:
+
+            def observed(
+                records: list[dict],
+            ) -> tuple[int, int, dict[str, tuple[int, int]]]:
+                input_tokens = output_tokens = 0
+                responses: dict[str, tuple[int, int]] = {}
+                for record in records:
+                    if record["has_usage"]:
+                        input_count = record["input_tokens"]
+                        output_count = record["output_tokens"]
+                        input_tokens += input_count
+                        output_tokens += output_count
+                        if response_id := record.get("response_id"):
+                            responses[response_id] = (input_count, output_count)
+                return input_tokens, output_tokens, responses
+
+            # Compare whole views when anonymous usage might already cover the
+            # other view's response IDs, rather than unioning their responses.
+            identified, other = (
+                (alternate, current) if current_anonymous else (current, alternate)
+            )
+            identified_input, identified_output, responses = observed(identified)
+            other_input, other_output, other_responses = observed(other)
+            if (
+                len(responses) == len(identified)
+                and identified_input >= other_input
+                and identified_output >= other_output
+                and all(
+                    responses.get(rid) == usage
+                    for rid, usage in other_responses.items()
                 )
-            return any(
+            ):
+                current, alternate = identified, other
+                current_anonymous = False
+            else:
+                ambiguous = (
+                    identified_input != other_input
+                    or identified_output != other_output
+                    or responses != other_responses
+                )
+        elif current_rank[0] and alternate_rank[0]:
+            ambiguous = any(
                 record["snapshot_mode"] == "delta" or current_rank[3]
-                for record in anonymous_usage
+                for group in (current, alternate)
+                for record in anonymous_usage(group)
             )
 
-        if ambiguous():
+        if ambiguous:
             stats["errors"].append(
-                f"{fallback['session_id']}: ambiguous Codex usage overlap between "
-                f"{current[0]['source_file']} and {fallback['source_file']}"
+                f"{alternate[0]['session_id']}: ambiguous Codex usage overlap between "
+                f"{current[0]['source_file']} and {alternate[0]['source_file']}"
             )
 
         exact = {
@@ -1606,11 +1662,20 @@ def _select_codex_representation(
             if record.get("response_id")
         }
         for record in alternate:
-            if record.get("response_id"):
-                _append_codex_record(current, exact, record)
+            response_id = record.get("response_id")
+            if not response_id:
+                continue
+            if record["has_usage"] and (current_anonymous or overlapping_views):
+                index = exact.get(response_id)
+                if index is None or (
+                    current_anonymous and not current[index]["has_usage"]
+                ):
+                    continue
+            _append_codex_record(current, exact, record)
 
     # Without a shared turn identity, missing turns may overlap one another, but
     # a token aggregate cannot prove that a missing turn was measured.
+    fallback = alternate[0]
     missing = sum(
         not record["has_usage"]
         and not record.get("_coverage_placeholder")
@@ -1678,7 +1743,7 @@ def _parse_codex_roots(
             parsed = (
                 _parse_codex_rollout_file(rows, rel, stats)
                 if is_rollout
-                else _parse_codex_stream_file(rows, rel)
+                else _parse_codex_stream_file(rows, rel, stats)
             )
             if not parsed:
                 continue

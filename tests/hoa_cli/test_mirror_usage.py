@@ -630,6 +630,114 @@ def test_codex_response_records_and_exec_stream_are_one_thread(
         assert shared["cost"]["total_usd"] is None
 
 
+@pytest.mark.parametrize(
+    ("first_input", "first_output", "expected_total", "complete"),
+    [
+        (100, 20, 180, True),
+        (120, 20, 200, True),
+        (90, 20, 180, False),
+        (120, 10, 190, False),
+    ],
+)
+def test_codex_mixed_rollout_is_not_added_to_identified_stream_usage(
+    tmp_path: Path,
+    first_input: int,
+    first_output: int,
+    expected_total: int,
+    complete: bool,
+) -> None:
+    root = tmp_path / "codex"
+    second = {"input_tokens": 50, "output_tokens": 10}
+    _write_jsonl(
+        root / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"id": "shared-thread"}},
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "last_token_usage": {"input_tokens": 100, "output_tokens": 20}
+                    },
+                },
+            },
+            {
+                "type": "token_usage_record",
+                "payload": {"response_id": "r2", "usage": second},
+            },
+        ],
+    )
+    _write_jsonl(
+        root / "exec.jsonl",
+        [
+            {
+                "type": "thread.started",
+                "thread_id": "shared-thread",
+                "model_provider": "acme",
+                "model": "fixture-model",
+            },
+            {
+                "type": "turn.completed",
+                "response_id": "r1",
+                "usage": {"input_tokens": first_input, "output_tokens": first_output},
+            },
+            {"type": "turn.completed", "response_id": "r2", "usage": second},
+        ],
+    )
+
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    summary = report["summary"]
+    assert summary["tokens"]["total_tokens"] == expected_total
+    assert summary["turns_total"] == summary["turns_with_usage"] == 2
+    assert summary["coverage"]["turns_pct"] == (100.0 if complete else None)
+    assert summary["cost"]["complete"] is complete
+    assert (
+        any("ambiguous" in error for error in report["sources"][0]["errors"])
+        is not complete
+    )
+
+
+@pytest.mark.parametrize(
+    ("turn_usage", "delta"),
+    [
+        ({"input_tokens": 100, "output_tokens": 20}, 0),
+        ({"input_tokens": 150, "output_tokens": 30}, 60),
+        ({"total_tokens": 180}, 60),
+    ],
+)
+def test_codex_anonymous_turn_summary_reports_unexplained_response_usage(
+    tmp_path: Path, turn_usage: dict, delta: int
+) -> None:
+    root = tmp_path / "codex"
+    _write_jsonl(
+        root / "exec.jsonl",
+        [
+            {"type": "thread.started", "thread_id": "shared-thread"},
+            {"type": "turn.started"},
+            {
+                "type": "response.completed",
+                "response_id": "r1",
+                "usage": {"input_tokens": 100, "output_tokens": 20},
+                "provider": "acme",
+                "model": "fixture-model",
+            },
+            {"type": "turn.completed", "usage": turn_usage},
+        ],
+    )
+
+    report = _analyze(tmp_path, "--codex-root", str(root))
+    summary = report["summary"]
+    assert summary["tokens"]["total_tokens"] == 120
+    assert summary["turns_total"] == summary["turns_with_usage"] == 1
+    assert summary["coverage"]["turns_pct"] == (None if delta else 100.0)
+    assert summary["cost"]["complete"] is (not delta)
+    errors = report["sources"][0]["errors"]
+    if delta:
+        assert any(f"unexplained delta of {delta} tokens" in error for error in errors)
+    else:
+        assert not errors
+
+
 @pytest.mark.parametrize("separate_roots", [False, True])
 @pytest.mark.parametrize("replay", [False, True])
 def test_codex_rollout_fragments_merge_by_response_id(
@@ -798,7 +906,10 @@ def test_codex_explicit_response_without_usage_counts_until_replayed(
     summary = report["summary"]
     assert summary["turns_total"] == 2
     assert summary["turns_with_usage"] == (2 if replay else 1)
-    assert summary["coverage"]["turns_pct"] == (100.0 if replay else 50.0)
+    has_discrepancy = across_files and event_type == "response.completed" and not replay
+    assert summary["coverage"]["turns_pct"] == (
+        None if has_discrepancy else 100.0 if replay else 50.0
+    )
     assert summary["tokens"]["total_tokens"] == (180 if replay else 120)
     assert summary["latency_ms"]["total_ms"] == 420
 
