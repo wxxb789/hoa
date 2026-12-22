@@ -110,7 +110,7 @@ def _is_hoa_managed(
     if restored and any(_absolute(path).parent == abs_dir for path in restored):
         return True
     metadata = record.frontmatter.get("metadata")
-    if isinstance(metadata, dict) and ("areas" in metadata or "targets" in metadata):
+    if isinstance(metadata, dict) and {"areas", "targets"}.issubset(metadata):
         return True
     return False
 

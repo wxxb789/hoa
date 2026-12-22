@@ -907,8 +907,8 @@ def rollback_snapshot(
                 target == skill_dir
                 or target in siblings
                 or (
-                    package_digest(target, ignore_pycache=True) != expected
-                    and package_digest(target) != expected
+                    package_digest(target) != expected
+                    and package_digest(target, ignore_pycache=True) != expected
                 )
             ):
                 raise PersonalError(
