@@ -33,7 +33,7 @@ targets:  runtime-agnostic | repo-only |
 | bench-evidence | skill | software-development,work-management | runtime-agnostic | hidden | `skills/engineering/bench-evidence/` | 测量活动：先钉候选身份、串行跑、一致报告集，不让基线伪造延迟对比 |
 | claim-boundary | skill | work-management | runtime-agnostic | hidden | `skills/research-writing/claim-boundary/` | 只陈述有日期的来源所能支持的事实：时态对齐日期、来源标签全链路一致、缺失不升级为不存在 |
 | core-design | skill | software-development,work-management | runtime-agnostic | visible | `skills/gdd/core-design/` | 主动式 AI 产品与工程设计伙伴：质疑原问题、用低成本原型/探针迭代反馈，并维护渐进式活 Core Design |
-| define-goal | skill | self-management,software-development,work-management | runtime-agnostic | visible | `skills/gdd/define-goal/` | 把雄心转化为编号 goal 文件，近期清晰、远期可细化，不制定实现步骤 |
+| define-goal | skill | self-management,software-development,work-management | runtime-agnostic | visible | `skills/gdd/define-goal/` | 验证优先滚动波拆解：把能力切分为最小可独立验证、<=1天全周期且含正反证明的 GDD goal 文件 |
 | dotnet-repo-workflow | skill | software-development | runtime-agnostic | hidden | `skills/engineering/dotnet-repo-workflow/` | 运行仓库自带的 .NET 门禁，验证 NuGet 锁定还原，诊断 Roslyn 编译引用缺失 |
 | exact-deliverable | skill | work-management,software-development | runtime-agnostic | hidden | `skills/productivity/exact-deliverable/` | 满足可度量契约：冻结证据包、并行起草、按指定词数/字符数装配、用契约自身的度量脚本验收 |
 | gdd | skill | software-development,work-management | runtime-agnostic | visible | `skills/gdd/gdd/` | 用分阶段产出、门禁和授权合并交付目标，或单次委派给隔离的 CLI 并独立验收，不发布 |

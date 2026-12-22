@@ -976,6 +976,91 @@ class LastRunAttributionTests(GddCase):
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertIn(line, status.stdout.splitlines())
 
+    def test_cycle_budget_parser_and_over_day_dispatch_refusal(self):
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("2-4h (max 24h full cycle)"), 4.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("8-16h (justified: seam)"), 16.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("1.5d"), 36.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("1d 8h"), 32.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("24h 30m"), 24.5)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("12h - 1d 4h"), 28.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("90m"), 1.5)
+        self.assertIsNone(gdd_stage.parse_cycle_budget_hours("unbounded"))
+
+        oversized = os.path.join(self.repo, "docs", "goals", "0099-oversized.md")
+        write(oversized, "# Goal 0099\nStatus: ready\nCycle Budget: 36h\n")
+        commit(self.repo, self.env, "add oversized goal")
+        res = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0099", "--stage", "implement", "--dry-run")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("predicts 36h full cycle", res.stderr)
+        self.assertIn("exceeds 24h max", res.stderr)
+
+        compound = os.path.join(self.repo, "docs", "goals", "0096-compound.md")
+        write(compound, "# Goal 0096\nStatus: ready\nCycle Budget: 24h 30m\n")
+        commit(self.repo, self.env, "add compound oversized goal")
+        res_c = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0096", "--stage", "implement", "--dry-run")
+        self.assertEqual(res_c.returncode, 3)
+        self.assertIn("predicts 24.5h full cycle", res_c.stderr)
+
+        provisional = os.path.join(self.repo, "docs", "goals", "0098-prov.md")
+        write(provisional, "# Goal 0098\nStatus: provisional — revalidate before activation\nCycle Budget: 2-4h\n")
+        commit(self.repo, self.env, "add provisional goal")
+        res_p = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0098", "--stage", "implement", "--dry-run")
+        self.assertEqual(res_p.returncode, 3)
+        self.assertIn("provisional", res_p.stderr)
+
+        ready_ok = os.path.join(self.repo, "docs", "goals", "0097-ok.md")
+        write(ready_ok, "# Goal 0097\nStatus: ready\nCycle Budget: 2-4h (max 24h full cycle)\n")
+        commit(self.repo, self.env, "add ready goal")
+        res_ok = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0097", "--stage", "implement", "--dry-run")
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+
+    def test_delivery_state_separates_active_elapsed_from_external_wait(self):
+        ledger = os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv")
+        os.makedirs(os.path.dirname(ledger), exist_ok=True)
+        repo_key = os.path.basename(self.repo)
+        # Finished goal stops the clock at `done` (does not drift with current wall time).
+        with open(ledger, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\tnext_action\tnote\n")
+            handle.write(f"2026-12-20T00:00:00+00:00\t{repo_key}\t0091\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write(f"2026-12-21T04:00:00+00:00\t{repo_key}\t0091\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\twaiting external_wait=25h\n")
+        # Default output has zero cycle_timing noise (strictly opt-in).
+        default_shown = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger)
+        self.assertEqual(default_shown.returncode, 0, default_shown.stderr)
+        self.assertNotIn("cycle_timing:", default_shown.stdout)
+
+        shown = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn("cycle_timing: active=3.00h external_wait=25.00h wall=28.00h", shown.stdout)
+        self.assertNotIn("OVER_24H_REPLAN", shown.stdout)
+
+        # Ongoing goal with a single old dispatch row advances to live current time and flags OVER_24H_REPLAN.
+        old_start = (datetime.now(timezone.utc) - timedelta(hours=26)).isoformat()
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"{old_start}\t{repo_key}\t0092\timplement\t-\t-\t-\t-\t-\t-\t-\timplement\tin-flight\n")
+        shown2 = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0092", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(shown2.returncode, 0, shown2.stderr)
+        self.assertIn("OVER_24H_REPLAN", shown2.stdout)
+
+        # Without --repo, cycle timing scopes strictly to the resolved repo (never mixes another repo's timestamps).
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write("2026-12-10T00:00:00+00:00\tother-repo\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write("2026-12-10T01:00:00+00:00\tother-repo\t0093\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+            handle.write(f"2026-12-09T00:00:00+00:00\t{repo_key}\t0093\tsetup\t-\t-\t-\t-\t-\t-\t-\t-\tplan=pre-created\n")
+            handle.write(f"2026-12-12T00:00:00+00:00\t{repo_key}\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write(f"2026-12-12T01:00:00+00:00\t{repo_key}\t0093\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+        scoped = self.run_tool(DELIVERY, "show", "--goal", "0093", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(scoped.returncode, 0, scoped.stderr)
+        self.assertIn("cycle_timing: active=1.00h external_wait=0s wall=1.00h", scoped.stdout)
+        self.assertNotIn("OVER_24H_REPLAN", scoped.stdout)
+
+        # Setup-only history reports 0s (delivery has not started).
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"2026-12-01T00:00:00+00:00\t{repo_key}\t0094\tsetup\t-\t-\t-\t-\t-\t-\t-\t-\tplan=only\n")
+        setup_only = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0094", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(setup_only.returncode, 0, setup_only.stderr)
+        self.assertIn("cycle_timing: active=0s external_wait=0s wall=0s", setup_only.stdout)
+        self.assertNotIn("OVER_24H_REPLAN", setup_only.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
