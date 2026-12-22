@@ -733,6 +733,11 @@ def cmd_status(args):
             if getattr(args, "base_branch", None)
             else []
         ),
+        *(
+            ["--cycle-timing"]
+            if getattr(args, "cycle_timing", False)
+            else []
+        ),
     ]
     result = gdd_process.run(
         cmd,
@@ -976,6 +981,11 @@ def build_parser():
         "--base-branch",
         default=None,
         help="base branch name (default: $GDD_BASE_BRANCH, remote HEAD, or main)",
+    )
+    status.add_argument(
+        "--cycle-timing",
+        action="store_true",
+        help="opt in to active vs external_wait cycle timing summary in LIVE output",
     )
     status.set_defaults(func=cmd_status)
     return parser

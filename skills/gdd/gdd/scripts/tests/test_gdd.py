@@ -1023,7 +1023,12 @@ class LastRunAttributionTests(GddCase):
             handle.write("ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\tnext_action\tnote\n")
             handle.write(f"2026-12-20T00:00:00+00:00\t{repo_key}\t0091\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
             handle.write(f"2026-12-21T04:00:00+00:00\t{repo_key}\t0091\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\twaiting external_wait=25h\n")
-        shown = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger)
+        # Default output has zero cycle_timing noise (strictly opt-in).
+        default_shown = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger)
+        self.assertEqual(default_shown.returncode, 0, default_shown.stderr)
+        self.assertNotIn("cycle_timing:", default_shown.stdout)
+
+        shown = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger, "--cycle-timing")
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertIn("cycle_timing: active=3.00h external_wait=25.00h wall=28.00h", shown.stdout)
         self.assertNotIn("OVER_24H_REPLAN", shown.stdout)
@@ -1032,9 +1037,20 @@ class LastRunAttributionTests(GddCase):
         old_start = (datetime.now(timezone.utc) - timedelta(hours=26)).isoformat()
         with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(f"{old_start}\t{repo_key}\t0092\timplement\t-\t-\t-\t-\t-\t-\t-\timplement\tin-flight\n")
-        shown2 = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0092", "--state-file", ledger)
+        shown2 = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0092", "--state-file", ledger, "--cycle-timing")
         self.assertEqual(shown2.returncode, 0, shown2.stderr)
         self.assertIn("OVER_24H_REPLAN", shown2.stdout)
+
+        # Without --repo, cycle timing scopes strictly to the resolved repo (never mixes another repo's timestamps).
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write("2026-12-10T00:00:00+00:00\tother-repo\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write("2026-12-10T01:00:00+00:00\tother-repo\t0093\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+            handle.write(f"2026-12-12T00:00:00+00:00\t{repo_key}\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write(f"2026-12-12T01:00:00+00:00\t{repo_key}\t0093\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+        scoped = self.run_tool(DELIVERY, "show", "--goal", "0093", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(scoped.returncode, 0, scoped.stderr)
+        self.assertIn("cycle_timing: active=1.00h external_wait=0s wall=1.00h", scoped.stdout)
+        self.assertNotIn("OVER_24H_REPLAN", scoped.stdout)
 
 
 if __name__ == "__main__":
