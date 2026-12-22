@@ -805,7 +805,7 @@ def inspect_root(
         )
     }
     scan_errors: list[str] = []
-    unreadable_by_skill: dict[str, list[str]] = {}
+    deferred_by_skill: dict[str, list[str]] = {}
     for record in records:
         hoa_managed = _absolute(record.dir) in managed_dirs
         findings.extend(_frontmatter_findings(record, hoa_managed=hoa_managed))
@@ -822,7 +822,7 @@ def inspect_root(
             skill_edges, edge_findings = _reference_edges(record, tree)
         except PersonalError as error:
             scan_errors.append(str(error))
-            unreadable_by_skill.setdefault(record.name, []).append(str(error))
+            deferred_by_skill.setdefault(record.name, []).append(str(error))
             if hoa_managed:
                 findings.append(str(error))
             continue
@@ -837,16 +837,16 @@ def inspect_root(
                 if not f.startswith("missing sibling dependency:")
             ]
             scan_errors.extend(non_missing)
-            if non_missing:
-                unreadable_by_skill.setdefault(record.name, []).extend(non_missing)
+            if edge_findings:
+                deferred_by_skill.setdefault(record.name, []).extend(edge_findings)
     if entries:
         findings.extend(_one_level_findings(edges, entries))
     managed_names = {
         record.name for record in records if _absolute(record.dir) in managed_dirs
     }
-    if unreadable_by_skill:
-        # If any HOA-managed skill can reach an unreadable third-party skill,
-        # cycle/closure safety cannot be verified — fail closed.
+    if deferred_by_skill:
+        # If any HOA-managed skill can reach a third-party skill with unreadable files,
+        # escaping paths, or missing sibling dependencies, fail closed.
         reachable: set[str] = set(managed_names)
         frontier = list(managed_names)
         while frontier:
@@ -855,8 +855,8 @@ def inspect_root(
                 if edge.target_name not in reachable:
                     reachable.add(edge.target_name)
                     frontier.append(edge.target_name)
-        for name in sorted(reachable & unreadable_by_skill.keys()):
-            findings.extend(unreadable_by_skill[name])
+        for name in sorted(reachable & deferred_by_skill.keys()):
+            findings.extend(deferred_by_skill[name])
     findings.extend(
         _cycle_findings(edges_by_skill, skill_md_by_name, managed_names=managed_names)
     )

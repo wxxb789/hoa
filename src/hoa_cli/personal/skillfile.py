@@ -755,7 +755,6 @@ def commit_skill_change(
             rename_with_retry(payload, target)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
-        manifest_backup.unlink(missing_ok=True)
     except BaseException as exc:
         if not snapshot_created:
             raise
@@ -811,6 +810,10 @@ def commit_skill_change(
                 except OSError:
                     pass
         raise
+    try:
+        manifest_backup.unlink(missing_ok=True)
+    except OSError:
+        pass
     return entry
 
 
@@ -1024,6 +1027,7 @@ def rollback_snapshot(
     staging_root = Path(tempfile.mkdtemp(prefix=".hoa-rollback-", dir=root))
     live_mutated = False
     safe_to_cleanup = False
+    committed = False
     try:
         current_backup_dir = staging_root / ".current"
         current_backup_dir.mkdir()
@@ -1038,8 +1042,10 @@ def rollback_snapshot(
             rename_with_retry(sibling, staging_root / sibling.name)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
+        committed = True
         safe_to_cleanup = True
     except BaseException as exc:
+        committed = False
         safe_to_cleanup = False
         if not live_mutated:
             safe_to_cleanup = True
@@ -1079,9 +1085,14 @@ def rollback_snapshot(
             safe_to_cleanup = True
         raise
     finally:
-        if safe_to_cleanup:
+        if safe_to_cleanup and not committed:
             shutil.rmtree(staging_root, ignore_errors=True)
     cleanup_warnings: list[str] = []
+    if staging_root.exists():
+        try:
+            shutil.rmtree(staging_root)
+        except OSError as err:
+            cleanup_warnings.append(f"{staging_root}: {err}")
     for snapshot_dir in retired:
         try:
             shutil.rmtree(snapshot_dir)
