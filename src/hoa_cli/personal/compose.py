@@ -250,6 +250,7 @@ def _stage_packages(
     staging: Path,
     *,
     enable: set[str] | frozenset[str] = frozenset(),
+    expected_digests: dict[Path, str | None] | None = None,
 ) -> dict[Path, Path]:
     staged: dict[Path, Path] = {}
     for name in names:
@@ -258,8 +259,10 @@ def _stage_packages(
         _disjoint_target(target, source_root, source.path)
         visible_files = _visible_files(source.path) if name in enable else {}
         payload = staging / name
+        target_digest: str | None = None
         if target.exists():
             digest = package_digest(target, ignore_pycache=True)
+            target_digest = digest
             if digest == package_digest(
                 source.path, ignored=SKIP_COPY, ignore_pycache=True
             ):
@@ -280,6 +283,8 @@ def _stage_packages(
         for relative, data in visible_files.items():
             (payload / relative).write_bytes(data)
         staged[target] = payload
+        if expected_digests is not None:
+            expected_digests[target] = target_digest
     return staged
 
 
@@ -313,6 +318,14 @@ def _promote_packages(
             expected = (
                 None if expected_digests is None else expected_digests.get(target)
             )
+            if (
+                expected_digests is not None
+                and expected is not None
+                and not target.exists()
+            ):
+                raise PersonalError(
+                    f"{target}: destination disappeared concurrently before promotion"
+                )
             if target.exists():
                 if expected_digests is not None and expected is None:
                     raise PersonalError(
@@ -495,13 +508,15 @@ def _init_skill(
     staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
     promoted = False
     try:
-        staged = _stage_packages(catalog, source_root, dest, closure, staging)
-        expected_digests: dict[Path, str | None] = {
-            target: (
-                package_digest(target, ignore_pycache=True) if target.exists() else None
-            )
-            for target in staged
-        }
+        expected_digests: dict[Path, str | None] = {}
+        staged = _stage_packages(
+            catalog,
+            source_root,
+            dest,
+            closure,
+            staging,
+            expected_digests=expected_digests,
+        )
         blocks = _render_blocks(
             name,
             selected,
@@ -903,6 +918,7 @@ def discover_skills(
                 )
                 promoted = False
                 try:
+                    expected_digests: dict[Path, str | None] = {}
                     staged = _stage_packages(
                         catalog,
                         source_root,
@@ -910,15 +926,8 @@ def discover_skills(
                         enabled_closure,
                         staging,
                         enable=set(enable),
+                        expected_digests=expected_digests,
                     )
-                    expected_digests = {
-                        target: (
-                            package_digest(target, ignore_pycache=True)
-                            if target.exists()
-                            else None
-                        )
-                        for target in staged
-                    }
                     findings = check_skills_root(dest, staged=staged)
                     if findings:
                         raise PersonalError(

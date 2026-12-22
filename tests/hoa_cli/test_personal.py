@@ -2360,3 +2360,40 @@ def test_promote_rejects_concurrently_created_target_without_deleting_it(
             host, {target: payload}, staging, expected_digests={target: None}
         )
     assert (target / "user-data.txt").read_text(encoding="utf-8") == "keep-me"
+    # Disappearing expected target must also fail closed instead of silently recreating it.
+    missing = host / "removed-skill"
+    staging2 = tmp_path / "staging2"
+    staging2.mkdir()
+    payload2 = staging2 / "removed-skill"
+    payload2.mkdir()
+    (payload2 / "SKILL.md").write_text("staged\n", encoding="utf-8")
+    with pytest.raises(P.PersonalError, match="disappeared concurrently before promotion"):
+        compose._promote_packages(
+            host, {missing: payload2}, staging2, expected_digests={missing: "expected-sha"}
+        )
+    assert not missing.exists()
+
+
+def test_rollback_aborts_and_restores_sibling_modified_concurrently_before_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    manifest_before = _manifest(host).read_bytes()
+    real_rename = skillfile.rename_with_retry
+    injected = False
+
+    def mutate_then_rename(src: Path, dst: Path, **kwargs: object) -> None:
+        nonlocal injected
+        if not injected and src == host / "beta-cap":
+            injected = True
+            (src / "concurrent.txt").write_text("do-not-lose", encoding="utf-8")
+        real_rename(src, dst, **kwargs)
+
+    monkeypatch.setattr(skillfile, "rename_with_retry", mutate_then_rename)
+    with pytest.raises(P.PersonalError, match="snapshot sibling digest mismatch"):
+        P.rollback_skill(name="my-flow", dest=host)
+    assert (host / "beta-cap" / "concurrent.txt").read_text(encoding="utf-8") == "do-not-lose"
+    assert _manifest(host).read_bytes() == manifest_before
+    assert not list(host.glob(".hoa-rollback-*"))

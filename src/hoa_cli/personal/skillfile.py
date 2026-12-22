@@ -476,6 +476,23 @@ def validate_pycache_dir(directory: Path) -> None:
             )
 
 
+def _verify_sibling_digest(directory: Path, expected: str, *, label: Path) -> None:
+    matched = False
+    pycache_error: PersonalError | None = None
+    try:
+        matched = package_digest(directory, ignore_pycache=True) == expected
+    except PersonalError as err:
+        if "unexpected non-bytecode entry inside __pycache__" not in str(err):
+            raise
+        pycache_error = err
+    if not matched and package_digest(directory) != expected:
+        if pycache_error is not None:
+            raise pycache_error
+        raise PersonalError(
+            f"{label}: snapshot sibling digest mismatch or invalid record"
+        )
+
+
 def _tracked_bytes(
     skill_dir: Path, *, allow_inactive: bool = False
 ) -> dict[str, bytes | None]:
@@ -961,6 +978,7 @@ def rollback_snapshot(
     retired: list[Path] = []
     restored: dict[str, bytes | None] = {}
     siblings: list[Path] = []
+    sibling_digests: dict[Path, str] = {}
     for item in snapshots[selected_index:]:
         snapshot_dir, files = _snapshot_files(skill_dir, item)
         if not retired:
@@ -981,21 +999,9 @@ def rollback_snapshot(
                 raise PersonalError(
                     f"{target}: snapshot sibling digest mismatch or invalid record"
                 )
-            matched = False
-            pycache_error: PersonalError | None = None
-            try:
-                matched = package_digest(target, ignore_pycache=True) == expected
-            except PersonalError as err:
-                if "unexpected non-bytecode entry inside __pycache__" not in str(err):
-                    raise
-                pycache_error = err
-            if not matched and package_digest(target) != expected:
-                if pycache_error is not None:
-                    raise pycache_error
-                raise PersonalError(
-                    f"{target}: snapshot sibling digest mismatch or invalid record"
-                )
+            _verify_sibling_digest(target, expected, label=target)
             siblings.append(target)
+            sibling_digests[target] = expected
     state = _snapshot_state(entry, retired[0])
     updated_manifest = dict(manifest)
     for key in SNAPSHOT_STATE_KEYS:
@@ -1067,7 +1073,11 @@ def rollback_snapshot(
                 backup_file.write_bytes(data)
         siblings_mutated = True
         for sibling in siblings:
-            rename_with_retry(sibling, staging_root / sibling.name)
+            staged_sibling = staging_root / sibling.name
+            rename_with_retry(sibling, staged_sibling)
+            _verify_sibling_digest(
+                staged_sibling, sibling_digests[sibling], label=sibling
+            )
         files_mutated = True
         _restore_files(skill_dir, changed)
         manifest_mutated = True
