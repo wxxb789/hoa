@@ -381,18 +381,8 @@ def _promote_packages(
                 except OSError:
                     pass
         if restore_errors:
-            preserved_dirs = [
-                str(path)
-                for path in (backup, quarantine)
-                if path.is_dir() and any(path.iterdir())
-            ]
-            backup_hint = (
-                f"; preserved staging data at {', '.join(preserved_dirs)}"
-                if preserved_dirs
-                else ""
-            )
             exc.add_note(
-                f"promotion recovery incomplete{backup_hint} "
+                f"promotion recovery incomplete; preserved staging at {staging} "
                 f"({'; '.join(restore_errors)})"
             )
         raise
@@ -547,6 +537,7 @@ def _init_skill(
         )
     staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
     promoted = False
+    safe_to_cleanup = False
     cleanup_warnings: list[str] = []
     try:
         expected_digests: dict[Path, str | None] = {}
@@ -595,21 +586,29 @@ def _init_skill(
             dest, staged, staging, expected_digests=expected_digests
         )
         promoted = True
+        safe_to_cleanup = not cleanup_warnings
+    except BaseException:
+        try:
+            backup = staging / ".previous"
+            quarantine = staging / ".quarantine"
+            backup_nonempty = path_entry_exists(backup) and any(backup.iterdir())
+            quarantine_nonempty = path_entry_exists(quarantine) and any(
+                quarantine.iterdir()
+            )
+            safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
+        except OSError:
+            safe_to_cleanup = False
+        raise
     finally:
-        backup = staging / ".previous"
-        quarantine = staging / ".quarantine"
         if promoted:
-            if not cleanup_warnings:
+            if safe_to_cleanup:
                 try:
                     shutil.rmtree(staging)
                 except FileNotFoundError:
                     pass
                 except OSError as err:
                     cleanup_warnings.append(f"{staging}: {err}")
-        elif not (
-            (backup.is_dir() and any(backup.iterdir()))
-            or (quarantine.is_dir() and any(quarantine.iterdir()))
-        ):
+        elif safe_to_cleanup:
             shutil.rmtree(staging, ignore_errors=True)
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
@@ -975,6 +974,7 @@ def discover_skills(
                     tempfile.mkdtemp(prefix=".hoa-discover-", dir=_staging_parent(dest))
                 )
                 promoted = False
+                safe_to_cleanup = False
                 try:
                     expected_digests: dict[Path, str | None] = {}
                     staged = _stage_packages(
@@ -995,24 +995,34 @@ def discover_skills(
                         dest, staged, staging, expected_digests=expected_digests
                     )
                     promoted = True
+                    safe_to_cleanup = not cleanup_warnings
                     changed_paths = list(
                         dict.fromkeys(name for name in enable if dest / name in staged)
                     )
+                except BaseException:
+                    try:
+                        backup = staging / ".previous"
+                        quarantine = staging / ".quarantine"
+                        backup_nonempty = path_entry_exists(backup) and any(
+                            backup.iterdir()
+                        )
+                        quarantine_nonempty = path_entry_exists(quarantine) and any(
+                            quarantine.iterdir()
+                        )
+                        safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
+                    except OSError:
+                        safe_to_cleanup = False
+                    raise
                 finally:
-                    backup = staging / ".previous"
-                    quarantine = staging / ".quarantine"
                     if promoted:
-                        if not cleanup_warnings:
+                        if safe_to_cleanup:
                             try:
                                 shutil.rmtree(staging)
                             except FileNotFoundError:
                                 pass
                             except OSError as err:
                                 cleanup_warnings.append(f"{staging}: {err}")
-                    elif not (
-                        (backup.is_dir() and any(backup.iterdir()))
-                        or (quarantine.is_dir() and any(quarantine.iterdir()))
-                    ):
+                    elif safe_to_cleanup:
                         shutil.rmtree(staging, ignore_errors=True)
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
