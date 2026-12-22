@@ -272,6 +272,7 @@ def test_nested_pytest_patterns_cannot_overlay_ignored_production(tmp_path, chal
     pytest.param(["--ignore-glob", "src/network/*_test.py"], id="ignore-glob"),
     pytest.param(["--ignore-glob=**/speed_test.py"], id="ignore-glob-attached"),
     pytest.param(["--ignore", "unused", "--ignore-glob=src/*", "--ignore-glob", "unused/*"], id="repeatable"),
+    pytest.param(["--ignore-glob=.*", "--ignore-glob=src/*/speed_test.py"], id="hidden-and-production-globs"),
 ])
 def test_pytest_exclusions_keep_test_named_production_at_head(tmp_path, challenge, exclusions):
     repo = tmp_path / "source"
@@ -300,6 +301,38 @@ def test_pytest_exclusions_keep_test_named_production_at_head(tmp_path, challeng
         "base_old": "PASS", "clean_old": "PASS", "clean_new": "PASS",
         "fault_old": "ASSERTION_FAILURE", "fault_new": "ASSERTION_FAILURE",
     }
+
+
+@pytest.mark.parametrize(("glob", "selectors"), [
+    (".*", ["tests"]),
+    (".*", []),
+    ("**/.*", []),
+])
+def test_pytest_hidden_glob_preserves_normal_test_overlay(tmp_path, challenge, glob, selectors):
+    repo, base, _ = comparison_repo(tmp_path, WEAK_ORACLE)
+    for path in (".hidden_test.py", "tests/.hidden_test.py", "tests/.cache/test_bad.py"):
+        write(repo, path, "raise RuntimeError('hidden oracle must not be collected')\n")
+    head = commit(repo, "head contains hidden tests outside the oracle")
+    command = [sys.executable, "-m", "pytest", "-q", f"--ignore-glob={glob}", *selectors]
+    report = challenge.run_challenge(repo, base, head, old_cmd=command, new_cmd=command,
+                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+    assert report["status"] == "WEAKENED", report
+    assert {name: cell["status"] for name, cell in report["cells"].items()} == {
+        "base_old": "PASS", "clean_old": "PASS", "clean_new": "PASS",
+        "fault_old": "ASSERTION_FAILURE", "fault_new": "PASS",
+    }
+
+
+@pytest.mark.parametrize("glob", [".*", "**/.*"])
+@pytest.mark.parametrize("path", [".hidden_test.py", ".cache/test_x.py", "sub/.hidden/test_y.py", "sub/.hidden_test.py"])
+def test_pytest_hidden_glob_excludes_real_hidden_paths(tmp_path, challenge, glob, path):
+    repo, base, _ = comparison_repo(tmp_path, OLD_ORACLE)
+    write(repo, path, OLD_ORACLE)
+    head = commit(repo, "head contains an ignored hidden test")
+    command = [sys.executable, "-m", "pytest", "-q", f"--ignore-glob={glob}", path]
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=command)
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+    assert f"ignored path: {path}" in report["reason"]
 
 
 @pytest.mark.parametrize(("exclusions", "old_selector", "new_selector", "oracle_files"), [
@@ -561,6 +594,56 @@ def test_pytest_runner_error_is_not_hidden_by_a_missing_selector(tmp_path, chall
     assert report["status"] == "INVALID_ORACLE", report
     assert report["cells"]["base_old"]["status"] == "NO_TESTS"
     assert report["cells"]["clean_new"]["status"] == "RUNNER_ERROR"
+
+
+@pytest.mark.parametrize(("broken_oracle", "status", "code", "diagnostic"), [
+    ("from missing_dependency import check\n", "TEST_ERROR", 2, "ModuleNotFoundError"),
+    ("def test_cap():\n    assert False\n", "ASSERTION_FAILURE", 1, "assert False"),
+])
+def test_clean_new_failure_takes_precedence_over_missing_clean_old_node(
+    tmp_path, challenge, broken_oracle, status, code, diagnostic,
+):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "subject.py", BEFORE + "OLD_CONTRACT = True\n")
+    write(repo, "tests/test_cap.py", "from subject import OLD_CONTRACT\n"
+          "if OLD_CONTRACT:\n    def test_cap():\n        assert OLD_CONTRACT\n")
+    base = commit(repo, "baseline test node depends on the old contract")
+    write(repo, "subject.py", CLEAN + "OLD_CONTRACT = False\n")
+    write(repo, "tests/test_cap.py", broken_oracle)
+    head = commit(repo, "old test node is absent and the new verifier fails")
+    selector = "tests/test_cap.py::test_cap"
+    old_cmd = [sys.executable, "-m", "pytest", "-q", selector]
+    report = challenge.run_challenge(repo, base, head, old_cmd=old_cmd, new_cmd=PYTEST)
+    assert report["status"] == "INVALID_ORACLE", report
+    assert report["cells"]["base_old"]["status"] == "PASS"
+    missing, failure = report["cells"]["clean_old"], report["cells"]["clean_new"]
+    assert (missing["status"], missing["returncode"]) == ("NO_TESTS", 4)
+    assert selector in missing["reason"]
+    assert (failure["status"], failure["returncode"]) == (status, code)
+    assert diagnostic in failure["output"]
+    assert not report["faults"]
+
+
+def test_base_old_collection_error_takes_precedence_over_missing_clean_new_node(tmp_path, challenge):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "subject.py", "def under_limit(:\n")
+    write(repo, "tests/test_cap.py", OLD_ORACLE)
+    base = commit(repo, "baseline production cannot be imported")
+    write(repo, "subject.py", CLEAN)
+    head = commit(repo, "head production imports cleanly")
+    selector = "tests/test_cap.py::test_renamed_away"
+    new_cmd = [sys.executable, "-m", "pytest", "-q", selector]
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=new_cmd)
+    assert report["status"] == "INVALID_ORACLE", report
+    assert report["cells"]["clean_old"]["status"] == "PASS"
+    failure, missing = report["cells"]["base_old"], report["cells"]["clean_new"]
+    assert (failure["status"], failure["returncode"]) == ("TEST_ERROR", 2)
+    assert "SyntaxError" in failure["output"]
+    assert (missing["status"], missing["returncode"]) == ("NO_TESTS", 4)
+    assert selector in missing["reason"]
+    assert not report["faults"]
 
 
 @pytest.mark.parametrize(("selector", "returncode"), [("tests", 5), ("tests/test_cap.py::test_cap", 4)])

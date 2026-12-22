@@ -25,6 +25,7 @@ else:
     _spec.loader.exec_module(gdd_process)
 
 OUTPUT_LIMIT = 6000
+PYTEST_HIDDEN_GLOBS = (".*", "**/.*")
 PYTEST_PATTERNS = ("test_*.py", "*_test.py")
 PYTEST_PROBE_NAME = "_challenge_pytest_probe"
 
@@ -34,7 +35,7 @@ def is_pytest(command):
 
 
 # pytest's report object carries the exception type and phase; its terminal text does not.
-PYTEST_PROBE = '''\
+PYTEST_PROBE = f"PYTEST_HIDDEN_GLOBS = {PYTEST_HIDDEN_GLOBS!r}\n" + '''\
 import json
 import os
 from pathlib import Path
@@ -58,6 +59,12 @@ if os.environ.get("CHALLENGE_PYTEST_PARSE_ONLY"):
 def _inside(path):
     resolved = path.resolve()
     return resolved.is_relative_to(root) and resolved.relative_to(root).as_posix() in test_files
+
+def pytest_configure(config):
+    globs = config.getoption("ignore_glob")
+    if globs and any(Path(glob).as_posix() in PYTEST_HIDDEN_GLOBS for glob in globs):
+        # Pytest anchors ignore globs at the cell cwd; cover both root and nested paths.
+        globs.extend(glob for glob in PYTEST_HIDDEN_GLOBS if glob not in globs)
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_pycollect_makemodule(module_path, parent):

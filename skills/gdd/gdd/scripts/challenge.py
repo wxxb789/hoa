@@ -22,16 +22,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from itertools import chain
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 if __package__:
-    from ._challenge_runner import PYTEST_PATTERNS, PYTEST_PROBE_NAME, gdd_process, is_pytest, run_cell
+    from ._challenge_runner import PYTEST_HIDDEN_GLOBS, PYTEST_PATTERNS, PYTEST_PROBE_NAME, gdd_process, is_pytest, run_cell
 else:
     import importlib.util
 
     _spec = importlib.util.spec_from_file_location("_challenge_runner", Path(__file__).with_name("_challenge_runner.py"))
     _runner = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_runner)
+    PYTEST_HIDDEN_GLOBS = _runner.PYTEST_HIDDEN_GLOBS
     PYTEST_PATTERNS = _runner.PYTEST_PATTERNS
     PYTEST_PROBE_NAME = _runner.PYTEST_PROBE_NAME
     gdd_process = _runner.gdd_process
@@ -345,8 +347,14 @@ def _pytest_arguments(argv):
 
 def _pytest_ignored(path, ignores, globs):
     # Pytest checks both the file and each directory encountered during discovery.
-    return any(candidate in ignores or any(fnmatch.fnmatch(str(candidate), pattern) for pattern in globs)
-               for candidate in (path, *path.parents))
+    for candidate in chain((path,), path.parents):
+        if candidate in ignores:
+            return True
+        if candidate.name and globs:  # The synthetic '.' root is not a hidden path.
+            name = str(candidate)
+            if any(fnmatch.fnmatch(name, pattern) for pattern in globs):
+                return True
+    return False
 
 
 def _command_paths(argv, all_paths):
@@ -376,13 +384,17 @@ def _test_layout(baseline, head, old_cmd, new_cmd, oracle_files):
     explicit = set(oracle_files)
     scopes = []
     for command in (old_cmd, new_cmd):
-        selectors, ignores, globs = set(), set(), []
+        selectors, ignores, globs = set(), set(), set()
         if is_pytest(command):
             for option, value in _pytest_arguments(command):
                 if option == "--ignore":
                     ignores.add(Path(value))
                 elif option == "--ignore-glob":
-                    globs.append(str(Path(value)))
+                    pattern = Path(value)
+                    if pattern.as_posix() in PYTEST_HIDDEN_GLOBS:
+                        globs.update(str(Path(glob)) for glob in PYTEST_HIDDEN_GLOBS)
+                    else:
+                        globs.add(str(pattern))
                 else:
                     selectors.add(Path(value.split("::", 1)[0]))
             for path in sorted(selectors):
@@ -714,11 +726,14 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
     cells.update(clean_old=old, clean_new=new, base_old=base_old)
     if any(cell["status"] == "RUNNER_ERROR" for cell in cells.values()):
         return "INVALID_ORACLE", "a clean cell failed to run its verifier"
+    failures = {"ASSERTION_FAILURE", "TEST_ERROR"}
     if any(cell["status"] in {"NO_TESTS", "CONTRACT_ERROR"} for cell in cells.values()):
+        if base_old["status"] in failures or new["status"] in failures:
+            return "INVALID_ORACLE", "a verifier failed on its own clean revision"
         return "INCONCLUSIVE_CONTRACT_CHANGE", "a clean cell has no executed tests or violates the isolated test contract"
     if base_old["status"] != "PASS":
         return "INVALID_ORACLE", "baseline verifier must pass on its original base commit"
-    if old["status"] in {"ASSERTION_FAILURE", "TEST_ERROR"} and new["status"] == "PASS":
+    if old["status"] in failures and new["status"] == "PASS":
         return "INCONCLUSIVE_CONTRACT_CHANGE", "baseline tests fail against clean head production"
     if old["status"] != "PASS" or new["status"] != "PASS":
         return "INVALID_ORACLE", "both clean cells must pass after running at least one test"
