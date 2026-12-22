@@ -730,9 +730,11 @@ def commit_skill_change(
     while not parent.exists():
         created.append(parent)
         parent = parent.parent
-    snapshot_dir.mkdir(parents=True)
     changed = {rel: data for rel, data in candidate.items() if data != original[rel]}
+    m_path = manifest_path(skill_dir)
+    original_manifest_bytes = m_path.read_bytes() if m_path.is_file() else None
     try:
+        snapshot_dir.mkdir(parents=True)
         for relative, data in original.items():
             if data is not None:
                 target = snapshot_dir / relative
@@ -749,36 +751,52 @@ def commit_skill_change(
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
     except BaseException:
+        restore_failed = False
+        try:
+            if original_manifest_bytes is None:
+                m_path.unlink(missing_ok=True)
+            else:
+                atomic_write_bytes(m_path, original_manifest_bytes)
+        except BaseException:
+            restore_failed = True
         try:
             _restore_files(
                 skill_dir, {relative: original[relative] for relative in changed}
             )
         except BaseException:
-            pass
+            restore_failed = True
         for target, payload in reversed(list(staged.items())):
             if target.exists() and not payload.exists():
                 try:
                     rename_with_retry(target, payload)
                 except BaseException:
-                    pass
-        shutil.rmtree(snapshot_dir, ignore_errors=True)
-        if not present and snapshot_dir.parent.is_dir():
-            try:
-                snapshot_dir.parent.rmdir()
-            except OSError:
-                pass
-        if "agents/openai.yaml" in changed and original["agents/openai.yaml"] is None:
-            agents = skill_dir / "agents"
-            if agents.is_dir() and not any(agents.iterdir()) and skill_dir in created:
+                    restore_failed = True
+        if not restore_failed:
+            shutil.rmtree(snapshot_dir, ignore_errors=True)
+            if not present and snapshot_dir.parent.is_dir():
                 try:
-                    agents.rmdir()
+                    snapshot_dir.parent.rmdir()
                 except OSError:
                     pass
-        for directory in created:
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
+            if (
+                "agents/openai.yaml" in changed
+                and original["agents/openai.yaml"] is None
+            ):
+                agents = skill_dir / "agents"
+                if (
+                    agents.is_dir()
+                    and not any(agents.iterdir())
+                    and skill_dir in created
+                ):
+                    try:
+                        agents.rmdir()
+                    except OSError:
+                        pass
+            for directory in created:
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
         raise
     return entry
 
@@ -981,6 +999,8 @@ def rollback_snapshot(
         else _tracked_bytes(skill_dir)
     )
     changed = {rel: data for rel, data in restored.items() if data != current[rel]}
+    m_path = manifest_path(skill_dir)
+    original_manifest_bytes = m_path.read_bytes()
     staging_root = Path(tempfile.mkdtemp(prefix=".hoa-rollback-", dir=root))
     committed = False
     try:
@@ -990,6 +1010,10 @@ def rollback_snapshot(
         save_manifest(skill_dir, updated_manifest)
         committed = True
     except BaseException:
+        try:
+            atomic_write_bytes(m_path, original_manifest_bytes)
+        except BaseException:
+            pass
         for sibling in reversed(siblings):
             backup_path = staging_root / sibling.name
             if backup_path.exists() and not sibling.exists():
