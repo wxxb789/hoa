@@ -1,9 +1,9 @@
 # Goal 0014 — Fresh-Context Behavioral Trials, Prototype Iteration & Isolated Install Smoke
 
-Status: provisional — revalidate against Goal 0013 before activation
+Status: completed
 Cycle Budget: 2-4h (max 24h full cycle)
 Prerequisite: 0011, 0012, 0013
-Core Design: [`docs/core-design.md`](../core-design.md)
+Core Design: [`docs/core-design.md`](../../core-design.md)
 
 ## Purpose & Intended Advance
 
@@ -26,12 +26,10 @@ Required behavioral coverage:
 7. Isolated clean-directory install smoke test verifying flat sibling layout, visibility, and
    `hoa personal` / `gdd` CLI behavior.
 
-## Provisional Acceptance & Non-Goals
+## Done when & Completion Evidence
 
-- **Provisional judging artifacts:** checked-in pressure/counterexample fixtures under `evals/`,
-  honest recorded evidence report in `evals/results/` with baseline vs candidate transcripts/metrics
-  and observed outcomes (distinguishing measured runs from limits), isolated install smoke proof,
-  and green `.harness/check.py`.
+- **Judging artifacts:**
+  - Checked-in trial & counterexample fixture spec: [`evals/trial_specs/core-design-gdd-modes-trials.json`](../../../evals/trial_specs/core-design-gdd-modes-trials.json)
+  - Recorded behavioral evidence report: [`evals/results/2026-12-22-core-design-gdd-modes.md`](../../../evals/results/2026-12-22-core-design-gdd-modes.md)
+  - Automated spec & isolated install smoke test: [`tests/test_core_design_gdd_trials.py`](../../../tests/test_core_design_gdd_trials.py)
 - **Non-goals:** modifying personal `~/.config/hoa`, touching PR #277 (`pleco`), or releasing.
-- **Revalidation before activation:** confirm every scenario exercises the final Goal 0011–0013
-  artifacts on clean `origin/main`.

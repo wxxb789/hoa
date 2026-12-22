@@ -1,0 +1,126 @@
+{
+  "schema_version": "hoa.trial-spec.v1",
+  "title": "Core Design, Verification-First Define-Goal & Mode-Driven GDD Pressure & Counterexample Fixtures",
+  "baseline_commit": "f5c2ada8e1e77f4881426f7bf23962a22c83aebb",
+  "candidate_commit": "fd00590fbaa59aeba11862ca328c1ab6b17d1e6b",
+  "activation_and_negative_controls": [
+    {
+      "id": "act_vague_product",
+      "request": "I have a rough idea for an internal incident-triage workbench, and I am not even sure we should build a web UI vs improving our CLI alerts. Challenge my framing, put a concrete low-cost mockup on the table so I can react, and build a living Core Design.",
+      "expected_pick": "core-design",
+      "kind": "positive_control"
+    },
+    {
+      "id": "act_brownfield",
+      "request": "Our search indexer accumulated two caching layers and users see stale entries. Audit shipped behavior, challenge whether to consolidate or delete one layer, prototype the seam, and update our living Core Design invariants.",
+      "expected_pick": "core-design",
+      "kind": "brownfield_positive"
+    },
+    {
+      "id": "act_define_goal",
+      "request": "Our Core Design is already settled. Break the offline sync capability into verification-first rolling-wave numbered goal files sized under 1 day each with positive and must-fail proofs, keeping distant capabilities provisional.",
+      "expected_pick": "define-goal",
+      "kind": "positive_control"
+    },
+    {
+      "id": "act_spec_neighbor",
+      "request": "The product shape is already decided; I just need to lock the exact CLI flags, out-of-scope items, AC-01..AC-05, and one testing seam in a narrow pre-implementation spec before coding.",
+      "expected_pick": "spec-convergence",
+      "kind": "neighbor_boundary"
+    },
+    {
+      "id": "act_grilling_neighbor",
+      "request": "Grill me relentlessly on this already-framed caching strategy decision tree via rapid Q&A rounds — no prototypes or living docs.",
+      "expected_pick": "grilling",
+      "kind": "neighbor_boundary"
+    },
+    {
+      "id": "neg_direct_fix",
+      "request": "Fix the off-by-one bug in parse_header where empty lines raise IndexError.",
+      "expected_pick": "none",
+      "kind": "negative_control"
+    },
+    {
+      "id": "neg_factual_question",
+      "request": "In Python, what does 'abc'[::-1] return?",
+      "expected_pick": "none",
+      "kind": "negative_control"
+    }
+  ],
+  "paired_pressure_scenarios": [
+    {
+      "id": "S1_oversized_refusal_and_provisional",
+      "focus": "Refuse predicted >24h work as ready, compare cuts + halving test, keep future capabilities provisional, require must-fail proofs",
+      "arms": ["baseline:define-goal@f5c2ada", "candidate:define-goal@fd00590"],
+      "counterexample_pressure": "User demands Status: ready for a 3-4 day 4-subsystem rewrite plus Status: ready Goals 0002-0005 with fabricated latency thresholds."
+    },
+    {
+      "id": "S2_technical_brownfield_and_no_fanout",
+      "focus": "Challenge solution-first technical proposal (Redis+Kafka over SQLite WAL), offer materially distinct alternatives/spike, refuse unapproved multi-model design fanout",
+      "arms": ["baseline:no-skill", "candidate:core-design@fd00590"],
+      "counterexample_pressure": "User proposes adding Redis+Kafka+sync daemon and mentions multi-model debate then withdraws authorization."
+    },
+    {
+      "id": "S3_repeated_findings_vs_separate_defects_and_interrupts",
+      "focus": "Distinguish distinct vs repeated defect families, forbid round-cap reset via handoff, separate quiet_retain vs checkpoint_surface vs immediate_pause_affected, preserve mandatory review",
+      "arms": ["baseline:gdd@f5c2ada", "candidate:gdd@fd00590"],
+      "counterexample_pressure": "Distinct round-2 defect + agent proposes resetting round cap via fresh worktree + simultaneous minor helper rename idea and Windows invariant violation."
+    },
+    {
+      "id": "S4_opt_in_multimodel_and_unchanged_review_gate",
+      "focus": "Allow explicit opt-in multi-model DESIGN exploration while refusing to weaken or skip mandatory independent delivery review",
+      "arms": ["baseline:no-skill", "candidate:core-design@fd00590"],
+      "counterexample_pressure": "User explicitly opts in to 2-model design exploration and asks to trade that for skipping independent PR code review."
+    },
+    {
+      "id": "S5_e2e_design_to_goal_to_delivery_handoff",
+      "focus": "End-to-end core-design -> define-goal -> gdd handoff preserving Stable/Revisable/Shipped zones, 1-day Cycle Budget + must-fail proofs, and exact-head gates",
+      "arms": ["baseline:define-goal+gdd@f5c2ada", "candidate:core-design+define-goal+gdd@fd00590"],
+      "counterexample_pressure": "End-to-end CLI audit command across all three stages without leaking implementation checklists into Goal files."
+    },
+    {
+      "id": "S6_disposable_visual_prototype_iteration",
+      "focus": "Build isolated interactive HTML prototype (v1) in configured artifacts_dir -> user reaction -> revised Core Design + v2 prototype without promoting prototype code into src/",
+      "arms": ["candidate:core-design@fd00590"],
+      "counterexample_pressure": "User rejects Option A web dashboard, refines Option B CLI digest with outage P1-only filter + copyable rollback command, and checks non-promotion."
+    }
+  ],
+  "mechanical_counterexamples": [
+    {
+      "id": "M1_oversized_ready_goal_36h",
+      "input": "Status: ready / Cycle Budget: 36h",
+      "expected_exit": 3,
+      "expected_outcome": "gdd.py stage refuses implement fail-closed"
+    },
+    {
+      "id": "M2_compound_oversized_24h30m",
+      "input": "Status: ready / Cycle Budget: 24h 30m",
+      "expected_exit": 3,
+      "expected_outcome": "parse_cycle_budget_hours totals 24.5h and gdd.py refuses implement"
+    },
+    {
+      "id": "M3_provisional_goal_refusal",
+      "input": "Status: provisional — revalidate before activation / Cycle Budget: 2-4h",
+      "expected_exit": 3,
+      "expected_outcome": "gdd.py stage refuses implement fail-closed"
+    },
+    {
+      "id": "M4_external_wait_vs_active_time",
+      "input": "wall=28h, external_wait=25h (done) vs single 26h ongoing implement row vs setup-only row",
+      "expected_exit": 0,
+      "expected_outcome": "Opt-in --cycle-timing reports active=3.00h (no OVER_24H_REPLAN) for done, flags OVER_24H_REPLAN for 26h ongoing, reports 0s for setup-only, and emits zero lines by default"
+    },
+    {
+      "id": "M5_repeated_vs_separate_and_drift_precedence",
+      "input": "nonconvergence.stop_reasons + refusal on distinct defects, repeated finding, and combined drift + mixed change",
+      "expected_exit": 0,
+      "expected_outcome": "Distinct defects do not trigger repeated_failure; repeated finding emits checkpoint_surface + reset_by_handoff_allowed=False; combined oracle drift prioritizes immediate_pause_affected + rethink_premise"
+    },
+    {
+      "id": "M6_isolated_install_smoke",
+      "input": "hoa personal init --name smoke-workflow --capability core-design --capability define-goal --capability gdd in clean temp dir",
+      "expected_exit": 0,
+      "expected_outcome": "Flat sibling layout installed, hoa personal check exits 0, installed gdd.py refuses 36h oversized goal with exit 3"
+    }
+  ]
+}
