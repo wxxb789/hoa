@@ -2475,24 +2475,69 @@ def test_path_entry_exists_propagates_permission_error_and_post_commit_oserror_w
     monkeypatch.undo()
 
     # Post-commit rollback sibling verification encountering OSError must warn & preserve staging
-    # rather than failing an already-committed rollback.
+    # rather than failing an already-committed rollback (inject via Path.open after manifest commit).
     source, host = _init_host(tmp_path, "alpha-cap")
     _write_skill(source / "skills", "engineering", "beta-cap")
     _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-    real_verify = skillfile._verify_sibling_digest
-    verify_calls = 0
+    manifest_file = _manifest(host)
+    pre_rollback_manifest = manifest_file.read_bytes()
+    real_open = Path.open
 
-    def fail_third_verify(directory: Path, expected: str, *, label: Path) -> None:
-        nonlocal verify_calls
-        verify_calls += 1
-        if verify_calls >= 3:
+    def fail_post_commit_staged_open(self: Path, *args: object, **kwargs: object) -> object:
+        if (
+            any(part.startswith(".hoa-rollback-") for part in self.parts)
+            and "beta-cap" in self.parts
+            and manifest_file.read_bytes() != pre_rollback_manifest
+        ):
             raise PermissionError("transient lock during post-commit verify")
-        real_verify(directory, expected, label=label)
+        return real_open(self, *args, **kwargs)
 
-    monkeypatch.setattr(skillfile, "_verify_sibling_digest", fail_third_verify)
+    monkeypatch.setattr(Path, "open", fail_post_commit_staged_open)
     result = P.rollback_skill(name="my-flow", dest=host)
     assert result["ok"] is True and result["removed_siblings"] == ["beta-cap"]
     assert result.get("cleanup_warnings") and any(
         "unable to verify staged sibling before cleanup" in w for w in result["cleanup_warnings"]
     )
     assert list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
+
+
+def test_iterative_scc_handles_deep_third_party_chain_and_deep_mixed_cycle(
+    tmp_path: Path,
+) -> None:
+    # Exceed default recursion limit (~1000) via the public check_skills_root API:
+    # a 1200-node pure third-party chain must produce zero findings and zero RecursionError,
+    # and closing that chain through an HOA-managed skill must report the mixed cycle.
+    depth = 1200
+    _, host = _init_host(tmp_path, "alpha-cap")
+    nodes = [f"tp-{i:04d}" for i in range(depth)]
+    for i, node in enumerate(nodes):
+        skill_dir = host / node
+        skill_dir.mkdir()
+        ref_line = (
+            f"\nRead ../{nodes[i + 1]}/SKILL.md for context.\n"
+            if i + 1 < depth
+            else "\nLeaf skill.\n"
+        )
+        (skill_dir / "SKILL.md").write_text(
+            f"---\nname: {node}\ndescription: Third-party skill {node}.\n---\n{ref_line}",
+            encoding="utf-8",
+        )
+
+    assert P.check_skills_root(host) == []
+
+    # Close the 1200-node third-party chain through HOA-managed `alpha-cap` to form a 1201-node mixed cycle.
+    alpha_md = host / "alpha-cap" / "SKILL.md"
+    alpha_orig = alpha_md.read_text(encoding="utf-8")
+    alpha_md.write_text(
+        alpha_orig + f"\nRead ../{nodes[0]}/SKILL.md for context.\n",
+        encoding="utf-8",
+    )
+    (host / nodes[-1] / "SKILL.md").write_text(
+        f"---\nname: {nodes[-1]}\ndescription: Third-party skill {nodes[-1]}.\n---\n\nRead ../alpha-cap/SKILL.md for context.\n",
+        encoding="utf-8",
+    )
+    findings = P.check_skills_root(host)
+    assert any(
+        "reference cycle:" in finding and "alpha-cap" in finding
+        for finding in findings
+    )

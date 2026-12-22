@@ -619,8 +619,9 @@ def _cycle_findings(
         for edge in edges:
             if edge.target_name in adjacency:
                 adjacency[skill].add(edge.target_name)
-    # Tarjan SCCs ensure shared third-party nodes cannot prune away a mixed
-    # cycle that passes through an HOA-managed node.
+    # Iterative Tarjan SCCs ensure shared third-party nodes cannot prune away a
+    # mixed cycle that passes through an HOA-managed node, while remaining safe
+    # on deep third-party chains that exceed Python's recursion limit.
     index_counter = 0
     indices: dict[str, int] = {}
     lowlink: dict[str, int] = {}
@@ -628,32 +629,44 @@ def _cycle_findings(
     on_stack: set[str] = set()
     sccs: list[list[str]] = []
 
-    def strongconnect(node: str) -> None:
-        nonlocal index_counter
-        indices[node] = index_counter
-        lowlink[node] = index_counter
-        index_counter += 1
-        stack.append(node)
-        on_stack.add(node)
-        for nxt in sorted(adjacency.get(node, ())):
-            if nxt not in indices:
-                strongconnect(nxt)
-                lowlink[node] = min(lowlink[node], lowlink[nxt])
-            elif nxt in on_stack:
-                lowlink[node] = min(lowlink[node], indices[nxt])
-        if lowlink[node] == indices[node]:
-            component: list[str] = []
-            while True:
-                member = stack.pop()
-                on_stack.remove(member)
-                component.append(member)
-                if member == node:
-                    break
-            sccs.append(component)
-
     for name in sorted(adjacency):
-        if name not in indices:
-            strongconnect(name)
+        if name in indices:
+            continue
+        call_stack: list[tuple[str, list[str], int]] = []
+        indices[name] = index_counter
+        lowlink[name] = index_counter
+        index_counter += 1
+        stack.append(name)
+        on_stack.add(name)
+        call_stack.append((name, sorted(adjacency.get(name, ())), 0))
+        while call_stack:
+            node, neighbors, pos = call_stack[-1]
+            if pos < len(neighbors):
+                nxt = neighbors[pos]
+                call_stack[-1] = (node, neighbors, pos + 1)
+                if nxt not in indices:
+                    indices[nxt] = index_counter
+                    lowlink[nxt] = index_counter
+                    index_counter += 1
+                    stack.append(nxt)
+                    on_stack.add(nxt)
+                    call_stack.append((nxt, sorted(adjacency.get(nxt, ())), 0))
+                elif nxt in on_stack:
+                    lowlink[node] = min(lowlink[node], indices[nxt])
+            else:
+                if lowlink[node] == indices[node]:
+                    component: list[str] = []
+                    while True:
+                        member = stack.pop()
+                        on_stack.remove(member)
+                        component.append(member)
+                        if member == node:
+                            break
+                    sccs.append(component)
+                call_stack.pop()
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    lowlink[parent] = min(lowlink[parent], lowlink[node])
 
     cycles: dict[tuple[str, ...], str] = {}
     for component in sccs:
