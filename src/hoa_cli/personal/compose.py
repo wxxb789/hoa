@@ -290,7 +290,13 @@ def _staging_parent(dest: Path) -> Path:
     return parent
 
 
-def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> None:
+def _promote_packages(
+    dest: Path,
+    staged: dict[Path, Path],
+    staging: Path,
+    *,
+    expected_digests: dict[Path, str | None] | None = None,
+) -> None:
     if not staged:
         return
     backup = staging / ".previous"
@@ -304,8 +310,23 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
         for directory in reversed(created_parents):
             directory.mkdir()
         for target, payload in staged.items():
+            expected = (
+                None if expected_digests is None else expected_digests.get(target)
+            )
             if target.exists():
-                rename_with_retry(target, backup / target.name)
+                if expected_digests is not None and expected is None:
+                    raise PersonalError(
+                        f"{target}: destination appeared concurrently before promotion"
+                    )
+                backup_path = backup / target.name
+                rename_with_retry(target, backup_path)
+                if (
+                    expected is not None
+                    and package_digest(backup_path, ignore_pycache=True) != expected
+                ):
+                    raise PersonalError(
+                        f"{target}: destination changed concurrently before promotion"
+                    )
             rename_with_retry(payload, target)
     except BaseException as exc:
         restore_errors: list[str] = []
@@ -475,6 +496,12 @@ def _init_skill(
     promoted = False
     try:
         staged = _stage_packages(catalog, source_root, dest, closure, staging)
+        expected_digests: dict[Path, str | None] = {
+            target: (
+                package_digest(target, ignore_pycache=True) if target.exists() else None
+            )
+            for target in staged
+        }
         blocks = _render_blocks(
             name,
             selected,
@@ -503,11 +530,12 @@ def _init_skill(
             blocks=_block_map(blocks),
         )
         staged[skill_dir] = payload
+        expected_digests[skill_dir] = None
         findings = check_skills_root(dest, staged=staged, personal={name})
         if findings:
             raise PersonalError("init validation failed: " + "; ".join(findings))
         save_manifest(payload, manifest)
-        _promote_packages(dest, staged, staging)
+        _promote_packages(dest, staged, staging, expected_digests=expected_digests)
         promoted = True
     finally:
         backup = staging / ".previous"
@@ -883,12 +911,22 @@ def discover_skills(
                         staging,
                         enable=set(enable),
                     )
+                    expected_digests = {
+                        target: (
+                            package_digest(target, ignore_pycache=True)
+                            if target.exists()
+                            else None
+                        )
+                        for target in staged
+                    }
                     findings = check_skills_root(dest, staged=staged)
                     if findings:
                         raise PersonalError(
                             "discover validation failed: " + "; ".join(findings)
                         )
-                    _promote_packages(dest, staged, staging)
+                    _promote_packages(
+                        dest, staged, staging, expected_digests=expected_digests
+                    )
                     promoted = True
                     changed_paths = list(
                         dict.fromkeys(name for name in enable if dest / name in staged)

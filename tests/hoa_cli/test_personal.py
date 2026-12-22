@@ -2293,6 +2293,24 @@ def test_commit_snapshot_prep_interrupt_cleans_up_without_rewriting_live_files(
     assert write_calls == 0
     assert _tree_hash(host) == before_hash
 
+    # If an external process created a populated snapshot dir and mkdir fails with a non-FileExistsError
+    # (e.g. PermissionError), recovery must NOT recursively delete the unowned directory.
+    ext_snap = host / "my-flow" / ".hoa-snapshots" / "snap-0001"
+
+    def race_external_and_deny(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        if self.parent.name == ".hoa-snapshots":
+            real_mkdir(self, mode=mode, parents=True, exist_ok=True)
+            (self / "external.txt").write_text("do-not-delete", encoding="utf-8")
+            raise PermissionError("access denied on external snapshot")
+        real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+
+    monkeypatch.setattr(Path, "mkdir", race_external_and_deny)
+    with pytest.raises(PermissionError, match="access denied on external snapshot"):
+        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    assert (ext_snap / "external.txt").read_text(encoding="utf-8") == "do-not-delete"
+
 
 def test_rollback_first_sibling_rename_failure_does_not_rewrite_live_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2318,3 +2336,27 @@ def test_rollback_first_sibling_rename_failure_does_not_rewrite_live_files(
     assert write_calls == 0
     assert _tree_hash(host) == before_hash
     assert not list(host.glob(".hoa-rollback-*"))
+
+
+def test_promote_rejects_concurrently_created_target_without_deleting_it(
+    tmp_path: Path,
+) -> None:
+    from hoa_cli.personal import compose
+
+    host = tmp_path / "host"
+    host.mkdir()
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    payload = staging / "ext-skill"
+    payload.mkdir()
+    (payload / "SKILL.md").write_text("staged\n", encoding="utf-8")
+    # External installer creates target concurrently after staging recorded expected=None.
+    target = host / "ext-skill"
+    target.mkdir()
+    (target / "user-data.txt").write_text("keep-me", encoding="utf-8")
+
+    with pytest.raises(P.PersonalError, match="appeared concurrently before promotion"):
+        compose._promote_packages(
+            host, {target: payload}, staging, expected_digests={target: None}
+        )
+    assert (target / "user-data.txt").read_text(encoding="utf-8") == "keep-me"
