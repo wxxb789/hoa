@@ -967,31 +967,29 @@ def rollback_snapshot(
         else _tracked_bytes(skill_dir)
     )
     changed = {rel: data for rel, data in restored.items() if data != current[rel]}
-    moved: list[Path] = []
     staging_root = Path(tempfile.mkdtemp(prefix=".hoa-rollback-", dir=root))
-    cleanup_staging = True
+    committed = False
     try:
         for sibling in siblings:
             rename_with_retry(sibling, staging_root / sibling.name)
-            moved.append(sibling)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
+        committed = True
     except BaseException:
-        restore_failed = False
-        for sibling in reversed(moved):
-            try:
-                rename_with_retry(staging_root / sibling.name, sibling)
-            except BaseException:
-                restore_failed = True
+        for sibling in reversed(siblings):
+            backup_path = staging_root / sibling.name
+            if backup_path.exists() and not sibling.exists():
+                try:
+                    rename_with_retry(backup_path, sibling)
+                except BaseException:
+                    pass
         try:
             _restore_files(skill_dir, {rel: current[rel] for rel in changed})
         except BaseException:
-            restore_failed = True
-        if restore_failed:
-            cleanup_staging = False
+            pass
         raise
     finally:
-        if cleanup_staging:
+        if committed or not any(staging_root.iterdir()):
             shutil.rmtree(staging_root, ignore_errors=True)
     for snapshot_dir in retired:
         shutil.rmtree(snapshot_dir)

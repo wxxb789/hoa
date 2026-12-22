@@ -290,13 +290,6 @@ def _staging_parent(dest: Path) -> Path:
     return parent
 
 
-class _PreserveOnRestoreFailure(Exception):
-    """Wraps an exception whose rollback could not restore moved backups."""
-
-    def __init__(self, cause: BaseException) -> None:
-        self.cause = cause
-
-
 def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> None:
     if not staged:
         return
@@ -318,26 +311,31 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
                 moved.append(target)
             rename_with_retry(payload, target)
             published.append(target)
-    except BaseException as exc:
-        restore_failed = False
+    except BaseException:
         for target in reversed(published):
             try:
                 rename_with_retry(target, staged[target])
             except BaseException:
-                restore_failed = True
+                pass
         for target in reversed(moved):
             try:
                 rename_with_retry(backup / target.name, target)
             except BaseException:
-                restore_failed = True
+                pass
+        # Also attempt restoring any backup that was moved just before an interrupt.
+        for target in reversed(list(staged)):
+            backup_path = backup / target.name
+            if backup_path.exists() and not target.exists():
+                try:
+                    rename_with_retry(backup_path, target)
+                except BaseException:
+                    pass
         for directory in created_parents:
             if directory.is_dir():
                 try:
                     directory.rmdir()
                 except OSError:
                     pass
-        if restore_failed:
-            raise _PreserveOnRestoreFailure(exc) from exc
         raise
 
 
@@ -468,7 +466,7 @@ def _init_skill(
             f"name collision: {skill_dir} already exists without a personal skill manifest"
         )
     staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
-    cleanup_staging = True
+    promoted = False
     try:
         staged = _stage_packages(catalog, source_root, dest, closure, staging)
         blocks = _render_blocks(
@@ -504,11 +502,10 @@ def _init_skill(
             raise PersonalError("init validation failed: " + "; ".join(findings))
         save_manifest(payload, manifest)
         _promote_packages(dest, staged, staging)
-    except _PreserveOnRestoreFailure as preserved:
-        cleanup_staging = False
-        raise preserved.cause from preserved.__cause__
+        promoted = True
     finally:
-        if cleanup_staging:
+        backup = staging / ".previous"
+        if promoted or not (backup.is_dir() and any(backup.iterdir())):
             shutil.rmtree(staging, ignore_errors=True)
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
@@ -867,7 +864,7 @@ def discover_skills(
                 staging = Path(
                     tempfile.mkdtemp(prefix=".hoa-discover-", dir=_staging_parent(dest))
                 )
-                cleanup_staging = True
+                promoted = False
                 try:
                     staged = _stage_packages(
                         catalog,
@@ -883,14 +880,13 @@ def discover_skills(
                             "discover validation failed: " + "; ".join(findings)
                         )
                     _promote_packages(dest, staged, staging)
+                    promoted = True
                     changed_paths = list(
                         dict.fromkeys(name for name in enable if dest / name in staged)
                     )
-                except _PreserveOnRestoreFailure as preserved:
-                    cleanup_staging = False
-                    raise preserved.cause from preserved.__cause__
                 finally:
-                    if cleanup_staging:
+                    backup = staging / ".previous"
+                    if promoted or not (backup.is_dir() and any(backup.iterdir())):
                         shutil.rmtree(staging, ignore_errors=True)
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
