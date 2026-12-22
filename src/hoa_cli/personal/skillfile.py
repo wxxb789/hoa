@@ -859,17 +859,13 @@ def commit_skill_change(
                 files_mutated
                 and "agents/openai.yaml" in changed
                 and original["agents/openai.yaml"] is None
+                and skill_dir in created
             ):
                 agents = skill_dir / "agents"
-                if (
-                    agents.is_dir()
-                    and not any(agents.iterdir())
-                    and skill_dir in created
-                ):
-                    try:
-                        agents.rmdir()
-                    except OSError:
-                        pass
+                try:
+                    agents.rmdir()
+                except OSError:
+                    pass
             for directory in created:
                 try:
                     directory.rmdir()
