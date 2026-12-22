@@ -1819,7 +1819,9 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Pat
             'description: "Third-party skill with unrelated areas/targets metadata."\n'
             "metadata:\n"
             '  areas: "docs,ops"\n'
-            '  targets: "linux"\n'
+            '  targets: "runtime-agnostic"\n'
+            '  kind: "guide"\n'
+            '  revision: "2026-12"\n'
             "---\n\n"
             f"# {name}\n\nSee ../{peer}/SKILL.md for related notes.\n",
             encoding="utf-8",
@@ -1859,6 +1861,21 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Pat
     code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
     assert code == 1
     assert any("metadata.revision" in f for f in json.loads(out)["findings"])
+    # Deleting revision entirely from a standalone HOA skill must still fail closed.
+    (bad_rev / "SKILL.md").write_text(
+        "---\n"
+        "name: hoa-standalone\n"
+        'description: "Standalone HOA skill missing revision."\n'
+        "metadata:\n"
+        '  areas: "software-development"\n'
+        '  targets: "runtime-agnostic"\n'
+        '  kind: "entry"\n'
+        "---\n\n# hoa-standalone\n",
+        encoding="utf-8",
+    )
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("missing metadata.revision" in f for f in json.loads(out)["findings"])
     shutil.rmtree(bad_rev)
 
     # 2c) Mutual cycle between HOA-managed skills MUST still fail closed.
@@ -1872,6 +1889,33 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Pat
     )
     shutil.rmtree(host / "hoa-cyc-a")
     shutil.rmtree(host / "hoa-cyc-b")
+
+    # 2d) Mixed-ownership cycle (HOA -> third-party -> HOA) MUST still fail closed.
+    _write_skill(host, "", "hoa-mixed", body_extra="Read ../tp-mixed/SKILL.md")
+    tp_mixed = host / "tp-mixed"
+    tp_mixed.mkdir(parents=True)
+    (tp_mixed / "SKILL.md").write_text(
+        "---\n"
+        "name: tp-mixed\n"
+        'description: "Third-party skill referencing back to HOA skill."\n'
+        "---\n\n# tp-mixed\n\nSee ../hoa-mixed/SKILL.md for details.\n",
+        encoding="utf-8",
+    )
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any(
+        "reference cycle: hoa-mixed -> tp-mixed -> hoa-mixed" in f
+        for f in json.loads(out)["findings"]
+    )
+    shutil.rmtree(host / "hoa-mixed")
+    shutil.rmtree(tp_mixed)
+
+    # 2e) Catalog name discovery must ignore nested fixtures (depth > 2 under skills/).
+    from hoa_cli.personal import graph as personal_graph
+
+    catalog_names = personal_graph._installed_hoa_catalog_names()
+    assert "define-goal" in catalog_names
+    assert "ext-docs" not in catalog_names
 
     # 3) Non-missing third-party edge findings (e.g. path escaping host skills root) are
     # surfaced in `scan_errors` and MUST block rollback from removing siblings, while a
@@ -1995,3 +2039,60 @@ def test_rollback_preserves_staging_backup_when_restore_rename_fails(
     assert len(preserved) == 1
     notes = getattr(exc_info.value, "__notes__", [])
     assert any(".hoa-rollback-" in note and "beta-cap" in note for note in notes)
+
+
+def test_rollback_preserves_current_files_on_secondary_file_restore_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    skill_md = host / "my-flow" / "SKILL.md"
+    pre_rollback_bytes = skill_md.read_bytes()
+    pre_rollback_manifest = _manifest(host).read_bytes()
+
+    real_restore = skillfile._restore_files
+    restore_calls = 0
+
+    def fail_save(*args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt("interrupted during manifest save")
+
+    def fail_second_restore(skill_dir: Path, mapping: dict[str, bytes | None]) -> None:
+        nonlocal restore_calls
+        restore_calls += 1
+        if restore_calls == 1:
+            real_restore(skill_dir, mapping)
+            return
+        raise PermissionError("locked during file restore")
+
+    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
+    monkeypatch.setattr(skillfile, "_restore_files", fail_second_restore)
+    with pytest.raises(KeyboardInterrupt, match="interrupted during manifest save") as exc_info:
+        P.rollback_skill(name="my-flow", dest=host)
+    assert restore_calls == 2
+    preserved_skill = list(host.glob(".hoa-rollback-*/.current/SKILL.md"))
+    preserved_manifest = list(
+        host.glob(f".hoa-rollback-*/.current/{skillfile.MANIFEST_NAME}")
+    )
+    assert len(preserved_skill) == 1 and preserved_skill[0].read_bytes() == pre_rollback_bytes
+    assert len(preserved_manifest) == 1 and preserved_manifest[0].read_bytes() == pre_rollback_manifest
+    assert _manifest(host).read_bytes() == pre_rollback_manifest
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any(".hoa-rollback-" in note and "files:" in note for note in notes)
+
+
+def test_rollback_recovers_cleanly_on_keyboard_interrupt_after_sibling_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    before_hash = _tree_hash(host)
+
+    def interrupt_save(*args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt("ctrl-c")
+
+    monkeypatch.setattr(skillfile, "save_manifest", interrupt_save)
+    with pytest.raises(KeyboardInterrupt, match="ctrl-c"):
+        P.rollback_skill(name="my-flow", dest=host)
+    assert _tree_hash(host) == before_hash
+    assert not list(host.glob(".hoa-rollback-*"))

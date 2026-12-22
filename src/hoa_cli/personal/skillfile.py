@@ -1013,7 +1013,16 @@ def rollback_snapshot(
     m_path = manifest_path(skill_dir)
     original_manifest_bytes = m_path.read_bytes()
     staging_root = Path(tempfile.mkdtemp(prefix=".hoa-rollback-", dir=root))
+    current_backup_dir = staging_root / ".current"
+    current_backup_dir.mkdir()
+    (current_backup_dir / MANIFEST_NAME).write_bytes(original_manifest_bytes)
+    for rel, data in current.items():
+        if data is not None:
+            backup_file = current_backup_dir / rel
+            backup_file.parent.mkdir(parents=True, exist_ok=True)
+            backup_file.write_bytes(data)
     committed = False
+    preserve_backup = False
     try:
         for sibling in siblings:
             rename_with_retry(sibling, staging_root / sibling.name)
@@ -1038,6 +1047,7 @@ def rollback_snapshot(
         except BaseException as err:
             restore_errors.append(f"files: {err}")
         if restore_errors:
+            preserve_backup = True
             backup_hint = (
                 f"; preserved staging backup at {staging_root}"
                 if any(staging_root.iterdir())
@@ -1049,7 +1059,7 @@ def rollback_snapshot(
             )
         raise
     finally:
-        if committed or not any(staging_root.iterdir()):
+        if committed or not preserve_backup:
             shutil.rmtree(staging_root, ignore_errors=True)
     for snapshot_dir in retired:
         shutil.rmtree(snapshot_dir)

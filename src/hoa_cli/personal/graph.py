@@ -119,40 +119,59 @@ def _is_hoa_managed(
 
 @lru_cache(maxsize=1)
 def _installed_hoa_catalog_names() -> frozenset[str]:
-    """Return the canonical skill names shipped by HOA's own catalog when available."""
+    """Return canonical HOA skill names from exact catalog directory layouts only."""
     names: set[str] = set()
-    candidates = (
-        Path(__file__).resolve().parents[3] / "skills",
-        Path(__file__).resolve().parents[1] / "data" / "personal_skills",
-    )
-    for candidate in candidates:
-        if not candidate.is_dir():
-            continue
-        for skill_md in candidate.rglob("SKILL.md"):
-            names.add(skill_md.parent.name)
+    repo_skills = Path(__file__).resolve().parents[3] / "skills"
+    if repo_skills.is_dir():
+        # Repo catalog layout: skills/<category>/<skill>/SKILL.md (exact depth 2).
+        for category in sorted(repo_skills.iterdir()):
+            if not category.is_dir() or category.name.startswith("."):
+                continue
+            for skill_dir in sorted(category.iterdir()):
+                if skill_dir.is_dir() and (skill_dir / "SKILL.md").is_file():
+                    names.add(skill_dir.name)
+    packaged_skills = Path(__file__).resolve().parents[1] / "data" / "personal_skills"
+    if packaged_skills.is_dir():
+        # Packaged starter layout: data/personal_skills/<skill>/SKILL.md (exact depth 1).
+        for skill_dir in sorted(packaged_skills.iterdir()):
+            if skill_dir.is_dir() and (skill_dir / "SKILL.md").is_file():
+                names.add(skill_dir.name)
     return frozenset(names)
 
 
-def _has_hoa_metadata_signature(metadata: object) -> bool:
-    """Return True when metadata carries HOA's own schema (areas+targets+kind+revision).
+def _vocab_subset(value: object, vocab: frozenset[str]) -> bool:
+    """Return True iff ``value`` is a non-empty comma list whose tokens all belong to ``vocab``."""
+    if not isinstance(value, str):
+        return False
+    parts = [part.strip() for part in value.split(",")]
+    return bool(parts) and all(part in vocab for part in parts)
 
-    Generic third-party skills may happen to use common keys like ``areas`` or
-    ``targets`` with non-HOA values; require all four HOA schema keys plus at
-    least one valid HOA vocabulary token in ``areas`` or ``targets`` so random
-    third-party skills are not misclassified, while still validating standalone
-    HOA skills (including ones with a corrupted single field like ``revision``).
+
+def _has_hoa_metadata_signature(metadata: object) -> bool:
+    """Return True when metadata carries HOA's own multi-field schema signature.
+
+    Requires at least two independent HOA-vocabulary matches across ``areas``,
+    ``targets``, and ``kind`` (or ``summary_zh`` plus one vocabulary match) so:
+    - generic third-party skills sharing common key names or a single generic
+      token (e.g. ``targets: runtime-agnostic`` with ``areas: docs,ops`` and
+      ``kind: guide``) are not misclassified as HOA;
+    - standalone HOA skills with any single field deleted or corrupted (e.g.
+      missing ``revision`` or invalid ``areas``) still match on the remaining
+      two HOA vocabulary fields and fail closed under full HOA validation.
     """
     if not isinstance(metadata, dict):
         return False
-    if not {"areas", "targets", "kind", "revision"}.issubset(metadata):
-        return False
-    for key, vocab in (("areas", AREAS), ("targets", TARGETS)):
-        raw = metadata.get(key)
-        if isinstance(raw, str):
-            tokens = {part.strip() for part in raw.split(",") if part.strip()}
-            if tokens & vocab:
-                return True
-    return False
+    matches = 0
+    if _vocab_subset(metadata.get("areas"), AREAS):
+        matches += 1
+    if _vocab_subset(metadata.get("targets"), TARGETS):
+        matches += 1
+    kind = metadata.get("kind")
+    if isinstance(kind, str) and kind.strip() in KINDS:
+        matches += 1
+    if isinstance(metadata.get("summary_zh"), str) and metadata["summary_zh"].strip():
+        matches += 1
+    return matches >= 2
 
 
 def discover_skill_dirs(root: Path) -> list[Path]:
@@ -572,6 +591,8 @@ def _one_level_findings(edges: list[ReferenceEdge], entries: set[Path]) -> list[
 def _cycle_findings(
     edges_by_skill: dict[str, list[ReferenceEdge]],
     skill_md_by_name: dict[str, Path],
+    *,
+    managed_names: set[str] | None = None,
 ) -> list[str]:
     adjacency: dict[str, set[str]] = {name: set() for name in skill_md_by_name}
     for skill, edges in edges_by_skill.items():
@@ -589,6 +610,10 @@ def _cycle_findings(
             if nxt in visited_here:
                 start = visiting.index(nxt)
                 core = visiting[start:]
+                if managed_names is not None and not any(
+                    member in managed_names for member in core
+                ):
+                    continue
                 rotations = [tuple(core[i:] + core[:i]) for i in range(len(core))]
                 canonical = min(rotations)
                 if canonical not in cycles:
@@ -749,12 +774,9 @@ def inspect_root(
     managed_names = {
         record.name for record in records if _absolute(record.dir) in managed_dirs
     }
-    managed_edges_by_skill = {
-        name: skill_edges
-        for name, skill_edges in edges_by_skill.items()
-        if name in managed_names
-    }
-    findings.extend(_cycle_findings(managed_edges_by_skill, skill_md_by_name))
+    findings.extend(
+        _cycle_findings(edges_by_skill, skill_md_by_name, managed_names=managed_names)
+    )
     unique_findings = list(dict.fromkeys(findings))
     return {
         "root": str(root),
