@@ -1827,7 +1827,9 @@ def test_rollback_preserves_staging_backup_when_restore_rename_fails(
 
     monkeypatch.setattr(skillfile, "save_manifest", fail_save)
     monkeypatch.setattr(skillfile, "rename_with_retry", fail_restore_rename)
-    with pytest.raises(OSError, match="disk full"):
+    with pytest.raises(OSError, match="disk full") as exc_info:
         P.rollback_skill(name="my-flow", dest=host)
     preserved = list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
     assert len(preserved) == 1
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any(".hoa-rollback-" in note and "beta-cap" in note for note in notes)

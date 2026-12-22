@@ -753,6 +753,8 @@ def commit_skill_change(
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
     except BaseException:
+        if not snapshot_created:
+            raise
         restore_failed = False
         try:
             if original_manifest_bytes is None:
@@ -1011,22 +1013,28 @@ def rollback_snapshot(
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
         committed = True
-    except BaseException:
+    except BaseException as exc:
+        restore_errors: list[str] = []
         try:
             atomic_write_bytes(m_path, original_manifest_bytes)
-        except BaseException:
-            pass
+        except BaseException as err:
+            restore_errors.append(f"manifest: {err}")
         for sibling in reversed(siblings):
             backup_path = staging_root / sibling.name
             if backup_path.exists() and not sibling.exists():
                 try:
                     rename_with_retry(backup_path, sibling)
-                except BaseException:
-                    pass
+                except BaseException as err:
+                    restore_errors.append(f"sibling {sibling.name}: {err}")
         try:
             _restore_files(skill_dir, {rel: current[rel] for rel in changed})
-        except BaseException:
-            pass
+        except BaseException as err:
+            restore_errors.append(f"files: {err}")
+        if restore_errors:
+            exc.add_note(
+                f"rollback recovery incomplete; preserved staging backup at {staging_root} "
+                f"({'; '.join(restore_errors)})"
+            )
         raise
     finally:
         if committed or not any(staging_root.iterdir()):
