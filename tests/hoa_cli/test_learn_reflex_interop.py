@@ -486,7 +486,9 @@ def test_reflex_rejects_trimmed_traversal_before_explicit_decision(tmp_path, exc
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError, match=r"request scope: path must not contain '\.\.'"):
+    with pytest.raises(
+        ValueError, match=r"request scope: path must not contain '\.\.'"
+    ):
         retrieve(
             query="Use writer",
             path="src/.. ",
