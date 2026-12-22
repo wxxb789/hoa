@@ -96,18 +96,18 @@ grows depth inside composed user skills, opt-in CLI surfaces, and hidden on-dema
 
 ## 3. Shared Data & CLI Contracts
 
-All modules live under `src/hoa_cli/` (stdlib + existing `pyyaml`, `markdown-it-py` only — no new
+CLI modules live under `src/hoa_cli/` (stdlib + existing `pyyaml`, `markdown-it-py` only — no new
 third-party runtime dependencies unless justified and lockfile-verified).
 
-| Contract | Owner Module (planned) | Schema / Key Guarantees |
+| Contract | Owner Module | Schema / Key Guarantees |
 |---|---|---|
 | **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Default-lean visibility profile (`default-visible` <= 5 base entries; all other curated skills hidden via `disable-model-invocation: true` + `agents/openai.yaml`, opt-in expanded discovery). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
 | **Passive Cost–Quality Mirror** | `src/hoa_cli/mirror/` (`hoa mirror ...`) + history usage extractors in `src/hoa_cli/history/` | Read-only task/session usage records (`UsageRecord`: `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `latency_ms`, `provider`, `model`, `cost_usd`, `cost_provenance` in `{priced, estimated, unknown}`, `snapshot_mode` in `{delta, cumulative_deduped}`). Task rollups link parent + workers + stages + retries + outcomes (`accepted`, `unique_defects_by_severity`, `regressions`, `first_pass`, `rework_count`, `human_interventions`). Tradeoff frontier & selectable preference/budget profiles (`balanced`, `strict-quality`, `budget-capped`, custom). |
 | **Reflection Proposal Record (`hoa.proposal.v1`)** | Shared between `src/hoa_cli/mirror/` / `src/hoa_cli/reflex/` (producers) and `src/hoa_cli/personal/` (validator/consumer) | Exact JSON object schema pinned in Section 3.1 below plus closed bounded preference grammar (`src/hoa_cli/personal/rules.py`) for actionable proposals (`mirror propose`) and non-adoptable `pending_suggestions` for free-text advisory proposals (`mirror compare`, `reflex distill`). Unverified prose never enters active executable instructions; `weakens_gate: false` is mandatory. |
 | **Evidence & Incident Identity** | `src/hoa_cli/rubrics/` + `src/hoa_cli/history/` | Deterministic `incident_id` (normalized mechanism + rule/target + error signature hash), `origin_fingerprint`, single-key `locator`, `evidence_hash`. Shared `decisions.jsonl` feedback schema (`accepted`, `rejected`, `done`, `deferred`, `rolled_back`). Bridge from `hoa mine` signals to `hoa-retro` Retrieval Bundle format. |
 | **Decision Engine & Packs** | `src/hoa_cli/decisions/` (`hoa decide pack`, `cascade`, `export-outcomes`) + `src/hoa_cli/data/decision_packs/` | 6 evaluated Decision Packs with typed questions (`predicate`, `choice`, `score`), hard negatives, calibration profiles, explicit abstention, bounded suggestions, SQLite WAL / structured cache + prompt-cache/usage accounting, adaptive Tier-1 -> Tier-2 cascade vs dual-run shadow comparison, sampled negative audit stream. |
-| **Product Experiences** | `src/hoa_cli/personal/`, `src/hoa_cli/mirror/`, `src/hoa_cli/reflex/`, `src/hoa_cli/rubrics/` (`hoa personal`, `hoa mirror`, `hoa reflex`, `hoa hillclimb`, `hoa mine`) | Composable CLI experiences over shared evidence/decision contracts: Setup (`personal init`), Reflect (`mirror profile`, `compare`, `propose`, folded attention triage), Learn/Evolve (`personal learn`, `evolve`), On-Demand Reflex (`reflex retrieve`, `distill`, `sentinel`), Discover/Time Machine/Autonomy (`hillclimb discover`, `replay`, `autonomy`). |
-| **Standalone Verification & Reproducible Evals** | `.harness/shared/challenge.py`, `skills/gdd/gdd/scripts/nonconvergence.py`, `evals/` (`three_way_eval.py`, `ablation_eval.py`, `challenge_eval.py`, `next_change_eval.py`) | Standalone Challenge engine comparing old/new tests on identical HEAD production code under isolated pytest config (`PRESERVED` / `WEAKENED` / `INCONCLUSIVE_CONTRACT_CHANGE` / `INVALID_ORACLE`), GDD 2.0 dirty-tree-bound nonconvergence premise reopen without bypassing hard gates, and reproducible three-way / ablation / next-change / reverse-align evaluation harnesses. |
+| **Product Experiences** | `src/hoa_cli/personal/`, `src/hoa_cli/mirror/`, `src/hoa_cli/reflex/`, `src/hoa_cli/rubrics/` (`hoa personal`, `hoa mirror`, `hoa reflex`, `hoa hillclimb`, `hoa mine`) | Composable CLI experiences over shared evidence/decision contracts: Setup (`personal init`), Reflect (`mirror profile`, `compare`, `propose`, folded attention triage), Learn/Evolve (`personal learn`, `evolve`), On-Demand Reflex (`reflex retrieve`, `distill`, `sentinel`), Discover/Time Machine/Autonomy (`hillclimb discover`, `replay`, `autonomy`). See [Learn journal retrieval](#32-learn-journal-retrieval). |
+| **Standalone Verification & Reproducible Evals** | `.harness/shared/challenge.py`, `skills/gdd/gdd/scripts/nonconvergence.py`, `evals/` (`three_way_eval.py`, `ablation_eval.py`, `challenge_eval.py`, `next_change_eval.py`) | [Local Challenge and independent scoring](#33-local-challenge-and-independent-scoring), GDD 2.0 dirty-tree-bound nonconvergence premise reopen without bypassing hard gates, and reproducible three-way / ablation / next-change / reverse-align evaluation harnesses. |
 
 ### 3.1 Canonical `hoa.proposal.v1` JSON Schema
 
@@ -143,6 +143,39 @@ propose` (Goal `0001`) MUST be a UTF-8 JSON object with these exact required key
 - Both Goal `0001` and Goal `0002` must include an automated contract test validating conformance
   against a canonical `hoa.proposal.v1` JSON fixture matching this exact schema.
 
+### 3.2 Learn Journal Retrieval
+
+`hoa personal learn` records preference decisions in the store's append-only `decisions.jsonl`.
+Pass the same store directory or the `decisions.jsonl` file to `hoa reflex retrieve --prefs-store`.
+Reflex reads the journal without modifying it. It uses preference values as candidate hints only
+when Learn's replay marks them active and unexpired, honoring adoption, rejection, revocation,
+rollback, and expiry without maintaining a separate copy of the state. Legacy Reflex JSON files
+with `preferences` and/or `incidents` arrays are still supported.
+
+Both inputs use the same four scope fields: `repo`, `path`, `stack`, and `workflow`, supplied to
+retrieval as `--repo`, `--path`, `--stack`, and `--workflow`. A set `repo`, `stack`, or `workflow`
+must match exactly. A set `path` matches the same path or a descendant by case-sensitive anchor
+and component comparison, not by string prefix. POSIX and Windows drive paths are supported;
+either slash is accepted, and `..` components are rejected. Omitting a request field never matches
+a candidate that constrains that field.
+
+### 3.3 Local Challenge and Independent Scoring
+
+The [standalone Challenge engine](../.harness/shared/challenge.py) (`hoa harness challenge`)
+compares old and new tests on identical head production code under isolated pytest configuration.
+Its `--trial-manifest` mode replays pinned base/head commits for feasibility against supplied local
+`--trial-checkout` roots. It never fetches missing commits automatically. Executed cases can report
+`WEAKENED`, `PRESERVED`, `INVALID_ORACLE`, `INVALID_FAULT`, or `INCONCLUSIVE_CONTRACT_CHANGE`;
+missing checkouts or pins report `UNAVAILABLE_EXTERNAL`. These receipts do not attest public
+provenance and are not merge verdicts.
+
+The offline scorer [`evals/challenge_eval.py`](../evals/challenge_eval.py) (`score_challenge`)
+accepts `measured_public_pinned` evidence, not local feasibility receipts as-is. It requires
+distinct category reviewer and result assessor attribution. A frozen provenance manifest and its
+independently trusted SHA-256 bind the receipts, including that attribution, to verified public
+repository and change pins. The scorer does not fetch or verify publication itself, and its
+results do not authorize blocking or merging a change.
+
 ## 4. Goal Series Map & Dependency Order
 
 | Goal | Title | Prerequisite | Status | Sizing |
@@ -154,12 +187,13 @@ propose` (Goal `0001`) MUST be a UTF-8 JSON object with these exact required key
 | `0005` | On-Demand Reflex Abstention Selection, Failure Distillation & Sentinel Guard | `0001`, `0003`, `0004` | `done` (PR #270, `60e1525`) | `cohesive` |
 | `0006` | Evaluated Decision Packs, Adaptive Cascade vs Dual-Run Shadow & Cost Attribution | `0002`, `0003` | `done` (PR #268, `932d8ab`) | `cohesive` |
 | `0007` | Discover Residuals, Temporal-Group Split, Time Machine Replay & Autonomy Caps | `0004`, `0005`, `0006` | `done` (PR #269, `3d5810c`) | `cohesive` |
-| `0008` | Standalone Challenge Engine & GDD 2.0 Verification / Nonconvergence Loop | `0003` | `in_progress` (PR #267) | `cohesive` |
+| `0008` | Standalone Challenge Engine & GDD 2.0 Verification / Nonconvergence Loop | `0003` | `done` (PR #267, `1a9a2f1`) | `cohesive` |
 | `0009` | Reproducible Three-Way Eval, Ablation, Challenge Real-Trial Scorer & Next-Change Maintainability | `0002`, `0007` | `done` (PR #271, `2770e13`) | `cohesive` |
-| `0010` | Final Architecture Improvements & Code Simplification Campaign (`gdd-consolidate` + `ce-simplify-code`) | `0001`–`0009` | `queued` (requires human checkpoint) | `cohesive` |
+| `0010` | Final Architecture Improvements & Code Simplification Campaign (`gdd-consolidate` + `ce-simplify-code`) | `0001`–`0009` | `done` (PR #274, `83c1b03`; PR #275, `80557a1`; Learn↔Reflex integration and docs seal) | `cohesive` |
 
-Goals `0001`–`0007` and `0009` are merged on `main`; Goal `0008` (PR #267) is the final remaining
-feature goal before Goal `0010` runs its human-steered architecture consolidation checkpoint.
+Goals `0001`–`0010` are complete. The [goal index](goals/README.md) records the completion
+evidence; the [architecture debt table](../TODO.md#architecture-debt-goal-0010-consolidation)
+records what the consolidation resolved and what it retained.
 
 ## 5. Integration & Quality Gates
 

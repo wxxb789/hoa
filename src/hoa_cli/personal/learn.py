@@ -9,8 +9,9 @@ import json
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 
-from ..io import advisory_file_lock, atomic_write_bytes
+from ..io import advisory_file_lock, atomic_write_bytes, loads_strict_json
 
+JOURNAL_NAME = "decisions.jsonl"
 _RANK = {"global": 0, "repo": 1, "path": 2, "stack": 2, "workflow": 3}
 SCOPES = tuple(_RANK)
 _SCOPE_CONDITIONS = {
@@ -352,21 +353,28 @@ def _event(preference: Preference, action: str, when: datetime, reason: str) -> 
 class LearnStore:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.journal = path / "decisions.jsonl"
+        self.journal = path / JOURNAL_NAME
 
-    def _read(self) -> tuple[bytes, dict[str, _State]]:
+    def _read(self, *, required: bool = False) -> tuple[bytes, dict[str, _State]]:
         if self.journal.is_symlink():
             raise ValueError(f"store journal must not be a symlink: {self.journal}")
         try:
             data = self.journal.read_bytes()
-        except FileNotFoundError:
-            return b"", {}
+        except OSError as exc:
+            if required:
+                raise ValueError(
+                    f"cannot read Learn journal {self.journal}: {exc}"
+                ) from exc
+            if isinstance(exc, FileNotFoundError):
+                return b"", {}
+            raise
+        decode = loads_strict_json if required else json.loads
         states: dict[str, _State] = {}
         for line_num, line in enumerate(data.split(b"\n"), 1):
             if not line.strip():
                 continue
             try:
-                event = json.loads(line.decode("utf-8"))
+                event = decode(line.decode("utf-8"))
                 if not isinstance(event, dict):
                     raise ValueError("expected a JSON object")
                 if "learn" not in event:
@@ -384,7 +392,13 @@ class LearnStore:
                     state = states[id]
                     state.next_status(action, when)
                     state.apply(action)
-            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                OverflowError,
+                RecursionError,
+            ) as exc:
                 raise ValueError(f"{self.journal}:{line_num}: {exc}") from exc
         return data, states
 
@@ -481,6 +495,18 @@ class LearnStore:
                 [state for state, status in positions if status == "active"]
             ),
         }
+
+    def active_preferences(self) -> list[Preference]:
+        """Project an existing Learn journal for a read-only consumer."""
+        _, states = self._read(required=True)
+        if not states:
+            raise ValueError(f"Learn journal {self.journal} contains no Learn events")
+        now = datetime.now(UTC)
+        return [
+            state.preference
+            for state in states.values()
+            if state.status_at(now) == "active"
+        ]
 
     def resolve(self, context: Context, key: str | None) -> dict:
         _, states = self._read()

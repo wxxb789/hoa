@@ -2,9 +2,10 @@
 
 The JSON store has ``preferences`` and/or ``incidents`` arrays. Each row has an
 ``id`` and ``text``, optional ``terms`` and ``hard_negatives`` string arrays,
-and optional ``scope`` with exact ``repo``/``workflow`` and component-prefix
-``path``. Paths use either slash and reject parent traversal. Missing request
-scope cannot match a scoped row. Provided terms replace text as lexical cues.
+and optional ``scope`` with exact ``repo``/``stack``/``workflow`` and component-prefix
+``path``. POSIX and Windows paths use either slash and reject parent traversal.
+Missing request scope cannot match a scoped row. Provided terms replace text as
+lexical cues.
 Rows default to eligible; a supplied ``status`` must be ``active`` or
 ``adopted`` to select, and ``active: false`` or ``adopted: false`` excludes a row.
 ``expires_at`` accepts ISO dates (midnight UTC) or datetimes (naive means UTC).
@@ -12,6 +13,9 @@ Rows default to eligible; a supplied ``status`` must be ``active`` or
 eligible row of the same kind in scope withholds both rows. Incidents also
 require ``verified: true`` and a non-blank ``evidence_ref``; the ref is reported
 for selected incidents but never loaded.
+
+A Learn store directory or its ``decisions.jsonl`` supplies only the active
+preferences from Learn's journal projection. Their values supply the hints.
 
 Automatic ranking requires an exact whole package name or authored cue, two
 distinct shared domain words, or a single domain word when neither side has any
@@ -59,13 +63,12 @@ Use ``--exclude-skill`` with a positive query for exclusions outside this gramma
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Literal
 
 import yaml
@@ -77,6 +80,7 @@ from ..personal.graph import (
     STOP_WORDS,
     host_skill_dirs,
 )
+from ..personal.learn import Context, Preference
 from ..personal.skillfile import (
     read_openai_policy,
     read_text_file,
@@ -84,6 +88,7 @@ from ..personal.skillfile import (
     split_frontmatter,
 )
 from . import DEFAULT_MAX_TOKENS
+from .prefs_store import read_store
 
 _WORDS = re.compile(r"[^\W_]+")
 _NEGATED_MODALS = {
@@ -141,7 +146,7 @@ _SKILL_NEGATION = re.compile(
 )
 _SENTENCE = re.compile(r"[.!?;\n]+")
 _QUOTED_CUE = re.compile(r'(["`])([^"`\n]+)\1')
-_SCOPE_FIELDS = ("repo", "path", "workflow")
+_SCOPE_FIELDS = ("repo", "path", "stack", "workflow")
 _KINDS = ("skill", "preference", "incident")
 _ABSTENTION_ORDER = (
     "ambiguous",
@@ -150,7 +155,6 @@ _ABSTENTION_ORDER = (
     "negated",
     "low_evidence",
 )
-_Scope = dict[str, str | PurePosixPath]
 
 
 @dataclass(frozen=True)
@@ -409,39 +413,32 @@ def _string_list(value: object, label: str) -> tuple[str, ...]:
     return tuple(_string(item, label).strip() for item in value)
 
 
-def _scope_path(value: str, label: str) -> PurePosixPath:
-    path = PurePosixPath(value.replace("\\", "/"))
-    if ".." in path.parts:
-        raise ValueError(f"{label}: parent traversal is not a valid scope component")
-    return path
-
-
-def _scope(value: object, label: str) -> _Scope:
+def _scope(value: object, label: str) -> Context:
     if not isinstance(value, dict) or value.keys() - set(_SCOPE_FIELDS):
         raise ValueError(
-            f"{label}: expected an object with only repo, path, and workflow fields"
+            f"{label}: expected an object with only {', '.join(_SCOPE_FIELDS)} fields"
         )
-    result: _Scope = {}
-    for key, raw in value.items():
-        field = f"{label}.{key}"
-        text = _string(raw, field).strip()
-        result[key] = _scope_path(text, field) if key == "path" else text
-    return result
+    fields: dict[str, str | None] = dict.fromkeys(_SCOPE_FIELDS)
+    for field, raw in value.items():
+        if raw is not None:
+            fields[field] = _string(raw, f"{label}.{field}").strip()
+    return _parse_scope(fields, label)
 
 
-def _specificity(scope: _Scope, request_scope: _Scope) -> int | None:
-    specificity = len(scope)
-    for key, expected in scope.items():
-        actual = request_scope.get(key)
-        if isinstance(expected, PurePosixPath):
-            if not isinstance(actual, PurePosixPath) or not actual.is_relative_to(
-                expected
-            ):
-                return None
-            specificity += len(expected.parts)
-        elif actual != expected:
-            return None
-    return specificity
+def _parse_scope(fields: dict[str, str | None], label: str) -> Context:
+    try:
+        return Context.parse(**fields)
+    except ValueError as exc:
+        raise ValueError(f"{label}: {exc}") from exc
+
+
+def _specificity(scope: Context, request_scope: Context) -> int | None:
+    if not scope.matches(request_scope):
+        return None
+    return sum(
+        value is not None
+        for value in (scope.repo, scope.path, scope.stack, scope.workflow)
+    ) + (len(scope.path.parts) if scope.path is not None else 0)
 
 
 def _flag(row: dict, key: str, label: str) -> bool | None:
@@ -463,17 +460,23 @@ def _expired(value: object, now: datetime, label: str) -> bool:
     return expiry <= now
 
 
-def _store_candidates(source: Path, request_scope: _Scope) -> Iterator[_Candidate]:
-    try:
-        store = json.loads(source.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise ValueError(
-            f"prefs_store {source}: cannot read UTF-8 JSON ({error})"
-        ) from error
-    if not isinstance(store, dict) or not (store.keys() & {"preferences", "incidents"}):
-        raise ValueError(
-            f"prefs_store {source}: expected an object with preferences or incidents arrays"
-        )
+def _store_candidates(
+    store: dict | list[Preference], request_scope: Context
+) -> Iterator[_Candidate]:
+    if isinstance(store, list):
+        for preference in store:
+            if (
+                specificity := _specificity(preference.context, request_scope)
+            ) is not None:
+                yield _Candidate(
+                    "preference",
+                    preference.id,
+                    preference.value,
+                    _keywords(_words(preference.value)),
+                    (),
+                    specificity,
+                )
+        return
     now = datetime.now(timezone.utc)
     for key, kind in (("preferences", "preference"), ("incidents", "incident")):
         rows = store.get(key, [])
@@ -800,6 +803,7 @@ def retrieve(
     query: str,
     repo: str | None = None,
     path: str | None = None,
+    stack: str | None = None,
     workflow: str | None = None,
     skills_dir: Path | None = None,
     prefs_store: Path | None = None,
@@ -813,13 +817,12 @@ def retrieve(
     if type(max_tokens) is not int or max_tokens < 0:
         raise ValueError("max_tokens: expected a non-negative integer")
     budget = min(max_tokens, DEFAULT_MAX_TOKENS)
-    request_scope = _scope(
-        {
-            key: value
-            for key, value in zip(_SCOPE_FIELDS, (repo, path, workflow), strict=True)
-            if value is not None
-        },
-        "request scope",
+    store = read_store(prefs_store) if prefs_store is not None else None
+    selectors = dict(zip(_SCOPE_FIELDS, (repo, path, stack, workflow), strict=True))
+    request_scope = (
+        _parse_scope(selectors, "request scope")
+        if isinstance(store, list)
+        else _scope(selectors, "request scope")
     )
     if not isinstance(exclude_skills, Sequence) or isinstance(exclude_skills, str):
         raise ValueError("exclude_skills: expected a sequence of skill names")
@@ -852,9 +855,7 @@ def retrieve(
             return _report([candidate], set(), "explicit_skill", budget)
 
     candidates = (
-        list(_store_candidates(prefs_store, request_scope))
-        if prefs_store is not None
-        else []
+        list(_store_candidates(store, request_scope)) if store is not None else []
     )
     skills: Iterator[tuple[_Candidate, bool]] | list[tuple[_Candidate, bool]] = (
         _skill_candidates(directories, manual=explicit is not None)

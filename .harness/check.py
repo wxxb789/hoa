@@ -96,6 +96,7 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     "evals/ablation_eval.py",
     "evals/challenge_eval.py",
     "tests/hoa_cli/test_history_agy.py",
+    "tests/hoa_cli/test_learn_reflex_interop.py",
 )
 GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "skills/gdd/gdd/scripts/tests/test_agent_run.py",
