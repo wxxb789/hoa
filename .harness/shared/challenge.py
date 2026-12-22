@@ -89,6 +89,10 @@ class Incomparable(Refusal):
     """The selected oracle cannot run under the isolated contract."""
 
 
+class AmbiguousPytestOption(Incomparable):
+    """An unrecognized option might consume the following selector."""
+
+
 def _git_env():
     return {**{k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")},
             "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
@@ -285,19 +289,21 @@ def _guard_imports(tree, head, test_paths, changed):
                 pending.append((path, overlay))
 
 
-def _pytest_selectors(args):
-    """Yield selectors without loading pytest plugins or repository config."""
+def _pytest_arguments(argv):
+    """Yield (option, value) for exclusions and (None, value) for selectors."""
+    args = argv[3:]
     if any(arg.startswith("@") for arg in args):
         raise Incomparable("pytest argument files are outside the isolated contract; pass explicit arguments")
+    ambiguity = None
     i = 0
     while i < len(args):
         arg = args[i]
         i += 1
         if arg == "--":
-            yield from args[i:]
-            return
+            yield from ((None, selector) for selector in args[i:])
+            break
         if not arg.startswith("-") or arg == "-":
-            yield arg
+            yield None, arg
             continue
         detached = i < len(args) and (not args[i].startswith("-") or args[i] == "-")
         if arg.startswith("--"):
@@ -320,28 +326,33 @@ def _pytest_selectors(args):
         if option in PYTEST_CONTRACT_OPTIONS:
             raise Incomparable(f"pytest option {option} is outside the isolated contract")
         if option not in PYTEST_REQUIRED_VALUES and option not in PYTEST_OPTIONAL_VALUES:
-            if detached and not equals and option not in PYTEST_FLAGS:
-                raise Incomparable(f"ambiguous pytest option {arg!r} before {args[i]!r}; "
-                                   "use --option=value for plugin values or put selectors after --")
+            if ambiguity is None and detached and not equals and option not in PYTEST_FLAGS:
+                ambiguity = (f"ambiguous pytest option {arg!r} before {args[i]!r}; "
+                             "use --option=value for plugin values or put selectors after --")
             continue
         value = attached if equals else args[i] if detached else None
         if option == "-p" and value and value.strip() == f"no:{PYTEST_PROBE_NAME}":
             raise Incomparable("pytest cannot disable the Challenge evidence plugin")
         if option in {"--junitxml", "--junit-xml"} and value != "{junit}":
             raise Incomparable("pytest JUnit output must use {junit}")
+        if value is not None and option in {"--ignore", "--ignore-glob"}:
+            yield option, value
         if not equals and detached:
             i += 1
+    if ambiguity is not None:
+        raise AmbiguousPytestOption(ambiguity, argv)
+
+
+def _pytest_ignored(path, ignores, globs):
+    # Pytest checks both the file and each directory encountered during discovery.
+    return any(candidate in ignores or any(fnmatch.fnmatch(str(candidate), pattern) for pattern in globs)
+               for candidate in (path, *path.parents))
 
 
 def _command_paths(argv, all_paths):
-    """Resolve repository-owned runner entry points and explicit pytest selectors."""
+    """Resolve repository-owned entry points for a non-pytest command."""
     paths = set()
-    if is_pytest(argv):
-        for arg in _pytest_selectors(argv[3:]):
-            path = PurePosixPath(Path(arg.split("::", 1)[0]).as_posix())
-            if path in all_paths:
-                paths.add(path)
-    elif len(argv) > 2 and argv[1] == "-m":
+    if len(argv) > 2 and argv[1] == "-m":
         path = PurePosixPath(*argv[2].split("."))
         if not path.name:
             raise Refusal("test command has no Python module name")
@@ -362,10 +373,40 @@ def _test_layout(baseline, head, old_cmd, new_cmd, oracle_files):
     if unknown := set(oracle_files) - all_paths:
         raise Refusal(f"oracle path is not tracked at base or head: {min(unknown)}")
     configs = {path for path in all_paths if path.name.casefold() in PYTEST_CONFIGS}
-    explicit = set(oracle_files) | _command_paths(old_cmd, all_paths) | _command_paths(new_cmd, all_paths)
+    explicit = set(oracle_files)
+    scopes = []
+    for command in (old_cmd, new_cmd):
+        selectors, ignores, globs = set(), set(), []
+        if is_pytest(command):
+            for option, value in _pytest_arguments(command):
+                if option == "--ignore":
+                    ignores.add(Path(value))
+                elif option == "--ignore-glob":
+                    globs.append(str(Path(value)))
+                else:
+                    selectors.add(Path(value.split("::", 1)[0]))
+            for path in sorted(selectors):
+                if _pytest_ignored(path, ignores, globs):
+                    raise Incomparable(f"pytest explicitly selects an ignored path: {path.as_posix()}")
+            explicit.update({PurePosixPath(path.as_posix()) for path in selectors} & all_paths)
+        else:
+            explicit.update(_command_paths(command, all_paths))
+        scopes.append((selectors, ignores, globs))
     if selected := explicit & configs:
         raise Incomparable(f"repository pytest configuration is not part of the test overlay: {min(selected)}")
     overlay = {path for path in all_paths - configs if _is_test(path)} | explicit
+    if any(ignores or globs for _, ignores, globs in scopes):
+        for path in sorted(overlay):
+            candidate = Path(path)
+            excluded = [_pytest_ignored(candidate, ignores, globs) for _, ignores, globs in scopes]
+            if not any(excluded):
+                continue
+            # Collection ignores do not prevent pytest from loading conftest as a plugin.
+            if path in explicit or path.name.casefold() == "conftest.py" or any(not ignored and (not selectors or any(
+                candidate.is_relative_to(selector) for selector in selectors
+            )) for (selectors, _, _), ignored in zip(scopes, excluded)):
+                raise Incomparable(f"ignored path has a conflicting test overlay role: {path}")
+            overlay.remove(path)
     return overlay, overlay | configs
 
 
@@ -413,15 +454,24 @@ def _command(command):
 
 def _guard_commands(root, *commands):
     for argv in commands:
-        pytest = is_pytest(argv)
+        pytest = options = is_pytest(argv)
         for index, token in enumerate(argv):
             # The trusted interpreter may be installed in the caller's virtualenv.
             if index == 0 and token == sys.executable:
                 continue
             if re.search(r"(?<![\w.-])\.\.[\\/]", token):
                 raise Refusal("test command uses parent path traversal; use a cell-relative path")
+            if token == "--":
+                options = False
+            glob_start = None
+            if options and token.startswith("--ignore-glob="):
+                glob_start = len("--ignore-glob=")
+            elif options and index and argv[index - 1] == "--ignore-glob" and not token.startswith("-"):
+                glob_start = 0
             # Include assignment values, selectors, path lists and attached short-option values.
             for match in re.finditer(r"(?<!\w)[A-Za-z]:|(?:(?<![\w./\\-])|(?<=^-\w))[\\/]", token):
+                if glob_start is not None and match.start() > glob_start and match[0] in {"/", "\\"}:
+                    continue  # A relative glob can contain separators after wildcard components.
                 suffix = token[match.start():].split("::", 1)[0]
                 prefix = suffix[:2] if PureWindowsPath(suffix).drive.endswith(":") else ""
                 fragment = prefix + re.split(r"[=:;,\"'<>|@()\[\]{}?*]", suffix[len(prefix):], maxsplit=1)[0]
@@ -636,7 +686,19 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
     base = _tree(repo, receipt["base_sha"])
     head = _tree(repo, receipt["head_sha"])
     _guard_commands(repo, old_cmd, new_cmd)
-    test_paths, protected = _test_layout(base, head, old_cmd, new_cmd, oracle_files)
+    try:
+        test_paths, protected = _test_layout(base, head, old_cmd, new_cmd, oracle_files)
+    except AmbiguousPytestOption as error:
+        reason, command = error.args
+        old = command is old_cmd
+        seed = scratch / "parse"
+        _materialize(repo, base if old else head, seed)
+        _check_links(seed)
+        observation, _ = run_cell(scratch, seed, command, timeout, [], parse_only=True)
+        if observation["returncode"] == 0 or observation["status"] == "CONTRACT_ERROR":
+            return "INCONCLUSIVE_CONTRACT_CHANGE", reason
+        receipt["cells"]["base_old" if old else "clean_new"] = observation
+        return "INVALID_ORACLE", "pytest failed before it could resolve ambiguous options"
     base_tree = scratch / "base"
     _materialize(repo, base, base_tree)
     _check_links(base_tree)
@@ -650,6 +712,8 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
     new, new_tests = run_cell(scratch, new_tree, new_cmd, timeout, test_files)
     base_old, base_tests = run_cell(scratch, base_tree, old_cmd, timeout, test_files)
     cells.update(clean_old=old, clean_new=new, base_old=base_old)
+    if any(cell["status"] == "RUNNER_ERROR" for cell in cells.values()):
+        return "INVALID_ORACLE", "a clean cell failed to run its verifier"
     if any(cell["status"] in {"NO_TESTS", "CONTRACT_ERROR"} for cell in cells.values()):
         return "INCONCLUSIVE_CONTRACT_CHANGE", "a clean cell has no executed tests or violates the isolated test contract"
     if base_old["status"] != "PASS":
@@ -682,10 +746,11 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
                      "fault_old": old, "fault_new": new}
             receipt["faults"].append(trial)
             old_status, new_status = old["status"], new["status"]
-            if {old_status, new_status} & {"NO_TESTS", "CONTRACT_ERROR"}:
+            statuses = {old_status, new_status}
+            if "RUNNER_ERROR" not in statuses and statuses & {"NO_TESTS", "CONTRACT_ERROR"}:
                 cells.update(fault_old=old, fault_new=new)
                 return "INCONCLUSIVE_CONTRACT_CHANGE", "a fault cell has no executed tests or violates the isolated test contract"
-            if {old_status, new_status} - {"PASS", "ASSERTION_FAILURE"}:
+            if statuses - {"PASS", "ASSERTION_FAILURE"}:
                 invalid = trial
                 continue
             if (not _same_tests(old_evidence, old_tests, old_status == "PASS")

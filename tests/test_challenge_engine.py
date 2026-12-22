@@ -66,12 +66,12 @@ def commit(repo, message):
     return git(repo, "rev-parse", "HEAD")
 
 
-def patch_text(before, after):
+def patch_text(before, after, path="subject.py"):
     return "".join(unified_diff(
         before.splitlines(keepends=True),
         after.splitlines(keepends=True),
-        "a/subject.py",
-        "b/subject.py",
+        f"a/{path}",
+        f"b/{path}",
     ))
 
 
@@ -265,6 +265,73 @@ def test_nested_pytest_patterns_cannot_overlay_ignored_production(tmp_path, chal
     }
 
 
+@pytest.mark.parametrize("exclusions", [
+    pytest.param(["--ignore", "src/network/speed_test.py"], id="ignore-file"),
+    pytest.param(["--ignore=src/network/speed_test.py"], id="ignore-file-attached"),
+    pytest.param(["--ignore", "src/network/"], id="ignore-directory"),
+    pytest.param(["--ignore-glob", "src/network/*_test.py"], id="ignore-glob"),
+    pytest.param(["--ignore-glob=**/speed_test.py"], id="ignore-glob-attached"),
+    pytest.param(["--ignore", "unused", "--ignore-glob=src/*", "--ignore-glob", "unused/*"], id="repeatable"),
+])
+def test_pytest_exclusions_keep_test_named_production_at_head(tmp_path, challenge, exclusions):
+    repo = tmp_path / "source"
+    init(repo)
+    name = "src/network/speed_test.py"
+    oracle = OLD_ORACLE.replace("from subject", "from network.speed_test") + (
+        "\ndef test_implementation():\n"
+        "    from pathlib import Path\n"
+        "    from network.speed_test import IMPLEMENTATION\n"
+        "    assert IMPLEMENTATION == Path('implementation.txt').read_text().strip()\n"
+    )
+    write(repo, "tests/test_cap.py", oracle)
+    write(repo, name, BEFORE + "IMPLEMENTATION = 'base'\n")
+    write(repo, "implementation.txt", "base\n")
+    base = commit(repo, "baseline tests import excluded production")
+    clean = CLEAN + "IMPLEMENTATION = 'head'\n"
+    write(repo, name, clean)
+    write(repo, "implementation.txt", "head\n")
+    head = commit(repo, "paired HEAD production files")
+
+    command = shlex.join([sys.executable, "-m", "pytest", "-q", *exclusions, "tests"])
+    patch = patch_text(clean, clean.replace("< 4", "< 3"), name)
+    report = challenge.run_challenge(repo, base, head, old_cmd=command, new_cmd=command, fault_patch=patch)
+    assert report["status"] == "PRESERVED", report
+    assert {name: cell["status"] for name, cell in report["cells"].items()} == {
+        "base_old": "PASS", "clean_old": "PASS", "clean_new": "PASS",
+        "fault_old": "ASSERTION_FAILURE", "fault_new": "ASSERTION_FAILURE",
+    }
+
+
+@pytest.mark.parametrize(("exclusions", "old_selector", "new_selector", "oracle_files"), [
+    pytest.param(["--ignore=tests/test_cap.py"], "tests/test_cap.py::test_cap", "tests", (), id="direct-node"),
+    pytest.param(["--ignore-glob=**/test_cap.py"], "tests", "tests/test_cap.py", (), id="other-arm-file"),
+    pytest.param(["--ignore=tests/test_cap.py"], "tests", "tests", (), id="other-arm-discovery"),
+    pytest.param(["--ignore=tests"], "tests", "tests", (), id="direct-directory"),
+    pytest.param(["--ignore=tests/test_cap.py"], ".", "unselected", ("tests/test_cap.py",), id="explicit-oracle"),
+])
+def test_pytest_excluded_oracle_with_conflicting_role_is_inconclusive(
+    tmp_path, challenge, exclusions, old_selector, new_selector, oracle_files,
+):
+    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE)
+    command = [sys.executable, "-m", "pytest", "-q"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=[*command, *exclusions, old_selector],
+                                     new_cmd=[*command, new_selector], oracle_files=oracle_files)
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+    assert "ignored path" in report["reason"]
+    assert not report["cells"] and not report["faults"]
+
+
+def test_pytest_ignored_conftest_has_conflicting_overlay_role(tmp_path, challenge):
+    repo, base, _ = comparison_repo(tmp_path, OLD_ORACLE)
+    write(repo, "tests/conftest.py", "def pytest_collection_modifyitems(items):\n    items.clear()\n")
+    head = commit(repo, "add a conftest plugin that can change collection")
+    command = [sys.executable, "-m", "pytest", "--ignore=tests/conftest.py", "tests"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=command, new_cmd=command)
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+    assert "tests/conftest.py" in report["reason"]
+    assert not report["cells"]
+
+
 def test_pytest_plugin_value_must_not_be_mistaken_for_a_selector(tmp_path, challenge):
     repo = tmp_path / "source"
     init(repo)
@@ -444,14 +511,69 @@ def test_pytest_discovery_without_executed_baseline_tests_is_inconclusive(tmp_pa
     assert report["status"] == "PRESERVED", report
 
 
-def test_fault_that_removes_collection_is_inconclusive(tmp_path, challenge):
+@pytest.mark.parametrize("selector", ["tests/test_cap.py::test_renamed_away", "tests/test_missing.py"])
+def test_missing_pytest_selector_with_empty_collection_is_inconclusive(tmp_path, challenge, selector):
+    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE.replace("test_cap", "test_replacement"))
+    new_cmd = [sys.executable, "-m", "pytest", "-q", selector]
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=new_cmd)
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+    assert report["cells"]["base_old"]["status"] == report["cells"]["clean_old"]["status"] == "PASS"
+    cell = report["cells"]["clean_new"]
+    assert cell["status"] == "NO_TESTS" and cell["returncode"] == 4
+    assert cell["collected"] == cell["executed"] == 0
+    assert selector in cell["reason"]
+    assert not report["faults"]
+
+
+@pytest.mark.parametrize("args", [
+    pytest.param(["tests", "--definitely-not-a-pytest-flag"], id="unknown-flag"),
+    pytest.param(["--bad-flag", "tests"], id="unknown-flag-before-selector"),
+    pytest.param(["tests", "-k", "("], id="invalid-expression"),
+    pytest.param(["tests", "--color=bogus"], id="invalid-option-value"),
+    pytest.param(["tests::test_cap"], id="malformed-selector"),
+])
+def test_pytest_usage_error_is_not_a_missing_selector(tmp_path, challenge, args):
+    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE)
+    new_cmd = [sys.executable, "-m", "pytest", "-q", *args]
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=new_cmd)
+    assert report["status"] == "INVALID_ORACLE", report
+    cell = report["cells"]["clean_new"]
+    assert cell["status"] == "RUNNER_ERROR" and cell["returncode"] == 4
+    assert not report["faults"]
+
+
+@pytest.mark.parametrize("broken_oracle", ["from missing_dependency import check\n", "def broken(:\n"])
+def test_pytest_collection_error_is_not_a_missing_node(tmp_path, challenge, broken_oracle):
+    repo, base, head = comparison_repo(tmp_path, broken_oracle)
+    new_cmd = [sys.executable, "-m", "pytest", "-q", "tests/test_cap.py::test_cap"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=new_cmd)
+    assert report["status"] == "INVALID_ORACLE", report
+    cell = report["cells"]["clean_new"]
+    assert cell["status"] == "RUNNER_ERROR" and cell["returncode"] == 4
+    assert cell["errors"]
+
+
+def test_pytest_runner_error_is_not_hidden_by_a_missing_selector(tmp_path, challenge):
+    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE)
+    command = [sys.executable, "-m", "pytest", "-q"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=[*command, "tests/test_missing.py"],
+                                     new_cmd=[*command, "tests", "--bad-flag"])
+    assert report["status"] == "INVALID_ORACLE", report
+    assert report["cells"]["base_old"]["status"] == "NO_TESTS"
+    assert report["cells"]["clean_new"]["status"] == "RUNNER_ERROR"
+
+
+@pytest.mark.parametrize(("selector", "returncode"), [("tests", 5), ("tests/test_cap.py::test_cap", 4)])
+def test_fault_that_removes_collection_is_inconclusive(tmp_path, challenge, selector, returncode):
     new_oracle = "from subject import under_limit\n\nif under_limit(3):\n    def test_cap():\n        pass\n"
     repo, base, head = comparison_repo(tmp_path, new_oracle)
-    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST,
+    new_cmd = [sys.executable, "-m", "pytest", "-q", selector]
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=new_cmd,
                                      fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
     assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
     assert report["cells"]["fault_old"]["status"] == "ASSERTION_FAILURE"
     assert report["cells"]["fault_new"]["status"] == "NO_TESTS"
+    assert report["cells"]["fault_new"]["returncode"] == returncode
 
 
 @pytest.mark.parametrize("name", ["tracked.txt", "untracked.txt"])

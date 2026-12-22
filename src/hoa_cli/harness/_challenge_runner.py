@@ -46,9 +46,15 @@ executed = []
 assertions = []
 errors = []
 oracle_errors = []
+missing_selectors = []
 root = Path(os.environ["CHALLENGE_TEST_ROOT"])
 ini = Path(os.environ["CHALLENGE_PYTEST_CONFIG"])
 test_files = set(json.loads(ini.with_name("test-files.json").read_text(encoding="utf-8")))
+
+if os.environ.get("CHALLENGE_PYTEST_PARSE_ONLY"):
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_cmdline_main(config):
+        return 0  # Pytest has parsed the command; do not collect or execute tests.
 
 def _inside(path):
     resolved = path.resolve()
@@ -59,6 +65,42 @@ def pytest_pycollect_makemodule(module_path, parent):
     if not _inside(module_path):
         oracle_errors.append("test file is outside the selected revision's test overlay: " + str(module_path))
         raise pytest.UsageError(oracle_errors[-1])
+
+def _node_selector(selector):
+    path, _, node = selector.partition("::")
+    return root / path, node.partition("[")[0]
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_collection(session):
+    try:
+        return (yield)
+    except pytest.UsageError as error:
+        from _pytest.main import resolve_collection_argument
+        # Accept selector diagnostics only from pytest's own resolution code.
+        trace = error.__traceback__
+        while trace.tb_next:
+            trace = trace.tb_next
+        origin = trace.tb_frame.f_code
+        if origin is resolve_collection_argument.__code__:
+            prefix = "file or directory not found: "
+        elif origin is pytest.Session.perform_collect.__code__:
+            prefix = "not found: "
+        else:
+            raise
+        selectors = [message.split("\\n", 1)[0].removeprefix(prefix) for message in error.args]
+        if any(not message.startswith(prefix) for message in error.args):
+            raise
+        if origin is pytest.Session.perform_collect.__code__:
+            # Pytest renders missing nodes with absolute paths and can omit the parameter ID.
+            requested = {_node_selector(arg) for arg in session.config.args if "::" in arg}
+            missing = [_node_selector(arg) for arg in selectors if "::" in arg]
+            if len(missing) == len(selectors) and all(
+                (path, node) in requested and path.is_relative_to(root) for path, node in missing
+            ):
+                missing_selectors.extend(f"{path.relative_to(root).as_posix()}::{node}" for path, node in missing)
+        elif all(selector in session.config.args for selector in selectors):
+            missing_selectors.extend(selectors)
+        raise
 
 def pytest_collection_finish(session):
     collected.extend(item.nodeid for item in session.items)
@@ -106,7 +148,7 @@ def pytest_load_initial_conftests(early_config):
 def _save():
     Path(os.environ["CHALLENGE_PYTEST_REPORT"]).write_text(json.dumps({
         "collected": collected, "executed": executed, "assertions": assertions, "errors": errors,
-        "oracle_errors": oracle_errors,
+        "oracle_errors": oracle_errors, "missing_selectors": missing_selectors,
     }), encoding="utf-8")
 '''
 
@@ -197,7 +239,7 @@ def _kill(process, env):
             pass
 
 
-def run_cell(scratch, seed, command, timeout, test_files, fault=None):
+def run_cell(scratch, seed, command, timeout, test_files, fault=None, *, parse_only=False):
     observation = {"status": "RUNNER_ERROR", "collected": 0, "executed": 0, "returncode": None, "output": ""}
     with tempfile.TemporaryDirectory(prefix="cell-", dir=scratch) as temp:
         area = Path(temp).resolve()
@@ -224,6 +266,8 @@ def run_cell(scratch, seed, command, timeout, test_files, fault=None):
         if isolated:
             argv[1:1] = ["-S", "-P"]
         env = _environment(home, tree, support, report, isolated)
+        if parse_only:
+            env["CHALLENGE_PYTEST_PARSE_ONLY"] = "1"
         output = area / "output.log"
         try:
             with output.open("wb") as stream, gdd_process.popen(
@@ -262,7 +306,13 @@ def run_cell(scratch, seed, command, timeout, test_files, fault=None):
             observation["reason"] = str(error)
             return observation, ([], [])
         observation.update(collected=len(collected), executed=len(executed), assertions=len(assertions))
-        if errors and returncode:
+        if using_pytest and returncode == 4:
+            if not (collected or executed or assertions or errors) and evidence["missing_selectors"]:
+                observation.update(status="NO_TESTS", reason="pytest selectors not found: "
+                                   + ", ".join(evidence["missing_selectors"]))
+            else:
+                observation.update(reason="pytest usage error", errors=errors[:10])
+        elif errors and returncode:
             observation.update(status="TEST_ERROR", errors=errors[:10])
         elif not errors and not executed and (not returncode or using_pytest and returncode == 5):
             observation["status"] = "NO_TESTS"
