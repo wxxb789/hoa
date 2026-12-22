@@ -619,41 +619,86 @@ def _cycle_findings(
         for edge in edges:
             if edge.target_name in adjacency:
                 adjacency[skill].add(edge.target_name)
-    cycles: dict[tuple[str, ...], str] = {}
-    visiting: list[str] = []
-    visited_global: set[str] = set()
+    # Tarjan SCCs ensure shared third-party nodes cannot prune away a mixed
+    # cycle that passes through an HOA-managed node.
+    index_counter = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    sccs: list[list[str]] = []
 
-    def dfs(node: str, visited_here: set[str]) -> None:
-        visiting.append(node)
-        visited_here.add(node)
+    def strongconnect(node: str) -> None:
+        nonlocal index_counter
+        indices[node] = index_counter
+        lowlink[node] = index_counter
+        index_counter += 1
+        stack.append(node)
+        on_stack.add(node)
         for nxt in sorted(adjacency.get(node, ())):
-            if nxt in visited_here:
-                start = visiting.index(nxt)
-                core = visiting[start:]
-                if managed_names is not None and not any(
-                    member in managed_names for member in core
-                ):
-                    continue
-                rotations = [tuple(core[i:] + core[:i]) for i in range(len(core))]
-                canonical = min(rotations)
-                if canonical not in cycles:
-                    cycle = list(canonical) + [canonical[0]]
-                    locations = "; ".join(
-                        f"{name}: {skill_md_by_name[name].as_posix()}"
-                        for name in canonical
-                    )
-                    cycles[canonical] = (
-                        "reference cycle: " + " -> ".join(cycle) + f" ({locations})"
-                    )
-            elif nxt not in visited_global:
-                dfs(nxt, visited_here)
-        visiting.pop()
-        visited_here.remove(node)
-        visited_global.add(node)
+            if nxt not in indices:
+                strongconnect(nxt)
+                lowlink[node] = min(lowlink[node], lowlink[nxt])
+            elif nxt in on_stack:
+                lowlink[node] = min(lowlink[node], indices[nxt])
+        if lowlink[node] == indices[node]:
+            component: list[str] = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            sccs.append(component)
 
     for name in sorted(adjacency):
-        if name not in visited_global:
-            dfs(name, set())
+        if name not in indices:
+            strongconnect(name)
+
+    cycles: dict[tuple[str, ...], str] = {}
+    for component in sccs:
+        members = set(component)
+        if len(members) == 1:
+            only = component[0]
+            if only not in adjacency.get(only, ()):
+                continue
+        if managed_names is not None and not (members & managed_names):
+            continue
+        # Extract a concrete shortest simple cycle rooted at the lexicographically
+        # first managed node in the SCC (or first node if unscoped).
+        seeds = (
+            sorted(members & managed_names)
+            if managed_names is not None
+            else sorted(members)
+        )
+        start = seeds[0]
+        queue: list[list[str]] = [[start]]
+        seen_in_bfs: set[str] = set()
+        found: list[str] | None = None
+        while queue and found is None:
+            path = queue.pop(0)
+            tail = path[-1]
+            for nxt in sorted(adjacency.get(tail, ())):
+                if nxt not in members:
+                    continue
+                if nxt == start:
+                    found = path
+                    break
+                if nxt not in seen_in_bfs:
+                    seen_in_bfs.add(nxt)
+                    queue.append([*path, nxt])
+        if found is None:
+            continue
+        rotations = [tuple(found[i:] + found[:i]) for i in range(len(found))]
+        canonical = min(rotations)
+        if canonical not in cycles:
+            cycle = list(canonical) + [canonical[0]]
+            locations = "; ".join(
+                f"{name}: {skill_md_by_name[name].as_posix()}" for name in canonical
+            )
+            cycles[canonical] = (
+                "reference cycle: " + " -> ".join(cycle) + f" ({locations})"
+            )
     return [cycles[key] for key in sorted(cycles)]
 
 

@@ -751,7 +751,7 @@ def rollback_skill(
             raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
         manifest = load_manifest(skill_dir)
         outcome = rollback_snapshot(skill_dir, manifest, snapshot_id)
-    return {
+    report: dict[str, Any] = {
         "ok": True,
         "name": name,
         "skill_dir": str(skill_dir),
@@ -760,6 +760,9 @@ def rollback_skill(
         "snapshot_id": outcome["snapshot"]["id"],
         "reason": outcome["snapshot"].get("reason", ""),
     }
+    if outcome.get("cleanup_warnings"):
+        report["cleanup_warnings"] = outcome["cleanup_warnings"]
+    return report
 
 
 def _visible_files(skill_dir: Path) -> dict[str, bytes]:

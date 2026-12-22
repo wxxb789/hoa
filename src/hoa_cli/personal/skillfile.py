@@ -742,6 +742,9 @@ def commit_skill_change(
                 target = snapshot_dir / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
+        manifest_backup = snapshot_dir / f"{MANIFEST_NAME}.precommit"
+        if original_manifest_bytes is not None:
+            manifest_backup.write_bytes(original_manifest_bytes)
         if siblings:
             (snapshot_dir / "siblings.json").write_text(
                 json.dumps(siblings, sort_keys=True) + "\n",
@@ -752,6 +755,7 @@ def commit_skill_change(
             rename_with_retry(payload, target)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
+        manifest_backup.unlink(missing_ok=True)
     except BaseException as exc:
         if not snapshot_created:
             raise
@@ -1077,10 +1081,17 @@ def rollback_snapshot(
     finally:
         if safe_to_cleanup:
             shutil.rmtree(staging_root, ignore_errors=True)
+    cleanup_warnings: list[str] = []
     for snapshot_dir in retired:
-        shutil.rmtree(snapshot_dir)
-    return {
+        try:
+            shutil.rmtree(snapshot_dir)
+        except OSError as err:
+            cleanup_warnings.append(f"{snapshot_dir}: {err}")
+    result: dict[str, Any] = {
         "snapshot": entry,
         "restored": sorted(rel for rel, data in restored.items() if data is not None),
         "removed_siblings": [path.name for path in siblings],
     }
+    if cleanup_warnings:
+        result["cleanup_warnings"] = cleanup_warnings
+    return result

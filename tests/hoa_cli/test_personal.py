@@ -1928,6 +1928,28 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Pat
     shutil.rmtree(host / "hoa-mixed")
     shutil.rmtree(tp_mixed)
 
+    # 2d-ii) Shared-node mixed cycle where third-party nodes form an inner cycle
+    # (a -> b, b -> a, a -> m, m -> b) MUST NOT be pruned by visited-node short-circuiting.
+    _write_skill(host, "", "m-hoa", body_extra="Read ../b-tp/SKILL.md")
+    for tp_name, tp_body in (
+        ("a-tp", "See ../b-tp/SKILL.md and ../m-hoa/SKILL.md.\n"),
+        ("b-tp", "See ../a-tp/SKILL.md.\n"),
+    ):
+        tp_dir = host / tp_name
+        tp_dir.mkdir(parents=True)
+        (tp_dir / "SKILL.md").write_text(
+            f'---\nname: {tp_name}\ndescription: "Third-party node."\n---\n\n# {tp_name}\n\n{tp_body}',
+            encoding="utf-8",
+        )
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any(
+        "reference cycle: a-tp -> m-hoa -> b-tp -> a-tp" in f
+        for f in json.loads(out)["findings"]
+    ), json.loads(out)["findings"]
+    for name in ("m-hoa", "a-tp", "b-tp"):
+        shutil.rmtree(host / name)
+
     # 2e) Validate nested directories inside __pycache__ fail closed (not only loose files).
     _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
     nested_pycache = host / "beta-cap" / "scripts" / "__pycache__" / "subdir"
@@ -2137,3 +2159,53 @@ def test_rollback_preserves_backup_when_sibling_path_recreated_during_restore(
     assert len(preserved) == 1
     notes = getattr(exc_info.value, "__notes__", [])
     assert any("target path already exists during restore" in note for note in notes)
+
+
+def test_commit_persists_precommit_manifest_backup_on_recovery_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    precommit_manifest = _manifest(host).read_bytes()
+    real_save = skillfile.save_manifest
+    real_atomic_write = skillfile.atomic_write_bytes
+    interrupted = False
+
+    def save_then_interrupt(skill_dir: Path, manifest: dict[str, object]) -> None:
+        nonlocal interrupted
+        real_save(skill_dir, manifest)
+        interrupted = True
+        raise KeyboardInterrupt("interrupted right after manifest replace")
+
+    def locked_manifest_restore(path: Path, data: bytes, **kwargs: object) -> None:
+        if interrupted and path.name == skillfile.MANIFEST_NAME:
+            raise PermissionError("manifest locked during recovery")
+        real_atomic_write(path, data, **kwargs)
+
+    monkeypatch.setattr(skillfile, "save_manifest", save_then_interrupt)
+    monkeypatch.setattr(skillfile, "atomic_write_bytes", locked_manifest_restore)
+    with pytest.raises(KeyboardInterrupt, match="interrupted right after manifest replace") as exc_info:
+        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    backups = list((host / "my-flow" / ".hoa-snapshots").glob(f"*/{skillfile.MANIFEST_NAME}.precommit"))
+    assert len(backups) == 1 and backups[0].read_bytes() == precommit_manifest
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any("commit recovery incomplete" in note and "manifest:" in note for note in notes)
+
+
+def test_rollback_reports_cleanup_warning_instead_of_failing_after_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    real_rmtree = skillfile.shutil.rmtree
+
+    def fail_retired_rmtree(path: object, *args: object, **kwargs: object) -> None:
+        if ".hoa-snapshots" in str(path):
+            raise PermissionError("locked retired snapshot")
+        real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(skillfile.shutil, "rmtree", fail_retired_rmtree)
+    result = P.rollback_skill(name="my-flow", dest=host)
+    assert result["restored"]
+    assert result.get("cleanup_warnings") and any(
+        "locked retired snapshot" in w for w in result["cleanup_warnings"]
+    )
