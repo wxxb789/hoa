@@ -1045,12 +1045,21 @@ class LastRunAttributionTests(GddCase):
         with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
             handle.write("2026-12-10T00:00:00+00:00\tother-repo\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
             handle.write("2026-12-10T01:00:00+00:00\tother-repo\t0093\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+            handle.write(f"2026-12-09T00:00:00+00:00\t{repo_key}\t0093\tsetup\t-\t-\t-\t-\t-\t-\t-\t-\tplan=pre-created\n")
             handle.write(f"2026-12-12T00:00:00+00:00\t{repo_key}\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
             handle.write(f"2026-12-12T01:00:00+00:00\t{repo_key}\t0093\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
         scoped = self.run_tool(DELIVERY, "show", "--goal", "0093", "--state-file", ledger, "--cycle-timing")
         self.assertEqual(scoped.returncode, 0, scoped.stderr)
         self.assertIn("cycle_timing: active=1.00h external_wait=0s wall=1.00h", scoped.stdout)
         self.assertNotIn("OVER_24H_REPLAN", scoped.stdout)
+
+        # Setup-only history reports 0s (delivery has not started).
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"2026-12-01T00:00:00+00:00\t{repo_key}\t0094\tsetup\t-\t-\t-\t-\t-\t-\t-\t-\tplan=only\n")
+        setup_only = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0094", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(setup_only.returncode, 0, setup_only.stderr)
+        self.assertIn("cycle_timing: active=0s external_wait=0s wall=0s", setup_only.stdout)
+        self.assertNotIn("OVER_24H_REPLAN", setup_only.stdout)
 
 
 if __name__ == "__main__":

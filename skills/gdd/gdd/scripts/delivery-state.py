@@ -90,16 +90,18 @@ TERMINAL_CYCLE_STAGES = frozenset({"done"})
 def summarize_cycle_timing(rows, *, now=None):
     """Return (wall_seconds, external_wait_seconds, active_seconds) for a goal's ledger rows.
 
-    For finished goals (latest actionable row at a terminal stage like `done`), the endpoint is
-    the latest recorded timestamp. For ongoing goals, the endpoint advances to `now` so long
-    in-flight runs surface `OVER_24H_REPLAN` live.
+    Starts at the first non-setup delivery row (excluding `setup` bookkeeping rows so preparing a
+    run plan ahead of time never inflates active work). Returns `(0.0, 0.0, 0.0)` before delivery
+    begins. For finished goals (latest actionable row at `done`), stops at the recorded completion
+    timestamp; for ongoing goals, advances to `now` so long in-flight runs surface `OVER_24H_REPLAN`.
     """
-    moments = [m for row in rows if (m := _parse_iso(row.get("ts", ""))) is not None]
+    delivery_rows = [row for row in rows if row.get("stage") != "setup"]
+    moments = [m for row in delivery_rows if (m := _parse_iso(row.get("ts", ""))) is not None]
     if not moments:
         return 0.0, 0.0, 0.0
     start = min(moments)
     latest_recorded = max(moments)
-    actionable = [row for row in rows if row.get("stage") not in RECORD_STAGES]
+    actionable = [row for row in delivery_rows if row.get("stage") not in RECORD_STAGES]
     finished = bool(actionable) and actionable[-1].get("stage") in TERMINAL_CYCLE_STAGES
     if finished:
         end = latest_recorded
@@ -110,7 +112,7 @@ def summarize_cycle_timing(rows, *, now=None):
         end = max(latest_recorded, current)
     wall_seconds = max(0.0, (end - start).total_seconds())
     external_wait = 0.0
-    for row in rows:
+    for row in delivery_rows:
         note = row.get("note", "")
         for match in _EXTERNAL_WAIT_RE.finditer(note):
             value = float(match.group(1))
