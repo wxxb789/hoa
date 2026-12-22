@@ -540,6 +540,22 @@ def _restore_files(skill_dir: Path, files: dict[str, bytes | None]) -> None:
             atomic_write_bytes(path, data)
 
 
+def _restore_files_if_changed(skill_dir: Path, files: dict[str, bytes | None]) -> None:
+    """Restore only tracked files whose on-disk state actually differs from ``files``."""
+    for relative, expected in files.items():
+        path = skill_dir / relative
+        if expected is None:
+            if path_entry_exists(path):
+                path.unlink(missing_ok=True)
+            continue
+        try:
+            if path.read_bytes() == expected:
+                continue
+        except FileNotFoundError:
+            pass
+        atomic_write_bytes(path, expected)
+
+
 SNAPSHOT_STATE_KEYS = (
     "base_refs",
     "triggers",
@@ -815,12 +831,17 @@ def commit_skill_change(
                 if original_manifest_bytes is None:
                     m_path.unlink(missing_ok=True)
                 else:
-                    atomic_write_bytes(m_path, original_manifest_bytes)
+                    try:
+                        unchanged = m_path.read_bytes() == original_manifest_bytes
+                    except FileNotFoundError:
+                        unchanged = False
+                    if not unchanged:
+                        atomic_write_bytes(m_path, original_manifest_bytes)
             except BaseException as err:
                 restore_errors.append(f"manifest: {err}")
         if files_mutated:
             try:
-                _restore_files(
+                _restore_files_if_changed(
                     skill_dir, {relative: original[relative] for relative in changed}
                 )
             except BaseException as err:

@@ -2562,3 +2562,32 @@ def test_iterative_scc_handles_deep_third_party_chain_and_deep_mixed_cycle(
         "reference cycle:" in finding and "alpha-cap" in finding
         for finding in findings
     )
+
+
+def test_commit_first_file_lock_cleans_snapshot_so_retry_succeeds_after_unlock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill_md = host / "my-flow" / "SKILL.md"
+    before_bytes = skill_md.read_bytes()
+    before_manifest = _manifest(host).read_bytes()
+    real_atomic_write = skillfile.atomic_write_bytes
+    locked = True
+
+    def locked_skill_write(path: Path, data: bytes, **kwargs: object) -> None:
+        if locked and path == skill_md:
+            raise PermissionError(13, "Access is denied (WinError 5)")
+        real_atomic_write(path, data, **kwargs)
+
+    monkeypatch.setattr(skillfile, "atomic_write_bytes", locked_skill_write)
+    with pytest.raises(PermissionError, match="WinError 5"):
+        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    assert skill_md.read_bytes() == before_bytes
+    assert _manifest(host).read_bytes() == before_manifest
+    assert not list((host / "my-flow" / ".hoa-snapshots").glob("*"))
+
+    # Once the transient lock clears, retrying the exact same update must succeed cleanly
+    # rather than failing with "snapshot already exists".
+    locked = False
+    result = P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    assert result["applied"] is True
