@@ -117,24 +117,44 @@ def _is_hoa_managed(
     return _has_hoa_metadata_signature(metadata)
 
 
+CATALOG_CATEGORIES = frozenset(
+    {"engineering", "gdd", "productivity", "research-writing", "skill-authoring"}
+)
+
+
 @lru_cache(maxsize=1)
 def _installed_hoa_catalog_names() -> frozenset[str]:
     """Return canonical HOA skill names from exact catalog directory layouts only."""
     names: set[str] = set()
     repo_skills = Path(__file__).resolve().parents[3] / "skills"
     if repo_skills.is_dir():
-        # Repo catalog layout: skills/<category>/<skill>/SKILL.md (exact depth 2).
+        # Repo catalog layout: skills/<category>/<skill>/SKILL.md (exact known categories).
         for category in sorted(repo_skills.iterdir()):
-            if not category.is_dir() or category.name.startswith("."):
+            if (
+                category.name not in CATALOG_CATEGORIES
+                or not category.is_dir()
+                or category.is_symlink()
+                or category.is_junction()
+            ):
                 continue
             for skill_dir in sorted(category.iterdir()):
-                if skill_dir.is_dir() and (skill_dir / "SKILL.md").is_file():
+                if (
+                    skill_dir.is_dir()
+                    and not skill_dir.is_symlink()
+                    and not skill_dir.is_junction()
+                    and (skill_dir / "SKILL.md").is_file()
+                ):
                     names.add(skill_dir.name)
     packaged_skills = Path(__file__).resolve().parents[1] / "data" / "personal_skills"
     if packaged_skills.is_dir():
         # Packaged starter layout: data/personal_skills/<skill>/SKILL.md (exact depth 1).
         for skill_dir in sorted(packaged_skills.iterdir()):
-            if skill_dir.is_dir() and (skill_dir / "SKILL.md").is_file():
+            if (
+                skill_dir.is_dir()
+                and not skill_dir.is_symlink()
+                and not skill_dir.is_junction()
+                and (skill_dir / "SKILL.md").is_file()
+            ):
                 names.add(skill_dir.name)
     return frozenset(names)
 
@@ -740,6 +760,7 @@ def inspect_root(
         )
     }
     scan_errors: list[str] = []
+    unreadable_by_skill: dict[str, list[str]] = {}
     for record in records:
         hoa_managed = _absolute(record.dir) in managed_dirs
         findings.extend(_frontmatter_findings(record, hoa_managed=hoa_managed))
@@ -756,6 +777,7 @@ def inspect_root(
             skill_edges, edge_findings = _reference_edges(record, tree)
         except PersonalError as error:
             scan_errors.append(str(error))
+            unreadable_by_skill.setdefault(record.name, []).append(str(error))
             if hoa_managed:
                 findings.append(str(error))
             continue
@@ -774,6 +796,19 @@ def inspect_root(
     managed_names = {
         record.name for record in records if _absolute(record.dir) in managed_dirs
     }
+    if unreadable_by_skill:
+        # If any HOA-managed skill can reach an unreadable third-party skill,
+        # cycle/closure safety cannot be verified — fail closed.
+        reachable: set[str] = set(managed_names)
+        frontier = list(managed_names)
+        while frontier:
+            current_name = frontier.pop()
+            for edge in edges_by_skill.get(current_name, ()):
+                if edge.target_name not in reachable:
+                    reachable.add(edge.target_name)
+                    frontier.append(edge.target_name)
+        for name in sorted(reachable & unreadable_by_skill.keys()):
+            findings.extend(unreadable_by_skill[name])
     findings.extend(
         _cycle_findings(edges_by_skill, skill_md_by_name, managed_names=managed_names)
     )

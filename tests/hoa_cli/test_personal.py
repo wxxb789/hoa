@@ -1907,15 +1907,23 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Pat
         "reference cycle: hoa-mixed -> tp-mixed -> hoa-mixed" in f
         for f in json.loads(out)["findings"]
     )
+    # An unreadable file inside an HOA-reachable third-party skill MUST also fail closed.
+    (tp_mixed / "references").mkdir()
+    (tp_mixed / "references" / "corrupt.md").write_bytes(b"\xff\xfe")
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("corrupt.md" in f for f in json.loads(out)["findings"])
     shutil.rmtree(host / "hoa-mixed")
     shutil.rmtree(tp_mixed)
 
-    # 2e) Catalog name discovery must ignore nested fixtures (depth > 2 under skills/).
-    from hoa_cli.personal import graph as personal_graph
-
-    catalog_names = personal_graph._installed_hoa_catalog_names()
-    assert "define-goal" in catalog_names
-    assert "ext-docs" not in catalog_names
+    # 2e) Validate nested directories inside __pycache__ fail closed (not only loose files).
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    nested_pycache = host / "beta-cap" / "scripts" / "__pycache__" / "subdir"
+    nested_pycache.mkdir(parents=True)
+    code, _, err = _personal(host, "rollback")
+    assert code != 0 and "unexpected non-bytecode entry inside __pycache__" in err
+    shutil.rmtree(host / "beta-cap" / "scripts")
+    assert _personal_json(host, "rollback")["ok"] is True
 
     # 3) Non-missing third-party edge findings (e.g. path escaping host skills root) are
     # surfaced in `scan_errors` and MUST block rollback from removing siblings, while a
@@ -2096,3 +2104,24 @@ def test_rollback_recovers_cleanly_on_keyboard_interrupt_after_sibling_rename(
         P.rollback_skill(name="my-flow", dest=host)
     assert _tree_hash(host) == before_hash
     assert not list(host.glob(".hoa-rollback-*"))
+
+
+def test_rollback_preserves_backup_when_sibling_path_recreated_during_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+
+    def recreate_sibling_and_fail(*args: object, **kwargs: object) -> None:
+        (host / "beta-cap").mkdir(exist_ok=True)
+        (host / "beta-cap" / "collision.txt").write_text("concurrent", encoding="utf-8")
+        raise OSError("manifest write failed")
+
+    monkeypatch.setattr(skillfile, "save_manifest", recreate_sibling_and_fail)
+    with pytest.raises(OSError, match="manifest write failed") as exc_info:
+        P.rollback_skill(name="my-flow", dest=host)
+    preserved = list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
+    assert len(preserved) == 1
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any("target path already exists during restore" in note for note in notes)

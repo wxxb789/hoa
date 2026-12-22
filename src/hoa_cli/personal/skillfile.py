@@ -1013,23 +1013,27 @@ def rollback_snapshot(
     m_path = manifest_path(skill_dir)
     original_manifest_bytes = m_path.read_bytes()
     staging_root = Path(tempfile.mkdtemp(prefix=".hoa-rollback-", dir=root))
-    current_backup_dir = staging_root / ".current"
-    current_backup_dir.mkdir()
-    (current_backup_dir / MANIFEST_NAME).write_bytes(original_manifest_bytes)
-    for rel, data in current.items():
-        if data is not None:
-            backup_file = current_backup_dir / rel
-            backup_file.parent.mkdir(parents=True, exist_ok=True)
-            backup_file.write_bytes(data)
-    committed = False
-    preserve_backup = False
+    live_mutated = False
+    safe_to_cleanup = False
     try:
+        current_backup_dir = staging_root / ".current"
+        current_backup_dir.mkdir()
+        (current_backup_dir / MANIFEST_NAME).write_bytes(original_manifest_bytes)
+        for rel, data in current.items():
+            if data is not None:
+                backup_file = current_backup_dir / rel
+                backup_file.parent.mkdir(parents=True, exist_ok=True)
+                backup_file.write_bytes(data)
+        live_mutated = True
         for sibling in siblings:
             rename_with_retry(sibling, staging_root / sibling.name)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
-        committed = True
+        safe_to_cleanup = True
     except BaseException as exc:
+        if not live_mutated:
+            safe_to_cleanup = True
+            raise
         restore_errors: list[str] = []
         try:
             atomic_write_bytes(m_path, original_manifest_bytes)
@@ -1037,7 +1041,12 @@ def rollback_snapshot(
             restore_errors.append(f"manifest: {err}")
         for sibling in reversed(siblings):
             backup_path = staging_root / sibling.name
-            if backup_path.exists() and not sibling.exists():
+            if backup_path.exists():
+                if sibling.exists():
+                    restore_errors.append(
+                        f"sibling {sibling.name}: target path already exists during restore"
+                    )
+                    continue
                 try:
                     rename_with_retry(backup_path, sibling)
                 except BaseException as err:
@@ -1047,7 +1056,6 @@ def rollback_snapshot(
         except BaseException as err:
             restore_errors.append(f"files: {err}")
         if restore_errors:
-            preserve_backup = True
             backup_hint = (
                 f"; preserved staging backup at {staging_root}"
                 if any(staging_root.iterdir())
@@ -1057,9 +1065,11 @@ def rollback_snapshot(
                 f"rollback recovery incomplete{backup_hint} "
                 f"({'; '.join(restore_errors)})"
             )
+        else:
+            safe_to_cleanup = True
         raise
     finally:
-        if committed or not preserve_backup:
+        if safe_to_cleanup:
             shutil.rmtree(staging_root, ignore_errors=True)
     for snapshot_dir in retired:
         shutil.rmtree(snapshot_dir)

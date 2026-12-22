@@ -307,25 +307,41 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
             if target.exists():
                 rename_with_retry(target, backup / target.name)
             rename_with_retry(payload, target)
-    except BaseException:
+    except BaseException as exc:
+        restore_errors: list[str] = []
         for target, payload in reversed(list(staged.items())):
             if target.exists() and not payload.exists():
                 try:
                     rename_with_retry(target, payload)
-                except BaseException:
-                    pass
+                except BaseException as err:
+                    restore_errors.append(f"revert {target.name}: {err}")
             backup_path = backup / target.name
-            if backup_path.exists() and not target.exists():
+            if backup_path.exists():
+                if target.exists():
+                    restore_errors.append(
+                        f"restore {target.name}: target path already exists"
+                    )
+                    continue
                 try:
                     rename_with_retry(backup_path, target)
-                except BaseException:
-                    pass
+                except BaseException as err:
+                    restore_errors.append(f"restore {target.name}: {err}")
         for directory in created_parents:
             if directory.is_dir():
                 try:
                     directory.rmdir()
                 except OSError:
                     pass
+        if restore_errors:
+            backup_hint = (
+                f"; preserved previous backup at {backup}"
+                if backup.is_dir() and any(backup.iterdir())
+                else ""
+            )
+            exc.add_note(
+                f"promotion recovery incomplete{backup_hint} "
+                f"({'; '.join(restore_errors)})"
+            )
         raise
 
 
