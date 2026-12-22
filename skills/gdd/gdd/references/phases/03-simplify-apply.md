@@ -1,10 +1,10 @@
 # Phase 3 — simplify, then apply
 
 1. **Preflight the whole verified increment before dispatching.** Commit the author tree first —
-   (Per HOA's Two-Rhythm Cadence, **Rhythm 1** Phase 3 stays strictly diff-scoped for unattended
-   per-goal velocity and tolerates moderate cross-goal structural accumulation; **Rhythm 2**
-   cross-goal architectural deepening, slop pruning, and Core Design reconciliation run every 1–2
-   days in human-steered `gdd-consolidate` on a clean branch.)
+   Phase 3 stays strictly diff-scoped to the active Goal's verified increment. Record cross-goal
+   duplication, churn, or inherited structural rot as a `checkpoint_surface` signal for
+   evidence-triggered `gdd-consolidate` (never on a fixed calendar, and never deferring a real
+   regression inside this increment).
    `gdd.py stage` refuses a base equal to head, and a still-empty staging range is not the
    increment. The counted snapshot is the whole branch against `origin/main`, not the last commit.
    Skip the pass when that increment holds no human-authored code — documentation, prose, data,

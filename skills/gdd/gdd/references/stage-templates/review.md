@@ -78,9 +78,10 @@ short setup duplication inside one test class are not findings.
 
 ## Report format
 
-Per finding: id, severity, `file:line`, what is wrong, why it matters, suggested fix. Then an
-explicit verdict line: `nothing material` if there is nothing that would change behaviour or make a
-document untrue.
+Per finding: id, severity, `file:line`, defect class (`implementation_defect` | `missing_contract` |
+`scope_expansion` | `inherited_debt`), what is wrong, why it matters, suggested fix. Never defer a
+real regression (`implementation_defect`). Then an explicit verdict line: `nothing material` if
+there is nothing that would change behaviour or make a document untrue.
 
 ## Dual-axis mode (whole-increment)
 

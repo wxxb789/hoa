@@ -126,12 +126,12 @@ CORE_GUIDES: tuple[tuple[str, str, str], ...] = (
     (
         "Development Paradigm",
         "docs/development-paradigm.md",
-        "Semi-Auto daily workflow, Full-Auto two-rhythm GDD execution, and workspace path taxonomy",
+        "Semi-Auto daily workflow, mode-driven Full-Auto GDD (Explore/Design/Deliver/Learn), and workspace path taxonomy",
     ),
     (
         "Goal-Driven Delivery (GDD)",
         "docs/gdd.md",
-        "Local-first headless GDD protocol, model-tier sizing, agent routes, and opt-in orchestrator adapters",
+        "Local-first headless GDD protocol, 1-day max full-cycle guards, agent routes, and opt-in orchestrator adapters",
     ),
     (
         "Curated External Skill Packs",
