@@ -606,8 +606,12 @@ def _init_skill(
                     quarantine.iterdir()
                 )
                 safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
-            except OSError:
+            except OSError as err:
                 safe_to_cleanup = False
+                exc.add_note(
+                    f"operation aborted, unable to inspect temporary staging "
+                    f"at {staging} before cleanup: {err}; preserved staging"
+                )
         if safe_to_cleanup:
             try:
                 shutil.rmtree(staging)
@@ -1038,8 +1042,12 @@ def discover_skills(
                             safe_to_cleanup = not (
                                 backup_nonempty or quarantine_nonempty
                             )
-                        except OSError:
+                        except OSError as err:
                             safe_to_cleanup = False
+                            exc.add_note(
+                                f"operation aborted, unable to inspect temporary staging "
+                                f"at {staging} before cleanup: {err}; preserved staging"
+                            )
                     if safe_to_cleanup:
                         try:
                             shutil.rmtree(staging)

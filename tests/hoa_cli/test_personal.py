@@ -2132,7 +2132,7 @@ def test_rollback_preserves_current_files_on_secondary_file_restore_failure(
     assert len(preserved_manifest) == 1 and preserved_manifest[0].read_bytes() == pre_rollback_manifest
     assert _manifest(host).read_bytes() == pre_rollback_manifest
     notes = getattr(exc_info.value, "__notes__", [])
-    assert any(".hoa-rollback-" in note and "files:" in note for note in notes)
+    assert any(".hoa-rollback-" in note and "files (SKILL.md):" in note for note in notes)
 
 
 def test_rollback_recovers_cleanly_on_keyboard_interrupt_after_sibling_rename(
@@ -2625,3 +2625,54 @@ def test_commit_first_file_lock_cleans_snapshot_so_retry_succeeds_after_unlock(
     notes = getattr(exc_info.value, "__notes__", [])
     assert any(".hoa-rollback-" in n and "staging backup locked" in n for n in notes)
     assert list(host.glob(".hoa-rollback-*"))
+
+
+def test_partial_file_recovery_restores_remaining_files_when_first_file_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Multi-file commit recovery: when both SKILL.md and agents/openai.yaml change and
+    # manifest save fails, a lock on restoring SKILL.md must still restore agents/openai.yaml.
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill_dir = host / "my-flow"
+    skill_md = skill_dir / "SKILL.md"
+    sidecar = skill_dir / "agents" / "openai.yaml"
+    orig_skill = skill_md.read_bytes()
+    orig_sidecar = sidecar.read_bytes()
+    import copy
+
+    manifest = skillfile.load_manifest(skill_dir)
+    updated = copy.deepcopy(manifest)
+    real_atomic_write = skillfile.atomic_write_bytes
+    save_failed = False
+
+    def fail_save(*args: object, **kwargs: object) -> None:
+        nonlocal save_failed
+        save_failed = True
+        raise OSError("manifest write failed")
+
+    def lock_skill_on_recovery(path: Path, data: bytes, **kwargs: object) -> None:
+        if save_failed and path == skill_md:
+            raise PermissionError("SKILL.md locked on restore")
+        real_atomic_write(path, data, **kwargs)
+
+    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
+    monkeypatch.setattr(skillfile, "atomic_write_bytes", lock_skill_on_recovery)
+    with pytest.raises(OSError, match="manifest write failed") as exc_info:
+        skillfile.commit_skill_change(
+            skill_dir,
+            manifest,
+            updated,
+            "evolution",
+            evolution_files={
+                "SKILL.md": orig_skill + b"\n# mutated\n",
+                "agents/openai.yaml": orig_sidecar + b"# mutated\n",
+            },
+            expected_files={
+                "SKILL.md": orig_skill,
+                "agents/openai.yaml": orig_sidecar,
+            },
+        )
+    assert sidecar.read_bytes() == orig_sidecar
+    assert skill_md.read_bytes() != orig_skill
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any("files (SKILL.md):" in n and "SKILL.md locked on restore" in n for n in notes)

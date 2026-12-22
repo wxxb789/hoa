@@ -540,20 +540,27 @@ def _restore_files(skill_dir: Path, files: dict[str, bytes | None]) -> None:
             atomic_write_bytes(path, data)
 
 
-def _restore_files_if_changed(skill_dir: Path, files: dict[str, bytes | None]) -> None:
-    """Restore only tracked files whose on-disk state actually differs from ``files``."""
+def _restore_files_if_changed(
+    skill_dir: Path, files: dict[str, bytes | None]
+) -> list[str]:
+    """Best-effort restore tracked files whose on-disk state differs; return per-file errors."""
+    errors: list[str] = []
     for relative, expected in files.items():
         path = skill_dir / relative
-        if expected is None:
-            if path_entry_exists(path):
-                path.unlink(missing_ok=True)
-            continue
         try:
-            if path.read_bytes() == expected:
+            if expected is None:
+                if path_entry_exists(path):
+                    path.unlink(missing_ok=True)
                 continue
-        except FileNotFoundError:
-            pass
-        atomic_write_bytes(path, expected)
+            try:
+                if path.read_bytes() == expected:
+                    continue
+            except FileNotFoundError:
+                pass
+            atomic_write_bytes(path, expected)
+        except BaseException as err:
+            errors.append(f"files ({relative}): {err}")
+    return errors
 
 
 SNAPSHOT_STATE_KEYS = (
@@ -840,12 +847,11 @@ def commit_skill_change(
             except BaseException as err:
                 restore_errors.append(f"manifest: {err}")
         if files_mutated:
-            try:
+            restore_errors.extend(
                 _restore_files_if_changed(
                     skill_dir, {relative: original[relative] for relative in changed}
                 )
-            except BaseException as err:
-                restore_errors.append(f"files: {err}")
+            )
         if siblings_mutated:
             for target, payload in reversed(list(staged.items())):
                 try:
@@ -1175,12 +1181,11 @@ def rollback_snapshot(
             except BaseException as err:
                 restore_errors.append(f"sibling {sibling.name}: {err}")
         if files_mutated:
-            try:
+            restore_errors.extend(
                 _restore_files_if_changed(
                     skill_dir, {rel: current[rel] for rel in changed}
                 )
-            except BaseException as err:
-                restore_errors.append(f"files: {err}")
+            )
         if restore_errors:
             exc.add_note(
                 f"rollback recovery incomplete; preserved staging backup at {staging_root} "
