@@ -18,12 +18,14 @@ from gdd_plan import SKILL, config, ledger_append, reported_field, run_usage
 DEFAULT_GOAL_GLOB = "docs/goals/*<goal>*.md"
 NOT_READY_STATES = ("provisional", "superseded", "completed", "draft")
 MAX_FULL_CYCLE_HOURS = 24.0
+JUSTIFIED_CYCLE_BAND_MIN_HOURS = 8.0
 _CYCLE_HEADER_RE = re.compile(
     r"(?im)^[\s*#]*(?:cycle[\s_-]*budget|estimated[\s_-]*cycle|full[\s_-]*cycle)[\s*]*:[*\s]*(.+)$"
 )
 _CYCLE_SPAN_RE = re.compile(
-    r"(?i)(?:(\d+(?:\.\d+)?)\s*(?:-|–|—|\bto\b)\s*)?(\d+(?:\.\d+)?)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?)\b"
+    r"(?i)(?:(\d+(?:\.\d+)?)\s*(?:-|–|—|\bto\b)\s*)?(\d+(?:\.\d+)?)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?)(?![a-z])"
 )
+_CYCLE_POLICY_NOTE_RE = re.compile(r"(?i)\b(?:max|cap|limit|ceiling|target|typical|budget|band)\b")
 _RANGE_SEP_RE = re.compile(r"(?i)\s*(?:-|–|—|\bto\b)\s*")
 DIFF_STAGES = ("simplify", "apply", "review", "fix")
 AUTHORING_STAGES = ("implement", "apply", "fix")
@@ -346,13 +348,22 @@ def goal_sizing_header(goal_file):
 def parse_cycle_budget_hours(text):
     """Parse a cycle-budget value (e.g. '2-4h', '1d 8h', '24h 30m', '1.5d') into predicted max hours.
 
-    Ignores parenthetical policy notes like `(max 24h full cycle)` so the predicted slice budget
-    is evaluated rather than the policy ceiling. Compound multi-unit durations (e.g. `1d 8h`,
-    `24h 30m`) sum their components; ranges (`2-4h`, `1d-1d 8h`) evaluate the upper bound.
+    Ignores parenthetical policy notes like `(max 24h full cycle)` when a primary budget precedes
+    them, while still parsing parenthesized budgets such as `(36h)` when nothing precedes them.
+    Compound multi-unit durations — spaced (`1d 8h`, `24h 30m`) or compact (`1d8h`, `24h30m`) —
+    sum their components; ranges (`2-4h`, `1d-1d 8h`) evaluate the upper bound.
     """
     if not isinstance(text, str) or not text.strip():
         return None
-    primary = re.sub(r"\([^)]*\)", " ", text).strip()
+    raw = text.strip()
+    stripped = re.sub(r"\([^)]*\)", " ", raw).strip()
+    if stripped and _CYCLE_SPAN_RE.search(stripped):
+        primary = stripped
+    else:
+        # Keep parenthesized durations unless they are explicit policy ceiling notes like `(max 24h)`
+        parens = re.findall(r"\(([^)]*)\)", raw)
+        usable = [p.strip() for p in parens if p.strip() and not _CYCLE_POLICY_NOTE_RE.search(p)]
+        primary = " ".join(part for part in [stripped, *usable] if part).strip()
     if not primary:
         return None
     unit_hours = {"m": 1.0 / 60.0, "h": 1.0, "d": 24.0}
@@ -378,17 +389,37 @@ def parse_cycle_budget_hours(text):
     return best
 
 
-def goal_cycle_budget_hours(goal_file):
-    """Optional predicted full-cycle budget in hours from the first 15 lines of a goal file."""
+def goal_cycle_budget_spec(goal_file):
+    """Return (raw_value, parsed_hours) for an optional Cycle Budget header in the first 15 lines.
+
+    Returns (None, None) when no Cycle Budget header is present, (raw, float) when parsed cleanly,
+    or (raw, None) when a Cycle Budget header is present but unparseable (fail-closed at dispatch).
+    """
     if not goal_file or goal_file == "-":
-        return None
+        return None, None
     try:
         with open(goal_file, encoding="utf-8", errors="replace") as handle:
             head_text = "".join(handle.readline() for _ in range(15))
     except OSError:
-        return None
+        return None, None
     found = _CYCLE_HEADER_RE.search(head_text)
-    return parse_cycle_budget_hours(found.group(1)) if found else None
+    if not found:
+        return None, None
+    raw = found.group(1).strip()
+    return raw, parse_cycle_budget_hours(raw)
+
+
+def cycle_budget_justified(raw_value):
+    """True when an 8–24h cycle budget header carries an explicit justification note."""
+    if not isinstance(raw_value, str):
+        return False
+    return bool(re.search(r"(?i)\b(?:justif(?:ied|ication)|because|reason)\b", raw_value))
+
+
+def goal_cycle_budget_hours(goal_file):
+    """Optional predicted full-cycle budget in hours from the first 15 lines of a goal file."""
+    _, parsed = goal_cycle_budget_spec(goal_file)
+    return parsed
 
 
 def goal_requires_oracle(goal_file):
@@ -409,11 +440,35 @@ def dispatch_problems(
     has_baseline,
     force=False,
     cycle_budget_hours=None,
+    cycle_budget_raw=None,
+    active_cycle_seconds=None,
 ):
     """Why this dispatch must not start. Pure: the caller supplies the facts."""
+    hard_problems = []
+    if stage == "implement":
+        if cycle_budget_raw is not None and cycle_budget_hours is None:
+            hard_problems.append(
+                f"contract {goal_file} declares unparseable Cycle Budget {cycle_budget_raw!r} — "
+                "state an explicit duration <= 24h (e.g. '2-4h') before implementing"
+            )
+        elif (
+            cycle_budget_hours is not None
+            and cycle_budget_hours > MAX_FULL_CYCLE_HOURS
+        ):
+            hard_problems.append(
+                f"contract {goal_file} predicts {cycle_budget_hours:g}h full cycle "
+                f"(exceeds {MAX_FULL_CYCLE_HOURS:g}h max) — reslice into <=1-day verifiable goals "
+                "before implementing"
+            )
+    if active_cycle_seconds is not None and active_cycle_seconds >= MAX_FULL_CYCLE_HOURS * 3600.0:
+        hard_problems.append(
+            f"goal has reached {active_cycle_seconds / 3600.0:.2f}h active cycle time "
+            f"(>= {MAX_FULL_CYCLE_HOURS:g}h max) — OVER_24H_REPLAN: stop and replan/reslice "
+            "instead of adding retries"
+        )
     if force:
-        return []
-    problems = []
+        return hard_problems
+    problems = list(hard_problems)
     if stage == "implement":
         if goal_file in ("", "-"):
             problems.append(
@@ -431,12 +486,14 @@ def dispatch_problems(
             )
         elif (
             cycle_budget_hours is not None
-            and cycle_budget_hours > MAX_FULL_CYCLE_HOURS
+            and JUSTIFIED_CYCLE_BAND_MIN_HOURS < cycle_budget_hours <= MAX_FULL_CYCLE_HOURS
+            and cycle_budget_raw is not None
+            and not cycle_budget_justified(cycle_budget_raw)
         ):
             problems.append(
                 f"contract {goal_file} predicts {cycle_budget_hours:g}h full cycle "
-                f"(exceeds {MAX_FULL_CYCLE_HOURS:g}h max) — reslice into <=1-day verifiable goals "
-                "before implementing"
+                "(unusual 8-24h band requires explicit justification, e.g. '(justified: ...)', "
+                "or reslice to 2-4h)"
             )
     if stage in ("implement", *DIFF_STAGES) and dirty_paths:
         hint = "commit stage output first with gdd.py commit --no-push"

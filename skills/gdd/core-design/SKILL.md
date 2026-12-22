@@ -6,7 +6,7 @@ description: >-
   living Core Design. Not for narrow boundary specs (spec-convergence), goal queues (define-goal),
   or direct fixes.
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "active AI product and engineering design partner: challenge problems, iterate via low-cost prototypes and spikes, and maintain a progressive living Core Design"

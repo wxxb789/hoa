@@ -981,7 +981,10 @@ class LastRunAttributionTests(GddCase):
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("8-16h (justified: seam)"), 16.0)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("1.5d"), 36.0)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("1d 8h"), 32.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("1d8h"), 32.0)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("24h 30m"), 24.5)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("24h30m"), 24.5)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("(36h)"), 36.0)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("12h - 1d 4h"), 28.0)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("90m"), 1.5)
         self.assertIsNone(gdd_stage.parse_cycle_budget_hours("unbounded"))
@@ -993,13 +996,37 @@ class LastRunAttributionTests(GddCase):
         self.assertEqual(res.returncode, 3)
         self.assertIn("predicts 36h full cycle", res.stderr)
         self.assertIn("exceeds 24h max", res.stderr)
+        # --force MUST NOT bypass the hard 24h cap.
+        res_force = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0099", "--stage", "implement", "--dry-run", "--force")
+        self.assertEqual(res_force.returncode, 3)
+        self.assertIn("cannot be bypassed with --force", res_force.stderr)
 
         compound = os.path.join(self.repo, "docs", "goals", "0096-compound.md")
-        write(compound, "# Goal 0096\nStatus: ready\nCycle Budget: 24h 30m\n")
+        write(compound, "# Goal 0096\nStatus: ready\nCycle Budget: 1d8h\n")
         commit(self.repo, self.env, "add compound oversized goal")
         res_c = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0096", "--stage", "implement", "--dry-run")
         self.assertEqual(res_c.returncode, 3)
-        self.assertIn("predicts 24.5h full cycle", res_c.stderr)
+        self.assertIn("predicts 32h full cycle", res_c.stderr)
+
+        malformed = os.path.join(self.repo, "docs", "goals", "0095-malformed.md")
+        write(malformed, "# Goal 0095\nStatus: ready\nCycle Budget: unbounded\n")
+        commit(self.repo, self.env, "add malformed budget goal")
+        res_m = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0095", "--stage", "implement", "--dry-run")
+        self.assertEqual(res_m.returncode, 3)
+        self.assertIn("unparseable Cycle Budget", res_m.stderr)
+
+        unjustified = os.path.join(self.repo, "docs", "goals", "0094-band.md")
+        write(unjustified, "# Goal 0094\nStatus: ready\nCycle Budget: 16h\n")
+        commit(self.repo, self.env, "add unjustified 8-24h goal")
+        res_u = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0094", "--stage", "implement", "--dry-run")
+        self.assertEqual(res_u.returncode, 3)
+        self.assertIn("8-24h band requires explicit justification", res_u.stderr)
+
+        justified = os.path.join(self.repo, "docs", "goals", "0093-justified.md")
+        write(justified, "# Goal 0093\nStatus: ready\nCycle Budget: 16h (justified: inseparable schema cutover)\n")
+        commit(self.repo, self.env, "add justified 8-24h goal")
+        res_j = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0093", "--stage", "implement", "--dry-run")
+        self.assertEqual(res_j.returncode, 0, res_j.stderr)
 
         provisional = os.path.join(self.repo, "docs", "goals", "0098-prov.md")
         write(provisional, "# Goal 0098\nStatus: provisional — revalidate before activation\nCycle Budget: 2-4h\n")
@@ -1023,6 +1050,7 @@ class LastRunAttributionTests(GddCase):
             handle.write("ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\tnext_action\tnote\n")
             handle.write(f"2026-12-20T00:00:00+00:00\t{repo_key}\t0091\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
             handle.write(f"2026-12-21T04:00:00+00:00\t{repo_key}\t0091\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\twaiting external_wait=25h\n")
+            handle.write(f"2026-12-22T04:00:00+00:00\t{repo_key}\t0091\tcommit\t-\t-\t-\t-\t-\t-\t-\t-\tpost-done commit record\n")
         # Default output has zero cycle_timing noise (strictly opt-in).
         default_shown = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger)
         self.assertEqual(default_shown.returncode, 0, default_shown.stderr)
@@ -1033,6 +1061,11 @@ class LastRunAttributionTests(GddCase):
         self.assertIn("cycle_timing: active=3.00h external_wait=25.00h wall=28.00h", shown.stdout)
         self.assertNotIn("OVER_24H_REPLAN", shown.stdout)
 
+        # gdd.py status --cycle-timing delegates cleanly and surfaces cycle_timing.
+        gdd_shown = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0091", "--cycle-timing")
+        self.assertEqual(gdd_shown.returncode, 0, gdd_shown.stderr)
+        self.assertIn("cycle_timing: active=3.00h external_wait=25.00h wall=28.00h", gdd_shown.stdout)
+
         # Ongoing goal with a single old dispatch row advances to live current time and flags OVER_24H_REPLAN.
         old_start = (datetime.now(timezone.utc) - timedelta(hours=26)).isoformat()
         with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
@@ -1040,6 +1073,18 @@ class LastRunAttributionTests(GddCase):
         shown2 = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0092", "--state-file", ledger, "--cycle-timing")
         self.assertEqual(shown2.returncode, 0, shown2.stderr)
         self.assertIn("OVER_24H_REPLAN", shown2.stdout)
+
+        # Active >= 24h blocks further retries when GDD_CYCLE_TIMING=1 (even with --force).
+        env_timed = {**self.env, "GDD_CYCLE_TIMING": "1"}
+        g0092 = os.path.join(self.repo, "docs", "goals", "0092-replan.md")
+        write(g0092, "# Goal 0092\nStatus: ready\nCycle Budget: 2-4h\n")
+        commit(self.repo, self.env, "add goal 0092")
+        replan_res = subprocess.run(
+            [sys.executable, GDD, "stage", "--repo", self.repo, "--goal", "0092", "--stage", "implement", "--dry-run", "--force"],
+            env=env_timed, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(replan_res.returncode, 3)
+        self.assertIn("OVER_24H_REPLAN", replan_res.stderr)
 
         # Without --repo, cycle timing scopes strictly to the resolved repo (never mixes another repo's timestamps).
         with open(ledger, "a", encoding="utf-8", newline="\n") as handle:

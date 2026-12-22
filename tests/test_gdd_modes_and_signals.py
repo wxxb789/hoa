@@ -25,20 +25,24 @@ def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
     sig_b = ("review", "src/cli.py", "wrong exit code on empty stdin")
 
     # Separate non-repeating defects across one round do NOT trigger repeated_failure.
-    distinct = rules.stop_reasons([
-        {"stage": "review", "failures": [sig_a]},
-        {"stage": "fix", "failures": []},
-        {"stage": "review", "failures": [sig_b]},
-    ])
+    distinct = rules.stop_reasons(
+        [
+            {"stage": "review", "failures": [sig_a]},
+            {"stage": "fix", "failures": []},
+            {"stage": "review", "failures": [sig_b]},
+        ]
+    )
     assert not any(r["code"] == "repeated_failure" for r in distinct)
 
     # The same failure signature repeating across inspection rounds triggers repeated_failure
     # with checkpoint_surface interrupt and reset_by_handoff_allowed=False.
-    repeated = rules.stop_reasons([
-        {"stage": "review", "failures": [sig_a]},
-        {"stage": "fix", "failures": []},
-        {"stage": "review", "failures": [sig_a]},
-    ])
+    repeated = rules.stop_reasons(
+        [
+            {"stage": "review", "failures": [sig_a]},
+            {"stage": "fix", "failures": []},
+            {"stage": "review", "failures": [sig_a]},
+        ]
+    )
     assert [r["code"] for r in repeated] == ["repeated_failure"]
     signal_repeat = rules.refusal(repeated)
     assert signal_repeat["status"] == "NONCONVERGENT"
@@ -55,7 +59,9 @@ def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
     }
 
     # Broken premise / oracle drift escalates to immediate_pause_affected + missing_contract.
-    signal_premise = rules.refusal([{"code": "frozen_oracle_drift", "paths": ["oracle.py"]}])
+    signal_premise = rules.refusal(
+        [{"code": "frozen_oracle_drift", "paths": ["oracle.py"]}]
+    )
     assert signal_premise["recommended_action"] == "rethink_premise"
     assert signal_premise["interrupt_level"] == "immediate_pause_affected"
     assert signal_premise["defect_class"] == "missing_contract"
@@ -69,19 +75,159 @@ def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
     assert signal_scope["reset_by_handoff_allowed"] is False
 
     # Combined oracle drift + weaker scope/convergence reason MUST prioritize immediate pause.
-    signal_combined = rules.refusal([
-        {"code": "mixed_without_preserved_challenge"},
-        {"code": "frozen_oracle_drift", "paths": ["oracle.py"]},
-    ])
+    signal_combined = rules.refusal(
+        [
+            {"code": "mixed_without_preserved_challenge"},
+            {"code": "frozen_oracle_drift", "paths": ["oracle.py"]},
+        ]
+    )
     assert signal_combined["recommended_action"] == "rethink_premise"
     assert signal_combined["interrupt_level"] == "immediate_pause_affected"
     assert signal_combined["defect_class"] == "missing_contract"
     assert signal_combined["reset_by_handoff_allowed"] is False
 
-    signal_combined_fix = rules.refusal([
-        {"code": "fixes_not_converging"},
-        {"code": "frozen_invariant_drift", "paths": ["previous.txt"]},
-    ])
+    signal_combined_fix = rules.refusal(
+        [
+            {"code": "fixes_not_converging"},
+            {"code": "frozen_invariant_drift", "paths": ["previous.txt"]},
+        ]
+    )
     assert signal_combined_fix["recommended_action"] == "rethink_premise"
     assert signal_combined_fix["interrupt_level"] == "immediate_pause_affected"
     assert signal_combined_fix["defect_class"] == "missing_contract"
+
+
+def test_linked_worktree_shares_repo_identity_and_oracle_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import subprocess
+
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    repo_identity = importlib.import_module("repo_identity")
+    rules = importlib.import_module("nonconvergence")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    main_repo = tmp_path / "primary-repo"
+    main_repo.mkdir()
+    subprocess.run(
+        ["git", "-C", str(main_repo), "init", "-q", "-b", "main"], check=True
+    )
+    subprocess.run(
+        ["git", "-C", str(main_repo), "config", "user.name", "t"], check=True
+    )
+    subprocess.run(
+        ["git", "-C", str(main_repo), "config", "user.email", "t@example.invalid"],
+        check=True,
+    )
+    (main_repo / "a.txt").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(main_repo), "add", "-A"], check=True)
+    subprocess.run(
+        ["git", "-C", str(main_repo), "commit", "-q", "-m", "init"], check=True
+    )
+
+    linked = tmp_path / "linked-handoff-wt"
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(main_repo),
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-branch",
+            str(linked),
+        ],
+        check=True,
+    )
+    try:
+        assert (
+            repo_identity.normalize_repo(str(main_repo))
+            == repo_identity.normalize_repo(str(linked))
+            == "primary-repo"
+        )
+        assert repo_identity.repo_common_root(
+            str(main_repo)
+        ) == repo_identity.repo_common_root(str(linked))
+        assert rules._oracle_path(main_repo, "0099") == rules._oracle_path(
+            linked, "0099"
+        )
+    finally:
+        subprocess.run(
+            ["git", "-C", str(main_repo), "worktree", "remove", "--force", str(linked)],
+            check=False,
+        )
+
+
+def test_finding_family_and_aggregate_gate_nonconvergence_semantics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rules = _load_nonconvergence(monkeypatch)
+    r1 = {
+        "verdict": "MUST_FIX",
+        "findings": [
+            {
+                "id": "R1",
+                "severity": "P1",
+                "defect_class": "implementation_defect",
+                "location": "src/a.py:10",
+                "claim": "null deref on empty payload",
+                "fix": "guard",
+            },
+        ],
+        "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed"}],
+    }
+    # Round 2 renumbers ID, changes severity, shifts line number -> SAME finding family -> repeated_failure!
+    r2_same_family = {
+        "verdict": "MUST_FIX",
+        "findings": [
+            {
+                "id": "R9",
+                "severity": "P2",
+                "defect_class": "implementation_defect",
+                "location": "src/a.py:42",
+                "claim": "null deref on empty payload",
+                "fix": "guard",
+            },
+        ],
+        "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed"}],
+    }
+    # Round 2 fixes bug A and finds genuinely distinct bug B even though aggregate gate count is still "1 failed".
+    r2_distinct = {
+        "verdict": "MUST_FIX",
+        "findings": [
+            {
+                "id": "R2",
+                "severity": "P1",
+                "defect_class": "missing_contract",
+                "location": "src/b.py:5",
+                "claim": "missing timeout option",
+                "fix": "add",
+            },
+        ],
+        "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed"}],
+    }
+    f1 = rules._observed_failures(r1, {}, None, terminal_ok=True)
+    f2_same = rules._observed_failures(r2_same_family, {}, None, terminal_ok=True)
+    f2_distinct = rules._observed_failures(r2_distinct, {}, None, terminal_ok=True)
+
+    assert [
+        r["code"]
+        for r in rules.stop_reasons(
+            [
+                {"stage": "review", "failures": f1},
+                {"stage": "fix", "failures": []},
+                {"stage": "review", "failures": f2_same},
+            ]
+        )
+    ] == ["repeated_failure"]
+    assert not any(
+        r["code"] == "repeated_failure"
+        for r in rules.stop_reasons(
+            [
+                {"stage": "review", "failures": f1},
+                {"stage": "fix", "failures": []},
+                {"stage": "review", "failures": f2_distinct},
+            ]
+        )
+    )

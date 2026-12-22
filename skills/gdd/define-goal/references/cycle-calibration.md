@@ -6,16 +6,16 @@ maximum full cycle** (implementation + simplify + verify + independent review/fi
 ## 1. Observed Aggregate Reference Patterns (Sanitized)
 
 The summary below aggregates sanitized public/local repository timing distributions from three
-different engineering codebases (**HOA** — Python/skills/harness repo, **Symmetry** — multi-tier
-protocol/daemon/frontend repo, and **ghcp** — TypeScript proxy/CLI repo; 51–58 recent non-bot
-merged PRs per repo, plus 15 local multi-stage GDD ledger runs). All repository-private identifiers,
-user handles, and host details are omitted.
+different engineering codebases (**HOA** — public Python/skills/harness repo, **Cohort B** — a
+multi-tier protocol/daemon/frontend repo, and **Cohort C** — a TypeScript proxy/CLI repo; 51–58
+recent non-bot merged PRs per repo, plus 15 local multi-stage GDD ledger runs). All repository-
+private identifiers, user handles, and host details are omitted.
 
 | Sanitized Cohort | Measured Window | Median | p75 | p90 | Tail Driver Observed |
 |---|---|---:|---:|---:|---|
 | **HOA** (non-bot PR open -> merge, `n=58`) | PR lifecycle (review + fix + CI) | `0.47h` | `1.50h` | `8.34h` | Multi-subsystem PRs (>= 2,000 LOC, 20–47 files) drove 6/6 PRs >= 8h (up to `25.2h`) via repeated review/fix rounds |
-| **Symmetry** (non-bot PR open -> merge, `n=52`) | PR lifecycle (review + fix + CI) | `0.56h` | `0.93h` | `1.86h` | Cross-layer protocol/conformance PRs reached `3.9h–9.1h`; a small PR waited `36.4h` on external/human hold (not active work) |
-| **ghcp** (non-bot PR open -> merge, `n=51`) | PR lifecycle (review + fix + CI) | `0.14h` | `0.50h` | `0.98h` | Tightly scoped single-seam PRs stayed <= `2.84h`; automated dependency PRs sat >150h in external wait |
+| **Cohort B** (multi-tier protocol/daemon/frontend, non-bot PRs, `n=52`) | PR lifecycle (review + fix + CI) | `0.56h` | `0.93h` | `1.86h` | Cross-layer protocol/conformance PRs reached `3.9h–9.1h`; a small PR waited `36.4h` on external/human hold (not active work) |
+| **Cohort C** (TypeScript proxy/CLI, non-bot PRs, `n=51`) | PR lifecycle (review + fix + CI) | `0.14h` | `0.50h` | `0.98h` | Tightly scoped single-seam PRs stayed <= `2.84h`; automated dependency PRs sat >150h in external wait |
 | **GDD ledger runs** (`implement -> done`, `n=8` multi-stage runs with >1 stage) | Full active stage span | `9.8h` | `13.6h` | `17.8h` | Repeated `fix` rounds (6–15 events) on broad slices dominated wall time, whereas sliced follow-ups (`0033a`, `0033b`) finished in `2.2h–3.3h` |
 
 ### What the Observed Data Actually Proves

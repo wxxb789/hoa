@@ -61,10 +61,20 @@ MAX_ACTIVE_CYCLE_SECONDS = 24 * 3600.0
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
-def _cycle_timing_enabled(flag=False):
+def _cycle_timing_enabled(flag=False, *, repo_root=None):
     if flag:
         return True
-    return os.environ.get("GDD_CYCLE_TIMING", "").strip().lower() in _TRUTHY
+    resolved = skill_config.resolve(
+        "gdd",
+        "GDD_CYCLE_TIMING",
+        flag=None,
+        default="",
+        repo_root=repo_root,
+        allow_repo=False,
+    )
+    if isinstance(resolved, bool):
+        return resolved
+    return str(resolved or "").strip().lower() in _TRUTHY
 
 
 def _parse_iso(ts):
@@ -104,7 +114,13 @@ def summarize_cycle_timing(rows, *, now=None):
     actionable = [row for row in delivery_rows if row.get("stage") not in RECORD_STAGES]
     finished = bool(actionable) and actionable[-1].get("stage") in TERMINAL_CYCLE_STAGES
     if finished:
-        end = latest_recorded
+        done_moments = [
+            m
+            for row in actionable
+            if row.get("stage") in TERMINAL_CYCLE_STAGES
+            and (m := _parse_iso(row.get("ts", ""))) is not None
+        ]
+        end = max(done_moments) if done_moments else latest_recorded
     else:
         current = now if now is not None else datetime.now(start.tzinfo)
         if current.tzinfo is None:
@@ -513,7 +529,7 @@ def cmd_show(args):
 
     lines.append("")
     lines.append("LIVE")
-    if _cycle_timing_enabled(getattr(args, "cycle_timing", False)) and repo:
+    if _cycle_timing_enabled(getattr(args, "cycle_timing", False), repo_root=args.repo) and repo:
         repo_rows = [row for row in matching if row["repo"] == repo]
         if repo_rows:
             wall_s, ext_s, active_s = summarize_cycle_timing(repo_rows)

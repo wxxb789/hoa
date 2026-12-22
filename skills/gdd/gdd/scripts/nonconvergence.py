@@ -22,7 +22,7 @@ from gdd_launch import active_runs, resolve_lineage_dir
 from gdd_plan import dispatch_run_name, ledger_rows, run_state_for, state_file
 from gdd_stage import AUTHORING_STAGES, _validate_repo_relative_pattern, goal_requires_oracle
 from gdd_wave2 import count_open_json_findings
-from repo_identity import normalize_repo
+from repo_identity import normalize_repo, repo_common_root
 
 ORACLE_SCHEMA = "gdd-oracle:v1"
 STOP_SCHEMA = "gdd-premise-reopen:v1"
@@ -169,7 +169,8 @@ def _segment(name):
 
 
 def _oracle_path(repo, goal, *, require_safe=True):
-    key = _sha(os.fsencode(os.path.normcase(repo)))
+    canonical = repo_common_root(repo)
+    key = _sha(os.fsencode(os.path.normcase(canonical)))
     state = Path(state_file()).expanduser().resolve().parent
     folder = (state / key / "oracles").resolve()
     path = folder / f"{_segment(goal)}.json"
@@ -227,7 +228,10 @@ def _scope(patterns):
 
 def _other_checkout(name, repo):
     state, _ = run_state_for(name)
-    return isinstance(state.get("cwd"), str) and Path(state["cwd"]).resolve() != repo
+    return (
+        isinstance(state.get("cwd"), str)
+        and repo_common_root(state["cwd"]) != repo_common_root(repo)
+    )
 
 
 @dataclass(frozen=True)
@@ -271,7 +275,15 @@ def load_oracle(repo, goal):
         raise ValueError(f"oracle freeze required before authoring: run oracle-freeze for {goal} ({path})")
     raw = path.read_bytes()
     data = _read_object(path, raw=raw)
-    if data.get("schema") != ORACLE_SCHEMA or data.get("repo") != str(repo) or data.get("goal") != goal:
+    recorded_repo = data.get("repo")
+    recorded_common = data.get("repo_common_root") or (
+        repo_common_root(recorded_repo) if isinstance(recorded_repo, str) else ""
+    )
+    if (
+        data.get("schema") != ORACLE_SCHEMA
+        or recorded_common != repo_common_root(repo)
+        or data.get("goal") != goal
+    ):
         raise ValueError(f"oracle identity mismatch: {path}")
     targets, invariants = data.get("targets"), data.get("invariants")
     if not targets or not all(
@@ -327,6 +339,7 @@ def freeze_oracle(repo, goal, verifier, targets, *, manifest=None, scope=(), out
     data = {
         "schema": ORACLE_SCHEMA,
         "repo": str(repo),
+        "repo_common_root": repo_common_root(repo),
         "goal": goal,
         "frozen_head": head,
         "verifier": _argv(verifier),
@@ -716,19 +729,29 @@ def _normalize_diagnostic(text):
     return TIMING.sub(lambda match: f"{match[1].rstrip()} <time>", " ".join(text.split()))
 
 
+def _finding_family(row):
+    """Stable finding identity across shifted line numbers, renumbered IDs, or relabeled severities."""
+    location = row["location"].strip()
+    path = location.rsplit(":", 1)[0].strip() if ":" in location else location
+    defect_class = (row.get("defect_class") or "").strip()
+    claim = _normalize_diagnostic(row["claim"])
+    return ("result:finding", path, defect_class, claim)
+
+
 def _observed_failures(result, evidence, verification, *, terminal_ok):
     failures = set()
     gates = result.get("gates", [])
-    failures.update(
-        ("result:finding", row["id"].strip(), row["severity"], row["location"].strip(),
-         _normalize_diagnostic(row["claim"]))
-        for row in result.get("findings", [])
-    )
-    failures.update(
-        ("result:gate", row["command"].strip(), str(row["exit_code"]),
-         _normalize_diagnostic(row["counts"] or ""))
-        for row in gates if row["exit_code"] != 0
-    )
+    findings = result.get("findings", [])
+    failures.update(_finding_family(row) for row in findings)
+    # Only include aggregate gate summaries when findings do not already pin distinct defects;
+    # prevents identical aggregate counts (e.g. "1 failed") from false-triggering repeated_failure
+    # when round 2 fixed bug A and uncovered unrelated bug B.
+    if not findings:
+        failures.update(
+            ("result:gate", row["command"].strip(), str(row["exit_code"]),
+             _normalize_diagnostic(row["counts"] or ""))
+            for row in gates if row["exit_code"] != 0
+        )
     if evidence:
         failures.update((entry["gate"], entry["path"], entry["signature"]) for entry in evidence["failures"])
     if verification:
@@ -867,7 +890,16 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
             not completing and not explicit and not verification and stage not in AUTHORING_STAGES
             and (not dirty or not terminal_ok)
         ):
-            return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}], None
+            drift_reasons = [
+                reason
+                for reason in tree_reasons()
+                if reason["code"] in ("frozen_oracle_drift", "frozen_invariant_drift")
+            ]
+            return (
+                None,
+                [*drift_reasons, {"code": "stage_terminal_exit_unverified", "run_dir": run_dir}],
+                None,
+            )
 
     reasons = reasons or tree_reasons()
     if reasons:

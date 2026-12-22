@@ -288,8 +288,11 @@ def shebang_errors(skill_dir: Path, skills_root: Path) -> list[str]:
     return errors
 
 
+MD_REF_LINK = re.compile(r"\[[^\]]+\]\((references/[A-Za-z0-9][A-Za-z0-9._/-]+\.md)(?:#[^)]*)?\)")
+
+
 def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
-    """Errors for broken `references/*.md` paths cited inside non-test skill scripts."""
+    """Errors for broken `references/*.md` links in non-test scripts and Markdown links."""
     errors = []
     for path in _skill_scripts(skill_dir):
         where = path.relative_to(skills_root.parent).as_posix()
@@ -305,6 +308,19 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
                 if not (skill_dir / ref_rel).is_file():
                     errors.append(
                         f"{where}:{number}: script references missing {ref_rel} in "
+                        f"{skill_dir.relative_to(skills_root.parent).as_posix()}/"
+                    )
+    for path in skill_files(skill_dir):
+        where = path.relative_to(skills_root.parent).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, 1):
+            for match in MD_REF_LINK.finditer(line):
+                ref_rel = match.group(1)
+                if PLACEHOLDER.search(ref_rel):
+                    continue
+                if not (skill_dir / ref_rel).is_file():
+                    errors.append(
+                        f"{where}:{number}: link references missing {ref_rel} in "
                         f"{skill_dir.relative_to(skills_root.parent).as_posix()}/"
                     )
     return errors

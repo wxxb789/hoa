@@ -144,7 +144,7 @@ from gdd_stage import (
     AUTHORING_STAGES,
     DIFF_STAGES,
     dispatch_problems,
-    goal_cycle_budget_hours,
+    goal_cycle_budget_spec,
     goal_sizing_header,
     goal_state_header,
     inject_probe_report,
@@ -316,6 +316,28 @@ def cmd_stage(args):
             dirty = pending_paths(inventory)
             if args.stage == "implement" and not inventory:
                 snapshot_tool = tool
+        budget_raw, budget_hours = goal_cycle_budget_spec(goal_file)
+        active_seconds = None
+        timing_cfg = config("GDD_CYCLE_TIMING", default="", repo=repo, allow_repo=False)
+        timing_enabled = (
+            timing_cfg
+            if isinstance(timing_cfg, bool)
+            else str(timing_cfg or "").strip().lower() in ("1", "true", "yes", "on")
+        )
+        if timing_enabled:
+            import importlib.util
+
+            spec = importlib.util.spec_from_file_location("_gdd_delivery_state", DELIVERY_STATE)
+            if spec and spec.loader:
+                ds_mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(ds_mod)
+                rows = [
+                    row
+                    for row in ds_mod.read_rows(os.path.expanduser(state_file()))
+                    if row["repo"] == repo_name and row["goal"] == args.goal
+                ]
+                if rows:
+                    _, _, active_seconds = ds_mod.summarize_cycle_timing(rows)
         problems = dispatch_problems(
             args.stage,
             goal_file,
@@ -325,12 +347,21 @@ def cmd_stage(args):
             head,
             bool(status),
             force=args.force,
-            cycle_budget_hours=goal_cycle_budget_hours(goal_file),
+            cycle_budget_hours=budget_hours,
+            cycle_budget_raw=budget_raw,
+            active_cycle_seconds=active_seconds,
         )
     if problems:
         for problem in problems:
             print(f"gdd: {problem}", file=sys.stderr)
-        print("gdd: dispatch refused (use --force to override)", file=sys.stderr)
+        over_cap = any(
+            "exceeds 24h max" in p or "unparseable Cycle Budget" in p or "OVER_24H_REPLAN" in p
+            for p in problems
+        )
+        if over_cap:
+            print("gdd: dispatch refused (24h cap cannot be bypassed with --force; reslice or replan)", file=sys.stderr)
+        else:
+            print("gdd: dispatch refused (use --force to override)", file=sys.stderr)
         return 3
 
     oracle = None
