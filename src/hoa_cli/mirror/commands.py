@@ -1,4 +1,4 @@
-"""CLI registration for ``hoa mirror analyze|compare``."""
+"""CLI registration for ``hoa mirror``."""
 
 from __future__ import annotations
 
@@ -370,6 +370,101 @@ def _add_common_output_flags(
     )
 
 
+def _profile(args: argparse.Namespace) -> int:
+    from .profile_commands import run_profile
+
+    return run_profile(args)
+
+
+def _propose(args: argparse.Namespace) -> int:
+    from .proposal_commands import run_proposal
+
+    return run_proposal(args)
+
+
+def _register_profile(commands: argparse._SubParsersAction) -> None:
+    for name, help_text in (
+        ("profile", "profile local context tax, cost, rework, and recurring evidence"),
+        (
+            "triage",
+            "route observed work without advancing incomplete or owner-gated actions",
+        ),
+    ):
+        parser = commands.add_parser(name, help=help_text)
+        for flags, description in (
+            (
+                ("--session", "--sessions"),
+                "session log, GDD run state, or observations JSON(L)",
+            ),
+            (("--gdd-ledger",), "GDD ledger.tsv"),
+            (
+                ("--review-receipt",),
+                "GDD review receipt or review observations JSON(L)",
+            ),
+            (("--digest",), "mine digest incidents or observations JSON(L)"),
+        ):
+            parser.add_argument(
+                *flags,
+                type=Path,
+                default=[],
+                action="append",
+                help=f"{description} (repeatable)",
+            )
+        parser.add_argument(
+            "--data-origin",
+            choices=("measured", "synthetic"),
+            help="assert or label data origin; conflicting declarations are rejected",
+        )
+        parser.add_argument(
+            "--rates-file", type=Path, help="pinned local rate table JSON"
+        )
+        parser.add_argument(
+            "--json", action="store_true", help="emit the structured report to stdout"
+        )
+        parser.set_defaults(func=_profile)
+
+
+def _register_propose(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        "propose",
+        help="emit a skill proposal from a profiled signal and local replay examples",
+    )
+    parser.add_argument("--profile", type=Path, required=True)
+    parser.add_argument(
+        "--signal", required=True, help="signal ID in proof.recurrence.signals"
+    )
+    parser.add_argument("--signal-kind", help="required when the signal ID is shared")
+    parser.add_argument("--id", required=True, help="proposal ID (kebab-case)")
+    parser.add_argument("--title", required=True)
+    parser.add_argument("--rationale", required=True)
+    parser.add_argument("--target-skill", help="user-owned skill name")
+    parser.add_argument("--target-section", required=True)
+    parser.add_argument(
+        "--markdown",
+        type=Path,
+        required=True,
+        help="local Markdown file with bounded rules or an action operand",
+    )
+    parser.add_argument(
+        "--target-markdown", type=Path, help="exact old Markdown for replacement"
+    )
+    parser.add_argument(
+        "--example", action="append", required=True, help="positive prompt (repeatable)"
+    )
+    parser.add_argument(
+        "--hard-negative",
+        action="append",
+        required=True,
+        help="out-of-scope prompt (repeatable)",
+    )
+    parser.add_argument(
+        "--action",
+        choices=("add", "replace", "remove", "retire", "promote_to_check"),
+        default="add",
+    )
+    parser.set_defaults(func=_propose)
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     mirror = subparsers.add_parser(
         "mirror",
@@ -481,3 +576,6 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     _add_common_output_flags(compare, default_bundle="mirror-compare")
     compare.set_defaults(func=_compare)
+
+    _register_profile(commands)
+    _register_propose(commands)

@@ -161,7 +161,7 @@ def _run_propose(args: argparse.Namespace) -> int:
 
 
 def _run_validate(args: argparse.Namespace) -> int:
-    from .proposal import load_proposal, plan_proposal
+    from .proposal import is_pending_proposal, load_proposal, plan_proposal
 
     record = load_proposal(args.file, proposal_id=args.proposal_id)
     payload = {
@@ -171,7 +171,11 @@ def _run_validate(args: argparse.Namespace) -> int:
         "target_section": record["target_section"],
     }
     if args.dest is None:
-        message = "schema-only validation (pass --dest to run trigger & composition checks)"
+        message = (
+            "schema-only validation: pending suggestions are advisory"
+            if is_pending_proposal(record)
+            else "schema-only validation (pass --dest to run trigger & composition checks)"
+        )
         payload.update(validation="schema-only", message=message)
         _emit(payload, args, f"valid proposal {record['proposal_id']}: {message}")
     else:
@@ -224,7 +228,9 @@ def _run_apply(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     elif result["already_adopted"]:
-        print(f"proposal {result['proposal_id']} already adopted on {result['target_skill']}")
+        print(
+            f"proposal {result['proposal_id']} already adopted on {result['target_skill']}"
+        )
     else:
         if result["diff"]:
             print(result["diff"], end="")
@@ -269,22 +275,33 @@ def _run_route(args: argparse.Namespace) -> int:
 
 
 def _proposal_input(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--file", required=True, type=Path, help="hoa.proposal.v1 JSON or JSONL file")
-    parser.add_argument("--proposal-id", help="select a proposal by ID (required for multiple records)")
+    parser.add_argument(
+        "--file", required=True, type=Path, help="hoa.proposal.v1 JSON or JSONL file"
+    )
+    parser.add_argument(
+        "--proposal-id", help="select a proposal by ID (required for multiple records)"
+    )
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    from . import evolve_commands, learn_commands
+    from .rules import PREFERENCE_HELP, TRIGGER_HELP
+
     personal = subparsers.add_parser(
         "personal",
         help="compose, discover, validate, and evolve user-owned personal entry skills",
     )
     commands = personal.add_subparsers(dest="command", required=True)
+    learn_commands.register(commands)
+    evolve_commands.register(commands)
 
     init = commands.add_parser(
         "init",
         help="create a fresh user-owned entry skill composed by reference from selected capabilities",
     )
-    init.add_argument("--name", required=True, help="kebab-case name of the user entry skill")
+    init.add_argument(
+        "--name", required=True, help="kebab-case name of the user entry skill"
+    )
     init.add_argument("--dest", required=True, type=Path, help="host skills root")
     init.add_argument(
         "--capability",
@@ -298,10 +315,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         default=[],
         help="comma-separated capability names (alias of --capability)",
     )
-    init.add_argument("--trigger", action="append", default=[], help="sharpened trigger phrase")
-    init.add_argument(
-        "--preference", action="append", default=[], help="user preference line"
-    )
+    init.add_argument("--trigger", action="append", default=[], help=TRIGGER_HELP)
+    init.add_argument("--preference", action="append", default=[], help=PREFERENCE_HELP)
     init.add_argument(
         "--source",
         type=_source_path,
@@ -315,7 +330,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "discover",
         help="inspect discovery footprint and opt in expanded discovery for selected skills",
     )
-    discover.add_argument("--dest", type=Path, help="host skills root to inspect or expand")
+    discover.add_argument(
+        "--dest", type=Path, help="host skills root to inspect or expand"
+    )
     discover.add_argument("--source", type=_source_path, help="HOA skills source root")
     discover.add_argument(
         "--enable",
@@ -368,7 +385,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="explicitly allow overwriting a user-modified managed block",
     )
     update.add_argument(
-        "--source", type=_source_path, help="HOA skills source root for added capabilities"
+        "--source",
+        type=_source_path,
+        help="HOA skills source root for added capabilities",
     )
     update.add_argument("--json", action="store_true", help="emit JSON output")
     update.set_defaults(func=_run_update)
@@ -403,7 +422,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="validate a hoa.proposal.v1 record (schema only unless --dest is given)",
     )
     _proposal_input(validate)
-    validate.add_argument("--dest", type=Path, help="host skills root for full validation")
+    validate.add_argument(
+        "--dest", type=Path, help="host skills root for full validation"
+    )
     validate.add_argument("--name", help="target personal skill name")
     validate.add_argument("--json", action="store_true", help="emit JSON output")
     validate.set_defaults(func=_run_validate)
@@ -443,7 +464,10 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     route.add_argument("--dest", required=True, type=Path, help="host skills root")
     route.add_argument("--prompt", required=True, help="user request text")
     route.add_argument(
-        "--host", default="claude", choices=HOSTS, help="host discovery policy (default: claude)"
+        "--host",
+        default="claude",
+        choices=HOSTS,
+        help="host discovery policy (default: claude)",
     )
     route.add_argument("--json", action="store_true", help="emit JSON output")
     route.set_defaults(func=_run_route)

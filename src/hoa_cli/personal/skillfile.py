@@ -5,9 +5,12 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -62,7 +65,9 @@ def validate_slug(name: str, *, label: str = "skill name") -> str:
             f"invalid {label} {name!r}: expected kebab-case lowercase slug ([a-z0-9-])"
         )
     if name in AUXILIARY_DIR_NAMES:
-        raise PersonalError(f"invalid {label} {name!r}: reserved skill subdirectory name")
+        raise PersonalError(
+            f"invalid {label} {name!r}: reserved skill subdirectory name"
+        )
     return name
 
 
@@ -78,8 +83,14 @@ def protected_path(root: Path, relative: str) -> Path:
     for index, part in enumerate(tail.parts):
         current /= part
         expected /= part
-        if current.is_symlink() or current.is_junction() or current.resolve() != expected:
-            raise PersonalError(f"{current}: linked path is not an isolated path under {root}")
+        if (
+            current.is_symlink()
+            or current.is_junction()
+            or current.resolve() != expected
+        ):
+            raise PersonalError(
+                f"{current}: linked path is not an isolated path under {root}"
+            )
         if index < len(tail.parts) - 1 and current.exists() and not current.is_dir():
             raise PersonalError(f"{current}: expected a directory")
     return path
@@ -126,9 +137,7 @@ def write_text_file(path: Path, text_lf: str, newline: str = "\n") -> None:
     atomic_write_bytes(path, adapt_newlines(text_lf, newline).encode("utf-8"))
 
 
-def split_frontmatter(
-    text: str, source: Path
-) -> tuple[dict[str, Any], str, str]:
+def split_frontmatter(text: str, source: Path) -> tuple[dict[str, Any], str, str]:
     """Return (frontmatter mapping, raw frontmatter text, body) for a LF-normalized SKILL.md."""
     raw = normalize_newlines(text)
     if raw.startswith("\ufeff"):
@@ -143,7 +152,9 @@ def split_frontmatter(
             try:
                 data = yaml.safe_load(frontmatter_text)
             except yaml.YAMLError as error:
-                raise PersonalError(f"{source}: invalid YAML frontmatter ({error})") from error
+                raise PersonalError(
+                    f"{source}: invalid YAML frontmatter ({error})"
+                ) from error
             if not isinstance(data, dict):
                 raise PersonalError(f"{source}: frontmatter must be a YAML mapping")
             return data, frontmatter_text, body
@@ -204,7 +215,9 @@ def apply_block_updates(
                 f"{source}: ownership block {block_id!r} has owner {block.owner!r}, "
                 f"expected {owner!r}"
             )
-        replacements.append((block.start, block.end, render_block(block_id, owner, body)))
+        replacements.append(
+            (block.start, block.end, render_block(block_id, owner, body))
+        )
     for start, end, rendered in sorted(replacements, reverse=True):
         raw = raw[:start] + rendered + raw[end:]
     return raw
@@ -250,7 +263,7 @@ def replace_section_body(text: str, heading: str, new_body: str, source: Path) -
     lines = raw.splitlines(keepends=True)
     heading_index, body_start, body_end = bounds
     normalized_body = normalize_newlines(new_body).strip("\n")
-    before = "".join(lines[: body_start])
+    before = "".join(lines[:body_start])
     after = "".join(lines[body_end:])
     if heading_index == len(lines) - 1:
         before = before.rstrip("\n") + "\n"
@@ -392,6 +405,36 @@ def save_manifest(skill_dir: Path, manifest: dict[str, Any]) -> None:
     atomic_write_bytes(manifest_path(skill_dir), payload.encode("utf-8"))
 
 
+@contextmanager
+def skill_writer_lock(root: Path, *, create: bool = False) -> Iterator[None]:
+    """Serialize skill and sibling writes on the destination filesystem."""
+    root = root.resolve()
+    if create:
+        root.mkdir(parents=True, exist_ok=True)
+    if not root.is_dir():
+        raise PersonalError(f"{root}: skills root does not exist or is not a directory")
+    lock = protected_path(root, ".hoa-skill.lock")
+    with lock.open("ab") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise PersonalError(f"cannot lock skills root {root}: {error}") from error
+        yield
+
+
+def verify_manifest(skill_dir: Path, expected: dict[str, Any]) -> None:
+    if load_manifest(skill_dir) != expected:
+        raise PersonalError(f"{skill_dir}: manifest changed since it was read")
+
+
 def package_digest(
     directory: Path,
     *,
@@ -426,13 +469,15 @@ def package_digest(
     return digest.hexdigest()
 
 
-def _tracked_bytes(skill_dir: Path) -> dict[str, bytes | None]:
+def _tracked_bytes(
+    skill_dir: Path, *, allow_inactive: bool = False
+) -> dict[str, bytes | None]:
     result: dict[str, bytes | None] = {}
     for relative in TRACKED_FILES:
         source = skill_dir / relative
         if source.is_file():
             result[relative] = source.read_bytes()
-        elif relative == "SKILL.md" or source.exists():
+        elif (relative == "SKILL.md" and not allow_inactive) or source.exists():
             raise PersonalError(f"{source}: expected a regular file")
         else:
             result[relative] = None
@@ -448,7 +493,28 @@ def _restore_files(skill_dir: Path, files: dict[str, bytes | None]) -> None:
             atomic_write_bytes(path, data)
 
 
-SNAPSHOT_STATE_KEYS = ("base_refs", "triggers", "preferences", "blocks", "active_proposals")
+SNAPSHOT_STATE_KEYS = (
+    "base_refs",
+    "triggers",
+    "preferences",
+    "blocks",
+    "active_proposals",
+)
+
+
+def _snapshot_state_copy(manifest: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: copy.deepcopy(manifest[key])
+        for key in SNAPSHOT_STATE_KEYS
+        if key in manifest
+    }
+
+
+def _file_digests(files: dict[str, bytes | None]) -> dict[str, str | None]:
+    return {
+        relative: None if data is None else sha256_bytes(data)
+        for relative, data in files.items()
+    }
 
 
 def _is_sha256(value: object) -> bool:
@@ -475,11 +541,16 @@ def _validate_manifest_blocks(blocks: object, where: str) -> None:
     if "capabilities" not in blocks:
         raise PersonalError(f"{where}.capabilities is required")
     for block_id, record in blocks.items():
-        if (not isinstance(block_id, str) or not re.fullmatch(r"[a-z0-9-]+", block_id)
-                or not isinstance(record, dict)):
+        if (
+            not isinstance(block_id, str)
+            or not re.fullmatch(r"[a-z0-9-]+", block_id)
+            or not isinstance(record, dict)
+        ):
             raise PersonalError(f"{where}: invalid block entry {block_id!r}")
         owner = record.get("owner")
-        if owner not in ("user", "managed") or owner != BLOCK_OWNERS.get(block_id, owner):
+        if owner not in ("user", "managed") or owner != BLOCK_OWNERS.get(
+            block_id, owner
+        ):
             raise PersonalError(f"{where}.{block_id}.owner is invalid: {owner!r}")
         if not _is_sha256(record.get("sha256")):
             raise PersonalError(f"{where}.{block_id}.sha256 must be a SHA-256 digest")
@@ -492,11 +563,15 @@ def _snapshot_state(entry: dict[str, Any], source: Path) -> dict[str, Any]:
     _base_refs(state["base_refs"], f"{source}: snapshot state.base_refs")
     for key in ("triggers", "preferences"):
         if not _is_string_list(state[key]):
-            raise PersonalError(f"{source}: snapshot state.{key} must be an array of strings")
+            raise PersonalError(
+                f"{source}: snapshot state.{key} must be an array of strings"
+            )
     _validate_manifest_blocks(state["blocks"], f"{source}: snapshot state.blocks")
     active = state.get("active_proposals", [])
     if not isinstance(active, list) or not all(_is_sha256(digest) for digest in active):
-        raise PersonalError(f"{source}: snapshot state.active_proposals must be an array of SHA-256 digests")
+        raise PersonalError(
+            f"{source}: snapshot state.active_proposals must be an array of SHA-256 digests"
+        )
     return state
 
 
@@ -512,23 +587,41 @@ def _validate_restored_manifest(manifest: dict[str, Any], source: Path) -> None:
         where = f"{source}: proposal_adoptions[{index}]"
         if not isinstance(adoption, dict):
             raise PersonalError(f"{where} must be an object")
-        for key in ("proposal_id", "title", "target_skill", "target_section", "data_origin"):
+        for key in (
+            "proposal_id",
+            "title",
+            "target_skill",
+            "target_section",
+            "data_origin",
+        ):
             if not isinstance(adoption.get(key), str) or not adoption[key].strip():
                 raise PersonalError(f"{where}.{key} must be a non-empty string")
-        if not _is_sha256(adoption.get("record_sha256")) or adoption.get("weakens_gate") is not False:
+        if (
+            not _is_sha256(adoption.get("record_sha256"))
+            or adoption.get("weakens_gate") is not False
+        ):
             raise PersonalError(f"{where}: invalid record_sha256 or weakens_gate")
         evidence = adoption.get("evidence_refs")
-        if not isinstance(evidence, list) or not evidence or not all(
-            isinstance(ref, dict) and all(
-                isinstance(ref.get(key), str) and ref[key].strip()
-                for key in ("source", "ref", "summary")
+        if (
+            not isinstance(evidence, list)
+            or not evidence
+            or not all(
+                isinstance(ref, dict)
+                and all(
+                    isinstance(ref.get(key), str) and ref[key].strip()
+                    for key in ("source", "ref", "summary")
+                )
+                for ref in evidence
             )
-            for ref in evidence
         ):
-            raise PersonalError(f"{where}.evidence_refs must contain source, ref, and summary strings")
+            raise PersonalError(
+                f"{where}.evidence_refs must contain source, ref, and summary strings"
+            )
     for index, rollback in enumerate(manifest["rollbacks"]):
         where = f"{source}: rollbacks[{index}]"
-        if not isinstance(rollback, dict) or not isinstance(rollback.get("reason"), str):
+        if not isinstance(rollback, dict) or not isinstance(
+            rollback.get("reason"), str
+        ):
             raise PersonalError(f"{where}: invalid rollback record")
         validate_slug(rollback.get("snapshot_id"), label=f"{where}.snapshot_id")
     recurrence = manifest.get("recurrence")
@@ -536,7 +629,11 @@ def _validate_restored_manifest(manifest: dict[str, Any], source: Path) -> None:
         raise PersonalError(f"{source}: recurrence must be an object")
     for name, record in recurrence.items():
         where = f"{source}: recurrence.{name}"
-        if not isinstance(record, dict) or type(record.get("count")) is not int or record["count"] < 1:
+        if (
+            not isinstance(record, dict)
+            or type(record.get("count")) is not int
+            or record["count"] < 1
+        ):
             raise PersonalError(f"{where}.count must be a positive integer")
         for key in ("target_skills", "target_sections", "data_origins"):
             if not _is_string_list(record.get(key)):
@@ -545,7 +642,9 @@ def _validate_restored_manifest(manifest: dict[str, Any], source: Path) -> None:
 
 def snapshot_id_for(sequence: object, skill_dir: Path) -> str:
     if type(sequence) is not int or sequence < 1:
-        raise PersonalError(f"{manifest_path(skill_dir)}: invalid next_snapshot {sequence!r}")
+        raise PersonalError(
+            f"{manifest_path(skill_dir)}: invalid next_snapshot {sequence!r}"
+        )
     return f"snap-{sequence:04d}"
 
 
@@ -555,15 +654,34 @@ def commit_skill_change(
     updated_manifest: dict[str, Any],
     reason: str,
     *,
-    skill_text: str,
-    newline: str,
+    skill_text: str | None = None,
+    newline: str = "\n",
     staged: dict[Path, Path] | None = None,
+    evolution_files: dict[str, bytes | None] | None = None,
+    expected_files: dict[str, bytes | None] | None = None,
 ) -> dict[str, Any]:
-    """Publish a validated change; undo file and package changes on a failed save."""
+    """Publish a validated change under the caller's skills-root writer lock."""
     root = skill_dir.parent
     skill_dir = entry_path(root, skill_dir.name)
-    _validate_manifest_blocks(updated_manifest.get("blocks"), f"{manifest_path(skill_dir)}: manifest blocks")
-    original = _tracked_bytes(skill_dir)
+    _validate_manifest_blocks(
+        updated_manifest.get("blocks"), f"{manifest_path(skill_dir)}: manifest blocks"
+    )
+    evolution = evolution_files is not None
+    if skill_dir.exists() or not evolution:
+        verify_manifest(skill_dir, manifest)
+    original = _tracked_bytes(skill_dir, allow_inactive=evolution)
+    if evolution_files is not None:
+        if set(evolution_files) != set(TRACKED_FILES) or expected_files != original:
+            raise PersonalError(
+                f"{skill_dir}: tracked files changed since the evolution was planned"
+            )
+        candidate = evolution_files
+    else:
+        assert skill_text is not None
+        candidate = {
+            **original,
+            "SKILL.md": adapt_newlines(skill_text, newline).encode("utf-8"),
+        }
     sequence = manifest.get("next_snapshot", 1)
     snapshot_id = snapshot_id_for(sequence, skill_dir)
     snapshot_dir = protected_path(skill_dir, f"{SNAPSHOT_DIR}/{snapshot_id}")
@@ -572,20 +690,27 @@ def commit_skill_change(
     staged = staged or {}
     siblings: dict[str, str] = {}
     for target, payload in staged.items():
-        expected = protected_path(root, validate_slug(target.name, label="sibling name"))
+        expected = protected_path(
+            root, validate_slug(target.name, label="sibling name")
+        )
         if target != expected or target == skill_dir or target.exists():
             raise PersonalError(f"{target}: cannot install staged sibling")
         siblings[target.name] = package_digest(payload)
     entry: dict[str, Any] = {
         "id": snapshot_id,
         "reason": reason,
-        "files": {rel: sha256_bytes(data) for rel, data in original.items() if data is not None},
+        "files": {
+            rel: sha256_bytes(data)
+            for rel, data in original.items()
+            if data is not None
+        },
         "absent": [rel for rel, data in original.items() if data is None],
         "siblings": siblings,
-        "state": {
-            key: copy.deepcopy(manifest[key]) for key in SNAPSHOT_STATE_KEYS if key in manifest
-        },
+        "state": _snapshot_state_copy(manifest),
     }
+    if evolution:
+        entry["after_files"] = _file_digests(candidate)
+        entry["after_state"] = _snapshot_state_copy(updated_manifest)
     _snapshot_state(entry, snapshot_dir)
     snapshots = manifest.get("snapshots", [])
     if not isinstance(snapshots, list):
@@ -593,9 +718,14 @@ def commit_skill_change(
     updated_manifest["snapshots"] = [*snapshots, entry]
     updated_manifest["next_snapshot"] = sequence + 1
     present = snapshot_dir.parent.exists()
+    created = []
+    parent = skill_dir
+    while not parent.exists():
+        created.append(parent)
+        parent = parent.parent
     snapshot_dir.mkdir(parents=True)
     installed: list[Path] = []
-    written = False
+    changed = {rel: data for rel, data in candidate.items() if data != original[rel]}
     try:
         for relative, data in original.items():
             if data is not None:
@@ -604,24 +734,30 @@ def commit_skill_change(
                 target.write_bytes(data)
         if siblings:
             (snapshot_dir / "siblings.json").write_text(
-                json.dumps(siblings, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+                json.dumps(siblings, sort_keys=True) + "\n",
+                encoding="utf-8",
+                newline="\n",
             )
         for target, payload in staged.items():
             payload.rename(target)
             installed.append(target)
-        new_bytes = adapt_newlines(skill_text, newline).encode("utf-8")
-        if new_bytes != original["SKILL.md"]:
-            atomic_write_bytes(skill_dir / "SKILL.md", new_bytes)
-            written = True
+        _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
     except Exception:
-        if written:
-            atomic_write_bytes(skill_dir / "SKILL.md", original["SKILL.md"])
+        _restore_files(
+            skill_dir, {relative: original[relative] for relative in changed}
+        )
         for target in reversed(installed):
             target.rename(staged[target])
         shutil.rmtree(snapshot_dir)
         if not present:
             snapshot_dir.parent.rmdir()
+        if "agents/openai.yaml" in changed and original["agents/openai.yaml"] is None:
+            agents = skill_dir / "agents"
+            if agents.is_dir() and not any(agents.iterdir()) and skill_dir in created:
+                agents.rmdir()
+        for directory in created:
+            directory.rmdir()
         raise
     return entry
 
@@ -633,14 +769,21 @@ def _snapshot_layout(
     snapshot_dir = protected_path(skill_dir, f"{SNAPSHOT_DIR}/{snapshot_id}")
     files = entry.get("files")
     absent = entry.get("absent")
-    if (not isinstance(files, dict) or not isinstance(absent, list)
-            or any(relative not in TRACKED_FILES for relative in [*files, *absent])
-            or sorted([*files, *absent]) != sorted(TRACKED_FILES)
-            or "SKILL.md" not in files):
-        raise PersonalError(f"{snapshot_dir}: invalid snapshot file paths (expected {TRACKED_FILES})")
+    if (
+        not isinstance(files, dict)
+        or not isinstance(absent, list)
+        or any(relative not in TRACKED_FILES for relative in [*files, *absent])
+        or sorted([*files, *absent]) != sorted(TRACKED_FILES)
+        or ("SKILL.md" not in files and "after_files" not in entry)
+    ):
+        raise PersonalError(
+            f"{snapshot_dir}: invalid snapshot file paths (expected {TRACKED_FILES})"
+        )
     for relative, digest in files.items():
         if not _is_sha256(digest):
-            raise PersonalError(f"{snapshot_dir}: invalid snapshot digest for {relative!r}")
+            raise PersonalError(
+                f"{snapshot_dir}: invalid snapshot digest for {relative!r}"
+            )
     if not isinstance(entry.get("reason"), str):
         raise PersonalError(f"{snapshot_dir}: invalid snapshot reason")
     return snapshot_dir, files, absent
@@ -653,16 +796,31 @@ def _snapshot_siblings(entry: dict[str, Any], snapshot_dir: Path) -> dict[str, s
     for name, digest in records.items():
         validate_slug(name, label=f"{snapshot_dir}: snapshot sibling name")
         if not _is_sha256(digest):
-            raise PersonalError(f"{snapshot_dir}: invalid snapshot sibling digest for {name!r}")
+            raise PersonalError(
+                f"{snapshot_dir}: invalid snapshot sibling digest for {name!r}"
+            )
     return records
 
 
-def _snapshot_files(skill_dir: Path, entry: dict[str, Any]) -> tuple[Path, dict[str, bytes | None]]:
+def _snapshot_files(
+    skill_dir: Path, entry: dict[str, Any]
+) -> tuple[Path, dict[str, bytes | None]]:
     snapshot_dir, files, absent = _snapshot_layout(skill_dir, entry)
     restored: dict[str, bytes | None] = dict.fromkeys(absent)
     for relative, expected in files.items():
         restored[relative] = _read_snapshot_file(snapshot_dir, relative, expected)
     return snapshot_dir, restored
+
+
+def ensure_evolution_state(
+    skill_dir: Path, manifest: dict[str, Any], entry: dict[str, Any]
+) -> dict[str, bytes | None]:
+    files = _tracked_bytes(skill_dir, allow_inactive=True)
+    if entry.get("after_files") != _file_digests(files):
+        raise PersonalError(f"{skill_dir}: tracked files were edited since adoption")
+    if entry.get("after_state") != _snapshot_state_copy(manifest):
+        raise PersonalError(f"{skill_dir}: skill configuration changed since adoption")
+    return files
 
 
 def _read_snapshot_file(snapshot_dir: Path, relative: str, digest: str) -> bytes:
@@ -675,78 +833,23 @@ def _read_snapshot_file(snapshot_dir: Path, relative: str, digest: str) -> bytes
     return data
 
 
-def _check_rollback_sibling_references(
-    skill_dir: Path, kept_snapshots: list[dict[str, Any]], sibling_dirs: set[Path]
-) -> None:
-    from .graph import REFERENCE_RE, _clean_token, inspect_root
-
-    root = skill_dir.parent
-    retiring = {path.name for path in sibling_dirs} | {skill_dir.name}
-
-    def needs_sibling(target: str, parents: set[Path]) -> bool:
-        for parent in parents:
-            resolved = (parent / target).resolve()
-            if any(resolved.is_relative_to(directory) for directory in sibling_dirs):
-                return True
-        return False
-
-    inspection = inspect_root(root)
-    for reference in inspection["references"]:
-        source = root / reference["source"]
-        if source.relative_to(root).parts[0] in retiring:
-            continue
-        for key in ("lexical", "physical"):
-            resolved = Path(reference[key]).resolve()
-            if any(resolved.is_relative_to(directory) for directory in sibling_dirs):
-                raise PersonalError(f"{source}: still needs snapshot sibling {reference['target']!r}")
-
-    for skill in inspection["skills"]:
-        directory = root / skill["path"]
-        if directory.relative_to(root).parts[0] in retiring and directory != skill_dir:
-            continue
-        parents = {directory.parent.resolve(), directory.resolve().parent}
-        if directory == skill_dir:
-            snapshots = kept_snapshots
-        elif manifest_path(directory).is_file():
-            path = protected_path(directory, MANIFEST_NAME)
-            manifest = load_manifest(directory)
-            for name in _base_refs(manifest.get("base_refs"), f"{path}: base_refs"):
-                if needs_sibling(name, parents):
-                    raise PersonalError(f"{path}: still needs snapshot sibling {name!r}")
-            snapshots = manifest.get("snapshots")
-            if not isinstance(snapshots, list) or not all(isinstance(item, dict) for item in snapshots):
-                raise PersonalError(f"{path}: invalid snapshot records")
-        else:
-            continue
-        for entry in snapshots:
-            snapshot_dir, files, _ = _snapshot_layout(directory, entry)
-            refs = {(name, name) for name in _snapshot_state(entry, snapshot_dir)["base_refs"]}
-            data = _read_snapshot_file(snapshot_dir, "SKILL.md", files["SKILL.md"])
-            try:
-                snapshot_text = data.decode("utf-8")
-            except UnicodeError as error:
-                raise PersonalError(f"{snapshot_dir / 'SKILL.md'}: invalid snapshot UTF-8 ({error})") from error
-            refs.update(
-                (match[2], _clean_token(match[0]).removeprefix("../"))
-                for match in REFERENCE_RE.finditer(snapshot_text) if match[1] == "../"
-            )
-            for name, target in sorted(refs):
-                if needs_sibling(target, parents):
-                    raise PersonalError(f"{snapshot_dir}: rollback snapshot still needs sibling {name!r}")
-
-
 def rollback_snapshot(
     skill_dir: Path,
     manifest: dict[str, Any],
     snapshot_id: str | None = None,
+    *,
+    evolution: bool = False,
 ) -> dict[str, Any]:
     if snapshot_id is not None:
         validate_slug(snapshot_id, label="snapshot ID")
     root = skill_dir.parent
     skill_dir = entry_path(root, skill_dir.name)
+    verify_manifest(skill_dir, manifest)
     snapshots = manifest.get("snapshots")
     if not isinstance(snapshots, list) or not snapshots:
-        raise PersonalError(f"{manifest_path(skill_dir)}: no rollback snapshot available")
+        raise PersonalError(
+            f"{manifest_path(skill_dir)}: no rollback snapshot available"
+        )
     if not all(isinstance(item, dict) for item in snapshots):
         raise PersonalError(f"{manifest_path(skill_dir)}: invalid snapshot record")
     ids = [validate_slug(item.get("id"), label="snapshot ID") for item in snapshots]
@@ -760,6 +863,15 @@ def rollback_snapshot(
             )
         selected_index = ids.index(snapshot_id)
     entry = snapshots[selected_index]
+    if evolution:
+        if selected_index != len(snapshots) - 1 or "after_files" not in entry:
+            raise PersonalError(
+                "evolve rollback requires the latest applied evolution snapshot"
+            )
+    elif any("after_files" in item for item in snapshots[selected_index:]):
+        raise PersonalError(
+            "evolution snapshots require `hoa personal evolve rollback --accept`"
+        )
     kept_snapshots = snapshots[:selected_index]
     for item in kept_snapshots:
         snapshot_dir, _, _ = _snapshot_layout(skill_dir, item)
@@ -776,12 +888,22 @@ def rollback_snapshot(
         records = _snapshot_siblings(item, snapshot_dir)
         sibling_receipt = protected_path(snapshot_dir, "siblings.json")
         if records or sibling_receipt.exists():
-            if not sibling_receipt.is_file() or records != json.loads(read_text_file(sibling_receipt)):
-                raise PersonalError(f"{sibling_receipt}: snapshot sibling records do not match")
+            if not sibling_receipt.is_file() or records != json.loads(
+                read_text_file(sibling_receipt)
+            ):
+                raise PersonalError(
+                    f"{sibling_receipt}: snapshot sibling records do not match"
+                )
         for name, expected in records.items():
             target = protected_path(root, name)
-            if target == skill_dir or target in siblings or package_digest(target) != expected:
-                raise PersonalError(f"{target}: snapshot sibling digest mismatch or invalid record")
+            if (
+                target == skill_dir
+                or target in siblings
+                or package_digest(target) != expected
+            ):
+                raise PersonalError(
+                    f"{target}: snapshot sibling digest mismatch or invalid record"
+                )
             siblings.append(target)
     state = _snapshot_state(entry, retired[0])
     updated_manifest = dict(manifest)
@@ -793,30 +915,47 @@ def rollback_snapshot(
     updated_manifest["snapshots"] = kept_snapshots
     _validate_restored_manifest(updated_manifest, manifest_path(skill_dir))
     updated_manifest["rollbacks"] = [
-        *updated_manifest["rollbacks"], {"snapshot_id": entry["id"], "reason": entry["reason"]}
+        *updated_manifest["rollbacks"],
+        {"snapshot_id": entry["id"], "reason": entry["reason"]},
     ]
     removed_dirs = {sibling.resolve() for sibling in siblings}
     if removed_dirs:
-        _check_rollback_sibling_references(skill_dir, kept_snapshots, removed_dirs)
+        from .snapshot_dependencies import check_rollback_sibling_references
+
+        check_rollback_sibling_references(skill_dir, kept_snapshots, removed_dirs)
 
     from .graph import check_skills_root
 
     findings = check_skills_root(
-        root, restored={skill_dir / rel: data for rel, data in restored.items()},
+        root,
+        restored={skill_dir / rel: data for rel, data in restored.items()},
         removed={*siblings, *retired},
+        manifest_overrides={skill_dir: updated_manifest},
     )
     if findings:
-        raise PersonalError("rollback snapshot validation failed: " + "; ".join(findings))
-    for name in state["base_refs"]:
+        raise PersonalError(
+            "rollback snapshot validation failed: " + "; ".join(findings)
+        )
+    for name in state["base_refs"] if restored["SKILL.md"] is not None else ():
         dependency = root / name
         resolved = dependency.resolve()
         if is_snapshot_path(resolved):
-            raise PersonalError(f"{retired[0]}: snapshot base_refs {name!r} references internal {SNAPSHOT_DIR}")
-        if (dependency == skill_dir
-                or any(resolved.is_relative_to(directory) for directory in removed_dirs)
-                or not (dependency / "SKILL.md").is_file()):
-            raise PersonalError(f"{retired[0]}: invalid snapshot base_refs: missing sibling dependency {name!r}")
-    current = _tracked_bytes(skill_dir)
+            raise PersonalError(
+                f"{retired[0]}: snapshot base_refs {name!r} references internal {SNAPSHOT_DIR}"
+            )
+        if (
+            dependency == skill_dir
+            or any(resolved.is_relative_to(directory) for directory in removed_dirs)
+            or not (dependency / "SKILL.md").is_file()
+        ):
+            raise PersonalError(
+                f"{retired[0]}: invalid snapshot base_refs: missing sibling dependency {name!r}"
+            )
+    current = (
+        ensure_evolution_state(skill_dir, manifest, entry)
+        if evolution
+        else _tracked_bytes(skill_dir)
+    )
     changed = {rel: data for rel, data in restored.items() if data != current[rel]}
     moved: list[Path] = []
     with tempfile.TemporaryDirectory(prefix=".hoa-rollback-", dir=root) as staging:
