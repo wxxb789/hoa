@@ -20,12 +20,14 @@ NOT_READY_STATES = ("provisional", "superseded", "completed", "draft")
 MAX_FULL_CYCLE_HOURS = 24.0
 JUSTIFIED_CYCLE_BAND_MIN_HOURS = 8.0
 _CYCLE_HEADER_RE = re.compile(
-    r"(?im)^[\s*#]*(?:cycle[\s_-]*budget|estimated[\s_-]*cycle|full[\s_-]*cycle)[\s*]*:[*\s]*(.+)$"
+    r"(?im)^[ \t*#]*(?:cycle[ \t_-]*budget|estimated[ \t_-]*cycle|full[ \t_-]*cycle)[ \t*]*:[ \t*]*(.*)$"
 )
 _CYCLE_SPAN_RE = re.compile(
     r"(?i)(?:(\d+(?:\.\d+)?)\s*(?:-|–|—|\bto\b)\s*)?(\d+(?:\.\d+)?)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?)(?![a-z])"
 )
-_CYCLE_POLICY_NOTE_RE = re.compile(r"(?i)\b(?:max|cap|limit|ceiling|target|typical|budget|band)\b")
+_CYCLE_POLICY_CEILING_RE = re.compile(
+    r"(?i)^\s*(?:max(?:imum)?|cap|limit|ceiling|upper\s+bound)\s*:?\s*\d+(?:\.\d+)?\s*(?:d|days?|h|hrs?|hours?|m|mins?|minutes?)\b"
+)
 _RANGE_SEP_RE = re.compile(r"(?i)\s*(?:-|–|—|\bto\b)\s*")
 DIFF_STAGES = ("simplify", "apply", "review", "fix")
 AUTHORING_STAGES = ("implement", "apply", "fix")
@@ -361,11 +363,18 @@ def parse_cycle_budget_hours(text):
         inner = match.group(1).strip()
         if not inner:
             return " "
-        if _CYCLE_POLICY_NOTE_RE.search(inner) or re.search(
-            r"(?i)\b(?:justif(?:ied|ication)|because|reason)\b", inner
-        ):
-            return " "
-        return f" {inner} "
+        # Strip only explicit policy ceiling clauses (e.g. `max 24h full cycle`) or non-duration
+        # justification text; NEVER discard an additive duration inside parentheses such as
+        # `4h + (24h review/CI budget)` or `6h + (20h because integration...)`.
+        kept = []
+        for clause in re.split(r"[;,]+", inner):
+            part = clause.strip()
+            if not part or _CYCLE_POLICY_CEILING_RE.match(part):
+                continue
+            if re.match(r"(?i)^(?:justif(?:ied|ication)|reason)\s*:", part) and not _CYCLE_SPAN_RE.search(part):
+                continue
+            kept.append(part)
+        return (" " + " ".join(kept) + " ") if kept else " "
 
     primary = re.sub(r"\(([^)]*)\)", _replace_paren, raw).strip()
     if not primary:
@@ -426,7 +435,12 @@ def cycle_budget_justified(raw_value):
     if not match:
         return False
     explanation = (match.group(1) or match.group(2) or "").strip(" .,-–—")
-    return bool(re.search(r"[A-Za-z0-9]{2,}", explanation))
+    if not explanation or re.search(r"<[^>]+>", explanation):
+        return False
+    lowered = explanation.lower()
+    if lowered in ("none", "n/a", "na", "tbd", "todo", "not provided", "unknown", "placeholder", "reason"):
+        return False
+    return len(re.findall(r"\w", explanation)) >= 2
 
 
 def goal_cycle_budget_hours(goal_file):

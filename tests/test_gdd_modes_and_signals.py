@@ -113,6 +113,10 @@ def test_linked_worktree_shares_repo_identity_and_oracle_path(
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir(exist_ok=True)
 
     main_repo = tmp_path / "primary-repo"
     main_repo.mkdir()
@@ -160,6 +164,21 @@ def test_linked_worktree_shares_repo_identity_and_oracle_path(
         assert rules._oracle_path(main_repo, "0099") == rules._oracle_path(
             linked, "0099"
         )
+        # Cross-worktree absolute verifier paths (including --opt=/wt-a/...) must fail closed.
+        (main_repo / "oracle.py").write_text("assert True\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(main_repo), "add", "-A"], check=True)
+        subprocess.run(
+            ["git", "-C", str(main_repo), "commit", "-q", "-m", "add oracle"],
+            check=True,
+        )
+        rules.freeze_oracle(
+            main_repo,
+            "0098",
+            ["make", f"--directory={main_repo}", "test"],
+            ["oracle.py"],
+        )
+        with pytest.raises(ValueError, match="binds absolute path"):
+            rules.load_oracle(linked, "0098")
     finally:
         subprocess.run(
             ["git", "-C", str(main_repo), "worktree", "remove", "--force", str(linked)],
@@ -172,8 +191,8 @@ def test_finding_family_and_aggregate_gate_nonconvergence_semantics(
 ) -> None:
     rules = _load_nonconvergence(monkeypatch)
     assert rules._strip_line_col("src/a.py:10:5") == "src/a.py"
-    assert rules._strip_line_col(r"C:\repo\a.py") == r"C:\repo\a.py"
-    assert rules._strip_line_col(r"C:\repo\a.py:42") == r"C:\repo\a.py"
+    assert rules._strip_line_col(r"C:\repo\a.py") == "C:/repo/a.py"
+    assert rules._strip_line_col(r"C:\repo\a.py:42") == "C:/repo/a.py"
     r1 = {
         "verdict": "MUST_FIX",
         "findings": [
@@ -281,3 +300,45 @@ def test_finding_family_and_aggregate_gate_nonconvergence_semantics(
             ]
         )
     )
+    # Specific test-name counts are retained, while counts=None is suppressed when findings pin defects.
+    r_specific = {
+        "verdict": "MUST_FIX",
+        "findings": [
+            {
+                "id": "R1",
+                "severity": "P2",
+                "location": "src/x.py:1",
+                "claim": "note",
+                "fix": "fix",
+            },
+        ],
+        "gates": [
+            {
+                "command": "pytest",
+                "exit_code": 1,
+                "counts": "1 failed: tests/test_api.py::test_timeout",
+            },
+            {"command": "pytest", "exit_code": 1, "counts": None},
+        ],
+    }
+    f_spec = rules._observed_failures(r_specific, {}, None, terminal_ok=True)
+    assert (
+        "result:gate",
+        "pytest",
+        "1",
+        "1 failed: tests/test_api.py::test_timeout",
+    ) in f_spec
+    assert ("result:gate", "pytest", "1", "") not in f_spec
+    # Legacy 5-tuple persisted finding matches current 3-tuple finding family across upgrade.
+    legacy = {
+        "stage": "review",
+        "failures": [["result:finding", "R1", "P1", r"src\a.py:10", "null deref"]],
+    }
+    current = {
+        "stage": "review",
+        "failures": [["result:finding", "src/a.py", "null deref"]],
+    }
+    assert [
+        r["code"]
+        for r in rules.stop_reasons([legacy, {"stage": "fix", "failures": []}, current])
+    ] == ["repeated_failure"]

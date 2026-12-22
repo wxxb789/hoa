@@ -18,6 +18,7 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
@@ -329,7 +330,7 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
                 base_line = (tok.map[0] + 1) if tok.map else 1
                 _walk_links(tok.children, base_line, tok.content or "", links)
         for number, href in links:
-            target_str = href.split("#", 1)[0].split("?", 1)[0].strip()
+            target_str = unquote(href.split("#", 1)[0].split("?", 1)[0].strip())
             if (
                 not target_str
                 or "://" in target_str

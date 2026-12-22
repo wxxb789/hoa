@@ -168,6 +168,25 @@ def _segment(name):
     return name
 
 
+def _worktree_paths(repo):
+    """All live Git checkout paths sharing the same common repository, including `repo`."""
+    paths = [os.path.realpath(str(repo))]
+    try:
+        proc = gdd_process.run(
+            ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        proc = None
+    if proc is not None and proc.returncode == 0:
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("worktree "):
+                wt = os.path.realpath(line[len("worktree "):].strip())
+                if wt not in paths:
+                    paths.append(wt)
+    return paths
+
+
 def _oracle_path_for_key(key, repo, goal, *, require_safe=True):
     state = Path(state_file()).expanduser().resolve().parent
     folder = (state / key / "oracles").resolve()
@@ -182,18 +201,28 @@ def _oracle_path(repo, goal, *, require_safe=True):
     key = _sha(os.fsencode(os.path.normcase(canonical)))
     path = _oracle_path_for_key(key, repo, goal, require_safe=require_safe)
     if not path.exists() and not path.is_symlink():
-        # Preserve legacy worktree-path keyed oracles created before linked-worktree unification
-        # so an upgrade never silently drops active constraints or resets convergence history.
-        legacy_key = _sha(os.fsencode(os.path.normcase(os.path.realpath(str(repo)))))
-        if legacy_key != key:
-            legacy_path = _oracle_path_for_key(legacy_key, repo, goal, require_safe=require_safe)
+        # Discover legacy worktree-path keyed oracles across ALL sibling worktrees of this repo
+        # so switching worktrees or upgrading never silently drops constraints or resets history.
+        legacy_hits = []
+        for wt in _worktree_paths(repo):
+            wt_key = _sha(os.fsencode(os.path.normcase(wt)))
+            if wt_key == key:
+                continue
+            legacy_path = _oracle_path_for_key(wt_key, repo, goal, require_safe=require_safe)
             if (
                 legacy_path.exists()
                 or legacy_path.is_symlink()
                 or legacy_path.with_suffix(".runs").exists()
                 or legacy_path.with_suffix(".runs").is_symlink()
             ):
-                return legacy_path
+                legacy_hits.append(legacy_path)
+        if len(legacy_hits) == 1:
+            return legacy_hits[0]
+        if len(legacy_hits) > 1:
+            raise ValueError(
+                f"ambiguous legacy worktree oracles for goal {goal}: "
+                f"{', '.join(str(p) for p in legacy_hits)}"
+            )
     return path
 
 
@@ -326,15 +355,19 @@ def load_oracle(repo, goal):
         if recorded_real != current_real:
             for _, argv in commands:
                 for token in argv:
-                    norm_tok = os.path.normcase(os.path.realpath(token)) if os.path.isabs(token) else ""
-                    if norm_tok and (
-                        norm_tok == recorded_real
-                        or norm_tok.startswith(recorded_real + os.sep)
-                    ):
-                        raise ValueError(
-                            f"frozen oracle command binds absolute path inside original checkout "
-                            f"{recorded_repo!r} ({token!r}); use repo-relative paths to verify across worktrees"
-                        )
+                    candidates = [token]
+                    if "=" in token:
+                        candidates.append(token.split("=", 1)[1])
+                    for cand in candidates:
+                        norm_tok = os.path.normcase(os.path.realpath(cand)) if os.path.isabs(cand) else ""
+                        if norm_tok and (
+                            norm_tok == recorded_real
+                            or norm_tok.startswith(recorded_real + os.sep)
+                        ):
+                            raise ValueError(
+                                f"frozen oracle command binds absolute path inside original checkout "
+                                f"{recorded_repo!r} ({token!r}); use repo-relative paths to verify across worktrees"
+                            )
     return Oracle(
         repo, goal, path, _sha(raw), base, targets, invariants, commands,
         _scope(data.get("scope")), _scope(data.get("out_of_scope")),
@@ -434,12 +467,13 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
     reasons = []
     if len(history) >= 2:
         before, after = history[-2:]
-        prior = set(map(tuple, before.get("failures") or ()))
+        prior = {_canonicalize_failure_entry(row) for row in (before.get("failures") or ())}
         if after["stage"] in INSPECTION_STAGES and before["stage"] != after["stage"]:
             # A fix's green gates do not close findings on behalf of the next reviewer.
             inspection = next((row for row in reversed(history) if row is not after and row["stage"] == after["stage"]), {})
-            prior.update(map(tuple, inspection.get("failures") or ()))
-        repeated = sorted(prior & set(map(tuple, after.get("failures") or ())))
+            prior.update(_canonicalize_failure_entry(row) for row in (inspection.get("failures") or ()))
+        after_set = {_canonicalize_failure_entry(row) for row in (after.get("failures") or ())}
+        repeated = sorted(prior & after_set)
         if repeated:
             reasons.append({"code": "repeated_failure", "signatures": repeated})
 
@@ -452,8 +486,8 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         after = history[i]
         followup = next((history[j] for j in range(end - 1, i, -1) if history[j]["stage"] in INSPECTION_STAGES), after)
         old, new = before.get("failures"), followup.get("failures")
-        old_set = set(map(tuple, old or ()))
-        new_set = set(map(tuple, new or ()))
+        old_set = {_canonicalize_failure_entry(row) for row in (old or ())}
+        new_set = {_canonicalize_failure_entry(row) for row in (new or ())}
         additions = (
             old is not None and new is not None and old_set - new_set and new_set - old_set
             and len(new_set) >= len(old_set)
@@ -766,7 +800,7 @@ def _normalize_diagnostic(text):
 
 def _strip_line_col(location):
     """Strip trailing `:line` or `:line:col` while preserving Windows drive prefixes."""
-    text = location.strip()
+    text = location.strip().replace("\\", "/")
     return re.sub(r":\d+(?::\d+)?$", "", text).strip()
 
 
@@ -777,7 +811,20 @@ def _finding_family(row):
     return ("result:finding", path, claim)
 
 
-_AGGREGATE_COUNT_RE = re.compile(r"(?i)^\s*\d+\s+(?:failed|passed|errors?|skipped)\b")
+_AGGREGATE_ONLY_COUNTS_RE = re.compile(
+    r"(?i)^\s*(?:\d+\s+(?:failed|passed|errors?|skipped|deselected|warnings?|xfailed|xpassed|subtests?\s+passed)"
+    r"(?:\s*,\s*)?)+(?:\s+in\s+(?:<time>|\d+(?:\.\d+)?\s*(?:ns|[µu]s|ms|s|m)))?\s*$"
+)
+
+
+def _canonicalize_failure_entry(entry):
+    """Normalize both current 3-tuples and legacy 5-tuple persisted finding entries into one family key."""
+    tup = tuple(entry)
+    if len(tup) == 5 and tup[0] == "result:finding":
+        return ("result:finding", _strip_line_col(str(tup[3])), _normalize_diagnostic(str(tup[4])))
+    if len(tup) == 3 and tup[0] == "result:finding":
+        return ("result:finding", _strip_line_col(str(tup[1])), _normalize_diagnostic(str(tup[2])))
+    return tup
 
 
 def _observed_failures(result, evidence, verification, *, terminal_ok):
@@ -785,14 +832,15 @@ def _observed_failures(result, evidence, verification, *, terminal_ok):
     gates = result.get("gates", [])
     findings = result.get("findings", [])
     failures.update(_finding_family(row) for row in findings)
-    # Only drop aggregate-count-only gate summaries when finer-grained findings or gate evidence
-    # already pin the specific defects; always retain non-aggregate failing gates (e.g. mypy).
+    # Drop aggregate-count-only or empty-count gate summaries when finer-grained findings or
+    # gate-evidence.json already pin the specific defects; retain specific failing gates (e.g. mypy
+    # or pytest counts naming a specific failing test).
     has_specific = bool(findings) or bool(evidence and evidence.get("failures"))
     for row in gates:
         if row["exit_code"] == 0:
             continue
         counts = _normalize_diagnostic(row["counts"] or "")
-        if has_specific and _AGGREGATE_COUNT_RE.match(counts):
+        if has_specific and (not counts or _AGGREGATE_ONLY_COUNTS_RE.match(counts)):
             continue
         failures.add(("result:gate", row["command"].strip(), str(row["exit_code"]), counts))
     if evidence:
@@ -809,20 +857,30 @@ def _observed_failures(result, evidence, verification, *, terminal_ok):
 
 
 def _dispatch_attempts(oracle, repo_name):
+    # Include legacy worktree basenames for linked worktrees of the same common repository so
+    # pre-upgrade ledger rows and attempt histories stay connected on upgrade/resume.
+    repo_keys = [repo_name]
+    for wt in _worktree_paths(oracle.repo):
+        base = os.path.basename(wt)
+        if base and base not in repo_keys:
+            repo_keys.append(base)
     attempts = []
-    for recorded_stage, note in ledger_rows(state_file(), repo_name, oracle.goal, exact=True):
-        name = dispatch_run_name(note)
-        if not name:
-            continue
-        path = _attempt_path(oracle, name)
-        if not path.is_file():
-            if recorded_stage in AUTHORING_STAGES and not _other_checkout(name, oracle.repo):
-                raise ValueError(f"missing oracle dispatch state for {name}")
-            continue
-        record = _read_object(path)
-        if record.get("oracle_sha256") != oracle.digest or record.get("stage") != recorded_stage:
-            raise ValueError(f"oracle dispatch identity mismatch: {path}")
-        attempts.append((name, path, record))
+    seen = set()
+    for key in repo_keys:
+        for recorded_stage, note in ledger_rows(state_file(), key, oracle.goal, exact=True):
+            name = dispatch_run_name(note)
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            path = _attempt_path(oracle, name)
+            if not path.is_file():
+                if recorded_stage in AUTHORING_STAGES and not _other_checkout(name, oracle.repo):
+                    raise ValueError(f"missing oracle dispatch state for {name}")
+                continue
+            record = _read_object(path)
+            if record.get("oracle_sha256") != oracle.digest or record.get("stage") != recorded_stage:
+                raise ValueError(f"oracle dispatch identity mismatch: {path}")
+            attempts.append((name, path, record))
     return attempts
 
 
