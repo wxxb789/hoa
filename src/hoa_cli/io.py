@@ -179,7 +179,9 @@ def remove_tree_readonly_safe(root: Path) -> None:
     (``st_nlink == 1``, ``FILE_ATTRIBUTE_READONLY`` set, not a reparse point/symlink/
     junction, every ancestor directory from ``root`` to the file is a real non-reparse
     directory) and performs at most one direct ``os.unlink`` retry with no recursive
-    retries. Fails closed when unsafe and lets all genuine errors propagate unchanged.
+    retries. If the retry fails, mode restoration is best-effort and any restoration
+    failure is attached as a note on the primary exception. Fails closed when unsafe and
+    lets all genuine errors propagate unchanged.
     """
     root_path = Path(root)
     if os.name != "nt":
@@ -205,17 +207,24 @@ def remove_tree_readonly_safe(root: Path) -> None:
         shutil.rmtree(root_path)
         return
     root_dev = root_st.st_dev
-    root_norm = os.path.normcase(os.fspath(root_abs))
+    root_str = os.fspath(root_abs).rstrip("\\/")
+    root_prefix_norm = os.path.normcase(root_str + os.sep)
     retried: set[str] = set()
 
     def _exclusively_owned_readonly_file(entry: Path) -> os.stat_result | None:
-        entry_abs = Path(os.path.abspath(os.fspath(entry)))
-        entry_norm = os.path.normcase(os.fspath(entry_abs))
-        if not entry_norm.startswith(root_norm + os.sep):
+        entry_str = os.path.abspath(os.fspath(entry))
+        entry_prefix = entry_str[: len(root_str) + 1]
+        if (
+            len(entry_str) <= len(root_str) + 1
+            or os.path.normcase(entry_prefix) != root_prefix_norm
+        ):
             return None
-        rel_parts = Path(entry_norm[len(root_norm) + 1 :]).parts
+        # Slice relative path from the original-case entry_str so Windows case-sensitive
+        # directories preserve exact ancestor casing during os.lstat() verification.
+        rel_parts = Path(entry_str[len(root_str) + 1 :]).parts
         if not rel_parts:
             return None
+        entry_abs = Path(entry_str)
         try:
             cursor = root_abs
             for part in rel_parts[:-1]:
@@ -250,7 +259,9 @@ def remove_tree_readonly_safe(root: Path) -> None:
         path_str = os.fsdecode(failed_path)
         if not path_str:
             raise exc
-        key = os.path.normcase(os.path.abspath(path_str))
+        # Preserve exact case in retry key so case-distinct siblings inside Windows
+        # case-sensitive directories each receive independent retry accounting.
+        key = os.path.abspath(path_str)
         if key in retried:
             raise exc
         retried.add(key)
@@ -265,11 +276,14 @@ def remove_tree_readonly_safe(root: Path) -> None:
             raise exc
         try:
             os.unlink(entry)
-        except BaseException:
+        except BaseException as unlink_err:
             try:
                 os.chmod(entry, orig_mode)
-            except OSError:
-                pass
+            except BaseException as restore_err:
+                unlink_err.add_note(
+                    f"cleanup retry failed and could not restore read-only permissions on "
+                    f"{entry}: {restore_err}"
+                )
             raise
 
     shutil.rmtree(root_path, onexc=_onexc)

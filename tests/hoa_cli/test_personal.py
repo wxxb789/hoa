@@ -2938,6 +2938,7 @@ def test_recovery_cleanup_interrupt_preserves_original_error_and_notes_leftover_
 def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import errno
     import stat
     import subprocess
     from hoa_cli.io import remove_tree_readonly_safe
@@ -3147,13 +3148,16 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
             nonlocal unlink_attempts
             if os.fsdecode(path).endswith("held.txt"):
                 unlink_attempts += 1
-                raise PermissionError("file held open by another process")
+                raise PermissionError(errno.EACCES, "file held open by another process")
             real_unlink(path, *args, **kwargs)
 
         with monkeypatch.context() as mp:
             mp.setattr(os, "unlink", always_deny_unlink)
-            with pytest.raises(PermissionError, match="file held open by another process"):
+            with pytest.raises(
+                PermissionError, match="file held open by another process"
+            ) as exc_ul:
                 remove_tree_readonly_safe(locked_tree)
+            assert exc_ul.value.errno == errno.EACCES
         # Writable file is NOT read-only -> zero chmod retry on Windows, single native attempt on POSIX.
         assert unlink_attempts == 1
 
@@ -3164,13 +3168,93 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
             unlink_attempts = 0
             with monkeypatch.context() as mp:
                 mp.setattr(os, "unlink", always_deny_unlink)
-                with pytest.raises(PermissionError, match="file held open by another process"):
+                with pytest.raises(
+                    PermissionError, match="file held open by another process"
+                ) as exc_ul_ro:
                     remove_tree_readonly_safe(locked_tree)
+                assert exc_ul_ro.value.errno == errno.EACCES
             assert unlink_attempts == 2
             assert bool(
                 getattr(os.lstat(locked_file), "st_file_attributes", 0)
                 & getattr(stat, "FILE_ATTRIBUTE_READONLY", 0)
             )
+
+            # If restoring orig_mode after the failed unlink retry itself fails, keep the
+            # primary unlink PermissionError and attach a diagnostic note naming the file
+            # without triggering extra unlink retries.
+            real_chmod = os.chmod
+            chmod_calls = 0
+
+            def fail_restore_chmod(path: object, mode: int, *args: object, **kwargs: object) -> None:
+                nonlocal chmod_calls
+                if os.fsdecode(path).endswith("held.txt"):
+                    chmod_calls += 1
+                    if chmod_calls == 2:
+                        raise PermissionError(errno.EACCES, "restore chmod blocked")
+                real_chmod(path, mode, *args, **kwargs)
+
+            unlink_attempts = 0
+            with monkeypatch.context() as mp:
+                mp.setattr(os, "unlink", always_deny_unlink)
+                mp.setattr(os, "chmod", fail_restore_chmod)
+                with pytest.raises(
+                    PermissionError, match="file held open by another process"
+                ) as exc_restore:
+                    remove_tree_readonly_safe(locked_tree)
+            assert unlink_attempts == 2
+            assert chmod_calls == 2
+            restore_notes = getattr(exc_restore.value, "__notes__", [])
+            assert any(
+                "held.txt" in n and "restore chmod blocked" in n for n in restore_notes
+            )
+
+            # Windows case-sensitive directory: preserve original ancestor casing during
+            # os.lstat() verification and track case-distinct sibling files independently.
+            cs_stage = tmp_path / "staged-case-sensitive"
+            cs_stage.mkdir()
+            cs_enable = subprocess.run(
+                ["fsutil", "file", "setCaseSensitiveInfo", str(cs_stage), "enable"],
+                capture_output=True,
+                text=True,
+            )
+            if cs_enable.returncode == 0:
+                mixed_dir = cs_stage / "MixedCaseAssets"
+                mixed_dir.mkdir()
+                subprocess.run(
+                    ["fsutil", "file", "setCaseSensitiveInfo", str(mixed_dir), "enable"],
+                    capture_output=True,
+                    text=True,
+                )
+                upper_ro = mixed_dir / "Data.txt"
+                lower_ro = mixed_dir / "data.txt"
+                upper_ro.write_text("upper\n", encoding="utf-8")
+                lower_ro.write_text("lower\n", encoding="utf-8")
+                os.chmod(upper_ro, stat.S_IREAD)
+                os.chmod(lower_ro, stat.S_IREAD)
+                assert sorted(p.name for p in mixed_dir.iterdir()) == ["Data.txt", "data.txt"]
+                remove_tree_readonly_safe(cs_stage)
+                assert not cs_stage.exists()
+            else:
+                # Even when fsutil cannot enable NTFS case sensitivity (e.g. restricted runner),
+                # prove ancestor os.lstat() preserves original mixed casing via strict lstat check.
+                mixed_dir = cs_stage / "MixedCaseAssets"
+                mixed_dir.mkdir()
+                mixed_ro = mixed_dir / "Data.txt"
+                mixed_ro.write_text("upper\n", encoding="utf-8")
+                os.chmod(mixed_ro, stat.S_IREAD)
+                real_lstat = os.lstat
+
+                def strict_case_lstat(path: object, *args: object, **kwargs: object) -> os.stat_result:
+                    p_str = os.fsdecode(path)
+                    if "mixedcaseassets" in p_str:
+                        raise FileNotFoundError(errno.ENOENT, "lowercased ancestor rejected", p_str)
+                    return real_lstat(path, *args, **kwargs)
+
+                with monkeypatch.context() as mp:
+                    mp.setattr(os, "lstat", strict_case_lstat)
+                    remove_tree_readonly_safe(cs_stage)
+                assert not cs_stage.exists()
+
             # Also verify a Windows junction inside staging pointing at an external read-only dir
             # never traverses or mutates the external dir or its read-only files.
             junc_stage = tmp_path / "staged-junction"
@@ -3200,13 +3284,16 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
             nonlocal rmdir_attempts
             if os.fsdecode(path).endswith("sub"):
                 rmdir_attempts += 1
-                raise PermissionError("directory handle locked")
+                raise PermissionError(errno.EACCES, "directory handle locked")
             real_rmdir(path, *args, **kwargs)
 
         with monkeypatch.context() as mp:
             mp.setattr(os, "rmdir", always_deny_rmdir)
-            with pytest.raises(PermissionError, match="directory handle locked"):
+            with pytest.raises(
+                PermissionError, match="directory handle locked"
+            ) as exc_rd:
                 remove_tree_readonly_safe(locked_dir_tree)
+            assert exc_rd.value.errno == errno.EACCES
         assert rmdir_attempts == 1
         remove_tree_readonly_safe(locked_dir_tree)
         assert not locked_dir_tree.exists()
