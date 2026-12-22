@@ -1,5 +1,5 @@
 {
-  "purpose": "Trigger (routing) evals for the default-visible runtime skill catalog (the five base HOA skills under skills/ plus included external skills from catalog/external-skills.yaml): given a user request, which skill, if any, should a runtime pick? must_pick lists exactly one acceptable choice, including 'none' for requests that need no skill; hidden HOA skills are never valid must_pick targets but may appear as distractors alongside visible runtime skills that must NOT be picked.",
+  "purpose": "Trigger (routing) evals for the default-visible runtime skill catalog (the six base HOA skills under skills/ plus included external skills from catalog/external-skills.yaml): given a user request, which skill, if any, should a runtime pick? must_pick lists exactly one acceptable choice, including 'none' for requests that need no skill; hidden HOA skills are never valid must_pick targets but may appear as distractors alongside visible runtime skills that must NOT be picked.",
   "procedure": [
     "Build the runtime catalog: each default-visible HOA skill's name and SKILL.md frontmatter description plus visible included external skills from catalog/external-skills.yaml (excluding hidden and repo-only artifacts).",
     "For each case, show a fresh-context judge the catalog and user request; ask for one skill name or 'none' if no skill applies.",
@@ -203,6 +203,42 @@
         "mechanical-gate-design",
         "accept-handoff",
         "ce-debug"
+      ]
+    },
+    {
+      "id": "route-vague-product-idea-to-core-design",
+      "request": "I have a rough idea for a team incident triage dashboard, and I am not even sure we should build a new web app vs simplifying our CLI alerts. Challenge my framing, sketch a couple of materially different options with a quick interactive mockup I can react to, and capture the living Core Design.",
+      "must_pick": [
+        "core-design"
+      ],
+      "distractors": [
+        "spec-convergence",
+        "define-goal",
+        "grilling"
+      ]
+    },
+    {
+      "id": "route-brownfield-evolution-to-core-design",
+      "request": "Our existing search indexer has accumulated two competing caching layers and users keep hitting stale results. Help me audit the shipped behavior, challenge whether we should consolidate or delete one layer, prototype the migration seam, and update our living Core Design invariants.",
+      "must_pick": [
+        "core-design"
+      ],
+      "distractors": [
+        "codebase-design",
+        "spec-convergence",
+        "gdd-consolidate"
+      ]
+    },
+    {
+      "id": "no-trigger-simple-direct-bugfix",
+      "request": "Fix the off-by-one bug in parse_header where empty lines crash with IndexError.",
+      "must_pick": [
+        "none"
+      ],
+      "distractors": [
+        "core-design",
+        "define-goal",
+        "gdd"
       ]
     },
     {

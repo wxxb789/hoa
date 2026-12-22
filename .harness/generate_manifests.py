@@ -63,15 +63,15 @@ CODEX_SHORT_DESCRIPTION = (
     "Portable engineering, research, and goal-driven delivery (GDD) skills."
 )
 CODEX_LONG_DESCRIPTION = (
-    "HOA ships a default-lean five-skill personal base (define-goal, gdd, "
+    "HOA ships a default-lean six-skill personal base (core-design, define-goal, gdd, "
     "hoa-skill-create, spec-convergence, verification-probes) with composed "
     "user entry skills and hidden on-demand capabilities for zero unconditional "
     "prompt injection."
 )
 CODEX_DEFAULT_PROMPTS: tuple[str, ...] = (
+    "Use core-design to challenge this product problem and iterate on a concrete prototype.",
     "Use spec-convergence to turn this brief into a testable spec.",
     "Use define-goal to draft a numbered GDD goal contract.",
-    "Use verification-probes to verify this claim with a controlled hermetic probe.",
 )
 PLUGIN_KEYWORDS: tuple[str, ...] = (
     "agent-skills",
@@ -88,7 +88,7 @@ CATEGORY_SPECS: tuple[tuple[str, str, str, str], ...] = (
     (
         "gdd",
         "Goal-Driven Delivery (GDD)",
-        "Goal-driven autonomous delivery: numbered goal definition (define-goal), staged headless delivery with built-in CLI routes (gdd), and post-batch consolidation (gdd-consolidate).",
+        "Goal-driven delivery: active product/engineering design (core-design), verification-first goal definition (define-goal), staged headless delivery with built-in CLI routes (gdd), and architectural consolidation (gdd-consolidate).",
         "engineering",
     ),
     (

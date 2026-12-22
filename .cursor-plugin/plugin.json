@@ -35,6 +35,7 @@
     "./skills/engineering/upstream-tree-carry",
     "./skills/engineering/verification-probes",
     "./skills/engineering/web-perf-audit",
+    "./skills/gdd/core-design",
     "./skills/gdd/define-goal",
     "./skills/gdd/gdd",
     "./skills/gdd/gdd-consolidate",

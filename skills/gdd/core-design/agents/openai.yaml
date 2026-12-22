@@ -1,0 +1,6 @@
+interface:
+  display_name: "Core Design"
+  short_description: "Active AI product and engineering design partner for challenging problems, concrete prototypes, and living Core Design."
+  default_prompt: "Use $core-design to challenge this problem, prototype concrete options, and converge a living Core Design."
+policy:
+  allow_implicit_invocation: true

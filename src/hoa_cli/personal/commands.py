@@ -321,7 +321,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--source",
         type=_source_path,
         help="HOA skills source root (default: HOA_PERSONAL_SOURCE, ./skills, repo skills/, "
-        "then the packaged five-skill starter catalog)",
+        "then the packaged six-skill starter catalog)",
     )
     init.add_argument("--json", action="store_true", help="emit JSON output")
     init.set_defaults(func=_run_init)
