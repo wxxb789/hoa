@@ -1804,6 +1804,168 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
     assert _personal_json(host, "rollback")["ok"] is True
 
 
+def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Path) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+
+    # 1) Third-party skills with generic areas+targets metadata and a mutual reference cycle
+    # must NOT be misclassified as HOA-managed or block `personal check`.
+    for name, peer in (("tp-cycle-a", "tp-cycle-b"), ("tp-cycle-b", "tp-cycle-a")):
+        d = host / name
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            "---\n"
+            f"name: {name}\n"
+            'description: "Third-party skill with unrelated areas/targets metadata."\n'
+            "metadata:\n"
+            '  areas: "docs,ops"\n'
+            '  targets: "linux"\n'
+            "---\n\n"
+            f"# {name}\n\nSee ../{peer}/SKILL.md for related notes.\n",
+            encoding="utf-8",
+        )
+    code, out, err = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 0, (out, err)
+    assert json.loads(out)["findings"] == []
+
+    # 2) Corrupted HOA-managed skills MUST still fail closed (never silently downgraded to third-party):
+    # 2a) Known HOA catalog skill (`define-goal`) with stripped metadata still fails closed.
+    corrupt_catalog = host / "define-goal"
+    corrupt_catalog.mkdir(parents=True)
+    (corrupt_catalog / "SKILL.md").write_text(
+        '---\nname: define-goal\ndescription: "Corrupted catalog skill."\n---\n\n# define-goal\n',
+        encoding="utf-8",
+    )
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("metadata must be a YAML mapping" in f for f in json.loads(out)["findings"])
+    shutil.rmtree(corrupt_catalog)
+
+    # 2b) Standalone HOA-signature skill with corrupted revision still fails closed.
+    bad_rev = host / "hoa-standalone"
+    bad_rev.mkdir(parents=True)
+    (bad_rev / "SKILL.md").write_text(
+        "---\n"
+        "name: hoa-standalone\n"
+        'description: "Standalone HOA skill with bad revision."\n'
+        "metadata:\n"
+        '  revision: "not-an-int"\n'
+        '  areas: "software-development"\n'
+        '  targets: "runtime-agnostic"\n'
+        '  kind: "entry"\n'
+        "---\n\n# hoa-standalone\n",
+        encoding="utf-8",
+    )
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("metadata.revision" in f for f in json.loads(out)["findings"])
+    shutil.rmtree(bad_rev)
+
+    # 2c) Mutual cycle between HOA-managed skills MUST still fail closed.
+    _write_skill(host, "", "hoa-cyc-a", body_extra="Read ../hoa-cyc-b/SKILL.md")
+    _write_skill(host, "", "hoa-cyc-b", body_extra="Read ../hoa-cyc-a/SKILL.md")
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any(
+        "reference cycle: hoa-cyc-a -> hoa-cyc-b -> hoa-cyc-a" in f
+        for f in json.loads(out)["findings"]
+    )
+    shutil.rmtree(host / "hoa-cyc-a")
+    shutil.rmtree(host / "hoa-cyc-b")
+
+    # 3) Non-missing third-party edge findings (e.g. path escaping host skills root) are
+    # surfaced in `scan_errors` and MUST block rollback from removing siblings, while a
+    # benign missing third-party sibling ref does NOT block rollback.
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    tp_escape = host / "tp-escape"
+    tp_escape.mkdir(parents=True)
+    (tp_escape / "SKILL.md").write_text(
+        "---\n"
+        "name: tp-escape\n"
+        'description: "Third-party skill with escaping relative path."\n'
+        "---\n\n"
+        "# tp-escape\n\nSee ../../outside/secret.md for context.\n",
+        encoding="utf-8",
+    )
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 0
+    inspected = json.loads(out)
+    assert any("escapes host skills root" in err for err in inspected["scan_errors"])
+    code, _, err = _personal(host, "rollback")
+    assert code != 0 and "cannot verify sibling dependencies before rollback" in err
+    assert "escapes host skills root" in err
+    shutil.rmtree(tp_escape)
+    assert _personal_json(host, "rollback")["ok"] is True
+
+
+def test_rename_with_retry_transient_and_persistent_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hoa_cli.io import rename_with_retry
+
+    src = tmp_path / "src-dir"
+    dst = tmp_path / "dst-dir"
+    src.mkdir()
+    (src / "SKILL.md").write_text("ok\n", encoding="utf-8")
+
+    real_rename = Path.rename
+    attempts = 0
+
+    def transient_lock(self: Path, target: Path) -> Path:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise PermissionError(13, "Access is denied (WinError 5)")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", transient_lock)
+    rename_with_retry(src, dst, retries=5, retry_delay=0.0)
+    assert attempts == 3
+    assert not src.exists() and (dst / "SKILL.md").read_text(encoding="utf-8") == "ok\n"
+
+    # Persistent PermissionError exhausts retries and re-raises cleanly.
+    src2 = tmp_path / "src-dir-2"
+    dst2 = tmp_path / "dst-dir-2"
+    src2.mkdir()
+    fail_count = 0
+
+    def always_locked(self: Path, target: Path) -> Path:
+        nonlocal fail_count
+        fail_count += 1
+        raise PermissionError(13, "Access is denied (WinError 5)")
+
+    monkeypatch.setattr(Path, "rename", always_locked)
+    with pytest.raises(PermissionError, match="WinError 5"):
+        rename_with_retry(src2, dst2, retries=3, retry_delay=0.0)
+    assert fail_count == 3
+    assert src2.exists() and not dst2.exists()
+
+
+def test_rollback_succeeds_under_transient_rename_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+
+    real_rename = Path.rename
+    lock_hits = 0
+
+    def flaky_rename(self: Path, target: Path) -> Path:
+        nonlocal lock_hits
+        if self.name == "beta-cap" and lock_hits < 2:
+            lock_hits += 1
+            raise PermissionError(13, "Access is denied (WinError 5)")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", flaky_rename)
+    result = P.rollback_skill(name="my-flow", dest=host)
+    assert result["removed_siblings"] == ["beta-cap"]
+    assert lock_hits == 2
+    assert not (host / "beta-cap").exists()
+    assert not list(host.glob(".hoa-rollback-*"))
+
+
 def test_rollback_preserves_staging_backup_when_restore_rename_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

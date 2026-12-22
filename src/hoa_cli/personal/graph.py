@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,7 @@ def _is_hoa_managed(
     *,
     personal: set[str] | None = None,
     referenced_by_personal: set[str] | None = None,
+    known_catalog: frozenset[str] = frozenset(),
     staged: dict[Path, Path] | None = None,
     overrides: dict[Path, str] | None = None,
     restored: dict[Path, bytes | None] | None = None,
@@ -97,6 +99,8 @@ def _is_hoa_managed(
     if personal and record.dir.name in personal:
         return True
     if referenced_by_personal and record.dir.name in referenced_by_personal:
+        return True
+    if known_catalog and record.dir.name in known_catalog:
         return True
     if tree.is_file(record.dir / MANIFEST_NAME):
         return True
@@ -110,8 +114,44 @@ def _is_hoa_managed(
     if restored and any(_absolute(path).parent == abs_dir for path in restored):
         return True
     metadata = record.frontmatter.get("metadata")
-    if isinstance(metadata, dict) and {"areas", "targets"}.issubset(metadata):
-        return True
+    return _has_hoa_metadata_signature(metadata)
+
+
+@lru_cache(maxsize=1)
+def _installed_hoa_catalog_names() -> frozenset[str]:
+    """Return the canonical skill names shipped by HOA's own catalog when available."""
+    names: set[str] = set()
+    candidates = (
+        Path(__file__).resolve().parents[3] / "skills",
+        Path(__file__).resolve().parents[1] / "data" / "personal_skills",
+    )
+    for candidate in candidates:
+        if not candidate.is_dir():
+            continue
+        for skill_md in candidate.rglob("SKILL.md"):
+            names.add(skill_md.parent.name)
+    return frozenset(names)
+
+
+def _has_hoa_metadata_signature(metadata: object) -> bool:
+    """Return True when metadata carries HOA's own schema (areas+targets+kind+revision).
+
+    Generic third-party skills may happen to use common keys like ``areas`` or
+    ``targets`` with non-HOA values; require all four HOA schema keys plus at
+    least one valid HOA vocabulary token in ``areas`` or ``targets`` so random
+    third-party skills are not misclassified, while still validating standalone
+    HOA skills (including ones with a corrupted single field like ``revision``).
+    """
+    if not isinstance(metadata, dict):
+        return False
+    if not {"areas", "targets", "kind", "revision"}.issubset(metadata):
+        return False
+    for key, vocab in (("areas", AREAS), ("targets", TARGETS)):
+        raw = metadata.get(key)
+        if isinstance(raw, str):
+            tokens = {part.strip() for part in raw.split(",") if part.strip()}
+            if tokens & vocab:
+                return True
     return False
 
 
@@ -627,6 +667,7 @@ def inspect_root(
         _absolute(path): data for path, data in (manifest_overrides or {}).items()
     }
     referenced_by_personal: set[str] = set()
+    known_hoa_catalog_names = _installed_hoa_catalog_names()
     for record in records:
         abs_dir = _absolute(record.dir)
         manifest_data = manifests.get(abs_dir)
@@ -641,6 +682,23 @@ def inspect_root(
                 referenced_by_personal.update(
                     item for item in base_refs if isinstance(item, str)
                 )
+            snapshots = manifest_data.get("snapshots")
+            if isinstance(snapshots, list):
+                for snap in snapshots:
+                    if not isinstance(snap, dict):
+                        continue
+                    siblings = snap.get("siblings")
+                    if isinstance(siblings, dict):
+                        referenced_by_personal.update(
+                            k for k in siblings if isinstance(k, str)
+                        )
+                    state = snap.get("state")
+                    if isinstance(state, dict) and isinstance(
+                        state.get("base_refs"), list
+                    ):
+                        referenced_by_personal.update(
+                            item for item in state["base_refs"] if isinstance(item, str)
+                        )
     managed_dirs = {
         _absolute(record.dir)
         for record in records
@@ -653,6 +711,7 @@ def inspect_root(
             overrides=overrides,
             restored=restored,
             manifest_overrides=manifests,
+            known_catalog=known_hoa_catalog_names,
         )
     }
     scan_errors: list[str] = []
