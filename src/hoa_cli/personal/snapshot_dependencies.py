@@ -1,0 +1,97 @@
+"""Protect present and historical package references when rolling back composition."""
+
+from pathlib import Path
+from typing import Any
+
+from .graph import REFERENCE_RE, _clean_token, inspect_root
+from .skillfile import (
+    MANIFEST_NAME,
+    PersonalError,
+    _base_refs,
+    _read_snapshot_file,
+    _snapshot_layout,
+    _snapshot_state,
+    load_manifest,
+    manifest_path,
+    protected_path,
+)
+
+
+def check_rollback_sibling_references(
+    skill_dir: Path, kept_snapshots: list[dict[str, Any]], sibling_dirs: set[Path]
+) -> None:
+    root = skill_dir.parent
+    retiring = {path.name for path in sibling_dirs} | {skill_dir.name}
+
+    def needs_sibling(target: str, parents: set[Path]) -> bool:
+        for parent in parents:
+            resolved = (parent / target).resolve()
+            if any(resolved.is_relative_to(directory) for directory in sibling_dirs):
+                return True
+        return False
+
+    inspection = inspect_root(root)
+    for reference in inspection["references"]:
+        source = root / reference["source"]
+        if source.relative_to(root).parts[0] in retiring:
+            continue
+        for key in ("lexical", "physical"):
+            resolved = Path(reference[key]).resolve()
+            if any(resolved.is_relative_to(directory) for directory in sibling_dirs):
+                raise PersonalError(
+                    f"{source}: still needs snapshot sibling {reference['target']!r}"
+                )
+
+    directories = {root / skill["path"] for skill in inspection["skills"]}
+    directories.update(
+        directory
+        for directory in root.iterdir()
+        if manifest_path(directory).is_file() and not (directory / "SKILL.md").is_file()
+    )
+    for directory in sorted(directories):
+        if directory.relative_to(root).parts[0] in retiring and directory != skill_dir:
+            continue
+        parents = {directory.parent.resolve(), directory.resolve().parent}
+        if directory == skill_dir:
+            snapshots = kept_snapshots
+        elif manifest_path(directory).is_file():
+            path = protected_path(directory, MANIFEST_NAME)
+            manifest = load_manifest(directory)
+            if (directory / "SKILL.md").is_file():
+                for name in _base_refs(manifest.get("base_refs"), f"{path}: base_refs"):
+                    if needs_sibling(name, parents):
+                        raise PersonalError(
+                            f"{path}: still needs snapshot sibling {name!r}"
+                        )
+            snapshots = manifest.get("snapshots")
+            if not isinstance(snapshots, list) or not all(
+                isinstance(item, dict) for item in snapshots
+            ):
+                raise PersonalError(f"{path}: invalid snapshot records")
+        else:
+            continue
+        for entry in snapshots:
+            snapshot_dir, files, _ = _snapshot_layout(directory, entry)
+            if "SKILL.md" not in files:
+                continue  # A creation snapshot predates an entry and has no dependencies.
+            refs = {
+                (name, name)
+                for name in _snapshot_state(entry, snapshot_dir)["base_refs"]
+            }
+            data = _read_snapshot_file(snapshot_dir, "SKILL.md", files["SKILL.md"])
+            try:
+                snapshot_text = data.decode("utf-8")
+            except UnicodeError as error:
+                raise PersonalError(
+                    f"{snapshot_dir / 'SKILL.md'}: invalid snapshot UTF-8 ({error})"
+                ) from error
+            refs.update(
+                (match[2], _clean_token(match[0]).removeprefix("../"))
+                for match in REFERENCE_RE.finditer(snapshot_text)
+                if match[1] == "../"
+            )
+            for name, target in sorted(refs):
+                if needs_sibling(target, parents):
+                    raise PersonalError(
+                        f"{snapshot_dir}: rollback snapshot still needs sibling {name!r}"
+                    )

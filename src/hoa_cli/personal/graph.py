@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -11,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import HOSTS
+from .skill_tree import _absolute, _SkillsTree
 from .skillfile import (
     AUXILIARY_DIR_NAMES,
     MANIFEST_NAME,
@@ -42,8 +41,6 @@ KINDS = frozenset({"controller", "stage", "mechanism", "entry"})
 HIDDEN_KEY = "disable-model-invocation"
 VISIBLE_DESCRIPTION_MAX = 350
 HIDDEN_DESCRIPTION_MAX = 1024
-SKIP_DIR_NAMES = frozenset({"node_modules", "__pycache__", "tests", SNAPSHOT_DIR})
-DISCOVERY_SKIP_DIR_NAMES = SKIP_DIR_NAMES - AUXILIARY_DIR_NAMES
 REFERENCE_RE = re.compile(
     rf"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*|(?i:{re.escape(SNAPSHOT_DIR)}))/"
     r"([^\s)\]`'\"#]*)"
@@ -82,162 +79,6 @@ class SkillRecord:
 
 def _is_hidden(frontmatter: dict[str, Any]) -> bool:
     return frontmatter.get(HIDDEN_KEY) is True
-
-
-def _absolute(path: Path) -> Path:
-    return Path(os.path.abspath(path))
-
-
-class _SkillsTree:
-    """Logical destination paths, with optional staged packages or rollback data."""
-
-    def __init__(
-        self,
-        root: Path,
-        staged: dict[Path, Path] | None = None,
-        overrides: dict[Path, str] | None = None,
-        restored: dict[Path, bytes | None] | None = None,
-        removed: set[Path] | None = None,
-    ) -> None:
-        self.root = Path(root)
-        self.absolute_root = _absolute(self.root)
-        self.real_root = Path(os.path.realpath(self.root))
-        self.staged = {
-            _absolute(path): Path(data) for path, data in (staged or {}).items()
-        }
-        self.overrides = {
-            _absolute(path): text for path, text in (overrides or {}).items()
-        }
-        self.restored = {self.realpath(path): data for path, data in (restored or {}).items()}
-        self.restored_dirs = {path.parent for path, data in self.restored.items() if data is not None}
-        self.removed = {self.realpath(path) for path in removed or ()}
-
-    def _staged_package(self, path: Path) -> tuple[Path, Path, Path] | None:
-        if not self.staged:
-            return None
-        for root in (self.absolute_root, self.real_root):
-            if path.is_relative_to(root):
-                relative = path.relative_to(root)
-                if relative.parts:
-                    name = relative.parts[0]
-                    destination = self.absolute_root / name
-                    data = self.staged.get(destination)
-                    if data is not None:
-                        return self.real_root / name, data, relative.relative_to(name)
-        return None
-
-    def payload(self, path: Path) -> Path:
-        if not self.staged:
-            return path
-        staged = self._staged_package(_absolute(path))
-        if staged is None:
-            staged = self._staged_package(Path(os.path.realpath(path)))
-        if staged is None:
-            return path
-        _, data, relative = staged
-        return data / relative
-
-    def realpath(self, path: Path) -> Path:
-        if ".." in path.parts:
-            # Resolve before climbing: normalizing a link/.. pair first can hide
-            # an escape, and the native realpath does not do this on every OS.
-            first = path.parts.index("..")
-            result = self.realpath(Path(*path.parts[:first]))
-            for part in path.parts[first:]:
-                result = result.parent if part == ".." else self.realpath(result / part)
-            return result
-        staged = self._staged_package(_absolute(path))
-        if staged is None:
-            return Path(os.path.realpath(path))
-        destination, data, relative = staged
-        real_data = Path(os.path.realpath(data))
-        real_path = Path(os.path.realpath(data / relative))
-        if real_path.is_relative_to(real_data):
-            return destination / real_path.relative_to(real_data)
-        return real_path
-
-    def data(self, path: Path) -> Path | bytes | None:
-        if self.restored or self.removed:
-            real = self.realpath(path)
-            if any(real.is_relative_to(directory) for directory in self.removed):
-                return None
-            if real in self.restored:
-                return self.restored[real]
-        return self.payload(path)
-
-    def is_file(self, path: Path) -> bool:
-        data = self.data(path)
-        return data.is_file() if isinstance(data, Path) else data is not None
-
-    def exists(self, path: Path) -> bool:
-        data = self.data(path)
-        if isinstance(data, Path):
-            return data.exists() or bool(self.restored_dirs and self.realpath(path) in self.restored_dirs)
-        return data is not None
-
-    def content_hash(self, path: Path) -> str:
-        if self.restored or self.removed:
-            return _content_hash_dir(path, tree=self)
-        return content_hash_dir(self.payload(path))
-
-    def read_text(self, path: Path) -> str:
-        override = self.overrides.get(_absolute(path))
-        if override is None and self.overrides:
-            real = self.realpath(path)
-            override = self.overrides.get(real)
-            if override is None:
-                override = next(
-                    (text for key, text in self.overrides.items() if self.realpath(key) == real),
-                    None,
-                )
-        if override is not None:
-            return normalize_newlines(override)
-        try:
-            data = self.data(path)
-            if data is None:
-                raise PersonalError(f"{path}: missing file in projected skills tree")
-            text = read_text_file(data) if isinstance(data, Path) else data.decode("utf-8")
-            return normalize_newlines(text)
-        except (OSError, UnicodeError) as error:
-            detail = error.strerror if isinstance(error, OSError) else str(error)
-            raise PersonalError(f"{path}: cannot read UTF-8 text ({detail})") from error
-
-    def discover(
-        self, *, max_depth: int | None = None, stop_at_skill: bool = False
-    ) -> list[Path]:
-        if not self.root.is_dir() and (not self.staged or self.root.exists()):
-            raise PersonalError(f"{self.root}: missing skills root")
-        found: list[Path] = []
-        stack = [(self.root, 1, {self.real_root}, False)]
-        while stack:
-            directory, depth, ancestors, within_skill = stack.pop()
-            data = self.payload(directory)
-            names = (
-                set() if directory == self.root and not data.exists()
-                else {child.name for child in data.iterdir()}
-            )
-            if directory == self.root:
-                names.update(path.name for path in self.staged)
-            for name in names:
-                if (
-                    name.startswith(".") or name in DISCOVERY_SKIP_DIR_NAMES
-                    or (within_skill and name in AUXILIARY_DIR_NAMES)
-                ):
-                    continue
-                child = directory / name
-                data = self.data(child)
-                if not isinstance(data, Path) or not data.is_dir():
-                    continue
-                is_skill = self.is_file(child / "SKILL.md")
-                if is_skill:
-                    found.append(child)
-                    if stop_at_skill:
-                        continue
-                if max_depth is None or depth < max_depth:
-                    real = Path(os.path.realpath(data))
-                    if real not in ancestors:
-                        stack.append((child, depth + 1, ancestors | {real}, within_skill or is_skill))
-        return sorted(found, key=lambda path: (path.name, path.as_posix()))
 
 
 def discover_skill_dirs(root: Path) -> list[Path]:
@@ -286,7 +127,9 @@ def _metadata_findings(skill_md: Path, frontmatter: dict[str, Any]) -> list[str]
         findings.append(f"{skill_md}: metadata must be a YAML mapping")
         return findings
     if "version" in metadata:
-        findings.append(f"{skill_md}: metadata.version is retired; use metadata.revision")
+        findings.append(
+            f"{skill_md}: metadata.version is retired; use metadata.revision"
+        )
     for key in ("revision", "areas", "targets", "kind"):
         if key not in metadata:
             findings.append(f"{skill_md}: missing metadata.{key}")
@@ -380,7 +223,9 @@ def _frontmatter_findings(record: SkillRecord) -> list[str]:
     if reserved not in AUXILIARY_DIR_NAMES and isinstance(name, str):
         reserved = name
     if reserved in AUXILIARY_DIR_NAMES:
-        findings.append(f"{skill_md}: skill name {reserved!r} is reserved for auxiliary directories")
+        findings.append(
+            f"{skill_md}: skill name {reserved!r} is reserved for auxiliary directories"
+        )
     description = frontmatter.get("description")
     if not isinstance(description, str) or not description.strip():
         findings.append(f"{skill_md}: description must be a non-empty string")
@@ -409,43 +254,6 @@ def _clean_token(token: str) -> str:
             break
         token = token[:-1]
     return token
-
-
-def content_hash_dir(directory: Path) -> str:
-    return _content_hash_dir(directory)
-
-
-def _content_hash_dir(directory: Path, *, tree: _SkillsTree | None = None) -> str:
-    payload = tree.data(directory) if tree is not None else directory
-    if not isinstance(payload, Path) or not payload.is_dir():
-        return ""
-    paths = sorted(payload.rglob("*"))
-    if tree is not None and tree.restored:
-        real = tree.realpath(directory)
-        paths = sorted(set(paths).union(
-            payload / path.relative_to(real)
-            for path, data in tree.restored.items()
-            if data is not None and path.is_relative_to(real)
-        ))
-    digest = hashlib.sha256()
-    for path in paths:
-        rel = path.relative_to(payload)
-        if any(
-            part in SKIP_DIR_NAMES or part.startswith(".")
-            for part in rel.parts
-        ) or rel.as_posix() == MANIFEST_NAME:
-            continue
-        data = tree.data(directory / rel) if tree is not None else path
-        if isinstance(data, bytes):
-            file_digest = hashlib.sha256(data).digest()
-        elif data is not None and data.is_file():
-            with data.open("rb") as stream:
-                file_digest = hashlib.file_digest(stream, "sha256").digest()
-        else:
-            continue
-        digest.update(rel.as_posix().encode("utf-8") + b"\0")
-        digest.update(file_digest)
-    return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -487,7 +295,9 @@ def skill_path_status(lexical: Path, physical: Path) -> tuple[bool, bool, str]:
     lexical_exists, physical_exists = lexical.is_file(), physical.is_file()
     if not (lexical_exists and physical_exists):
         return (
-            lexical_exists, physical_exists, _path_status(lexical_exists, physical_exists)
+            lexical_exists,
+            physical_exists,
+            _path_status(lexical_exists, physical_exists),
         )
     if lexical.resolve() == physical.resolve():
         return True, True, "ok"
@@ -508,7 +318,9 @@ def _sibling_target(
         for part in relative.parts:
             lexical = _absolute(lexical / part)
             real = tree.realpath(real / part)
-            if not lexical.is_relative_to(sibling) or not real.is_relative_to(real_sibling):
+            if not lexical.is_relative_to(sibling) or not real.is_relative_to(
+                real_sibling
+            ):
                 return None
     else:
         real = tree.realpath(sibling / relative)
@@ -547,7 +359,9 @@ def _reference_edges(
                 lexical = _absolute(lexical_source / token)
                 physical = _absolute(physical_source / token)
                 if is_snapshot_path(Path(token)):
-                    findings.append(f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}")
+                    findings.append(
+                        f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}"
+                    )
                     continue
                 if ups > depth + 1:
                     findings.append(
@@ -558,8 +372,12 @@ def _reference_edges(
                 if ups < depth + 1:
                     real = tree.realpath(physical_source / token)
                     if is_snapshot_path(real):
-                        findings.append(f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}")
-                    elif not lexical.is_relative_to(lexical_base) or not real.is_relative_to(physical_base):
+                        findings.append(
+                            f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}"
+                        )
+                    elif not lexical.is_relative_to(
+                        lexical_base
+                    ) or not real.is_relative_to(physical_base):
                         findings.append(
                             f"{source}:{number}: {token} escapes skill {record.dir}"
                         )
@@ -577,7 +395,8 @@ def _reference_edges(
                     lexical.is_relative_to(lexical_sibling)
                     and lexical_target is not None
                     and lexical_real.is_relative_to(lexical_target[0])
-                    and _absolute(physical_source / match.group(1)) == physical_sibling.parent
+                    and _absolute(physical_source / match.group(1))
+                    == physical_sibling.parent
                     and physical.is_relative_to(physical_sibling)
                     and physical_target is not None
                 ):
@@ -587,10 +406,17 @@ def _reference_edges(
                     )
                     continue
                 physical_root, physical_real = physical_target
-                if any(is_snapshot_path(path) for path in (lexical_real, lexical_target[1], physical_real)):
-                    findings.append(f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}")
+                if any(
+                    is_snapshot_path(path)
+                    for path in (lexical_real, lexical_target[1], physical_real)
+                ):
+                    findings.append(
+                        f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}"
+                    )
                     continue
-                if ".." in Path(rest).parts and physical_real != tree.realpath(physical):
+                if ".." in Path(rest).parts and physical_real != tree.realpath(
+                    physical
+                ):
                     physical = physical_real
                 if lexical.name == "SKILL.md" or physical.name == "SKILL.md":
                     lexical_exists = tree.is_file(lexical_real)
@@ -601,13 +427,15 @@ def _reference_edges(
                 if lexical_exists and physical_exists:
                     if lexical_real == physical_real:
                         status = "ok"
-                    elif lexical_real.relative_to(lexical_target[0]) != physical_real.relative_to(
-                        physical_root
-                    ):
+                    elif lexical_real.relative_to(
+                        lexical_target[0]
+                    ) != physical_real.relative_to(physical_root):
                         status = "diverged"
                     else:
                         lexical_hash = tree.content_hash(lexical_sibling)
-                        if lexical_hash and lexical_hash == tree.content_hash(physical_sibling):
+                        if lexical_hash and lexical_hash == tree.content_hash(
+                            physical_sibling
+                        ):
                             status = "ok-identical"
                         else:
                             status = "diverged"
@@ -647,9 +475,7 @@ def _reference_edges(
     return edges, findings
 
 
-def _one_level_findings(
-    edges: list[ReferenceEdge], entries: set[Path]
-) -> list[str]:
+def _one_level_findings(edges: list[ReferenceEdge], entries: set[Path]) -> list[str]:
     children: dict[Path, list[ReferenceEdge]] = {}
     chains: list[ReferenceEdge] = []
     for edge in edges:
@@ -695,9 +521,7 @@ def _cycle_findings(
                         for name in canonical
                     )
                     cycles[canonical] = (
-                        "reference cycle: "
-                        + " -> ".join(cycle)
-                        + f" ({locations})"
+                        "reference cycle: " + " -> ".join(cycle) + f" ({locations})"
                     )
             elif nxt not in visited_global:
                 dfs(nxt, visited_here)
@@ -719,10 +543,13 @@ def inspect_root(
     personal: set[str] | None = None,
     restored: dict[Path, bytes | None] | None = None,
     removed: set[Path] | None = None,
+    manifest_overrides: dict[Path, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Inspect the live tree or project rollback bytes and package removals in memory."""
     root = Path(root)
-    tree = _SkillsTree(root, staged=staged, overrides=overrides, restored=restored, removed=removed)
+    tree = _SkillsTree(
+        root, staged=staged, overrides=overrides, restored=restored, removed=removed
+    )
     directories = tree.discover()
     findings = [
         f"{destination / 'SKILL.md'}: missing regular SKILL.md file"
@@ -744,22 +571,35 @@ def inspect_root(
         records.append(record)
         by_leaf.setdefault(leaf, []).append(skill_md)
         by_declared.setdefault(record.name.casefold(), []).append(skill_md)
-    for label, groups in (("directory name", by_leaf), ("frontmatter name", by_declared)):
+    for label, groups in (
+        ("directory name", by_leaf),
+        ("frontmatter name", by_declared),
+    ):
         for name, paths in sorted(groups.items()):
             if len(paths) > 1:
                 listed = ", ".join(path.as_posix() for path in paths)
-                findings.append(
-                    f"name collision: {label} {name!r} is used by {listed}"
-                )
+                findings.append(f"name collision: {label} {name!r} is used by {listed}")
     records.sort(key=lambda record: record.name)
     edges: list[ReferenceEdge] = []
     skill_md_by_name = {record.name: record.skill_md for record in records}
     edges_by_skill: dict[str, list[ReferenceEdge]] = {}
+    from .evolve_replay import routing_check_findings
+
     entries: set[Path] = set()
+    manifests = {
+        _absolute(path): data for path, data in (manifest_overrides or {}).items()
+    }
     for record in records:
         findings.extend(_frontmatter_findings(record))
-        if (personal and record.dir.name in personal) or tree.is_file(record.dir / MANIFEST_NAME):
+        if (personal and record.dir.name in personal) or tree.is_file(
+            record.dir / MANIFEST_NAME
+        ):
             entries.add(_absolute(record.dir))
+            findings.extend(
+                routing_check_findings(
+                    tree, record, manifests.get(_absolute(record.dir))
+                )
+            )
         try:
             skill_edges, edge_findings = _reference_edges(record, tree)
         except PersonalError as error:
@@ -808,26 +648,31 @@ def check_skills_root(
     personal: set[str] | None = None,
     restored: dict[Path, bytes | None] | None = None,
     removed: set[Path] | None = None,
+    manifest_overrides: dict[Path, dict[str, Any]] | None = None,
 ) -> list[str]:
     return list(
         inspect_root(
-            root, overrides=overrides, staged=staged, personal=personal,
-            restored=restored, removed=removed,
+            root,
+            overrides=overrides,
+            staged=staged,
+            personal=personal,
+            restored=restored,
+            removed=removed,
+            manifest_overrides=manifest_overrides,
         )["findings"]
     )
 
 
 def _check_host(host: str) -> None:
     if host not in HOSTS:
-        raise PersonalError(f"unknown host {host!r}; expected one of {', '.join(HOSTS)}")
+        raise PersonalError(
+            f"unknown host {host!r}; expected one of {', '.join(HOSTS)}"
+        )
 
 
-def host_skill_dirs(root: Path, host: str, *, catalog: bool | None = None) -> list[Path]:
-    """List discovered packages, regardless of their model visibility."""
-    _check_host(host)
-    tree = _SkillsTree(root)
-    if catalog is None:
-        catalog = tree.real_root == Path(__file__).resolve().parents[3] / "skills"
+def _host_skill_dirs(
+    tree: _SkillsTree, host: str, *, catalog: bool = False
+) -> list[Path]:
     if catalog:
         return tree.discover(max_depth=2, stop_at_skill=True)
     if host == "pi":
@@ -835,6 +680,29 @@ def host_skill_dirs(root: Path, host: str, *, catalog: bool | None = None) -> li
     if host == "codex":
         return tree.discover()
     return tree.discover(max_depth=1)
+
+
+def host_skill_dirs(
+    root: Path, host: str, *, catalog: bool | None = None
+) -> list[Path]:
+    """List discovered packages, regardless of their model visibility."""
+    _check_host(host)
+    tree = _SkillsTree(root)
+    if catalog is None:
+        catalog = tree.real_root == Path(__file__).resolve().parents[3] / "skills"
+    return _host_skill_dirs(tree, host, catalog=catalog)
+
+
+def _host_model_visible(
+    frontmatter: dict[str, Any], host: str, *, codex_allow_implicit: bool | None
+) -> bool:
+    if host == "codex":
+        return codex_allow_implicit is not False
+    if host == "opencode":
+        metadata = frontmatter.get("metadata")
+        if isinstance(metadata, dict) and metadata.get("opencode/autoinvoke") is False:
+            return False
+    return not _is_hidden(frontmatter)
 
 
 def host_model_visible(
@@ -849,17 +717,17 @@ def host_model_visible(
             read_text_file(skill_dir / "SKILL.md"), skill_dir / "SKILL.md"
         )
         frontmatter = _data
-    if host == "codex":
-        policy, _error = read_openai_policy(skill_dir / "agents" / "openai.yaml")
-        return policy is not False
-    if host == "opencode":
-        metadata = frontmatter.get("metadata")
-        if isinstance(metadata, dict) and metadata.get("opencode/autoinvoke") is False:
-            return False
-    return not _is_hidden(frontmatter)
+    policy, _error = (
+        read_openai_policy(skill_dir / "agents" / "openai.yaml")
+        if host == "codex"
+        else (None, None)
+    )
+    return _host_model_visible(frontmatter, host, codex_allow_implicit=policy)
 
 
-def host_visible_names(root: Path, host: str, *, catalog: bool | None = None) -> list[str]:
+def host_visible_names(
+    root: Path, host: str, *, catalog: bool | None = None
+) -> list[str]:
     names: list[str] = []
     for directory in host_skill_dirs(root, host, catalog=catalog):
         try:
