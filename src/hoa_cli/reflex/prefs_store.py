@@ -36,13 +36,18 @@ def read_store(source: Path) -> dict | list[Preference]:
             raise ValueError(
                 f"prefs_store {source}: expected a regular file or directory"
             )
-        if source.name != JOURNAL_NAME:
+        if source.name.casefold() != JOURNAL_NAME.casefold():
             return _json_store(source)
         # A direct journal path still designates its parent as the Learn store root.
         if not stat.S_ISDIR(os.lstat(source.parent).st_mode):
             raise ValueError(
                 f"prefs_store {source.parent}: Learn store must be a directory, not a symlink or special file"
             )
-        return LearnStore(source.parent).active_preferences()
+        store = LearnStore(source.parent)
+        if source.name != JOURNAL_NAME and not os.path.samefile(source, store.journal):
+            raise ValueError(
+                f"prefs_store {source}: alternate journal spelling must refer to {store.journal}"
+            )
+        return store.active_preferences()
     except OSError as exc:
         raise ValueError(f"prefs_store {source}: cannot read store ({exc})") from exc

@@ -401,6 +401,7 @@ def test_learn_scope_does_not_trim_selector_values(capsys, tmp_path):
     _abstained(_retrieve(capsys, tmp_path, query, repo="catalog"))
 
 
+@pytest.mark.parametrize("store_format", ["learn", "legacy"])
 @pytest.mark.parametrize(
     ("path", "matches", "nonmatches", "traversal"),
     [
@@ -409,7 +410,14 @@ def test_learn_scope_does_not_trim_selector_values(capsys, tmp_path):
             ("/work/repo/src", "/work/repo/src/pkg"),
             ("/work/repo/src-tools/pkg", "/work/repo", "C:/work/repo/src/pkg"),
             "/work/repo/src/../src/pkg",
-            id="posix",
+            id="posix-rooted",
+        ),
+        pytest.param(
+            ".",
+            (".", "src/task.py"),
+            ("/src/task.py", "C:/src/task.py", "C:src/task.py", "C:"),
+            "src/../src/task.py",
+            id="posix-relative",
         ),
         pytest.param(
             "C:/work/repo/src",
@@ -423,29 +431,43 @@ def test_learn_scope_does_not_trim_selector_values(capsys, tmp_path):
                 "C:/work/repo/SRC/pkg",
             ),
             r"C:\work\repo\src\..\src\pkg",
-            id="windows",
+            id="windows-rooted",
         ),
         pytest.param(
             "C:",
-            ("C:",),
-            ("C:src/task.py", "C:/src/task.py"),
+            ("C:", "C:."),
+            ("C:src/task.py", "C:/src/task.py", "c:", "D:"),
             "C:src/../src/task.py",
+            id="bare-drive",
+        ),
+        pytest.param(
+            "C:src",
+            ("C:src", r"C:src\task.py"),
+            ("C:", "C:/src/task.py", "C:src-tools/task.py", "c:src/task.py"),
+            r"C:src\..\src\task.py",
             id="drive-relative",
         ),
     ],
 )
-def test_learn_scope_path_matches_whole_components(
-    capsys, tmp_path, path, matches, nonmatches, traversal
+def test_reflex_scope_path_matches_whole_components(
+    capsys, tmp_path, store_format, path, matches, nonmatches, traversal
 ):
     query = "Validate parquet schemas"
-    _propose(capsys, tmp_path, "schema", query, scope="path", path=path)
-    _learn(capsys, tmp_path, "adopt", id="schema")
+    if store_format == "learn":
+        _propose(capsys, tmp_path, "schema", query, scope="path", path=path)
+        _learn(capsys, tmp_path, "adopt", id="schema")
+        source = tmp_path / "decisions.jsonl"
+    else:
+        source = tmp_path / "prefs.json"
+        row = {"id": "schema", "text": query, "scope": {"path": path}}
+        source.write_text(json.dumps({"preferences": [row]}), encoding="utf-8")
+
     for match in matches:
-        _selected(_retrieve(capsys, tmp_path, query, path=match), "schema", query)
+        _selected(_retrieve(capsys, source, query, path=match), "schema", query)
     for nonmatch in nonmatches:
-        _abstained(_retrieve(capsys, tmp_path, query, path=nonmatch))
-    _abstained(_retrieve(capsys, tmp_path, query))
-    _retrieval_error(capsys, tmp_path, query, "..", path=traversal)
+        _abstained(_retrieve(capsys, source, query, path=nonmatch))
+    _abstained(_retrieve(capsys, source, query))
+    _retrieval_error(capsys, source, query, "..", path=traversal)
 
 
 def test_reflex_prefers_relevant_scoped_learn_value_over_global(capsys, tmp_path):
@@ -606,27 +628,39 @@ def test_reflex_rejects_standalone_legacy_object_as_learn_journal(learn_source):
         retrieve(query=query, prefs_store=source)
 
 
-@pytest.mark.parametrize(
-    ("scope_path", "request_path", "matches"),
-    [
-        ("C:", "C:src/task.py", False),
-        (r"C:\work\app", "C:/work/app/src/task.py", True),
-        (r"C:\work\app", r"D:\work\app\src\task.py", False),
-    ],
-)
-def test_reflex_legacy_windows_scope_matches_whole_components(
-    capsys, tmp_path, scope_path, request_path, matches
-):
-    source = tmp_path / "prefs.json"
+def test_reflex_treats_alternate_spelling_of_same_journal_as_learn(capsys, tmp_path):
     query = "Validate parquet schemas"
-    row = {"id": "schema", "text": query, "scope": {"path": scope_path}}
-    source.write_text(json.dumps({"preferences": [row]}), encoding="utf-8")
+    _propose(capsys, tmp_path, "schema", query)
+    _learn(capsys, tmp_path, "adopt", id="schema")
+    journal = tmp_path / "decisions.jsonl"
+    alias = tmp_path / "DECISIONS.JSONL"
+    if not alias.exists():
+        alias.hardlink_to(journal)
 
-    result = _retrieve(capsys, source, query, path=request_path)
-    if matches:
-        _selected(result, "schema", query)
-    else:
-        _abstained(result)
+    canonical = _retrieve(capsys, journal, query)
+    _selected(canonical, "schema", query)
+    assert _retrieve(capsys, alias, query) == canonical
+
+    journal.write_text(
+        json.dumps({"preferences": [{"id": "schema", "text": query}]}),
+        encoding="utf-8",
+    )
+    for source in (journal, alias):
+        with pytest.raises(ValueError, match="cannot contain legacy preferences"):
+            retrieve(query=query, prefs_store=source)
+
+
+def test_reflex_rejects_separate_file_with_alternate_journal_spelling(capsys, tmp_path):
+    query = "Validate parquet schemas"
+    _propose(capsys, tmp_path, "schema", query)
+    _learn(capsys, tmp_path, "adopt", id="schema")
+    journal = tmp_path / "decisions.jsonl"
+    alternate = tmp_path / "DECISIONS.JSONL"
+    if alternate.exists():
+        pytest.skip("temporary filesystem does not distinguish journal name casing")
+    alternate.write_bytes(journal.read_bytes())
+
+    _retrieval_error(capsys, alternate, query, str(journal))
 
 
 @pytest.mark.parametrize("selector", ["repo", "path", "stack", "workflow"])

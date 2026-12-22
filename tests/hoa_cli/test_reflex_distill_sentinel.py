@@ -227,6 +227,79 @@ def test_retrieve_cli_exclusions_override_manual_selection(workflow_skills, caps
         assert result["reason"] == "negated"
 
 
+@pytest.mark.parametrize("corrupt", [False, True], ids=["missing", "corrupt"])
+@pytest.mark.parametrize(
+    ("query", "options", "reason"),
+    [
+        ("Use gdd.", ("--explicit-skill", "gdd"), "explicit_skill"),
+        ("Use gdd; skip sentinel.", ("--explicit-skill", "gdd"), "explicit_skill"),
+        ("Use gdd.", ("--explicit-skill", "gdd", "--exclude-skill", "gdd"), "negated"),
+        ("Do not use gdd.", ("--explicit-skill", "gdd"), "negated"),
+        ("Do not use gdd.", (), "negated"),
+        ("Run the next goal; do not use gdd.", (), "negated"),
+        (
+            "Use gdd or do not use gdd.",
+            ("--explicit-skill", "gdd"),
+            "ambiguous_negation_scope",
+        ),
+        ("Use gdd or do not use gdd.", (), "ambiguous_negation_scope"),
+        ("Avoid unknown; use gdd or do not use gdd.", (), "ambiguous_negation_scope"),
+        ("Unknown cue, do not use gdd.", (), "ambiguous_negation_scope"),
+    ],
+)
+def test_retrieve_ignores_unused_preference_store(
+    workflow_skills, capsys, tmp_path, corrupt, query, options, reason
+):
+    store = tmp_path / "prefs.json"
+    if corrupt:
+        store.write_text("{", encoding="utf-8")
+    result = _run(
+        capsys,
+        "retrieve",
+        "--skills-dir",
+        workflow_skills,
+        "--query",
+        query,
+        "--prefs-store",
+        store,
+        *options,
+    )
+    assert result["reason"] == reason
+    assert result["selected"] == (
+        [{"kind": "skill", "id": "gdd"}] if reason == "explicit_skill" else []
+    )
+
+
+@pytest.mark.parametrize(
+    "denial", ["avoid rotate pallets", "never use the rotate pallets"]
+)
+def test_retrieve_recognizes_legacy_preference_cue_in_negation(
+    capsys, tmp_path, denial
+):
+    store = _json(
+        tmp_path / "prefs.json",
+        {
+            "preferences": [
+                {"id": "schema", "text": "Validate parquet schemas"},
+                {
+                    "id": "rotate",
+                    "text": "Rotate warehouse pallets",
+                    "terms": ["rotate pallets"],
+                },
+            ]
+        },
+    )
+    result = _run(
+        capsys,
+        "retrieve",
+        "--prefs-store",
+        store,
+        "--query",
+        f"Validate parquet schemas; {denial}.",
+    )
+    assert result["selected"] == [{"kind": "preference", "id": "schema"}]
+
+
 def test_retrieve_api_exclusions_match_trimmed_exact_names(workflow_skills):
     result = retrieve(
         query="Use gdd and sentinel.",

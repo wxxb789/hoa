@@ -56,7 +56,7 @@ def _path(value: str) -> _Path:
     value = value.replace("\\", "/")
     path = (
         PureWindowsPath(value)
-        if re.match(r"^[A-Za-z]:/", value)
+        if re.match(r"^[A-Za-z]:", value)
         else PurePosixPath(value)
     )
     if ".." in path.parts:
@@ -65,10 +65,12 @@ def _path(value: str) -> _Path:
 
 
 def _contains(parent: _Path, child: _Path) -> bool:
-    return (
-        parent.anchor == child.anchor
-        and parent.parts == child.parts[: len(parent.parts)]
-    )
+    if type(parent) is not type(child) or parent.anchor != child.anchor:
+        return False
+    parent_parts = parent.parts
+    if parent.drive and not parent.root and len(parent_parts) == 1:
+        return parent_parts == child.parts
+    return parent_parts == child.parts[: len(parent_parts)]
 
 
 @dataclass(frozen=True)

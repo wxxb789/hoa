@@ -65,7 +65,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -252,15 +252,19 @@ def _has_negation(text: str, known: set[str]) -> bool:
 class _Targets:
     names: set[str]
     cues: set[str]
+    extra_cue: Callable[[str], bool] | None = None
+    tentative: bool = False
 
     def match(self, phrase: str) -> str | None:
         if phrase in self.names:
             return phrase
         cue = _words(phrase)
-        return cue if cue in self.cues else None
+        if cue in self.cues or (self.extra_cue is not None and self.extra_cue(cue)):
+            return cue
+        return None
 
 
-def _target(tokens: list[str], known: _Targets) -> str | None:
+def _target(tokens: list[str], known: _Targets, *, required: bool = True) -> str | None:
     if not _SCOPE_WORDS.isdisjoint(tokens):
         return None
     phrase = " ".join(tokens)
@@ -269,6 +273,8 @@ def _target(tokens: list[str], known: _Targets) -> str | None:
     cue = known.match(phrase)
     if tokens[:1] == ["the"] and (operand := known.match(phrase[4:])) is not None:
         return None if cue is not None else operand
+    if cue is None and known.tentative and required and phrase:
+        return phrase
     return cue
 
 
@@ -321,9 +327,12 @@ def _directive(
     elif head == "don't":
         start = 1
     elif head in _DIRECT_PREFIXES:
-        cue = _target(tokens[1:], known)
-        if head == "never" and len(tokens) > 2 and tokens[1] in _INVOCATION_VERBS:
-            operand = _target(tokens[2:], known)
+        invocation = (
+            head == "never" and len(tokens) > 2 and tokens[1] in _INVOCATION_VERBS
+        )
+        cue = _target(tokens[1:], known, required=not invocation)
+        if invocation:
+            operand = _target(tokens[2:], known, required=cue is None)
             if cue and operand and cue != operand:
                 return None
             cue = cue or operand
@@ -335,9 +344,11 @@ def _directive(
         command = head in _DIRECTIVE_HEADS and len(tokens) > 1 and tokens[1] != "of"
         if previous_denial is not None:
             # After "and", require a command that cannot also be an exclusion operand.
-            if not command or (previous_denial and _target(tokens, known) is not None):
+            if not command or (
+                previous_denial and _target(tokens, known, required=False) is not None
+            ):
                 return None
-        elif not command and known.match(phrase) is None:
+        elif not command and not known.tentative and known.match(phrase) is None:
             return None
         return ("command" if command else "bare"), phrase
     if len(tokens) <= start or tokens[start] not in _INVOCATION_VERBS:
@@ -527,6 +538,20 @@ def _legacy_candidates(store: dict, request_scope: Context) -> Iterator[_Candida
                 status == "conflicted" or _flag(row, "conflicted", label) is True,
                 evidence_ref,
             )
+
+
+def _store_candidates(
+    source: Path | None, selectors: dict[str, str | None]
+) -> list[_Candidate]:
+    store = read_store(source) if source is not None else None
+    if isinstance(store, list):
+        scope = _parse_scope(selectors, "request scope")
+        return list(_learn_candidates(effective_preferences(store, scope)))
+    scope = _scope(
+        {field: raw for field, raw in selectors.items() if raw is not None},
+        "request scope",
+    )
+    return list(_legacy_candidates(store, scope)) if store is not None else []
 
 
 def _skill_directories(root: Path | None) -> list[Path]:
@@ -809,22 +834,6 @@ def retrieve(
     if type(max_tokens) is not int or max_tokens < 0:
         raise ValueError("max_tokens: expected a non-negative integer")
     budget = min(max_tokens, DEFAULT_MAX_TOKENS)
-    selectors = dict(zip(_SCOPE_FIELDS, (repo, path, stack, workflow), strict=True))
-    store = read_store(prefs_store) if prefs_store is not None else None
-    store_candidates: Iterable[_Candidate]
-    if isinstance(store, list):
-        request_scope = _parse_scope(selectors, "request scope")
-        store_candidates = _learn_candidates(
-            effective_preferences(store, request_scope)
-        )
-    else:
-        request_scope = _scope(
-            {field: raw for field, raw in selectors.items() if raw is not None},
-            "request scope",
-        )
-        store_candidates = (
-            _legacy_candidates(store, request_scope) if store is not None else ()
-        )
     if not isinstance(exclude_skills, Sequence) or isinstance(exclude_skills, str):
         raise ValueError("exclude_skills: expected a sequence of skill names")
     excluded_names = {
@@ -855,7 +864,9 @@ def retrieve(
             )
             return _report([candidate], set(), "explicit_skill", budget)
 
-    candidates = list(store_candidates)
+    selectors = {"repo": repo, "path": path, "stack": stack, "workflow": workflow}
+    candidates: list[_Candidate] | None = None
+    store_cues: set[str] | None = None
     skills: Iterator[tuple[_Candidate, bool]] | list[tuple[_Candidate, bool]] = (
         _skill_candidates(directories, manual=explicit is not None)
     )
@@ -863,8 +874,31 @@ def retrieve(
     if has_negation:
         skills = list(skills)
         cues = {cue for candidate, _ in skills for cue in candidate.cues}
-        cues.update(cue for candidate in candidates for cue in candidate.cues)
-        parsed = _parse_negated_query(query, _Targets(names, cues))
+
+        def has_store_cue(cue: str) -> bool:
+            nonlocal candidates, store_cues
+            if store_cues is None:
+                # A missing cue is only worth looking up if the whole query can parse.
+                if (
+                    _parse_negated_query(query, _Targets(names, cues, tentative=True))
+                    is None
+                ):
+                    store_cues = set()
+                else:
+                    candidates = _store_candidates(prefs_store, selectors)
+                    store_cues = {
+                        term for candidate in candidates for term in candidate.cues
+                    }
+            return cue in store_cues
+
+        parsed = _parse_negated_query(
+            query,
+            _Targets(
+                names,
+                cues,
+                has_store_cue if explicit is None and prefs_store is not None else None,
+            ),
+        )
         if parsed is None:
             result = _report([], set(), "ambiguous_negation_scope", budget)
             result["diagnostic"] = {
@@ -872,6 +906,13 @@ def retrieve(
             }
             return result
         clauses, denied_cues = parsed
+        if explicit is not None:
+            candidate = next(
+                candidate for candidate, _ in skills if candidate.id == explicit
+            )
+            if _denied(candidate, denied_cues):
+                return _report([], set(), "negated", budget)
+            return _report([candidate], set(), "explicit_skill", budget)
         conflicts = denied_cues.copy()
         for candidate, hidden in skills:
             if not hidden and _denied(candidate, denied_cues):
@@ -890,6 +931,8 @@ def retrieve(
             if not any(cue in padded for cue in conflicting_cues):
                 remaining.append(words)
                 atoms.update(tokens)
+        if not remaining:
+            return _report([], set(), "negated", budget)
         positive = _lexical(remaining, atoms)
     else:
         folded = query.casefold()
@@ -898,14 +941,11 @@ def retrieve(
             set(_ATOM.findall(folded)),
         )
 
+    if candidates is None:
+        candidates = _store_candidates(prefs_store, selectors)
     skipped_hidden: set[str] = set()
     for candidate, hidden in skills:
-        if explicit is not None:
-            if candidate.id == explicit:
-                if _excluded(candidate, excluded_names, denied_cues):
-                    return _report([], set(), "negated", budget)
-                return _report([candidate], set(), "explicit_skill", budget)
-        elif not hidden:
+        if not hidden:
             candidates.append(candidate)
         elif not _excluded(candidate, excluded_names, denied_cues) and _score(
             candidate, positive
