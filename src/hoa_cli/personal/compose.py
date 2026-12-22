@@ -375,11 +375,10 @@ def _promote_packages(
             except BaseException as err:
                 restore_errors.append(f"restore {target.name}: {err}")
         for directory in created_parents:
-            if directory.is_dir():
-                try:
-                    directory.rmdir()
-                except OSError:
-                    pass
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
         if restore_errors:
             exc.add_note(
                 f"promotion recovery incomplete; preserved staging at {staging} "

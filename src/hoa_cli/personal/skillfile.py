@@ -835,22 +835,24 @@ def commit_skill_change(
                 f"({'; '.join(restore_errors)})"
             )
         else:
-            if snapshot_owned and snapshot_dir.exists():
+            if snapshot_owned:
                 try:
                     shutil.rmtree(snapshot_dir)
+                except FileNotFoundError:
+                    pass
                 except OSError as err:
                     exc.add_note(
                         f"commit rolled back cleanly, but failed to remove temporary snapshot "
                         f"at {snapshot_dir}: {err}"
                     )
-            elif not isinstance(exc, FileExistsError) and snapshot_dir.is_dir():
+            elif not isinstance(exc, FileExistsError):
                 # Ownership is uncertain when mkdir was interrupted before returning:
                 # remove only if empty so an external process's data is never deleted.
                 try:
                     snapshot_dir.rmdir()
                 except OSError:
                     pass
-            if not present and snapshot_dir.parent.is_dir():
+            if not present:
                 try:
                     snapshot_dir.parent.rmdir()
                 except OSError:
