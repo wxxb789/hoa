@@ -91,9 +91,7 @@ def _is_hoa_managed(
     personal: set[str] | None = None,
     referenced_by_personal: set[str] | None = None,
     known_catalog: frozenset[str] = frozenset(),
-    staged: dict[Path, Path] | None = None,
-    overrides: dict[Path, str] | None = None,
-    restored: dict[Path, bytes | None] | None = None,
+    targeted_dirs: set[Path] | None = None,
     manifest_overrides: dict[Path, dict[str, Any]] | None = None,
 ) -> bool:
     """Return True when a skill belongs to HOA or is actively targeted by a mutation."""
@@ -108,11 +106,7 @@ def _is_hoa_managed(
     abs_dir = _absolute(record.dir)
     if manifest_overrides and abs_dir in manifest_overrides:
         return True
-    if staged and any(_absolute(path) == abs_dir for path in staged):
-        return True
-    if overrides and any(_absolute(path).is_relative_to(abs_dir) for path in overrides):
-        return True
-    if restored and any(_absolute(path).is_relative_to(abs_dir) for path in restored):
+    if targeted_dirs and abs_dir in targeted_dirs:
         return True
     metadata = record.frontmatter.get("metadata")
     return _has_hoa_metadata_signature(metadata)
@@ -810,6 +804,19 @@ def inspect_root(
                         referenced_by_personal.update(
                             item for item in state["base_refs"] if isinstance(item, str)
                         )
+    abs_root = _absolute(root)
+    targeted_dirs: set[Path] = set()
+    if staged:
+        targeted_dirs.update(_absolute(path) for path in staged)
+    for mapping in (overrides, restored):
+        if not mapping:
+            continue
+        for path in mapping:
+            abs_path = _absolute(path)
+            if abs_path.is_relative_to(abs_root):
+                rel_parts = abs_path.relative_to(abs_root).parts
+                if rel_parts:
+                    targeted_dirs.add(abs_root / rel_parts[0])
     managed_dirs = {
         _absolute(record.dir)
         for record in records
@@ -818,9 +825,7 @@ def inspect_root(
             tree,
             personal=personal,
             referenced_by_personal=referenced_by_personal,
-            staged=staged,
-            overrides=overrides,
-            restored=restored,
+            targeted_dirs=targeted_dirs,
             manifest_overrides=manifests,
             known_catalog=known_hoa_catalog_names,
         )
