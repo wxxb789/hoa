@@ -147,10 +147,10 @@ propose` (Goal `0001`) MUST be a UTF-8 JSON object with these exact required key
 
 `hoa personal learn` records preference decisions in the store's append-only `decisions.jsonl`.
 Pass the same store directory or the `decisions.jsonl` file to `hoa reflex retrieve --prefs-store`.
-Reflex reads the journal without modifying it. It uses preference values as candidate hints only
-when Learn's replay marks them active and unexpired, honoring adoption, rejection, revocation,
-rollback, and expiry without maintaining a separate copy of the state. Legacy Reflex JSON files
-with `preferences` and/or `incidents` arrays are still supported.
+Reflex reads the journal without modifying it. It ranks only the active, unexpired preferences
+that Learn resolves for the request context. Overridden or conflicting preferences never become
+candidate hints. Legacy Reflex JSON files with `preferences` and/or `incidents` arrays are still
+supported.
 
 Both inputs use the same four scope fields: `repo`, `path`, `stack`, and `workflow`, supplied to
 retrieval as `--repo`, `--path`, `--stack`, and `--workflow`. A set `repo`, `stack`, or `workflow`
@@ -163,8 +163,10 @@ a candidate that constrains that field.
 
 The [standalone Challenge engine](../.harness/shared/challenge.py) (`hoa harness challenge`)
 compares old and new tests on identical head production code under isolated pytest configuration.
-Its `--trial-manifest` mode replays pinned base/head commits for feasibility against supplied local
-`--trial-checkout` roots. It never fetches missing commits automatically. Executed cases can report
+Its `--trial-manifest` mode is designed for offline feasibility checks against trusted local
+checkouts supplied with `--trial-checkout`. Challenge does not run `git fetch` itself. Fully
+materialize partial clones before running offline: Git commands such as `git rev-parse` can
+trigger a lazy fetch from a configured promisor remote. Executed cases can report
 `WEAKENED`, `PRESERVED`, `INVALID_ORACLE`, `INVALID_FAULT`, or `INCONCLUSIVE_CONTRACT_CHANGE`;
 missing checkouts or pins report `UNAVAILABLE_EXTERNAL`. These receipts do not attest public
 provenance and are not merge verdicts.

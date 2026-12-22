@@ -1,12 +1,21 @@
 """CLI contracts for retrieving adopted Learn preferences without exporting them."""
 
+import errno
+import hashlib
+import io
 import json
+import os
+import stat
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from hoa_cli.cli import main
 from hoa_cli.personal import learn
+from hoa_cli.reflex.retrieve import retrieve
 
 
 def _flags(**values):
@@ -86,6 +95,20 @@ def _retrieval_error(capsys, source, query, diagnostic, **scope):
     assert diagnostic in err, err
 
 
+def _append_event(journal, event):
+    with journal.open("ab") as stream:
+        stream.write(json.dumps(event).encode() + b"\n")
+
+
+def _symlink(alias, target, *, directory=False):
+    try:
+        alias.symlink_to(target, target_is_directory=directory)
+    except OSError as exc:
+        if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+            pytest.skip("creating symlinks requires a Windows privilege")
+        raise
+
+
 @pytest.fixture(params=["directory", "journal"])
 def learn_source(tmp_path, request):
     store = tmp_path / "learn"
@@ -161,8 +184,16 @@ def test_reflex_rejects_missing_or_invalid_journal(capsys, learn_source, content
 
 @pytest.mark.parametrize(
     "corruption",
-    [b'{"learn":\n', b"\xff\n", b"[]\n"],
-    ids=["syntax", "encoding", "record-shape"],
+    [
+        pytest.param(b'{"learn":\n', id="syntax"),
+        pytest.param(b"\xff\n", id="encoding"),
+        pytest.param(b"[]\n", id="record-shape"),
+        pytest.param(b"{}\n", id="empty-object"),
+        pytest.param(b'{"preferences": []}\n', id="legacy-preferences"),
+        pytest.param(b'{"incidents": []}\n', id="legacy-incidents"),
+        pytest.param("preferences", id="mixed-learn-preferences"),
+        pytest.param("incidents", id="mixed-learn-incidents"),
+    ],
 )
 def test_reflex_rejects_corrupt_journal_without_returning_good_prefix(
     capsys, learn_source, corruption
@@ -173,14 +204,146 @@ def test_reflex_rejects_corrupt_journal_without_returning_good_prefix(
     _learn(capsys, store, "adopt", id="schema")
     _selected(_retrieve(capsys, source, query), "schema", query)
 
-    with journal.open("ab") as stream:
-        stream.write(corruption)
+    if isinstance(corruption, str):
+        _propose(capsys, store, "unrelated", "Rotate warehouse pallets")
+        lines = journal.read_bytes().splitlines(keepends=True)
+        journal.write_bytes(b"".join(lines[:-1]))
+        _append_event(journal, json.loads(lines[-1]) | {corruption: []})
+    else:
+        with journal.open("ab") as stream:
+            stream.write(corruption)
     _retrieval_error(capsys, source, query, str(journal))
+
+
+def test_reflex_accepts_non_learn_feedback_in_journal(capsys, learn_source):
+    store, journal, source = learn_source
+    query = "Validate parquet schemas"
+    _propose(capsys, store, "schema", query)
+    _learn(capsys, store, "adopt", id="schema")
+    _append_event(
+        journal,
+        {
+            "id": "unrelated-feedback",
+            "date": "2026-01-01",
+            "decision": "accepted",
+            "reason": "Reviewed the supporting evidence",
+            "evidence_hash": hashlib.sha256(b"an unrelated review").hexdigest(),
+        },
+    )
+    _selected(_retrieve(capsys, source, query), "schema", query)
 
 
 def test_reflex_rejects_unreadable_journal(capsys, tmp_path):
     (tmp_path / "decisions.jsonl").mkdir()
     _retrieval_error(capsys, tmp_path, "Validate parquet schemas", "decisions.jsonl")
+
+
+@pytest.mark.parametrize("entry", ["directory", "journal"])
+def test_reflex_rejects_linked_learn_root(capsys, tmp_path, entry):
+    store = tmp_path / "learn"
+    query = "Validate parquet schemas"
+    _propose(capsys, store, "schema", query)
+    _learn(capsys, store, "adopt", id="schema")
+    alias = tmp_path / "alias"
+    _symlink(alias, store, directory=True)
+    source = alias if entry == "directory" else alias / "decisions.jsonl"
+    _retrieval_error(capsys, source, query, "symlink")
+
+
+def test_learn_does_not_create_writer_lock_in_linked_store(capsys, tmp_path):
+    store = tmp_path / "learn"
+    store.mkdir()
+    alias = tmp_path / "alias"
+    _symlink(alias, store, directory=True)
+
+    code, out, err = _run(capsys, "personal", "learn", "prune", "--store", alias)
+    assert code != 0 and not out and "symlink" in err, (code, out, err)
+    assert not (store / ".learn.lock").exists()
+
+
+@pytest.mark.parametrize("entry", ["directory", "journal"])
+def test_reflex_rejects_linked_learn_journal(capsys, tmp_path, entry):
+    query = "Validate parquet schemas"
+    _propose(capsys, tmp_path, "schema", query)
+    _learn(capsys, tmp_path, "adopt", id="schema")
+    journal = tmp_path / "decisions.jsonl"
+    target = journal.replace(tmp_path / "target.jsonl")
+    _symlink(journal, target)
+    source = tmp_path if entry == "directory" else journal
+    _retrieval_error(capsys, source, query, "symlink")
+
+
+@pytest.mark.parametrize("filename", ["legacy.json", "decisions.jsonl"])
+def test_reflex_rejects_linked_legacy_file(capsys, tmp_path, filename):
+    query = "Validate parquet schemas"
+    target = tmp_path / "target.json"
+    target.write_text(
+        json.dumps({"preferences": [{"id": "schema", "text": query}]}),
+        encoding="utf-8",
+    )
+    source = tmp_path / filename
+    _symlink(source, target)
+    _retrieval_error(capsys, source, query, "symlink")
+
+
+@pytest.fixture(
+    params=["learn-directory", "learn-lock", "reflex-journal", "reflex-legacy"]
+)
+def fifo_entry(tmp_path, request):
+    if request.param == "learn-directory":
+        args = ("personal", "learn", "list", "--store", tmp_path, "--json")
+        return tmp_path / "decisions.jsonl", args
+    if request.param == "learn-lock":
+        args = ("personal", "learn", "prune", "--store", tmp_path, "--json")
+        return tmp_path / ".learn.lock", args
+    filename = "decisions.jsonl" if request.param == "reflex-journal" else "legacy.json"
+    fifo = tmp_path / filename
+    return fifo, _retrieve_args(fifo, "Validate parquet schemas")
+
+
+def test_store_rejects_fifo_before_read(capsys, fifo_entry, monkeypatch):
+    fifo, args = fifo_entry
+    lstat, open_file = os.lstat, io.open
+    fifo.touch()
+    mode = os.stat_result((stat.S_IFIFO | 0o600,) + (0,) * 9)
+
+    def fifo_lstat(path, *args, **kwargs):
+        if path in (fifo, str(fifo)):
+            return mode
+        return lstat(path, *args, **kwargs)
+
+    def forbid_fifo_open(path, *args, **kwargs):
+        assert path not in (fifo, str(fifo)), f"attempted to open FIFO {fifo}"
+        return open_file(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", fifo_lstat)
+        patch.setattr(io, "open", forbid_fifo_open)
+        code, out, err = _run(capsys, *args)
+    assert code != 0 and not out, (code, out, err)
+    assert str(fifo) in err, err
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFOs")
+def test_cli_rejects_fifo_without_blocking(fifo_entry):
+    fifo, args = fifo_entry
+    try:
+        os.mkfifo(fifo)
+    except OSError as exc:
+        if exc.errno == errno.ENOTSUP:
+            pytest.skip("temporary filesystem does not support FIFOs")
+        raise
+    source = Path(__file__).resolve().parents[2] / "src"
+    result = subprocess.run(
+        [sys.executable, "-m", "hoa_cli.cli", *(str(arg) for arg in args)],
+        env=os.environ | {"PYTHONPATH": str(source)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode != 0 and not result.stdout, result
+    assert str(fifo) in result.stderr, result.stderr
 
 
 def test_learn_scope_requires_exact_repo_stack_and_workflow(capsys, tmp_path):
@@ -272,6 +435,77 @@ def test_reflex_prefers_relevant_scoped_learn_value_over_global(capsys, tmp_path
     _abstained(_retrieve(capsys, tmp_path, "Plan a wedding banquet", stack="python"))
 
 
+def test_reflex_resolves_learn_rank_before_lexical_ranking(capsys, tmp_path):
+    shared_query = "Archive ledger snapshots"
+    path_query = "Parquet schemas"
+    path_text = f"{shared_query} using {path_query}"
+    workflow_text = f"{shared_query} using glacier indexes"
+    key = "archive-format"
+    path_context = {"repo": "demo", "path": "src/lib"}
+    _propose(capsys, tmp_path, "path", path_text, key=key, scope="path", **path_context)
+    _learn(capsys, tmp_path, "adopt", id="path")
+    _propose(
+        capsys,
+        tmp_path,
+        "workflow",
+        workflow_text,
+        key=key,
+        scope="workflow",
+        repo="demo",
+        workflow="release",
+    )
+    _learn(capsys, tmp_path, "adopt", id="workflow")
+
+    context = path_context | {"workflow": "release"}
+    resolved = _learn(capsys, tmp_path, "resolve", key=key, **context)
+    assert resolved["effective"][key]["id"] == "workflow"
+    _selected(
+        _retrieve(capsys, tmp_path, shared_query, **context), "workflow", workflow_text
+    )
+    _abstained(_retrieve(capsys, tmp_path, path_query, **context))
+    _selected(
+        _retrieve(capsys, tmp_path, path_query, **path_context), "path", path_text
+    )
+
+
+def test_reflex_withholds_same_rank_learn_conflict(capsys, tmp_path):
+    query = "Archive ledger snapshots"
+    key = "retention"
+    scope = {"scope": "repo", "repo": "demo"}
+    first = f"{query} weekly"
+    _propose(capsys, tmp_path, "weekly", first, key=key, **scope)
+    _propose(capsys, tmp_path, "monthly", f"{query} monthly", key=key, **scope)
+    _learn(capsys, tmp_path, "adopt", id="weekly")
+    journal = tmp_path / "decisions.jsonl"
+    adopt = json.loads(journal.read_bytes().splitlines()[-1])
+    learn_args = ("personal", "learn")
+    options = ("--store", tmp_path, "--json")
+    code, out, err = _run(capsys, *learn_args, "adopt", *options, "--id", "monthly")
+    assert code == 1 and not err, (code, out, err)
+    assert json.loads(out)["preference"]["status"] == "proposed"
+    _selected(_retrieve(capsys, tmp_path, query, repo="demo"), "weekly", first)
+
+    # Both proposals have the same evidence, so the journal can replay this adoption.
+    _append_event(journal, adopt | {"id": "monthly"})
+    code, out, err = _run(
+        capsys, *learn_args, "resolve", *options, "--repo", "demo", "--key", key
+    )
+    assert code == 1 and not err, (code, out, err)
+    resolved = json.loads(out)
+    assert resolved["effective"] == {}
+    (conflict,) = resolved["conflicts"]
+    assert (conflict["key"], conflict["kind"], conflict["winner"]) == (
+        key,
+        "contradiction",
+        None,
+    )
+    assert {row["id"]: row["status"] for row in conflict["preferences"]} == {
+        "weekly": "active",
+        "monthly": "active",
+    }
+    _abstained(_retrieve(capsys, tmp_path, query, repo="demo"))
+
+
 @pytest.mark.parametrize("filename", ["legacy.json", "decisions.jsonl"])
 def test_reflex_retains_legacy_json_scope_and_verified_incident_support(
     capsys, tmp_path, filename
@@ -328,6 +562,29 @@ def test_reflex_retains_legacy_json_scope_and_verified_incident_support(
         assert result["snippet"] == new_text
     if filename == "decisions.jsonl":
         _retrieval_error(capsys, tmp_path, new_text, str(source), stack="python")
+
+
+@pytest.mark.parametrize("filename", ["legacy.json", "decisions.jsonl"])
+@pytest.mark.parametrize("selector", ["repo", "path", "stack", "workflow"])
+def test_reflex_rejects_null_legacy_selector(tmp_path, filename, selector):
+    source = tmp_path / filename
+    query = "Validate parquet schemas"
+    row = {"id": "schema", "text": query, "scope": {selector: None}}
+    source.write_text(json.dumps({"preferences": [row]}), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"scope\.{selector}\b"):
+        retrieve(query=query, prefs_store=source)
+
+
+@pytest.mark.parametrize("filename", ["legacy.json", "decisions.jsonl"])
+@pytest.mark.parametrize("legacy_field", ["preferences", "incidents"])
+def test_reflex_rejects_mixed_direct_store(capsys, tmp_path, filename, legacy_field):
+    query = "Validate parquet schemas"
+    store = tmp_path / "learn"
+    _propose(capsys, store, "schema", query)
+    event = json.loads((store / "decisions.jsonl").read_bytes())
+    source = tmp_path / filename
+    _append_event(source, event | {legacy_field: []})
+    _retrieval_error(capsys, source, query, str(source))
 
 
 @pytest.mark.parametrize(

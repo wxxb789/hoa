@@ -14,8 +14,8 @@ eligible row of the same kind in scope withholds both rows. Incidents also
 require ``verified: true`` and a non-blank ``evidence_ref``; the ref is reported
 for selected incidents but never loaded.
 
-A Learn store directory or its ``decisions.jsonl`` supplies only the active
-preferences from Learn's journal projection. Their values supply the hints.
+A Learn store directory or its ``decisions.jsonl`` supplies only the effective
+preferences for the request context. Their values supply the hints.
 
 Automatic ranking requires an exact whole package name or authored cue, two
 distinct shared domain words, or a single domain word when neither side has any
@@ -65,7 +65,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -80,7 +80,7 @@ from ..personal.graph import (
     STOP_WORDS,
     host_skill_dirs,
 )
-from ..personal.learn import Context, Preference
+from ..personal.learn import Context, Preference, effective_preferences
 from ..personal.skillfile import (
     read_openai_policy,
     read_text_file,
@@ -420,8 +420,7 @@ def _scope(value: object, label: str) -> Context:
         )
     fields: dict[str, str | None] = dict.fromkeys(_SCOPE_FIELDS)
     for field, raw in value.items():
-        if raw is not None:
-            fields[field] = _string(raw, f"{label}.{field}").strip()
+        fields[field] = _string(raw, f"{label}.{field}").strip()
     return _parse_scope(fields, label)
 
 
@@ -432,9 +431,7 @@ def _parse_scope(fields: dict[str, str | None], label: str) -> Context:
         raise ValueError(f"{label}: {exc}") from exc
 
 
-def _specificity(scope: Context, request_scope: Context) -> int | None:
-    if not scope.matches(request_scope):
-        return None
+def _specificity(scope: Context) -> int:
     return sum(
         value is not None
         for value in (scope.repo, scope.path, scope.stack, scope.workflow)
@@ -460,23 +457,19 @@ def _expired(value: object, now: datetime, label: str) -> bool:
     return expiry <= now
 
 
-def _store_candidates(
-    store: dict | list[Preference], request_scope: Context
-) -> Iterator[_Candidate]:
-    if isinstance(store, list):
-        for preference in store:
-            if (
-                specificity := _specificity(preference.context, request_scope)
-            ) is not None:
-                yield _Candidate(
-                    "preference",
-                    preference.id,
-                    preference.value,
-                    _keywords(_words(preference.value)),
-                    (),
-                    specificity,
-                )
-        return
+def _learn_candidates(preferences: Iterable[Preference]) -> Iterator[_Candidate]:
+    for preference in preferences:
+        yield _Candidate(
+            "preference",
+            preference.id,
+            preference.value,
+            _keywords(_words(preference.value)),
+            (),
+            _specificity(preference.context),
+        )
+
+
+def _legacy_candidates(store: dict, request_scope: Context) -> Iterator[_Candidate]:
     now = datetime.now(timezone.utc)
     for key, kind in (("preferences", "preference"), ("incidents", "incident")):
         rows = store.get(key, [])
@@ -492,8 +485,7 @@ def _store_candidates(
                 raise ValueError(f"{label}.id: duplicate {kind} ID {identifier!r}")
             seen.add(identifier)
             scope = _scope(row.get("scope", {}), f"{label}.scope")
-            specificity = _specificity(scope, request_scope)
-            if specificity is None:
+            if not scope.matches(request_scope):
                 continue
             status = row.get("status", "active")
             active = _flag(row, "active", label)
@@ -529,7 +521,7 @@ def _store_candidates(
                     for term in terms
                     if _keywords(cue := _words(term), stop_words=_NON_CUE_WORDS)
                 ),
-                specificity,
+                _specificity(scope),
                 _string_list(row.get("hard_negatives", []), f"{label}.hard_negatives"),
                 _string_list(row.get("conflicts_with", []), f"{label}.conflicts_with"),
                 status == "conflicted" or _flag(row, "conflicted", label) is True,
@@ -817,13 +809,22 @@ def retrieve(
     if type(max_tokens) is not int or max_tokens < 0:
         raise ValueError("max_tokens: expected a non-negative integer")
     budget = min(max_tokens, DEFAULT_MAX_TOKENS)
-    store = read_store(prefs_store) if prefs_store is not None else None
     selectors = dict(zip(_SCOPE_FIELDS, (repo, path, stack, workflow), strict=True))
-    request_scope = (
-        _parse_scope(selectors, "request scope")
-        if isinstance(store, list)
-        else _scope(selectors, "request scope")
-    )
+    store = read_store(prefs_store) if prefs_store is not None else None
+    store_candidates: Iterable[_Candidate]
+    if isinstance(store, list):
+        request_scope = _parse_scope(selectors, "request scope")
+        store_candidates = _learn_candidates(
+            effective_preferences(store, request_scope)
+        )
+    else:
+        request_scope = _scope(
+            {field: raw for field, raw in selectors.items() if raw is not None},
+            "request scope",
+        )
+        store_candidates = (
+            _legacy_candidates(store, request_scope) if store is not None else ()
+        )
     if not isinstance(exclude_skills, Sequence) or isinstance(exclude_skills, str):
         raise ValueError("exclude_skills: expected a sequence of skill names")
     excluded_names = {
@@ -854,9 +855,7 @@ def retrieve(
             )
             return _report([candidate], set(), "explicit_skill", budget)
 
-    candidates = (
-        list(_store_candidates(store, request_scope)) if store is not None else []
-    )
+    candidates = list(store_candidates)
     skills: Iterator[tuple[_Candidate, bool]] | list[tuple[_Candidate, bool]] = (
         _skill_candidates(directories, manual=explicit is not None)
     )
