@@ -545,8 +545,6 @@ def _init_skill(
             f"name collision: {skill_dir} already exists without a personal skill manifest"
         )
     staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
-    promoted = False
-    safe_to_cleanup = False
     recovery_state = {"incomplete": False}
     cleanup_warnings: list[str] = []
     try:
@@ -599,8 +597,6 @@ def _init_skill(
             expected_digests=expected_digests,
             recovery_state=recovery_state,
         )
-        promoted = True
-        safe_to_cleanup = not cleanup_warnings
     except BaseException as exc:
         if recovery_state["incomplete"]:
             safe_to_cleanup = False
@@ -630,21 +626,19 @@ def _init_skill(
                     f"at {staging}: {err}"
                 )
         raise
-    finally:
-        if promoted:
-            if safe_to_cleanup:
-                try:
-                    shutil.rmtree(staging)
-                except FileNotFoundError:
-                    pass
-                except OSError as err:
-                    cleanup_warnings.append(f"{staging}: {err}")
-                except BaseException as exc:
-                    exc.add_note(
-                        f"promotion committed to {dest}, but post-promotion staging cleanup "
-                        f"at {staging} was interrupted"
-                    )
-                    raise
+    if not cleanup_warnings:
+        try:
+            shutil.rmtree(staging)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            cleanup_warnings.append(f"{staging}: {err}")
+        except BaseException as exc:
+            exc.add_note(
+                f"promotion committed to {dest}, but post-promotion staging cleanup "
+                f"at {staging} was interrupted"
+            )
+            raise
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
     report["capabilities_closure"] = closure
@@ -1008,8 +1002,6 @@ def discover_skills(
                 staging = Path(
                     tempfile.mkdtemp(prefix=".hoa-discover-", dir=_staging_parent(dest))
                 )
-                promoted = False
-                safe_to_cleanup = False
                 recovery_state = {"incomplete": False}
                 try:
                     expected_digests: dict[Path, str | None] = {}
@@ -1027,17 +1019,15 @@ def discover_skills(
                         raise PersonalError(
                             "discover validation failed: " + "; ".join(findings)
                         )
+                    changed_paths = list(
+                        dict.fromkeys(name for name in enable if dest / name in staged)
+                    )
                     cleanup_warnings = _promote_packages(
                         dest,
                         staged,
                         staging,
                         expected_digests=expected_digests,
                         recovery_state=recovery_state,
-                    )
-                    promoted = True
-                    safe_to_cleanup = not cleanup_warnings
-                    changed_paths = list(
-                        dict.fromkeys(name for name in enable if dest / name in staged)
                     )
                 except BaseException as exc:
                     if recovery_state["incomplete"]:
@@ -1072,21 +1062,19 @@ def discover_skills(
                                 f"at {staging}: {err}"
                             )
                     raise
-                finally:
-                    if promoted:
-                        if safe_to_cleanup:
-                            try:
-                                shutil.rmtree(staging)
-                            except FileNotFoundError:
-                                pass
-                            except OSError as err:
-                                cleanup_warnings.append(f"{staging}: {err}")
-                            except BaseException as exc:
-                                exc.add_note(
-                                    f"promotion committed to {dest}, but post-promotion staging cleanup "
-                                    f"at {staging} was interrupted"
-                                )
-                                raise
+                if not cleanup_warnings:
+                    try:
+                        shutil.rmtree(staging)
+                    except FileNotFoundError:
+                        pass
+                    except OSError as err:
+                        cleanup_warnings.append(f"{staging}: {err}")
+                    except BaseException as exc:
+                        exc.add_note(
+                            f"promotion committed to {dest}, but post-promotion staging cleanup "
+                            f"at {staging} was interrupted"
+                        )
+                        raise
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
     else:
