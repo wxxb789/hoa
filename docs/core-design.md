@@ -103,10 +103,11 @@ third-party runtime dependencies unless justified and lockfile-verified).
 |---|---|---|
 | **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Default-lean visibility profile (`default-visible` <= 5 base entries; all other curated skills hidden via `disable-model-invocation: true` + `agents/openai.yaml`, opt-in expanded discovery). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
 | **Passive Cost–Quality Mirror** | `src/hoa_cli/mirror/` (`hoa mirror ...`) + history usage extractors in `src/hoa_cli/history/` | Read-only task/session usage records (`UsageRecord`: `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `latency_ms`, `provider`, `model`, `cost_usd`, `cost_provenance` in `{priced, estimated, unknown}`, `snapshot_mode` in `{delta, cumulative_deduped}`). Task rollups link parent + workers + stages + retries + outcomes (`accepted`, `unique_defects_by_severity`, `regressions`, `first_pass`, `rework_count`, `human_interventions`). Tradeoff frontier & selectable preference/budget profiles (`balanced`, `strict-quality`, `budget-capped`, custom). |
-| **Reflection Proposal Record (`hoa.proposal.v1`)** | Shared between `src/hoa_cli/mirror/` (producer) and `src/hoa_cli/personal/` (consumer) | Exact JSON object schema pinned in Section 3.1 below (`schema_version`, `proposal_id`, `title`, `rationale`, `target_skill`, `target_section`, `proposed_markdown`, `positive_examples`, `hard_negatives`, `evidence_refs`, `data_origin`, `weakens_gate`). Both Goal `0001` and Goal `0002` validate against this exact schema. |
+| **Reflection Proposal Record (`hoa.proposal.v1`)** | Shared between `src/hoa_cli/mirror/` / `src/hoa_cli/reflex/` (producers) and `src/hoa_cli/personal/` (validator/consumer) | Exact JSON object schema pinned in Section 3.1 below plus closed bounded preference grammar (`src/hoa_cli/personal/rules.py`) and non-adoptable `pending_suggestions` for free-text advisory proposals (`mirror propose`, `reflex distill`). Unverified prose never enters active executable instructions; `weakens_gate: false` is mandatory. |
 | **Evidence & Incident Identity** | `src/hoa_cli/rubrics/` + `src/hoa_cli/history/` | Deterministic `incident_id` (normalized mechanism + rule/target + error signature hash), `origin_fingerprint`, single-key `locator`, `evidence_hash`. Shared `decisions.jsonl` feedback schema (`accepted`, `rejected`, `done`, `deferred`, `rolled_back`). Bridge from `hoa mine` signals to `hoa-retro` Retrieval Bundle format. |
-| **Decision Engine & Packs** | `src/hoa_cli/decisions/` (`hoa decide`, `hoa pack`, `hoa cascade`) | Typed questions (`predicate`, `choice`, `score`), hard negatives, calibration profiles, explicit abstention, bounded suggestions, SQLite WAL / structured cache + prompt-cache/usage accounting, adaptive Tier-1 -> Tier-2 cascade vs dual-run shadow comparison, sampled negative audit stream. |
-| **Product Experiences** | `src/hoa_cli/reflex/` & `src/hoa_cli/mirror/` (`hoa mirror`, `hoa learn`, `hoa reflex`, `hoa sentinel`, `hoa discover`, `hoa radar`, `hoa evolve`, `hoa replay`) | Thin, composable subcommands over the shared evidence/decision contracts. Each works deterministically offline on local fixtures and optionally enhances ranking/triage with configured native decision endpoints. |
+| **Decision Engine & Packs** | `src/hoa_cli/decisions/` (`hoa decide pack|cascade|export-outcomes`) + `src/hoa_cli/data/decision_packs/` | 6 evaluated Decision Packs with typed questions (`predicate`, `choice`, `score`), hard negatives, calibration profiles, explicit abstention, bounded suggestions, SQLite WAL / structured cache + prompt-cache/usage accounting, adaptive Tier-1 -> Tier-2 cascade vs dual-run shadow comparison, sampled negative audit stream. |
+| **Product Experiences** | `src/hoa_cli/personal/`, `src/hoa_cli/mirror/`, `src/hoa_cli/reflex/`, `src/hoa_cli/rubrics/` (`hoa personal`, `hoa mirror`, `hoa reflex`, `hoa hillclimb`, `hoa mine`) | Composable CLI experiences over shared evidence/decision contracts: Setup (`personal init/compose`), Reflect (`mirror profile|compare|propose`, folded attention triage), Learn/Evolve (`personal learn|evolve`), On-Demand Reflex (`reflex retrieve|distill|sentinel`), Discover/Time Machine/Autonomy (`hillclimb discover|replay|autonomy`). |
+| **Standalone Verification & Reproducible Evals** | `.harness/shared/challenge.py`, `skills/gdd/gdd/scripts/nonconvergence.py`, `evals/` (`three_way_eval.py`, `ablation_eval.py`, `challenge_eval.py`, `next_change_eval.py`) | Standalone Challenge engine comparing old/new tests on identical HEAD production code under isolated pytest config (`PRESERVED` / `WEAKENED` / `INCONCLUSIVE_CONTRACT_CHANGE` / `INVALID_ORACLE`), GDD 2.0 dirty-tree-bound nonconvergence premise reopen without bypassing hard gates, and reproducible three-way / ablation / next-change / reverse-align evaluation harnesses. |
 
 ### 3.1 Canonical `hoa.proposal.v1` JSON Schema
 
@@ -146,17 +147,19 @@ propose` (Goal `0001`) MUST be a UTF-8 JSON object with these exact required key
 
 | Goal | Title | Prerequisite | Status | Sizing |
 |---|---|---|---|---|
-| `0001` | Personal Skill Base, Default-Lean Discovery & User-Owned Composed Entry Skill | none | `done` ([evidence](../evals/results/2026-12-21-personal-skill-base.md)) | `cohesive` |
-| `0002` | Passive Cost–Quality Mirror, Attribution & Tradeoff Frontier | none | `done` ([evidence](evidence/2026-12-21-0002-passive-cost-quality-mirror.md)) | `cohesive` |
-| `0003` | Decision Pipeline Defect Fixes, Usage/Cache/Eval Gaps & Mine-to-Retro Bridge | `0001`, `0002` | `provisional` | `cohesive` |
-| `0004` | Mirror Repeat-Corrections, Learn Scoped Preferences & Skill Evolution Loop | `0001`, `0002`, `0003` | `provisional` | `cohesive` |
-| `0005` | Reflex Action-Relevant Selection with Abstention & Sentinel Drift/Spin Guard | `0001`, `0003`, `0004` | `provisional` | `cohesive` |
-| `0006` | Evaluated Decision Packs, Adaptive Cascade vs Dual-Run Shadow & Cost Attribution | `0002`, `0003` | `provisional` | `cohesive` |
-| `0007` | Discover, Radar, Evolve & Time Machine Counterfactual Replay | `0004`, `0005`, `0006` | `provisional` | `cohesive` |
+| `0001` | Personal Skill Base, Default-Lean Discovery & User-Owned Composed Entry Skill | none | `done` (PR #264, `e10acb2`, [evidence](../evals/results/2026-12-21-personal-skill-base.md)) | `cohesive` |
+| `0002` | Passive Cost–Quality Mirror, Attribution & Tradeoff Frontier | none | `done` (PR #265, `c89b713`, [evidence](evidence/2026-12-21-0002-passive-cost-quality-mirror.md)) | `cohesive` |
+| `0003` | Decision Pipeline Defect Fixes, Usage/Cache/Eval Gaps & Mine-to-Retro Bridge | `0001`, `0002` | `done` (PR #266, `39822b0`) | `cohesive` |
+| `0004` | Reflect Passive Profiler, Folded Attention Triage, Learn & Closed Evolve Loop | `0001`, `0002`, `0003` | `done` (PR #272, `7d1512e`) | `cohesive` |
+| `0005` | On-Demand Reflex Abstention Selection, Failure Distillation & Sentinel Guard | `0001`, `0003`, `0004` | `done` (PR #270, `60e1525`) | `cohesive` |
+| `0006` | Evaluated Decision Packs, Adaptive Cascade vs Dual-Run Shadow & Cost Attribution | `0002`, `0003` | `done` (PR #268, `932d8ab`) | `cohesive` |
+| `0007` | Discover Residuals, Temporal-Group Split, Time Machine Replay & Autonomy Caps | `0004`, `0005`, `0006` | `done` (PR #269, `3d5810c`) | `cohesive` |
+| `0008` | Standalone Challenge Engine & GDD 2.0 Verification / Nonconvergence Loop | `0003` | `in_progress` (PR #267) | `cohesive` |
+| `0009` | Reproducible Three-Way Eval, Ablation, Challenge Real-Trial Scorer & Next-Change Maintainability | `0002`, `0007` | `done` (PR #271, `2770e13`) | `cohesive` |
+| `0010` | Final Architecture Improvements & Code Simplification Campaign (`gdd-consolidate` + `ce-simplify-code`) | `0001`–`0009` | `queued` (requires human checkpoint) | `cohesive` |
 
-Goals `0001` and `0002` are the two lead vertical slices and have no mutual dependency (both build
-directly on `origin/main` + this Core Design). Provisional goals `0003`–`0007` are refined to
-`ready` against accepted prior evidence immediately before activation.
+Goals `0001`–`0007` and `0009` are merged on `main`; Goal `0008` (PR #267) is the final remaining
+feature goal before Goal `0010` runs its human-steered architecture consolidation checkpoint.
 
 ## 5. Integration & Quality Gates
 

@@ -8,3 +8,11 @@ history, `evals/results/`, or `docs/evidence/`.
 |---|---|---|
 | [0001 — personal skill base, default-lean discovery & composed user entry skill](archive/0001-personal-skill-base-and-composition.md) | archived 2026-12-21 | [`evals/results/2026-12-21-personal-skill-base.md`](../../evals/results/2026-12-21-personal-skill-base.md) |
 | [0002 — passive cost–quality Mirror, attribution & tradeoff frontier](archive/0002-passive-cost-quality-mirror.md) | archived 2026-12-21 | [`docs/evidence/2026-12-21-0002-passive-cost-quality-mirror.md`](../evidence/2026-12-21-0002-passive-cost-quality-mirror.md) |
+| [0003 — pipeline defect fixes, usage/cache/WAL & mine-to-retro bridge](archive/0003-pipeline-fixes-and-mine-retro-bridge.md) | archived 2026-12-22 | PR #266 (`39822b0`) |
+| [0004 — Reflect passive profiler, folded attention triage, Learn & closed Evolve loop](archive/0004-mirror-learn-and-skill-evolution.md) | archived 2026-12-22 | PR #272 (`7d1512e`) |
+| [0005 — on-demand Reflex abstention selection, Failure Distillation & Sentinel guard](archive/0005-reflex-and-sentinel.md) | archived 2026-12-22 | PR #270 (`60e1525`) |
+| [0006 — evaluated Decision Packs, adaptive cascade vs dual-run shadow & outcome export](archive/0006-decision-packs-and-adaptive-cascade.md) | archived 2026-12-22 | PR #268 (`932d8ab`) |
+| [0007 — Discover residuals, temporal-group split, Time Machine replay & autonomy caps](archive/0007-discover-radar-evolve-time-machine.md) | archived 2026-12-22 | PR #269 (`3d5810c`) |
+| 0008 — standalone Challenge engine & GDD 2.0 verification / nonconvergence loop | active (PR #267) | PR #267 (exact-head review in progress) |
+| 0009 — reproducible three-way eval, ablation, Challenge trial scorer & next-change maintainability | completed 2026-12-22 | PR #271 (`2770e13`) |
+| 0010 — final architecture consolidation & code simplification campaign | queued | Requires human checkpoint after Goal 0008 merges (`TODO.md` debt table) |

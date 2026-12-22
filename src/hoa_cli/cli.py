@@ -10,16 +10,33 @@ from .harness import commands as harness
 from .history import commands as history
 from .mirror import commands as mirror
 from .personal import commands as personal
+from .reflex import commands as reflex
 from .rubrics import hillclimb_commands as hillclimb
 from .rubrics import mining_commands as mining
 from .spec import commands as spec
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="hoa", description="Decision rubrics, history mining, and rubric evaluation")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser = argparse.ArgumentParser(
+        prog="hoa",
+        description="Decision rubrics, history mining, and rubric evaluation",
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}"
+    )
     groups = parser.add_subparsers(dest="group", required=True)
-    for module in (decisions, deps, harness, history, mirror, mining, hillclimb, personal, spec):
+    for module in (
+        decisions,
+        deps,
+        harness,
+        history,
+        mirror,
+        mining,
+        hillclimb,
+        personal,
+        reflex,
+        spec,
+    ):
         module.register(groups)
     return parser
 
@@ -28,10 +45,23 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error, re.PatternError) as exc:
-        label = " ".join(part for part in (args.group, getattr(args, "command", None)) if part)
-        detail = ("invalid input or endpoint failure; no holdout diagnostics disclosed"
-                  if getattr(args, "mode", None) == "holdout" else str(exc))
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        sqlite3.Error,
+        re.PatternError,
+    ) as exc:
+        label = " ".join(
+            part for part in (args.group, getattr(args, "command", None)) if part
+        )
+        detail = (
+            "invalid input or endpoint failure; no holdout diagnostics disclosed"
+            if getattr(args, "mode", None) == "holdout"
+            else str(exc)
+        )
         print(f"hoa {label}: {detail}", file=sys.stderr)
         return 2
 
