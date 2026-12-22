@@ -318,17 +318,17 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
                 moved.append(target)
             rename_with_retry(payload, target)
             published.append(target)
-    except Exception as exc:
+    except BaseException as exc:
         restore_failed = False
         for target in reversed(published):
             try:
                 rename_with_retry(target, staged[target])
-            except OSError:
+            except BaseException:
                 restore_failed = True
         for target in reversed(moved):
             try:
                 rename_with_retry(backup / target.name, target)
-            except OSError:
+            except BaseException:
                 restore_failed = True
         for directory in created_parents:
             if directory.is_dir():

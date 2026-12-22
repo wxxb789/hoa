@@ -976,16 +976,16 @@ def rollback_snapshot(
             moved.append(sibling)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
-    except Exception:
+    except BaseException:
         restore_failed = False
         for sibling in reversed(moved):
             try:
                 rename_with_retry(staging_root / sibling.name, sibling)
-            except OSError:
+            except BaseException:
                 restore_failed = True
         try:
             _restore_files(skill_dir, {rel: current[rel] for rel in changed})
-        except OSError:
+        except BaseException:
             restore_failed = True
         if restore_failed:
             cleanup_staging = False
