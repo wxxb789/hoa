@@ -13,9 +13,9 @@ eligible row of the same kind in scope withholds both rows. Incidents also
 require ``verified: true`` and a non-blank ``evidence_ref``; the ref is reported
 for selected incidents but never loaded.
 
-Automatic ranking requires a whole skill name or authored cue, two distinct
-shared domain words, or a single domain word when neither side has any other
-domain words. Generic action verbs are not domain words.
+Automatic ranking requires an exact whole package name or authored cue, two
+distinct shared domain words, or a single domain word when neither side has any
+other domain words. Generic action verbs are not domain words.
 Authored hard negatives are excluded, even when other words match.
 At most one unambiguous winner of each kind is rendered. Explicit selection is
 manual: it selects by exact package name regardless of implicit invocation
@@ -165,13 +165,13 @@ class _Candidate:
     conflicts_with: tuple[str, ...] = ()
     conflicted: bool = False
     evidence_ref: str | None = None
-    lexical_name: str = ""
 
 
 @dataclass(frozen=True)
 class _Lexical:
     text: str
     words: frozenset[str]
+    atoms: set[str]
 
     def contains(self, cue: str) -> bool:
         return f" {cue} " in self.text
@@ -232,8 +232,8 @@ def _keywords(
     )
 
 
-def _lexical(parts: list[str]) -> _Lexical:
-    return _Lexical(" " + " \n ".join(parts) + " ", _keywords(" ".join(parts)))
+def _lexical(parts: list[str], atoms: set[str]) -> _Lexical:
+    return _Lexical(" " + " \n ".join(parts) + " ", _keywords(" ".join(parts)), atoms)
 
 
 def _has_negation(text: str, known: set[str]) -> bool:
@@ -640,14 +640,13 @@ def _skill_candidates(
             _keywords(_words(f"{identifier} {positive}")),
             cues,
             hard_negatives=negatives,
-            lexical_name=_words(identifier),
         )
         yield candidate, is_hidden
 
 
 def _matches_cue(candidate: _Candidate, query: _Lexical) -> bool:
     return (
-        bool(candidate.lexical_name) and query.contains(candidate.lexical_name)
+        candidate.kind == "skill" and candidate.id.casefold() in query.atoms
     ) or any(query.contains(cue) for cue in candidate.cues)
 
 
@@ -879,17 +878,22 @@ def retrieve(
         conflicting_names = names & conflicts
         conflicting_cues = {f" {cue} " for cue in conflicts - names}
         remaining = []
+        atoms = set()
         for clause in clauses:
-            if not conflicting_names.isdisjoint(clause.split()):
+            tokens = clause.split()
+            if not conflicting_names.isdisjoint(tokens):
                 continue
             words = _words(clause)
             padded = f" {words} "
             if not any(cue in padded for cue in conflicting_cues):
                 remaining.append(words)
-        positive = _lexical(remaining)
+                atoms.update(tokens)
+        positive = _lexical(remaining, atoms)
     else:
+        folded = query.casefold()
         positive = _lexical(
-            [_words(clause) for clause in _LEXICAL_SEPARATOR.split(query.casefold())]
+            [_words(clause) for clause in _LEXICAL_SEPARATOR.split(folded)],
+            set(_ATOM.findall(folded)),
         )
 
     skipped_hidden: set[str] = set()
