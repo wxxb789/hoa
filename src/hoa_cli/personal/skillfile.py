@@ -883,7 +883,7 @@ def commit_skill_change(
                     shutil.rmtree(snapshot_dir)
                 except FileNotFoundError:
                     pass
-                except OSError as err:
+                except BaseException as err:
                     exc.add_note(
                         f"commit rolled back cleanly, but failed to remove temporary snapshot "
                         f"at {snapshot_dir}: {err}"
@@ -1156,7 +1156,7 @@ def rollback_snapshot(
                 shutil.rmtree(staging_root)
             except FileNotFoundError:
                 pass
-            except OSError as err:
+            except BaseException as err:
                 exc.add_note(
                     f"rollback aborted before mutations, but failed to remove temporary staging "
                     f"at {staging_root}: {err}"
@@ -1202,7 +1202,7 @@ def rollback_snapshot(
                 shutil.rmtree(staging_root)
             except FileNotFoundError:
                 pass
-            except OSError as err:
+            except BaseException as err:
                 exc.add_note(
                     f"rollback recovered cleanly, but failed to remove temporary staging "
                     f"at {staging_root}: {err}"

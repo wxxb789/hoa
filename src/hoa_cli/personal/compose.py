@@ -622,7 +622,7 @@ def _init_skill(
                 shutil.rmtree(staging)
             except FileNotFoundError:
                 pass
-            except OSError as err:
+            except BaseException as err:
                 exc.add_note(
                     f"operation aborted cleanly, but failed to remove temporary staging "
                     f"at {staging}: {err}"
@@ -1058,7 +1058,7 @@ def discover_skills(
                             shutil.rmtree(staging)
                         except FileNotFoundError:
                             pass
-                        except OSError as err:
+                        except BaseException as err:
                             exc.add_note(
                                 f"operation aborted cleanly, but failed to remove temporary staging "
                                 f"at {staging}: {err}"

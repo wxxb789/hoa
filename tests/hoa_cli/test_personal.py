@@ -2835,3 +2835,29 @@ def test_promotion_post_commit_backup_verify_interrupt_preserves_staging(
     staging_dirs = list(host_new.glob(".hoa-init-*"))
     assert len(staging_dirs) == 1
     assert list((staging_dirs[0] / ".previous").iterdir()) == []
+
+
+def test_recovery_cleanup_interrupt_preserves_original_error_and_notes_leftover_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    before_skill = (host / "my-flow" / "SKILL.md").read_bytes()
+    before_manifest = _manifest(host).read_bytes()
+    real_rmtree = skillfile.shutil.rmtree
+
+    def fail_save(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    def interrupt_snapshot_rmtree(path: object, *args: object, **kwargs: object) -> None:
+        if ".hoa-snapshots" in str(path):
+            raise KeyboardInterrupt("ctrl-c during recovery rmtree")
+        real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
+    monkeypatch.setattr(skillfile.shutil, "rmtree", interrupt_snapshot_rmtree)
+    with pytest.raises(OSError, match="disk full") as exc_info:
+        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    assert (host / "my-flow" / "SKILL.md").read_bytes() == before_skill
+    assert _manifest(host).read_bytes() == before_manifest
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any(".hoa-snapshots" in n and "ctrl-c during recovery rmtree" in n for n in notes)
