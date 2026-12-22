@@ -2751,3 +2751,34 @@ def test_rollback_post_commit_verification_interrupt_attaches_note_and_preserves
         P.rollback_skill(name="my-flow", dest=host)
     notes2 = getattr(exc_info2.value, "__notes__", [])
     assert any("rollback committed" in n and ".hoa-rollback-" in n for n in notes2)
+
+
+def test_promotion_post_commit_backup_verify_interrupt_preserves_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hoa_cli.personal import compose
+
+    source = _source(tmp_path, "alpha-cap")
+    host = tmp_path / "host"
+    host.mkdir()
+    real_exists = compose.path_entry_exists
+    promoted_alpha = False
+
+    def interrupt_after_promote(path: Path) -> bool:
+        nonlocal promoted_alpha
+        if path == host / "alpha-cap" and not promoted_alpha:
+            return real_exists(path)
+        if path.parent.name == ".previous":
+            raise KeyboardInterrupt("ctrl-c during post-promotion verify")
+        return real_exists(path)
+
+    # Trigger post-promotion verification on an existing hidden skill enabled via discover_skills,
+    # and also verify newly created packages with expected=None do not get deleted if committed=True.
+    _write_skill(source / "skills", "engineering", "gamma-cap", hidden=True)
+    shutil.copytree(source / "skills" / "engineering" / "gamma-cap", host / "gamma-cap")
+    monkeypatch.setattr(compose, "path_entry_exists", interrupt_after_promote)
+    with pytest.raises(KeyboardInterrupt, match="ctrl-c during post-promotion verify") as exc_info:
+        P.discover_skills(dest=host, source=source, enable=["gamma-cap"])
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any("promotion committed" in n and ".hoa-discover-" in n for n in notes)
+    assert list(host.glob(".hoa-discover-*"))

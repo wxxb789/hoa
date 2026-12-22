@@ -388,6 +388,8 @@ def _promote_packages(
                 f"({'; '.join(restore_errors)})"
             )
         raise
+    if recovery_state is not None:
+        recovery_state["committed"] = True
     cleanup_warnings: list[str] = []
     if expected_digests is not None:
         try:
@@ -598,7 +600,7 @@ def _init_skill(
             recovery_state=recovery_state,
         )
     except BaseException as exc:
-        if recovery_state["incomplete"]:
+        if recovery_state.get("committed") or recovery_state["incomplete"]:
             safe_to_cleanup = False
         else:
             try:
@@ -1030,7 +1032,7 @@ def discover_skills(
                         recovery_state=recovery_state,
                     )
                 except BaseException as exc:
-                    if recovery_state["incomplete"]:
+                    if recovery_state.get("committed") or recovery_state["incomplete"]:
                         safe_to_cleanup = False
                     else:
                         try:
