@@ -64,12 +64,14 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 def _cycle_timing_enabled(flag=False, *, repo_root=None):
     if flag:
         return True
+    # Only inspect repo-level config when the caller explicitly targeted a repository;
+    # passing False prevents `show --goal ...` without `--repo` from inheriting an unrelated cwd repo.
     resolved = skill_config.resolve(
         "gdd",
         "GDD_CYCLE_TIMING",
         flag=None,
         default="",
-        repo_root=repo_root,
+        repo_root=repo_root if repo_root else False,
         allow_repo=False,
     )
     if isinstance(resolved, bool):
@@ -121,14 +123,20 @@ def summarize_cycle_timing(rows, *, now=None):
             and (m := _parse_iso(row.get("ts", ""))) is not None
         ]
         end = max(done_moments) if done_moments else latest_recorded
+        timing_rows = [
+            row
+            for row in delivery_rows
+            if (m := _parse_iso(row.get("ts", ""))) is None or m <= end
+        ]
     else:
         current = now if now is not None else datetime.now(start.tzinfo)
         if current.tzinfo is None:
             current = current.astimezone()
         end = max(latest_recorded, current)
+        timing_rows = delivery_rows
     wall_seconds = max(0.0, (end - start).total_seconds())
     external_wait = 0.0
-    for row in delivery_rows:
+    for row in timing_rows:
         note = row.get("note", "")
         for match in _EXTERNAL_WAIT_RE.finditer(note):
             value = float(match.group(1))

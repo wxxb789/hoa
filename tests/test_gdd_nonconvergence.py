@@ -575,6 +575,7 @@ def test_shrinking_review_evidence_allows_next_fix(workflow, launcher, convergen
     assert (first["net_loc"], second["net_loc"]) == (4, 1)
     assert second["failures"] == [
         ["result:finding", "app.txt", "reader cap 23 failed in <time>"],
+        ["result:gate", "pytest tests", "1", "1 failed, 12 passed in <time>"],
     ]
     receipt_path, = attempts.glob(f"verify-{head}-*.json")
     receipt = json.loads(receipt_path.read_bytes())
@@ -627,6 +628,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     repeated = [
         ["result:finding", "app.txt", "reader cap 17 failed in <time>"],
         ["result:finding", "details.txt", "wrong defaults"],
+        ["result:gate", "pytest tests", "1", "2 failed, 12 passed in <time>"],
     ]
     assert len(signal.pop("candidate_sha256")) == 64
     assert signal == {
@@ -648,7 +650,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
             {"attempt": implemented.name, "stage": "implement", "failures": [],
              "open_before": None, "open_after": None, "net_loc": 4},
             {"attempt": reviewed.name, "stage": "review", "failures": [
-                repeated[0], repeated[1],
+                repeated[0], repeated[1], repeated[2],
             ], "open_before": None, "open_after": 2, "net_loc": 4},
             {"attempt": fixed.name, "stage": "fix", "failures": [],
              "open_before": 2, "open_after": None, "net_loc": 1},
@@ -657,7 +659,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
                 ["result:finding", "details.txt", "unrelated boundary check"],
                 repeated[1],
                 ["result:gate", "pytest other", "1", "2 failed, 12 passed in <time>"],
-                ["result:gate", "pytest tests", "1", "2 failed, 12 passed in <time>"],
+                repeated[2],
                 ["result:gate", "pytest tests", "2", "2 failed, 12 passed in <time>"],
             ], "open_before": None, "open_after": 5, "net_loc": 1},
         ],

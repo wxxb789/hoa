@@ -335,7 +335,7 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
                 not target_str
                 or "://" in target_str
                 or target_str.startswith(("mailto:", "/"))
-                or not target_str.endswith(".md")
+                or not target_str.lower().endswith(".md")
                 or PLACEHOLDER.search(target_str)
             ):
                 continue

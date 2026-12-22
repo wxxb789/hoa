@@ -92,14 +92,15 @@ def test_finding_family_and_per_gate_evidence_attribution(
 ) -> None:
     rules = _load_nonconvergence(monkeypatch)
 
-    # 1. Shifted line number + renumbered ID + severity change + backslash path still map to the same finding family.
+    # 1. Shifted line number + renumbered ID + severity change + backslash path still map to the same finding family,
+    # and an unattributed gate failure is preserved unless gate-evidence.json explicitly covers that gate.
     round1 = rules._observed_failures(
         {
             "verdict": "MUST_FIX",
             "findings": [
                 {"id": "R1", "severity": "P1", "location": r"src\parser.py:12", "claim": "missing BOM strip"},
             ],
-            "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed, 10 passed in 0.8s"}],
+            "gates": [],
         },
         {},
         None,
@@ -111,7 +112,7 @@ def test_finding_family_and_per_gate_evidence_attribution(
             "findings": [
                 {"id": "R9", "severity": "P2", "location": "src/parser.py:29:4", "claim": "missing BOM strip"},
             ],
-            "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed, 10 passed in 1.1s"}],
+            "gates": [],
         },
         {},
         None,
@@ -176,6 +177,101 @@ def test_finding_family_and_per_gate_evidence_attribution(
     assert [r["code"] for r in multi_reasons] == ["repeated_failure"]
     assert ("result:gate", "python -m mypy src", "1", "") in multi_reasons[0]["signatures"]
 
+    # 2b. Unrelated review findings MUST NOT suppress an independent failing gate without gate-evidence.json.
+    r1_unrel = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [{"id": "R1", "severity": "P2", "location": "docs/a.md:10", "claim": "bad example"}],
+            "gates": [{"command": "python -m mypy src", "exit_code": 1, "counts": None}],
+        },
+        {},
+        None,
+        terminal_ok=True,
+    )
+    r2_unrel = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [{"id": "R2", "severity": "P2", "location": "docs/b.md:20", "claim": "broken link"}],
+            "gates": [{"command": "python -m mypy src", "exit_code": 1, "counts": None}],
+        },
+        {},
+        None,
+        terminal_ok=True,
+    )
+    assert ("result:gate", "python -m mypy src", "1", "") in r1_unrel
+    unrel_reasons = rules.stop_reasons([
+        {"stage": "review", "failures": r1_unrel},
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": r2_unrel},
+    ])
+    assert [r["code"] for r in unrel_reasons] == ["repeated_failure"]
+    assert ("result:gate", "python -m mypy src", "1", "") in unrel_reasons[0]["signatures"]
+
+    # 2c. Two commands using the same tool (`pytest tests/unit` vs `pytest tests/integration`):
+    # evidence for unit MUST NOT suppress persistent failure of integration.
+    r1_same_tool = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [
+                {"command": "pytest tests/unit", "exit_code": 1, "counts": "1 failed"},
+                {"command": "pytest tests/integration", "exit_code": 1, "counts": "1 failed"},
+            ],
+        },
+        {"failures": [{"gate": "pytest tests/unit", "path": "tests/unit/test_a.py", "signature": "A"}]},
+        None,
+        terminal_ok=True,
+    )
+    r2_same_tool = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [
+                {"command": "pytest tests/unit", "exit_code": 1, "counts": "1 failed"},
+                {"command": "pytest tests/integration", "exit_code": 1, "counts": "1 failed"},
+            ],
+        },
+        {"failures": [{"gate": "pytest tests/unit", "path": "tests/unit/test_b.py", "signature": "B"}]},
+        None,
+        terminal_ok=True,
+    )
+    assert ("result:gate", "pytest tests/integration", "1", "1 failed") in r1_same_tool
+    assert not any(f[0] == "result:gate" and f[1] == "pytest tests/unit" for f in r1_same_tool)
+    same_tool_reasons = rules.stop_reasons([
+        {"stage": "review", "failures": r1_same_tool},
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": r2_same_tool},
+    ])
+    assert [r["code"] for r in same_tool_reasons] == ["repeated_failure"]
+    assert ("result:gate", "pytest tests/integration", "1", "1 failed") in same_tool_reasons[0]["signatures"]
+
+    # 2d. Launcher value-taking options (`uv run --python 3.13 pytest tests`) still attribute shorthand `pytest` evidence.
+    r1_uv = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [{"command": "uv run --python 3.13 pytest tests", "exit_code": 1, "counts": "1 failed"}],
+        },
+        {"failures": [{"gate": "pytest", "path": "tests/test_a.py", "signature": "A"}]},
+        None,
+        terminal_ok=True,
+    )
+    r2_uv = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [{"command": "uv run --python 3.13 pytest tests", "exit_code": 1, "counts": "1 failed"}],
+        },
+        {"failures": [{"gate": "pytest", "path": "tests/test_b.py", "signature": "B"}]},
+        None,
+        terminal_ok=True,
+    )
+    assert not rules.stop_reasons([
+        {"stage": "review", "failures": r1_uv},
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": r2_uv},
+    ])
+
     # 3. Single gate whose evidence explains two distinct pytest failures across rounds does NOT false-trigger.
     r1_distinct = rules._observed_failures(
         {
@@ -221,11 +317,14 @@ def test_check_skill_links_rejects_broken_intra_skill_markdown_links(tmp_path: P
         "# Demo\n\n"
         "- [good encoded](references/valid%20doc.md#section)\n"
         "- [broken](references/does-not-exist.md)\n"
+        "- [broken upper](references/missing.MD)\n"
         "- `[code-example](references/ignored-in-code.md)`\n",
         encoding="utf-8",
     )
     errs = check_skill_links.script_reference_errors(pkg, skills_root)
-    assert len(errs) == 1
-    assert "does-not-exist.md" in errs[0]
-    assert "valid" not in errs[0]
-    assert "ignored-in-code.md" not in errs[0]
+    assert len(errs) == 2
+    joined = "\n".join(errs)
+    assert "does-not-exist.md" in joined
+    assert "missing.MD" in joined
+    assert "valid" not in joined
+    assert "ignored-in-code.md" not in joined
