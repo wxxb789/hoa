@@ -1118,8 +1118,6 @@ def rollback_snapshot(
     siblings_mutated = False
     files_mutated = False
     manifest_mutated = False
-    safe_to_cleanup = False
-    committed = False
     try:
         current_backup_dir = staging_root / ".current"
         current_backup_dir.mkdir()
@@ -1140,13 +1138,17 @@ def rollback_snapshot(
         _restore_files(skill_dir, changed)
         manifest_mutated = True
         save_manifest(skill_dir, updated_manifest)
-        committed = True
-        safe_to_cleanup = True
     except BaseException as exc:
-        committed = False
-        safe_to_cleanup = False
         if not siblings_mutated:
-            safe_to_cleanup = True
+            try:
+                shutil.rmtree(staging_root)
+            except FileNotFoundError:
+                pass
+            except OSError as err:
+                exc.add_note(
+                    f"rollback aborted before mutations, but failed to remove temporary staging "
+                    f"at {staging_root}: {err}"
+                )
             raise
         restore_errors: list[str] = []
         if manifest_mutated:
@@ -1185,11 +1187,16 @@ def rollback_snapshot(
                 f"({'; '.join(restore_errors)})"
             )
         else:
-            safe_to_cleanup = True
+            try:
+                shutil.rmtree(staging_root)
+            except FileNotFoundError:
+                pass
+            except OSError as err:
+                exc.add_note(
+                    f"rollback recovered cleanly, but failed to remove temporary staging "
+                    f"at {staging_root}: {err}"
+                )
         raise
-    finally:
-        if safe_to_cleanup and not committed:
-            shutil.rmtree(staging_root, ignore_errors=True)
     cleanup_warnings: list[str] = []
     preserve_staged_siblings = False
     for sibling in siblings:

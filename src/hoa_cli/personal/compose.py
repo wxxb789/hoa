@@ -594,7 +594,7 @@ def _init_skill(
         )
         promoted = True
         safe_to_cleanup = not cleanup_warnings
-    except BaseException:
+    except BaseException as exc:
         if recovery_state["incomplete"]:
             safe_to_cleanup = False
         else:
@@ -608,6 +608,16 @@ def _init_skill(
                 safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
             except OSError:
                 safe_to_cleanup = False
+        if safe_to_cleanup:
+            try:
+                shutil.rmtree(staging)
+            except FileNotFoundError:
+                pass
+            except OSError as err:
+                exc.add_note(
+                    f"operation aborted cleanly, but failed to remove temporary staging "
+                    f"at {staging}: {err}"
+                )
         raise
     finally:
         if promoted:
@@ -618,8 +628,6 @@ def _init_skill(
                     pass
                 except OSError as err:
                     cleanup_warnings.append(f"{staging}: {err}")
-        elif safe_to_cleanup:
-            shutil.rmtree(staging, ignore_errors=True)
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
     report["capabilities_closure"] = closure
@@ -1014,7 +1022,7 @@ def discover_skills(
                     changed_paths = list(
                         dict.fromkeys(name for name in enable if dest / name in staged)
                     )
-                except BaseException:
+                except BaseException as exc:
                     if recovery_state["incomplete"]:
                         safe_to_cleanup = False
                     else:
@@ -1032,6 +1040,16 @@ def discover_skills(
                             )
                         except OSError:
                             safe_to_cleanup = False
+                    if safe_to_cleanup:
+                        try:
+                            shutil.rmtree(staging)
+                        except FileNotFoundError:
+                            pass
+                        except OSError as err:
+                            exc.add_note(
+                                f"operation aborted cleanly, but failed to remove temporary staging "
+                                f"at {staging}: {err}"
+                            )
                     raise
                 finally:
                     if promoted:
@@ -1042,8 +1060,6 @@ def discover_skills(
                                 pass
                             except OSError as err:
                                 cleanup_warnings.append(f"{staging}: {err}")
-                    elif safe_to_cleanup:
-                        shutil.rmtree(staging, ignore_errors=True)
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
     else:

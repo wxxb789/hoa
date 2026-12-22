@@ -2607,3 +2607,21 @@ def test_commit_first_file_lock_cleans_snapshot_so_retry_succeeds_after_unlock(
     rb_result = P.rollback_skill(name="my-flow", dest=host)
     assert rb_result["ok"] is True
     assert not list(host.glob(".hoa-rollback-*"))
+
+    # If rollback recovery succeeds after a lock but removing `.hoa-rollback-*` itself hits a lock,
+    # the original exception must be preserved with a note naming the leftover staging directory.
+    P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    real_rmtree = skillfile.shutil.rmtree
+
+    def locked_rollback_cleanup(path: object, *args: object, **kwargs: object) -> None:
+        if ".hoa-rollback-" in str(path):
+            raise PermissionError("staging backup locked")
+        real_rmtree(path, *args, **kwargs)
+
+    locked = True
+    monkeypatch.setattr(skillfile.shutil, "rmtree", locked_rollback_cleanup)
+    with pytest.raises(PermissionError, match="WinError 5") as exc_info:
+        P.rollback_skill(name="my-flow", dest=host)
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any(".hoa-rollback-" in n and "staging backup locked" in n for n in notes)
+    assert list(host.glob(".hoa-rollback-*"))
