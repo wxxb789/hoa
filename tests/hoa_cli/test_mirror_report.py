@@ -651,60 +651,52 @@ def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_si
     )
     assert analysis["turns"] == 1
 
-    assert_mirror_import_surface(REPO_ROOT / "src" / "hoa_cli")
+    assert_mirror_import_surface(REPO_ROOT)
 
 
 @pytest.mark.parametrize(
-    ("source", "message"),
+    ("module", "source", "message"),
     [
-        pytest.param(
-            "from ..mirror.paths import subprocess as proc",
-            r"imports subprocess from hoa_cli\.mirror\.paths",
-            id="local-subprocess-reexport",
-        ),
-        pytest.param(
-            "from os import system as run_command", "imports system from os", id="os-system-import"
-        ),
-        pytest.param("import urllib.request", r"imports urllib\.request", id="urllib-request"),
-        pytest.param(
-            "from ..mirror.paths import *",
-            r"imports \* from hoa_cli\.mirror\.paths",
-            id="star-import",
-        ),
-        pytest.param(
-            "import os as command_os\ncommand_os.system('unused')",
-            "calls system",
-            id="direct-attribute-call",
-        ),
-        pytest.param(
-            "from ..mirror import paths as local_paths\nproc = local_paths.subprocess",
-            "accesses subprocess",
-            id="local-module-attribute",
-        ),
-        pytest.param(
-            "import os\ngetattr(os, 'system')",
-            "accesses system through getattr",
-            id="builtin-getattr",
-        ),
-        pytest.param(
-            "import builtins as b\nimport os as command_os\nb.getattr(command_os, 'system')",
-            "accesses system through getattr",
-            id="module-alias-getattr",
-        ),
-        pytest.param(
-            "from builtins import getattr as lookup\nimport os\nlookup(os, 'system')",
-            "accesses system through getattr",
-            id="from-import-alias-getattr",
-        ),
+        ("mirror/paths.py", "runner = subprocess.run", "accesses subprocess"),
+        ("mirror/paths.py", "def runner(): return subprocess.run", "accesses subprocess"),
+        ("mirror/paths.py", "register(subprocess.run)", "accesses subprocess"),
+        ("mirror/paths.py", "__all__ = ['subprocess']", "exports subprocess"),
+        ("mirror/paths.py", "subprocess.run([])", "is not the Git worktree lookup"),
+        ("history/helper.py", "lookup = getattr; lookup(os, 'system')", "through getattr"),
+    ] + [
+        ("history/usage_codex.py", source, message)
+        for source, message in (
+            ("from ..mirror.paths import subprocess as proc", "imports subprocess from"),
+            ("from ..mirror.paths import *", r"imports \* from"),
+            ("from os import system as run_command", "imports system from os"),
+            ("import urllib.request", r"imports urllib\.request"),
+            ("import os as o; o.system('unused')", "calls system"),
+            ("fn = os.system; fn('unused')", "accesses system"),
+            ("from ..mirror import paths as p; proc = p.subprocess", "accesses subprocess"),
+            ("register(subprocess)", "accesses subprocess"),
+            ("getattr(os, 'system')", "through getattr"),
+            ("import builtins as b; b.getattr(os, 'system')", "through getattr"),
+            ("from builtins import getattr as lookup; lookup(os, 'system')", "through getattr"),
+        )
     ],
 )
-def test_mirror_import_guard_rejects_active_side_effects_in_usage_source(
-    source: str, message: str
+def test_mirror_import_guard_rejects_active_side_effects_in_reachable_sources(
+    tmp_path: Path, module: str, source: str, message: str
 ) -> None:
-    from tests.hoa_cli._mirror_import_guard import _assert_source_import_surface
+    from tests.hoa_cli._mirror_import_guard import assert_mirror_import_surface
 
+    package = tmp_path / "src" / "hoa_cli"
+    (package / "history").mkdir(parents=True)
+    (package / "mirror").mkdir()
+    for suffix in ("", "_codex", "_codex_reconcile", "_common", "_gdd", "_hosts"):
+        (package / "history" / f"usage{suffix}.py").touch()
+    (package / "history/usage_codex.py").write_text("from . import helper\n", encoding="utf-8")
+    (package / "history/helper.py").write_text("import os\n", encoding="utf-8")
+    (package / "mirror/paths.py").write_text("import subprocess\n", encoding="utf-8")
+    with (package / module).open("a", encoding="utf-8") as file:
+        file.write(source + "\n")
     with pytest.raises(AssertionError, match=message):
-        _assert_source_import_surface(Path("history/usage_codex.py"), source)
+        assert_mirror_import_surface(tmp_path)
 
 
 def test_cache_and_reasoning_subsets_cannot_be_counted_twice(tmp_path: Path) -> None:

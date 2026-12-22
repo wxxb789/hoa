@@ -27,8 +27,14 @@ _FORBIDDEN_MEMBERS = _FORBIDDEN_MODULES | _FORBIDDEN_CALLS
 
 def _expression_names(node: ast.expr, aliases: dict[str, set[str]]) -> Iterator[str]:
     if isinstance(node, ast.Name):
-        yield node.id
-        yield from aliases.get(node.id, ())
+        pending = [node.id]
+        seen: set[str] = set()
+        while pending:
+            name = pending.pop()
+            if name not in seen:
+                seen.add(name)
+                yield name
+                pending.extend(aliases.get(name, ()))
     elif isinstance(node, ast.Attribute):
         yield node.attr
 
@@ -73,7 +79,14 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
                     aliases[alias.asname].add(alias.name.rsplit(".", 1)[-1])
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
-            assert module.split(".", 1)[0] not in _FORBIDDEN_MODULES, (
+            permitted_git_timeout = (
+                is_git_lookup
+                and node.level == 0
+                and module == "subprocess"
+                and [(alias.name, alias.asname) for alias in node.names]
+                == [("TimeoutExpired", "_TimeoutExpired")]
+            )
+            assert permitted_git_timeout or module.split(".", 1)[0] not in _FORBIDDEN_MODULES, (
                 f"{relative} imports from {module}"
             )
             base = resolve_name("." * node.level + module, package)
@@ -86,23 +99,55 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
                 imports.append(f"{base}.{alias.name}")
                 if alias.asname:
                     aliases[alias.asname].add(alias.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            value = node.value
+            binding = value.id if isinstance(value, ast.Name) else (
+                value.attr if isinstance(value, ast.Attribute) else None
+            )
+            for target in node.targets if isinstance(node, ast.Assign) else (node.target,):
+                if not isinstance(target, ast.Name):
+                    continue
+                if binding is not None:
+                    aliases[target.id].add(binding)
+                if target.id == "__all__" and value is not None:
+                    assert not any(
+                        isinstance(item, ast.Constant) and item.value == "subprocess"
+                        for item in ast.walk(value)
+                    ), f"{relative} exports subprocess"
 
+    # ast.walk visits a call before its receiver, so only the exact receiver can be exempted.
+    git_receivers: set[ast.Name] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute):
+        if isinstance(node, ast.Name):
+            assert node.id != "subprocess" or node in git_receivers, (
+                f"{relative} accesses subprocess outside the Git worktree lookup"
+            )
+        elif isinstance(node, ast.Attribute):
             assert node.attr not in _FORBIDDEN_MEMBERS, f"{relative} accesses {node.attr}"
         elif isinstance(node, ast.Call):
             func = node.func
-            if isinstance(func, ast.Attribute) and "subprocess" in _expression_names(
-                func.value, aliases
+            if (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "subprocess"
             ):
-                assert is_git_lookup and func.attr == "run"
-                argv = node.args[0]
-                assert isinstance(argv, ast.List)
+                assert is_git_lookup and func.attr == "run", (
+                    f"{relative} accesses subprocess.{func.attr} outside the Git worktree lookup"
+                )
+                assert len(node.args) == 1 and isinstance(node.args[0], ast.List), (
+                    f"{relative} must pass one Git argv list to subprocess.run"
+                )
+                args = node.args[0].elts
                 assert [
-                    item.value if isinstance(item, ast.Constant) else None
-                    for item in argv.elts
-                ] == ["git", "-C", None, "rev-parse", "--show-toplevel"]
-                assert all(keyword.arg != "shell" for keyword in node.keywords)
+                    item.value if isinstance(item, ast.Constant) else None for item in args
+                ] == ["git", "-C", None, "rev-parse", "--show-toplevel"] and not isinstance(
+                    args[2], ast.Starred
+                ), f"{relative} subprocess.run is not the Git worktree lookup"
+                for keyword in node.keywords:
+                    assert keyword.arg not in {None, "shell", "executable"}, (
+                        f"{relative} subprocess.run uses {keyword.arg or '**kwargs'}"
+                    )
+                git_receivers.add(func.value)
             for name in _expression_names(func, aliases):
                 assert name not in _FORBIDDEN_CALLS, f"{relative} calls {name}"
                 if name == "getattr" and len(node.args) >= 2:
@@ -117,7 +162,8 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
     return imports
 
 
-def assert_mirror_import_surface(root: Path) -> None:
+def assert_mirror_import_surface(repo_root: Path) -> None:
+    root = repo_root / "src" / "hoa_cli"
     usage = sorted((root / "history").glob("usage*.py"))
     missing = {
         "usage.py",

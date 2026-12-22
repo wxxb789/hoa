@@ -14,11 +14,20 @@ import sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-if __package__:
+_directory = Path(__file__).resolve().parent
+_package = sys.modules.get(__package__) if __package__ else None
+_package_file = getattr(_package, "__file__", None)
+# A dotted run name is not proof of package ownership. Mixed namespace paths
+# can also resolve relative imports to a different checkout.
+if (
+    {Path(location).resolve() for location in getattr(_package, "__path__", ())}
+    == {_directory}
+    and (_package_file is None or Path(_package_file).resolve().parent == _directory)
+):
     from . import _change_evidence as _evidence
     from . import comprehension_eval as _comprehension
 else:
-    _path = Path(__file__).resolve().with_name("comprehension_eval.py")
+    _path = _directory / "comprehension_eval.py"
     _name = "_hoa_evals_comprehension_" + hashlib.sha256(os.fsencode(_path)).hexdigest()
     _comprehension = sys.modules.get(_name)
     if _comprehension is None:

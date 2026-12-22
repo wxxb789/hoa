@@ -8,10 +8,19 @@ import sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-if __package__:
+_directory = Path(__file__).resolve().parent
+_package = sys.modules.get(__package__) if __package__ else None
+_package_file = getattr(_package, "__file__", None)
+# A dotted run name is not proof of package ownership. Mixed namespace paths
+# can also resolve relative imports to a different checkout.
+if (
+    {Path(location).resolve() for location in getattr(_package, "__path__", ())}
+    == {_directory}
+    and (_package_file is None or Path(_package_file).resolve().parent == _directory)
+):
     from . import _change_evidence as _evidence
 else:
-    _path = Path(__file__).resolve().with_name("_change_evidence.py")
+    _path = _directory / "_change_evidence.py"
     _name = "_hoa_evals_evidence_" + hashlib.sha256(os.fsencode(_path)).hexdigest()
     _evidence = sys.modules.get(_name)
     if _evidence is None:

@@ -8,6 +8,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -28,52 +29,82 @@ MEASURED = "measured_public_pinned"
 def _load_standalone(path, method):
     if method == "runpy":
         return runpy.run_path(str(path))
+    if method == "dotted-runpy":
+        return runpy.run_path(str(path), run_name=f"evals.{path.stem}")
     spec = spec_from_file_location(path.stem, path)
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     return vars(module)
 
 
-@pytest.mark.parametrize("load_next", ["runpy", "importlib"])
-@pytest.mark.parametrize("load_comprehension", ["runpy", "importlib"])
+def _assert_digest_raises_bundle_error(entry, error_type):
+    probe = {
+        "evidence_kind": SYNTHETIC,
+        "baseline_sha": "a" * 40,
+        "candidate_sha": "b" * 40,
+        "diff_sha256": "c" * 64,
+        "respondent": "",
+    }
+    assert entry["EvidenceError"] is error_type
+    with pytest.raises(error_type, match=r"probe_record\.respondent") as exc:
+        entry["comprehension_answer_digest"](probe, {}, {})
+    assert type(exc.value) is error_type
+
+
+@pytest.mark.parametrize("load_next", ["runpy", "dotted-runpy", "importlib"])
+@pytest.mark.parametrize("load_comprehension", ["runpy", "dotted-runpy", "importlib"])
+@pytest.mark.parametrize("first", ["next_change_eval", "comprehension_eval"])
+@pytest.mark.parametrize("package_kind", ["ordinary", "namespace", "mixed-namespace"])
 def test_standalone_evaluators_bind_to_their_own_siblings(
-    tmp_path, load_next, load_comprehension
+    tmp_path, monkeypatch, load_next, load_comprehension, first, package_kind
 ):
     source = Path(__file__).resolve().parents[1]
     tmp_path = tmp_path.resolve()
+    package, *standalone_bundles = [tmp_path / name / "evals" for name in ("a", "b", "c")]
+    for bundle in (package, *standalone_bundles):
+        bundle.mkdir(parents=True)
+        for filename in ("next_change_eval.py", "comprehension_eval.py", "_change_evidence.py"):
+            shutil.copyfile(source / filename, bundle / filename)
+
+    if package_kind == "ordinary":
+        (package / "__init__.py").touch()
+    monkeypatch.setattr(
+        sys,
+        "path",
+        [str(package.parent), *(path for path in sys.path if not (Path(path) / "evals").is_dir())],
+    )
     existing_modules = set(sys.modules)
-    error_types = []
+    for name in existing_modules:
+        if name == "evals" or name.startswith("evals."):
+            monkeypatch.delitem(sys.modules, name)
+
+    methods = {"next_change_eval": load_next, "comprehension_eval": load_comprehension}
+    order = (first, next(name for name in methods if name != first))
     try:
-        for name in ("first", "second"):
-            bundle = tmp_path / name
-            bundle.mkdir()
-            next_path = bundle / "next_change_eval.py"
-            comprehension_path = bundle / "comprehension_eval.py"
-            evidence_path = bundle / "_change_evidence.py"
-            for path in (next_path, comprehension_path, evidence_path):
-                shutil.copyfile(source / path.name, path)
+        package_error = import_module("evals._change_evidence").EvidenceError
+        for name in order:
+            _assert_digest_raises_bundle_error(vars(import_module(f"evals.{name}")), package_error)
 
-            if name == "first":
-                next_change = _load_standalone(next_path, load_next)
-                comprehension = _load_standalone(comprehension_path, load_comprehension)
-            else:
-                comprehension = _load_standalone(comprehension_path, load_comprehension)
-                next_change = _load_standalone(next_path, load_next)
+        if package_kind == "mixed-namespace":
+            # The loaded namespace now includes B, but A has priority for siblings.
+            sys.path.append(str(standalone_bundles[0].parent))
 
-            for entry in (next_change, comprehension):
-                assert Path(entry["_require"].__code__.co_filename) == evidence_path
-                for function in ("comprehension_answer_digest", "verify_comprehension"):
-                    bound = entry[function]
-                    assert Path(bound.__code__.co_filename) == comprehension_path
-                    assert bound.__globals__["EvidenceError"] is entry["EvidenceError"]
-            assert next_change["EvidenceError"] is comprehension["EvidenceError"]
-            error_types.append(next_change["EvidenceError"])
-
-        assert error_types[0] is not error_types[1]
+        error_types = {package_error}
+        for bundle in standalone_bundles:
+            first_entry, second_entry = (
+                _load_standalone(bundle / f"{name}.py", methods[name]) for name in order
+            )
+            error_type = first_entry["EvidenceError"]
+            assert error_type not in error_types
+            error_types.add(error_type)
+            for entry in (first_entry, second_entry):
+                _assert_digest_raises_bundle_error(entry, error_type)
     finally:
-        for name in sys.modules.keys() - existing_modules:
-            filename = getattr(sys.modules[name], "__file__", None)
-            if filename and tmp_path in Path(filename).parents:
+        for name, module in list(sys.modules.items()):
+            filename = getattr(module, "__file__", None)
+            if name == "evals" or name.startswith("evals.") or (
+                name not in existing_modules and filename and tmp_path in Path(filename).parents
+            ):
                 del sys.modules[name]
 
 
