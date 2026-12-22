@@ -10,12 +10,12 @@ from dataclasses import dataclass, field
 
 from ..history.redact import (
     EXIT_ERR_RE,
-    _text_blocks,
     redact_text,
     strip_codex_frames,
     strip_omp_reminders,
+    text_blocks,
 )
-from ..history.usage import _codex_meta, _session_meta
+from ..history.usage import codex_meta, session_meta
 
 _CORRECTION = re.compile(
     r"\A(?:please stop\b(?!\s+by\b)|i (?:already asked|(?:already|just) told you)\b|"
@@ -201,7 +201,7 @@ def _error(value: object) -> str:
 
 
 def _failed_output(output: object) -> bool:
-    return bool(EXIT_ERR_RE.search(_text_blocks(output)))
+    return bool(EXIT_ERR_RE.search(text_blocks(output)))
 
 
 def _agent_steps(
@@ -458,7 +458,7 @@ def observe_transcript(
             metadata.append(row)
             if row["type"] == "session_meta":
                 metadata.append(_mapping(row.get("payload")))
-            if sid := _codex_meta(row)["session_id"]:
+            if sid := codex_meta(row)["session_id"]:
                 ids.add(sid)
         elif kind == "claude":
             if row.get("type") in ("mirror_meta", "result") or (
@@ -472,7 +472,7 @@ def observe_transcript(
                 ids.add(sid)
     if kind != "codex":
         for row in metadata:
-            if sid := _session_meta(row)["session_id"]:
+            if sid := session_meta(row)["session_id"]:
                 ids.add(sid)
     if len(ids) > 1:
         return None  # No single session can own this file's observations safely.

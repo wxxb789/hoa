@@ -27,7 +27,7 @@ from itertools import combinations
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from hoa_cli.mirror.analyze import CohortInputs, _claim_usage_files, discover_cohort
+from hoa_cli.mirror.cohort import CohortInputs, claim_usage_files, discover_cohort
 from hoa_cli.mirror.compare import compare_cohorts
 from hoa_cli.mirror.rates import RateTable, load_rate_table
 
@@ -535,7 +535,7 @@ def _mirror_input_paths(inputs: CohortInputs) -> Iterator[Path]:
     for paths in (inputs.gdd_ledgers, inputs.outcomes_paths):
         for path in paths:
             yield path.expanduser().resolve()
-    for roots in _claim_usage_files(inputs).values():
+    for roots in claim_usage_files(inputs).values():
         for files in roots.values():
             for _, realpath in files:
                 yield realpath

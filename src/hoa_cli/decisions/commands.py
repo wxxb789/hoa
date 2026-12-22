@@ -540,7 +540,7 @@ def _cascade(args: argparse.Namespace) -> int:
 
 
 def _export_outcomes(args: argparse.Namespace) -> int:
-    from .cascade import export_outcomes
+    from .outcome_export import export_outcomes
 
     _print_report(
         export_outcomes(

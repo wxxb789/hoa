@@ -10,6 +10,7 @@ import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from subprocess import TimeoutExpired as _TimeoutExpired
 
 from ..config import find_stem_file, read_config
 
@@ -135,7 +136,7 @@ def _git_root(start: Path) -> Path | None:
         )
     except FileNotFoundError:
         return _checkout_ancestor(start)
-    except subprocess.TimeoutExpired as exc:
+    except _TimeoutExpired as exc:
         raise ValueError(
             f"timed out resolving the git working tree for {start}"
         ) from exc

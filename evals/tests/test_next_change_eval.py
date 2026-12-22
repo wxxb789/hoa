@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import runpy
 import shutil
 import subprocess
+import sys
+from importlib import import_module
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +24,113 @@ from evals.next_change_eval import (
 
 SYNTHETIC = "synthetic_fixture"
 MEASURED = "measured_public_pinned"
+
+
+def _load_standalone(path, method, monkeypatch):
+    if method == "runpy":
+        return runpy.run_path(str(path))
+    if method == "dotted-runpy":
+        return runpy.run_path(str(path), run_name=f"evals.{path.stem}")
+    spec = spec_from_file_location(f"_standalone_{path.stem}", path)
+    module = module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    return vars(module)
+
+
+def _assert_digest_raises_bundle_error(entry, error_type, message=r"probe_record\.respondent"):
+    probe = {
+        "evidence_kind": SYNTHETIC,
+        "baseline_sha": "a" * 40,
+        "candidate_sha": "b" * 40,
+        "diff_sha256": "c" * 64,
+        "respondent": "",
+    }
+    assert entry["EvidenceError"] is error_type
+    with pytest.raises(error_type, match=message) as exc:
+        entry["comprehension_answer_digest"](probe, {}, {})
+    assert type(exc.value) is error_type
+
+
+@pytest.mark.parametrize("method", ["runpy", "dotted-runpy", "importlib"])
+@pytest.mark.parametrize("standalone_first", [False, True])
+@pytest.mark.parametrize("package_kind", ["ordinary", "namespace", "mixed-namespace"])
+def test_standalone_evaluators_bind_to_their_own_siblings(
+    tmp_path, monkeypatch, method, standalone_first, package_kind
+):
+    source = Path(__file__).resolve().parents[1]
+    tmp_path = tmp_path.resolve()
+    checkout_a, checkout_b = (tmp_path / name / "evals" for name in ("a", "b"))
+    entries = ("next_change_eval", "comprehension_eval")
+    for bundle in (checkout_a, checkout_b):
+        bundle.mkdir(parents=True)
+        for path in (*source.glob("_*.py"), *(source / f"{name}.py" for name in entries)):
+            shutil.copyfile(path, bundle / path.name)
+
+    with (checkout_b / "comprehension_eval.py").open("a", encoding="utf-8") as file:
+        file.write(
+            "\n_original_digest = comprehension_answer_digest\n"
+            "def comprehension_answer_digest(*args):\n"
+            "    try:\n"
+            "        return _original_digest(*args)\n"
+            "    except EvidenceError as exc:\n"
+            "        raise EvidenceError(f'checkout B: {exc}') from exc\n"
+        )
+
+    if package_kind == "ordinary":
+        (checkout_a / "__init__.py").touch()
+    paths = [str(checkout_a.parent)]
+    if package_kind == "mixed-namespace":
+        paths.append(str(checkout_b.parent))
+    paths.extend(path for path in sys.path if not (Path(path) / "evals").is_dir())
+    monkeypatch.setattr(sys, "path", paths)
+    existing_modules = set(sys.modules)
+    for name in existing_modules:
+        if name == "evals" or name.startswith("evals."):
+            monkeypatch.delitem(sys.modules, name)
+
+    def load_a_standalone():
+        return [
+            _load_standalone(checkout_a / f"{name}.py", method, monkeypatch)
+            for name in reversed(entries)
+        ]
+
+    try:
+        if standalone_first:
+            bare_comprehension, bare_next = load_a_standalone()
+            if method == "importlib":
+                assert bare_next["comprehension_answer_digest"] is bare_comprehension[
+                    "comprehension_answer_digest"
+                ]
+        packaged_next, packaged_comprehension = (
+            import_module(f"evals.{name}") for name in entries
+        )
+        if not standalone_first:
+            bare_comprehension, bare_next = load_a_standalone()
+
+        package_error = packaged_next.EvidenceError
+        for entry in (vars(packaged_next), vars(packaged_comprehension), bare_comprehension, bare_next):
+            _assert_digest_raises_bundle_error(entry, package_error)
+
+        # Leave A's package modules cached while B takes over on sys.path.
+        paths.remove(str(checkout_a.parent))
+        if package_kind != "mixed-namespace":
+            paths.insert(0, str(checkout_b.parent))
+        b_next, b_comprehension = (
+            _load_standalone(checkout_b / f"{name}.py", "dotted-runpy", monkeypatch)
+            for name in entries
+        )
+        b_error = b_next["EvidenceError"]
+        assert b_error is not package_error
+        for entry in (b_next, b_comprehension):
+            _assert_digest_raises_bundle_error(entry, b_error, r"checkout B: probe_record\.respondent")
+    finally:
+        for name, module in list(sys.modules.items()):
+            filename = getattr(module, "__file__", None)
+            if name == "evals" or name.startswith("evals.") or (
+                name not in existing_modules and filename and tmp_path in Path(filename).parents
+            ):
+                del sys.modules[name]
 
 
 def _json(path, value):
