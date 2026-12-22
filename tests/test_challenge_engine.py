@@ -127,11 +127,13 @@ def test_auto_challenge_finds_and_replays_counterexample(tmp_path, challenge, ca
         (OLD_ORACLE.replace("under_limit", "is_allowed"), CLEAN.replace("under_limit", "is_allowed"),
          "def is_allowed(x):\n    return x < 3\n", 4, "INCONCLUSIVE_CONTRACT_CHANGE", "under_limit"),
         ("# No tests.\n", CLEAN.replace("under_limit", "is_allowed"),
-         "def is_allowed(x):\n    return x < 3\n", 2, "INVALID_ORACLE", "NO_TESTS"),
+         "def is_allowed(x):\n    return x < 3\n", 4, "INCONCLUSIVE_CONTRACT_CHANGE", "NO_TESTS"),
         ("# No tests.\n", CLEAN,
-         "def under_limit(x):\n    return x < 3\n", 2, "INVALID_ORACLE", ""),
+         "def under_limit(x):\n    return x < 3\n", 4, "INCONCLUSIVE_CONTRACT_CHANGE", "NO_TESTS"),
         ("import pytest\n\n@pytest.mark.skip\ndef test_cap():\n    pass\n", CLEAN,
-         "def under_limit(x):\n    return x < 3\n", 2, "INVALID_ORACLE", ""),
+         "def under_limit(x):\n    return x < 3\n", 4, "INCONCLUSIVE_CONTRACT_CHANGE", "NO_TESTS"),
+        (OLD_ORACLE.replace("is True", "is False"), CLEAN,
+         "def under_limit(x):\n    return x < 3\n", 2, "INVALID_ORACLE", "ASSERTION_FAILURE"),
         (OLD_ORACLE, CLEAN, "def under_limit(x):\n    return (\n", 2, "INVALID_FAULT", "SyntaxError"),
         (OLD_ORACLE, CLEAN, "def under_limit(x):\n    missing_runtime_symbol()\n", 2,
          "INVALID_FAULT", "NameError"),
@@ -140,7 +142,7 @@ def test_auto_challenge_finds_and_replays_counterexample(tmp_path, challenge, ca
          CLEAN, "def under_limit(x):\n    return x < 3\n", 2, "INVALID_FAULT", "ValueError"),
         (OLD_ORACLE, CLEAN, "def under_limit(x):\n    while True: pass\n", 2, "INVALID_FAULT", "timeout"),
     ],
-    ids=["preserved", "changed-contract", "broken-new-oracle", "zero-tests", "all-skipped", "syntax-error", "runtime-error",
+    ids=["preserved", "changed-contract", "broken-new-oracle", "zero-tests", "all-skipped", "head-oracle-failure", "syntax-error", "runtime-error",
          "fault-new-runtime-error", "timeout"],
 )
 def test_cli_truth_table(tmp_path, challenge, capsys, oracle, clean, fault, exit_code, verdict, diagnostic):
@@ -149,7 +151,7 @@ def test_cli_truth_table(tmp_path, challenge, capsys, oracle, clean, fault, exit
     result = challenge.main([
         "--repo", str(repo), "--base", base, "--head", head,
         "--old-cmd", PYTEST, "--new-cmd", PYTEST,
-        "--fault-patch", str(patch), "--timeout", "3" if diagnostic == "timeout" else "15",
+        "--fault-patch", str(patch), "--timeout", "10" if diagnostic == "timeout" else "15",
     ])
     out = capsys.readouterr().out
     assert result == exit_code, out
@@ -157,6 +159,8 @@ def test_cli_truth_table(tmp_path, challenge, capsys, oracle, clean, fault, exit
     assert report["status"] == verdict
     if exit_code == 4:
         assert report["cells"]["base_old"]["status"] == "PASS"
+    if diagnostic == "timeout":
+        assert report["cells"]["fault_old"]["status"] == report["cells"]["fault_new"]["status"] == "TIMEOUT"
     assert diagnostic.lower() in out.lower()
 
 
@@ -213,7 +217,7 @@ def test_production_cannot_import_changed_overlay(tmp_path, challenge, mode, sta
     oracle_files = [limits] if mode in {"oracle", "transitive"} else []
     old_cmd = [sys.executable, "-m", "product.testing.limits"] if mode == "runner" else PYTEST
     report = challenge.run_challenge(repo, base, head, old_cmd=old_cmd, new_cmd=PYTEST, oracle_files=oracle_files)
-    assert report["status"] == "INVALID_ORACLE", report
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
     assert "src/product/service.py imports changed test overlay file " + limits in report["reason"]
     assert report["cells"] == {}
 
@@ -233,12 +237,32 @@ def test_junit_option_cannot_write_to_caller_checkout(tmp_path, challenge, monke
 
 
 @pytest.mark.parametrize("ignore", [["--ignore", "subject.py"], ["--ignore=subject.py"]])
-def test_pytest_ignore_value_is_not_a_test_overlay(tmp_path, challenge, ignore):
-    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE)
-    cmd = [sys.executable, "-m", "pytest", "-q", *ignore, "tests"]
+def test_nested_pytest_patterns_cannot_overlay_ignored_production(tmp_path, challenge, ignore):
+    repo = tmp_path / "source"
+    init(repo)
+    oracle = OLD_ORACLE + (
+        "\ndef test_implementation():\n"
+        "    from pathlib import Path\n"
+        "    from subject import IMPLEMENTATION\n"
+        "    assert IMPLEMENTATION == Path('implementation.txt').read_text().strip()\n"
+    )
+    write(repo, "tests/test_cap.py", oracle)
+    write(repo, "tests/pytest.ini", "[pytest]\npython_files = *.py\n")
+    write(repo, "subject.py", BEFORE + "IMPLEMENTATION = 'base'\n")
+    write(repo, "implementation.txt", "base\n")
+    base = commit(repo, "base implementation and nested pytest configuration")
+    clean = CLEAN + "IMPLEMENTATION = 'head'\n"
+    write(repo, "subject.py", clean)
+    write(repo, "implementation.txt", "head\n")
+    head = commit(repo, "paired HEAD production files")
+    cmd = [sys.executable, "-m", "pytest", *ignore, "tests"]
     report = challenge.run_challenge(repo, base, head, old_cmd=cmd, new_cmd=cmd,
-                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+                                     fault_patch=patch_text(clean, clean.replace("< 4", "< 3")))
     assert report["status"] == "PRESERVED", report
+    assert {name: cell["status"] for name, cell in report["cells"].items()} == {
+        "base_old": "PASS", "clean_old": "PASS", "clean_new": "PASS",
+        "fault_old": "ASSERTION_FAILURE", "fault_new": "ASSERTION_FAILURE",
+    }
 
 
 def test_pytest_plugin_value_must_not_be_mistaken_for_a_selector(tmp_path, challenge):
@@ -256,7 +280,7 @@ def test_pytest_plugin_value_must_not_be_mistaken_for_a_selector(tmp_path, chall
     patch = patch_text(CLEAN, CLEAN.replace("< 4", "< 3"))
 
     report = challenge.run_challenge(repo, base, head, old_cmd=detached, new_cmd=detached, fault_patch=patch)
-    assert report["status"] == "INVALID_ORACLE", report
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
     assert "ambiguous pytest option '--subject-label' before 'subject.py'" in report["reason"]
     assert report["cells"] == {}
 
@@ -284,18 +308,19 @@ def test_pytest_selector_after_double_dash_is_an_overlay(tmp_path, challenge):
     ("tox.ini", "[pytest]\naddopts = {arg}\n", []),
     ("setup.cfg", "[tool:pytest]\naddopts = {arg}\n", []),
     ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = {arg}\n", []),
+    ("pyproject.toml", "[tool.pytest]\naddopts = [{arg}]\n[tool.pytest.ini_options]\n", []),
     ("pytest.toml", "[pytest]\naddopts = [{arg}]\n", []),
     ("tests/pytest.ini", "[pytest]\naddopts = {arg}\n", []),
     ("tooling/custom.ini", "[pytest]\naddopts = {arg}\n", ["-c", "tooling/custom.ini"]),
     ("tooling/custom.ini", "[pytest]\naddopts = {arg}\n", ["--config-file=tooling/custom.ini"]),
     ("tooling/custom.ini", "[pytest]\naddopts = {arg}\n", ["-qc=tooling/custom.ini"]),
-], ids=["pytest-ini", "tox-ini", "setup-cfg", "pyproject-toml", "pytest-toml", "nested-ini",
+], ids=["pytest-ini", "tox-ini", "setup-cfg", "pyproject-toml", "pyproject-native-and-legacy", "pytest-toml", "nested-ini",
         "custom-short", "custom-long-attached", "custom-short-attached"])
 def test_committed_pytest_addopts_cannot_write_to_caller_checkout(tmp_path, challenge, name, source, config_args):
     repo, base, _ = comparison_repo(tmp_path, OLD_ORACLE)
     output = repo / "out.xml"
     arg = f"--junitxml={output.as_posix()}"
-    if name == "pytest.toml":
+    if "[{arg}]" in source:
         arg = json.dumps(arg, ensure_ascii=False)
     else:
         arg = shlex.quote(arg)
@@ -306,12 +331,33 @@ def test_committed_pytest_addopts_cannot_write_to_caller_checkout(tmp_path, chal
     cmd = [sys.executable, "-m", "pytest", "-q", *config_args, "tests"]
     old_cmd = cmd if not config_args else PYTEST
 
-    report = challenge.run_challenge(repo, base, head, old_cmd=old_cmd, new_cmd=cmd)
-    assert report["status"] == "INVALID_ORACLE", report
-    assert f"pytest addopts in {name}" in report["reason"]
-    assert "inside the caller checkout" in report["reason"]
-    assert report["cells"] == {}
+    report = challenge.run_challenge(repo, base, head, old_cmd=old_cmd, new_cmd=cmd,
+                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
     assert not output.exists()
+    if config_args:
+        assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+        assert report["cells"] == {}
+    else:
+        assert report["status"] == "PRESERVED", report
+
+
+def test_pytest_config_cannot_redirect_logs_cache_or_imports(tmp_path, challenge):
+    repo, base, _ = comparison_repo(tmp_path, OLD_ORACLE)
+    log, cache = repo / "existing.log", repo / "caller-cache"
+    write(repo, "pytest.ini", f"[pytest]\nlog_file = {log.as_posix()}\n"
+          f"cache_dir = {cache.as_posix()}\npythonpath = {repo.as_posix()}\n")
+    head = commit(repo, "configure checkout-local logs, cache, and imports")
+    # The dirty caller subject would fail both clean cells if it shadowed scratch production.
+    write(repo, "subject.py", "def under_limit(x):\n    return False\n")
+    sentinel = b"existing caller log\r\n\x00\xff"
+    log.write_bytes(sentinel)
+    before = log.stat().st_mtime_ns
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST,
+                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+    assert log.read_bytes() == sentinel and log.stat().st_mtime_ns == before
+    assert not cache.exists()
+    assert report["status"] == "PRESERVED", report
 
 
 @pytest.mark.parametrize("option", ["-o", "--override-ini="])
@@ -325,8 +371,7 @@ def test_pytest_addopts_override_cannot_write_to_caller_checkout(tmp_path, chall
     cmd = [sys.executable, "-m", "pytest", "-q", *options, "tests"]
 
     report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=cmd)
-    assert report["status"] == "INVALID_ORACLE", report
-    assert "inside the caller checkout" in report["reason"]
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
     assert report["cells"] == {}
     assert not output.exists()
 
@@ -338,14 +383,13 @@ def test_pytest_addopts_cannot_load_unchecked_arguments_from_a_file(tmp_path, ch
     write(repo, "pytest-args.txt", f"--junitxml={output.as_posix()}\n")
     head = commit(repo, "configure pytest with an indirect output path")
 
-    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST)
-    assert report["status"] == "INVALID_ORACLE", report
-    assert "pytest argument files" in report["reason"]
-    assert report["cells"] == {}
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST,
+                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+    assert report["status"] == "PRESERVED", report
     assert not output.exists()
 
 
-def test_safe_addopts_in_explicit_config_preserve_the_oracle_contract(tmp_path, challenge):
+def test_config_selected_oracles_require_explicit_pytest_arguments(tmp_path, challenge):
     repo = tmp_path / "source"
     init(repo)
     name = "tooling/custom.ini"
@@ -357,11 +401,57 @@ def test_safe_addopts_in_explicit_config_preserve_the_oracle_contract(tmp_path, 
     write(repo, name, "[pytest]\naddopts = -k test_weak --junitxml=cell-output.xml\n")
     head = commit(repo, "select the weaker oracle in explicit config")
     cmd = [sys.executable, "-m", "pytest", "-qc" + name, "tests"]
+    patch = patch_text(CLEAN, CLEAN.replace("< 4", "< 3"))
 
-    report = challenge.run_challenge(repo, base, head, old_cmd=cmd, new_cmd=cmd,
-                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+    report = challenge.run_challenge(repo, base, head, old_cmd=cmd, new_cmd=cmd, fault_patch=patch)
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+    assert not report["cells"]
+
+    args = [sys.executable, "-m", "pytest", "--strict", "--strict-config", "--strict-markers", "-q", "tests", "-k"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=[*args, "test_cap"],
+                                     new_cmd=[*args, "test_weak"], fault_patch=patch)
     assert report["status"] == "WEAKENED", report
     assert not (repo / "cell-output.xml").exists()
+
+
+@pytest.mark.parametrize("extra", [["--log-file=subject.py"], ["--basetemp=tests"], ["--doctest-modules"]])
+def test_pytest_cannot_reassign_outputs_or_collect_production(tmp_path, challenge, extra):
+    repo, base, head = comparison_repo(tmp_path, OLD_ORACLE)
+    new_cmd = [sys.executable, "-m", "pytest", *extra, "tests"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=new_cmd)
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+    assert not report["cells"]
+
+
+def test_pytest_discovery_without_executed_baseline_tests_is_inconclusive(tmp_path, challenge):
+    repo = tmp_path / "source"
+    init(repo)
+    write(repo, "subject.py", BEFORE)
+    write(repo, "tests/case.py", OLD_ORACLE)
+    write(repo, "tests/pytest.ini", "[pytest]\npython_files = case.py\n")
+    base = commit(repo, "oracle depends on repository discovery settings")
+    write(repo, "subject.py", CLEAN)
+    head = commit(repo, "equivalent production limits")
+    patch = patch_text(CLEAN, CLEAN.replace("< 4", "< 3"))
+
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST, fault_patch=patch)
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+    assert report["cells"]["base_old"]["status"] == "NO_TESTS"
+    assert not report["faults"]
+
+    command = [sys.executable, "-m", "pytest", "tests/case.py"]
+    report = challenge.run_challenge(repo, base, head, old_cmd=command, new_cmd=command, fault_patch=patch)
+    assert report["status"] == "PRESERVED", report
+
+
+def test_fault_that_removes_collection_is_inconclusive(tmp_path, challenge):
+    new_oracle = "from subject import under_limit\n\nif under_limit(3):\n    def test_cap():\n        pass\n"
+    repo, base, head = comparison_repo(tmp_path, new_oracle)
+    report = challenge.run_challenge(repo, base, head, old_cmd=PYTEST, new_cmd=PYTEST,
+                                     fault_patch=patch_text(CLEAN, CLEAN.replace("< 4", "< 3")))
+    assert report["status"] == "INCONCLUSIVE_CONTRACT_CHANGE", report
+    assert report["cells"]["fault_old"]["status"] == "ASSERTION_FAILURE"
+    assert report["cells"]["fault_new"]["status"] == "NO_TESTS"
 
 
 @pytest.mark.parametrize("name", ["tracked.txt", "untracked.txt"])

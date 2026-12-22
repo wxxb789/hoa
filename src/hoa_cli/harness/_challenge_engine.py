@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import configparser
 import difflib
 import fnmatch
 import hashlib
@@ -24,18 +23,20 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 if __package__:
-    from ._challenge_runner import gdd_process, run_cell
+    from ._challenge_runner import PYTEST_PATTERNS, PYTEST_PROBE_NAME, gdd_process, is_pytest, run_cell
 else:
     import importlib.util
 
     _spec = importlib.util.spec_from_file_location("_challenge_runner", Path(__file__).with_name("_challenge_runner.py"))
     _runner = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_runner)
+    PYTEST_PATTERNS = _runner.PYTEST_PATTERNS
+    PYTEST_PROBE_NAME = _runner.PYTEST_PROBE_NAME
     gdd_process = _runner.gdd_process
+    is_pytest = _runner.is_pytest
     run_cell = _runner.run_cell
 
 
@@ -50,39 +51,43 @@ EXIT_CODES = {
     "INCONCLUSIVE_CONTRACT_CHANGE": 4,
 }
 TEST_DIRS = {"test", "tests", "testing", "spec", "specs", "__tests__"}
-PYTEST_CONFIGS = {"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml"}
-MIXED_CONFIGS = {"pyproject.toml", "tox.ini", "setup.cfg"}
-DEFAULT_PATTERNS = ("test_*.py", "*_test.py")
-PYTEST_CONFIG_OPTIONS = {"-c", "--config-file"}
-PYTEST_OVERRIDE_OPTIONS = {"-o", "--override-ini"}
-PYTEST_OPTIONAL_VALUES = {"--cache-show", "--debug", "--cov"}
+PYTEST_CONFIGS = {"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "pyproject.toml", "tox.ini", "setup.cfg"}
+PYTEST_CONTRACT_OPTIONS = {
+    "-c", "--config-file", "-o", "--override-ini", "--rootdir", "--confcutdir", "--pyargs",
+    "--doctest-modules", "--basetemp", "--debug", "--log-file", "--pastebin",
+}
+PYTEST_OPTIONAL_VALUES = {"--cache-show", "--cov"}
 PYTEST_FLAGS = frozenset("""
     -V -h -l -q -s -v -x --cache-clear --co --collect-in-virtualenv --collect-only --collectonly
     --continue-on-collection-errors --cov-append --cov-branch --cov-reset --disable-plugin-autoload
     --disable-pytest-warnings --disable-warnings --doctest-continue-on-failure --doctest-ignore-import-errors
-    --doctest-modules --exitfirst --failed-first --ff --fixtures --fixtures-per-test --force-short-summary
+    --exitfirst --failed-first --ff --fixtures --fixtures-per-test --force-short-summary
     --full-trace --fulltrace --funcargs --help --keep-duplicates --keepduplicates --last-failed --lf --lsof
     --markers --new-first --nf --no-cov --no-cov-on-fail --no-fold-skipped --no-header --no-showlocals
-    --no-summary --noconftest --pdb --pyargs --quiet --runxfail --setup-only --setup-plan --setup-show
+    --no-summary --noconftest --pdb --quiet --runxfail --setup-only --setup-plan --setup-show
     --setuponly --setupplan --setupshow --showlocals --stepwise --stepwise-reset --stepwise-skip --strict
     --strict-config --strict-markers --sw --sw-reset --sw-skip --trace --trace-config --traceconfig --verbose
     --version --xfail-tb
 """.split())
-PYTEST_REQUIRED_VALUES = PYTEST_CONFIG_OPTIONS | PYTEST_OVERRIDE_OPTIONS | {
-    "-k", "-m", "-n", "-p", "-r", "-W", "--assert", "--basetemp", "--capture", "--code-highlight", "--color",
+PYTEST_REQUIRED_VALUES = {
+    "-c", "-k", "-m", "-n", "-o", "-p", "-r", "-W", "--assert", "--capture", "--code-highlight", "--color",
     "--cov-config", "--cov-fail-under", "--cov-report", "--dist", "--maxprocesses", "--numprocesses",
-    "--confcutdir", "--deselect", "--doctest-glob", "--doctest-report", "--durations", "--durations-min",
+    "--deselect", "--doctest-glob", "--doctest-report", "--durations", "--durations-min",
     "--ignore", "--ignore-glob", "--import-mode", "--junit-xml", "--junit-prefix", "--junitprefix", "--junitxml",
     "--last-failed-no-failures", "--lfnf", "--log-auto-indent", "--log-cli-date-format", "--log-cli-format",
-    "--log-cli-level", "--log-date-format", "--log-disable", "--log-file", "--log-file-date-format",
+    "--log-cli-level", "--log-date-format", "--log-disable", "--log-file-date-format",
     "--log-file-format", "--log-file-level", "--log-file-mode", "--log-format", "--log-level", "--max-warnings",
-    "--maxfail", "--pastebin", "--pdbcls", "--pythonwarnings", "--report-chars", "--rootdir", "--runpytest",
+    "--maxfail", "--pdbcls", "--pythonwarnings", "--report-chars", "--runpytest",
     "--session-timeout", "--show-capture", "--tb", "--timeout", "--timeout-method", "--verbosity",
 }
 
 
 class Refusal(Exception):
     """An input or observation that cannot support a preservation claim."""
+
+
+class Incomparable(Refusal):
+    """The selected oracle cannot run under the isolated contract."""
 
 
 def _git_env():
@@ -215,11 +220,11 @@ def _top_level_tests(path):
     return len(path.parts) > 1 and path.parts[0].casefold() in TEST_DIRS
 
 
-def _is_test(path, patterns):
+def _is_test(path):
     return (
         _top_level_tests(path)
-        or path.name in {"conftest.py", *PYTEST_CONFIGS}
-        or any(fnmatch.fnmatchcase(path.name, pattern) for pattern in patterns)
+        or path.name.casefold() == "conftest.py"
+        or any(fnmatch.fnmatchcase(path.name, pattern) for pattern in PYTEST_PATTERNS)
     )
 
 
@@ -275,25 +280,25 @@ def _guard_imports(tree, head, test_paths, changed):
         imported, overlay = pending.pop()
         for path in sorted(importers.get(imported, ())):
             if path not in test_paths:
-                raise Refusal(f"production Python file {path} imports changed test overlay file {overlay}")
+                raise Incomparable(f"production Python file {path} imports changed test overlay file {overlay}")
             if path not in seen:
                 seen.add(path)
                 pending.append((path, overlay))
 
 
-def _pytest_arguments(args, *, check_selectors=False):
-    """Yield selectors and recognized option values without loading pytest plugins."""
+def _pytest_selectors(args):
+    """Yield selectors without loading pytest plugins or repository config."""
     if any(arg.startswith("@") for arg in args):
-        raise Refusal("pytest argument files cannot be inspected; pass their contents as explicit arguments")
+        raise Incomparable("pytest argument files are outside the isolated contract; pass explicit arguments")
     i = 0
     while i < len(args):
         arg = args[i]
         i += 1
         if arg == "--":
-            yield from ((None, value) for value in args[i:])
+            yield from args[i:]
             return
         if not arg.startswith("-") or arg == "-":
-            yield None, arg
+            yield arg
             continue
         detached = i < len(args) and (not args[i].startswith("-") or args[i] == "-")
         if arg.startswith("--"):
@@ -313,57 +318,30 @@ def _pytest_arguments(args, *, check_selectors=False):
                 continue
             if option not in PYTEST_REQUIRED_VALUES:
                 equals = "=" in arg
+        if option in PYTEST_CONTRACT_OPTIONS:
+            raise Incomparable(f"pytest option {option} is outside the isolated contract")
         if option not in PYTEST_REQUIRED_VALUES and option not in PYTEST_OPTIONAL_VALUES:
-            if check_selectors and detached and not equals and option not in PYTEST_FLAGS:
-                raise Refusal(f"ambiguous pytest option {arg!r} before {args[i]!r}; "
-                              "use --option=value for plugin values or put selectors after --")
+            if detached and not equals and option not in PYTEST_FLAGS:
+                raise Incomparable(f"ambiguous pytest option {arg!r} before {args[i]!r}; "
+                                   "use --option=value for plugin values or put selectors after --")
             continue
-        if equals:
-            yield option, attached
-        elif detached:
-            yield option, args[i]
+        value = attached if equals else args[i] if detached else None
+        if option == "-p" and value and value.strip() == f"no:{PYTEST_PROBE_NAME}":
+            raise Incomparable("pytest cannot disable the Challenge evidence plugin")
+        if option in {"--junitxml", "--junit-xml"} and value != "{junit}":
+            raise Incomparable("pytest JUnit output must use {junit}")
+        if not equals and detached:
             i += 1
 
 
-def _guard_addopts_override(repo, option, value):
-    if option not in PYTEST_OVERRIDE_OPTIONS:
-        return
-    key, equals, addopts = value.partition("=")
-    if equals and key.strip() == "addopts":
-        _guard_addopts(repo, addopts)
-
-
-def _guard_addopts(repo, value):
-    if isinstance(value, str):
-        argv = shlex.split(value)
-    elif isinstance(value, list) and all(isinstance(arg, str) for arg in value):
-        argv = value
-    else:
-        raise Refusal("pytest addopts must be a string or a list of strings")
-    _guard_commands(repo, argv)
-    # Pytest selects its config before expanding addopts. A -c in addopts
-    # is checked for caller paths above, but does not cause another config lookup.
-    for option, arg in _pytest_arguments(argv):
-        _guard_addopts_override(repo, option, arg)
-
-
-def _command_paths(repo, argv, all_paths):
+def _command_paths(argv, all_paths):
     """Resolve repository-owned runner entry points and explicit pytest selectors."""
-    paths, configs = set(), set()
-    pytest = argv[0] == sys.executable and argv[1:3] == ["-m", "pytest"]
-    if pytest:
-        for option, arg in _pytest_arguments(argv[3:], check_selectors=True):
-            if option is None:
-                path = PurePosixPath(Path(arg.split("::", 1)[0]).as_posix())
-                if path in all_paths:
-                    paths.add(path)
-            elif option in PYTEST_CONFIG_OPTIONS:
-                path = _relative(Path(arg).as_posix())
-                if path not in all_paths:
-                    raise Refusal(f"explicit pytest configuration is not tracked at base or head: {path}")
-                configs.add(path)
-            else:
-                _guard_addopts_override(repo, option, arg)
+    paths = set()
+    if is_pytest(argv):
+        for arg in _pytest_selectors(argv[3:]):
+            path = PurePosixPath(Path(arg.split("::", 1)[0]).as_posix())
+            if path in all_paths:
+                paths.add(path)
     elif len(argv) > 2 and argv[1] == "-m":
         path = PurePosixPath(*argv[2].split("."))
         if not path.name:
@@ -377,74 +355,18 @@ def _command_paths(repo, argv, all_paths):
         path = PurePosixPath(Path(command).as_posix())
         if path in all_paths:
             paths.add(path)
-    return paths, configs
+    return paths
 
 
-def _config(path, name):
-    """Separate pytest settings from shared production/project configuration."""
-    if path.is_symlink():
-        raise Refusal(f"cannot resolve pytest configuration through a symlink: {name}")
-    if not path.is_file():
-        return {}, {}
-    suffix = path.suffix.casefold()
-    if suffix == ".toml":
-        with path.open("rb") as stream:
-            rest = tomllib.load(stream)
-        if name in PYTEST_CONFIGS:
-            return rest.get("pytest", {}), {}
-        if name != "pyproject.toml" and "pytest" in rest:
-            return rest["pytest"], {}
-        tools = rest.get("tool", {})
-        settings = tools.pop("pytest", {})
-        if not tools:
-            rest.pop("tool", None)
-        return settings.get("ini_options", settings), rest
-    if suffix not in {".ini", ".cfg"}:
-        return {}, {}
-    parser = configparser.ConfigParser(interpolation=None, delimiters=("=", ":"))
-    parser.read_string(path.read_text(encoding="utf-8-sig"))
-    section = "tool:pytest" if suffix == ".cfg" else "pytest"
-    sections = {key: dict(parser[key]) for key in parser}
-    return sections.pop(section, {}), {} if name in PYTEST_CONFIGS else sections
-
-
-def _test_layout(repo, baseline, head, base_tree, head_tree, old_cmd, new_cmd, oracle_files):
+def _test_layout(baseline, head, old_cmd, new_cmd, oracle_files):
     all_paths = baseline.keys() | head.keys()
-    old_paths, old_configs = _command_paths(repo, old_cmd, all_paths)
-    new_paths, new_configs = _command_paths(repo, new_cmd, all_paths)
-    config_names = PYTEST_CONFIGS | MIXED_CONFIGS
-    configs = old_configs | new_configs | {
-        path for path in all_paths if path.name.casefold() in config_names
-    }
-    explicit = set(oracle_files)
-    if unknown := explicit - all_paths:
+    if unknown := set(oracle_files) - all_paths:
         raise Refusal(f"oracle path is not tracked at base or head: {min(unknown)}")
-    patterns = set(DEFAULT_PATTERNS)
-    overlay_configs = set()
-    for path in sorted(configs):
-        name = path.name.casefold()
-        before, old_rest = _config(base_tree / path, name)
-        if baseline.get(path) == head.get(path):
-            after, new_rest = before, old_rest
-        else:
-            after, new_rest = _config(head_tree / path, name)
-        for settings in (before,) if before == after else (before, after):
-            if "addopts" in settings:
-                try:
-                    _guard_addopts(repo, settings["addopts"])
-                except (Refusal, ValueError) as error:
-                    raise Refusal(f"pytest addopts in {path}: {error}") from error
-            names = settings.get("python_files", ())
-            patterns.update(shlex.split(names) if isinstance(names, str) else names)
-        if name not in MIXED_CONFIGS or _top_level_tests(path):
-            overlay_configs.add(path)
-        elif before != after:
-            if old_rest != new_rest:
-                raise Refusal(f"pytest and production configuration both changed in {path}")
-            overlay_configs.add(path)
-    # Mixed files without test configuration changes stay byte-for-byte at head.
-    overlay = ({path for path in all_paths if _is_test(path, patterns)} | old_paths | new_paths | explicit) - configs
-    overlay.update(overlay_configs)
+    configs = {path for path in all_paths if path.name.casefold() in PYTEST_CONFIGS}
+    explicit = set(oracle_files) | _command_paths(old_cmd, all_paths) | _command_paths(new_cmd, all_paths)
+    if selected := explicit & configs:
+        raise Incomparable(f"repository pytest configuration is not part of the test overlay: {min(selected)}")
+    overlay = {path for path in all_paths - configs if _is_test(path)} | explicit
     return overlay, overlay | configs
 
 
@@ -458,14 +380,14 @@ def _overlay(repo, scratch, baseline, head, head_tree, test_paths, head_links):
         entries.update({p: baseline[p] for p in changed & baseline.keys()})
         for path in entries:
             if any(parent in entries for parent in path.parents):
-                raise Refusal(f"baseline test path conflicts with head production: {path}")
+                raise Incomparable(f"baseline test path conflicts with head production: {path}")
         _materialize(repo, dict(sorted(entries.items())), overlay)
         links = _check_links(overlay)
     source_changes = {p for p in (baseline.keys() | head.keys()) - test_paths if baseline.get(p) != head.get(p)}
     for link, target in head_links.items() | links.items():
         crossed = source_changes if link in test_paths else changed
         if any(p == target or target in p.parents or p in target.parents for p in crossed):
-            raise Refusal(f"symbolic link crosses changed test and production files: {link}")
+            raise Incomparable(f"symbolic link crosses changed test and production files: {link}")
     return overlay
 
 
@@ -474,16 +396,25 @@ def _command(command):
     if not argv or not argv[0]:
         raise Refusal("test command is empty")
     executable = Path(argv[0])
-    if (executable.name in {"python", "python.exe", "python3", "python3.exe"} and executable == Path(executable.name)
-            or executable.is_absolute() and executable.resolve() == Path(sys.executable).resolve()):
+    name = executable.name.casefold()
+    bare = executable == Path(executable.name)
+    python = re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", name)
+    if (python and bare) or (executable.is_absolute() and executable.resolve() == Path(sys.executable).resolve()):
         argv[0] = sys.executable
-    elif executable.name in {"pytest", "pytest.exe", "py.test"} and executable == Path(executable.name):
+    elif name in {"pytest", "pytest.exe", "py.test"}:
+        if not bare:
+            raise Incomparable("invoke pytest with the Challenge interpreter: python -m pytest")
         argv = [sys.executable, "-m", "pytest", *argv[1:]]
+    if python and not is_pytest(argv) and any(
+        option == "-m" and module == "pytest" for option, module in zip(argv[1:], argv[2:])
+    ):
+        raise Incomparable("invoke pytest as python -m pytest without interpreter options")
     return argv
 
 
 def _guard_commands(root, *commands):
     for argv in commands:
+        pytest = is_pytest(argv)
         for index, token in enumerate(argv):
             # The trusted interpreter may be installed in the caller's virtualenv.
             if index == 0 and token == sys.executable:
@@ -512,6 +443,8 @@ def _guard_commands(root, *commands):
                     if inside:
                         raise Refusal("test command uses an absolute path inside the caller checkout; "
                                       "use a cell-relative path")
+                    if pytest:
+                        raise Incomparable("pytest arguments must use cell-relative paths or {junit}")
 
 
 COMPARE_FLIPS = {
@@ -645,7 +578,7 @@ def _apply_fault(tree, patch, paths):
             compile(path.read_bytes(), str(name), "exec")
 
 
-def _fault_cells(scratch, old_tree, new_tree, old_cmd, new_cmd, timeout, patch, paths, prohibited):
+def _fault_cells(scratch, old_tree, new_tree, old_cmd, new_cmd, timeout, patch, paths, test_files):
     # Patch production once. Both cells then receive the exact same bytes,
     # but each runs in a fresh copy with its own tests, home and report files.
     with tempfile.TemporaryDirectory(prefix="fault-", dir=scratch) as area:
@@ -663,8 +596,8 @@ def _fault_cells(scratch, old_tree, new_tree, old_cmd, new_cmd, timeout, patch, 
             return (observation, ([], [])), (observation, ([], []))
         fault = {name: fault_tree / name if (fault_tree / name).is_file() else None for name in paths}
         return (
-            run_cell(scratch, old_tree, old_cmd, timeout, fault, prohibited),
-            run_cell(scratch, new_tree, new_cmd, timeout, fault),
+            run_cell(scratch, old_tree, old_cmd, timeout, test_files, fault),
+            run_cell(scratch, new_tree, new_cmd, timeout, test_files, fault),
         )
 
 
@@ -703,26 +636,31 @@ def _same_tests(fault, clean, passing):
 def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_files, fault_patch, timeout, max_faults):
     base = _tree(repo, receipt["base_sha"])
     head = _tree(repo, receipt["head_sha"])
+    _guard_commands(repo, old_cmd, new_cmd)
+    test_paths, protected = _test_layout(base, head, old_cmd, new_cmd, oracle_files)
     base_tree = scratch / "base"
     _materialize(repo, base, base_tree)
     _check_links(base_tree)
     new_tree = scratch / "head"
     _materialize(repo, head, new_tree)
     head_links = _check_links(new_tree)
-    test_paths, protected = _test_layout(repo, base, head, base_tree, new_tree, old_cmd, new_cmd, oracle_files)
     old_tree = _overlay(repo, scratch, base, head, new_tree, test_paths, head_links)
-    prohibited = sorted(str(p) for p in head.keys() - test_paths if base.get(p) != head[p])
+    test_files = sorted(str(path) for path in test_paths)
     cells = receipt["cells"]
-    old, old_tests = run_cell(scratch, old_tree, old_cmd, timeout, prohibited=prohibited)
-    new, new_tests = run_cell(scratch, new_tree, new_cmd, timeout)
-    base_old, _ = run_cell(scratch, base_tree, old_cmd, timeout)
+    old, old_tests = run_cell(scratch, old_tree, old_cmd, timeout, test_files)
+    new, new_tests = run_cell(scratch, new_tree, new_cmd, timeout, test_files)
+    base_old, base_tests = run_cell(scratch, base_tree, old_cmd, timeout, test_files)
     cells.update(clean_old=old, clean_new=new, base_old=base_old)
+    if any(cell["status"] in {"NO_TESTS", "CONTRACT_ERROR"} for cell in cells.values()):
+        return "INCONCLUSIVE_CONTRACT_CHANGE", "a clean cell has no executed tests or violates the isolated test contract"
     if base_old["status"] != "PASS":
         return "INVALID_ORACLE", "baseline verifier must pass on its original base commit"
     if old["status"] in {"ASSERTION_FAILURE", "TEST_ERROR"} and new["status"] == "PASS":
         return "INCONCLUSIVE_CONTRACT_CHANGE", "baseline tests fail against clean head production"
     if old["status"] != "PASS" or new["status"] != "PASS":
         return "INVALID_ORACLE", "both clean cells must pass after running at least one test"
+    if not _same_tests(old_tests, base_tests, True):
+        return "INCONCLUSIVE_CONTRACT_CHANGE", "baseline tests must pass with the same coverage against clean head production"
 
     production = {p for p, (mode, _) in head.items() if p not in protected and mode in {"100644", "100755"}}
     try:
@@ -739,17 +677,22 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
         invalid = None
         for patch, paths in candidates:
             (old, old_evidence), (new, new_evidence) = _fault_cells(
-                scratch, old_tree, new_tree, old_cmd, new_cmd, timeout, patch, paths, prohibited,
+                scratch, old_tree, new_tree, old_cmd, new_cmd, timeout, patch, paths, test_files,
             )
             trial = {"fault_id": hashlib.sha256(patch.encode("utf-8")).hexdigest(),
                      "fault_old": old, "fault_new": new}
             receipt["faults"].append(trial)
             old_status, new_status = old["status"], new["status"]
-            if (old_status not in {"PASS", "ASSERTION_FAILURE"} or new_status not in {"PASS", "ASSERTION_FAILURE"}
-                    or not _same_tests(old_evidence, old_tests, old_status == "PASS")
-                    or not _same_tests(new_evidence, new_tests, new_status == "PASS")):
+            if {old_status, new_status} & {"NO_TESTS", "CONTRACT_ERROR"}:
+                cells.update(fault_old=old, fault_new=new)
+                return "INCONCLUSIVE_CONTRACT_CHANGE", "a fault cell has no executed tests or violates the isolated test contract"
+            if {old_status, new_status} - {"PASS", "ASSERTION_FAILURE"}:
                 invalid = trial
                 continue
+            if (not _same_tests(old_evidence, old_tests, old_status == "PASS")
+                    or not _same_tests(new_evidence, new_tests, new_status == "PASS")):
+                cells.update(fault_old=old, fault_new=new)
+                return "INCONCLUSIVE_CONTRACT_CHANGE", "a fault cell changed test coverage"
             if old_status == "PASS":
                 continue
             if new_status == "PASS":
@@ -765,7 +708,7 @@ def _challenge(repo, scratch, receipt, old_cmd, new_cmd, target_files, oracle_fi
         if selected:
             cells.update(fault_old=selected["fault_old"], fault_new=selected["fault_new"])
         if invalid:
-            return "INVALID_FAULT", "a fault cell failed outside a verified test assertion or changed test coverage"
+            return "INVALID_FAULT", "a fault cell failed outside a verified test assertion"
         if preserved:
             receipt.update(fault_id=preserved[0]["fault_id"], fault_patch=preserved[1])
             return "PRESERVED", "head tests caught each fault detected by the baseline tests"
@@ -789,7 +732,6 @@ def run_challenge(repo, base, head="HEAD", *, old_cmd=DEFAULT_COMMAND, new_cmd=D
         receipt.update(old_cmd=old_cmd, new_cmd=new_cmd, command={"old": old_cmd, "new": new_cmd},
                        oracle_files=[str(path) for path in oracle_files], timeout=timeout)
         root = Path(_git(Path(repo).resolve(), "rev-parse", "--show-toplevel").decode("utf-8").strip()).resolve()
-        _guard_commands(root, old_cmd, new_cmd)
         before = _snapshot(root)
         try:
             receipt.update(
@@ -806,7 +748,9 @@ def run_challenge(repo, base, head="HEAD", *, old_cmd=DEFAULT_COMMAND, new_cmd=D
             if _snapshot(root) != before:
                 raise Refusal("caller Git HEAD, working-tree status, or dirty file contents changed during Challenge")
         receipt.update(status=status, reason=reason)
-    except (Refusal, OSError, RuntimeError, ValueError, configparser.Error) as error:
+    except Incomparable as error:
+        receipt.update(status="INCONCLUSIVE_CONTRACT_CHANGE", reason=str(error))
+    except (Refusal, OSError, RuntimeError, ValueError) as error:
         receipt.update(reason=str(error))
     return receipt
 
@@ -922,7 +866,8 @@ def add_arguments(parser):
     for arm in ("old", "new"):
         parser.add_argument(f"--{arm}-cmd", default=DEFAULT_COMMAND,
                             help="trusted POSIX-shlex command (not a hostile-code sandbox); "
-                                 "pytest is detected automatically; other runners must "
+                                 "pytest uses isolated defaults; pass selectors and filters explicitly, without -c or -o; "
+                                 "other runners must "
                                  "write JUnit to {junit} (default: python -m pytest -q)")
     parser.add_argument("--oracle-file", action="append", default=[],
                         help="additional tracked oracle or support file to overlay from base; repeatable")

@@ -128,7 +128,10 @@ elif mode == "mixed":
     (repo / "app.txt").write_bytes(b"after\\n")
     with (repo / "oracle.py").open("ab") as oracle:
         oracle.write(b"# changed oracle\\n")
-elif mode == "repeat":
+elif mode in ("repeat", "repeat_dirty_fix"):
+    if mode == "repeat_dirty_fix" and "fix" in prompt.name:
+        (repo / "app.txt").write_bytes(b"after\\n\\n")
+        (repo / "details.txt").write_bytes(b"same dirty candidate\\n")
     evidence = {"run_name": name, "failures": [
         {"gate": "contract", "path": "app.txt", "signature": "wrong-reader"},
     ]}
@@ -314,7 +317,7 @@ def test_review_after_manual_commit_verifies_the_new_head_once(
     original = observation.read_bytes()
     dirty_review = stage(repo, "review", launcher, "--force", "--over-budget")
     assert dirty_review.returncode == 3
-    assert outputs(dirty_review.stderr)[0]["reasons"] == [{"code": "oracle_requires_commit"}]
+    assert [reason["code"] for reason in outputs(dirty_review.stderr)[0]["reasons"]] == ["oracle_requires_commit"]
     assert observation.read_bytes() == original
     second_head = commit(repo, "manually revise the reviewed candidate")
     if preverified:
@@ -624,6 +627,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
         ["result:finding", "R1", "P1", "app.txt:7", "reader cap 17 failed in <time>"],
         ["result:gate", "pytest tests", "1", "2 failed, 12 passed in <time>"],
     ]
+    assert len(signal.pop("candidate_sha256")) == 64
     assert signal == {
         "schema": "gdd-premise-reopen:v1",
         "status": "NONCONVERGENT",
@@ -798,6 +802,70 @@ def test_out_of_scope_detects_untracked_files(workflow, launcher, monkeypatch):
     refusal, = outputs(attempted.stderr)
     assert refusal["reasons"] == [{"code": "out_of_scope", "paths": ["rogue.txt"]}]
     assert refusal["recommended_action"] == "reverse_align"
+
+
+def test_dirty_fix_stop_cannot_be_reopened_by_committing_its_candidate(workflow, launcher, monkeypatch):
+    repo, _, _ = workflow
+    (repo / "app.txt").write_bytes(b"after\n")
+    stopped_head = commit(repo, "candidate before fix")
+    frozen = freeze(repo, "after", "--scope", "app.txt", "--scope", "details.txt")
+    assert frozen.returncode == 0, frozen.stderr
+    oracle, = outputs(frozen.stdout)
+    monkeypatch.setenv("GDD_FIXTURE_MODE", "repeat_dirty_fix")
+    assert stage(repo, "implement", launcher, "--wait").returncode == 0
+    findings = repo / "docs" / "goals" / f"{GOAL}-fixture.md"
+    fix = stage(repo, "fix", launcher, "--findings", str(findings), "--wait")
+    assert fix.returncode == 3, fix.stdout + fix.stderr
+    stop, = outputs(fix.stderr)
+    assert premise_record(fix, oracle)["status"] == "NONCONVERGENT"
+    assert stop["reasons"][0]["code"] == "repeated_failure" and stop["head_sha"] == stopped_head
+    assert set(git(repo, "status", "--porcelain").splitlines()) == {"M app.txt", "?? details.txt"}
+
+    flags = ("--stop-receipt", stop["receipt"], "--reason", "Use an explicit reader default.")
+    commit(repo, "commit the stopped dirty candidate unchanged")
+    same = invoke(repo, "oracle-reopen", *flags)
+    assert same.returncode != 0 and "changed content from the stopped candidate" in same.stderr
+    (repo / "details.txt").write_bytes(b"explicit reader default\n")
+    new_head = commit(repo, "revise the candidate")
+    reopened = invoke(repo, "oracle-reopen", *flags)
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    assert outputs(reopened.stdout)[0]["baseline_head"] == new_head
+
+
+def test_dirty_observation_is_not_reused_after_same_path_changes(workflow, launcher, counting_verifier, monkeypatch):
+    repo, _, runs = workflow
+    assert freeze(repo).returncode == 0
+    authored = stage(repo, "implement", launcher, "--wait")
+    assert authored.returncode == 0, authored.stdout + authored.stderr
+    pending, = outputs(authored.stdout)
+    assert pending["status"] == "PENDING_COMMIT"
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    rules = importlib.import_module("nonconvergence")
+    oracle = rules.load_oracle(repo.resolve(), GOAL)
+    state, = runs.glob("*/*/state.json")
+    attempt = oracle.attempts / f"run-{state.parent.name}.json"
+    history = attempt.read_bytes()
+    assert rules.reconcile(oracle, rules.normalize_repo(str(repo)), "fix") == (pending, [], None)
+    dirty = git(repo, "status", "--porcelain")
+    (repo / "app.txt").write_bytes(b"AFTER\n")
+    assert git(repo, "status", "--porcelain") == dirty
+    assert rules.reconcile(oracle, rules.normalize_repo(str(repo)), "fix") == (None, [], None)
+    assert attempt.read_bytes() == history and counting_verifier.read_bytes().splitlines() == [b"run"]
+
+
+def test_verifier_cannot_pass_after_mutating_already_dirty_path(workflow):
+    repo, _, _ = workflow
+    (repo / "oracle.py").write_bytes(b"from pathlib import Path\nPath('app.txt').write_bytes(b'AFTER\\n')\n")
+    commit(repo, "install a verifier that changes the candidate")
+    assert freeze(repo).returncode == 0
+    (repo / "app.txt").write_bytes(b"after\n")
+    dirty = git(repo, "status", "--porcelain")
+    checked = invoke(repo, "oracle-verify")
+    assert checked.returncode == 3, checked.stdout + checked.stderr
+    verification, = outputs(checked.stdout)
+    assert verification["commands"][0]["exit_code"] == 0
+    assert verification["status"] == "FAILED" and not verification["tree_stable"]
+    assert git(repo, "status", "--porcelain") == dirty and "receipt" not in verification
 
 
 def test_reopen_keeps_terminal_attempt_observation_from_a_structural_stop(workflow, launcher):

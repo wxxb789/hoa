@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -24,6 +25,12 @@ else:
     _spec.loader.exec_module(gdd_process)
 
 OUTPUT_LIMIT = 6000
+PYTEST_PATTERNS = ("test_*.py", "*_test.py")
+PYTEST_PROBE_NAME = "_challenge_pytest_probe"
+
+
+def is_pytest(command):
+    return command[0] == sys.executable and command[1:3] == ["-m", "pytest"]
 
 
 # pytest's report object carries the exception type and phase; its terminal text does not.
@@ -38,16 +45,13 @@ executed = []
 assertions = []
 errors = []
 oracle_errors = []
-prohibited = set(json.loads(Path(os.environ["CHALLENGE_PROHIBITED_TESTS"]).read_text(encoding="utf-8")))
-
-def pytest_configure(config):
-    if config.getoption("numprocesses", 0):
-        raise pytest.UsageError("Challenge requires serial pytest execution")
+root = Path(os.environ["CHALLENGE_TEST_ROOT"])
+ini = Path(os.environ["CHALLENGE_PYTEST_CONFIG"])
+test_files = set(json.loads(ini.with_name("test-files.json").read_text(encoding="utf-8")))
 
 def _inside(path):
     resolved = path.resolve()
-    root = Path.cwd()
-    return resolved.is_relative_to(root) and resolved.relative_to(root).as_posix() not in prohibited
+    return resolved.is_relative_to(root) and resolved.relative_to(root).as_posix() in test_files
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_pycollect_makemodule(module_path, parent):
@@ -80,7 +84,17 @@ def pytest_sessionfinish(session):
     _save()
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
-def pytest_load_initial_conftests(early_config, parser, args):
+def pytest_load_initial_conftests(early_config):
+    options = early_config.known_args_namespace
+    strictness = {"strict=true", "strict_config=true", "strict_markers=true"}
+    if (early_config.inipath != ini or early_config.rootpath != root or
+            options.confcutdir != str(root) or options.pyargs or set(options.override_ini or ()) - strictness):
+        oracle_errors.append("pytest configuration or discovery overrides the isolated contract")
+    if getattr(options, "numprocesses", 0):
+        oracle_errors.append("Challenge requires serial pytest execution")
+    if oracle_errors:
+        _save()
+        raise pytest.UsageError(oracle_errors[-1])
     outcome = yield
     if outcome.excinfo:
         from _pytest.config import ConftestImportFailure
@@ -146,14 +160,17 @@ def _environment(home, tree, support, report, isolated_python):
         # Add installed dependencies without executing .pth files (including editable installs).
         sites = {sysconfig.get_path(key) for key in ("purelib", "platlib")}
         imports.extend(sorted(sites))
+    ini = support / "pytest.ini"
     env.update({
         "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home), "LOCALAPPDATA": str(home),
         "XDG_CONFIG_HOME": str(home), "XDG_CACHE_HOME": str(home), "XDG_STATE_HOME": str(home),
         "TEMP": str(home), "TMP": str(home), "TMPDIR": str(home),
         "PYTHONPATH": os.pathsep.join(map(str, imports)), "PYTHONNOUSERSITE": "1",
         "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0", "PYTHONIOENCODING": "utf-8",
-        "PYTEST_PLUGINS": "_challenge_pytest_probe", "CHALLENGE_PYTEST_REPORT": str(report),
-        "CHALLENGE_PROHIBITED_TESTS": str(support / "prohibited.json"),
+        "PYTEST_ADDOPTS": shlex.join(["-c", str(ini), f"--rootdir={tree}", f"--confcutdir={tree}"]),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_PLUGINS": PYTEST_PROBE_NAME,
+        "CHALLENGE_PYTEST_REPORT": str(report), "CHALLENGE_TEST_ROOT": str(tree),
+        "CHALLENGE_PYTEST_CONFIG": str(ini),
     })
     return env
 
@@ -179,16 +196,20 @@ def _kill(process, env):
             pass
 
 
-def run_cell(scratch, seed, command, timeout, fault=None, prohibited=()):
+def run_cell(scratch, seed, command, timeout, test_files, fault=None):
     observation = {"status": "RUNNER_ERROR", "collected": 0, "executed": 0, "returncode": None, "output": ""}
     with tempfile.TemporaryDirectory(prefix="cell-", dir=scratch) as temp:
-        area = Path(temp)
+        area = Path(temp).resolve()
         tree, home, support = area / "repo", area / "home", area / "support"
         shutil.copytree(seed, tree, symlinks=True)
         home.mkdir()
         support.mkdir()
-        (support / "_challenge_pytest_probe.py").write_text(PYTEST_PROBE, encoding="utf-8", newline="\n")
-        (support / "prohibited.json").write_text(json.dumps(prohibited), encoding="utf-8", newline="\n")
+        (support / "pytest.ini").write_text(
+            f"[pytest]\npython_files = {' '.join(PYTEST_PATTERNS)}\ncache_dir = {home.as_posix()}/pytest-cache\n",
+            encoding="utf-8", newline="\n",
+        )
+        (support / f"{PYTEST_PROBE_NAME}.py").write_text(PYTEST_PROBE, encoding="utf-8", newline="\n")
+        (support / "test-files.json").write_text(json.dumps(test_files), encoding="utf-8", newline="\n")
         for name, replacement in (fault or {}).items():
             if replacement is None:
                 (tree / name).unlink()
@@ -227,9 +248,13 @@ def run_cell(scratch, seed, command, timeout, fault=None, prohibited=()):
                 collected, executed, assertions, errors = (evidence[key] for key in (
                     "collected", "executed", "assertions", "errors"))
                 if evidence["oracle_errors"]:
-                    raise ValueError(evidence["oracle_errors"][0])
-            elif junit.is_file():
+                    observation.update(status="CONTRACT_ERROR", reason=evidence["oracle_errors"][0])
+                    return observation, ([], [])
+            elif not is_pytest(command) and junit.is_file():
                 collected, executed, assertions, errors, failure_excerpt = _junit(junit)
+            elif is_pytest(command) and returncode in {0, 5}:
+                observation["status"] = "NO_TESTS"
+                return observation, ([], [])
             else:
                 raise ValueError("runner produced neither pytest evidence nor {junit} report")
         except (ET.ParseError, OSError, ValueError, KeyError) as error:

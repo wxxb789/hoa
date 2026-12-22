@@ -8,6 +8,7 @@ import ntpath
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -86,6 +87,75 @@ def repo_root(repo):
 
 def _head(repo):
     return _git(repo, "rev-parse", "HEAD^{commit}").decode("ascii").strip()
+
+
+def _candidate_digest(repo):
+    """Hash live paths, Git modes and raw bytes, not HEAD or index blob IDs."""
+    filemode, symlinks = (
+        _git(repo, "config", "--type=bool", "--default=true", "--get", key).strip() == b"true"
+        for key in ("core.filemode", "core.symlinks")
+    )
+    paths = {}
+    for row in filter(None, _git(repo, "ls-files", "--stage", "-v", "-z").split(b"\0")):
+        entry, name = row.split(b"\t", 1)
+        flag, mode, _, stage = entry.split()
+        if flag != b"H" or stage != b"0" or mode not in (b"100644", b"100755", b"120000"):
+            raise ValueError(f"candidate has an unsupported index entry: {os.fsdecode(name)!r}")
+        paths[name] = mode
+    for name in filter(None, _git(repo, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")):
+        if name.endswith(b"/"):
+            raise ValueError(f"candidate contains an embedded repository: {os.fsdecode(name)!r}")
+        paths.setdefault(name, b"100644")
+
+    directories = {repo: True}
+
+    def worktree_directory(path):
+        if path not in directories:
+            is_dir = False
+            if worktree_directory(path.parent):
+                try:
+                    is_dir = stat.S_ISDIR(path.lstat().st_mode)
+                except FileNotFoundError:
+                    pass
+                if is_dir and path.is_junction():
+                    raise ValueError(f"candidate contains a junction: {path}")
+            directories[path] = is_dir
+        return directories[path]
+
+    digest = hashlib.sha256()
+    for name, index_mode in sorted(paths.items()):
+        decoded = os.fsdecode(name)
+        relative = Path(decoded)
+        if relative.anchor or ".." in relative.parts or relative.as_posix() != decoded:
+            raise ValueError(f"candidate has an unsupported path: {name!r}")
+        path = repo / relative
+        if not worktree_directory(path.parent):
+            continue  # The tracked path was removed or replaced along with a parent.
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(mode):
+            git_mode = b"120000"
+            content = hashlib.sha256(os.fsencode(os.readlink(path))).digest()
+        elif stat.S_ISREG(mode):
+            if not symlinks and index_mode == b"120000":
+                git_mode = index_mode  # Git checks out symlinks as plain files here.
+            else:
+                executable = (mode & stat.S_IXUSR) if filemode else index_mode == b"100755"
+                git_mode = b"100755" if executable else b"100644"
+            with path.open("rb") as handle:
+                content = hashlib.file_digest(handle, "sha256").digest()
+        elif stat.S_ISDIR(mode) and not path.is_junction():
+            continue  # A directory replacing a tracked file contributes only its children.
+        else:
+            raise ValueError(f"candidate contains an unsupported file type: {path}")
+        digest.update(name + b"\0" + git_mode + b"\0" + content)
+    return digest.hexdigest()
+
+
+def _candidate_matches(repo, head, dirty, digest):
+    return _head(repo) == head and git_inventory(repo) == dirty and _candidate_digest(repo) == digest
 
 
 def _segment(name):
@@ -384,11 +454,11 @@ def refusal(reasons):
 
 
 def record_premise_reopen(oracle, stage, comparison, signal):
-    head, dirty, attempts, generation = comparison
+    head, dirty, candidate, attempts, generation = comparison
     names = [name for name, _ in attempts]
     record = {
         **signal, "schema": STOP_SCHEMA, "goal": oracle.goal, "generation": generation,
-        "head_sha": head, "oracle_sha256": oracle.digest,
+        "head_sha": head, "oracle_sha256": oracle.digest, "candidate_sha256": candidate,
         "compared_attempts": names,
         "root_cause_matrix": [
             {
@@ -521,7 +591,7 @@ def _tree_reasons(oracle, history, stage, challenge, *, prior_implementation, he
     return reasons
 
 
-def verify_tree(oracle, head, dirty):
+def verify_tree(oracle, head, dirty, candidate):
     """Execute frozen argv on live results. Only an unchanged clean HEAD can get a receipt."""
     commands = []
     drift = _drift(oracle)
@@ -538,13 +608,14 @@ def verify_tree(oracle, head, dirty):
                 output = str(exc)
             commands.append({"kind": kind, "argv": list(argv), "exit_code": exit_code, "signature": signature, "output": output})
     post_drift = _drift(oracle)
-    stable = _head(oracle.repo) == head and not post_drift and git_inventory(oracle.repo) == dirty
+    stable = not post_drift and _candidate_matches(oracle.repo, head, dirty, candidate)
     success = stable and not drift and all(row["exit_code"] == 0 for row in commands)
     return {
         "schema": "gdd-oracle-verification:v1",
         "status": ("PENDING_COMMIT" if dirty else "VERIFIED") if success else "FAILED",
         "head_sha": head if not dirty and stable else None,
         "oracle_sha256": oracle.digest,
+        "candidate_sha256": candidate if stable else None,
         "commands": commands,
         "changed_paths": drift or post_drift,
         "tree_stable": stable,
@@ -556,10 +627,10 @@ def _verification_path(oracle, head, generation):
     return oracle.attempts / f"verify-{head}-{oracle.digest}{suffix}.json"
 
 
-def _verification_record(oracle, head, generation):
+def _verification_record(oracle, head, generation, candidate):
     return {
         "schema": "gdd-oracle-verification:v1", "status": "VERIFIED", "head_sha": head,
-        "oracle_sha256": oracle.digest, "changed_paths": {}, "tree_stable": True,
+        "oracle_sha256": oracle.digest, "candidate_sha256": candidate, "changed_paths": {}, "tree_stable": True,
         **({"generation": generation} if generation else {}),
         "commands": [
             {"kind": kind, "argv": list(argv), "exit_code": 0, "signature": None}
@@ -568,7 +639,7 @@ def _verification_record(oracle, head, generation):
     }
 
 
-def _cached_verification(oracle, head, generation):
+def _cached_verification(oracle, head, generation, candidate):
     path = _verification_path(oracle, head, generation)
     if path.is_symlink() or not path.is_file():
         return None
@@ -576,7 +647,7 @@ def _cached_verification(oracle, head, generation):
         record = _read_object(path)
     except ValueError:
         return None
-    if _json_bytes(record) != _json_bytes(_verification_record(oracle, head, generation)):
+    if _json_bytes(record) != _json_bytes(_verification_record(oracle, head, generation, candidate)):
         return None
     return {**record, "receipt": str(path)}
 
@@ -586,7 +657,7 @@ def _save_verification(oracle, evidence, generation):
         return evidence
     head = evidence["head_sha"]
     path = _verification_path(oracle, head, generation)
-    _write_record(path, _verification_record(oracle, head, generation), immutable=False)
+    _write_record(path, _verification_record(oracle, head, generation, evidence["candidate_sha256"]), immutable=False)
     return {**evidence, **({"generation": generation} if generation else {}), "receipt": str(path)}
 
 
@@ -695,6 +766,7 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
         history.append(record["observation"])
 
     dirty = git_inventory(oracle.repo)
+    candidate = _candidate_digest(oracle.repo)
     changed = _changes(oracle, dirty)
     old = None
     terminal_ok = False
@@ -739,16 +811,24 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
     # Explicit verification never consumes cached evidence. Structural refusals take priority.
     reasons = tree_reasons() if explicit else []
     verification = None
+    ran_verifier = False
     automatic = terminal_ok and (not old or not dirty)
     if not explicit and not dirty and (automatic or old or stage not in AUTHORING_STAGES):
-        verification = _cached_verification(oracle, head, generation)
+        verification = _cached_verification(oracle, head, generation, candidate)
     if not verification and not reasons and (explicit or automatic):
-        verification = verify_tree(oracle, head, dirty)
+        ran_verifier = True
+        verification = verify_tree(oracle, head, dirty, candidate)
         if explicit and not dirty and verification["status"] == "FAILED":
             _verification_path(oracle, head, generation).unlink(missing_ok=True)
         if not verification["tree_stable"]:
             head, dirty = _head(oracle.repo), git_inventory(oracle.repo)
+            candidate = _candidate_digest(oracle.repo)
             changed = _changes(oracle, dirty)
+
+    if (not ran_verifier or not verification["tree_stable"]) and not _candidate_matches(
+        oracle.repo, head, dirty, candidate,
+    ):
+        raise ValueError("worktree changed during oracle reconciliation; retry on a settled candidate")
 
     if attempts:
         # Once reconciled, an attempt keeps its own observation. A later candidate
@@ -757,25 +837,23 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
             observation = history[-1]
             if verification:
                 observation["verification"] = verification
-                observation["failures"] = _observed_failures(result, evidence, verification, terminal_ok=terminal_ok)
+                if verification["tree_stable"]:
+                    observation["failures"] = _observed_failures(result, evidence, verification, terminal_ok=terminal_ok)
             if not reasons:
                 _write_record(path, {**last, "observation": observation}, immutable=False)
         if not verification and not explicit and dirty and old and (prior := old.get("verification")):
-            verification = prior
-            if prior["status"] == "VERIFIED":
-                verification = {
-                    **{key: value for key, value in prior.items() if key != "receipt"},
-                    "status": "PENDING_COMMIT", "head_sha": None, "commands": [],
-                }
+            if prior["head_sha"] is None and prior["tree_stable"] and prior.get("candidate_sha256") == candidate:
+                verification = prior
         if (completing and observed == "done" and not terminal_ok) or (
             not completing and not explicit and not verification and stage not in AUTHORING_STAGES
+            and (not dirty or not terminal_ok)
         ):
             return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}], None
 
     reasons = reasons or tree_reasons()
     if reasons:
         compared = [(attempt[0], row) for attempt, row in zip(attempts, history, strict=True)]
-        return verification, reasons, (head, dirty, compared, generation)
+        return verification, reasons, (head, dirty, candidate, compared, generation)
     return _save_verification(oracle, verification, generation) if verification else None, [], None
 
 
@@ -789,6 +867,9 @@ def run_reopen_cli(args):
     epoch = _active_epoch(oracle)
     path = args.stop_receipt.expanduser().absolute()
     stop, digest = _stop_artifact(oracle, path, epoch["generation"])
+    stopped_candidate = stop.get("candidate_sha256")
+    if not isinstance(stopped_candidate, str) or not re.fullmatch(r"[0-9a-f]{64}", stopped_candidate):
+        raise ValueError(f"premise-reopen artifact lacks a valid candidate digest: {path}")
     attempts = _dispatch_attempts(oracle, normalize_repo(str(oracle.repo)))
     current = attempts[_epoch_start(attempts, epoch):]
     if stop.get("compared_attempts") != [name for name, _, _ in current]:
@@ -817,9 +898,11 @@ def run_reopen_cli(args):
     if (
         dirty or head == stopped or not _is_ancestor(oracle.repo, stopped, head)
         or not _is_ancestor(oracle.repo, epoch["baseline_head"], head)
-        or _git(oracle.repo, "rev-parse", f"{head}^{{tree}}") == _git(oracle.repo, "rev-parse", f"{stopped}^{{tree}}")
+        or (candidate := _candidate_digest(oracle.repo)) == stopped_candidate
     ):
-        raise ValueError(f"oracle-reopen requires a clean commit with changed content descending from stopped HEAD {stopped}")
+        raise ValueError(
+            f"oracle-reopen requires a clean commit with changed content from the stopped candidate descending from HEAD {stopped}"
+        )
     changed = _changes(oracle, dirty)
     reasons = _tree_reasons(
         oracle, [], "fix", args.challenge_receipt, prior_implementation=False,
@@ -828,7 +911,7 @@ def run_reopen_cli(args):
     if reasons:
         print(json.dumps(refusal(reasons)), file=sys.stderr)
         return 3
-    if _head(oracle.repo) != head or git_inventory(oracle.repo):
+    if not _candidate_matches(oracle.repo, head, dirty, candidate):
         raise ValueError("worktree changed during oracle-reopen; commit and retry")
     generation = epoch["generation"] + 1
     audit = {
