@@ -14,7 +14,12 @@ from typing import Any, Sequence
 
 import yaml
 
-from ..io import path_entry_exists, remove_tree_readonly_safe, rename_with_retry
+from ..io import (
+    format_exception_with_notes,
+    path_entry_exists,
+    remove_tree_readonly_safe,
+    rename_with_retry,
+)
 from .compose_render import (
     CONDITION_RE,
     _block_map,
@@ -630,7 +635,7 @@ def _init_skill(
             except BaseException as err:
                 exc.add_note(
                     f"operation aborted cleanly, but failed to remove temporary staging "
-                    f"at {staging}: {err}"
+                    f"at {staging}: {format_exception_with_notes(err)}"
                 )
         raise
     if not cleanup_warnings:
@@ -639,7 +644,7 @@ def _init_skill(
         except FileNotFoundError:
             pass
         except OSError as err:
-            cleanup_warnings.append(f"{staging}: {err}")
+            cleanup_warnings.append(f"{staging}: {format_exception_with_notes(err)}")
         except BaseException as exc:
             exc.add_note(
                 f"promotion committed to {dest}, but post-promotion staging cleanup "
@@ -1066,7 +1071,7 @@ def discover_skills(
                         except BaseException as err:
                             exc.add_note(
                                 f"operation aborted cleanly, but failed to remove temporary staging "
-                                f"at {staging}: {err}"
+                                f"at {staging}: {format_exception_with_notes(err)}"
                             )
                     raise
                 if not cleanup_warnings:
@@ -1075,7 +1080,9 @@ def discover_skills(
                     except FileNotFoundError:
                         pass
                     except OSError as err:
-                        cleanup_warnings.append(f"{staging}: {err}")
+                        cleanup_warnings.append(
+                            f"{staging}: {format_exception_with_notes(err)}"
+                        )
                     except BaseException as exc:
                         exc.add_note(
                             f"promotion committed to {dest}, but post-promotion staging cleanup "

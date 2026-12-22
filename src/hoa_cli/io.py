@@ -170,6 +170,19 @@ def path_entry_exists(path: Path) -> bool:
     return True
 
 
+def format_exception_with_notes(err: BaseException) -> str:
+    """Format ``err`` with any attached ``__notes__`` so secondary diagnostics are not lost."""
+    text = str(err)
+    notes = [
+        str(note).strip()
+        for note in (getattr(err, "__notes__", None) or ())
+        if str(note).strip()
+    ]
+    if not notes:
+        return text
+    return "; ".join([text, *notes]) if text else "; ".join(notes)
+
+
 def remove_tree_readonly_safe(root: Path) -> None:
     """Recursively remove a private transaction-owned directory, resetting read-only bits.
 

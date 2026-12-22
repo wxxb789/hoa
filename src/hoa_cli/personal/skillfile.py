@@ -20,6 +20,7 @@ import yaml
 from ..io import (
     advisory_file_lock,
     atomic_write_bytes,
+    format_exception_with_notes,
     path_entry_exists,
     remove_tree_readonly_safe,
     rename_with_retry,
@@ -1180,7 +1181,7 @@ def rollback_snapshot(
             except BaseException as err:
                 exc.add_note(
                     f"rollback aborted before mutations, but failed to remove temporary staging "
-                    f"at {staging_root}: {err}"
+                    f"at {staging_root}: {format_exception_with_notes(err)}"
                 )
             raise
         restore_errors: list[str] = []
@@ -1226,7 +1227,7 @@ def rollback_snapshot(
             except BaseException as err:
                 exc.add_note(
                     f"rollback recovered cleanly, but failed to remove temporary staging "
-                    f"at {staging_root}: {err}"
+                    f"at {staging_root}: {format_exception_with_notes(err)}"
                 )
         raise
     cleanup_warnings: list[str] = []
@@ -1251,12 +1252,16 @@ def rollback_snapshot(
             except FileNotFoundError:
                 pass
             except OSError as err:
-                cleanup_warnings.append(f"{staging_root}: {err}")
+                cleanup_warnings.append(
+                    f"{staging_root}: {format_exception_with_notes(err)}"
+                )
         for snapshot_dir in retired:
             try:
                 shutil.rmtree(snapshot_dir)
             except OSError as err:
-                cleanup_warnings.append(f"{snapshot_dir}: {err}")
+                cleanup_warnings.append(
+                    f"{snapshot_dir}: {format_exception_with_notes(err)}"
+                )
     except BaseException as exc:
         exc.add_note(
             f"rollback committed to {skill_dir}, but post-rollback cleanup was interrupted; "

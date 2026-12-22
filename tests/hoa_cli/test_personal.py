@@ -3318,3 +3318,393 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
                 for p in leftover_root.rglob("*"):
                     if p.is_file():
                         os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify cleanup exception notes propagate through init, discover, and rollback reporting boundaries."""
+    import errno
+    import stat
+    import hoa_cli.personal.compose as compose
+    import hoa_cli.personal.skillfile as skillfile
+    from hoa_cli.io import format_exception_with_notes
+
+    # 1) Direct formatting behavior: ordinary error without notes stays clean; notes join verbatim.
+    plain_err = PermissionError(errno.EACCES, "plain unlink denied")
+    assert format_exception_with_notes(plain_err) == str(plain_err)
+    noted_err = PermissionError(errno.EACCES, "retry unlink denied")
+    noted_err.add_note("cleanup retry failed and could not restore read-only permissions on staged.txt: restore denied")
+    formatted = format_exception_with_notes(noted_err)
+    assert "retry unlink denied" in formatted
+    assert "could not restore read-only permissions" in formatted
+    assert "restore denied" in formatted
+
+    source = _source(tmp_path, "alpha-cap", "beta-cap", "gamma-cap", hidden=("gamma-cap",))
+    cap_dirs = {
+        cap: next((source / "skills").glob(f"*/{cap}"))
+        for cap in ("alpha-cap", "beta-cap", "gamma-cap")
+    }
+    for cap, cap_dir in cap_dirs.items():
+        assets = cap_dir / "assets"
+        assets.mkdir(parents=True, exist_ok=True)
+        ro = assets / f"ro-{cap}.txt"
+        ro.write_text(f"{cap}-readonly\n", encoding="utf-8")
+        os.chmod(ro, stat.S_IREAD)
+
+    def _make_noted_cleanup_error(staging: Path, *, with_note: bool) -> PermissionError:
+        err = PermissionError(errno.EACCES, "unlink retry denied")
+        if with_note:
+            err.add_note(
+                f"cleanup retry failed and could not restore read-only permissions on "
+                f"{staging / 'held.txt'}: restore chmod blocked"
+            )
+        return err
+
+    try:
+        # 2) Post-commit warning paths across init, discover, and rollback:
+        #    both noted (unlink + restore failure) and ordinary no-note errors.
+        for with_note in (True, False):
+            suffix = "noted" if with_note else "plain"
+
+            # 2a) init_skill post-commit staging cleanup warning
+            host_init = tmp_path / f"host-init-warn-{suffix}"
+            with monkeypatch.context() as mp:
+                def fail_init_cleanup(path: Path, *, _wn: bool = with_note) -> None:
+                    raise _make_noted_cleanup_error(path, with_note=_wn)
+
+                mp.setattr(compose, "remove_tree_readonly_safe", fail_init_cleanup)
+                report_init = P.init_skill(
+                    name="my-flow",
+                    dest=host_init,
+                    capabilities=["alpha-cap"],
+                    triggers=["ship release"],
+                    source=source,
+                )
+            warnings = report_init.get("cleanup_warnings") or []
+            assert len(warnings) == 1
+            assert "unlink retry denied" in warnings[0]
+            if with_note:
+                assert "could not restore read-only permissions" in warnings[0]
+                assert "restore chmod blocked" in warnings[0]
+            else:
+                assert "could not restore read-only permissions" not in warnings[0]
+
+            # 2b) discover_skills post-commit staging cleanup warning
+            host_disc = tmp_path / f"host-disc-warn-{suffix}"
+            host_disc.mkdir()
+            with monkeypatch.context() as mp:
+                def fail_disc_cleanup(path: Path, *, _wn: bool = with_note) -> None:
+                    raise _make_noted_cleanup_error(path, with_note=_wn)
+
+                mp.setattr(compose, "remove_tree_readonly_safe", fail_disc_cleanup)
+                report_disc = P.discover_skills(
+                    dest=host_disc, source=source, enable=["gamma-cap"]
+                )
+            warnings = report_disc.get("cleanup_warnings") or []
+            assert len(warnings) == 1
+            assert "unlink retry denied" in warnings[0]
+            if with_note:
+                assert "could not restore read-only permissions" in warnings[0]
+                assert "restore chmod blocked" in warnings[0]
+            else:
+                assert "could not restore read-only permissions" not in warnings[0]
+
+            # 2c) rollback_skill post-commit staging cleanup warning
+            host_rb = tmp_path / f"host-rb-warn-{suffix}"
+            P.init_skill(
+                name="my-flow",
+                dest=host_rb,
+                capabilities=["alpha-cap"],
+                triggers=["ship release"],
+                source=source,
+            )
+            _personal_json(
+                host_rb, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+            )
+            with monkeypatch.context() as mp:
+                def fail_rb_cleanup(path: Path, *, _wn: bool = with_note) -> None:
+                    raise _make_noted_cleanup_error(path, with_note=_wn)
+
+                mp.setattr(skillfile, "remove_tree_readonly_safe", fail_rb_cleanup)
+                report_rb = P.rollback_skill(name="my-flow", dest=host_rb)
+            warnings = report_rb.get("cleanup_warnings") or []
+            assert len(warnings) == 1
+            assert "unlink retry denied" in warnings[0]
+            if with_note:
+                assert "could not restore read-only permissions" in warnings[0]
+                assert "restore chmod blocked" in warnings[0]
+            else:
+                assert "could not restore read-only permissions" not in warnings[0]
+
+        # 3) Recovery-path exception note preservation across init, discover, and rollback
+        #    (both pre-mutation and post-mutation rollback abort) without masking the primary error.
+        # 3a) init_skill abort recovery
+        host_init_abort = tmp_path / "host-init-abort-noted"
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                compose,
+                "check_skills_root",
+                lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("forced init failure")),
+            )
+            mp.setattr(
+                compose,
+                "remove_tree_readonly_safe",
+                lambda p: (_ for _ in ()).throw(_make_noted_cleanup_error(p, with_note=True)),
+            )
+            with pytest.raises(RuntimeError, match="forced init failure") as exc_init:
+                P.init_skill(
+                    name="my-flow",
+                    dest=host_init_abort,
+                    capabilities=["alpha-cap"],
+                    triggers=["ship release"],
+                    source=source,
+                )
+        init_notes = "\n".join(getattr(exc_init.value, "__notes__", []))
+        assert "unlink retry denied" in init_notes
+        assert "restore chmod blocked" in init_notes
+
+        # 3b) discover_skills abort recovery
+        host_disc_abort = tmp_path / "host-disc-abort-noted"
+        host_disc_abort.mkdir()
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                compose,
+                "check_skills_root",
+                lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("forced discover failure")),
+            )
+            mp.setattr(
+                compose,
+                "remove_tree_readonly_safe",
+                lambda p: (_ for _ in ()).throw(_make_noted_cleanup_error(p, with_note=True)),
+            )
+            with pytest.raises(RuntimeError, match="forced discover failure") as exc_disc:
+                P.discover_skills(dest=host_disc_abort, source=source, enable=["gamma-cap"])
+        disc_notes = "\n".join(getattr(exc_disc.value, "__notes__", []))
+        assert "unlink retry denied" in disc_notes
+        assert "restore chmod blocked" in disc_notes
+
+        # 3c) rollback_skill pre-mutation abort recovery (before siblings_mutated)
+        host_rb_pre = tmp_path / "host-rb-pre-abort-noted"
+        P.init_skill(
+            name="my-flow",
+            dest=host_rb_pre,
+            capabilities=["alpha-cap"],
+            triggers=["ship release"],
+            source=source,
+        )
+        _personal_json(
+            host_rb_pre, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+        )
+        with monkeypatch.context() as mp:
+            real_mkdir = Path.mkdir
+
+            def fail_current_backup_mkdir(self: Path, *a: object, **kw: object) -> None:
+                if self.name == ".current" and self.parent.name.startswith(".hoa-rollback-"):
+                    raise OSError("forced pre-mutation rollback failure")
+                real_mkdir(self, *a, **kw)
+
+            mp.setattr(Path, "mkdir", fail_current_backup_mkdir)
+            mp.setattr(
+                skillfile,
+                "remove_tree_readonly_safe",
+                lambda p: (_ for _ in ()).throw(_make_noted_cleanup_error(p, with_note=True)),
+            )
+            with pytest.raises(
+                OSError, match="forced pre-mutation rollback failure"
+            ) as exc_rb_pre:
+                P.rollback_skill(name="my-flow", dest=host_rb_pre)
+        rb_pre_notes = "\n".join(getattr(exc_rb_pre.value, "__notes__", []))
+        assert "unlink retry denied" in rb_pre_notes
+        assert "restore chmod blocked" in rb_pre_notes
+
+        # 3d) rollback_skill post-mutation recovery (after siblings_mutated)
+        host_rb_post = tmp_path / "host-rb-post-abort-noted"
+        P.init_skill(
+            name="my-flow",
+            dest=host_rb_post,
+            capabilities=["alpha-cap"],
+            triggers=["ship release"],
+            source=source,
+        )
+        _personal_json(
+            host_rb_post, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+        )
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                skillfile,
+                "save_manifest",
+                lambda *a, **kw: (_ for _ in ()).throw(
+                    OSError("forced post-mutation rollback failure")
+                ),
+            )
+            mp.setattr(
+                skillfile,
+                "remove_tree_readonly_safe",
+                lambda p: (_ for _ in ()).throw(_make_noted_cleanup_error(p, with_note=True)),
+            )
+            with pytest.raises(
+                OSError, match="forced post-mutation rollback failure"
+            ) as exc_rb_post:
+                P.rollback_skill(name="my-flow", dest=host_rb_post)
+        rb_post_notes = "\n".join(getattr(exc_rb_post.value, "__notes__", []))
+        assert "unlink retry denied" in rb_post_notes
+        assert "restore chmod blocked" in rb_post_notes
+
+        # 4) End-to-end Windows test through real remove_tree_readonly_safe() (no helper stub):
+        #    inject real os.unlink + second os.chmod failure on a read-only staged file during
+        #    both a post-commit warning path (discover_skills) and a recovery path (init_skill),
+        #    proving both unlink and restoration diagnostics reach the caller intact.
+        if os.name == "nt":
+            host_e2e_warn = tmp_path / "host-e2e-warn"
+            host_e2e_warn.mkdir()
+            # Pre-install gamma-cap so discover_skills backs it up into staging/.previous,
+            # leaving its read-only ro-gamma.txt inside staging for post-promotion cleanup.
+            shutil.copytree(
+                cap_dirs["gamma-cap"],
+                host_e2e_warn / "gamma-cap",
+            )
+            os.chmod(
+                host_e2e_warn / "gamma-cap" / "assets" / "ro-gamma-cap.txt",
+                stat.S_IREAD,
+            )
+            real_unlink = os.unlink
+            real_chmod = os.chmod
+            e2e_chmod_calls = 0
+
+            def e2e_deny_unlink(path: object, *a: object, **kw: object) -> None:
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
+                    raise PermissionError(errno.EACCES, "e2e staged unlink locked")
+                real_unlink(path, *a, **kw)
+
+            def e2e_fail_restore_chmod(
+                path: object, mode: int, *a: object, **kw: object
+            ) -> None:
+                nonlocal e2e_chmod_calls
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
+                    e2e_chmod_calls += 1
+                    if e2e_chmod_calls == 2:
+                        raise PermissionError(errno.EACCES, "e2e restore chmod denied")
+                real_chmod(path, mode, *a, **kw)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(os, "unlink", e2e_deny_unlink)
+                mp.setattr(os, "chmod", e2e_fail_restore_chmod)
+                e2e_disc = P.discover_skills(
+                    dest=host_e2e_warn, source=source, enable=["gamma-cap"]
+                )
+            assert e2e_disc["ok"] is True
+            assert e2e_chmod_calls == 2
+            e2e_warnings = e2e_disc.get("cleanup_warnings") or []
+            assert len(e2e_warnings) == 1
+            assert "e2e staged unlink locked" in e2e_warnings[0]
+            assert "could not restore read-only permissions" in e2e_warnings[0]
+            assert "e2e restore chmod denied" in e2e_warnings[0]
+
+            # End-to-end recovery path via real remove_tree_readonly_safe() in init_skill:
+            host_e2e_rec = tmp_path / "host-e2e-rec"
+            rec_chmod_calls = 0
+
+            def e2e_rec_deny_unlink(path: object, *a: object, **kw: object) -> None:
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
+                    raise PermissionError(errno.EACCES, "e2e rec unlink locked")
+                real_unlink(path, *a, **kw)
+
+            def e2e_rec_fail_restore_chmod(
+                path: object, mode: int, *a: object, **kw: object
+            ) -> None:
+                nonlocal rec_chmod_calls
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
+                    rec_chmod_calls += 1
+                    if rec_chmod_calls == 2:
+                        raise PermissionError(errno.EACCES, "e2e rec restore chmod denied")
+                real_chmod(path, mode, *a, **kw)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    compose,
+                    "check_skills_root",
+                    lambda *a, **kw: (_ for _ in ()).throw(
+                        RuntimeError("forced e2e init abort")
+                    ),
+                )
+                mp.setattr(os, "unlink", e2e_rec_deny_unlink)
+                mp.setattr(os, "chmod", e2e_rec_fail_restore_chmod)
+                with pytest.raises(
+                    RuntimeError, match="forced e2e init abort"
+                ) as exc_e2e_rec:
+                    P.init_skill(
+                        name="my-flow",
+                        dest=host_e2e_rec,
+                        capabilities=["alpha-cap"],
+                        triggers=["ship release"],
+                        source=source,
+                    )
+            assert rec_chmod_calls == 2
+            e2e_rec_notes = "\n".join(getattr(exc_e2e_rec.value, "__notes__", []))
+            assert "e2e rec unlink locked" in e2e_rec_notes
+            assert "could not restore read-only permissions" in e2e_rec_notes
+            assert "e2e rec restore chmod denied" in e2e_rec_notes
+
+            # End-to-end rollback paths via real remove_tree_readonly_safe() (warning & recovery):
+            host_e2e_rb_warn = tmp_path / "host-e2e-rb-warn"
+            P.init_skill(
+                name="my-flow",
+                dest=host_e2e_rb_warn,
+                capabilities=["alpha-cap"],
+                triggers=["ship release"],
+                source=source,
+            )
+            _personal_json(
+                host_e2e_rb_warn,
+                "update",
+                "--apply",
+                "--add-capability",
+                "beta-cap",
+                "--source",
+                source,
+            )
+            os.chmod(
+                host_e2e_rb_warn / "beta-cap" / "assets" / "ro-beta-cap.txt",
+                stat.S_IREAD,
+            )
+            rb_warn_chmod = 0
+
+            def e2e_rb_warn_unlink(path: object, *a: object, **kw: object) -> None:
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-beta-cap.txt") and ".hoa-rollback-" in p_str:
+                    raise PermissionError(errno.EACCES, "e2e rb warn unlink locked")
+                real_unlink(path, *a, **kw)
+
+            def e2e_rb_warn_chmod(
+                path: object, mode: int, *a: object, **kw: object
+            ) -> None:
+                nonlocal rb_warn_chmod
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-beta-cap.txt") and ".hoa-rollback-" in p_str:
+                    rb_warn_chmod += 1
+                    if rb_warn_chmod == 2:
+                        raise PermissionError(errno.EACCES, "e2e rb warn restore denied")
+                real_chmod(path, mode, *a, **kw)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(os, "unlink", e2e_rb_warn_unlink)
+                mp.setattr(os, "chmod", e2e_rb_warn_chmod)
+                e2e_rb = P.rollback_skill(name="my-flow", dest=host_e2e_rb_warn)
+            assert rb_warn_chmod == 2
+            rb_warnings = e2e_rb.get("cleanup_warnings") or []
+            assert len(rb_warnings) == 1
+            assert "e2e rb warn unlink locked" in rb_warnings[0]
+            assert "could not restore read-only permissions" in rb_warnings[0]
+            assert "e2e rb warn restore denied" in rb_warnings[0]
+    finally:
+        for p in tmp_path.rglob("*"):
+            if p.is_file():
+                try:
+                    os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
