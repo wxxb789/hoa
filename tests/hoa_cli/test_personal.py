@@ -2591,3 +2591,19 @@ def test_commit_first_file_lock_cleans_snapshot_so_retry_succeeds_after_unlock(
     locked = False
     result = P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
     assert result["applied"] is True
+
+    # Symmetric rollback case: first-file lock during rollback must not leave `.hoa-rollback-*`
+    # behind when the file was never altered, and retrying after unlock must succeed cleanly.
+    before_rb_bytes = skill_md.read_bytes()
+    before_rb_manifest = _manifest(host).read_bytes()
+    locked = True
+    with pytest.raises(PermissionError, match="WinError 5"):
+        P.rollback_skill(name="my-flow", dest=host)
+    assert skill_md.read_bytes() == before_rb_bytes
+    assert _manifest(host).read_bytes() == before_rb_manifest
+    assert not list(host.glob(".hoa-rollback-*"))
+
+    locked = False
+    rb_result = P.rollback_skill(name="my-flow", dest=host)
+    assert rb_result["ok"] is True
+    assert not list(host.glob(".hoa-rollback-*"))

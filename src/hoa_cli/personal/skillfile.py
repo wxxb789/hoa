@@ -1151,7 +1151,12 @@ def rollback_snapshot(
         restore_errors: list[str] = []
         if manifest_mutated:
             try:
-                atomic_write_bytes(m_path, original_manifest_bytes)
+                try:
+                    unchanged = m_path.read_bytes() == original_manifest_bytes
+                except FileNotFoundError:
+                    unchanged = False
+                if not unchanged:
+                    atomic_write_bytes(m_path, original_manifest_bytes)
             except BaseException as err:
                 restore_errors.append(f"manifest: {err}")
         for sibling in reversed(siblings):
@@ -1169,7 +1174,9 @@ def rollback_snapshot(
                 restore_errors.append(f"sibling {sibling.name}: {err}")
         if files_mutated:
             try:
-                _restore_files(skill_dir, {rel: current[rel] for rel in changed})
+                _restore_files_if_changed(
+                    skill_dir, {rel: current[rel] for rel in changed}
+                )
             except BaseException as err:
                 restore_errors.append(f"files: {err}")
         if restore_errors:
