@@ -100,17 +100,25 @@ def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
 def test_linked_worktree_shares_repo_identity_and_oracle_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    import os
     import subprocess
 
     monkeypatch.syspath_prepend(str(SCRIPTS))
     repo_identity = importlib.import_module("repo_identity")
     rules = importlib.import_module("nonconvergence")
+    for key in list(os.environ):
+        if key.startswith(("GIT_", "GDD_", "XDG_")):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
     main_repo = tmp_path / "primary-repo"
     main_repo.mkdir()
     subprocess.run(
-        ["git", "-C", str(main_repo), "init", "-q", "-b", "main"], check=True
+        ["git", "-C", str(main_repo), "init", "-q", "-b", "main", "--template="],
+        check=True,
     )
     subprocess.run(
         ["git", "-C", str(main_repo), "config", "user.name", "t"], check=True
@@ -163,14 +171,16 @@ def test_finding_family_and_aggregate_gate_nonconvergence_semantics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rules = _load_nonconvergence(monkeypatch)
+    assert rules._strip_line_col("src/a.py:10:5") == "src/a.py"
+    assert rules._strip_line_col(r"C:\repo\a.py") == r"C:\repo\a.py"
+    assert rules._strip_line_col(r"C:\repo\a.py:42") == r"C:\repo\a.py"
     r1 = {
         "verdict": "MUST_FIX",
         "findings": [
             {
                 "id": "R1",
                 "severity": "P1",
-                "defect_class": "implementation_defect",
-                "location": "src/a.py:10",
+                "location": "src/a.py:10:5",
                 "claim": "null deref on empty payload",
                 "fix": "guard",
             },
@@ -184,8 +194,7 @@ def test_finding_family_and_aggregate_gate_nonconvergence_semantics(
             {
                 "id": "R9",
                 "severity": "P2",
-                "defect_class": "implementation_defect",
-                "location": "src/a.py:42",
+                "location": "src/a.py:42:9",
                 "claim": "null deref on empty payload",
                 "fix": "guard",
             },
@@ -199,7 +208,6 @@ def test_finding_family_and_aggregate_gate_nonconvergence_semantics(
             {
                 "id": "R2",
                 "severity": "P1",
-                "defect_class": "missing_contract",
                 "location": "src/b.py:5",
                 "claim": "missing timeout option",
                 "fix": "add",
@@ -228,6 +236,48 @@ def test_finding_family_and_aggregate_gate_nonconvergence_semantics(
                 {"stage": "review", "failures": f1},
                 {"stage": "fix", "failures": []},
                 {"stage": "review", "failures": f2_distinct},
+            ]
+        )
+    )
+    # Non-aggregate failing gates (e.g. mypy error) are retained even when findings exist,
+    # while aggregate counts are suppressed when gate-evidence.json already supplies specific failures.
+    r_mypy = {
+        "verdict": "MUST_FIX",
+        "findings": [
+            {
+                "id": "R1",
+                "severity": "P2",
+                "location": "src/x.py:1",
+                "claim": "style note",
+                "fix": "fix",
+            },
+        ],
+        "gates": [
+            {
+                "command": "mypy src/api.py",
+                "exit_code": 1,
+                "counts": "incompatible return type",
+            }
+        ],
+    }
+    f_mypy = rules._observed_failures(r_mypy, {}, None, terminal_ok=True)
+    assert ("result:gate", "mypy src/api.py", "1", "incompatible return type") in f_mypy
+    ev_a = {"failures": [{"gate": "pytest", "path": "a.py", "signature": "err-a"}]}
+    ev_b = {"failures": [{"gate": "pytest", "path": "b.py", "signature": "err-b"}]}
+    g_only = {
+        "verdict": "MUST_FIX",
+        "findings": [],
+        "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed"}],
+    }
+    fa = rules._observed_failures(g_only, ev_a, None, terminal_ok=True)
+    fb = rules._observed_failures(g_only, ev_b, None, terminal_ok=True)
+    assert not any(
+        r["code"] == "repeated_failure"
+        for r in rules.stop_reasons(
+            [
+                {"stage": "review", "failures": fa},
+                {"stage": "fix", "failures": []},
+                {"stage": "review", "failures": fb},
             ]
         )
     )

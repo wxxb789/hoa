@@ -168,14 +168,32 @@ def _segment(name):
     return name
 
 
-def _oracle_path(repo, goal, *, require_safe=True):
-    canonical = repo_common_root(repo)
-    key = _sha(os.fsencode(os.path.normcase(canonical)))
+def _oracle_path_for_key(key, repo, goal, *, require_safe=True):
     state = Path(state_file()).expanduser().resolve().parent
     folder = (state / key / "oracles").resolve()
     path = folder / f"{_segment(goal)}.json"
     if require_safe and (not folder.is_relative_to(state) or path.resolve().is_relative_to(repo) or path.is_symlink()):
         raise ValueError(f"oracle state must be outside the worktree and not a symlink: {path}")
+    return path
+
+
+def _oracle_path(repo, goal, *, require_safe=True):
+    canonical = repo_common_root(repo)
+    key = _sha(os.fsencode(os.path.normcase(canonical)))
+    path = _oracle_path_for_key(key, repo, goal, require_safe=require_safe)
+    if not path.exists() and not path.is_symlink():
+        # Preserve legacy worktree-path keyed oracles created before linked-worktree unification
+        # so an upgrade never silently drops active constraints or resets convergence history.
+        legacy_key = _sha(os.fsencode(os.path.normcase(os.path.realpath(str(repo)))))
+        if legacy_key != key:
+            legacy_path = _oracle_path_for_key(legacy_key, repo, goal, require_safe=require_safe)
+            if (
+                legacy_path.exists()
+                or legacy_path.is_symlink()
+                or legacy_path.with_suffix(".runs").exists()
+                or legacy_path.with_suffix(".runs").is_symlink()
+            ):
+                return legacy_path
     return path
 
 
@@ -300,6 +318,23 @@ def load_oracle(repo, goal):
     commands = (("oracle", tuple(_argv(data.get("verifier")))),) + tuple(
         ("invariant", tuple(_argv(argv))) for argv in data["invariant_commands"]
     )
+    # Reject cross-worktree execution if any frozen argv token hard-codes the original checkout
+    # path (e.g. `python /wt-a/oracle.py`), which would silently verify worktree A from worktree B.
+    if isinstance(recorded_repo, str) and recorded_repo:
+        recorded_real = os.path.normcase(os.path.realpath(recorded_repo))
+        current_real = os.path.normcase(os.path.realpath(str(repo)))
+        if recorded_real != current_real:
+            for _, argv in commands:
+                for token in argv:
+                    norm_tok = os.path.normcase(os.path.realpath(token)) if os.path.isabs(token) else ""
+                    if norm_tok and (
+                        norm_tok == recorded_real
+                        or norm_tok.startswith(recorded_real + os.sep)
+                    ):
+                        raise ValueError(
+                            f"frozen oracle command binds absolute path inside original checkout "
+                            f"{recorded_repo!r} ({token!r}); use repo-relative paths to verify across worktrees"
+                        )
     return Oracle(
         repo, goal, path, _sha(raw), base, targets, invariants, commands,
         _scope(data.get("scope")), _scope(data.get("out_of_scope")),
@@ -729,13 +764,20 @@ def _normalize_diagnostic(text):
     return TIMING.sub(lambda match: f"{match[1].rstrip()} <time>", " ".join(text.split()))
 
 
+def _strip_line_col(location):
+    """Strip trailing `:line` or `:line:col` while preserving Windows drive prefixes."""
+    text = location.strip()
+    return re.sub(r":\d+(?::\d+)?$", "", text).strip()
+
+
 def _finding_family(row):
     """Stable finding identity across shifted line numbers, renumbered IDs, or relabeled severities."""
-    location = row["location"].strip()
-    path = location.rsplit(":", 1)[0].strip() if ":" in location else location
-    defect_class = (row.get("defect_class") or "").strip()
+    path = _strip_line_col(row["location"])
     claim = _normalize_diagnostic(row["claim"])
-    return ("result:finding", path, defect_class, claim)
+    return ("result:finding", path, claim)
+
+
+_AGGREGATE_COUNT_RE = re.compile(r"(?i)^\s*\d+\s+(?:failed|passed|errors?|skipped)\b")
 
 
 def _observed_failures(result, evidence, verification, *, terminal_ok):
@@ -743,15 +785,16 @@ def _observed_failures(result, evidence, verification, *, terminal_ok):
     gates = result.get("gates", [])
     findings = result.get("findings", [])
     failures.update(_finding_family(row) for row in findings)
-    # Only include aggregate gate summaries when findings do not already pin distinct defects;
-    # prevents identical aggregate counts (e.g. "1 failed") from false-triggering repeated_failure
-    # when round 2 fixed bug A and uncovered unrelated bug B.
-    if not findings:
-        failures.update(
-            ("result:gate", row["command"].strip(), str(row["exit_code"]),
-             _normalize_diagnostic(row["counts"] or ""))
-            for row in gates if row["exit_code"] != 0
-        )
+    # Only drop aggregate-count-only gate summaries when finer-grained findings or gate evidence
+    # already pin the specific defects; always retain non-aggregate failing gates (e.g. mypy).
+    has_specific = bool(findings) or bool(evidence and evidence.get("failures"))
+    for row in gates:
+        if row["exit_code"] == 0:
+            continue
+        counts = _normalize_diagnostic(row["counts"] or "")
+        if has_specific and _AGGREGATE_COUNT_RE.match(counts):
+            continue
+        failures.add(("result:gate", row["command"].strip(), str(row["exit_code"]), counts))
     if evidence:
         failures.update((entry["gate"], entry["path"], entry["signature"]) for entry in evidence["failures"])
     if verification:
@@ -792,7 +835,15 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
     """Observe dispatch lineage and select one verification for the current worktree."""
     head = _head(oracle.repo)
     if target_head is not None and target_head != head:
-        return None, [{"code": "oracle_head_mismatch", "target_head": target_head, "worktree_head": head}], None
+        drift_reasons = [
+            {"code": "frozen_oracle_drift" if kind == "verifier" else "frozen_invariant_drift", "paths": paths}
+            for kind, paths in _drift(oracle).items()
+        ]
+        return (
+            None,
+            [*drift_reasons, {"code": "oracle_head_mismatch", "target_head": target_head, "worktree_head": head}],
+            None,
+        )
     epoch = _active_epoch(oracle)
     generation = epoch["generation"]
     if not _is_ancestor(oracle.repo, epoch["baseline_head"], head):

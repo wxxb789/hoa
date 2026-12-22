@@ -56,5 +56,7 @@ implement against), an archived contract, or a header declaring `Provisional` / 
 unattributable — and refuses `simplify` / `apply` / `review` / `fix` when `base == head`, because the
 range to read is empty.
 
-`--force` overrides all of it for a case you can defend out loud. `GDD_DISPATCH_GUARDS=off` exists for
-harness fixtures only.
+`--force` overrides advisory preflight checks (dirty worktree, non-ready state, 8–24h band
+justification) for a case you can defend out loud, but **never** bypasses the hard 24h full-cycle
+cap, unparseable `Cycle Budget` headers, or `OVER_24H_REPLAN` when active cycle timing is enabled.
+`GDD_DISPATCH_GUARDS=off` exists for harness fixtures only.

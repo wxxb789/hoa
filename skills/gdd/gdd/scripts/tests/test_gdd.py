@@ -985,9 +985,13 @@ class LastRunAttributionTests(GddCase):
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("24h 30m"), 24.5)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("24h30m"), 24.5)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("(36h)"), 36.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("4h + (24h review/CI)"), 28.0)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("12h - 1d 4h"), 28.0)
         self.assertEqual(gdd_stage.parse_cycle_budget_hours("90m"), 1.5)
         self.assertIsNone(gdd_stage.parse_cycle_budget_hours("unbounded"))
+        self.assertFalse(gdd_stage.cycle_budget_justified("16h (not justified)"))
+        self.assertFalse(gdd_stage.cycle_budget_justified("16h (reason:)"))
+        self.assertTrue(gdd_stage.cycle_budget_justified("8h (justified: migration seam)"))
 
         oversized = os.path.join(self.repo, "docs", "goals", "0099-oversized.md")
         write(oversized, "# Goal 0099\nStatus: ready\nCycle Budget: 36h\n")
@@ -1016,7 +1020,7 @@ class LastRunAttributionTests(GddCase):
         self.assertIn("unparseable Cycle Budget", res_m.stderr)
 
         unjustified = os.path.join(self.repo, "docs", "goals", "0094-band.md")
-        write(unjustified, "# Goal 0094\nStatus: ready\nCycle Budget: 16h\n")
+        write(unjustified, "# Goal 0094\nStatus: ready\nCycle Budget: 8h\n")
         commit(self.repo, self.env, "add unjustified 8-24h goal")
         res_u = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0094", "--stage", "implement", "--dry-run")
         self.assertEqual(res_u.returncode, 3)
@@ -1075,16 +1079,31 @@ class LastRunAttributionTests(GddCase):
         self.assertIn("OVER_24H_REPLAN", shown2.stdout)
 
         # Active >= 24h blocks further retries when GDD_CYCLE_TIMING=1 (even with --force).
-        env_timed = {**self.env, "GDD_CYCLE_TIMING": "1"}
+        old_env = self.env
         g0092 = os.path.join(self.repo, "docs", "goals", "0092-replan.md")
         write(g0092, "# Goal 0092\nStatus: ready\nCycle Budget: 2-4h\n")
         commit(self.repo, self.env, "add goal 0092")
-        replan_res = subprocess.run(
-            [sys.executable, GDD, "stage", "--repo", self.repo, "--goal", "0092", "--stage", "implement", "--dry-run", "--force"],
-            env=env_timed, capture_output=True, text=True, check=False,
-        )
-        self.assertEqual(replan_res.returncode, 3)
-        self.assertIn("OVER_24H_REPLAN", replan_res.stderr)
+        try:
+            self.env = {**old_env, "GDD_CYCLE_TIMING": "1"}
+            replan_res = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0092", "--stage", "implement", "--dry-run", "--force")
+            self.assertEqual(replan_res.returncode, 3)
+            self.assertIn("OVER_24H_REPLAN", replan_res.stderr)
+            # User config `[gdd] cycle_timing = true` enables timing; env GDD_CYCLE_TIMING=0 overrides it off.
+            cfg_dir = os.path.join(self.env["XDG_CONFIG_HOME"], "hoa")
+            os.makedirs(cfg_dir, exist_ok=True)
+            cfg_path = os.path.join(cfg_dir, "skills.toml")
+            write(cfg_path, "[gdd]\ncycle_timing = true\n")
+            self.env = {k: v for k, v in old_env.items() if k != "GDD_CYCLE_TIMING"}
+            cfg_on = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger)
+            self.assertEqual(cfg_on.returncode, 0, cfg_on.stderr)
+            self.assertIn("cycle_timing:", cfg_on.stdout)
+            self.env = {**self.env, "GDD_CYCLE_TIMING": "0"}
+            env_off = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger)
+            self.assertEqual(env_off.returncode, 0, env_off.stderr)
+            self.assertNotIn("cycle_timing:", env_off.stdout)
+            os.remove(cfg_path)
+        finally:
+            self.env = old_env
 
         # Without --repo, cycle timing scopes strictly to the resolved repo (never mixes another repo's timestamps).
         with open(ledger, "a", encoding="utf-8", newline="\n") as handle:

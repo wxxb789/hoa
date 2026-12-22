@@ -574,7 +574,7 @@ def test_shrinking_review_evidence_allows_next_fix(workflow, launcher, convergen
     assert (first["open_after"], fix["open_before"], fix["open_after"], second["open_after"]) == (2, 2, None, 1)
     assert (first["net_loc"], second["net_loc"]) == (4, 1)
     assert second["failures"] == [
-        ["result:finding", "app.txt", "", "reader cap 23 failed in <time>"],
+        ["result:finding", "app.txt", "reader cap 23 failed in <time>"],
     ]
     receipt_path, = attempts.glob(f"verify-{head}-*.json")
     receipt = json.loads(receipt_path.read_bytes())
@@ -625,8 +625,8 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     signal = premise_record(refused, oracle)
     assert head in Path(outputs(refused.stderr)[0]["receipt"]).name
     repeated = [
-        ["result:finding", "app.txt", "", "reader cap 17 failed in <time>"],
-        ["result:finding", "details.txt", "", "wrong defaults"],
+        ["result:finding", "app.txt", "reader cap 17 failed in <time>"],
+        ["result:finding", "details.txt", "wrong defaults"],
     ]
     assert len(signal.pop("candidate_sha256")) == 64
     assert signal == {
@@ -654,7 +654,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
              "open_before": 2, "open_after": None, "net_loc": 1},
             {"attempt": reinspected.name, "stage": "review", "failures": [
                 repeated[0],
-                ["result:finding", "details.txt", "", "unrelated boundary check"],
+                ["result:finding", "details.txt", "unrelated boundary check"],
                 repeated[1],
             ], "open_before": None, "open_after": 5, "net_loc": 1},
         ],

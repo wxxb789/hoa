@@ -348,22 +348,26 @@ def goal_sizing_header(goal_file):
 def parse_cycle_budget_hours(text):
     """Parse a cycle-budget value (e.g. '2-4h', '1d 8h', '24h 30m', '1.5d') into predicted max hours.
 
-    Ignores parenthetical policy notes like `(max 24h full cycle)` when a primary budget precedes
-    them, while still parsing parenthesized budgets such as `(36h)` when nothing precedes them.
+    Ignores only explicit parenthetical policy notes like `(max 24h full cycle)` or `(justified: ...)`
+    so real parenthesized durations such as `(36h)` or `4h + (24h review/CI)` are still summed.
     Compound multi-unit durations — spaced (`1d 8h`, `24h 30m`) or compact (`1d8h`, `24h30m`) —
     sum their components; ranges (`2-4h`, `1d-1d 8h`) evaluate the upper bound.
     """
     if not isinstance(text, str) or not text.strip():
         return None
     raw = text.strip()
-    stripped = re.sub(r"\([^)]*\)", " ", raw).strip()
-    if stripped and _CYCLE_SPAN_RE.search(stripped):
-        primary = stripped
-    else:
-        # Keep parenthesized durations unless they are explicit policy ceiling notes like `(max 24h)`
-        parens = re.findall(r"\(([^)]*)\)", raw)
-        usable = [p.strip() for p in parens if p.strip() and not _CYCLE_POLICY_NOTE_RE.search(p)]
-        primary = " ".join(part for part in [stripped, *usable] if part).strip()
+
+    def _replace_paren(match):
+        inner = match.group(1).strip()
+        if not inner:
+            return " "
+        if _CYCLE_POLICY_NOTE_RE.search(inner) or re.search(
+            r"(?i)\b(?:justif(?:ied|ication)|because|reason)\b", inner
+        ):
+            return " "
+        return f" {inner} "
+
+    primary = re.sub(r"\(([^)]*)\)", _replace_paren, raw).strip()
     if not primary:
         return None
     unit_hours = {"m": 1.0 / 60.0, "h": 1.0, "d": 24.0}
@@ -410,10 +414,19 @@ def goal_cycle_budget_spec(goal_file):
 
 
 def cycle_budget_justified(raw_value):
-    """True when an 8–24h cycle budget header carries an explicit justification note."""
+    """True when an 8–24h cycle budget header carries an explicit non-empty, non-negated justification."""
     if not isinstance(raw_value, str):
         return False
-    return bool(re.search(r"(?i)\b(?:justif(?:ied|ication)|because|reason)\b", raw_value))
+    if re.search(r"(?i)\b(?:unjustified|not\s+justified|no\s+justification)\b", raw_value):
+        return False
+    match = re.search(
+        r"(?i)\b(?:justified|justification|reason)\s*:\s*([^;)\n]+)|\bbecause\s+([^;)\n]+)",
+        raw_value,
+    )
+    if not match:
+        return False
+    explanation = (match.group(1) or match.group(2) or "").strip(" .,-–—")
+    return bool(re.search(r"[A-Za-z0-9]{2,}", explanation))
 
 
 def goal_cycle_budget_hours(goal_file):
@@ -486,7 +499,7 @@ def dispatch_problems(
             )
         elif (
             cycle_budget_hours is not None
-            and JUSTIFIED_CYCLE_BAND_MIN_HOURS < cycle_budget_hours <= MAX_FULL_CYCLE_HOURS
+            and JUSTIFIED_CYCLE_BAND_MIN_HOURS <= cycle_budget_hours <= MAX_FULL_CYCLE_HOURS
             and cycle_budget_raw is not None
             and not cycle_budget_justified(cycle_budget_raw)
         ):
