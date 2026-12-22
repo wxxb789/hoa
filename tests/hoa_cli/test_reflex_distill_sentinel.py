@@ -227,47 +227,118 @@ def test_retrieve_cli_exclusions_override_manual_selection(workflow_skills, caps
         assert result["reason"] == "negated"
 
 
-@pytest.mark.parametrize("corrupt", [False, True], ids=["missing", "corrupt"])
+@pytest.fixture(params=["missing", "corrupt"])
+def broken_prefs_store(tmp_path, request):
+    store = tmp_path / "prefs.json"
+    if request.param == "corrupt":
+        store.write_text("{", encoding="utf-8")
+    return store
+
+
 @pytest.mark.parametrize(
-    ("query", "options", "reason"),
+    ("options", "reason"),
     [
-        ("Use gdd.", ("--explicit-skill", "gdd"), "explicit_skill"),
-        ("Use gdd; skip sentinel.", ("--explicit-skill", "gdd"), "explicit_skill"),
-        ("Use gdd.", ("--explicit-skill", "gdd", "--exclude-skill", "gdd"), "negated"),
-        ("Do not use gdd.", ("--explicit-skill", "gdd"), "negated"),
-        ("Do not use gdd.", (), "negated"),
-        ("Run the next goal; do not use gdd.", (), "negated"),
-        (
-            "Use gdd or do not use gdd.",
-            ("--explicit-skill", "gdd"),
-            "ambiguous_negation_scope",
-        ),
-        ("Use gdd or do not use gdd.", (), "ambiguous_negation_scope"),
-        ("Avoid unknown; use gdd or do not use gdd.", (), "ambiguous_negation_scope"),
-        ("Unknown cue, do not use gdd.", (), "ambiguous_negation_scope"),
+        ((), "explicit_skill"),
+        (("--exclude-skill", "writer"), "negated"),
     ],
 )
-def test_retrieve_ignores_unused_preference_store(
-    workflow_skills, capsys, tmp_path, corrupt, query, options, reason
+def test_retrieve_skips_store_for_immediate_explicit_decisions(
+    capsys, tmp_path, broken_prefs_store, options, reason
 ):
-    store = tmp_path / "prefs.json"
-    if corrupt:
-        store.write_text("{", encoding="utf-8")
+    _skill(tmp_path, "writer", "Draft release announcements")
     result = _run(
         capsys,
         "retrieve",
         "--skills-dir",
-        workflow_skills,
+        tmp_path,
         "--query",
-        query,
+        "Use writer",
+        "--explicit-skill",
+        "writer",
         "--prefs-store",
-        store,
+        broken_prefs_store,
         *options,
     )
     assert result["reason"] == reason
     assert result["selected"] == (
-        [{"kind": "skill", "id": "gdd"}] if reason == "explicit_skill" else []
+        [{"kind": "skill", "id": "writer"}] if reason == "explicit_skill" else []
     )
+
+
+@pytest.mark.parametrize(
+    ("query", "explicit"),
+    [
+        ("Use gdd.", None),
+        ("Do not use it.", None),
+        ("Do not use gdd.", None),
+        ("Avoid unknown; use gdd or do not use gdd.", None),
+        ("Use gdd; skip sentinel.", "gdd"),
+    ],
+)
+def test_retrieve_reports_unreadable_store_before_parsing_negation(
+    workflow_skills, broken_prefs_store, query, explicit
+):
+    with pytest.raises(ValueError, match=r"prefs_store .*prefs\.json"):
+        retrieve(
+            query=query,
+            skills_dir=workflow_skills,
+            prefs_store=broken_prefs_store,
+            explicit_skill=explicit,
+        )
+
+
+def test_retrieve_uses_legacy_cues_to_disambiguate_explicit_negation(capsys, tmp_path):
+    _skill(tmp_path, "alpha", "Review project milestones")
+    _skill(tmp_path, "writer", "Draft release announcements")
+    store = _json(
+        tmp_path / "prefs.json",
+        {
+            "preferences": [
+                {"id": "draft", "text": "Draft an outline", "terms": ["run writer"]}
+            ]
+        },
+    )
+    args = (
+        "retrieve",
+        "--skills-dir",
+        tmp_path,
+        "--explicit-skill",
+        "writer",
+        "--query",
+        "Skip alpha and run writer",
+    )
+    assert _run(capsys, *args)["reason"] == "explicit_skill"
+    result = _run(capsys, *args, "--prefs-store", store)
+    assert result["reason"] == "ambiguous_negation_scope"
+    assert result["selected"] == []
+
+
+@pytest.mark.parametrize(
+    "exclude_skills", [(), ("writer",)], ids=["selected", "excluded"]
+)
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("repo", " "),
+        ("path", " "),
+        ("stack", " "),
+        ("workflow", " "),
+        ("stack", 42),
+        ("path", "src/../other"),
+    ],
+)
+def test_retrieve_validates_selectors_before_explicit_decisions(
+    tmp_path, exclude_skills, field, value
+):
+    _skill(tmp_path, "writer", "Draft release announcements")
+    with pytest.raises(ValueError, match=rf"request scope: {field}\b"):
+        retrieve(
+            query="Use writer",
+            skills_dir=tmp_path,
+            explicit_skill="writer",
+            exclude_skills=exclude_skills,
+            **{field: value},
+        )
 
 
 @pytest.mark.parametrize(

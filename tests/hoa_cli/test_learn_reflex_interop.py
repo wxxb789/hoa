@@ -420,6 +420,13 @@ def test_learn_scope_does_not_trim_selector_values(capsys, tmp_path):
             id="posix-relative",
         ),
         pytest.param(
+            "./C:src",
+            ("./C:src", "./C:src/task.py"),
+            ("C:src/task.py",),
+            "./C:src/../C:src/task.py",
+            id="posix-drive-prefix",
+        ),
+        pytest.param(
             "C:/work/repo/src",
             (r"C:\work\repo\src", r"C:\work\repo\src\pkg"),
             (

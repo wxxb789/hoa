@@ -44,6 +44,7 @@ _FEEDBACK = {
 _FEEDBACK_DECISIONS = frozenset(_FEEDBACK.values())
 _EXPIRABLE = {"proposed", "deferred", "active"}
 _Path = PurePosixPath | PureWindowsPath
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
 def _text(value: object, label: str) -> str:
@@ -55,9 +56,7 @@ def _text(value: object, label: str) -> str:
 def _path(value: str) -> _Path:
     value = value.replace("\\", "/")
     path = (
-        PureWindowsPath(value)
-        if re.match(r"^[A-Za-z]:", value)
-        else PurePosixPath(value)
+        PureWindowsPath(value) if _DRIVE_PREFIX.match(value) else PurePosixPath(value)
     )
     if ".." in path.parts:
         raise ValueError("path must not contain '..' components")
@@ -97,9 +96,15 @@ class Context:
         )
 
     def labels(self) -> dict[str, str | None]:
+        path = None
+        if self.path is not None:
+            path = self.path.as_posix()
+            if isinstance(self.path, PurePosixPath) and _DRIVE_PREFIX.match(path):
+                # Keep the normalized path from being parsed as Windows on replay.
+                path = f"./{path}"
         return {
             "repo": self.repo,
-            "path": self.path.as_posix() if self.path is not None else None,
+            "path": path,
             "stack": self.stack,
             "workflow": self.workflow,
         }
