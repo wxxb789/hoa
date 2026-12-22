@@ -759,7 +759,10 @@ def commit_skill_change(
         parent = parent.parent
     changed = {rel: data for rel, data in candidate.items() if data != original[rel]}
     m_path = manifest_path(skill_dir)
-    original_manifest_bytes = m_path.read_bytes() if m_path.is_file() else None
+    try:
+        original_manifest_bytes: bytes | None = m_path.read_bytes()
+    except FileNotFoundError:
+        original_manifest_bytes = None
     snapshot_owned = False
     siblings_mutated = False
     files_mutated = False

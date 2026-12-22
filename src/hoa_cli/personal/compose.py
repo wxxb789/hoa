@@ -301,6 +301,7 @@ def _promote_packages(
     staging: Path,
     *,
     expected_digests: dict[Path, str | None] | None = None,
+    recovery_state: dict[str, bool] | None = None,
 ) -> list[str]:
     if not staged:
         return []
@@ -380,6 +381,8 @@ def _promote_packages(
             except OSError:
                 pass
         if restore_errors:
+            if recovery_state is not None:
+                recovery_state["incomplete"] = True
             exc.add_note(
                 f"promotion recovery incomplete; preserved staging at {staging} "
                 f"({'; '.join(restore_errors)})"
@@ -537,6 +540,7 @@ def _init_skill(
     staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
     promoted = False
     safe_to_cleanup = False
+    recovery_state = {"incomplete": False}
     cleanup_warnings: list[str] = []
     try:
         expected_digests: dict[Path, str | None] = {}
@@ -582,21 +586,28 @@ def _init_skill(
             raise PersonalError("init validation failed: " + "; ".join(findings))
         save_manifest(payload, manifest)
         cleanup_warnings = _promote_packages(
-            dest, staged, staging, expected_digests=expected_digests
+            dest,
+            staged,
+            staging,
+            expected_digests=expected_digests,
+            recovery_state=recovery_state,
         )
         promoted = True
         safe_to_cleanup = not cleanup_warnings
     except BaseException:
-        try:
-            backup = staging / ".previous"
-            quarantine = staging / ".quarantine"
-            backup_nonempty = path_entry_exists(backup) and any(backup.iterdir())
-            quarantine_nonempty = path_entry_exists(quarantine) and any(
-                quarantine.iterdir()
-            )
-            safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
-        except OSError:
+        if recovery_state["incomplete"]:
             safe_to_cleanup = False
+        else:
+            try:
+                backup = staging / ".previous"
+                quarantine = staging / ".quarantine"
+                backup_nonempty = path_entry_exists(backup) and any(backup.iterdir())
+                quarantine_nonempty = path_entry_exists(quarantine) and any(
+                    quarantine.iterdir()
+                )
+                safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
+            except OSError:
+                safe_to_cleanup = False
         raise
     finally:
         if promoted:
@@ -974,6 +985,7 @@ def discover_skills(
                 )
                 promoted = False
                 safe_to_cleanup = False
+                recovery_state = {"incomplete": False}
                 try:
                     expected_digests: dict[Path, str | None] = {}
                     staged = _stage_packages(
@@ -991,7 +1003,11 @@ def discover_skills(
                             "discover validation failed: " + "; ".join(findings)
                         )
                     cleanup_warnings = _promote_packages(
-                        dest, staged, staging, expected_digests=expected_digests
+                        dest,
+                        staged,
+                        staging,
+                        expected_digests=expected_digests,
+                        recovery_state=recovery_state,
                     )
                     promoted = True
                     safe_to_cleanup = not cleanup_warnings
@@ -999,18 +1015,23 @@ def discover_skills(
                         dict.fromkeys(name for name in enable if dest / name in staged)
                     )
                 except BaseException:
-                    try:
-                        backup = staging / ".previous"
-                        quarantine = staging / ".quarantine"
-                        backup_nonempty = path_entry_exists(backup) and any(
-                            backup.iterdir()
-                        )
-                        quarantine_nonempty = path_entry_exists(quarantine) and any(
-                            quarantine.iterdir()
-                        )
-                        safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
-                    except OSError:
+                    if recovery_state["incomplete"]:
                         safe_to_cleanup = False
+                    else:
+                        try:
+                            backup = staging / ".previous"
+                            quarantine = staging / ".quarantine"
+                            backup_nonempty = path_entry_exists(backup) and any(
+                                backup.iterdir()
+                            )
+                            quarantine_nonempty = path_entry_exists(quarantine) and any(
+                                quarantine.iterdir()
+                            )
+                            safe_to_cleanup = not (
+                                backup_nonempty or quarantine_nonempty
+                            )
+                        except OSError:
+                            safe_to_cleanup = False
                     raise
                 finally:
                     if promoted:
