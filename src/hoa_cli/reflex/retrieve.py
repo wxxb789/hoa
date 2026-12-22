@@ -40,9 +40,11 @@ every clause must match the following grammar (case-insensitive):
   flat phrase without coordination, conditionals, or additional modals
   (see ``_DIRECTIVE_HEADS`` and ``_SCOPE_WORDS``).
 
-TARGET is a whole known lexical name or authored cue, optionally preceded by
+TARGET is an exact package name or whole authored cue, optionally preceded by
 ``the``; it is never inferred from keyword overlap. Commas, colons, semicolons,
 sentence punctuation, newlines, and ``but``/``however`` separate clauses.
+Across a comma, a bare positive name or cue adjacent to a prohibition is
+ambiguous; use an explicit command head for the positive clause.
 ``and`` may introduce a new command, but not if it could be another operand
 of a preceding exclusion. ``or`` only coordinates modal subjects. Directives
 may start with ``please``. Prohibitions veto their targets and supply no
@@ -64,6 +66,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 import yaml
 
@@ -102,7 +105,9 @@ _NEGATED_MODALS = {
     "wouldn't": "would not",
 }
 _LEXICAL_SEPARATOR = re.compile(r"[,.!?;:\n]+|\b(?:but|however|instead)\b")
-_DIRECTIVE_SEPARATOR = re.compile(r"[,;:.!?\n]+|(?<![\w-])(?:but|however)(?![\w-])")
+_DIRECTIVE_SEPARATOR = re.compile(
+    r"([,;:.!?\n][\s,;:.!?]*|(?<![\w-])(?:but|however)(?![\w-]))"
+)
 _ATOM = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*")
 _HYPHENATED = re.compile(r"[^\W_]+(?:-[^\W_]+)+")
 _NEGATION_MARKER = re.compile(
@@ -160,6 +165,7 @@ class _Candidate:
     conflicts_with: tuple[str, ...] = ()
     conflicted: bool = False
     evidence_ref: str | None = None
+    lexical_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -238,19 +244,31 @@ def _has_negation(text: str, known: set[str]) -> bool:
     return _NEGATION_MARKER.search(text) is not None
 
 
-def _target(tokens: list[str], known: set[str]) -> str | None:
+@dataclass(frozen=True)
+class _Targets:
+    names: set[str]
+    cues: set[str]
+
+    def match(self, phrase: str) -> str | None:
+        if phrase in self.names:
+            return phrase
+        cue = _words(phrase)
+        return cue if cue in self.cues else None
+
+
+def _target(tokens: list[str], known: _Targets) -> str | None:
     if not _SCOPE_WORDS.isdisjoint(tokens):
         return None
     phrase = " ".join(tokens)
-    if _has_negation(phrase, known):
+    if _has_negation(phrase, known.names):
         return None
-    cue = _words(phrase)
-    if len(tokens) > 1 and tokens[0] == "the" and cue[4:] in known:
-        return None if cue in known else cue[4:]
-    return cue if cue and cue in known else None
+    cue = known.match(phrase)
+    if tokens[:1] == ["the"] and (operand := known.match(phrase[4:])) is not None:
+        return None if cue is not None else operand
+    return cue
 
 
-def _modal_prohibition(tokens: list[str], known: set[str]) -> set[str]:
+def _modal_prohibition(tokens: list[str], known: _Targets) -> set[str]:
     start = 2 if tokens[:2] == ["use", "of"] else 0
     for index in range(start + 1, len(tokens)):
         modal = tokens[index]
@@ -287,8 +305,8 @@ def _modal_prohibition(tokens: list[str], known: set[str]) -> set[str]:
 
 
 def _directive(
-    tokens: list[str], known: set[str], *, previous_denial: bool | None
-) -> tuple[str, bool] | None:
+    tokens: list[str], known: _Targets, *, previous_denial: bool | None
+) -> tuple[Literal["denial", "command", "bare"], str] | None:
     if tokens[:1] == ["please"]:
         tokens = tokens[1:]
     if not tokens:
@@ -305,24 +323,23 @@ def _directive(
             if cue and operand and cue != operand:
                 return None
             cue = cue or operand
-        return (cue, True) if cue is not None else None
+        return ("denial", cue) if cue is not None else None
     else:
         phrase = " ".join(tokens)
-        if _has_negation(phrase, known) or not _SCOPE_WORDS.isdisjoint(tokens):
+        if _has_negation(phrase, known.names) or not _SCOPE_WORDS.isdisjoint(tokens):
             return None
         command = head in _DIRECTIVE_HEADS and len(tokens) > 1 and tokens[1] != "of"
-        cue = _words(phrase)
         if previous_denial is not None:
             # After "and", require a command that cannot also be an exclusion operand.
             if not command or (previous_denial and _target(tokens, known) is not None):
                 return None
-        elif not command and cue not in known:
+        elif not command and known.match(phrase) is None:
             return None
-        return cue, False
+        return ("command" if command else "bare"), phrase
     if len(tokens) <= start or tokens[start] not in _INVOCATION_VERBS:
         return None
     cue = _target(tokens[start + 1 :], known)
-    return (cue, True) if cue is not None else None
+    return ("denial", cue) if cue is not None else None
 
 
 def _and_directives(tokens: list[str]) -> Iterator[list[str]]:
@@ -340,25 +357,39 @@ def _and_directives(tokens: list[str]) -> Iterator[list[str]]:
 
 
 def _parse_negated_query(
-    query: str, known: set[str]
+    query: str, known: _Targets
 ) -> tuple[list[str], set[str]] | None:
     positive = []
     denied = set()
-    for clause in _DIRECTIVE_SEPARATOR.split(query.casefold().replace("’", "'")):
-        tokens = clause.split()
+    previous = None
+    clauses = _DIRECTIVE_SEPARATOR.split(query.casefold().replace("’", "'"))
+    for index in range(0, len(clauses), 2):
+        tokens = clauses[index].split()
         if not tokens:
             continue
         if not all(map(_ATOM.fullmatch, tokens)):
             return None
+        comma = index > 0 and "," in clauses[index - 1]
         if modal := _modal_prohibition(tokens, known):
+            if comma and previous == "bare":
+                return None
             denied.update(modal)
+            previous = "denial"
             continue
         previous_denial = None
         for part in _and_directives(tokens):
             parsed = _directive(part, known, previous_denial=previous_denial)
             if parsed is None:
                 return None
-            cue, previous_denial = parsed
+            kind, cue = parsed
+            if comma and (
+                (previous == "bare" and kind == "denial")
+                or (previous == "denial" and kind == "bare")
+            ):
+                return None
+            comma = False
+            previous = kind
+            previous_denial = kind == "denial"
             if previous_denial:
                 denied.add(cue)
             else:
@@ -607,14 +638,17 @@ def _skill_candidates(
             identifier,
             f"Skill: {identifier}",
             _keywords(_words(f"{identifier} {positive}")),
-            (_words(identifier), *cues),
+            cues,
             hard_negatives=negatives,
+            lexical_name=_words(identifier),
         )
         yield candidate, is_hidden
 
 
 def _matches_cue(candidate: _Candidate, query: _Lexical) -> bool:
-    return any(cue and query.contains(cue) for cue in candidate.cues)
+    return (
+        bool(candidate.lexical_name) and query.contains(candidate.lexical_name)
+    ) or any(query.contains(cue) for cue in candidate.cues)
 
 
 def _score(candidate: _Candidate, query: _Lexical) -> int:
@@ -648,9 +682,16 @@ def _matches_hard_negative(
     )
 
 
+def _denied(candidate: _Candidate, targets: set[str]) -> bool:
+    return bool(targets) and (
+        (candidate.kind == "skill" and candidate.id.casefold() in targets)
+        or not targets.isdisjoint(candidate.cues)
+    )
+
+
 def _excluded(candidate: _Candidate, names: set[str], cues: set[str]) -> bool:
-    return (candidate.kind == "skill" and candidate.id in names) or not cues.isdisjoint(
-        candidate.cues
+    return (candidate.kind == "skill" and candidate.id in names) or _denied(
+        candidate, cues
     )
 
 
@@ -793,14 +834,11 @@ def retrieve(
             return _report([], set(), "negated", budget)
     directories = _skill_directories(skills_dir)
     has_negation = _NEGATION_MARKER.search(query) is not None
-    known: set[str] = set()
+    names = (
+        {directory.name.casefold() for directory in directories} if has_negation else set()
+    )
     if has_negation and "-" in query:
-        known.update(
-            directory.name.casefold()
-            for directory in directories
-            if "-" in directory.name
-        )
-        has_negation = _has_negation(query, known)
+        has_negation = _has_negation(query, names)
     if explicit is not None:
         matches = sum(directory.name == explicit for directory in directories)
         if matches != 1:
@@ -823,12 +861,9 @@ def retrieve(
     denied_cues: set[str] = set()
     if has_negation:
         skills = list(skills)
-        known.update(_words(directory.name) for directory in directories)
-        for candidate, _ in skills:
-            known.update(candidate.cues)
-        for candidate in candidates:
-            known.update(candidate.cues)
-        parsed = _parse_negated_query(query, known)
+        cues = {cue for candidate, _ in skills for cue in candidate.cues}
+        cues.update(cue for candidate in candidates for cue in candidate.cues)
+        parsed = _parse_negated_query(query, _Targets(names, cues))
         if parsed is None:
             result = _report([], set(), "ambiguous_negation_scope", budget)
             result["diagnostic"] = {
@@ -836,15 +871,21 @@ def retrieve(
             }
             return result
         clauses, denied_cues = parsed
-        conflicting_cues = {f" {cue} " for cue in denied_cues}
+        conflicts = denied_cues.copy()
         for candidate, hidden in skills:
-            if not hidden and not denied_cues.isdisjoint(candidate.cues):
-                conflicting_cues.update(f" {cue} " for cue in candidate.cues)
+            if not hidden and _denied(candidate, denied_cues):
+                conflicts.add(candidate.id.casefold())
+                conflicts.update(candidate.cues)
+        conflicting_names = names & conflicts
+        conflicting_cues = {f" {cue} " for cue in conflicts - names}
         remaining = []
         for clause in clauses:
-            padded = f" {clause} "
+            if not conflicting_names.isdisjoint(clause.split()):
+                continue
+            words = _words(clause)
+            padded = f" {words} "
             if not any(cue in padded for cue in conflicting_cues):
-                remaining.append(clause)
+                remaining.append(words)
         positive = _lexical(remaining)
     else:
         positive = _lexical(

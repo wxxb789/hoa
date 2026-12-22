@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import argparse
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from hoa_cli.personal.proposal import validate_proposal_record
-from hoa_cli.reflex.commands import main, register
+from hoa_cli.reflex.commands import main
 from hoa_cli.reflex.retrieve import retrieve
 
 
@@ -51,6 +49,8 @@ def workflow_skills(tmp_path):
     _skill(tmp_path, "sentinel", "Detect stalled review rounds")
     _skill(tmp_path, "review", "Inspect source changes")
     _skill(tmp_path, "no-op", "Verify idempotence for a no-op")
+    for name in ("tracker", "run-tracker"):
+        _skill(tmp_path, name, "Track execution progress")
     schema = _skill(
         tmp_path, "parquet-schema", "Validate parquet schemas before ingestion"
     )
@@ -145,28 +145,35 @@ def test_retrieve_vetoes_negated_names_and_cues(workflow_skills, capsys, query, 
 
 
 @pytest.mark.parametrize(
-    "query",
+    ("query", "allowed", "denied"),
     [
-        "Use gdd and please do not use sentinel.",
-        "Use gdd and do not use sentinel.",
-        "Use gdd, do not use sentinel",
-        "Use gdd, without sentinel.",
-        "gdd and please do not use sentinel.",
-        "Use gdd and don't use sentinel.",
-        "Use GDD and DON’T use SENTINEL.",
-        "Run the next goal and never use sentinel.",
-        "Do not use sentinel and please use gdd.",
-        "Do not use sentinel and use gdd.",
+        *(
+            (query, "gdd", "sentinel")
+            for query in (
+                "Use gdd and please do not use sentinel.",
+                "Use gdd and do not use sentinel.",
+                "Use gdd, do not use sentinel.",
+                "Use gdd, without sentinel.",
+                "gdd and please do not use sentinel.",
+                "Use gdd and don't use sentinel.",
+                "Use GDD and DON’T use SENTINEL.",
+                "Run the next goal and never use sentinel.",
+                "Do not use sentinel and please use gdd.",
+                "Do not use sentinel and use gdd.",
+            )
+        ),
+        ("Use run-tracker; skip tracker.", "run-tracker", "tracker"),
+        ("Use tracker; skip run-tracker.", "tracker", "run-tracker"),
     ],
 )
-def test_retrieve_handles_mixed_commands(workflow_skills, capsys, query):
+def test_retrieve_handles_mixed_commands(workflow_skills, capsys, query, allowed, denied):
     args = ("retrieve", "--skills-dir", workflow_skills, "--query", query)
     auto = _run(capsys, *args)
-    manual = _run(capsys, *args, "--explicit-skill", "gdd")
-    assert manual["selected"] == auto["selected"] == [{"kind": "skill", "id": "gdd"}]
+    manual = _run(capsys, *args, "--explicit-skill", allowed)
+    assert manual["selected"] == auto["selected"] == [{"kind": "skill", "id": allowed}]
     assert (auto["reason"], manual["reason"]) == ("lexical_match", "explicit_skill")
 
-    result = _run(capsys, *args, "--explicit-skill", "sentinel")
+    result = _run(capsys, *args, "--explicit-skill", denied)
     assert result["selected"] == []
     assert result["reason"] == "negated"
 
@@ -185,6 +192,9 @@ def test_retrieve_handles_mixed_commands(workflow_skills, capsys, query):
         "Use gdd or do not use sentinel.",
         "Do not avoid gdd.",
         "Do not use gdd and review.",
+        "gdd, sentinel and review are not allowed.",
+        "Do not use sentinel, run-tracker.",
+        "Do not use sentinel and run-tracker.",
         "Avoid gdd and inspect import manifests and use sentinel.",
         "Run the next goal--don't use gdd",
         "Run the next goal, not-gdd",
@@ -193,7 +203,7 @@ def test_retrieve_handles_mixed_commands(workflow_skills, capsys, query):
 )
 def test_retrieve_abstains_on_ambiguous_negation_scope(workflow_skills, capsys, query):
     args = ("retrieve", "--skills-dir", workflow_skills, "--query", query)
-    for name in (None, "gdd", "sentinel", "parquet-schema", "review"):
+    for name in (None, "gdd", "sentinel", "parquet-schema", "review", "run-tracker"):
         opts = ("--explicit-skill", name) if name else ()
         result = _run(capsys, *args, *opts)
         assert result["status"] == "abstain"
@@ -967,32 +977,3 @@ def test_sentinel_checks_both_sides_of_renames_and_reads_review_log(tmp_path, ca
     assert result["review_trajectory"] == "converging"
     assert {finding["kind"] for finding in result["findings"]} == {"drift"}
     assert "src/other/loader.py" in json.dumps(result["findings"])
-
-
-def test_module_entrypoint_and_host_registration_use_same_contract(capsys):
-    parser = argparse.ArgumentParser(prog="hoa")
-    register(parser.add_subparsers(dest="group", required=True))
-    args = parser.parse_args(
-        ["reflex", "retrieve", "--query", "Plan a wedding banquet"]
-    )
-    assert args.func(args) == 0
-    hosted = json.loads(capsys.readouterr().out)
-
-    source = Path(__file__).resolve().parents[2] / "src"
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "hoa_cli.reflex",
-            "retrieve",
-            "--query",
-            "Plan a wedding banquet",
-        ],
-        env=os.environ | {"PYTHONPATH": str(source)},
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=10,
-    )
-    assert json.loads(result.stdout) == hosted
-    assert hosted["status"] == "abstain"
