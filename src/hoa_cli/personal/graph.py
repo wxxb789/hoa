@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
@@ -685,25 +686,32 @@ def _cycle_findings(
             else sorted(members)
         )
         start = seeds[0]
-        queue: list[list[str]] = [[start]]
-        seen_in_bfs: set[str] = set()
+        queue: deque[str] = deque([start])
+        predecessor: dict[str, str] = {}
         found: list[str] | None = None
         while queue and found is None:
-            path = queue.pop(0)
-            tail = path[-1]
-            for nxt in sorted(adjacency.get(tail, ())):
+            node = queue.popleft()
+            for nxt in sorted(adjacency.get(node, ())):
                 if nxt not in members:
                     continue
                 if nxt == start:
+                    path = [node]
+                    cur = node
+                    while cur != start:
+                        cur = predecessor[cur]
+                        path.append(cur)
+                    path.reverse()
                     found = path
                     break
-                if nxt not in seen_in_bfs:
-                    seen_in_bfs.add(nxt)
-                    queue.append([*path, nxt])
+                if nxt not in predecessor:
+                    predecessor[nxt] = node
+                    queue.append(nxt)
         if found is None:
             continue
-        rotations = [tuple(found[i:] + found[:i]) for i in range(len(found))]
-        canonical = min(rotations)
+        # Simple cycle nodes are distinct, so the lexicographically smallest
+        # rotation starts at the unique minimum node name in O(len(found)).
+        min_idx = min(range(len(found)), key=found.__getitem__)
+        canonical = tuple(found[min_idx:] + found[:min_idx])
         if canonical not in cycles:
             cycle = list(canonical) + [canonical[0]]
             locations = "; ".join(

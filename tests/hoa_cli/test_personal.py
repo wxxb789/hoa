@@ -2107,25 +2107,23 @@ def test_rollback_preserves_current_files_on_secondary_file_restore_failure(
     pre_rollback_bytes = skill_md.read_bytes()
     pre_rollback_manifest = _manifest(host).read_bytes()
 
-    real_restore = skillfile._restore_files
-    restore_calls = 0
+    real_atomic_write = skillfile.atomic_write_bytes
+    save_failed = False
 
     def fail_save(*args: object, **kwargs: object) -> None:
+        nonlocal save_failed
+        save_failed = True
         raise KeyboardInterrupt("interrupted during manifest save")
 
-    def fail_second_restore(skill_dir: Path, mapping: dict[str, bytes | None]) -> None:
-        nonlocal restore_calls
-        restore_calls += 1
-        if restore_calls == 1:
-            real_restore(skill_dir, mapping)
-            return
-        raise PermissionError("locked during file restore")
+    def fail_recovery_write(path: Path, data: bytes, **kwargs: object) -> None:
+        if save_failed and path == skill_md:
+            raise PermissionError("locked during file restore")
+        real_atomic_write(path, data, **kwargs)
 
     monkeypatch.setattr(skillfile, "save_manifest", fail_save)
-    monkeypatch.setattr(skillfile, "_restore_files", fail_second_restore)
+    monkeypatch.setattr(skillfile, "atomic_write_bytes", fail_recovery_write)
     with pytest.raises(KeyboardInterrupt, match="interrupted during manifest save") as exc_info:
         P.rollback_skill(name="my-flow", dest=host)
-    assert restore_calls == 2
     preserved_skill = list(host.glob(".hoa-rollback-*/.current/SKILL.md"))
     preserved_manifest = list(
         host.glob(f".hoa-rollback-*/.current/{skillfile.MANIFEST_NAME}")
@@ -2340,72 +2338,95 @@ def test_rollback_first_sibling_rename_failure_does_not_rewrite_live_files(
 
 
 def test_promote_rejects_concurrently_created_target_without_deleting_it(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from hoa_cli.personal import compose
 
-    host = tmp_path / "host"
-    host.mkdir()
-    staging = tmp_path / "staging"
-    staging.mkdir()
-    payload = staging / "ext-skill"
-    payload.mkdir()
-    (payload / "SKILL.md").write_text("staged\n", encoding="utf-8")
-    # External installer creates target concurrently after staging recorded expected=None.
-    target = host / "ext-skill"
-    target.mkdir()
-    (target / "user-data.txt").write_text("keep-me", encoding="utf-8")
+    # 1) External installer creates a target concurrently after staging recorded it as absent:
+    # public P.init_skill must reject promotion without deleting the concurrent user directory.
+    source = _source(tmp_path, "alpha-cap", "beta-cap")
+    host1 = tmp_path / "host-appeared"
+    host1.mkdir()
+    real_exists = compose.path_entry_exists
+    created_concurrent = False
 
+    def race_create_alpha(path: Path) -> bool:
+        nonlocal created_concurrent
+        if not created_concurrent and path == host1 / "alpha-cap":
+            created_concurrent = True
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "user-data.txt").write_text("keep-me", encoding="utf-8")
+        return real_exists(path)
+
+    monkeypatch.setattr(compose, "path_entry_exists", race_create_alpha)
     with pytest.raises(P.PersonalError, match="appeared concurrently before promotion"):
-        compose._promote_packages(
-            host, {target: payload}, staging, expected_digests={target: None}
+        P.init_skill(
+            name="my-flow",
+            dest=host1,
+            source=source,
+            capabilities=["alpha-cap"],
+            triggers=["ship release"],
         )
-    assert (target / "user-data.txt").read_text(encoding="utf-8") == "keep-me"
-    # Disappearing expected target must also fail closed instead of silently recreating it.
-    missing = host / "removed-skill"
-    staging2 = tmp_path / "staging2"
-    staging2.mkdir()
-    payload2 = staging2 / "removed-skill"
-    payload2.mkdir()
-    (payload2 / "SKILL.md").write_text("staged\n", encoding="utf-8")
-    with pytest.raises(P.PersonalError, match="disappeared concurrently before promotion"):
-        compose._promote_packages(
-            host, {missing: payload2}, staging2, expected_digests={missing: "expected-sha"}
-        )
-    assert not missing.exists()
+    assert (host1 / "alpha-cap" / "user-data.txt").read_text(encoding="utf-8") == "keep-me"
+    monkeypatch.undo()
 
-    # Multi-package promotion recovery must preserve concurrently modified published package in .quarantine.
-    staging3 = tmp_path / "staging3"
-    staging3.mkdir()
-    p_a = staging3 / "pkg-a"
-    p_b = staging3 / "pkg-b"
-    p_a.mkdir()
-    p_b.mkdir()
-    (p_a / "SKILL.md").write_text("a\n", encoding="utf-8")
-    (p_b / "SKILL.md").write_text("b\n", encoding="utf-8")
-    t_a, t_b = host / "pkg-a", host / "pkg-b"
-    # Cause pkg-b to fail (expected non-None, but absent) after pkg-a is published and mutated.
+    # 2) Disappearing expected target during public P.discover_skills must fail closed
+    # instead of silently recreating the removed target.
+    host2 = tmp_path / "host-disappeared"
+    _write_skill(source / "skills", "engineering", "gamma-cap", hidden=True)
+    P.init_skill(
+        name="my-flow",
+        dest=host2,
+        source=source,
+        capabilities=["alpha-cap"],
+        triggers=["ship release"],
+    )
+    shutil.copytree(source / "skills" / "engineering" / "gamma-cap", host2 / "gamma-cap")
     real_rename = compose.rename_with_retry
+    removed_gamma = False
 
-    def mutate_a_after_publish(src: Path, dst: Path, **kwargs: object) -> None:
+    def race_remove_gamma(src: Path, dst: Path, **kwargs: object) -> None:
+        nonlocal removed_gamma
+        if not removed_gamma and src == host2 / "gamma-cap":
+            removed_gamma = True
+            shutil.rmtree(src)
         real_rename(src, dst, **kwargs)
-        if dst == t_a:
-            (t_a / "user-edit.txt").write_text("keep-user-edit", encoding="utf-8")
 
-    old_rename = compose.rename_with_retry
-    compose.rename_with_retry = mutate_a_after_publish
-    try:
-        with pytest.raises(P.PersonalError, match="disappeared concurrently") as exc_info:
-            compose._promote_packages(
-                host,
-                {t_a: p_a, t_b: p_b},
-                staging3,
-                expected_digests={t_a: None, t_b: "expected-b-sha"},
-            )
-    finally:
-        compose.rename_with_retry = old_rename
-    quarantined = staging3 / ".quarantine" / "pkg-a" / "user-edit.txt"
-    assert quarantined.read_text(encoding="utf-8") == "keep-user-edit"
+    monkeypatch.setattr(compose, "rename_with_retry", race_remove_gamma)
+    with pytest.raises(P.PersonalError, match="disappeared concurrently before promotion"):
+        P.discover_skills(dest=host2, source=source, enable=["gamma-cap"])
+    assert not (host2 / "gamma-cap").exists()
+    monkeypatch.undo()
+
+    # 3) Multi-package public P.discover_skills recovery must preserve a concurrently modified
+    # published package in .quarantine AND keep the staging directory intact after the public call fails.
+    host3 = tmp_path / "host-quarantine"
+    _write_skill(source / "skills", "engineering", "delta-cap", hidden=True)
+    P.init_skill(
+        name="my-flow",
+        dest=host3,
+        source=source,
+        capabilities=["alpha-cap"],
+        triggers=["ship release"],
+    )
+    shutil.copytree(source / "skills" / "engineering" / "gamma-cap", host3 / "gamma-cap")
+    mutated_delta = False
+
+    def mutate_delta_and_remove_gamma(src: Path, dst: Path, **kwargs: object) -> None:
+        nonlocal mutated_delta
+        if src == host3 / "gamma-cap":
+            shutil.rmtree(src)
+        real_rename(src, dst, **kwargs)
+        if not mutated_delta and dst == host3 / "delta-cap":
+            mutated_delta = True
+            (dst / "user-edit.txt").write_text("keep-user-edit", encoding="utf-8")
+
+    monkeypatch.setattr(compose, "rename_with_retry", mutate_delta_and_remove_gamma)
+    with pytest.raises(P.PersonalError, match="disappeared concurrently") as exc_info:
+        P.discover_skills(dest=host3, source=source, enable=["delta-cap", "gamma-cap"])
+    quarantined = list(host3.glob(".hoa-discover-*/.quarantine/delta-cap/user-edit.txt"))
+    assert len(quarantined) == 1
+    assert quarantined[0].read_text(encoding="utf-8") == "keep-user-edit"
     assert any(".quarantine" in n for n in getattr(exc_info.value, "__notes__", []))
 
 
