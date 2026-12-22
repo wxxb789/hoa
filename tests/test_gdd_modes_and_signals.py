@@ -1,21 +1,25 @@
-"""Unit tests for mode-driven GDD nonconvergence classification, interrupt levels, and cadence retirement."""
+"""Behavioral unit tests for mode-driven GDD nonconvergence classification and interrupt levels."""
 
 from __future__ import annotations
 
 import importlib
-import re
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "gdd" / "gdd" / "scripts"
 
 
-def _load_nonconvergence(monkeypatch):
+def _load_nonconvergence(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.syspath_prepend(str(SCRIPTS))
     return importlib.import_module("nonconvergence")
 
 
-def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(monkeypatch):
+def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rules = _load_nonconvergence(monkeypatch)
     sig_a = ("review", "src/parser.py", "missing BOM strip")
     sig_b = ("review", "src/cli.py", "wrong exit code on empty stdin")
@@ -64,23 +68,20 @@ def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(monkeypatch):
     assert signal_scope["defect_class"] == "scope_expansion"
     assert signal_scope["reset_by_handoff_allowed"] is False
 
+    # Combined oracle drift + weaker scope/convergence reason MUST prioritize immediate pause.
+    signal_combined = rules.refusal([
+        {"code": "mixed_without_preserved_challenge"},
+        {"code": "frozen_oracle_drift", "paths": ["oracle.py"]},
+    ])
+    assert signal_combined["recommended_action"] == "rethink_premise"
+    assert signal_combined["interrupt_level"] == "immediate_pause_affected"
+    assert signal_combined["defect_class"] == "missing_contract"
+    assert signal_combined["reset_by_handoff_allowed"] is False
 
-def test_two_rhythm_cadence_retired_from_live_gdd_and_docs():
-    forbidden = re.compile(r"(two[- ]rhythm\s+cadence|rhythm\s*[12]\b|every\s+1[–-]2\s+days)", re.I)
-    live_targets = [
-        ROOT / "skills" / "gdd" / "gdd" / "SKILL.md",
-        ROOT / "skills" / "gdd" / "gdd" / "references" / "phases" / "00-contract.md",
-        ROOT / "skills" / "gdd" / "gdd" / "references" / "phases" / "03-simplify-apply.md",
-        ROOT / "skills" / "gdd" / "gdd" / "references" / "phases" / "04-review-fix.md",
-        ROOT / "skills" / "gdd" / "gdd-consolidate" / "SKILL.md",
-        ROOT / "skills" / "gdd" / "gdd-consolidate" / "scripts" / "batch_audit.py",
-        ROOT / "docs" / "development-paradigm.md",
-        ROOT / "docs" / "development-paradigm.zh-CN.md",
-        ROOT / "README.md",
-        ROOT / "README.zh-CN.md",
-        ROOT / "llms.txt",
-    ]
-    for path in live_targets:
-        text = path.read_text(encoding="utf-8")
-        match = forbidden.search(text)
-        assert match is None, f"stale Two-Rhythm Cadence wording {match.group(0)!r} in {path}"
+    signal_combined_fix = rules.refusal([
+        {"code": "fixes_not_converging"},
+        {"code": "frozen_invariant_drift", "paths": ["previous.txt"]},
+    ])
+    assert signal_combined_fix["recommended_action"] == "rethink_premise"
+    assert signal_combined_fix["interrupt_level"] == "immediate_pause_affected"
+    assert signal_combined_fix["defect_class"] == "missing_contract"

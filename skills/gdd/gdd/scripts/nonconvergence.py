@@ -437,7 +437,15 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
 
 def refusal(reasons):
     codes = {reason["code"] for reason in reasons}
-    if codes & {"diff_growth", "out_of_scope", "mixed_without_preserved_challenge"}:
+    premise_broken = bool(
+        codes & {"oracle_missing_or_invalid", "frozen_oracle_drift", "frozen_invariant_drift"}
+    )
+    if premise_broken:
+        action = "rethink_premise"
+        interrupt_level = "immediate_pause_affected"
+        defect_class = "missing_contract"
+        recovery_options = ["redesign", "clarify", "reslice", "abandon"]
+    elif codes & {"diff_growth", "out_of_scope", "mixed_without_preserved_challenge"}:
         action = "reverse_align"
         interrupt_level = "checkpoint_surface"
         defect_class = "scope_expansion"
@@ -447,11 +455,6 @@ def refusal(reasons):
         interrupt_level = "checkpoint_surface"
         defect_class = "implementation_defect"
         recovery_options = ["redesign", "reslice", "clarify", "justified_retry", "abandon"]
-    elif codes & {"oracle_missing_or_invalid", "frozen_oracle_drift", "frozen_invariant_drift"}:
-        action = "rethink_premise"
-        interrupt_level = "immediate_pause_affected"
-        defect_class = "missing_contract"
-        recovery_options = ["redesign", "clarify", "reslice", "abandon"]
     else:
         action = "diagnostic_probe"
         interrupt_level = "checkpoint_surface"
