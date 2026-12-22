@@ -921,6 +921,12 @@ def commit_skill_change(
         manifest_backup.unlink(missing_ok=True)
     except OSError as err:
         return {**entry, "cleanup_warnings": [f"{manifest_backup}: {err}"]}
+    except BaseException as exc:
+        exc.add_note(
+            f"commit already persisted to {skill_dir}, but post-commit cleanup of "
+            f"{manifest_backup} was interrupted"
+        )
+        raise
     return entry
 
 
@@ -1218,24 +1224,24 @@ def rollback_snapshot(
                     f"{staged_sibling}: unable to verify staged sibling before cleanup ({err}); "
                     f"preserved staging at {staging_root}"
                 )
+        if not preserve_staged_siblings:
+            try:
+                shutil.rmtree(staging_root)
+            except FileNotFoundError:
+                pass
+            except OSError as err:
+                cleanup_warnings.append(f"{staging_root}: {err}")
+        for snapshot_dir in retired:
+            try:
+                shutil.rmtree(snapshot_dir)
+            except OSError as err:
+                cleanup_warnings.append(f"{snapshot_dir}: {err}")
     except BaseException as exc:
         exc.add_note(
-            f"rollback committed to {skill_dir}, but post-rollback sibling verification was "
-            f"interrupted; preserved staging at {staging_root}"
+            f"rollback committed to {skill_dir}, but post-rollback cleanup was interrupted; "
+            f"staging path {staging_root} or retired snapshots may remain partially cleaned"
         )
         raise
-    if not preserve_staged_siblings:
-        try:
-            shutil.rmtree(staging_root)
-        except FileNotFoundError:
-            pass
-        except OSError as err:
-            cleanup_warnings.append(f"{staging_root}: {err}")
-    for snapshot_dir in retired:
-        try:
-            shutil.rmtree(snapshot_dir)
-        except OSError as err:
-            cleanup_warnings.append(f"{snapshot_dir}: {err}")
     result: dict[str, Any] = {
         "snapshot": entry,
         "restored": sorted(rel for rel, data in restored.items() if data is not None),

@@ -639,6 +639,12 @@ def _init_skill(
                     pass
                 except OSError as err:
                     cleanup_warnings.append(f"{staging}: {err}")
+                except BaseException as exc:
+                    exc.add_note(
+                        f"promotion committed to {dest}, but post-promotion staging cleanup "
+                        f"at {staging} was interrupted"
+                    )
+                    raise
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
     report["capabilities_closure"] = closure
@@ -1075,6 +1081,12 @@ def discover_skills(
                                 pass
                             except OSError as err:
                                 cleanup_warnings.append(f"{staging}: {err}")
+                            except BaseException as exc:
+                                exc.add_note(
+                                    f"promotion committed to {dest}, but post-promotion staging cleanup "
+                                    f"at {staging} was interrupted"
+                                )
+                                raise
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
     else:

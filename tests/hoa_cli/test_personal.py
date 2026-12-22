@@ -2735,3 +2735,19 @@ def test_rollback_post_commit_verification_interrupt_attaches_note_and_preserves
     assert any("rollback committed" in n and ".hoa-rollback-" in n for n in notes)
     assert manifest_file.read_bytes() != pre_rollback_manifest
     assert list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
+
+    # Interrupt during post-rollback rmtree cleanup must also attach a committed-status note.
+    monkeypatch.undo()
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    real_rmtree = skillfile.shutil.rmtree
+
+    def interrupt_cleanup_rmtree(path: object, *args: object, **kwargs: object) -> None:
+        if ".hoa-rollback-" in str(path):
+            raise KeyboardInterrupt("ctrl-c during post-rollback rmtree")
+        real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(skillfile.shutil, "rmtree", interrupt_cleanup_rmtree)
+    with pytest.raises(KeyboardInterrupt, match="ctrl-c during post-rollback rmtree") as exc_info2:
+        P.rollback_skill(name="my-flow", dest=host)
+    notes2 = getattr(exc_info2.value, "__notes__", [])
+    assert any("rollback committed" in n and ".hoa-rollback-" in n for n in notes2)
