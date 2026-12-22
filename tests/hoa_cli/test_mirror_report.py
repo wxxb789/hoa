@@ -650,7 +650,11 @@ def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_si
 
     # Static import/call surface: the sole subprocess is a local Git worktree lookup.
     files = sorted((REPO_ROOT / "src" / "hoa_cli" / "mirror").glob("*.py"))
-    files.append(REPO_ROOT / "src" / "hoa_cli" / "history" / "usage.py")
+    usage_modules = sorted((REPO_ROOT / "src" / "hoa_cli" / "history").glob("usage*.py"))
+    assert {"usage.py", "usage_codex.py", "usage_gdd.py", "usage_hosts.py"} <= {
+        path.name for path in usage_modules
+    }
+    files.extend(usage_modules)
     forbidden_modules = {
         "socket",
         "ssl",

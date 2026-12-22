@@ -13,13 +13,13 @@ from pathlib import Path
 
 from ..history.redact import redact_text
 from ..history.usage import (
-    _parse_claude_roots,
-    _parse_codex_roots,
+    parse_claude_roots,
+    parse_codex_roots,
     parse_omp_root,
     read_gdd_ledger,
     read_gdd_run_states,
 )
-from .analyze import CohortInputs, _fixture_path
+from .cohort import CohortInputs, fixture_path
 from .models import ROLES, record_from_mapping
 from .profile_transcripts import observe_transcript
 from .rates import RateTable, price_record, summarize_cost
@@ -470,9 +470,9 @@ def _native_sessions(
     if kind == "omp/pi":
         raw, stats = parse_omp_root(path.parent, files)
     elif kind == "claude":
-        [(raw, stats)] = _parse_claude_roots([(path.parent, path.name, files)])
+        [(raw, stats)] = parse_claude_roots([(path.parent, path.name, files)])
     elif kind == "codex":
-        [(raw, stats)] = _parse_codex_roots([(path.parent, path.name, files)])
+        [(raw, stats)] = parse_codex_roots([(path.parent, path.name, files)])
     else:
         raw, stats = read_gdd_run_states(path.parent, files)
     errors = [*stats["errors"], *row_errors]
@@ -942,7 +942,7 @@ def read_evidence(
         )
     origin = next(iter(evidence.origins), "measured")
     if origin != "synthetic" and (
-        fixture := _fixture_path(CohortInputs(fixture_paths=list(evidence.paths)))
+        fixture := fixture_path(CohortInputs(fixture_paths=list(evidence.paths)))
     ):
         raise ValueError(
             f"{fixture}: test fixture requires explicit data_origin='synthetic'"
