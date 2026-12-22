@@ -2939,6 +2939,7 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import stat
+    import subprocess
     from hoa_cli.io import remove_tree_readonly_safe
     from hoa_cli.personal import compose
 
@@ -3064,9 +3065,8 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
         assert (host_rb / "beta-cap" / "assets" / "ro-beta.txt").is_file()
         assert not list(host_rb.glob(".hoa-rollback-*"))
 
-        # 4) Boundary & error propagation checks for remove_tree_readonly_safe:
-        # - Never mutates an external read-only file referenced outside staging.
-        # - Propagates genuine non-read-only PermissionError (e.g. active lock) without swallowing.
+        # 4) Boundary, ownership & bounded-retry checks for remove_tree_readonly_safe:
+        # - Never traverses or mutates an external read-only file via symlink.
         outside = tmp_path / "outside-ro"
         outside.mkdir()
         outside_file = outside / "protected.txt"
@@ -3079,27 +3079,74 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
         inner_ro = staged_tree / "inner.txt"
         inner_ro.write_text("staged-only\n", encoding="utf-8")
         os.chmod(inner_ro, stat.S_IREAD)
-        link_created = False
         try:
             os.symlink(outside, staged_tree / "ext-link", target_is_directory=True)
-            link_created = True
         except OSError:
-            link_created = False
+            pass
         remove_tree_readonly_safe(staged_tree)
         assert not staged_tree.exists()
         assert outside_file.read_text(encoding="utf-8") == "keep-me-readonly\n"
         assert stat.S_IMODE(os.lstat(outside_file).st_mode) == outside_mode
-        _ = link_created
 
-        # Genuine error propagation (not swallowed): simulate a persistent PermissionError.
+        # - Hard-linked read-only regular file shared with an external path:
+        #   * On Windows: MUST fail closed (st_nlink > 1), refusing chmod so external
+        #     permissions & contents remain untouched, and surface PermissionError.
+        #   * On POSIX: native shutil.rmtree unlinks the staged directory entry without
+        #     chmodding, leaving the external file's permissions & contents untouched.
+        ext_hl = outside / "shared-hardlink.txt"
+        ext_hl.write_text("shared-immutable-data\n", encoding="utf-8")
+        os.chmod(ext_hl, stat.S_IREAD)
+        ext_hl_mode = stat.S_IMODE(os.lstat(ext_hl).st_mode)
+        ext_hl_attrs = getattr(os.lstat(ext_hl), "st_file_attributes", 0)
+
+        hl_stage = tmp_path / "staged-hardlink"
+        hl_stage.mkdir()
+        staged_hl = hl_stage / "linked.txt"
+        os.link(ext_hl, staged_hl)
+        if os.name == "nt":
+            with pytest.raises(PermissionError):
+                remove_tree_readonly_safe(hl_stage)
+            assert staged_hl.exists()
+            assert getattr(os.lstat(ext_hl), "st_file_attributes", 0) == ext_hl_attrs
+            # Also prove discover_skills surfaces cleanup_warnings rather than mutating ext_hl
+            # when an existing installed package contains a hard-linked read-only file.
+            host_hl = tmp_path / "host-disc-hl"
+            host_hl.mkdir()
+            shutil.copytree(
+                source / "skills" / "engineering" / "gamma-cap", host_hl / "gamma-cap"
+            )
+            # Replace installed ro-gamma.txt with a hard link to the source file (same digest,
+            # st_nlink == 2) so discover_skills moves it into `.previous` and refuses chmod.
+            installed_ro = host_hl / "gamma-cap" / "assets" / "ro-gamma.txt"
+            os.chmod(installed_ro, stat.S_IWRITE | stat.S_IREAD)
+            installed_ro.unlink()
+            os.link(gamma_ro, installed_ro)
+            gamma_ro_attrs = getattr(os.lstat(gamma_ro), "st_file_attributes", 0)
+            disc_hl = P.discover_skills(dest=host_hl, source=source, enable=["gamma-cap"])
+            assert disc_hl["ok"] is True
+            assert disc_hl.get("cleanup_warnings")
+            assert getattr(os.lstat(gamma_ro), "st_file_attributes", 0) == gamma_ro_attrs
+            assert stat.S_IMODE(os.lstat(gamma_ro).st_mode) == orig_gamma_mode
+            assert gamma_ro.read_text(encoding="utf-8") == "gamma-readonly\n"
+        else:
+            remove_tree_readonly_safe(hl_stage)
+            assert not hl_stage.exists()
+        assert stat.S_IMODE(os.lstat(ext_hl).st_mode) == ext_hl_mode
+        assert ext_hl.read_text(encoding="utf-8") == "shared-immutable-data\n"
+
+        # - Persistent PermissionError on unlink: bounded attempts, no swallowing,
+        #   preserving native error on both POSIX (fd-based rmtree) and Windows.
         locked_tree = tmp_path / "locked-tree"
         locked_tree.mkdir()
         locked_file = locked_tree / "held.txt"
         locked_file.write_text("locked\n", encoding="utf-8")
         real_unlink = os.unlink
+        unlink_attempts = 0
 
         def always_deny_unlink(path: object, *args: object, **kwargs: object) -> None:
-            if str(path).endswith("held.txt"):
+            nonlocal unlink_attempts
+            if os.fsdecode(path).endswith("held.txt"):
+                unlink_attempts += 1
                 raise PermissionError("file held open by another process")
             real_unlink(path, *args, **kwargs)
 
@@ -3107,8 +3154,62 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
             mp.setattr(os, "unlink", always_deny_unlink)
             with pytest.raises(PermissionError, match="file held open by another process"):
                 remove_tree_readonly_safe(locked_tree)
+        # Writable file is NOT read-only -> zero chmod retry on Windows, single native attempt on POSIX.
+        assert unlink_attempts == 1
+
+        # On Windows, a genuinely read-only exclusively owned file with a persistent lock
+        # gets at most ONE recovery retry (2 total unlink attempts: initial + 1 retry).
+        if os.name == "nt":
+            os.chmod(locked_file, stat.S_IREAD)
+            unlink_attempts = 0
+            with monkeypatch.context() as mp:
+                mp.setattr(os, "unlink", always_deny_unlink)
+                with pytest.raises(PermissionError, match="file held open by another process"):
+                    remove_tree_readonly_safe(locked_tree)
+            assert unlink_attempts == 2
+            assert bool(
+                getattr(os.lstat(locked_file), "st_file_attributes", 0)
+                & getattr(stat, "FILE_ATTRIBUTE_READONLY", 0)
+            )
+            # Also verify a Windows junction inside staging pointing at an external read-only dir
+            # never traverses or mutates the external dir or its read-only files.
+            junc_stage = tmp_path / "staged-junction"
+            junc_stage.mkdir()
+            junc_path = junc_stage / "ext-junc"
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junc_path), str(outside)],
+                check=True,
+                capture_output=True,
+            )
+            remove_tree_readonly_safe(junc_stage)
+            assert not junc_stage.exists()
+            assert outside_file.read_text(encoding="utf-8") == "keep-me-readonly\n"
+            assert stat.S_IMODE(os.lstat(outside_file).st_mode) == outside_mode
         remove_tree_readonly_safe(locked_tree)
         assert not locked_tree.exists()
+
+        # - Persistent PermissionError on rmdir: strictly single attempt (no recursive rmtree retry)
+        #   and exact original error propagated.
+        locked_dir_tree = tmp_path / "locked-dir-tree"
+        locked_subdir = locked_dir_tree / "sub"
+        locked_subdir.mkdir(parents=True)
+        real_rmdir = os.rmdir
+        rmdir_attempts = 0
+
+        def always_deny_rmdir(path: object, *args: object, **kwargs: object) -> None:
+            nonlocal rmdir_attempts
+            if os.fsdecode(path).endswith("sub"):
+                rmdir_attempts += 1
+                raise PermissionError("directory handle locked")
+            real_rmdir(path, *args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "rmdir", always_deny_rmdir)
+            with pytest.raises(PermissionError, match="directory handle locked"):
+                remove_tree_readonly_safe(locked_dir_tree)
+        assert rmdir_attempts == 1
+        remove_tree_readonly_safe(locked_dir_tree)
+        assert not locked_dir_tree.exists()
     finally:
         # Restore write bits on fixture files so pytest tmp_path teardown always succeeds.
         for ro_path in (
@@ -3116,9 +3217,17 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
             source / "skills" / "engineering" / "gamma-cap" / "assets" / "ro-gamma.txt",
             source / "skills" / "engineering" / "beta-cap" / "assets" / "ro-beta.txt",
             tmp_path / "outside-ro" / "protected.txt",
+            tmp_path / "outside-ro" / "shared-hardlink.txt",
             tmp_path / "host-disc-ro" / "gamma-cap" / "assets" / "ro-gamma.txt",
+            tmp_path / "host-disc-hl" / "gamma-cap" / "assets" / "ro-gamma.txt",
             tmp_path / "host-rb-ro" / "alpha-cap" / "assets" / "readonly.txt",
             tmp_path / "host-rb-ro" / "beta-cap" / "assets" / "ro-beta.txt",
         ):
             if ro_path.exists():
                 os.chmod(ro_path, stat.S_IWRITE | stat.S_IREAD)
+        # Also clear any read-only leftover staged files under host-disc-hl / staged-hardlink.
+        for leftover_root in (tmp_path / "host-disc-hl", tmp_path / "staged-hardlink"):
+            if leftover_root.exists():
+                for p in leftover_root.rglob("*"):
+                    if p.is_file():
+                        os.chmod(p, stat.S_IWRITE | stat.S_IREAD)

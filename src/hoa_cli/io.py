@@ -170,83 +170,107 @@ def path_entry_exists(path: Path) -> bool:
     return True
 
 
-def _make_entry_writable(path: Path) -> None:
-    """Best-effort chmod +u+rwx on a regular entry without following symlinks/junctions."""
-    st = os.lstat(path)
-    if stat.S_ISLNK(st.st_mode):
-        return
-    if hasattr(os.path, "isjunction") and os.path.isjunction(path):
-        return
-    target_mode = st.st_mode | stat.S_IWUSR | stat.S_IRUSR
-    if stat.S_ISDIR(st.st_mode):
-        target_mode |= stat.S_IXUSR
-    os.chmod(path, target_mode)
-
-
 def remove_tree_readonly_safe(root: Path) -> None:
     """Recursively remove a private transaction-owned directory, resetting read-only bits.
 
-    Matches ``tempfile.TemporaryDirectory``'s read-only cleanup guarantee on Windows/POSIX
-    while never traversing or mutating outside ``root`` and never following symlinks or
-    junctions. Genuine non-read-only failures propagate unchanged.
+    On POSIX, preserves native ``shutil.rmtree`` deletion semantics (including fd-based
+    Linux traversal) with zero custom permission mutation. On Windows, restricts recovery
+    strictly to read-only regular files proven exclusively owned inside ``root``
+    (``st_nlink == 1``, ``FILE_ATTRIBUTE_READONLY`` set, not a reparse point/symlink/
+    junction, every ancestor directory from ``root`` to the file is a real non-reparse
+    directory) and performs at most one direct ``os.unlink`` retry with no recursive
+    retries. Fails closed when unsafe and lets all genuine errors propagate unchanged.
     """
     root_path = Path(root)
-    root_resolved = root_path.resolve()
+    if os.name != "nt":
+        shutil.rmtree(root_path)
+        return
+
+    def _is_reparse_or_link(path: Path, st: os.stat_result) -> bool:
+        if stat.S_ISLNK(st.st_mode):
+            return True
+        if getattr(st, "st_file_attributes", 0) & getattr(
+            stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
+        ):
+            return True
+        return hasattr(os.path, "isjunction") and os.path.isjunction(path)
+
+    root_abs = Path(os.path.abspath(os.fspath(root_path)))
+    try:
+        root_st = os.lstat(root_abs)
+    except FileNotFoundError:
+        shutil.rmtree(root_path)
+        return
+    if not stat.S_ISDIR(root_st.st_mode) or _is_reparse_or_link(root_abs, root_st):
+        shutil.rmtree(root_path)
+        return
+    root_dev = root_st.st_dev
+    root_norm = os.path.normcase(os.fspath(root_abs))
     retried: set[str] = set()
 
-    def _within_root(candidate: Path) -> bool:
+    def _exclusively_owned_readonly_file(entry: Path) -> os.stat_result | None:
+        entry_abs = Path(os.path.abspath(os.fspath(entry)))
+        entry_norm = os.path.normcase(os.fspath(entry_abs))
+        if not entry_norm.startswith(root_norm + os.sep):
+            return None
+        rel_parts = Path(entry_norm[len(root_norm) + 1 :]).parts
+        if not rel_parts:
+            return None
         try:
-            # Keep symlink/junction entries anchored lexically inside root without
-            # resolving through a link target, while resolving parent directories
-            # to catch any parent traversal escape.
-            if os.path.islink(candidate) or (
-                hasattr(os.path, "isjunction") and os.path.isjunction(candidate)
-            ):
-                parent_resolved = candidate.parent.resolve()
-                return (
-                    parent_resolved == root_resolved
-                    or parent_resolved.is_relative_to(root_resolved)
-                )
-            resolved = candidate.resolve()
+            cursor = root_abs
+            for part in rel_parts[:-1]:
+                cursor = cursor / part
+                dir_st = os.lstat(cursor)
+                if (
+                    not stat.S_ISDIR(dir_st.st_mode)
+                    or _is_reparse_or_link(cursor, dir_st)
+                    or (root_dev and dir_st.st_dev != root_dev)
+                ):
+                    return None
+            st = os.lstat(entry_abs)
         except OSError:
-            return False
-        return resolved == root_resolved or resolved.is_relative_to(root_resolved)
+            return None
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or _is_reparse_or_link(entry_abs, st)
+            or st.st_nlink != 1
+            or (root_dev and st.st_dev != root_dev)
+        ):
+            return None
+        ro_attr = getattr(stat, "FILE_ATTRIBUTE_READONLY", 0)
+        if not (getattr(st, "st_file_attributes", 0) & ro_attr):
+            return None
+        return st
 
     def _onexc(
         func: Callable[..., Any], failed_path: str | bytes, exc: BaseException
     ) -> None:
-        if not isinstance(exc, PermissionError):
+        if func is not os.unlink or not isinstance(exc, PermissionError):
             raise exc
         path_str = os.fsdecode(failed_path)
+        if not path_str:
+            raise exc
         key = os.path.normcase(os.path.abspath(path_str))
-        if key in retried or not path_str:
+        if key in retried:
             raise exc
         retried.add(key)
         entry = Path(path_str)
-        if not _within_root(entry):
+        st = _exclusively_owned_readonly_file(entry)
+        if st is None:
             raise exc
+        orig_mode = stat.S_IMODE(st.st_mode)
         try:
-            parent = entry.parent
-            if parent != entry and _within_root(parent):
-                _make_entry_writable(parent)
-            _make_entry_writable(entry)
+            os.chmod(entry, st.st_mode | stat.S_IWUSR | stat.S_IRUSR)
         except OSError:
             raise exc
-        is_link_or_junction = os.path.islink(entry) or (
-            hasattr(os.path, "isjunction") and os.path.isjunction(entry)
-        )
-        if func in (os.scandir, os.open):
-            if is_link_or_junction:
-                raise exc
-            shutil.rmtree(entry, onexc=_onexc)
-        else:
+        try:
+            os.unlink(entry)
+        except BaseException:
             try:
-                func(failed_path)
-            except OSError as retry_err:
-                if func is os.rmdir and entry.is_dir() and not is_link_or_junction:
-                    shutil.rmtree(entry, onexc=_onexc)
-                else:
-                    raise retry_err
+                os.chmod(entry, orig_mode)
+            except OSError:
+                pass
+            raise
 
     shutil.rmtree(root_path, onexc=_onexc)
 
