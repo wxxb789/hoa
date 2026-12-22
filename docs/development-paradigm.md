@@ -59,18 +59,22 @@ Key invariants:
   commit SHA that passed both CI gates and machine review.
 - **Workspace hygiene guard**: `gdd.py commit` rejects forbidden repo-internal scratch/temp/worktree
   directories introduced into the working tree and prints the resolved legal path.
-- **Two-Rhythm Cadence**: unattended GDD loops enforce mechanical contract, test, and review gates
-  per goal (**Rhythm 1 — Autonomous Velocity**, intentionally deferring cross-goal refactoring so runs
-  never stall on subjective taste debates); every 1–2 days after a batch lands, the human invokes
-  **`gdd-consolidate`** (**Rhythm 2 — Human-Steered Anti-Rot & Architectural Consolidation**) on a
-  clean branch to deepen shallow modules, prune accumulated AI slop/defensive bloat, table-drive
-  duplicated tests with C1 mutation non-weakening proof, and reconcile `Core Design`.
-- **Full-Auto Entry Gate & Model-Tier Sizing**: Full-Auto GDD requires written `Goals` (`define-goal`)
-  + `Core Design` (`docs/core-design.md` or repo convention) and machine-checkable gates — never use
-  GDD for quick fixes or subjective/interactive tweaks (those stay in Semi-Auto). Size goals by
-  capability tier (`Sizing: cohesive` for holistic frontier vertical seams vs `Sizing: sliced` for
-  tight, pre-resolved fast-worker slices) with operator-configured `--tier` presets in `[gdd]` /
-  `GDD_RUN_PLAN_DEFAULTS` (zero hardcoded model IDs).
+- **Evidence-Driven Modes (`Explore`, `Design`, `Deliver`, `Learn`)**: replace fixed calendar
+  cadences with transitions driven by uncertainty and signals — `core-design` for active problem
+  challenging and low-cost prototypes/spikes (`Explore`/`Design`), `define-goal` for
+  verification-first rolling-wave decomposition (`Design`), `gdd` for strict exact-head delivery
+  (`Deliver`), and evidence-triggered `gdd-consolidate` / `reverse-align` / `Reflect` (`Learn`)
+  only when shared churn, recurring defect families, LOC growth, or disproved assumptions warrant.
+  Signals never authorize action on their own (quietly retain ordinary ideas, surface material
+  evidence at natural checkpoints, pause only affected work immediately when a premise breaks).
+- **Full-Auto Entry Gate & Verification-First 1-Day Max Cycle**: Full-Auto GDD requires written
+  `Goals` (`define-goal`) + `Core Design` (`docs/core-design.md` or repo convention) and
+  machine-checkable positive + must-fail gates — never use GDD for quick fixes or subjective tweaks
+  (those stay direct/Semi-Auto). Each `ready` Goal is the smallest meaningful, independently
+  verifiable, safe-to-merge advance fitting inside a **1-day (24h) maximum full cycle** (normally
+  2–4h; unusual 8–24h justified; predicted >24h refused as ready; active elapsed vs external wait
+  separated). Optional `Sizing:` / `--tier` presets bind operator-configured run plans with zero
+  hardcoded model IDs in tracked contracts.
 
 ## 2. Orchestrators Are Strictly Opt-In (Layer 3)
 

@@ -3,7 +3,7 @@
 # requires-python = ">=3.13"
 # dependencies = ["markdown-it-py>=3"]
 # ///
-"""Post-batch structural audit for `gdd-consolidate` (Rhythm 2).
+"""Evidence-triggered structural audit for `gdd-consolidate` (Learn-mode consolidation).
 
 Scans a git repository over `--since..HEAD` and emits a compact JSON or Markdown dossier covering:
   1. LOC cap violations (> --loc-threshold, default 1000) and fast-growing hotspot files

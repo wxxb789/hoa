@@ -37,7 +37,7 @@ targets:  runtime-agnostic | repo-only |
 | dotnet-repo-workflow | skill | software-development | runtime-agnostic | hidden | `skills/engineering/dotnet-repo-workflow/` | 运行仓库自带的 .NET 门禁，验证 NuGet 锁定还原，诊断 Roslyn 编译引用缺失 |
 | exact-deliverable | skill | work-management,software-development | runtime-agnostic | hidden | `skills/productivity/exact-deliverable/` | 满足可度量契约：冻结证据包、并行起草、按指定词数/字符数装配、用契约自身的度量脚本验收 |
 | gdd | skill | software-development,work-management | runtime-agnostic | visible | `skills/gdd/gdd/` | 用分阶段产出、门禁和授权合并交付目标，或单次委派给隔离的 CLI 并独立验收，不发布 |
-| gdd-consolidate | skill | software-development | runtime-agnostic | hidden | `skills/gdd/gdd-consolidate/` | 在多批 GDD goal 合并后执行人类引导的架构深化、反腐化清理与 Core Design 对齐 |
+| gdd-consolidate | skill | software-development | runtime-agnostic | hidden | `skills/gdd/gdd-consolidate/` | 由共享抖动、重复或腐化证据触发的架构深化、反腐化整合与 Core Design 对齐 |
 | ghc-search | skill | software-development | runtime-agnostic | hidden | `skills/research-writing/ghc-search/` | 经本机 `ghc-proxy` Responses API 做 web 与 X/Twitter 搜索；返回答案加去重来源 |
 | git-auto-sync | skill | software-development,work-management | runtime-agnostic | hidden | `skills/engineering/git-auto-sync/` | 手改仓库的定时提交推送：固定门序、白名单与体积上限、暂存区密钥扫描、心跳与去重告警 |
 | harness-engineering | skill | software-development | runtime-agnostic | hidden | `skills/engineering/harness-engineering/` | 重构与设计 harness 脚本：自包含、检查绑定 owner 决策、纯函数检查加薄 runner、净减行数 |

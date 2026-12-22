@@ -45,8 +45,8 @@ contract → implement → verify → [simplify → apply] → review → fix �
 - **独立验证与复现门禁评审**：所有阻断性评审发现必须附具体复现或 `file:line` 证据；进程退出码为 0 不等于完成验证。
 - **精确对象合并门禁**：`pr-merge-check.py` 要求 `--verified-head` 与通过 CI 和机器评审的提交 SHA 完全一致。
 - **工作区卫生守卫**：`gdd.py commit` 拒绝工作树中引入的禁用仓内临时/草稿/worktree 目录，并输出解析后的合法替代路径。
-- **双节奏交付（Two-Rhythm Cadence）**：**节奏 1（自主速度）**中，无人值守的 GDD 循环按单个 goal 执行机械契约、测试、变异与评审门禁及精确头提交合并（刻意推迟跨 goal 重构，避免陷入主观品味争论）；每隔 1–2 天或一批 goal 合并后进入**节奏 2（人类引导的反腐化与架构整合）**，在干净分支上调用 **`gdd-consolidate`** 深化浅模块、清理累积的 AI slop/防御性冗余、以 C1 变异不弱化证明压缩重复测试，并对齐 `Core Design`。
-- **全自动准入门禁与模型层级切片**：Full-Auto GDD 严格要求具备书面 `Goals`（`define-goal`）+ `Core Design`（`docs/core-design.md` 或仓库约定）及机器可验证门禁；简单修复与主观交互微调属于 Semi-Auto，切勿进入 GDD。按能力层级规划 goal 粒度（`Sizing: cohesive` 适合前沿模型端到端深化垂直模块，`Sizing: sliced` 适合高吞吐 worker 的窄切片与前置契约），通过操作者本地 `[gdd]` / `GDD_RUN_PLAN_DEFAULTS` 的 `--tier` 预设绑定（零硬编码模型 ID）。
+- **证据驱动模式（`Explore` / `Design` / `Deliver` / `Learn`）**：以不确定性与实证信号替代固定日历节奏——`core-design` 负责主动质疑问题、低成本原型/探针与活 Core Design（`Explore`/`Design`），`define-goal` 负责验证优先滚动波拆解（`Design`），`gdd` 保持严格精确头交付流水线（`Deliver`），仅当共享抖动、重复缺陷族、文件超限或假设证伪等信号累积时才按证据触发 `gdd-consolidate` / `reverse-align` / `Reflect`（`Learn`）。信号本身不是授权（普通想法静默记录，实质证据在自然检查点呈现，前提破裂仅立即暂停受影响分支）。
+- **全自动准入门禁与验证优先 1 天上限周期**：Full-Auto GDD 要求具备书面 `Goals`（`define-goal`）+ `Core Design` 及机器可验证正反门禁；简单修复与主观微调留在 Semi-Auto / 直接修复。每个 `ready` Goal 是最小有意义、可独立验证且可安全合并的增量，**全周期上限 1 天（24h）**（常规 2–4h，特殊 8–24h 需说明理由，预计超 24h 拒绝标为 ready，活跃耗时与外部等待分开记录）；可选 `--tier` 预设绑定操作者本地 run-plan（零硬编码模型 ID）。
 
 ## 2. 编排器严格可选（第 3 层）
 

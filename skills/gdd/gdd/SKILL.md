@@ -5,7 +5,7 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "63"
+  revision: "64"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -19,7 +19,7 @@ metadata:
 
 Full-Auto autonomous delivery for `Goals` (`define-goal`) + `Core Design` (`docs/core-design.md`).
 **Done** is merged and the next goal branched from the merged head, not merely an open PR.
-Two-Rhythm Cadence: **Rhythm 1** optimizes unattended velocity with hard gates and exact-head merges while deferring cross-goal refactoring; **Rhythm 2** (every 1–2 days) runs human-steered `gdd-consolidate` on a clean branch to deepen modules, prune slop, and reconcile Core Design.
+Evidence-driven modes (**Explore**, **Design**, **Deliver**, **Learn**) replace fixed cadences: enter or switch modes on uncertainty and signals (not calendars), preserve this strict delivery pipeline and exact-head gates inside **Deliver**, and see [`references/modes-and-signals.md`](references/modes-and-signals.md) for interrupt levels, defect taxonomy, and neighbor ownership.
 
 ## When to Use
 
@@ -44,8 +44,7 @@ contract → implement → verify → [simplify-report → apply] → code-revie
 ```
 
 A dispatched two-phase step must close; simplify/apply is the one conditional pass (phase 3), review always
-runs. Caps: `implement` 2 recovery attempts, `simplify` 2 rounds, `review→fix` 2 rounds. On a third round,
-stop and report — do not burn budget in silence.
+runs. Caps: `implement` 2 recovery attempts, `simplify` 2 rounds, `review→fix` 2 rounds. Never reset caps via handoffs; on cap or stricter nonconvergence stop, classify root cause/family and pick redesign, reslice, clarify, justified retry, or abandon.
 
 ## Roles — authoring vs inspection
 
@@ -85,8 +84,9 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
   anything affecting a third party. Report impact + rollback + the exact action, then wait.
 - Scope drift or write overlap: a non-empty `overlapping_paths`, sealed-scope drift after commit, or
   work outside the contract stops the loop; the operator decides which writer owns the path.
-- Two attempts in one stage with no convergence (`BLOCKED:no_progress`): stop, keep the evidence,
-  present the choice (different model / narrower contract / abandon).
+- Two failed rounds or stricter nonconvergence stop (`BLOCKED:no_progress` / `NONCONVERGENT`): never
+  reset via handoffs; analyze defect family/root cause and choose redesign, reslice, clarify,
+  justified retry, or abandon within authority. Never defer real regressions.
 - Unfair evidence: a "faster/cheaper" claim that does not survive
   [`references/evidence-fairness.md`](references/evidence-fairness.md) is not accepted as an outcome.
 - The contract itself is wrong (ambiguous or contradictory requirements discovered mid-flight): stop,

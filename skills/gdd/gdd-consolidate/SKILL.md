@@ -2,30 +2,32 @@
 name: gdd-consolidate
 disable-model-invocation: true
 description: >-
-  Run a human-steered architectural deepening and anti-rot sweep across a landed batch of GDD
-  goals: collapse cross-goal duplication, split >1,000 LOC files along deep-module seams, prune AI
-  slop, and reconcile Core Design. Not for single-PR cleanup (ce-simplify-code), single-module
-  design (codebase-design), or read-only review (hoa-reckon).
+  Run an evidence-triggered architectural deepening and anti-rot consolidation sweep when shared
+  churn, cross-goal duplication, or >1,000 LOC growth signals accumulate: deepen modules, prune
+  bloat, compress tests with C1 proof, and reconcile Core Design. Not for single-PR cleanup
+  (ce-simplify-code), single-module design (codebase-design), or read-only review (hoa-reckon).
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development"
   targets: "runtime-agnostic"
-  summary: "post-batch human-steered architectural deepening, anti-rot sweep, and Core Design reconciliation after GDD goals land"
-  summary_zh: "在多批 GDD goal 合并后执行人类引导的架构深化、反腐化清理与 Core Design 对齐"
+  summary: "evidence-triggered architectural deepening, anti-rot consolidation, and Core Design reconciliation when churn or duplication signals warrant"
+  summary_zh: "由共享抖动、重复或腐化证据触发的架构深化、反腐化整合与 Core Design 对齐"
   kind: "entry"
   consumes: "git-commit"
   produces: "consolidation-report"
 ---
 
-# GDD Consolidate (Rhythm 2)
+# GDD Consolidate (Learn-Mode Consolidation)
 
-Human-steered post-batch architectural deepening and anti-rot sweep after a batch of Full-Auto GDD
-goals lands (typically every 1–2 days or 3–10 merged goals).
+Evidence-triggered, human-steered architectural deepening and anti-rot sweep in GDD's **Learn**
+mode — invoked when concrete signals accumulate (shared-module churn, recurring defect families,
+cross-goal duplication, files crossing LOC caps, or Core Design drift), never on a mandatory
+calendar schedule.
 
-**Why separate from Rhythm 1 (`gdd`):** Unattended GDD loops optimize for per-goal velocity and
-hard mechanical gates while tolerating moderate cross-goal duplication. `gdd-consolidate` pays zero
-overhead during single-goal runs and runs once per batch on a clean `main` branch with human
-judgment steering architectural taste.
+**Why separate from Deliver (`gdd`):** Single-goal delivery keeps diffs tightly scoped to the
+Goal's contract and exact-head gates; `gdd-consolidate` pays zero overhead during single-goal runs
+and activates on a clean branch only when measured structural signals justify consolidation,
+simplification, or deletion.
 
 ## Boundary
 
@@ -81,4 +83,4 @@ Execute accepted refactors on a clean branch from freshly fetched `origin/main`:
 
 Run an independent read-only review (`ce-code-review` or cross-family reviewer), merge via the
 repository's PR / `pr-merge-check.py` gate, and record the consolidation baseline commit SHA so the
-next 1–2 day sweep scans only commits after this checkpoint.
+next evidence-triggered sweep scans only commits after this checkpoint.

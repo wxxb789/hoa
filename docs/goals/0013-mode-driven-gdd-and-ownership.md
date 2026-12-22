@@ -1,6 +1,6 @@
 # Goal 0013 — Mode-Driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), Signal Interrupts & Neighbor Ownership
 
-Status: provisional — revalidate against Goal 0012 before activation
+Status: ready
 Cycle Budget: 2-4h (max 24h full cycle)
 Prerequisite: 0011, 0012
 Core Design: [`docs/core-design.md`](../core-design.md)
@@ -29,14 +29,33 @@ Key capabilities:
 - Complete retirement of contradictory Two-Rhythm Cadence and old 12h/tier-only sizing prose across
   skills, prompts, scripts, schemas, manifests, tests, and bilingual docs.
 
-## Provisional Acceptance & Non-Goals
+## Material Scope & Non-Goals
 
-- **Provisional judging artifacts:** zero contradictory Two-Rhythm Cadence references across live
-  repo files; updated `gdd/SKILL.md` (<= 120 lines per R8), phase references, stage templates,
-  `gdd-consolidate/SKILL.md`, `nonconvergence.py` / `gdd.py` tests (repeated finding family vs
-  separate defects, interrupt levels, no round-cap reset via handoff), green `.harness/check.py`
-  and `gdd-mutate-verdict-matrix`.
 - **Non-goals:** fresh-context LLM behavioral trial runs (Goal 0014), adding new orchestration
   frameworks or mandatory forms/scores.
-- **Revalidation before activation:** confirm compatibility with Goal 0012's dispatch guards and
-  cycle-time reporting.
+
+## Done when
+
+1. **Observable pass condition:** Two-Rhythm Cadence and old 12h/tier-only sizing prose are retired
+   across `skills/gdd/gdd/`, `skills/gdd/gdd-consolidate/`, stage templates, runtime scripts,
+   manifests, and bilingual docs, replaced by evidence-driven `Explore`, `Design`, `Deliver`,
+   `Learn` modes with 3 signal interrupt levels, defect-family classification, no reset-by-handoff
+   round-cap/nonconvergence enforcement, and explicit neighbor ownership.
+2. **Judging artifacts:**
+   - `skills/gdd/gdd/SKILL.md` (<= 120 lines per R8, revision bumped) + new
+     `skills/gdd/gdd/references/modes-and-signals.md` + updated phase refs (`00-contract.md`,
+     `03-simplify-apply.md`, `04-review-fix.md`), stage templates (`review.md`, `fix.md`),
+     `skills/gdd/gdd-consolidate/SKILL.md` + `scripts/batch_audit.py`, `docs/development-paradigm*.md`,
+     `README*.md`, `.harness/generate_manifests.py`, regenerated manifests/`llms.txt`/`index*.md`.
+   - Runtime support in `skills/gdd/gdd/scripts/nonconvergence.py` distinguishing repeated finding
+     families vs distinct new defects, carrying defect taxonomy & interrupt level in refusal payloads,
+     and preventing round/nonconvergence resets via handoff without audited `oracle-reopen`.
+   - Passing unit tests in `tests/test_gdd_nonconvergence.py`, `skills/gdd/gdd/scripts/tests/test_verdict_matrix.py`,
+     `mutate_verdict_matrix.py`, and all `.harness` static + revision checks.
+3. **Must-fail controls:**
+   - Repeated same-family failure triggers `repeated_failure` (`NONCONVERGENT`), whereas two
+     genuinely separate non-repeating defects across rounds do NOT falsely trigger `repeated_failure`.
+   - Premise/oracle drift emits `interrupt_level: "immediate_pause_affected"` while non-premise
+     stalls emit `"checkpoint_surface"`.
+   - Zero remaining live Two-Rhythm Cadence or "every 1-2 days" calendar-cadence prescriptions
+     outside historical archives/changelogs.
