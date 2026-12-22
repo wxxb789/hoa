@@ -5,7 +5,7 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "61"
+  revision: "62"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"

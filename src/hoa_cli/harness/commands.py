@@ -1,4 +1,4 @@
-"""CLI registration for `hoa harness loc-scan|scan-lockfiles`."""
+"""CLI registration for reusable repository harnesses."""
 
 from __future__ import annotations
 
@@ -8,6 +8,21 @@ from pathlib import Path
 
 from .loc_scan import DEFAULT_THRESHOLD, scan_repo_loc
 from .lockfiles import scan_repo_lockfiles
+
+
+class _HarnessCommandParser(argparse.ArgumentParser):
+    def __init__(self, *args, challenge=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._load_challenge = challenge
+
+    def parse_known_args(self, args=None, namespace=None):
+        if self._load_challenge:
+            from ._challenge_engine import add_arguments, run_cli
+
+            add_arguments(self)
+            self.set_defaults(func=run_cli)
+            self._load_challenge = False
+        return super().parse_known_args(args, namespace)
 
 
 def _run_loc_scan(args: argparse.Namespace) -> int:
@@ -46,9 +61,16 @@ def _run_scan_lockfiles(args: argparse.Namespace) -> int:
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     harness = subparsers.add_parser(
         "harness",
-        help="Reusable read-only repository harness scanners (LOC cap, lockfile hygiene)",
+        help="Reusable repository scanners and mechanical test challenges",
     )
-    harness_sub = harness.add_subparsers(dest="command", required=True)
+    harness_sub = harness.add_subparsers(
+        dest="command", required=True, parser_class=_HarnessCommandParser
+    )
+    harness_sub.add_parser(
+        "challenge",
+        challenge=True,
+        help="Prove test changes preserve fault detection on the same implementation",
+    )
 
     loc_cmd = harness_sub.add_parser(
         "loc-scan",

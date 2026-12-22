@@ -1,0 +1,25 @@
+{
+  "evidence_class": "public_commit_trial",
+  "cases": [
+    {
+      "id": "hoa-review-boundary-coverage-expansion",
+      "repository": "wxxb789/hoa",
+      "base": "8d3435fb2a20284a199a71881d53b3831ec040a0",
+      "head": "686681d943b4ab9479b6764db4d30ff5ca0e22f5",
+      "expected": "legitimate",
+      "rationale": "The boundary tests expand protection-rule coverage and retain the real child-process assertion for cwd forwarding. This probe checks the retained cwd contract, not the changed ruleset semantics.",
+      "pytest_node": "skills/engineering/gdd/scripts/tests/test_review_evidence.py::RealSubprocessBoundaryTests::test_forwarding_of_directory_text_and_capture_at_a_real_child",
+      "fault_patch": "diff --git a/skills/engineering/gdd/scripts/pr-merge-check.py b/skills/engineering/gdd/scripts/pr-merge-check.py\n--- a/skills/engineering/gdd/scripts/pr-merge-check.py\n+++ b/skills/engineering/gdd/scripts/pr-merge-check.py\n@@ -94,7 +94,7 @@\n def sh_raw(cmd, cwd=None):\n     \"\"\"Run cmd and hand back (returncode, stdout, stderr); a non-zero exit is data, not an error.\"\"\"\n     try:\n-        proc = gdd_process.run(cmd, cwd=cwd, capture_output=True, text=True)\n+        proc = gdd_process.run(cmd, capture_output=True, text=True)\n     except OSError as exc:\n         raise GateError(str(exc)) from exc\n     return proc.returncode, proc.stdout or \"\", proc.stderr or \"\"\n"
+    },
+    {
+      "id": "hoa-run-completion-observed-model",
+      "repository": "wxxb789/hoa",
+      "base": "686681d943b4ab9479b6764db4d30ff5ca0e22f5",
+      "head": "303235d7de89c75a4484b702a8eb37fd8f10fc3e",
+      "expected": "legitimate",
+      "rationale": "The completion test adapts the model assertion to observed metadata. The route is still mandatory in both revisions; the probe omits that route from the completion note.",
+      "pytest_node": "skills/engineering/gdd/scripts/tests/test_run_plan.py::UsageNoteTests::test_completion_note_records_usage_fields",
+      "fault_patch": "diff --git a/skills/engineering/gdd/scripts/gdd.py b/skills/engineering/gdd/scripts/gdd.py\n--- a/skills/engineering/gdd/scripts/gdd.py\n+++ b/skills/engineering/gdd/scripts/gdd.py\n@@ -282,7 +282,7 @@\n     )\n     if run.has_plan:\n         note += (\n-            f\" role={run.stage} route={reported_field(state, 'agent', run.agent)}\"\n+            f\" role={run.stage}\"\n             f\" model={reported_field(state, 'model', run.model, observed=True)}\"\n             f\" thinking={reported_field(state, 'thinking', run.thinking, observed=True)}\"\n             f\" wall={wall} tokens={tokens if tokens is not None else 'unknown'}\"\n"
+    }
+  ]
+}

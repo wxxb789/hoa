@@ -50,6 +50,35 @@ The agent's report is a claim, never evidence:
   [`references/evidence-fairness.md`](../evidence-fairness.md) before accepting any
   "faster/cheaper" claim.
 
+## Frozen oracle: inspect or reopen the premise
+
+With a frozen oracle, an inspection stage needs a passing receipt for its exact clean `HEAD`.
+After a manual implementation with no prior dispatch, run `gdd.py oracle-verify --repo <repo>
+--goal <goal>` before review. An explicit `stage --head` must resolve to the worktree's `HEAD`.
+
+When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
+assumption to change instead of dispatching the same fix again. Commit a genuinely different
+candidate, then record that decision with:
+
+```sh
+gdd.py oracle-reopen --repo <repo> --goal <goal> --stop-receipt <receipt> --reason '<revised premise>'
+gdd.py oracle-verify --repo <repo> --goal <goal>
+```
+
+The new commit must change the candidate recorded at the stop, including any uncommitted tracked
+and nonignored untracked files. Committing that same candidate does not reopen the premise.
+
+Reopening starts a fresh comparison run without erasing prior attempts or changing the frozen
+oracle, scope, invariants, or merge gates. It does not issue a passing receipt or resolve any
+findings; verify the new candidate and review it before considering a merge.
+
+## Challenge pytest comparisons
+
+Challenge uses its own pytest configuration and scratch cache. Repository pytest settings do not
+apply. Pass test paths or node IDs, selection filters, and any needed plugins explicitly in
+`--old-cmd` and `--new-cmd`; use `{junit}` for explicit JUnit output. If those commands cannot
+run comparable, nonempty tests without repository configuration, treat the result as inconclusive.
+
 ## When a gate is red for a reason the change did not cause
 
 Gate red for a reason the change did not cause, on a branch that must ship: fix it as its own

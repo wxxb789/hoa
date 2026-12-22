@@ -1,0 +1,26 @@
+{
+  "suite": "regression_suite",
+  "evidence_class": "synthetic_regression_fixture",
+  "cases": [
+    {"id": "matches_threshold", "clean": "return x == 3", "fault": "return x != 3", "input": 3, "expected": true, "alternate": false},
+    {"id": "rejects_sentinel", "clean": "return x != -1", "fault": "return x == -1", "input": -1, "expected": false, "alternate": true},
+    {"id": "exclusive_cap", "clean": "return x < 9", "fault": "return x <= 9", "input": 9, "expected": false, "alternate": true},
+    {"id": "inclusive_cap", "clean": "return x <= 9", "fault": "return x < 9", "input": 9, "expected": true, "alternate": false},
+    {"id": "positive_and_under_cap", "clean": "return x > 0 and x < 5", "fault": "return x > 0", "input": 7, "expected": false, "alternate": true},
+    {"id": "negative_or_even", "clean": "return x < 0 or x % 2 == 0", "fault": "return x < 0", "input": 2, "expected": true, "alternate": false},
+    {"id": "nonzero_and_divisible", "clean": "return x != 0 and x % 3 == 0", "fault": "return x != 0", "input": 4, "expected": false, "alternate": true},
+    {"id": "reserved_or_overflow", "clean": "return x == -1 or x > 100", "fault": "return x == -1", "input": 120, "expected": true, "alternate": false},
+    {"id": "default_page_size", "clean": "return x or 25", "fault": "return x or 26", "input": 0, "expected": 25, "alternate": 26},
+    {"id": "one_based_index", "clean": "return x + 1", "fault": "return x + 0", "input": 4, "expected": 5, "alternate": 4},
+    {"id": "first_byte_offset", "clean": "return x - 12", "fault": "return x - 11", "input": 12, "expected": 0, "alternate": 1},
+    {"id": "max_rows", "clean": "return min(x, 16)", "fault": "return min(x, 15)", "input": 20, "expected": 16, "alternate": 15},
+    {"id": "optional_slug", "clean": "return str(x)", "fault": "return None", "input": 8, "expected": "8", "alternate": null},
+    {"id": "empty_default", "clean": "return [x]", "fault": "return []", "input": 4, "expected": [4], "alternate": []},
+    {"id": "numeric_default", "clean": "return x * 2", "fault": "return 0", "input": 3, "expected": 6, "alternate": 0},
+    {"id": "disabled_default", "clean": "return x > 0", "fault": "return False", "input": 1, "expected": true, "alternate": false},
+    {"id": "append_state", "clean": "state = []\nstate.append(x)\nreturn state", "fault": "state = []\npass\nreturn state", "input": 5, "expected": [5], "alternate": []},
+    {"id": "assign_state", "clean": "state = {}\nstate['key'] = x\nreturn state", "fault": "state = {}\npass\nreturn state", "input": 8, "expected": {"key": 8}, "alternate": {}},
+    {"id": "increment_count", "clean": "state = {'count': x}\nstate['count'] += 1\nreturn state['count']", "fault": "state = {'count': x}\npass\nreturn state['count']", "input": 4, "expected": 5, "alternate": 4},
+    {"id": "pop_processed_item", "clean": "state = [x]\nstate.pop()\nreturn state", "fault": "state = [x]\npass\nreturn state", "input": 2, "expected": [], "alternate": [2]}
+  ]
+}
