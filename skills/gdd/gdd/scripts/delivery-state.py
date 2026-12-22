@@ -77,14 +77,31 @@ def _format_duration(seconds):
     return f"{seconds / 3600:.2f}h"
 
 
-def summarize_cycle_timing(rows):
-    """Return (wall_seconds, external_wait_seconds, active_seconds) for a goal's ledger rows."""
+TERMINAL_CYCLE_STAGES = frozenset({"done"})
+
+
+def summarize_cycle_timing(rows, *, now=None):
+    """Return (wall_seconds, external_wait_seconds, active_seconds) for a goal's ledger rows.
+
+    For finished goals (latest actionable row at a terminal stage like `done`), the endpoint is
+    the latest recorded timestamp. For ongoing goals, the endpoint advances to `now` so long
+    in-flight runs surface `OVER_24H_REPLAN` live.
+    """
     moments = [m for row in rows if (m := _parse_iso(row.get("ts", ""))) is not None]
-    wall_seconds = (
-        max(0.0, (max(moments) - min(moments)).total_seconds())
-        if len(moments) >= 2
-        else 0.0
-    )
+    if not moments:
+        return 0.0, 0.0, 0.0
+    start = min(moments)
+    latest_recorded = max(moments)
+    actionable = [row for row in rows if row.get("stage") not in RECORD_STAGES]
+    finished = bool(actionable) and actionable[-1].get("stage") in TERMINAL_CYCLE_STAGES
+    if finished:
+        end = latest_recorded
+    else:
+        current = now if now is not None else datetime.now(start.tzinfo)
+        if current.tzinfo is None:
+            current = current.astimezone()
+        end = max(latest_recorded, current)
+    wall_seconds = max(0.0, (end - start).total_seconds())
     external_wait = 0.0
     for row in rows:
         note = row.get("note", "")

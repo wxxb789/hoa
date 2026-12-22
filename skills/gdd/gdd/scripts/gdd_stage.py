@@ -22,8 +22,9 @@ _CYCLE_HEADER_RE = re.compile(
     r"(?im)^[\s*#]*(?:cycle[\s_-]*budget|estimated[\s_-]*cycle|full[\s_-]*cycle)[\s*]*:[*\s]*(.+)$"
 )
 _CYCLE_SPAN_RE = re.compile(
-    r"(?i)(\d+(?:\.\d+)?)\s*(?:(?:-|–|—|\bto\b)\s*(\d+(?:\.\d+)?))?\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?)\b"
+    r"(?i)(?:(\d+(?:\.\d+)?)\s*(?:-|–|—|\bto\b)\s*)?(\d+(?:\.\d+)?)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?)\b"
 )
+_RANGE_SEP_RE = re.compile(r"(?i)\s*(?:-|–|—|\bto\b)\s*")
 DIFF_STAGES = ("simplify", "apply", "review", "fix")
 AUTHORING_STAGES = ("implement", "apply", "fix")
 READ_FIRST_HEADING = "## Read first (in this order)"
@@ -343,27 +344,37 @@ def goal_sizing_header(goal_file):
 
 
 def parse_cycle_budget_hours(text):
-    """Parse a cycle-budget value (e.g. '2-4h', '36h', '1.5d') into predicted max hours, or None.
+    """Parse a cycle-budget value (e.g. '2-4h', '1d 8h', '24h 30m', '1.5d') into predicted max hours.
 
     Ignores parenthetical policy notes like `(max 24h full cycle)` so the predicted slice budget
-    is evaluated rather than the policy ceiling.
+    is evaluated rather than the policy ceiling. Compound multi-unit durations (e.g. `1d 8h`,
+    `24h 30m`) sum their components; ranges (`2-4h`, `1d-1d 8h`) evaluate the upper bound.
     """
     if not isinstance(text, str) or not text.strip():
         return None
     primary = re.sub(r"\([^)]*\)", " ", text).strip()
     if not primary:
         return None
-    matches = list(_CYCLE_SPAN_RE.finditer(primary))
-    if not matches:
-        return None
     unit_hours = {"m": 1.0 / 60.0, "h": 1.0, "d": 24.0}
+    # Split on range separators only when both sides contain a duration token (e.g. '1d - 1d 8h');
+    # otherwise evaluate the whole expression so '2-4h' uses its upper bound and '1d 8h' sums.
+    parts = [part.strip() for part in _RANGE_SEP_RE.split(primary) if part.strip()]
+    if len(parts) >= 2 and all(_CYCLE_SPAN_RE.search(part) for part in parts):
+        candidates = parts
+    else:
+        candidates = [primary]
     best = None
-    for match in matches:
-        low = float(match.group(1))
-        high = float(match.group(2)) if match.group(2) is not None else low
-        unit = match.group(3).lower()[0]
-        hours = max(low, high) * unit_hours[unit]
-        best = hours if best is None else max(best, hours)
+    for candidate in candidates:
+        matches = list(_CYCLE_SPAN_RE.finditer(candidate))
+        if not matches:
+            continue
+        total = 0.0
+        for match in matches:
+            low = float(match.group(1)) if match.group(1) is not None else None
+            high = float(match.group(2))
+            unit = match.group(3).lower()[0]
+            total += (max(low, high) if low is not None else high) * unit_hours[unit]
+        best = total if best is None else max(best, total)
     return best
 
 
