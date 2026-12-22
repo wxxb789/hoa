@@ -18,5 +18,5 @@ completion evidence in Git history, `evals/results/`, or `docs/evidence/`.
 | 0010 — final architecture consolidation & code simplification campaign | completed 2026-12-22 | PR #274 (`83c1b03`), PR #275 (`80557a1`), and [Learn↔Reflex integration and docs seal](../core-design.md#32-learn-journal-retrieval) |
 | [0011 — portable `core-design` skill & catalog integration](archive/0011-core-design-skill.md) | archived 2026-12-22 | PR #278 (`8151953`) |
 | [0012 — verification-first rolling-wave `define-goal` & 1-day cycle guards](archive/0012-verification-first-define-goal.md) | archived 2026-12-22 | PR #279 (`c30b437`) |
-| [0013 — mode-driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), signal interrupts & neighbor ownership](0013-mode-driven-gdd-and-ownership.md) | ready | in progress |
-| [0014 — fresh-context behavioral trials, prototype iteration & isolated install smoke](0014-behavioral-trials-and-install-smoke.md) | provisional | pending `0013` |
+| [0013 — mode-driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), signal interrupts & neighbor ownership](archive/0013-mode-driven-gdd-and-ownership.md) | archived 2026-12-22 | PR #280 (`fd00590`) |
+| [0014 — fresh-context behavioral trials, prototype iteration & isolated install smoke](archive/0014-behavioral-trials-and-install-smoke.md) | archived 2026-12-22 | [`evals/results/2026-12-22-core-design-gdd-modes.md`](../../evals/results/2026-12-22-core-design-gdd-modes.md) |
