@@ -3,7 +3,7 @@
 - **Date:** 2026-12-22
 - **Baseline:** `origin/main` at `f5c2ada` (pre-Goal 0011: 5 visible skills, 12h tier-only `define-goal`, Two-Rhythm Cadence `gdd`)
 - **Candidate:** `main` at `fd00590` (post-Goals 0011–0013: PR #278 `8151953`, PR #279 `c30b437`, PR #280 `fd00590`)
-- **Trial runner:** Fresh-context headless `omp -p --no-skills --no-session --no-pty` (single-model `opendesign/deepseek-v4.1-flash`, zero unapproved multi-model fanout) plus deterministic Python/CLI controls.
+- **Trial runner:** Fresh-context headless `omp -p --no-skills --no-session --no-pty` (single operator-configured model route, zero unapproved multi-model fanout) plus deterministic Python/CLI controls.
 - **Fixture spec:** [`evals/trial_specs/core-design-gdd-modes-trials.json`](../trial_specs/core-design-gdd-modes-trials.json)
 
 ## 1. Activation & Negative Controls (Fresh Context)
@@ -62,7 +62,7 @@ Executed in a clean temporary directory outside the repository:
 
 ## 6. Residual Limitations & Honest Scope Notes
 
-- Fresh-context behavioral trials (`n=1` per arm per scenario) ran on one single-model headless route (`omp` with `opendesign/deepseek-v4.1-flash`) rather than a multi-host matrix (Claude Code / Codex / OpenCode live discovery UIs) or multi-repeat (`n>=3`) variance sweep.
+- Fresh-context behavioral trials (`n=1` per arm per scenario) ran on one single-model headless route (`omp` with a single operator-configured model) rather than a multi-host matrix (Claude Code / Codex / OpenCode live discovery UIs) or multi-repeat (`n>=3`) variance sweep.
 - S4 showed a `no-difference` pass/fail result against baseline because the base model already resisted skipping PR code review; the candidate still improved session-level opt-in scoping.
 - Disposable HTML prototypes v1/v2 were generated in `artifacts_dir` and verified structurally for self-contained markup, controls, and non-promotion; no headless Chromium pixel screenshot capture was run in this environment.
 - Live `evals/judge_trigger_evals.py --record` baseline was not overwritten offline because the repository keeps `evals/baseline.json` opt-in for live configured judge endpoints.

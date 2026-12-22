@@ -32,4 +32,4 @@ Required behavioral coverage:
   - Checked-in trial & counterexample fixture spec: [`evals/trial_specs/core-design-gdd-modes-trials.json`](../../../evals/trial_specs/core-design-gdd-modes-trials.json)
   - Recorded behavioral evidence report: [`evals/results/2026-12-22-core-design-gdd-modes.md`](../../../evals/results/2026-12-22-core-design-gdd-modes.md)
   - Automated spec & isolated install smoke test: [`tests/test_core_design_gdd_trials.py`](../../../tests/test_core_design_gdd_trials.py)
-- **Non-goals:** modifying personal `~/.config/hoa`, touching PR #277 (`pleco`), or releasing.
+- **Non-goals:** modifying personal `~/.config/hoa`, touching PR #277, or releasing.

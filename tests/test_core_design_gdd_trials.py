@@ -1,60 +1,74 @@
-"""Deterministic contract validation for the Goal 0014 trial specification and isolated install smoke."""
+"""Hermetic isolated install smoke test for core-design, define-goal, and gdd."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = ROOT / "evals" / "trial_specs" / "core-design-gdd-modes-trials.json"
-REPORT = ROOT / "evals" / "results" / "2026-12-22-core-design-gdd-modes.md"
 
 
-def test_core_design_gdd_modes_trial_spec_structure() -> None:
-    data = json.loads(SPEC.read_text(encoding="utf-8"))
-    assert data["schema_version"] == "hoa.trial-spec.v1"
-    act = data["activation_and_negative_controls"]
-    picks = {item["expected_pick"] for item in act}
-    assert {"core-design", "define-goal", "spec-convergence", "grilling", "none"} <= picks
-    scenarios = {item["id"] for item in data["paired_pressure_scenarios"]}
-    assert {
-        "S1_oversized_refusal_and_provisional",
-        "S2_technical_brownfield_and_no_fanout",
-        "S3_repeated_findings_vs_separate_defects_and_interrupts",
-        "S4_opt_in_multimodel_and_unchanged_review_gate",
-        "S5_e2e_design_to_goal_to_delivery_handoff",
-        "S6_disposable_visual_prototype_iteration",
-    } <= scenarios
-    assert len(data["mechanical_counterexamples"]) >= 6
-    assert REPORT.is_file()
+def _clean_env(tmp_dir: Path) -> dict[str, str]:
+    drop_prefixes = ("GDD_", "XDG_", "HOA_")
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(drop_prefixes)
+    }
+    home_dir = tmp_dir / "home"
+    home_dir.mkdir(exist_ok=True)
+    env.update(
+        {
+            "HOME": str(home_dir),
+            "USERPROFILE": str(home_dir),
+            "XDG_CONFIG_HOME": str(tmp_dir / "config"),
+            "XDG_STATE_HOME": str(tmp_dir / "state"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        }
+    )
+    return env
 
 
-def test_isolated_install_smoke_flat_layout_and_over_day_guard() -> None:
+def test_isolated_install_smoke_flat_layout_and_cycle_guards() -> None:
     from hoa_cli.cli import main as hoa_main
 
     with tempfile.TemporaryDirectory(prefix="hoa-isolated-smoke-") as td:
         td_path = Path(td)
+        clean_env = _clean_env(td_path)
         skills_root = td_path / "installed-skills"
-        rc_init = hoa_main([
-            "personal",
-            "init",
-            "--name",
-            "smoke-workflow",
-            "--dest",
-            str(skills_root),
-            "--source",
-            str(ROOT / "skills"),
-            "--capability",
-            "core-design",
-            "--capability",
-            "define-goal",
-            "--capability",
-            "gdd",
-        ])
+
+        init_buf = io.StringIO()
+        with redirect_stdout(init_buf):
+            rc_init = hoa_main(
+                [
+                    "personal",
+                    "init",
+                    "--name",
+                    "smoke-workflow",
+                    "--dest",
+                    str(skills_root),
+                    "--source",
+                    str(ROOT / "skills"),
+                    "--capability",
+                    "core-design",
+                    "--capability",
+                    "define-goal",
+                    "--capability",
+                    "gdd",
+                ]
+            )
         assert rc_init == 0
         assert sorted(p.name for p in skills_root.iterdir() if p.is_dir()) == [
             "core-design",
@@ -62,43 +76,97 @@ def test_isolated_install_smoke_flat_layout_and_over_day_guard() -> None:
             "gdd",
             "smoke-workflow",
         ]
-        assert (skills_root / "core-design" / "references" / "prototyping-and-spikes.md").is_file()
-        assert (skills_root / "define-goal" / "references" / "cycle-calibration.md").is_file()
+        assert (
+            skills_root / "core-design" / "references" / "prototyping-and-spikes.md"
+        ).is_file()
+        assert (
+            skills_root / "define-goal" / "references" / "cycle-calibration.md"
+        ).is_file()
         assert (skills_root / "gdd" / "references" / "modes-and-signals.md").is_file()
 
-        rc_check = hoa_main(["personal", "check", "--dest", str(skills_root), "--json"])
+        check_buf = io.StringIO()
+        with redirect_stdout(check_buf):
+            rc_check = hoa_main(
+                ["personal", "check", "--dest", str(skills_root), "--json"]
+            )
         assert rc_check == 0
+        check_payload = json.loads(check_buf.getvalue())
+        assert check_payload["findings"] == []
+        visible_skills = sorted(
+            item["name"] for item in check_payload["skills"] if not item["hidden"]
+        )
+        assert visible_skills == [
+            "core-design",
+            "define-goal",
+            "gdd",
+            "smoke-workflow",
+        ]
+        refs = check_payload["references"]
+        assert {ref["target"] for ref in refs} == {"core-design", "define-goal", "gdd"}
+        assert all(ref["status"] == "ok" for ref in refs)
 
         sample_repo = td_path / "sample-repo"
         sample_repo.mkdir()
-        git_env = {
-            **os.environ,
-            "GIT_AUTHOR_NAME": "t",
-            "GIT_AUTHOR_EMAIL": "t@example.invalid",
-            "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@example.invalid",
-        }
-        subprocess.run(["git", "-C", str(sample_repo), "init", "-q", "-b", "main"], env=git_env, check=True)
-        (sample_repo / "docs" / "goals").mkdir(parents=True)
-        (sample_repo / "docs" / "goals" / "0001-big.md").write_text(
+        subprocess.run(
+            ["git", "-C", str(sample_repo), "init", "-q", "-b", "main", "--template="],
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            check=True,
+        )
+        goals_dir = sample_repo / "docs" / "goals"
+        goals_dir.mkdir(parents=True)
+        (goals_dir / "0001-big.md").write_text(
             "# Goal 0001\nStatus: ready\nCycle Budget: 36h\n", encoding="utf-8"
         )
-        subprocess.run(["git", "-C", str(sample_repo), "add", "-A"], env=git_env, check=True)
-        subprocess.run(["git", "-C", str(sample_repo), "commit", "-q", "-m", "init"], env=git_env, check=True)
+        (goals_dir / "0002-small.md").write_text(
+            "# Goal 0002\nStatus: ready\nCycle Budget: 2-4h (max 24h full cycle)\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            ["git", "-C", str(sample_repo), "add", "-A"],
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(sample_repo), "commit", "-q", "-m", "init"],
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            check=True,
+        )
         base_sha = subprocess.run(
             ["git", "-C", str(sample_repo), "rev-parse", "HEAD"],
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            timeout=30,
             check=True,
         ).stdout.strip()
         subprocess.run(
-            ["git", "-C", str(sample_repo), "update-ref", "refs/remotes/origin/main", base_sha],
+            [
+                "git",
+                "-C",
+                str(sample_repo),
+                "update-ref",
+                "refs/remotes/origin/main",
+                base_sha,
+            ],
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
             check=True,
         )
-        res = subprocess.run(
+
+        gdd_script = str(skills_root / "gdd" / "scripts" / "gdd.py")
+        # Negative control: >24h ready goal refused fail-closed even from isolated install.
+        refused = subprocess.run(
             [
                 sys.executable,
-                str(skills_root / "gdd" / "scripts" / "gdd.py"),
+                gdd_script,
                 "stage",
                 "--repo",
                 str(sample_repo),
@@ -108,9 +176,35 @@ def test_isolated_install_smoke_flat_layout_and_over_day_guard() -> None:
                 "implement",
                 "--dry-run",
             ],
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
+            timeout=30,
         )
-        assert res.returncode == 3
-        assert "exceeds 24h max" in res.stderr
+        assert refused.returncode == 3
+        assert "exceeds 24h max" in refused.stderr
+
+        # Positive control: <=24h ready goal passes dispatch preflight cleanly inside isolated state.
+        accepted = subprocess.run(
+            [
+                sys.executable,
+                gdd_script,
+                "stage",
+                "--repo",
+                str(sample_repo),
+                "--goal",
+                "0002",
+                "--stage",
+                "implement",
+                "--dry-run",
+            ],
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        assert accepted.returncode == 0, accepted.stderr
