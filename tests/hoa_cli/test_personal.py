@@ -2373,6 +2373,40 @@ def test_promote_rejects_concurrently_created_target_without_deleting_it(
         )
     assert not missing.exists()
 
+    # Multi-package promotion recovery must preserve concurrently modified published package in .quarantine.
+    staging3 = tmp_path / "staging3"
+    staging3.mkdir()
+    p_a = staging3 / "pkg-a"
+    p_b = staging3 / "pkg-b"
+    p_a.mkdir()
+    p_b.mkdir()
+    (p_a / "SKILL.md").write_text("a\n", encoding="utf-8")
+    (p_b / "SKILL.md").write_text("b\n", encoding="utf-8")
+    t_a, t_b = host / "pkg-a", host / "pkg-b"
+    # Cause pkg-b to fail (expected non-None, but absent) after pkg-a is published and mutated.
+    real_rename = compose.rename_with_retry
+
+    def mutate_a_after_publish(src: Path, dst: Path, **kwargs: object) -> None:
+        real_rename(src, dst, **kwargs)
+        if dst == t_a:
+            (t_a / "user-edit.txt").write_text("keep-user-edit", encoding="utf-8")
+
+    old_rename = compose.rename_with_retry
+    compose.rename_with_retry = mutate_a_after_publish
+    try:
+        with pytest.raises(P.PersonalError, match="disappeared concurrently") as exc_info:
+            compose._promote_packages(
+                host,
+                {t_a: p_a, t_b: p_b},
+                staging3,
+                expected_digests={t_a: None, t_b: "expected-b-sha"},
+            )
+    finally:
+        compose.rename_with_retry = old_rename
+    quarantined = staging3 / ".quarantine" / "pkg-a" / "user-edit.txt"
+    assert quarantined.read_text(encoding="utf-8") == "keep-user-edit"
+    assert any(".quarantine" in n for n in getattr(exc_info.value, "__notes__", []))
+
 
 def test_rollback_aborts_and_restores_sibling_modified_concurrently_before_rename(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -306,6 +306,11 @@ def _promote_packages(
         return
     backup = staging / ".previous"
     backup.mkdir()
+    quarantine = staging / ".quarantine"
+    payload_digests = {
+        target: package_digest(payload, ignore_pycache=True)
+        for target, payload in staged.items()
+    }
     created_parents: list[Path] = []
     parent = dest
     while not parent.exists():
@@ -318,35 +323,43 @@ def _promote_packages(
             expected = (
                 None if expected_digests is None else expected_digests.get(target)
             )
-            if (
-                expected_digests is not None
-                and expected is not None
-                and not target.exists()
-            ):
-                raise PersonalError(
-                    f"{target}: destination disappeared concurrently before promotion"
-                )
-            if target.exists():
-                if expected_digests is not None and expected is None:
-                    raise PersonalError(
-                        f"{target}: destination appeared concurrently before promotion"
-                    )
+            if expected_digests is not None and expected is not None:
                 backup_path = backup / target.name
-                rename_with_retry(target, backup_path)
-                if (
-                    expected is not None
-                    and package_digest(backup_path, ignore_pycache=True) != expected
-                ):
+                try:
+                    rename_with_retry(target, backup_path)
+                except FileNotFoundError as err:
+                    raise PersonalError(
+                        f"{target}: destination disappeared concurrently before promotion"
+                    ) from err
+                if package_digest(backup_path, ignore_pycache=True) != expected:
                     raise PersonalError(
                         f"{target}: destination changed concurrently before promotion"
                     )
+            elif expected_digests is not None:
+                if target.exists():
+                    raise PersonalError(
+                        f"{target}: destination appeared concurrently before promotion"
+                    )
+            elif target.exists():
+                rename_with_retry(target, backup / target.name)
             rename_with_retry(payload, target)
     except BaseException as exc:
         restore_errors: list[str] = []
         for target, payload in reversed(list(staged.items())):
             if target.exists() and not payload.exists():
                 try:
-                    rename_with_retry(target, payload)
+                    quarantine.mkdir(exist_ok=True)
+                    reverted = quarantine / target.name
+                    rename_with_retry(target, reverted)
+                    if (
+                        package_digest(reverted, ignore_pycache=True)
+                        != payload_digests[target]
+                    ):
+                        restore_errors.append(
+                            f"revert {target.name}: modified concurrently during promotion; preserved at {reverted}"
+                        )
+                    else:
+                        rename_with_retry(reverted, payload)
                 except BaseException as err:
                     restore_errors.append(f"revert {target.name}: {err}")
             backup_path = backup / target.name
@@ -367,9 +380,14 @@ def _promote_packages(
                 except OSError:
                     pass
         if restore_errors:
+            preserved_dirs = [
+                str(path)
+                for path in (backup, quarantine)
+                if path.is_dir() and any(path.iterdir())
+            ]
             backup_hint = (
-                f"; preserved previous backup at {backup}"
-                if backup.is_dir() and any(backup.iterdir())
+                f"; preserved staging data at {', '.join(preserved_dirs)}"
+                if preserved_dirs
                 else ""
             )
             exc.add_note(
@@ -554,7 +572,11 @@ def _init_skill(
         promoted = True
     finally:
         backup = staging / ".previous"
-        if promoted or not (backup.is_dir() and any(backup.iterdir())):
+        quarantine = staging / ".quarantine"
+        if promoted or not (
+            (backup.is_dir() and any(backup.iterdir()))
+            or (quarantine.is_dir() and any(quarantine.iterdir()))
+        ):
             shutil.rmtree(staging, ignore_errors=True)
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
@@ -942,7 +964,11 @@ def discover_skills(
                     )
                 finally:
                     backup = staging / ".previous"
-                    if promoted or not (backup.is_dir() and any(backup.iterdir())):
+                    quarantine = staging / ".quarantine"
+                    if promoted or not (
+                        (backup.is_dir() and any(backup.iterdir()))
+                        or (quarantine.is_dir() and any(quarantine.iterdir()))
+                    ):
                         shutil.rmtree(staging, ignore_errors=True)
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
