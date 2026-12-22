@@ -672,6 +672,7 @@ def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_si
             ("__all__ = ['subprocess']", "exports", "subprocess"),
             ("__all__ = names", "literal", "__all__"),
             ("__all__ = [name]", "string literals", "__all__"),
+            ("if enabled: __all__ = ['public']", "uses", "__all__"),
             ("__all__ += ['subprocess']", "uses", "__all__"),
             ("__all__.append('subprocess')", "uses", "__all__"),
             ("__all__.extend(['subprocess'])", "uses", "__all__"),
@@ -691,16 +692,27 @@ def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_si
             ("from ..mirror import paths as p; proc = p.subprocess", "accesses", "subprocess"),
             ("register(subprocess)", "accesses", "subprocess"),
             ("getattr(os, 'system')", "accesses", "system"),
-            ("import builtins as b; b.getattr(os, 'system')", "accesses", "system"),
-            ("from builtins import getattr as lookup; lookup(os, 'system')", "accesses", "system"),
+            ("import builtins as b; b.getattr(os, 'system')", "imports", "builtins"),
+            ("from builtins import getattr as lookup; lookup(os, 'system')", "imports", "builtins"),
+            ("import builtins; getattr(builtins, 'globals')().get('subprocess')", "imports", "builtins"),
+            ("getattr(owner, 'globals')", "accesses", "globals"),
+            ("getattr(owner, 'locals')", "accesses", "locals"),
+            ("getattr(owner, 'vars')", "accesses", "vars"),
+            ("getattr(owner, 'eval')", "accesses", "eval"),
+            ("getattr(owner, 'exec')", "accesses", "exec"),
             ("vars(owner)['urlopen']", "calls", "vars"),
             ("eval('1')", "calls", "eval"),
             ("exec('pass')", "calls", "exec"),
             ("__all__.extend(['public'])", "uses", "__all__"),
+            ("from .helper import names as __all__", "imports", "__all__"),
+            ("from .helper import __all__ as names", "imports", "__all__"),
+            ("getattr(owner, '__all__')", "accesses", "__all__"),
+            ("setattr(owner, '__all__', ['public'])", "accesses", "__all__"),
+            ("delattr(owner, '__all__')", "accesses", "__all__"),
             ("__import__('socket')", "dynamic import", "__import__"),
             ("load = __import__; load(module_name)", "dynamic import", "__import__"),
             (
-                "from builtins import __import__ as load; load(module_name)",
+                "from .helper import __import__ as load; load(module_name)",
                 "imports", "__import__",
             ),
             (
@@ -720,6 +732,10 @@ def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_si
         )
     ] + [
         ("history/helper.py", "lookup = getattr; lookup(os, 'system')", "accesses", "system"),
+        (
+            "mirror/report.py", "from . import paths; paths.__all__.append('subprocess')",
+            "accesses", "__all__",
+        ),
     ],
 )
 def test_mirror_import_guard_rejects_active_side_effects_in_reachable_sources(

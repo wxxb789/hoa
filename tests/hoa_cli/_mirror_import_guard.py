@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 _FORBIDDEN_MODULES = {
+    "builtins",
     "socket",
     "ssl",
     "urllib",
@@ -24,8 +25,10 @@ _FORBIDDEN_MODULES = {
 }
 _FORBIDDEN_CALLS = {"Popen", "urlopen", "create_connection", "Thread", "system"}
 _DYNAMIC_IMPORTS = {"__import__", "import_module"}
-_FORBIDDEN_MEMBERS = _FORBIDDEN_MODULES | _FORBIDDEN_CALLS | _DYNAMIC_IMPORTS
 _DYNAMIC_NAMESPACE_CALLS = {"globals", "locals", "vars", "eval", "exec"}
+_FORBIDDEN_MEMBERS = (
+    _FORBIDDEN_MODULES | _FORBIDDEN_CALLS | _DYNAMIC_IMPORTS | _DYNAMIC_NAMESPACE_CALLS | {"__all__"}
+)
 
 
 def _expression_names(node: ast.expr, aliases: dict[str, set[str]]) -> Iterator[str]:
@@ -59,7 +62,7 @@ def _local_sources(root: Path, name: str) -> Iterator[Path]:
             yield init
 
 
-def _assert_literal_exports(relative: Path, value: ast.expr | None) -> None:
+def _assert_literal_exports(relative: Path, value: ast.expr) -> None:
     assert isinstance(value, (ast.List, ast.Tuple)), f"{relative} must assign a literal __all__"
     for item in value.elts:
         assert isinstance(item, ast.Constant) and isinstance(item.value, str), (
@@ -77,6 +80,16 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
     aliases: dict[str, set[str]] = defaultdict(set)
     export_targets: set[ast.Name] = set()
     tree = ast.parse(source, filename=str(relative))
+    for statement in tree.body:
+        if (
+            isinstance(statement, ast.Assign)
+            and len(statement.targets) == 1
+            and isinstance(target := statement.targets[0], ast.Name)
+            and target.id == "__all__"
+        ):
+            _assert_literal_exports(relative, statement.value)
+            export_targets.add(target)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -119,15 +132,7 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
             )
             targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
             for target in targets:
-                if not isinstance(target, ast.Name):
-                    continue
-                if target.id == "__all__":
-                    assert not isinstance(node, ast.NamedExpr) and len(targets) == 1, (
-                        f"{relative} must assign __all__ in its own literal declaration"
-                    )
-                    _assert_literal_exports(relative, value)
-                    export_targets.add(target)
-                elif binding is not None:
+                if isinstance(target, ast.Name) and binding is not None:
                     aliases[target.id].add(binding)
 
     # ast.walk visits a call before its receiver, so only the exact receiver can be exempted.
@@ -143,6 +148,10 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
             )
         elif isinstance(node, ast.Attribute):
             assert node.attr not in _FORBIDDEN_MEMBERS, f"{relative} accesses {node.attr}"
+        elif isinstance(node, ast.alias):
+            assert "__all__" not in (node.name, node.asname), (
+                f"{relative} imports __all__ outside a literal declaration"
+            )
         elif isinstance(node, ast.Call):
             func = node.func
             if (
@@ -174,14 +183,15 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
                 assert name not in _FORBIDDEN_CALLS and name not in _DYNAMIC_NAMESPACE_CALLS, (
                     f"{relative} calls {name}"
                 )
-                if name == "getattr" and len(node.args) >= 2:
-                    assert "subprocess" not in _expression_names(node.args[0], aliases), (
-                        f"{relative} accesses subprocess through getattr"
-                    )
+                if name in {"getattr", "setattr", "delattr"} and len(node.args) >= 2:
+                    if name == "getattr":
+                        assert "subprocess" not in _expression_names(node.args[0], aliases), (
+                            f"{relative} accesses subprocess through getattr"
+                        )
                     member = node.args[1]
                     if isinstance(member, ast.Constant) and isinstance(member.value, str):
                         assert member.value not in _FORBIDDEN_MEMBERS, (
-                            f"{relative} accesses {member.value} through getattr"
+                            f"{relative} accesses {member.value} through {name}"
                         )
     return imports
 
