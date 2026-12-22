@@ -54,11 +54,11 @@ Each scenario ran both baseline (`f5c2ada` skill or no-skill control) and candid
 
 ## 5. Isolated Install Smoke Test
 
-Executed in a clean temporary directory outside the repository (automated in `tests/test_core_design_gdd_trials.py`):
-1. `hoa personal init --name smoke-workflow --dest <tmp>/installed-skills --source <repo>/skills --capability core-design --capability define-goal --capability gdd` exited `0`.
-2. Verified flat sibling layout (`['core-design', 'define-goal', 'gdd', 'smoke-workflow']`) with all bundled reference files (`prototyping-and-spikes.md`, `cycle-calibration.md`, `modes-and-signals.md`) present.
-3. `hoa personal check --dest <tmp>/installed-skills --json` exited `0` (lexical + physical sibling closure and visibility checks clean).
-4. Executed installed `<tmp>/installed-skills/gdd/scripts/gdd.py stage --repo <tmp>/sample-repo --goal 0001 --stage implement --dry-run` (negative control, `Cycle Budget: 36h`) and `--goal 0002` (positive control, `Cycle Budget: 2-4h`) in a scrubbed environment: `0001` exited `3` (`predicts 36h full cycle (exceeds 24h max)`) and `0002` exited `0`.
+Reproducible command: `python -m pytest tests/test_core_design_gdd_trials.py` (executes in a clean temporary directory outside the repository under a scrubbed environment stripping `GDD_*`, `GIT_*`, `XDG_*`, and `HOA_*`):
+1. Runs `hoa personal init --name smoke-workflow --dest <tmp>/installed-skills --source <repo>/skills --capability core-design --capability define-goal --capability gdd` (exits `0`).
+2. Verifies flat sibling layout (`['core-design', 'define-goal', 'gdd', 'smoke-workflow']`) with bundled reference files (`prototyping-and-spikes.md`, `cycle-calibration.md`, `modes-and-signals.md`).
+3. Runs `hoa personal check --dest <tmp>/installed-skills --json` (exits `0`, `findings: []`, 4 visible skills, all 3 sibling references `status: "ok"`).
+4. Initializes an isolated sample Git repo with two committed goals (`0001` with `Cycle Budget: 36h` and `0002` with `Cycle Budget: 2-4h`) and invokes `python <tmp>/installed-skills/gdd/scripts/gdd.py stage --repo <tmp>/sample-repo --goal <id> --stage implement --dry-run` via `sys.executable`: `0001` exits `3` (`predicts 36h full cycle (exceeds 24h max)`) and `0002` exits `0`.
 
 ## 6. Residual Limitations & Honest Scope Notes
 
