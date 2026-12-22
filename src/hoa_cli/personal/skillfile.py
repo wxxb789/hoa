@@ -25,6 +25,7 @@ from ..io import (
 )
 
 DEFAULT_CAPABILITIES = (
+    "core-design",
     "define-goal",
     "gdd",
     "hoa-skill-create",

@@ -3,7 +3,7 @@
 > Enduring architectural invariants, shared contracts, and anti-drift boundaries governing the
 > numbered goal series in [`docs/goals/`](goals/README.md).
 >
-> Baseline: `wxxb789/hoa` (`dfdfdd3`, 2026-12-20).
+> Baseline: `wxxb789/hoa` (`f5c2ada`, 2026-12-22; reconciled for Goals `0011`–`0014`).
 
 ## 1. Product Thesis
 
@@ -17,12 +17,27 @@ Product experiences (`Mirror`, `Learn`, `Reflex`, `Sentinel`, `Discover`, `Radar
 top-level skill catalog with one visible skill per feature. HOA stays lean at discovery time and
 grows depth inside composed user skills, opt-in CLI surfaces, and hidden on-demand capability skills.
 
+HOA's delivery workflow operates as **evidence-driven modes (`Explore`, `Design`, `Deliver`, `Learn`)**
+rather than a calendar-driven two-rhythm cadence:
+
+- **`core-design`** is the active AI product and engineering design partner that challenges the
+  problem, uses concrete low-cost prototypes and spikes to surface reactions, and maintains a
+  progressive living Core Design document separating stable principles/invariants from revisable
+  decisions, hypotheses, and shipped reality.
+- **`define-goal`** performs verification-first rolling-wave decomposition into smallest meaningful,
+  independently verifiable, safe-to-merge Goals sized to a **1-day maximum full cycle** (normally
+  2–4h; unusual 8–24h justified; predicted >24h work refused as ready).
+- **`gdd`** executes the strict delivery pipeline (`contract -> implement -> verify -> [simplify -> apply] -> review -> fix -> gates -> PR -> babysit -> merge -> reset`) with mechanical
+  oracles, exact-head review/merge gates, signal-driven interrupt levels, and root-cause
+  nonconvergence analysis (no handoff-based round resets).
+
 ## 2. Non-Negotiable Invariants
 
 ### 2.1 Zero-Overhead & Default-Lean Discovery
 - **Only a few entry points are discoverable by default** (model-visible): the personal base entry
-  points (target: `<= 5` visible HOA base entry points in default install / catalog profile, plus
-  the user's own composed named entry skill when created).
+  points (`<= 6` visible HOA base entry points in default install / catalog profile —
+  `core-design`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`,
+  `verification-probes` — plus the user's own composed named entry skill when created).
 - **Other HOA skills must not advertise even descriptions or be autonomously selected by default**,
   while remaining **explicitly addressable** by name (`/skill:<name>`, `/<name>`, `$<name>`,
   `@<name>`) and **readable on demand** via scoped `Read ../<skill>/SKILL.md` or explicit user-owned
@@ -94,6 +109,33 @@ grows depth inside composed user skills, opt-in CLI surfaces, and hidden on-dema
 - **Language**: public repo code, docs, commits, and PRs in English; Chinese mirrors/reports where
   the repo already maintains bilingual docs or when requested.
 
+### 2.5 Mode-Driven GDD, Active Design & Verification-First Sizing
+- **Active design before premature decomposition**: `core-design` challenges problem framing
+  (including reframing or not building), adapts to demonstrated expertise, surfaces concrete
+  artifacts/prototypes for reaction instead of questionnaires, keeps experiments isolated and
+  reversible without silently promoting prototype code, and requires explicit owner opt-in for any
+  independent multi-model design exploration (zero unapproved fanout; mandatory independent delivery
+  review remains non-negotiable).
+- **Verification-first rolling-wave Goals**: one ready Goal is the smallest meaningful,
+  independently verifiable, safe-to-merge advance with positive and must-fail controls and no
+  blocking unknowns. Future capabilities remain `provisional` until revalidated. Maximum full cycle
+  is **1 day (24h)** including implementation, simplify, verify, review/fix, CI, and merge (typical
+  target 2–4h; unusual 8–24h justified; predicted >24h work refused as ready). Elapsed active time
+  and external wait are tracked separately.
+- **Modes, not calendar cadences**: replace Two-Rhythm Cadence with `Explore`, `Design`, `Deliver`,
+  and `Learn` transitions driven by uncertainty and evidence. Signals (recurrence, overruns, shared
+  churn, disproved assumptions, user feedback) are never authorization: ordinary ideas are retained
+  quietly, material evidence is presented at natural checkpoints, and only affected work pauses
+  immediately when a premise breaks.
+- **No reset-by-handoff on failure**: hitting the two-round cap or stricter nonconvergence stop
+  requires root-cause/family classification (implementation defect, missing contract, scope
+  expansion, or inherited debt) and an explicit choice (redesign, reslice, clarify, justified retry,
+  or abandon within authority). Real regressions are never deferred.
+- **Clear neighbor ownership**: reuse rather than duplicate across `core-design`, `grilling`,
+  `spec-convergence`, `codebase-design`, `gdd-consolidate`, `reverse-align`, nonconvergence
+  `rethink_premise`, and `Reflect` (`hoa mirror` / `hoa-retro`), preserving each standalone skill's
+  distinct job.
+
 ## 3. Shared Data & CLI Contracts
 
 CLI modules live under `src/hoa_cli/` (stdlib + existing `pyyaml`, `markdown-it-py` only — no new
@@ -101,7 +143,8 @@ third-party runtime dependencies unless justified and lockfile-verified).
 
 | Contract | Owner Module | Schema / Key Guarantees |
 |---|---|---|
-| **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Default-lean visibility profile (`default-visible` <= 5 base entries; all other curated skills hidden via `disable-model-invocation: true` + `agents/openai.yaml`, opt-in expanded discovery). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
+| **Personal Skill Base & Composer** | `src/hoa_cli/personal/` (`hoa personal ...`) + `index.md` / plugin manifests / `llms.txt` | Default-lean visibility profile (`default-visible` <= 6 base entries including `core-design`; all other curated skills hidden via `disable-model-invocation: true` + `agents/openai.yaml`, opt-in expanded discovery). Composed user skill manifest (`.hoa-skill-manifest.json` inside user skill dir) tracks base refs, user-owned blocks, content hashes, rollback snapshots, collision/cycle/missing-dep checks. |
+| **Active Core Design & Rolling-Wave Goal Pipeline** | `skills/gdd/core-design/`, `skills/gdd/define-goal/`, `skills/gdd/gdd/`, `skills/gdd/gdd-consolidate/` | `core-design` produces `core-design` artifact consumed by `define-goal` (optional/registered alongside standalone goals); `define-goal` produces verification-first `goal-contract` with 1-day max full cycle and provisional future waves; `gdd` enforces readiness, cycle-time/external-wait reporting, signal interrupt levels, and root-cause nonconvergence without weakening exact-head merge/review gates. |
 | **Passive Cost–Quality Mirror** | `src/hoa_cli/mirror/` (`hoa mirror ...`) + history usage extractors in `src/hoa_cli/history/` | Read-only task/session usage records (`UsageRecord`: `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `latency_ms`, `provider`, `model`, `cost_usd`, `cost_provenance` in `{priced, estimated, unknown}`, `snapshot_mode` in `{delta, cumulative_deduped}`). Task rollups link parent + workers + stages + retries + outcomes (`accepted`, `unique_defects_by_severity`, `regressions`, `first_pass`, `rework_count`, `human_interventions`). Tradeoff frontier & selectable preference/budget profiles (`balanced`, `strict-quality`, `budget-capped`, custom). |
 | **Reflection Proposal Record (`hoa.proposal.v1`)** | Shared between `src/hoa_cli/mirror/` / `src/hoa_cli/reflex/` (producers) and `src/hoa_cli/personal/` (validator/consumer) | Exact JSON object schema pinned in Section 3.1 below plus closed bounded preference grammar (`src/hoa_cli/personal/rules.py`) for actionable proposals (`mirror propose`) and non-adoptable `pending_suggestions` for free-text advisory proposals (`mirror compare`, `reflex distill`). Unverified prose never enters active executable instructions; `weakens_gate: false` is mandatory. |
 | **Evidence & Incident Identity** | `src/hoa_cli/rubrics/` + `src/hoa_cli/history/` | Deterministic `incident_id` (normalized mechanism + rule/target + error signature hash), `origin_fingerprint`, single-key `locator`, `evidence_hash`. Shared `decisions.jsonl` feedback schema (`accepted`, `rejected`, `done`, `deferred`, `rolled_back`). Bridge from `hoa mine` signals to `hoa-retro` Retrieval Bundle format. |
@@ -197,8 +240,13 @@ results do not authorize blocking or merging a change.
 | `0008` | Standalone Challenge Engine & GDD 2.0 Verification / Nonconvergence Loop | `0003` | `done` (PR #267, `1a9a2f1`) | `cohesive` |
 | `0009` | Reproducible Three-Way Eval, Ablation, Challenge Real-Trial Scorer & Next-Change Maintainability | `0002`, `0007` | `done` (PR #271, `2770e13`) | `cohesive` |
 | `0010` | Final Architecture Improvements & Code Simplification Campaign (`gdd-consolidate` + `ce-simplify-code`) | `0001`–`0009` | `done` (PR #274, `83c1b03`; PR #275, `80557a1`; Learn↔Reflex integration and docs seal) | `cohesive` |
+| `0011` | Portable `core-design` Skill (Active AI Product & Engineering Design Partner) & Catalog Integration | none | `done` (PR #278, `8151953`) | 2–4h |
+| `0012` | Verification-First Rolling-Wave `define-goal` Rewrite, 1-Day Max Cycle & Runtime Dispatch/Budget Guards | `0011` | `ready` | 2–4h |
+| `0013` | Mode-Driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), Signal Interrupts, Nonconvergence Root-Cause & Neighbor Ownership | `0011`, `0012` | `provisional` — revalidate against `0012` before activation | `sliced` (2–4h) |
+| `0014` | Fresh-Context Behavioral Trials, Prototype Iteration Proof, Counterexample Fixtures & Isolated Install Smoke | `0011`, `0012`, `0013` | `provisional` — revalidate against `0013` before activation | `sliced` (2–4h) |
 
-Goals `0001`–`0010` are complete. The [goal index](goals/README.md) records the completion
+Goals `0001`–`0010` are complete; Goals `0011`–`0014` govern the active Core Design, rolling-wave
+`define-goal`, and mode-driven GDD evolution. The [goal index](goals/README.md) records the completion
 evidence; the [architecture debt table](../TODO.md#architecture-debt-goal-0010-consolidation)
 records what the consolidation resolved and what it retained.
 

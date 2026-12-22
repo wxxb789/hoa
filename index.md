@@ -20,7 +20,7 @@ targets:  runtime-agnostic | repo-only |
 
 - Both axes are **multi-valued** (comma-separated); skill values are YAML strings, not lists.
 - **Type** is derived from the top-level folder — don't re-label it.
-- **Visibility** is `visible`, `hidden` (explicit invocation and on-demand `../` Read only), or `-` for library artifacts. The default model-visible HOA base is exactly five skills; hidden skills remain installable and addressable by name.
+- **Visibility** is `visible`, `hidden` (explicit invocation and on-demand `../` Read only), or `-` for library artifacts. The default model-visible HOA base is six skills (`core-design`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`, `verification-probes`); hidden skills remain installable and addressable by name.
 - `targets` = which `npx skills --agent` a skill installs to (`runtime-agnostic`
   = any; `repo-only` = never deployed, e.g. library/knowledge types).
 - One row per **logical** artifact (not one per bilingual file).
@@ -34,7 +34,8 @@ targets:  runtime-agnostic | repo-only |
 | agent-contract | skill | software-development,work-management,self-management | runtime-agnostic | hidden | `skills/productivity/agent-contract/` | evolve an agent's identity file and operating protocol by layer, with coverage markers, behavioral evals, and load-scope probes |
 | bench-evidence | skill | software-development,work-management | runtime-agnostic | hidden | `skills/engineering/bench-evidence/` | bind the candidate, measure serially, keep one report set, never let a comparator fake a latency |
 | claim-boundary | skill | work-management | runtime-agnostic | hidden | `skills/research-writing/claim-boundary/` | state only what a dated source supports: tense to dateline, provenance-label parity, absence never escalates |
-| define-goal | skill | self-management,software-development,work-management | runtime-agnostic | visible | `skills/gdd/define-goal/` | preserve ambitious intent in numbered goal files, with clear near-term and provisional later outcomes, not implementation plans |
+| core-design | skill | software-development,work-management | runtime-agnostic | visible | `skills/gdd/core-design/` | active AI product and engineering design partner: challenge problems, iterate via low-cost prototypes and spikes, and maintain a progressive living Core Design |
+| define-goal | skill | self-management,software-development,work-management | runtime-agnostic | visible | `skills/gdd/define-goal/` | verification-first rolling-wave decomposition into smallest independently verifiable <=1-day GDD goals with positive and must-fail proofs |
 | dotnet-repo-workflow | skill | software-development | runtime-agnostic | hidden | `skills/engineering/dotnet-repo-workflow/` | run the repo's own .NET gates, verify locked NuGet restore, and diagnose missing Roslyn compilation references |
 | exact-deliverable | skill | work-management,software-development | runtime-agnostic | hidden | `skills/productivity/exact-deliverable/` | meet a measurable brief: freeze the evidence packet, draft in parallel, assemble to the number, verify with the contract's own metric |
 | gdd | skill | software-development,work-management | runtime-agnostic | visible | `skills/gdd/gdd/` | deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping |

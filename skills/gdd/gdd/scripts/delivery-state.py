@@ -53,6 +53,74 @@ import gdd_process
 import skill_config
 from repo_identity import normalize_repo as _normalize_repo
 
+_EXTERNAL_WAIT_RE = re.compile(
+    r"(?i)\bexternal_wait=(\d+(?:\.\d+)?)([smhd]?)\b"
+)
+_UNIT_SECONDS = {"": 60.0, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
+MAX_ACTIVE_CYCLE_SECONDS = 24 * 3600.0
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+
+def _cycle_timing_enabled(flag=False):
+    if flag:
+        return True
+    return os.environ.get("GDD_CYCLE_TIMING", "").strip().lower() in _TRUTHY
+
+
+def _parse_iso(ts):
+    try:
+        moment = datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+    return moment.astimezone() if moment.tzinfo is None else moment
+
+
+def _format_duration(seconds):
+    seconds = max(0.0, float(seconds))
+    if seconds < 60:
+        return f"{int(round(seconds))}s"
+    if seconds < 3600:
+        return f"{seconds / 60:.1f}m"
+    return f"{seconds / 3600:.2f}h"
+
+
+TERMINAL_CYCLE_STAGES = frozenset({"done"})
+
+
+def summarize_cycle_timing(rows, *, now=None):
+    """Return (wall_seconds, external_wait_seconds, active_seconds) for a goal's ledger rows.
+
+    Starts at the first non-setup delivery row (excluding `setup` bookkeeping rows so preparing a
+    run plan ahead of time never inflates active work). Returns `(0.0, 0.0, 0.0)` before delivery
+    begins. For finished goals (latest actionable row at `done`), stops at the recorded completion
+    timestamp; for ongoing goals, advances to `now` so long in-flight runs surface `OVER_24H_REPLAN`.
+    """
+    delivery_rows = [row for row in rows if row.get("stage") != "setup"]
+    moments = [m for row in delivery_rows if (m := _parse_iso(row.get("ts", ""))) is not None]
+    if not moments:
+        return 0.0, 0.0, 0.0
+    start = min(moments)
+    latest_recorded = max(moments)
+    actionable = [row for row in delivery_rows if row.get("stage") not in RECORD_STAGES]
+    finished = bool(actionable) and actionable[-1].get("stage") in TERMINAL_CYCLE_STAGES
+    if finished:
+        end = latest_recorded
+    else:
+        current = now if now is not None else datetime.now(start.tzinfo)
+        if current.tzinfo is None:
+            current = current.astimezone()
+        end = max(latest_recorded, current)
+    wall_seconds = max(0.0, (end - start).total_seconds())
+    external_wait = 0.0
+    for row in delivery_rows:
+        note = row.get("note", "")
+        for match in _EXTERNAL_WAIT_RE.finditer(note):
+            value = float(match.group(1))
+            unit = (match.group(2) or "m").lower()
+            external_wait += value * _UNIT_SECONDS[unit]
+    active_seconds = max(0.0, wall_seconds - external_wait)
+    return wall_seconds, external_wait, active_seconds
+
 STAGES = [
     "setup",
     "contract",
@@ -445,6 +513,16 @@ def cmd_show(args):
 
     lines.append("")
     lines.append("LIVE")
+    if _cycle_timing_enabled(getattr(args, "cycle_timing", False)) and repo:
+        repo_rows = [row for row in matching if row["repo"] == repo]
+        if repo_rows:
+            wall_s, ext_s, active_s = summarize_cycle_timing(repo_rows)
+            over_day = " OVER_24H_REPLAN" if active_s >= MAX_ACTIVE_CYCLE_SECONDS else ""
+            lines.append(
+                f"cycle_timing: active={_format_duration(active_s)} "
+                f"external_wait={_format_duration(ext_s)} "
+                f"wall={_format_duration(wall_s)}{over_day}"
+            )
     if repo:
         lines.extend(
             live_facts(
@@ -566,6 +644,11 @@ def build_parser():
     show.add_argument("--task-root", default=DEFAULT_TASK_ROOT)
     show.add_argument("--run-root", default=DEFAULT_RUN_ROOT)
     show.add_argument("--base-branch", default=None, help="base branch name (default: $GDD_BASE_BRANCH, origin/HEAD, or main)")
+    show.add_argument(
+        "--cycle-timing",
+        action="store_true",
+        help="opt in to active vs external_wait cycle timing summary in LIVE output (also enabled by GDD_CYCLE_TIMING=1)",
+    )
     show.set_defaults(func=cmd_show)
 
     listing = sub.add_parser("list", help="one line per (repo, goal)")

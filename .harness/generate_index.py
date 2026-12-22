@@ -345,7 +345,7 @@ targets:  runtime-agnostic | repo-only |
 
 - Both axes are **multi-valued** (comma-separated); skill values are YAML strings, not lists.
 - **Type** is derived from the top-level folder — don't re-label it.
-- **Visibility** is `visible`, `hidden` (explicit invocation and on-demand `../` Read only), or `-` for library artifacts. The default model-visible HOA base is exactly five skills; hidden skills remain installable and addressable by name.
+- **Visibility** is `visible`, `hidden` (explicit invocation and on-demand `../` Read only), or `-` for library artifacts. The default model-visible HOA base is six skills (`core-design`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`, `verification-probes`); hidden skills remain installable and addressable by name.
 - `targets` = which `npx skills --agent` a skill installs to (`runtime-agnostic`
   = any; `repo-only` = never deployed, e.g. library/knowledge types).
 - One row per **logical** artifact (not one per bilingual file).
@@ -406,7 +406,7 @@ targets:  runtime-agnostic | repo-only |
 
 - 两个轴都**可多值**（逗号分隔）；skill 中的值是 YAML 字符串，不是列表。
 - **type** 从顶层目录推导——不要重复打标。
-- **Visibility** 为 `visible`、`hidden`（仅显式调用与按需 `../` Read），库文件为 `-`。默认模型可见的 HOA 基础 skill 恰好 5 个；hidden skill 仍可按名称安装与调用。
+- **Visibility** 为 `visible`、`hidden`（仅显式调用与按需 `../` Read），库文件为 `-`。默认模型可见的 HOA 基础 skill 为 6 个（`core-design`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；hidden skill 仍可按名称安装与调用。
 - 一行对应一个**逻辑** artifact（不为双语文件分别建行）。
 - 暂不设 `status` 轴，等实验 / 废弃状态真的出现再加。
 

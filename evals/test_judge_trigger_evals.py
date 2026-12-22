@@ -756,6 +756,7 @@ class BaselineGateTests(unittest.TestCase):
 
 class CombinedCatalogTests(unittest.TestCase):
     BASE_SKILLS = {
+        "core-design",
         "define-goal",
         "gdd",
         "hoa-skill-create",

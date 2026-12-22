@@ -152,16 +152,16 @@ Optional decision-model setup (only needed for `hoa decide` / `rubric-judge` / `
 
 ## Personal Skill Base & Default-Lean Discovery
 
-The default model-visible HOA base is exactly five entry skills: `define-goal`, `gdd`,
-`hoa-skill-create`, `spec-convergence`, and `verification-probes` (1,278 description characters
-across 5 visible skills out of 43). All other 38 HOA skills carry
+The default model-visible HOA base is six entry skills: `core-design`, `define-goal`, `gdd`,
+`hoa-skill-create`, `spec-convergence`, and `verification-probes` (6 visible skills out of 44).
+All other 38 HOA skills carry
 `disable-model-invocation: true` plus `agents/openai.yaml`
 `policy.allow_implicit_invocation: false`: hosts honoring those settings omit them from model
 discovery. They remain explicitly invocable by name and readable through sibling `Read` links.
 
 `hoa personal` creates and evolves a named, user-owned entry skill offline with no historical
 data, cloud model, or manual authoring. In a checkout it can use `skills/`; the CLI wheel bundles
-the five default capabilities, so the same command also works outside a checkout. Use
+the six default capabilities, so the same command also works outside a checkout. Use
 `--source <skills-root-or-checkout>` for a different catalog; an invalid source is an error.
 
 ```sh
@@ -207,7 +207,7 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 | Surface | Measured Result | Source |
 |---|---|---|
 | **Held-out skill routing** | **98.0% LLM top-1 / 100.0% top-3 / 100% `none` precision & recall** on the 200-query frozen holdout (up from 95.75% / 98.75%); English BM25 top-1 63.51% (from 52.03%) | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
-| **Trigger-eval offline gate** | **22** curated routing cases validated offline (5 default-visible base skills, 5 visible external skills, 5 `none`; hidden HOA skills as distractors only); live judge baseline recorded on demand via `--record` | [`evals/trigger-cases.json`](evals/trigger-cases.json) · [`evals/README.md`](evals/README.md) |
+| **Trigger-eval offline gate** | **25** curated routing cases validated offline (6 default-visible base skills, 5 visible external skills, 6 `none`; hidden HOA skills as distractors only); live judge baseline recorded on demand via `--record` | [`evals/trigger-cases.json`](evals/trigger-cases.json) · [`evals/README.md`](evals/README.md) |
 | **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill necessity & controls** | Three-arm (`none` / `terse` / `skill`) runner with explicit `no-difference` reporting | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
@@ -217,9 +217,9 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 ## Curated Skill Packs Overview
 
 Browse the full generated catalog and sibling install commands in [`index.md`](index.md).
-[`llms.txt`](llms.txt) lists core guides and the five default-visible skills, not the full catalog.
+[`llms.txt`](llms.txt) lists core guides and the six default-visible skills, not the full catalog.
 
-- **`hoa-gdd` (`skills/gdd/`)** — Autonomous Goal-Driven Delivery (`define-goal`, `gdd` with all 8 CLI routes built in, `gdd-consolidate`).
+- **`hoa-gdd` (`skills/gdd/`)** — Active Core Design and Goal-Driven Delivery (`core-design`, `define-goal`, `gdd` with all 8 CLI routes built in, `gdd-consolidate`).
 - **`hoa-engineering` (`skills/engineering/`)** — Fail-closed gates (`mechanical-gate-design`), hermetic probes (`verification-probes`), latency & benchmark attribution (`inference-latency`, `web-perf-audit`, `bench-evidence`), security & release hygiene (`secret-leak-audit`, `ssh-access-forensics`, `release-verify`, `upstream-tree-carry`, `git-auto-sync`, `site-media`), handoff & host ops (`accept-handoff`, `harness-engineering`, `privileged-host-handoff`, `tmux-agent-control`, `dotnet-repo-workflow`).
 - **`hoa-productivity` (`skills/productivity/`)** — Upstream clarity & alignment (`spec-convergence`, `reverse-align`, `exact-deliverable`, `revise-candidate`), cross-harness config & operating contracts (`harness-parity`, `agent-contract`), plus explicit-only decision rubrics and anti-spin controls (`rubric-judge`, `rubric-tune`, `spin-breaker`).
 - **`hoa-research-writing` (`skills/research-writing/`)** — Sourced analytical writing & verification (`sourced-analysis`, `claim-boundary`, `report-claim-audit`, `llm-corpus-structuring`, `merge-research`, `writing`, `ghc-search`).
