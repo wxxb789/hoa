@@ -3,7 +3,7 @@
 Status: provisional — refine before activation
 Sizing: cohesive
 Prerequisite: 0001, 0003, 0004
-Core Design: [`docs/core-design.md`](../core-design.md)
+Core Design: [`docs/core-design.md`](../../core-design.md)
 
 ## Purpose & Intended Advance
 
