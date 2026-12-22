@@ -109,9 +109,9 @@ def _is_hoa_managed(
         return True
     if staged and any(_absolute(path) == abs_dir for path in staged):
         return True
-    if overrides and any(_absolute(path).parent == abs_dir for path in overrides):
+    if overrides and any(_absolute(path).is_relative_to(abs_dir) for path in overrides):
         return True
-    if restored and any(_absolute(path).parent == abs_dir for path in restored):
+    if restored and any(_absolute(path).is_relative_to(abs_dir) for path in restored):
         return True
     metadata = record.frontmatter.get("metadata")
     return _has_hoa_metadata_signature(metadata)

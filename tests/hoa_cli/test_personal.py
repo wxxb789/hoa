@@ -2225,3 +2225,42 @@ def test_rollback_reports_cleanup_warning_instead_of_failing_after_commit(
     )
     assert any(".hoa-rollback-" in w for w in result["cleanup_warnings"])
     assert any(".hoa-snapshots" in w for w in result["cleanup_warnings"])
+
+
+def test_nested_override_marks_skill_managed_and_commit_snapshot_cleanup_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    # 1) Targeting a nested file (agents/openai.yaml) via `overrides` must classify the
+    # skill as HOA-managed so metadata/description validation cannot be bypassed.
+    standalone = host / "nested-target"
+    (standalone / "agents").mkdir(parents=True)
+    (standalone / "SKILL.md").write_text(
+        '---\nname: nested-target\ndescription: "Missing metadata."\n---\n\n# nested-target\n',
+        encoding="utf-8",
+    )
+    findings = P.check_skills_root(
+        host,
+        overrides={standalone / "agents" / "openai.yaml": "policy:\n  allow_implicit_invocation: false\n"},
+    )
+    assert any("metadata must be a YAML mapping" in f for f in findings)
+    shutil.rmtree(standalone)
+
+    # 2) If commit recovery succeeds but removing the unused snapshot directory hits a lock,
+    # the exception note must report the leftover snapshot directory path.
+    real_rmtree = skillfile.shutil.rmtree
+
+    def fail_save(*args: object, **kwargs: object) -> None:
+        raise OSError("manifest write failed")
+
+    def locked_snapshot_rmtree(path: object, *args: object, **kwargs: object) -> None:
+        if ".hoa-snapshots" in str(path):
+            raise PermissionError("snapshot locked")
+        real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
+    monkeypatch.setattr(skillfile.shutil, "rmtree", locked_snapshot_rmtree)
+    with pytest.raises(OSError, match="manifest write failed") as exc_info:
+        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any("failed to remove temporary snapshot" in n and "snapshot locked" in n for n in notes)

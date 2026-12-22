@@ -784,7 +784,13 @@ def commit_skill_change(
                 f"({'; '.join(restore_errors)})"
             )
         elif snapshot_created:
-            shutil.rmtree(snapshot_dir, ignore_errors=True)
+            try:
+                shutil.rmtree(snapshot_dir)
+            except OSError as err:
+                exc.add_note(
+                    f"commit rolled back cleanly, but failed to remove temporary snapshot "
+                    f"at {snapshot_dir}: {err}"
+                )
             if not present and snapshot_dir.parent.is_dir():
                 try:
                     snapshot_dir.parent.rmdir()
@@ -1088,11 +1094,12 @@ def rollback_snapshot(
         if safe_to_cleanup and not committed:
             shutil.rmtree(staging_root, ignore_errors=True)
     cleanup_warnings: list[str] = []
-    if staging_root.exists():
-        try:
-            shutil.rmtree(staging_root)
-        except OSError as err:
-            cleanup_warnings.append(f"{staging_root}: {err}")
+    try:
+        shutil.rmtree(staging_root)
+    except FileNotFoundError:
+        pass
+    except OSError as err:
+        cleanup_warnings.append(f"{staging_root}: {err}")
     for snapshot_dir in retired:
         try:
             shutil.rmtree(snapshot_dir)
