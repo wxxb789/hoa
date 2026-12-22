@@ -892,7 +892,7 @@ def commit_skill_change(
     try:
         manifest_backup.unlink(missing_ok=True)
     except OSError as err:
-        entry["cleanup_warnings"] = [f"{manifest_backup}: {err}"]
+        return {**entry, "cleanup_warnings": [f"{manifest_backup}: {err}"]}
     return entry
 
 
