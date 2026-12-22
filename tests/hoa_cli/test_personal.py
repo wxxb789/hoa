@@ -2758,22 +2758,18 @@ def test_promotion_post_commit_backup_verify_interrupt_preserves_staging(
 ) -> None:
     from hoa_cli.personal import compose
 
+    # 1) Existing hidden skill enabled via discover_skills: interrupt during `.previous`
+    # digest verification preserves staging and attaches committed-status note.
     source = _source(tmp_path, "alpha-cap")
     host = tmp_path / "host"
     host.mkdir()
     real_exists = compose.path_entry_exists
-    promoted_alpha = False
 
     def interrupt_after_promote(path: Path) -> bool:
-        nonlocal promoted_alpha
-        if path == host / "alpha-cap" and not promoted_alpha:
-            return real_exists(path)
         if path.parent.name == ".previous":
             raise KeyboardInterrupt("ctrl-c during post-promotion verify")
         return real_exists(path)
 
-    # Trigger post-promotion verification on an existing hidden skill enabled via discover_skills,
-    # and also verify newly created packages with expected=None do not get deleted if committed=True.
     _write_skill(source / "skills", "engineering", "gamma-cap", hidden=True)
     shutil.copytree(source / "skills" / "engineering" / "gamma-cap", host / "gamma-cap")
     monkeypatch.setattr(compose, "path_entry_exists", interrupt_after_promote)
@@ -2782,3 +2778,60 @@ def test_promotion_post_commit_backup_verify_interrupt_preserves_staging(
     notes = getattr(exc_info.value, "__notes__", [])
     assert any("promotion committed" in n and ".hoa-discover-" in n for n in notes)
     assert list(host.glob(".hoa-discover-*"))
+    monkeypatch.undo()
+
+    # 2) Purely new package promotion (empty `.previous`): interrupting post-promotion
+    # verification MUST still preserve staging (would fail without `recovery_state["committed"]`).
+    host_new = tmp_path / "host-new"
+    host_new.mkdir()
+    real_promote = compose._promote_packages
+
+    class InterruptOnSecondGet(dict):
+        def __init__(self) -> None:
+            super().__init__()
+            self._gets = 0
+
+        def get(self, key: object, default: object = None) -> object:
+            self._gets += 1
+            # First `.get()` happens during promotion loop; second happens during post-promotion
+            # verification after `recovery_state["committed"] = True` with `.previous` empty.
+            if self._gets > len(self):
+                raise KeyboardInterrupt("ctrl-c during post-promotion verify on empty .previous")
+            return super().get(key, default)
+
+    def promote_with_interrupting_digests(
+        dest: Path,
+        staged: dict[Path, Path],
+        staging: Path,
+        *,
+        expected_digests: dict[Path, str | None] | None = None,
+        recovery_state: dict[str, bool] | None = None,
+    ) -> list[str]:
+        wrapped = InterruptOnSecondGet()
+        if expected_digests:
+            wrapped.update(expected_digests)
+        return real_promote(
+            dest,
+            staged,
+            staging,
+            expected_digests=wrapped,
+            recovery_state=recovery_state,
+        )
+
+    monkeypatch.setattr(compose, "_promote_packages", promote_with_interrupting_digests)
+    with pytest.raises(
+        KeyboardInterrupt, match="ctrl-c during post-promotion verify on empty .previous"
+    ) as exc_info_new:
+        P.init_skill(
+            name="my-flow",
+            dest=host_new,
+            source=source,
+            capabilities=["alpha-cap"],
+            triggers=["ship release"],
+        )
+    notes_new = getattr(exc_info_new.value, "__notes__", [])
+    assert any("promotion committed" in n and ".hoa-init-" in n for n in notes_new)
+    assert (host_new / "alpha-cap" / "SKILL.md").is_file()
+    staging_dirs = list(host_new.glob(".hoa-init-*"))
+    assert len(staging_dirs) == 1
+    assert list((staging_dirs[0] / ".previous").iterdir()) == []
