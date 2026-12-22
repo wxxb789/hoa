@@ -454,7 +454,12 @@ def package_digest(
             validate_pycache_dir(path)
             continue
         relative = path.relative_to(directory).as_posix()
-        key = relative.encode("utf-8") + b"\0"
+        try:
+            key = relative.encode("utf-8") + b"\0"
+        except UnicodeEncodeError as err:
+            raise PersonalError(
+                f"{path}: non-UTF-8 path name in skill package"
+            ) from err
         if path.is_file():
             if replacements and relative in replacements:
                 file_digest = hashlib.sha256(replacements[relative])
