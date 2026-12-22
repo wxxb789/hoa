@@ -2292,6 +2292,27 @@ def test_commit_snapshot_prep_interrupt_cleans_up_without_rewriting_live_files(
     assert write_calls == 0
     assert _tree_hash(host) == before_hash
 
+    # If removing that empty snapshot directory encounters PermissionError, keep KeyboardInterrupt
+    # primary and attach a note identifying the leftover snapshot directory that could block retries.
+    real_rmdir = Path.rmdir
+
+    def locked_snapshot_rmdir(self: Path) -> None:
+        if self.parent.name == ".hoa-snapshots":
+            raise PermissionError("snapshot dir locked on rmdir")
+        real_rmdir(self)
+
+    monkeypatch.setattr(Path, "rmdir", locked_snapshot_rmdir)
+    with pytest.raises(
+        KeyboardInterrupt, match="interrupted right after snapshot_dir.mkdir"
+    ) as exc_info_lock:
+        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    notes_lock = getattr(exc_info_lock.value, "__notes__", [])
+    assert any(
+        "snap-0001" in n and "snapshot dir locked on rmdir" in n for n in notes_lock
+    )
+    monkeypatch.setattr(Path, "rmdir", real_rmdir)
+    shutil.rmtree(host / "my-flow" / ".hoa-snapshots")
+
     # If an external process created a populated snapshot dir and mkdir fails with a non-FileExistsError
     # (e.g. PermissionError), recovery must NOT recursively delete the unowned directory.
     ext_snap = host / "my-flow" / ".hoa-snapshots" / "snap-0001"

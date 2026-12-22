@@ -893,11 +893,11 @@ def commit_skill_change(
                 # remove only if empty so an external process's data is never deleted.
                 try:
                     snapshot_dir.rmdir()
-                except OSError:
+                except FileNotFoundError:
                     pass
                 except BaseException as err:
                     exc.add_note(
-                        f"commit recovery interrupted while removing empty snapshot directory "
+                        f"commit recovery could not remove snapshot directory "
                         f"{snapshot_dir}: {err}"
                     )
             if not present:
