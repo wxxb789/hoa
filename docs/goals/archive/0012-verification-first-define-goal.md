@@ -1,9 +1,9 @@
 # Goal 0012 — Verification-First Rolling-Wave `define-goal` & 1-Day Cycle Guards
 
-Status: ready
+Status: completed (PR #279, c30b437)
 Cycle Budget: 2-4h (max 24h full cycle)
 Prerequisite: 0011
-Core Design: [`docs/core-design.md`](../core-design.md)
+Core Design: [`docs/core-design.md`](../../core-design.md)
 
 ## Purpose & Intended Advance
 
@@ -48,7 +48,7 @@ Rewrite `skills/gdd/define-goal/` for verification-first rolling-wave decomposit
    - All static harness checks, `version.py check-revisions`, `ruff`, `trigger-evals`, and GDD
      script tests pass.
 3. **Must-fail controls:**
-   - A goal file declaring `Status: ready` and `Cycle Budget: 36h` (or `2d`, `1.5 days`, `25-30h`)
+   - A goal file declaring `Status: completed (PR #279, c30b437)` and `Cycle Budget: 36h` (or `2d`, `1.5 days`, `25-30h`)
      is refused fail-closed by `dispatch_problems` / `gdd.py stage --stage implement`.
    - A goal file declaring `Status: provisional` is refused fail-closed.
    - External wait entries (`external_wait=...`) do not inflate reported active elapsed time.

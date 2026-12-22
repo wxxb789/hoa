@@ -32,15 +32,20 @@
    steps or exact `file:line` evidence (matching `/interrogate`): a finding that is merely consistent
    with documented semantics is still unverified, and a plausible false positive costs a 20–40 minute
    agent round.
-6. **Classify before dispatching: regression or pre-existing.** If this goal added one of two paths that
-   now disagree about the same input (producer vs renderer, writer vs reader, resolver vs sanitiser), it
-   is in scope. If the divergence is decided in the predecessor's completion record, it is not a defect —
-   say why in the reply instead of dispatching it.
-7. **When two rounds hit the same class, the third dispatch changes the mechanism** — collapse to one
-   function, one uniform rule, or drop the path that re-derives the value. Demand a property test over a
-   generated matrix instead of hand-picked rows, and require the prompt to prove no second copy of the
-   rule remains (`grep` plus `file:line`). Cover every field and every authored shape the new function
-   touches in that same dispatch, not just the one the finding named.
+6. **Classify before dispatching (`implementation_defect` / `missing_contract` / `scope_expansion` /
+   `inherited_debt`).** If this goal added or broke behavior (including one of two paths that now
+   disagree about the same input), it is an `implementation_defect` and **never deferred**. If the
+   contract is ambiguous or contradictory (`missing_contract`), pause and clarify before coding. If
+   the request adds a distinct new capability (`scope_expansion`), split a new Goal. Pre-existing
+   structural rot outside this contract (`inherited_debt`) is logged for evidence-triggered
+   `gdd-consolidate` unless it blocks correctness. If a divergence was explicitly decided in a
+   predecessor's completion record, say why instead of dispatching a fix.
+7. **No reset via handoff at two failed rounds (or stricter nonconvergence stop).** Never reset round
+   counters by changing agents, worktrees, or sessions. Analyze the failure family and root cause
+   (separating repeated same-family defects from genuinely distinct defects), then choose redesign,
+   reslice, clarify, justified retry (changing the mechanism — collapse to one uniform rule, cover
+   sibling fields/shapes, and audit via `oracle-reopen` when oracle-bound), or abandon within
+   authority.
    If operator plan budgets configure `escalate_finding_threshold` or `escalate_after_rounds` alongside
    `roles.fix.escalation_role`, `gdd.py stage --stage fix --findings <file>` switches to the escalation
    role automatically on dense findings or non-converging rounds and records `escalated=true`.

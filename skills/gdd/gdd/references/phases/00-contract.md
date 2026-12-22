@@ -9,13 +9,14 @@ Before any agent run, the increment must be dispatchable. Six clauses, all requi
 5. **Evidence plan** — which rows get measured, at which tier, with which counter.
 6. **Mergeable alone** — the PR is safe to merge by itself; no unmerged sibling is required.
 
-Scale rule: one goal ≈ one agent run (≤12 h) ≈ one PR. If a goal needs two PRs, it was two goals.
-Full-Auto gate: GDD requires written `Goals` (`define-goal`) + `Core Design` (`docs/core-design.md`
-or repo convention) and machine-checkable Done-when criteria. Simple fixes, interactive tweaks, and
-subjective polish belong in Semi-Auto, never GDD. Match goal sizing to the intended execution tier:
-`Sizing: cohesive` (complete vertical capability/subsystem for frontier models) or `Sizing: sliced`
-(narrow 1–2h contract-pinned slice for fast worker pools), never hardcoding vendor model IDs in
-tracked goal contracts.
+Scale rule: one `ready` goal is the smallest meaningful, independently verifiable, safe-to-merge
+increment (**1-day / 24h maximum full cycle** including implementation, simplify, verify,
+review/fix, CI, and merge; typically 2–4h, unusual 8–24h justified, predicted >24h refused as
+ready) ≈ one PR. If a goal needs two PRs, it was two goals. Full-Auto gate: GDD requires written
+`Goals` (`define-goal`) + `Core Design` (`docs/core-design.md` or repo convention) and
+machine-checkable positive + must-fail Done-when criteria. Simple fixes, interactive tweaks, and
+subjective polish stay direct/interactive, never a GDD goal queue. Optional `Sizing:` tier labels
+select operator-configured run-plan presets (`--tier`), never vendor model IDs in tracked contracts.
 If the contract fails any clause, fix the contract — do not dispatch and hope.
 
 ## Protocol boundary
@@ -51,7 +52,7 @@ a path only works where it was written.
 `gdd.py stage` refuses to start an `implement` run when the contract cannot carry the increment: no
 goal file resolved from `GDD_GOAL_GLOB` (it prints `-` otherwise, which an agent would happily
 implement against), an archived contract, or a header declaring `Provisional` / `superseded` /
-`completed`. It also refuses `implement` on a dirty worktree — uncommitted work makes the increment
+`completed`, or a `Cycle Budget:` predicting >24h full cycle. It also refuses `implement` on a dirty worktree — uncommitted work makes the increment
 unattributable — and refuses `simplify` / `apply` / `review` / `fix` when `base == head`, because the
 range to read is empty.
 

@@ -10,9 +10,9 @@
 ## 为什么选择 HOA？两种工程模式 + 零开销保证
 
 1. **半自动模式（Semi-Auto，日常交互式工程）。** 面向真实软件工程难点的可组合、跨 harness skill：隔离验证探针（`verification-probes`）、fail-closed 机械门禁设计（`mechanical-gate-design`）、LLM 与浏览器延迟归因（`inference-latency`、`web-perf-audit`）、提交前/事故后密钥泄露审计（`secret-leak-audit`）、需求收敛（`spec-convergence`）与反向对齐检查点（`reverse-align`）——并与精选外部 skill 包（`ce-*`、`mattpocock/skills`、`backnotprop/pstack`）配合，通过 `hoa deps install` 一键安装。
-2. **全自动 GDD 模式（Goal-Driven Delivery——双节律自治交付）。** 不同于人在环路内的交互式对话流程，只要写好书面 `Goals`（[`define-goal`](skills/gdd/define-goal/SKILL.md)）与 Core Design 文档，[`gdd`](docs/gdd.zh-CN.md) 就会驱动多阶段自治运行，完成全新 authoring、操作者门禁校验以及锁定 head SHA 的脚本化 PR 合并；再配合每 1–2 天一次的人类引导 [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md) 巡检，深化模块边界并清理跨目标腐化。目标粒度按模型能力分层（前沿大模型用 `Sizing: cohesive`，高吞吐 worker 池用 `Sizing: sliced`）。
+2. **全自动 GDD 模式（证据驱动模式交付：`Explore` / `Design` / `Deliver` / `Learn`）。** 将主动式核心设计（[`core-design`](skills/gdd/core-design/SKILL.md)）与验证优先滚动波目标（[`define-goal`](skills/gdd/define-goal/SKILL.md)，全周期上限 1 天）同 [`gdd`](docs/gdd.zh-CN.md) 的分阶段自治运行、操作者门禁和锁定 head SHA 合并相结合，仅在共享抖动或重复证据累积时触发 [`gdd-consolidate`](skills/gdd/gdd-consolidate/SKILL.md)，而非按固定日历执行。
 3. **C++ 零开销保证（Zero-Overhead Guarantee）。** 任何未启用的能力均产生 **0 prompt token、0 运行时延迟、0 schema 噪声**：
-   - **默认精简基座：** 43 个 HOA skill 中仅 5 个入口对模型可见（`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；其余 38 个通过 `disable-model-invocation: true` 与 Codex 旁路文件隐藏，但仍可按名称显式调用，并可按需通过 `Read ../<skill>/SKILL.md` 读取。
+   - **默认精简基座：** 44 个 HOA skill 中仅 6 个入口对模型可见（`core-design`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；其余 38 个通过 `disable-model-invocation: true` 与 Codex 旁路文件隐藏，但仍可按名称显式调用，并可按需通过 `Read ../<skill>/SKILL.md` 读取。
    - 可安装完整通用目录（`hoa`），也可只装单个分类包（`hoa-gdd`、`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`），未选分类占用 **0 字节 listing 预算**。
    - 零无条件上下文注入（绝不附带根目录 `GEMINI.md` 或 `contextFileName`）。
    - 外部编排器（[Orca](skills/gdd/gdd/scripts/adapters/orca-run.py)、[Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)）、决策 rubric（`hoa decide`）以及 [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md)（严格限定在 **DeepSeek V4.1 Flash** 会话激活——对 Claude、Gemini、GPT 等模型产生 0 token 与 0 拦截开销）均严格按需启用。

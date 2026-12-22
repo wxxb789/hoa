@@ -5,8 +5,8 @@
 ## Core Guides
 
 - [README](https://raw.githubusercontent.com/wxxb789/hoa/main/README.md): Repository overview, Semi-Auto vs Full-Auto GDD modes, 30-second harness installs, and empirical evidence
-- [Development Paradigm](https://raw.githubusercontent.com/wxxb789/hoa/main/docs/development-paradigm.md): Semi-Auto daily workflow, Full-Auto two-rhythm GDD execution, and workspace path taxonomy
-- [Goal-Driven Delivery (GDD)](https://raw.githubusercontent.com/wxxb789/hoa/main/docs/gdd.md): Local-first headless GDD protocol, model-tier sizing, agent routes, and opt-in orchestrator adapters
+- [Development Paradigm](https://raw.githubusercontent.com/wxxb789/hoa/main/docs/development-paradigm.md): Semi-Auto daily workflow, mode-driven Full-Auto GDD (Explore/Design/Deliver/Learn), and workspace path taxonomy
+- [Goal-Driven Delivery (GDD)](https://raw.githubusercontent.com/wxxb789/hoa/main/docs/gdd.md): Local-first headless GDD protocol, 1-day max full-cycle guards, agent routes, and opt-in orchestrator adapters
 - [Curated External Skill Packs](https://raw.githubusercontent.com/wxxb789/hoa/main/catalog/external-skills.yaml): Declarative manifest of curated external skills (ce-*, mattpocock/skills, pstack) managed by `hoa deps`
 - [Evaluation Evidence](https://raw.githubusercontent.com/wxxb789/hoa/main/evals/results/RESULTS.md): Necessity evaluation methodology, routing distinctiveness results, and reproducible commands
 

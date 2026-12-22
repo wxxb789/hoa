@@ -439,16 +439,32 @@ def refusal(reasons):
     codes = {reason["code"] for reason in reasons}
     if codes & {"diff_growth", "out_of_scope", "mixed_without_preserved_challenge"}:
         action = "reverse_align"
+        interrupt_level = "checkpoint_surface"
+        defect_class = "scope_expansion"
+        recovery_options = ["reslice", "clarify", "redesign", "abandon"]
     elif "fixes_not_converging" in codes:
         action = "escalate_role"
+        interrupt_level = "checkpoint_surface"
+        defect_class = "implementation_defect"
+        recovery_options = ["redesign", "reslice", "clarify", "justified_retry", "abandon"]
     elif codes & {"oracle_missing_or_invalid", "frozen_oracle_drift", "frozen_invariant_drift"}:
         action = "rethink_premise"
+        interrupt_level = "immediate_pause_affected"
+        defect_class = "missing_contract"
+        recovery_options = ["redesign", "clarify", "reslice", "abandon"]
     else:
         action = "diagnostic_probe"
+        interrupt_level = "checkpoint_surface"
+        defect_class = "implementation_defect"
+        recovery_options = ["redesign", "reslice", "clarify", "justified_retry", "abandon"]
     return {
         "status": "NONCONVERGENT" if codes & STOP_CODES else "BLOCKED",
         "reasons": reasons,
         "recommended_action": action,
+        "interrupt_level": interrupt_level,
+        "defect_class": defect_class,
+        "recovery_options": recovery_options,
+        "reset_by_handoff_allowed": False,
         "hard_gates_bypassed": False,
     }
 
