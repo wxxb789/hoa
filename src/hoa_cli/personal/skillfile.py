@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -509,6 +510,15 @@ def _tracked_bytes(
     result: dict[str, bytes | None] = {}
     for relative in TRACKED_FILES:
         source = skill_dir / relative
+        try:
+            st = source.stat()
+        except FileNotFoundError:
+            if relative == "SKILL.md" and not allow_inactive:
+                raise PersonalError(f"{source}: expected a regular file") from None
+            result[relative] = None
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            raise PersonalError(f"{source}: expected a regular file")
         try:
             result[relative] = source.read_bytes()
         except FileNotFoundError:
