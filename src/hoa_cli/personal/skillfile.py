@@ -895,11 +895,21 @@ def commit_skill_change(
                     snapshot_dir.rmdir()
                 except OSError:
                     pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit recovery interrupted while removing empty snapshot directory "
+                        f"{snapshot_dir}: {err}"
+                    )
             if not present:
                 try:
                     snapshot_dir.parent.rmdir()
                 except OSError:
                     pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit recovery interrupted while removing empty snapshot parent "
+                        f"{snapshot_dir.parent}: {err}"
+                    )
             if (
                 files_mutated
                 and "agents/openai.yaml" in changed
@@ -911,11 +921,21 @@ def commit_skill_change(
                     agents.rmdir()
                 except OSError:
                     pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit recovery interrupted while removing empty agents directory "
+                        f"{agents}: {err}"
+                    )
             for directory in created:
                 try:
                     directory.rmdir()
                 except OSError:
                     pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit recovery interrupted while removing empty directory "
+                        f"{directory}: {err}"
+                    )
         raise
     try:
         manifest_backup.unlink(missing_ok=True)

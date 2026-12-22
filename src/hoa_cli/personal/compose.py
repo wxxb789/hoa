@@ -380,6 +380,11 @@ def _promote_packages(
                 directory.rmdir()
             except OSError:
                 pass
+            except BaseException as err:
+                exc.add_note(
+                    f"promotion recovery interrupted while removing empty parent directory "
+                    f"{directory}: {err}"
+                )
         if restore_errors:
             if recovery_state is not None:
                 recovery_state["incomplete"] = True
@@ -611,7 +616,7 @@ def _init_skill(
                     quarantine.iterdir()
                 )
                 safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
-            except OSError as err:
+            except BaseException as err:
                 safe_to_cleanup = False
                 exc.add_note(
                     f"operation aborted, unable to inspect temporary staging "
@@ -1047,7 +1052,7 @@ def discover_skills(
                             safe_to_cleanup = not (
                                 backup_nonempty or quarantine_nonempty
                             )
-                        except OSError as err:
+                        except BaseException as err:
                             safe_to_cleanup = False
                             exc.add_note(
                                 f"operation aborted, unable to inspect temporary staging "

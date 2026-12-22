@@ -2861,3 +2861,54 @@ def test_recovery_cleanup_interrupt_preserves_original_error_and_notes_leftover_
     assert _manifest(host).read_bytes() == before_manifest
     notes = getattr(exc_info.value, "__notes__", [])
     assert any(".hoa-snapshots" in n and "ctrl-c during recovery rmtree" in n for n in notes)
+
+    # Recovery-time staging inspection and empty-directory rmdir interrupts must also
+    # keep the original transaction exception primary with a diagnostic note.
+    monkeypatch.undo()
+    from hoa_cli.personal import compose
+
+    source = _source(tmp_path, "alpha-cap")
+    host2 = tmp_path / "host-inspect-interrupt"
+    host2.mkdir()
+    real_exists = compose.path_entry_exists
+
+    def interrupt_staging_inspect(path: Path) -> bool:
+        if path.name == ".previous":
+            raise KeyboardInterrupt("ctrl-c during staging inspect")
+        return real_exists(path)
+
+    monkeypatch.setattr(compose, "path_entry_exists", interrupt_staging_inspect)
+    monkeypatch.setattr(
+        compose,
+        "check_skills_root",
+        lambda *a, **kw: ["forced validation failure"],
+    )
+    with pytest.raises(P.PersonalError, match="forced validation failure") as exc_info2:
+        P.init_skill(
+            name="my-flow",
+            dest=host2,
+            source=source,
+            capabilities=["alpha-cap"],
+            triggers=["ship release"],
+        )
+    notes2 = getattr(exc_info2.value, "__notes__", [])
+    assert any(".hoa-init-" in n and "ctrl-c during staging inspect" in n for n in notes2)
+    assert list(host2.glob(".hoa-init-*"))
+    monkeypatch.undo()
+
+    # Interrupted rmdir of snapshot parent during commit recovery keeps primary OSError.
+    host3 = tmp_path / "host-rmdir-interrupt"
+    _, host3 = _init_host(tmp_path / "sub3", "alpha-cap")
+    real_rmdir = Path.rmdir
+
+    def interrupt_snapshot_parent_rmdir(self: Path) -> None:
+        if self.name == ".hoa-snapshots":
+            raise KeyboardInterrupt("ctrl-c during rmdir")
+        real_rmdir(self)
+
+    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
+    monkeypatch.setattr(Path, "rmdir", interrupt_snapshot_parent_rmdir)
+    with pytest.raises(OSError, match="disk full") as exc_info3:
+        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host3, name="my-flow")
+    notes3 = getattr(exc_info3.value, "__notes__", [])
+    assert any(".hoa-snapshots" in n and "ctrl-c during rmdir" in n for n in notes3)
