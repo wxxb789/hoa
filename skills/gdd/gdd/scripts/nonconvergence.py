@@ -731,8 +731,13 @@ def _finding_family(row):
 
 
 _AGGREGATE_ONLY_COUNTS_RE = re.compile(
-    r"(?i)^\s*(?:\d+\s+(?:failed|passed|errors?|skipped|deselected|warnings?|xfailed|xpassed|subtests?\s+passed)"
-    r"(?:\s*,\s*)?)+(?:\s+in\s+(?:<time>|\d+(?:\.\d+)?\s*(?:ns|[µu]s|ms|s|m)))?\s*$"
+    r"(?i)^\s*(?:"
+    r"(?:\d+\s+(?:failed|passed|errors?|skipped|deselected|warnings?|xfailed|xpassed|subtests?\s+passed)"
+    r"(?:\s*,\s*)?)+(?:\s+in\s+(?:<time>|\d+(?:\.\d+)?\s*(?:ns|[µu]s|ms|s|m)))?"
+    r"|found\s+\d+\s+errors?\s+in\s+\d+\s+files?(?:\s*\(checked\s+\d+\s+source\s+files?\))?"
+    r"|found\s+\d+\s+errors?\.?(?:\s*\(\d+\s+fixed(?:,\s*\d+\s+remaining)?\))?"
+    r"|\d+\s+errors?(?:,\s*\d+\s+warnings?)?"
+    r")\s*$"
 )
 
 
@@ -750,6 +755,7 @@ _GATE_WRAPPERS = frozenset({
     "uv", "run", "python", "python3", "py", "npx", "npm", "pnpm", "yarn", "bun", "bunx",
     "poetry", "pipenv", "env", "exec", "command", "bash", "sh", "pwsh", "powershell", "cmd",
 })
+_PYTHON_WRAPPER_RE = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
 # Common launcher flags that consume the immediately following argument token (e.g. `uv run --python 3.13 pytest`).
 _WRAPPER_VALUE_FLAGS = frozenset({
     "--python", "-p", "--project", "--directory", "-C", "--with", "--with-editable",
@@ -759,31 +765,28 @@ _WRAPPER_VALUE_FLAGS = frozenset({
 
 
 def _gate_identity(command):
-    """Canonical (full_command, primary_tool, is_shorthand) identity for per-gate evidence attribution.
+    """Canonical (argv_key, primary_tool, is_shorthand) identity for per-gate evidence attribution.
 
     Skips launcher wrappers and their value-taking options (e.g. `uv run --python 3.13 pytest`)
     so distinct gates sharing a launcher do not collide. `is_shorthand` is True when the string
     names only a bare tool without arguments (e.g. `pytest`), allowing unambiguous fallback
     attribution ONLY when exactly one failing gate invokes that tool.
     """
-    cmd = " ".join(command.strip().split())
-    if not cmd:
-        return "", "", False
+    raw_cmd = command.strip()
+    if not raw_cmd:
+        return (), "", False
     try:
-        parts = shlex.split(cmd, posix=(os.name != "nt"))
+        parts = shlex.split(raw_cmd, posix=(os.name != "nt"))
     except ValueError:
-        parts = cmd.split()
+        parts = raw_cmd.split()
+    argv_key = tuple(parts)
     tool = ""
     idx = 0
-    after_wrapper = False
     while idx < len(parts):
         raw = parts[idx].strip("\"'")
         if raw == "--":
             idx += 1
-            if idx < len(parts):
-                base = os.path.basename(parts[idx].strip("\"'")).lower()
-                tool = base[:-4] if base.endswith(".exe") else base
-            break
+            continue
         if raw == "-m" and idx + 1 < len(parts):
             tool = parts[idx + 1].strip("\"'").lower()
             break
@@ -793,50 +796,56 @@ def _gate_identity(command):
         if raw.startswith("-"):
             idx += 1
             continue
-        if not after_wrapper and "=" in raw and raw.split("=", 1)[0].isidentifier():
+        if "=" in raw and raw.split("=", 1)[0].isidentifier():
             idx += 1
             continue
         base = os.path.basename(raw).lower()
         if base.endswith(".exe"):
             base = base[:-4]
-        if base in _GATE_WRAPPERS:
-            after_wrapper = True
+        if base in _GATE_WRAPPERS or _PYTHON_WRAPPER_RE.match(base):
             idx += 1
             continue
         tool = base
         break
     is_shorthand = len(parts) == 1 and bool(tool)
-    return cmd, tool, is_shorthand
+    return argv_key, tool, is_shorthand
 
 
-def _covered_gate_commands(failing_gates, evidence_gates):
-    """Set of failing gate command strings explicitly attributed by `gate-evidence.json`.
+def _attribute_gate_evidence(failing_gates, evidence_gates):
+    """Map each `gate-evidence.json` gate string to its canonical failing gate command, plus covered set.
 
-    - Exact command match always attributes that gate (never sibling commands of the same tool,
+    - Exact argv match always attributes that gate (preserving quoted whitespace and never colliding
+      sibling commands of the same tool,
       such as `pytest tests/unit` vs `pytest tests/integration`).
     - Shorthand tool-only evidence (e.g. `gate: "pytest"`) attributes a failing gate ONLY when
       exactly one failing gate invokes that tool (unambiguous owner).
     """
     if not evidence_gates:
-        return set()
+        return {}, set()
     gate_infos = [
         (row["command"].strip(), *_gate_identity(row["command"].strip()))
         for row in failing_gates
     ]
-    tool_counts = {}
-    for _, _, tool, _ in gate_infos:
+    by_argv = {}
+    by_tool = {}
+    for orig_cmd, argv_key, tool, _ in gate_infos:
+        if argv_key:
+            by_argv.setdefault(argv_key, orig_cmd)
         if tool:
-            tool_counts[tool] = tool_counts.get(tool, 0) + 1
-    ev_infos = [_gate_identity(ev) for ev in evidence_gates]
-    exact_cmds = {full for full, _, _ in ev_infos if full}
-    shorthand_tools = {tool for _, tool, short in ev_infos if short and tool}
+            by_tool.setdefault(tool, []).append(orig_cmd)
+    mapping = {}
     covered = set()
-    for orig_cmd, full, tool, _ in gate_infos:
-        if full and full in exact_cmds:
-            covered.add(orig_cmd)
-        elif tool and tool in shorthand_tools and tool_counts.get(tool) == 1:
-            covered.add(orig_cmd)
-    return covered
+    for ev in evidence_gates:
+        ev_argv, ev_tool, ev_short = _gate_identity(ev)
+        target = None
+        if ev_argv and ev_argv in by_argv:
+            target = by_argv[ev_argv]
+        elif ev_short and ev_tool and len(by_tool.get(ev_tool, ())) == 1:
+            target = by_tool[ev_tool][0]
+        if target is not None:
+            mapping[ev] = target
+            covered.add(target)
+    return mapping, covered
 
 
 def _observed_failures(result, evidence, verification, *, terminal_ok):
@@ -846,7 +855,7 @@ def _observed_failures(result, evidence, verification, *, terminal_ok):
     failures.update(_finding_family(row) for row in findings)
     evidence_gates = {entry["gate"] for entry in (evidence.get("failures", []) if evidence else ())}
     failing_gates = [row for row in gates if row["exit_code"] != 0]
-    covered_gates = _covered_gate_commands(failing_gates, evidence_gates)
+    evidence_map, covered_gates = _attribute_gate_evidence(failing_gates, evidence_gates)
     for row in failing_gates:
         cmd = row["command"].strip()
         counts = _normalize_diagnostic(row["counts"] or "")
@@ -855,7 +864,10 @@ def _observed_failures(result, evidence, verification, *, terminal_ok):
             continue
         failures.add(("result:gate", cmd, str(row["exit_code"]), counts))
     if evidence:
-        failures.update((entry["gate"], entry["path"], entry["signature"]) for entry in evidence["failures"])
+        failures.update(
+            (evidence_map.get(entry["gate"], entry["gate"]), entry["path"], entry["signature"])
+            for entry in evidence["failures"]
+        )
     if verification:
         for row in verification["commands"]:
             if row["signature"]:

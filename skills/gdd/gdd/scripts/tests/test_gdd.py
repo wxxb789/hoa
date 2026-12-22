@@ -1061,12 +1061,13 @@ class LastRunAttributionTests(GddCase):
         self.assertIn("cycle_timing: active=0s external_wait=0s wall=0s", setup_only.stdout)
         self.assertNotIn("OVER_24H_REPLAN", setup_only.stdout)
 
-        # Post-done bookkeeping (`commit` recorded days after `done`, even with `external_wait=...`)
-        # MUST NOT extend finished duration or retroactively alter completed active time.
+        # Post-done bookkeeping (`commit` recorded after `done` — even in the exact same second with
+        # `external_wait=...`) MUST NOT extend finished duration or alter completed active time.
         with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(f"2026-12-20T00:00:00+00:00\t{repo_key}\t0095\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
             handle.write(f"2026-12-21T01:00:00+00:00\t{repo_key}\t0095\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
-            handle.write(f"2026-12-22T10:00:00+00:00\t{repo_key}\t0095\tcommit\t-\t-\t-\t-\t-\t-\t-\t-\tlate-record external_wait=2h\n")
+            handle.write(f"2026-12-21T01:00:00+00:00\t{repo_key}\t0095\tcommit\t-\t-\t-\t-\t-\t-\t-\t-\tsame-sec external_wait=2h\n")
+            handle.write(f"2026-12-22T10:00:00+00:00\t{repo_key}\t0095\tcommit\t-\t-\t-\t-\t-\t-\t-\t-\tlate-record external_wait=3h\n")
         late_book = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0095", "--state-file", ledger, "--cycle-timing")
         self.assertEqual(late_book.returncode, 0, late_book.stderr)
         self.assertIn("cycle_timing: active=25.00h external_wait=0s wall=25.00h OVER_24H_REPLAN", late_book.stdout)
@@ -1101,6 +1102,21 @@ class LastRunAttributionTests(GddCase):
                 text=True,
             )
             self.assertEqual(other_ok.returncode, 0, other_ok.stderr)
+
+            # Bare `--repo project-b` resolved via GDD_REPO_ROOT from an unrelated cwd repo with
+            # forbidden repo config MUST inspect project-b (not cwd).
+            other_root = os.path.join(self.tmp, "other-repos")
+            other_repo = os.path.join(other_root, "other-repo")
+            os.makedirs(other_repo, exist_ok=True)
+            env_bare = dict(self.env, GDD_REPO_ROOT=other_root)
+            bare_ok = subprocess.run(
+                [sys.executable, DELIVERY, "show", "--repo", "other-repo", "--goal", "0093", "--state-file", ledger],
+                cwd=self.repo,
+                env=env_bare,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bare_ok.returncode, 0, bare_ok.stderr)
         finally:
             os.remove(repo_hoa_cfg)
 

@@ -101,7 +101,13 @@ def skill_files(skill_dir: Path) -> list[Path]:
     files = [skill_dir / "SKILL.md"] if (skill_dir / "SKILL.md").is_file() else []
     references_dir = skill_dir / "references"
     if references_dir.is_dir():
-        files.extend(sorted(path for path in references_dir.rglob("*.md") if path.is_file()))
+        files.extend(
+            sorted(
+                path
+                for path in references_dir.rglob("*")
+                if path.is_file() and path.suffix.lower() == ".md"
+            )
+        )
     return files
 
 

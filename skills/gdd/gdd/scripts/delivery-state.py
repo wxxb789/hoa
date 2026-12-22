@@ -116,18 +116,19 @@ def summarize_cycle_timing(rows, *, now=None):
     actionable = [row for row in delivery_rows if row.get("stage") not in RECORD_STAGES]
     finished = bool(actionable) and actionable[-1].get("stage") in TERMINAL_CYCLE_STAGES
     if finished:
+        last_done_idx = max(
+            idx
+            for idx, row in enumerate(delivery_rows)
+            if row.get("stage") in TERMINAL_CYCLE_STAGES
+        )
+        timing_rows = delivery_rows[: last_done_idx + 1]
         done_moments = [
             m
-            for row in actionable
+            for row in timing_rows
             if row.get("stage") in TERMINAL_CYCLE_STAGES
             and (m := _parse_iso(row.get("ts", ""))) is not None
         ]
         end = max(done_moments) if done_moments else latest_recorded
-        timing_rows = [
-            row
-            for row in delivery_rows
-            if (m := _parse_iso(row.get("ts", ""))) is None or m <= end
-        ]
     else:
         current = now if now is not None else datetime.now(start.tzinfo)
         if current.tzinfo is None:
@@ -537,7 +538,8 @@ def cmd_show(args):
 
     lines.append("")
     lines.append("LIVE")
-    if _cycle_timing_enabled(getattr(args, "cycle_timing", False), repo_root=args.repo) and repo:
+    resolved_repo_dir = resolve_repo_path(args.repo)[0] if args.repo else None
+    if _cycle_timing_enabled(getattr(args, "cycle_timing", False), repo_root=resolved_repo_dir) and repo:
         repo_rows = [row for row in matching if row["repo"] == repo]
         if repo_rows:
             wall_s, ext_s, active_s = summarize_cycle_timing(repo_rows)

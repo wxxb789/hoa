@@ -272,6 +272,104 @@ def test_finding_family_and_per_gate_evidence_attribution(
         {"stage": "review", "failures": r2_uv},
     ])
 
+    # 2e. Alternating shorthand (`pytest`) vs full command (`python -m pytest tests`) evidence
+    # canonicalizes to the same gate identity so repeated defects are still detected (P2-1).
+    r1_alt = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [{"command": "python -m pytest tests", "exit_code": 1, "counts": "1 failed"}],
+        },
+        {"failures": [{"gate": "pytest", "path": "tests/test_a.py", "signature": "AssertionError: A"}]},
+        None,
+        terminal_ok=True,
+    )
+    r2_alt = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [{"command": "python -m pytest tests", "exit_code": 1, "counts": "1 failed"}],
+        },
+        {"failures": [{"gate": "python -m pytest tests", "path": "tests/test_a.py", "signature": "AssertionError: A"}]},
+        None,
+        terminal_ok=True,
+    )
+    alt_reasons = rules.stop_reasons([
+        {"stage": "review", "failures": r1_alt},
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": r2_alt},
+    ])
+    assert [r["code"] for r in alt_reasons] == ["repeated_failure"]
+
+    # 2f. Quoted whitespace in argv (`pytest "tests/unit cases"` vs `pytest "tests/unit  cases"`)
+    # stays distinct so evidence for one does not suppress the other (P2-2).
+    r1_quoted = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [
+                {"command": 'pytest "tests/unit cases"', "exit_code": 1, "counts": "1 failed"},
+                {"command": 'pytest "tests/unit  cases"', "exit_code": 1, "counts": "1 failed"},
+            ],
+        },
+        {"failures": [{"gate": 'pytest "tests/unit cases"', "path": "t.py", "signature": "A"}]},
+        None,
+        terminal_ok=True,
+    )
+    assert ('result:gate', 'pytest "tests/unit  cases"', '1', '1 failed') in r1_quoted
+    assert not any(f[0] == "result:gate" and f[1] == 'pytest "tests/unit cases"' for f in r1_quoted)
+
+    # 2g. Versioned python / env / `--` launchers (`python3.13 -m pytest`, `env CI=1 python -m pytest`,
+    # `uv run -- python -m pytest`) and mypy aggregate count summaries (P2-3, P2-4).
+    for cmd in (
+        "python3.13 -m pytest tests",
+        "env CI=1 python -m pytest tests",
+        "uv run -- python -m pytest tests",
+    ):
+        a = rules._observed_failures(
+            {"verdict": "MUST_FIX", "findings": [], "gates": [{"command": cmd, "exit_code": 1, "counts": "1 failed"}]},
+            {"failures": [{"gate": "pytest", "path": "tests/t.py", "signature": "A"}]},
+            None,
+            terminal_ok=True,
+        )
+        b = rules._observed_failures(
+            {"verdict": "MUST_FIX", "findings": [], "gates": [{"command": cmd, "exit_code": 1, "counts": "1 failed"}]},
+            {"failures": [{"gate": "pytest", "path": "tests/t.py", "signature": "B"}]},
+            None,
+            terminal_ok=True,
+        )
+        assert not rules.stop_reasons([
+            {"stage": "review", "failures": a},
+            {"stage": "fix", "failures": []},
+            {"stage": "review", "failures": b},
+        ]), cmd
+
+    mypy_a = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [{"command": "python -m mypy src", "exit_code": 1, "counts": "Found 1 error in 1 file (checked 12 source files)"}],
+        },
+        {"failures": [{"gate": "mypy", "path": "src/a.py", "signature": "incompatible assignment"}]},
+        None,
+        terminal_ok=True,
+    )
+    mypy_b = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [{"command": "python -m mypy src", "exit_code": 1, "counts": "Found 1 error in 1 file (checked 12 source files)"}],
+        },
+        {"failures": [{"gate": "mypy", "path": "src/b.py", "signature": "missing return"}]},
+        None,
+        terminal_ok=True,
+    )
+    assert not rules.stop_reasons([
+        {"stage": "review", "failures": mypy_a},
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": mypy_b},
+    ])
+
     # 3. Single gate whose evidence explains two distinct pytest failures across rounds does NOT false-trigger.
     r1_distinct = rules._observed_failures(
         {
@@ -313,6 +411,7 @@ def test_check_skill_links_rejects_broken_intra_skill_markdown_links(tmp_path: P
     refs = pkg / "references"
     refs.mkdir(parents=True)
     (refs / "valid doc.md").write_text("# Valid\n", encoding="utf-8")
+    (refs / "GUIDE.MD").write_text("[broken from upper](missing-upper.MD)\n", encoding="utf-8")
     (pkg / "SKILL.md").write_text(
         "# Demo\n\n"
         "- [good encoded](references/valid%20doc.md#section)\n"
@@ -322,9 +421,10 @@ def test_check_skill_links_rejects_broken_intra_skill_markdown_links(tmp_path: P
         encoding="utf-8",
     )
     errs = check_skill_links.script_reference_errors(pkg, skills_root)
-    assert len(errs) == 2
+    assert len(errs) == 3
     joined = "\n".join(errs)
     assert "does-not-exist.md" in joined
     assert "missing.MD" in joined
+    assert "missing-upper.MD" in joined
     assert "valid" not in joined
     assert "ignored-in-code.md" not in joined
