@@ -654,6 +654,59 @@ def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_si
     assert_mirror_import_surface(REPO_ROOT / "src" / "hoa_cli")
 
 
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        pytest.param(
+            "from ..mirror.paths import subprocess as proc",
+            r"imports subprocess from hoa_cli\.mirror\.paths",
+            id="local-subprocess-reexport",
+        ),
+        pytest.param(
+            "from os import system as run_command", "imports system from os", id="os-system-import"
+        ),
+        pytest.param("import urllib.request", r"imports urllib\.request", id="urllib-request"),
+        pytest.param(
+            "from ..mirror.paths import *",
+            r"imports \* from hoa_cli\.mirror\.paths",
+            id="star-import",
+        ),
+        pytest.param(
+            "import os as command_os\ncommand_os.system('unused')",
+            "calls system",
+            id="direct-attribute-call",
+        ),
+        pytest.param(
+            "from ..mirror import paths as local_paths\nproc = local_paths.subprocess",
+            "accesses subprocess",
+            id="local-module-attribute",
+        ),
+        pytest.param(
+            "import os\ngetattr(os, 'system')",
+            "accesses system through getattr",
+            id="builtin-getattr",
+        ),
+        pytest.param(
+            "import builtins as b\nimport os as command_os\nb.getattr(command_os, 'system')",
+            "accesses system through getattr",
+            id="module-alias-getattr",
+        ),
+        pytest.param(
+            "from builtins import getattr as lookup\nimport os\nlookup(os, 'system')",
+            "accesses system through getattr",
+            id="from-import-alias-getattr",
+        ),
+    ],
+)
+def test_mirror_import_guard_rejects_active_side_effects_in_usage_source(
+    source: str, message: str
+) -> None:
+    from tests.hoa_cli._mirror_import_guard import _assert_source_import_surface
+
+    with pytest.raises(AssertionError, match=message):
+        _assert_source_import_surface(Path("history/usage_codex.py"), source)
+
+
 def test_cache_and_reasoning_subsets_cannot_be_counted_twice(tmp_path: Path) -> None:
     log = tmp_path / "rollout.jsonl"
     rows = [

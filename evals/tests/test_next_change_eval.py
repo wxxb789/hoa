@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import runpy
 import shutil
 import subprocess
+import sys
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +23,58 @@ from evals.next_change_eval import (
 
 SYNTHETIC = "synthetic_fixture"
 MEASURED = "measured_public_pinned"
+
+
+def _load_standalone(path, method):
+    if method == "runpy":
+        return runpy.run_path(str(path))
+    spec = spec_from_file_location(path.stem, path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return vars(module)
+
+
+@pytest.mark.parametrize("load_next", ["runpy", "importlib"])
+@pytest.mark.parametrize("load_comprehension", ["runpy", "importlib"])
+def test_standalone_evaluators_bind_to_their_own_siblings(
+    tmp_path, load_next, load_comprehension
+):
+    source = Path(__file__).resolve().parents[1]
+    tmp_path = tmp_path.resolve()
+    existing_modules = set(sys.modules)
+    error_types = []
+    try:
+        for name in ("first", "second"):
+            bundle = tmp_path / name
+            bundle.mkdir()
+            next_path = bundle / "next_change_eval.py"
+            comprehension_path = bundle / "comprehension_eval.py"
+            evidence_path = bundle / "_change_evidence.py"
+            for path in (next_path, comprehension_path, evidence_path):
+                shutil.copyfile(source / path.name, path)
+
+            if name == "first":
+                next_change = _load_standalone(next_path, load_next)
+                comprehension = _load_standalone(comprehension_path, load_comprehension)
+            else:
+                comprehension = _load_standalone(comprehension_path, load_comprehension)
+                next_change = _load_standalone(next_path, load_next)
+
+            for entry in (next_change, comprehension):
+                assert Path(entry["_require"].__code__.co_filename) == evidence_path
+                for function in ("comprehension_answer_digest", "verify_comprehension"):
+                    bound = entry[function]
+                    assert Path(bound.__code__.co_filename) == comprehension_path
+                    assert bound.__globals__["EvidenceError"] is entry["EvidenceError"]
+            assert next_change["EvidenceError"] is comprehension["EvidenceError"]
+            error_types.append(next_change["EvidenceError"])
+
+        assert error_types[0] is not error_types[1]
+    finally:
+        for name in sys.modules.keys() - existing_modules:
+            filename = getattr(sys.modules[name], "__file__", None)
+            if filename and tmp_path in Path(filename).parents:
+                del sys.modules[name]
 
 
 def _json(path, value):

@@ -10,10 +10,10 @@ from dataclasses import dataclass, field
 
 from ..history.redact import (
     EXIT_ERR_RE,
-    _text_blocks,
     redact_text,
     strip_codex_frames,
     strip_omp_reminders,
+    text_blocks,
 )
 from ..history.usage import codex_meta, session_meta
 
@@ -201,7 +201,7 @@ def _error(value: object) -> str:
 
 
 def _failed_output(output: object) -> bool:
-    return bool(EXIT_ERR_RE.search(_text_blocks(output)))
+    return bool(EXIT_ERR_RE.search(text_blocks(output)))
 
 
 def _agent_steps(

@@ -5,50 +5,35 @@ import json
 import os
 import re
 import sys
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 if __package__:
-    from ._change_evidence import (
-        _DIFF,
-        _EVIDENCE_KINDS,
-        EvidenceError,
-        _commit,
-        _git,
-        _git_path,
-        _identity,
-        _list,
-        _object,
-        _raw_diff,
-        _report,
-        _require,
-        _text,
-        _workspace,
-    )
+    from . import _change_evidence as _evidence
 else:
-    _script_dir = str(Path(__file__).resolve().parent)
-    _added_script_dir = _script_dir not in sys.path
-    if _added_script_dir:
-        sys.path.insert(0, _script_dir)
-    try:
-        from _change_evidence import (
-            _DIFF,
-            _EVIDENCE_KINDS,
-            EvidenceError,
-            _commit,
-            _git,
-            _git_path,
-            _identity,
-            _list,
-            _object,
-            _raw_diff,
-            _report,
-            _require,
-            _text,
-            _workspace,
-        )
-    finally:
-        if _added_script_dir:
-            sys.path.remove(_script_dir)
+    _path = Path(__file__).resolve().with_name("_change_evidence.py")
+    _name = "_hoa_evals_evidence_" + hashlib.sha256(os.fsencode(_path)).hexdigest()
+    _evidence = sys.modules.get(_name)
+    if _evidence is None:
+        _spec = spec_from_file_location(_name, _path)
+        _evidence = module_from_spec(_spec)
+        _spec.loader.exec_module(_evidence)
+        _evidence = sys.modules.setdefault(_name, _evidence)
+
+_DIFF = _evidence._DIFF
+_EVIDENCE_KINDS = _evidence._EVIDENCE_KINDS
+EvidenceError = _evidence.EvidenceError
+_commit = _evidence._commit
+_git = _evidence._git
+_git_path = _evidence._git_path
+_identity = _evidence._identity
+_list = _evidence._list
+_object = _evidence._object
+_raw_diff = _evidence._raw_diff
+_report = _evidence._report
+_require = _evidence._require
+_text = _evidence._text
+_workspace = _evidence._workspace
 
 
 _HUNK = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)

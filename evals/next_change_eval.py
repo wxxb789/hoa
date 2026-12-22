@@ -11,62 +11,43 @@ import os
 import stat
 import subprocess
 import sys
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 if __package__:
-    from ._change_evidence import (
-        _DIFF,
-        _EVIDENCE_KINDS,
-        EvidenceError as EvidenceError,
-        _commit,
-        _git,
-        _git_invocation,
-        _git_path,
-        _identity,
-        _list,
-        _object,
-        _raw_diff,
-        _report,
-        _require,
-        _text,
-        _workspace,
-    )
-    from .comprehension_eval import (
-        _COMPREHENSION_LIMITS,
-        comprehension_answer_digest as comprehension_answer_digest,
-        verify_comprehension as verify_comprehension,
-    )
+    from . import _change_evidence as _evidence
+    from . import comprehension_eval as _comprehension
 else:
-    _script_dir = str(Path(__file__).resolve().parent)
-    _added_script_dir = _script_dir not in sys.path
-    if _added_script_dir:
-        sys.path.insert(0, _script_dir)
-    try:
-        from _change_evidence import (
-            _DIFF,
-            _EVIDENCE_KINDS,
-            EvidenceError as EvidenceError,
-            _commit,
-            _git,
-            _git_invocation,
-            _git_path,
-            _identity,
-            _list,
-            _object,
-            _raw_diff,
-            _report,
-            _require,
-            _text,
-            _workspace,
-        )
-        from comprehension_eval import (
-            _COMPREHENSION_LIMITS,
-            comprehension_answer_digest as comprehension_answer_digest,
-            verify_comprehension as verify_comprehension,
-        )
-    finally:
-        if _added_script_dir:
-            sys.path.remove(_script_dir)
+    _path = Path(__file__).resolve().with_name("comprehension_eval.py")
+    _name = "_hoa_evals_comprehension_" + hashlib.sha256(os.fsencode(_path)).hexdigest()
+    _comprehension = sys.modules.get(_name)
+    if _comprehension is None:
+        _spec = spec_from_file_location(_name, _path)
+        _comprehension = module_from_spec(_spec)
+        _spec.loader.exec_module(_comprehension)
+        _comprehension = sys.modules.setdefault(_name, _comprehension)
+    # Use the same evidence module as the comprehension functions we re-export.
+    _evidence = _comprehension._evidence
+
+_DIFF = _evidence._DIFF
+_EVIDENCE_KINDS = _evidence._EVIDENCE_KINDS
+EvidenceError = _evidence.EvidenceError
+_commit = _evidence._commit
+_git = _evidence._git
+_git_invocation = _evidence._git_invocation
+_git_path = _evidence._git_path
+_identity = _evidence._identity
+_list = _evidence._list
+_object = _evidence._object
+_raw_diff = _evidence._raw_diff
+_report = _evidence._report
+_require = _evidence._require
+_text = _evidence._text
+_workspace = _evidence._workspace
+
+_COMPREHENSION_LIMITS = _comprehension._COMPREHENSION_LIMITS
+comprehension_answer_digest = _comprehension.comprehension_answer_digest
+verify_comprehension = _comprehension.verify_comprehension
 
 
 _NEXT_LIMITS = [

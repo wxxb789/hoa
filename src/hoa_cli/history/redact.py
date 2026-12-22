@@ -958,16 +958,17 @@ def matches_high_signal(command: str, extra_high_signal: RegexPatterns = ()) -> 
     return bool(HIGH_SIGNAL_CMD_RE.search(command)) or any(pattern.search(command) for pattern in extra_high_signal)
 
 
-def _text_blocks(content: object) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(
-            item if isinstance(item, str) else str(item.get("text", ""))
-            for item in content
-            if isinstance(item, str) or (isinstance(item, dict) and item.get("type") == "text")
-        )
-    return str(content or "")
+def text_blocks(content: object) -> str:
+    if not isinstance(content, list):
+        return content if isinstance(content, str) else str(content or "")
+    return "\n".join(
+        item if isinstance(item, str) else str(item.get("text", ""))
+        for item in content
+        if isinstance(item, str) or (isinstance(item, dict) and item.get("type") == "text")
+    )
+
+
+_text_blocks = text_blocks
 
 
 def _summarize_tool(name: str, inputs: object) -> str:
