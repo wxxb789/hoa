@@ -47,11 +47,11 @@ interval nor causal proof.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
+
+from ..io import sha256_canonical_json
 
 _ACTIONS = {"allow", "review", "block"}
 _ORIGINS = ("measured", "synthetic")
@@ -172,14 +172,7 @@ def _policy(value: object, name: str) -> _Policy:
             _number(threshold, f"{name}.threshold")
         elif not terms:
             raise ValueError(f"{name} requires a match term or threshold")
-        payload = json.dumps(
-            obj,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        )
-        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        digest = sha256_canonical_json(obj)
     except (RecursionError, UnicodeError) as exc:
         raise ValueError(f"{name} is not a canonicalizable JSON policy") from exc
     return _Policy(action, terms, threshold, digest)

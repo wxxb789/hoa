@@ -8,7 +8,13 @@ from collections.abc import Mapping
 from io import StringIO
 from pathlib import Path
 
-from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, _text_blocks, strip_omp_reminders
+from .redact import (
+    EXIT_ERR_RE,
+    RegexPatterns,
+    _summarize_tool,
+    _text_blocks,
+    strip_omp_reminders,
+)
 from .sources import EmitSession, Scope, numbered_records, project_dirs, project_logs
 from .steps import (
     assistant_step,
@@ -29,6 +35,7 @@ _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SHELL_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "!", "time"})
 _PYTHON_BINS = frozenset({"python", "python3", "python.exe", "python3.exe"})
 _JS_INLINE_BINS = frozenset({"bun", "node", "bun.exe", "node.exe"})
+
 
 def _split_shell_commands(cmd: str) -> list[list[str]]:
     """Split a shell snippet into command token lists, ignoring comments and quoted literal args."""
@@ -153,7 +160,11 @@ def _split_shell_commands(cmd: str) -> list[list[str]]:
             if delim:
                 pending_heredocs.append((delim, strip_tabs))
             continue
-        if ch == "\\" and i + 1 < n and cmd[i + 1] in (" ", "\t", "\n", ";", "|", "&", "'", '"', "#"):
+        if (
+            ch == "\\"
+            and i + 1 < n
+            and cmd[i + 1] in (" ", "\t", "\n", ";", "|", "&", "'", '"', "#")
+        ):
             if cmd[i + 1] != "\n":
                 buf.append(cmd[i + 1])
             i += 2
@@ -217,10 +228,19 @@ def _is_bash_inline_script(cmd: str) -> bool:
     return False
 
 
-_EVAL_PTC_CALL_NAMES = frozenset({
-    "read", "write", "sh", "judge", "judge_batch", "judgeBatch",
-    "completion", "agent", "workpool",
-})
+_EVAL_PTC_CALL_NAMES = frozenset(
+    {
+        "read",
+        "write",
+        "sh",
+        "judge",
+        "judge_batch",
+        "judgeBatch",
+        "completion",
+        "agent",
+        "workpool",
+    }
+)
 # JS/fallback regex: strip string literals & comments first (preserving tagged template `sh\`...\``
 # calls), and exclude attribute access (`obj.read(`) or function declarations (`function read(`).
 _JS_NOISE_RE = re.compile(
@@ -252,7 +272,9 @@ def _detect_eval_features_py(code: str) -> tuple[bool, bool]:
                 func = node.func
                 if isinstance(func, ast.Name) and func.id in _EVAL_PTC_CALL_NAMES:
                     has_ptc = True
-                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                elif isinstance(func, ast.Attribute) and isinstance(
+                    func.value, ast.Name
+                ):
                     if func.value.id == "tool":
                         has_ptc = True
                     elif func.value.id == "commit":
@@ -271,8 +293,14 @@ def _detect_eval_features_py(code: str) -> tuple[bool, bool]:
     try:
         for tok in tokenize.generate_tokens(StringIO(code).readline):
             if tok.type not in (
-                tokenize.COMMENT, tokenize.STRING, tokenize.NL, tokenize.NEWLINE,
-                tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER,
+                tokenize.COMMENT,
+                tokenize.STRING,
+                tokenize.NL,
+                tokenize.NEWLINE,
+                tokenize.INDENT,
+                tokenize.DEDENT,
+                tokenize.ENCODING,
+                tokenize.ENDMARKER,
             ):
                 tokens.append((tok.type, tok.string))
     except (tokenize.TokenError, IndentationError):
@@ -285,9 +313,19 @@ def _detect_eval_features_py(code: str) -> tuple[bool, bool]:
         nxt = tokens[i + 1][1] if i + 1 < len(tokens) else ""
         if prev == ".":
             continue
-        if tstr == "tool" and nxt == "." and i + 2 < len(tokens) and tokens[i + 2][0] == tokenize.NAME:
+        if (
+            tstr == "tool"
+            and nxt == "."
+            and i + 2 < len(tokens)
+            and tokens[i + 2][0] == tokenize.NAME
+        ):
             has_ptc = True
-        elif tstr == "commit" and nxt == "." and i + 2 < len(tokens) and tokens[i + 2][0] == tokenize.NAME:
+        elif (
+            tstr == "commit"
+            and nxt == "."
+            and i + 2 < len(tokens)
+            and tokens[i + 2][0] == tokenize.NAME
+        ):
             has_commit = True
         elif tstr in _EVAL_PTC_CALL_NAMES and nxt == "(" and prev != "def":
             has_ptc = True
@@ -300,8 +338,12 @@ def _detect_eval_features(code: str, language: str) -> tuple[bool, bool]:
     if lang in ("", "py", "python"):
         return _detect_eval_features_py(code)
     # Strip string literals and comments for JS/TS before matching standalone bridge expressions.
-    stripped = _JS_NOISE_RE.sub(lambda m: "` `" if m.group(0).startswith("`") else " ", code)
-    has_ptc = bool(_EVAL_PTC_JS_RE.search(stripped) or _EVAL_PTC_JS_TAGGED_SH_RE.search(stripped))
+    stripped = _JS_NOISE_RE.sub(
+        lambda m: "` `" if m.group(0).startswith("`") else " ", code
+    )
+    has_ptc = bool(
+        _EVAL_PTC_JS_RE.search(stripped) or _EVAL_PTC_JS_TAGGED_SH_RE.search(stripped)
+    )
     return has_ptc, bool(_EVAL_COMMIT_JS_RE.search(stripped))
 
 
@@ -316,7 +358,9 @@ def empty_omp_eval_counts() -> dict[str, int]:
     }
 
 
-def finalize_omp_eval_telemetry(counts: Mapping[str, int]) -> dict[str, int | float | None]:
+def finalize_omp_eval_telemetry(
+    counts: Mapping[str, int],
+) -> dict[str, int | float | None]:
     """Compute OMP eval/PTC adoption ratios and raw counts from accumulated counters."""
     eval_calls = int(counts.get("eval_calls", 0))
     eval_ptc_calls = int(counts.get("eval_ptc_calls", 0))
@@ -324,8 +368,12 @@ def finalize_omp_eval_telemetry(counts: Mapping[str, int]) -> dict[str, int | fl
     bash_inline_bypass_calls = int(counts.get("bash_inline_bypass_calls", 0))
     total_tool_calls = int(counts.get("total_tool_calls", 0))
     bypass_denom = eval_calls + bash_inline_bypass_calls
-    eval_bypass_ratio = round(bash_inline_bypass_calls / bypass_denom, 4) if bypass_denom > 0 else None
-    ptc_adoption = round(eval_ptc_calls / total_tool_calls, 4) if total_tool_calls > 0 else None
+    eval_bypass_ratio = (
+        round(bash_inline_bypass_calls / bypass_denom, 4) if bypass_denom > 0 else None
+    )
+    ptc_adoption = (
+        round(eval_ptc_calls / total_tool_calls, 4) if total_tool_calls > 0 else None
+    )
     ptc_eval_share = round(eval_ptc_calls / eval_calls, 4) if eval_calls > 0 else None
     return {
         "eval_bypass_ratio": eval_bypass_ratio,
@@ -367,9 +415,15 @@ def _model_change_identity(record: dict) -> tuple[str, str]:
 
 
 def parse_omp_steps(
-    path: Path, extra_redact: RegexPatterns | None = None, extra_high_signal: RegexPatterns = (),
-    *, strip_prefixes: RegexPatterns = (), start_line: int = 1, max_bytes: int | None = None,
-    prefetched_lines: list[bytes] | None = None, stream_stats: dict[str, object] | None = None,
+    path: Path,
+    extra_redact: RegexPatterns | None = None,
+    extra_high_signal: RegexPatterns = (),
+    *,
+    strip_prefixes: RegexPatterns = (),
+    start_line: int = 1,
+    max_bytes: int | None = None,
+    prefetched_lines: list[bytes] | None = None,
+    stream_stats: dict[str, object] | None = None,
     collect_eval_telemetry: bool = False,
 ) -> tuple[dict, list[dict]]:
     tool_calls: dict[str, tuple[int, str, bool]] = {}
@@ -389,7 +443,10 @@ def parse_omp_steps(
     pre_window_read_streak = 0
 
     for raw_lines, record in numbered_records(
-        path, max_bytes=max_bytes, prefetched_lines=prefetched_lines, stream_stats=stream_stats
+        path,
+        max_bytes=max_bytes,
+        prefetched_lines=prefetched_lines,
+        stream_stats=stream_stats,
     ):
         line = raw_lines
         in_window = line >= start_line
@@ -411,23 +468,32 @@ def parse_omp_steps(
                 if in_window:
                     thinking_levels.add(level)
             continue
-        if record_type != "message" or not isinstance(message := record.get("message"), dict):
+        if record_type != "message" or not isinstance(
+            message := record.get("message"), dict
+        ):
             continue
         role = message.get("role")
         content = message.get("content")
         if role == "user":
             text = strip_omp_reminders(_text_blocks(content)).strip()
-            if text.startswith("<chat-history-summary>") and "</chat-history-summary>" in text:
+            if (
+                text.startswith("<chat-history-summary>")
+                and "</chat-history-summary>" in text
+            ):
                 text = text.split("</chat-history-summary>", 1)[1].strip()
             if not in_window:
                 if text:
                     pre_window_read_streak = 0
                     saw_pre_window_user = True
                     if not pre_window_brief:
-                        pre_window_brief = prepare_user_text(text, extra_redact, strip_prefixes)
+                        pre_window_brief = prepare_user_text(
+                            text, extra_redact, strip_prefixes
+                        )
                 continue
             if text:
-                step = user_step(line, text, extra_redact, strip_prefixes=strip_prefixes)
+                step = user_step(
+                    line, text, extra_redact, strip_prefixes=strip_prefixes
+                )
                 if step is not None:
                     steps.append(step)
                     user_turns += 1
@@ -436,8 +502,14 @@ def parse_omp_steps(
                 str(message.get("provider") or ""),
                 str(message.get("model") or message.get("modelId") or ""),
             )
-            provider = msg_provider or (changed_provider if not msg_model or msg_model == changed_model else "")
-            model = msg_model or (changed_model if not msg_provider or msg_provider == changed_provider else "")
+            provider = msg_provider or (
+                changed_provider if not msg_model or msg_model == changed_model else ""
+            )
+            model = msg_model or (
+                changed_model
+                if not msg_provider or msg_provider == changed_provider
+                else ""
+            )
             if level := str(message.get("thinkingLevel") or "").strip():
                 last_thinking_level = level
             if in_window:
@@ -451,7 +523,9 @@ def parse_omp_steps(
                 if provider or model:
                     model_turns.append((provider or None, model or None))
                 note = stop_note(
-                    str(message.get("stopReason") or ""), str(message.get("errorMessage") or ""), extra_redact,
+                    str(message.get("stopReason") or ""),
+                    str(message.get("errorMessage") or ""),
+                    extra_redact,
                 )
                 anomalous = bool(note)
                 stop_anomalies += int(anomalous)
@@ -461,17 +535,33 @@ def parse_omp_steps(
                     changed_provider = provider
                 if model:
                     changed_model = model
-                if is_abnormal_stop(str(message.get("stopReason") or ""), str(message.get("errorMessage") or "")):
+                if is_abnormal_stop(
+                    str(message.get("stopReason") or ""),
+                    str(message.get("errorMessage") or ""),
+                ):
                     pre_window_read_streak = 0
                 note = ""
                 anomalous = False
-            stop_reason_low = str(message.get("stopReason") or message.get("stop_reason") or "").strip().casefold()
+            stop_reason_low = (
+                str(message.get("stopReason") or message.get("stop_reason") or "")
+                .strip()
+                .casefold()
+            )
             text_emitted = False
             emitted_indices: list[int] = []
             saw_tool_call = stop_reason_low in ("tooluse", "tool_use", "tool_calls")
             if isinstance(content, str):
                 if in_window and (text := content.strip()):
-                    steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note, pending_tool=saw_tool_call))
+                    steps.append(
+                        assistant_step(
+                            line,
+                            text,
+                            extra_redact,
+                            pivot=anomalous,
+                            note=note,
+                            pending_tool=saw_tool_call,
+                        )
+                    )
                     text_emitted = True
             elif isinstance(content, list):
                 for block in (block for block in content if isinstance(block, dict)):
@@ -493,9 +583,17 @@ def parse_omp_steps(
                         )
                         if in_window and eval_counts is not None:
                             _classify_omp_tool_call(name, raw_args, eval_counts)
-                    elif in_window and kind == "text" and (text := str(block.get("text", "")).strip()):
+                    elif (
+                        in_window
+                        and kind == "text"
+                        and (text := str(block.get("text", "")).strip())
+                    ):
                         emitted_indices.append(len(steps))
-                        steps.append(assistant_step(line, text, extra_redact, pivot=anomalous, note=note))
+                        steps.append(
+                            assistant_step(
+                                line, text, extra_redact, pivot=anomalous, note=note
+                            )
+                        )
                         text_emitted = True
                 if saw_tool_call and emitted_indices:
                     for idx in emitted_indices:
@@ -506,24 +604,45 @@ def parse_omp_steps(
             if not in_window:
                 call_id = str(message.get("toolCallId") or "")
                 name = str(message.get("toolName") or "tool")
-                _, _, read_only = tool_calls.get(call_id, (line, name, is_read_only_tool_call(name, {})))
+                _, _, read_only = tool_calls.get(
+                    call_id, (line, name, is_read_only_tool_call(name, {}))
+                )
                 is_err = bool(message.get("isError"))
-                if read_only and not is_err and not EXIT_ERR_RE.search(_text_blocks(content).strip()):
+                if (
+                    read_only
+                    and not is_err
+                    and not EXIT_ERR_RE.search(_text_blocks(content).strip())
+                ):
                     pre_window_read_streak += 1
                 else:
                     pre_window_read_streak = 0
                 continue
             call_id = str(message.get("toolCallId") or "")
             name = str(message.get("toolName") or "tool")
-            call_line, summary, read_only = tool_calls.get(call_id, (line, name, is_read_only_tool_call(name, {})))
-            step = tool_result_step(line, call_line, summary, content, bool(message.get("isError")),
-                                    extra_redact, extra_high_signal, read_only=read_only)
+            call_line, summary, read_only = tool_calls.get(
+                call_id, (line, name, is_read_only_tool_call(name, {}))
+            )
+            step = tool_result_step(
+                line,
+                call_line,
+                summary,
+                content,
+                bool(message.get("isError")),
+                extra_redact,
+                extra_high_signal,
+                read_only=read_only,
+            )
             tool_errors += int(step["pivot"])
             steps.append(step)
 
     # If an incremental slice contains only resumed user/toolResult lines (no assistant message yet),
     # retain the active pre-window model/provider so --model-regex/--provider-regex remain accurate.
-    if start_line > 1 and steps and not had_in_window_assistant and (changed_provider or changed_model):
+    if (
+        start_line > 1
+        and steps
+        and not had_in_window_assistant
+        and (changed_provider or changed_model)
+    ):
         if changed_provider:
             providers.add(changed_provider)
         if changed_model:
@@ -531,31 +650,55 @@ def parse_omp_steps(
         model_turns.append((changed_provider or None, changed_model or None))
 
     return {
-        "raw_lines": raw_lines, "user_turns": user_turns, "tool_errors": tool_errors,
-        "hook_errors": 0, "parent_session": parent_session, "models": models,
-        "providers": providers, "thinking_levels": thinking_levels,
-        "model_turns": model_turns, "stop_anomalies": stop_anomalies,
+        "raw_lines": raw_lines,
+        "user_turns": user_turns,
+        "tool_errors": tool_errors,
+        "hook_errors": 0,
+        "parent_session": parent_session,
+        "models": models,
+        "providers": providers,
+        "thinking_levels": thinking_levels,
+        "model_turns": model_turns,
+        "stop_anomalies": stop_anomalies,
         "saw_pre_window_user": saw_pre_window_user,
         "pre_window_read_streak": pre_window_read_streak,
         **({"brief_excerpt": pre_window_brief} if pre_window_brief else {}),
-        **({"omp_eval_telemetry": finalize_omp_eval_telemetry(eval_counts)} if eval_counts is not None else {}),
+        **(
+            {"omp_eval_telemetry": finalize_omp_eval_telemetry(eval_counts)}
+            if eval_counts is not None
+            else {}
+        ),
     }, steps
 
 
 def _extract_agent_root(
-    root: Path, scope: Scope, emit: EmitSession, *, runtime: str, prefix: str,
-    nested: bool, exclude: frozenset[str],
+    root: Path,
+    scope: Scope,
+    emit: EmitSession,
+    *,
+    runtime: str,
+    prefix: str,
+    nested: bool,
+    exclude: frozenset[str],
     collect_eval_telemetry: bool = False,
 ) -> dict:
     coverage, projects = project_dirs(root, scope)
     parse_fn = (
-        (lambda *args, **kwargs: parse_omp_steps(*args, **kwargs, collect_eval_telemetry=True))
+        (
+            lambda *args, **kwargs: parse_omp_steps(
+                *args, **kwargs, collect_eval_telemetry=True
+            )
+        )
         if collect_eval_telemetry and runtime == "omp"
         else parse_omp_steps
     )
     for project in projects:
         for path, meta, steps in project_logs(
-            project, scope, parse_fn, nested=nested, exclude=exclude,
+            project,
+            scope,
+            parse_fn,
+            nested=nested,
+            exclude=exclude,
         ):
             relative = path.relative_to(project).with_suffix("")
             meta["is_subagent"] = len(relative.parts) > 1
@@ -569,15 +712,31 @@ def _extract_agent_root(
 
 
 def extract_omp_root(
-    root: Path, scope: Scope, emit: EmitSession, *, omp_eval_telemetry: bool = False,
+    root: Path,
+    scope: Scope,
+    emit: EmitSession,
+    *,
+    omp_eval_telemetry: bool = False,
 ) -> dict:
     return _extract_agent_root(
-        root, scope, emit, runtime="omp", prefix="omp", nested=True, exclude=OMP_NON_SESSION_FILES,
+        root,
+        scope,
+        emit,
+        runtime="omp",
+        prefix="omp",
+        nested=True,
+        exclude=OMP_NON_SESSION_FILES,
         collect_eval_telemetry=omp_eval_telemetry,
     )
 
 
 def extract_pi_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
     return _extract_agent_root(
-        root, scope, emit, runtime="pi", prefix="pi", nested=False, exclude=frozenset(),
+        root,
+        scope,
+        emit,
+        runtime="pi",
+        prefix="pi",
+        nested=False,
+        exclude=frozenset(),
     )

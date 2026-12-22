@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from collections import defaultdict
@@ -11,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..history.gdd_artifacts import MACHINE_REVIEW_MARKER
 from ..history.redact import redact_text
 from ..history.usage import (
     parse_claude_roots,
@@ -19,6 +19,7 @@ from ..history.usage import (
     read_gdd_ledger,
     read_gdd_run_states,
 )
+from ..io import loads_quoted_strict_json
 from .cohort import CohortInputs, fixture_path
 from .models import ROLES, record_from_mapping
 from .profile_transcripts import observe_transcript
@@ -254,30 +255,13 @@ class Evidence:
                     session.update({}, ref)
 
 
-def _object(pairs: list[tuple[str, object]]) -> dict:
-    row: dict = {}
-    for key, value in pairs:
-        if key in row:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        row[key] = value
-    return row
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"invalid JSON constant {value!r}")
-
-
-def _json(raw: str) -> object:
-    return json.loads(raw, object_pairs_hook=_object, parse_constant=_reject_constant)
-
-
 def _json_rows(path: Path, *, receipt: bool = False) -> list[tuple[dict, str]]:
     """JSON object/array, JSONL, or a GDD machine review marker when requested."""
     if path.suffix.casefold() in (".jsonl", ".ndjson"):
         with path.open(encoding="utf-8-sig") as handle:
             return [
                 (
-                    _record(_json(line), f"{path}:{number}"),
+                    _record(loads_quoted_strict_json(line), f"{path}:{number}"),
                     f"{path.as_posix()}:{number}",
                 )
                 for number, line in enumerate(handle, 1)
@@ -288,8 +272,8 @@ def _json_rows(path: Path, *, receipt: bool = False) -> list[tuple[dict, str]]:
         return []
     value = (
         _posted_review(raw)
-        if receipt and raw.startswith(("machine-review-state:v1 ", "<!--"))
-        else _json(raw)
+        if receipt and raw.startswith((f"{MACHINE_REVIEW_MARKER} ", "<!--"))
+        else loads_quoted_strict_json(raw)
     )
     if isinstance(value, list):
         return [
@@ -303,9 +287,9 @@ def _posted_review(body: str) -> object:
     if body.startswith("<!--") and body.endswith("-->"):
         body = body[4:-3].strip()
     marker, separator, content = body.partition(" ")
-    if marker != "machine-review-state:v1" or not separator:
-        raise ValueError("missing machine-review-state:v1 marker")
-    return _json(content)
+    if marker != MACHINE_REVIEW_MARKER or not separator:
+        raise ValueError(f"missing {MACHINE_REVIEW_MARKER} marker")
+    return loads_quoted_strict_json(content)
 
 
 def _structured_rows(rows: list[tuple[dict, str]], evidence: Evidence):
@@ -601,7 +585,9 @@ def _session_file(evidence: Evidence, path: Path, table: RateTable) -> dict[str,
                     continue
                 locator = f"{path.as_posix()}:{number}"
                 try:
-                    rows.append((_record(_json(line), locator), locator))
+                    rows.append(
+                        (_record(loads_quoted_strict_json(line), locator), locator)
+                    )
                 except ValueError as exc:
                     if first_error is None:
                         first_error = exc

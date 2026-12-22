@@ -834,7 +834,9 @@ def retrieve(
     directories = _skill_directories(skills_dir)
     has_negation = _NEGATION_MARKER.search(query) is not None
     names = (
-        {directory.name.casefold() for directory in directories} if has_negation else set()
+        {directory.name.casefold() for directory in directories}
+        if has_negation
+        else set()
     )
     if has_negation and "-" in query:
         has_negation = _has_negation(query, names)

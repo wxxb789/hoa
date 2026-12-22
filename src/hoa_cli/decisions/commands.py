@@ -14,7 +14,7 @@ from ..config import (
     SUPPORTED_APIS,
     resolve_endpoint,
 )
-from ..io import STRICT_JSON, read_json, write_jsonl
+from ..io import loads_strict_json, read_json, write_jsonl
 from .client import CACHE_BACKENDS, BatchRateLimiter, evaluate_batch, evaluate_one
 from .rubric import has_refusal, load_presets, summarize_distribution
 
@@ -146,7 +146,7 @@ def _read_decision_rows(path: Path) -> list[dict]:
             if not line.strip():
                 continue
             try:
-                row = STRICT_JSON.decode(line)
+                row = loads_strict_json(line)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"{path}:{number}: invalid JSON") from exc
             except ValueError as exc:
@@ -384,7 +384,7 @@ def _decide(args: argparse.Namespace) -> int:
         else args.state.lstrip("\ufeff")
     )
     try:
-        state = STRICT_JSON.decode(raw)
+        state = loads_strict_json(raw)
     except json.JSONDecodeError:
         state = raw
     enforce_privacy(rubric, (state,), endpoint.base_url)

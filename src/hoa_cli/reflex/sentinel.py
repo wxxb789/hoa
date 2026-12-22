@@ -34,22 +34,9 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from ..history.gdd_artifacts import GDDColumnCountError, parse_gdd_row
 
-_LEDGER_COLUMNS = (
-    "ts",
-    "repo",
-    "goal",
-    "stage",
-    "base_sha",
-    "head_sha",
-    "pr",
-    "gates",
-    "rounds_simplify",
-    "rounds_review",
-    "findings",
-    "next_action",
-    "note",
-)
+
 _AGENT_STAGES = {"implement", "simplify", "apply", "review", "fix"}
 _LEDGER_STAGES = _AGENT_STAGES | {
     "setup",
@@ -345,12 +332,14 @@ def _ledger_rows(
     for i, line in enumerate(text.split("\n"), start=1):
         if not line:
             continue
-        cells = line.split("\t")
-        if i == 1 and tuple(cells) == _LEDGER_COLUMNS:
+        try:
+            row = parse_gdd_row(line, first=i == 1)
+        except GDDColumnCountError:
+            raise ValueError(
+                f"ledger line {i}: expected the 13 GDD TSV columns"
+            ) from None
+        if row is None:
             continue
-        if len(cells) != len(_LEDGER_COLUMNS):
-            raise ValueError(f"ledger line {i}: expected the 13 GDD TSV columns")
-        row = dict(zip(_LEDGER_COLUMNS, cells, strict=True))
         if row["stage"] not in _LEDGER_STAGES or any(
             row[key] in {"", "-"} for key in ("repo", "goal")
         ):

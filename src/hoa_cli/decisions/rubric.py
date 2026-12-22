@@ -2,7 +2,7 @@ import math
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
-from ..io import STRICT_JSON, read_json
+from ..io import read_json, read_strict_json
 from .responses import is_refusal
 
 _DATA = Path(__file__).resolve().parents[1] / "data"
@@ -57,7 +57,7 @@ def _questions(config: dict, source: str) -> dict[str, dict]:
 
 def load_presets(path: Path | None = None) -> dict[str, dict]:
     path = path or DEFAULT_PRESETS
-    root = _object(STRICT_JSON.decode(path.read_text(encoding="utf-8")), str(path))
+    root = _object(read_strict_json(path), str(path))
     presets = _object(root.get("presets"), f"{path}: presets")
     if not presets:
         raise ValueError(f"{path}: presets must not be empty")

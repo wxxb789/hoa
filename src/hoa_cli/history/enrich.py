@@ -29,7 +29,7 @@ _SENSITIVE_QUERY_KEY_RE = re.compile(
 
 
 @dataclass(frozen=True)
-class OutcomeRecord:
+class ExternalOutcome:
     """Validated, redacted external outcome ready to join onto sessions."""
 
     join_key: dict[str, str]
@@ -156,9 +156,9 @@ def _classify_is_negative(outcome: str, explicit: object, *, loc: str) -> bool:
 
 def load_outcomes(
     path: Path, *, extra_redact: RegexPatterns | None = None
-) -> list[OutcomeRecord]:
+) -> list[ExternalOutcome]:
     """Load, validate, and redact external outcome records from JSONL (fail-closed)."""
-    outcomes: list[OutcomeRecord] = []
+    outcomes: list[ExternalOutcome] = []
     for index, row in enumerate(iter_jsonl(path), start=1):
         loc = f"{path}:record {index}"
         raw_key = row.get("join_key")
@@ -200,7 +200,7 @@ def load_outcomes(
         )
 
         outcomes.append(
-            OutcomeRecord(
+            ExternalOutcome(
                 join_key=join_key,
                 outcome=outcome_label,
                 is_negative=is_negative,
@@ -346,7 +346,7 @@ def _validate_history_record(
 
 def _apply_outcomes(
     record: Mapping[str, object],
-    outcomes: Sequence[OutcomeRecord],
+    outcomes: Sequence[ExternalOutcome],
     *,
     promote_pivot: bool,
 ) -> tuple[dict[str, object], bool]:
@@ -362,7 +362,7 @@ def _apply_outcomes(
         if isinstance(item, dict)
     }
 
-    new_outcomes: list[OutcomeRecord] = []
+    new_outcomes: list[ExternalOutcome] = []
     for item in outcomes:
         meta = item.to_metadata()
         fp = json.dumps(meta, sort_keys=True, ensure_ascii=False, allow_nan=False)

@@ -3,22 +3,20 @@
 import hashlib
 import json
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
-from hoa_cli.io import atomic_write_bytes, read_json, read_jsonl
+from hoa_cli.io import atomic_write_bytes, read_json, read_jsonl, unique_json_object
 
 
 class _DuplicateJSONKey(ValueError):
     pass
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    obj = {}
-    for key, value in pairs:
-        if key in obj:
-            raise _DuplicateJSONKey(f"duplicate JSON key {key!r}")
-        obj[key] = value
-    return obj
+_unique_object = partial(
+    unique_json_object,
+    on_duplicate=lambda key: _DuplicateJSONKey(f"duplicate JSON key {key!r}"),
+)
 
 
 def _strict_decode(text: str, path: Path, line: int | None = None) -> object:

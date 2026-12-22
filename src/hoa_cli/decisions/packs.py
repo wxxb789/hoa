@@ -5,7 +5,7 @@ import json
 import math
 from pathlib import Path
 
-from ..io import STRICT_JSON
+from ..io import loads_strict_json, read_strict_json
 from .client import _direct_loopback
 from .responses import ModelRefusal, is_refusal, valid_cached_answers
 from .routing import escalation_reason, route_prediction
@@ -290,7 +290,7 @@ def load_pack(ref: str | Path) -> dict:
     path = Path(ref)
     if isinstance(ref, str) and path.name == ref and not path.suffix:
         path = PACK_DIR / f"{ref}.json"
-    pack = STRICT_JSON.decode(path.read_text(encoding="utf-8"))
+    pack = read_strict_json(path)
     _validate_pack(pack, str(path))
     return pack
 
@@ -313,7 +313,7 @@ def _marked_local(value: object) -> bool:
             if not text.startswith(("{", "[")):
                 continue
             try:
-                pending.append(STRICT_JSON.decode(text))
+                pending.append(loads_strict_json(text))
             except json.JSONDecodeError:
                 pass  # Text that resembles JSON but does not encode a record is ordinary text.
     return False

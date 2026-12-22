@@ -2,7 +2,14 @@
 
 import re
 
-from .redact import EXIT_ERR_RE, RegexPatterns, _text_blocks, matches_high_signal, redact_text, strip_user_prefixes
+from .redact import (
+    EXIT_ERR_RE,
+    RegexPatterns,
+    _text_blocks,
+    matches_high_signal,
+    redact_text,
+    strip_user_prefixes,
+)
 
 ABNORMAL_STOP_REASONS = frozenset({"error", "length", "max_tokens", "aborted"})
 DEFAULT_BRIEF_CHARS = 2400
@@ -10,11 +17,29 @@ DEFAULT_USER_STEP_CHARS = 1200
 DEFAULT_ASST_STEP_CHARS = 1200
 DEFAULT_LONG_READ_STREAK = 25
 
-READ_ONLY_TOOL_NAMES = frozenset({
-    "read", "grep", "rg", "glob", "find", "ls", "list", "search", "inspect",
-    "view", "cat", "head", "tail", "stat", "tree", "ast_grep",
-    "web_search", "fetch", "webfetch",
-})
+READ_ONLY_TOOL_NAMES = frozenset(
+    {
+        "read",
+        "grep",
+        "rg",
+        "glob",
+        "find",
+        "ls",
+        "list",
+        "search",
+        "inspect",
+        "view",
+        "cat",
+        "head",
+        "tail",
+        "stat",
+        "tree",
+        "ast_grep",
+        "web_search",
+        "fetch",
+        "webfetch",
+    }
+)
 READ_ONLY_BASH_RE = re.compile(
     r"^\s*(?:cat|head|tail|ls|dir|find|fd|rg|grep|git\s+(?:status|log|diff|show|rev-parse)|"
     r"git\s+branch(?:\s+(?:--list(?:\s+\S+)?|--show-current|-a|--all|-r|--remotes|-v|-vv))*\s*$|"
@@ -59,7 +84,11 @@ def is_read_only_tool_call(name: str, inputs: object) -> bool:
     if low in READ_ONLY_TOOL_NAMES:
         return True
     if low in ("bash", "exec", "shell") and isinstance(inputs, dict):
-        cmd = str(inputs.get("command") or inputs.get("cmd") or "").strip().replace("\n", " ; ")
+        cmd = (
+            str(inputs.get("command") or inputs.get("cmd") or "")
+            .strip()
+            .replace("\n", " ; ")
+        )
         normalized = _SAFE_STDERR_REDIRECT_RE.sub("", cmd)
         if _SHELL_MUTATE_RE.search(normalized):
             return False
@@ -148,20 +177,30 @@ def split_model_identity(provider: str, model: str) -> tuple[str, str]:
 
 def is_abnormal_stop(stop_reason: str, error_message: str) -> bool:
     """Return True when an assistant turn ended abnormally, without redacting text."""
-    return stop_reason.casefold() in ABNORMAL_STOP_REASONS or bool(error_message.strip())
+    return stop_reason.casefold() in ABNORMAL_STOP_REASONS or bool(
+        error_message.strip()
+    )
 
 
-def stop_note(stop_reason: str, error_message: str, extra_redact: RegexPatterns | None) -> str:
+def stop_note(
+    stop_reason: str, error_message: str, extra_redact: RegexPatterns | None
+) -> str:
     if not is_abnormal_stop(stop_reason, error_message):
         return ""
     note = f"stop={stop_reason or 'error'}"
-    if detail := redact_text(error_message, extra_redact).replace("\n", " ").strip()[:160]:
+    if (
+        detail := redact_text(error_message, extra_redact)
+        .replace("\n", " ")
+        .strip()[:160]
+    ):
         note += f": {detail}"
     return note
 
 
 def prepare_user_text(
-    text: str, extra_redact: RegexPatterns | None, strip_prefixes: RegexPatterns = (),
+    text: str,
+    extra_redact: RegexPatterns | None,
+    strip_prefixes: RegexPatterns = (),
 ) -> str:
     # Strip caller-configured prefixes first (discarded), then redact the surviving body.
     # Also strip again after redact_text in case a caller targets a redacted/normalized prefix.
@@ -181,7 +220,9 @@ def user_step(
     cleaned = prepare_user_text(text, extra_redact, strip_prefixes)
     if not cleaned:
         return None
-    snippet = cleaned[:max_chars] + (f" ... [+{len(cleaned) - max_chars} chars]" if len(cleaned) > max_chars else "")
+    snippet = cleaned[:max_chars] + (
+        f" ... [+{len(cleaned) - max_chars} chars]" if len(cleaned) > max_chars else ""
+    )
     return {
         "line": line,
         "pivot": True,
@@ -192,8 +233,14 @@ def user_step(
 
 
 def assistant_step(
-    line: int, text: str, extra_redact: RegexPatterns | None, *, pivot: bool = False, note: str = "",
-    max_chars: int = DEFAULT_ASST_STEP_CHARS, pending_tool: bool = False,
+    line: int,
+    text: str,
+    extra_redact: RegexPatterns | None,
+    *,
+    pivot: bool = False,
+    note: str = "",
+    max_chars: int = DEFAULT_ASST_STEP_CHARS,
+    pending_tool: bool = False,
 ) -> dict:
     text = redact_text(text, extra_redact)
     if len(text) > max_chars:
@@ -210,12 +257,24 @@ def assistant_step(
 
 
 def assistant_stop_step(line: int, note: str) -> dict:
-    return {"line": line, "pivot": True, "kind": "assistant_stop", "text": f"[L{line} ASST_STOP {note}]"}
+    return {
+        "line": line,
+        "pivot": True,
+        "kind": "assistant_stop",
+        "text": f"[L{line} ASST_STOP {note}]",
+    }
 
 
 def tool_result_step(
-    line: int, call_line: int, summary: str, content: object, error: bool, extra_redact: RegexPatterns | None,
-    extra_high_signal: RegexPatterns = (), *, read_only: bool | None = None,
+    line: int,
+    call_line: int,
+    summary: str,
+    content: object,
+    error: bool,
+    extra_redact: RegexPatterns | None,
+    extra_high_signal: RegexPatterns = (),
+    *,
+    read_only: bool | None = None,
 ) -> dict:
     text = _text_blocks(content).strip()
     special = matches_high_signal(summary, extra_high_signal)
@@ -225,18 +284,25 @@ def tool_result_step(
         text = redact_text(text, extra_redact)
         snippet = text[:340] + (" ... " + text[-220:] if len(text) > 600 else "")
         return {
-            "line": line, "pivot": True, "kind": "tool_error",
+            "line": line,
+            "pivot": True,
+            "kind": "tool_error",
             "text": f"[L{call_line}->{line} TOOL_ERR {summary}] {snippet}",
         }
     if special:
         snippet = redact_text(text, extra_redact)[:200].replace("\n", " | ")
         return {
-            "line": line, "pivot": False, "kind": "tool_special",
+            "line": line,
+            "pivot": False,
+            "kind": "tool_special",
             "read_only": is_ro,
             "text": f"[L{call_line}->{line} TOOL_OK {summary}] {snippet}",
         }
     return {
-        "line": line, "pivot": False, "compact_ok": True, "kind": "tool_ok",
+        "line": line,
+        "pivot": False,
+        "compact_ok": True,
+        "kind": "tool_ok",
         "read_only": is_ro,
         "text": f"[L{call_line} TOOL_OK {summary[:75]}]",
     }

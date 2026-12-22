@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -17,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from ..io import atomic_write_bytes
+from ..io import advisory_file_lock, atomic_write_bytes
 
 DEFAULT_CAPABILITIES = (
     "define-goal",
@@ -414,19 +413,12 @@ def skill_writer_lock(root: Path, *, create: bool = False) -> Iterator[None]:
     if not root.is_dir():
         raise PersonalError(f"{root}: skills root does not exist or is not a directory")
     lock = protected_path(root, ".hoa-skill.lock")
-    with lock.open("ab") as handle:
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise PersonalError(f"cannot lock skills root {root}: {error}") from error
+    with advisory_file_lock(
+        lock,
+        on_lock_error=lambda error: PersonalError(
+            f"cannot lock skills root {root}: {error}"
+        ),
+    ):
         yield
 
 

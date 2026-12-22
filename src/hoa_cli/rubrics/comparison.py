@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from ..decisions.rubric import choice_probabilities, extract_row_answers, summarize_distribution
+from ..decisions.rubric import (
+    choice_probabilities,
+    extract_row_answers,
+    summarize_distribution,
+)
 
 DEFAULT_MIN_PRIORITY = 0.25
 DEFAULT_HEAD_CONFLICT_PREDICATE = 0.80
@@ -35,11 +39,17 @@ def _side_metrics(
     sid: str,
 ) -> dict:
     if choice_question not in answers:
-        raise ValueError(f"{side} row {sid!r} missing choice question {choice_question!r}")
+        raise ValueError(
+            f"{side} row {sid!r} missing choice question {choice_question!r}"
+        )
     choice_ans = answers[choice_question]
     if choice_ans.get("type") not in (None, "choice"):
-        raise ValueError(f"{side} row {sid!r} question {choice_question!r} is not a choice")
-    choice_val = choice_ans["value"] if "value" in choice_ans else choice_ans.get("choice")
+        raise ValueError(
+            f"{side} row {sid!r} question {choice_question!r} is not a choice"
+        )
+    choice_val = (
+        choice_ans["value"] if "value" in choice_ans else choice_ans.get("choice")
+    )
     if not isinstance(choice_val, str) or not choice_val:
         raise ValueError(f"{side} row {sid!r} choice {choice_question!r} missing label")
     probs = choice_probabilities(choice_ans)
@@ -50,26 +60,38 @@ def _side_metrics(
     p_pred: float | None = None
     if predicate_question:
         if predicate_question not in answers:
-            raise ValueError(f"{side} row {sid!r} missing predicate question {predicate_question!r}")
+            raise ValueError(
+                f"{side} row {sid!r} missing predicate question {predicate_question!r}"
+            )
         pred_ans = answers[predicate_question]
         if pred_ans.get("type") not in (None, "predicate"):
-            raise ValueError(f"{side} row {sid!r} question {predicate_question!r} is not a predicate")
+            raise ValueError(
+                f"{side} row {sid!r} question {predicate_question!r} is not a predicate"
+            )
         raw_p = pred_ans.get("probability")
         if not isinstance(raw_p, (int, float)):
-            raise ValueError(f"{side} row {sid!r} predicate {predicate_question!r} missing numeric probability")
+            raise ValueError(
+                f"{side} row {sid!r} predicate {predicate_question!r} missing numeric probability"
+            )
         p_pred = float(raw_p)
 
     raw_score: float | None = None
     norm_score: float | None = None
     if score_question:
         if score_question not in answers:
-            raise ValueError(f"{side} row {sid!r} missing score question {score_question!r}")
+            raise ValueError(
+                f"{side} row {sid!r} missing score question {score_question!r}"
+            )
         score_ans = answers[score_question]
         if score_ans.get("type") not in (None, "score"):
-            raise ValueError(f"{side} row {sid!r} question {score_question!r} is not a score")
+            raise ValueError(
+                f"{side} row {sid!r} question {score_question!r} is not a score"
+            )
         val = score_ans["value"] if "value" in score_ans else score_ans.get("score")
         if not isinstance(val, (int, float)):
-            raise ValueError(f"{side} row {sid!r} score {score_question!r} missing numeric value")
+            raise ValueError(
+                f"{side} row {sid!r} score {score_question!r} missing numeric value"
+            )
         raw_score = float(val)
         norm_score = min(1.0, max(0.0, raw_score / score_max))
 
@@ -191,8 +213,12 @@ def compute_disagreements(
         span = source.get(sid) or {}
         base_entry = {
             "id": sid,
-            "runtime": l_row.get("runtime") or r_row.get("runtime") or span.get("runtime"),
-            "project": l_row.get("project") or r_row.get("project") or span.get("project"),
+            "runtime": l_row.get("runtime")
+            or r_row.get("runtime")
+            or span.get("runtime"),
+            "project": l_row.get("project")
+            or r_row.get("project")
+            or span.get("project"),
             "priority": round(priority, 4),
             "delta_incident": round(delta_inc, 4),
             "delta_survivor": round(delta_surv, 4),
@@ -218,15 +244,35 @@ def compute_disagreements(
             split_rank = min(lm["choice_prob"], rm["choice_prob"])
             taxonomy_split_pool.append((-split_rank, sid, base_entry))
 
-        l_conflict = lm["p_predicate"] is not None and lm["p_predicate"] >= head_conflict_predicate and lm["choice"] in routine
-        r_conflict = rm["p_predicate"] is not None and rm["p_predicate"] >= head_conflict_predicate and rm["choice"] in routine
+        l_conflict = (
+            lm["p_predicate"] is not None
+            and lm["p_predicate"] >= head_conflict_predicate
+            and lm["choice"] in routine
+        )
+        r_conflict = (
+            rm["p_predicate"] is not None
+            and rm["p_predicate"] >= head_conflict_predicate
+            and rm["choice"] in routine
+        )
         if l_conflict or r_conflict:
-            conflict_sides = [name for name, flag in ((left_label, l_conflict), (right_label, r_conflict)) if flag]
+            conflict_sides = [
+                name
+                for name, flag in ((left_label, l_conflict), (right_label, r_conflict))
+                if flag
+            ]
             conflict_p = max(
-                lm["p_predicate"] if l_conflict and lm["p_predicate"] is not None else 0.0,
-                rm["p_predicate"] if r_conflict and rm["p_predicate"] is not None else 0.0,
+                lm["p_predicate"]
+                if l_conflict and lm["p_predicate"] is not None
+                else 0.0,
+                rm["p_predicate"]
+                if r_conflict and rm["p_predicate"] is not None
+                else 0.0,
             )
-            conflict_entry = {**base_entry, "conflict_sides": conflict_sides, "conflict_predicate": round(conflict_p, 4)}
+            conflict_entry = {
+                **base_entry,
+                "conflict_sides": conflict_sides,
+                "conflict_predicate": round(conflict_p, 4),
+            }
             head_conflict_pool.append((-conflict_p, sid, conflict_entry))
 
     left_only_pool.sort(key=lambda item: (item[0], item[1]))

@@ -6,28 +6,24 @@ from collections import Counter
 from collections.abc import Sequence
 import csv
 from datetime import UTC, datetime
-import hashlib
 import io
 import json
 from pathlib import Path
 import re
 
-from ..io import STRICT_JSON, atomic_write_bytes
+from ..history.gdd_artifacts import MACHINE_REVIEW_MARKER
+from ..io import (
+    STRICT_JSON,
+    atomic_write_bytes,
+    canonical_json_bytes,
+    loads_strict_json,
+    sha256_canonical_json,
+)
 from .packs import _marked_local
 
 
-def _encoded(value: object) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode()
-
-
 def _digest(*parts: object) -> str:
-    return hashlib.sha256(_encoded(parts)).hexdigest()
+    return sha256_canonical_json(parts)
 
 
 _SCOPES = {"local_only", "cloud_safe"}
@@ -66,7 +62,6 @@ _REVIEW_RECEIPT_FIELDS = _REVIEW_PAYLOAD_FIELDS | {
     "body",
 }
 _OUTCOME_SCHEMA = "hoa.outcomes.v1"
-_REVIEW_MARKER = "machine-review-state:v1"
 _HASH = re.compile(r"[0-9a-f]{64}")
 
 
@@ -117,7 +112,7 @@ def _ledger_rows(text: str) -> list[dict]:
 
 
 def _marker_review(text: str) -> dict:
-    prefix, _, tail = text.partition(_REVIEW_MARKER)
+    prefix, _, tail = text.partition(MACHINE_REVIEW_MARKER)
     tail = tail.lstrip()
     value, end = STRICT_JSON.raw_decode(tail)
     suffix = tail[end:].lstrip()
@@ -133,7 +128,7 @@ def _review_comment(row: dict, parent: str | None) -> tuple[dict, str | None]:
     body = row.get("body")
     if (
         not isinstance(body, str)
-        or _REVIEW_MARKER not in body
+        or MACHINE_REVIEW_MARKER not in body
         or not _REVIEW_PAYLOAD_FIELDS.isdisjoint(row)
     ):
         return row, parent
@@ -155,14 +150,14 @@ def _load_source(kind: str, path: Path) -> list[tuple[dict, str | None]]:
     ):
         return [(row, None) for row in _ledger_rows(text)]
     try:
-        value = STRICT_JSON.decode(text)
+        value = loads_strict_json(text)
     except json.JSONDecodeError:
         try:
             value = [
-                STRICT_JSON.decode(line) for line in text.splitlines() if line.strip()
+                loads_strict_json(line) for line in text.splitlines() if line.strip()
             ]
         except json.JSONDecodeError:
-            if kind != "review" or _REVIEW_MARKER not in text:
+            if kind != "review" or MACHINE_REVIEW_MARKER not in text:
                 raise
             return [(_marker_review(text), None)]
     top = [value] if isinstance(value, dict) else _objects(value)
@@ -365,7 +360,7 @@ def _evidence(kind: str, row: dict, parent: str | None, path: Path) -> dict:
 def _prior_ids(path: Path | None, scope: str) -> set[str]:
     if path is None:
         return set()
-    prior = STRICT_JSON.decode(path.read_text(encoding="utf-8-sig"))
+    prior = loads_strict_json(path.read_text(encoding="utf-8-sig"))
     previous_scope = None
     if isinstance(prior, dict):
         previous_scope = _record_scope(prior, None)
@@ -433,9 +428,9 @@ def _snapshot(path: Path, rows: list[dict], ids: set[str], scope: str) -> bytes:
     # Each record sits on a known line in the sanitized artifact, where hoa-retro can resolve it.
     return (
         b'{"records":[\n'
-        + b",\n".join(_encoded(row) for row in _located(rows, path, 2))
+        + b",\n".join(canonical_json_bytes(row) for row in _located(rows, path, 2))
         + b"\n],"
-        + _encoded(header)[1:]
+        + canonical_json_bytes(header)[1:]
         + b"\n"
     )
 
@@ -499,7 +494,9 @@ def export_outcomes(
         restricted = set()
     rows = [evidence[key] for key in sorted(evidence.keys() - restricted)]
     incremental = [row for row in rows if row["id"] not in prior]
-    output_bytes = b"".join(_encoded(row) + b"\n" for row in _located(rows, output, 1))
+    output_bytes = b"".join(
+        canonical_json_bytes(row) + b"\n" for row in _located(rows, output, 1)
+    )
     bundle = (
         _snapshot(snapshot, incremental, prior | {row["id"] for row in rows}, scope)
         if snapshot is not None

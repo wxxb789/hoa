@@ -22,12 +22,14 @@ import re
 import subprocess
 import sys
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from ..io import canonical_json_bytes, unique_json_object
 from ..personal.proposal import (
     DATA_ORIGINS,
     PROPOSAL_SCHEMA_VERSION,
@@ -108,13 +110,10 @@ sys.exit(1)
 _ASSERTION_BYTES = _ASSERTION_SOURCE.encode("utf-8")
 
 
-def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON member {key!r}")
-        result[key] = value
-    return result
+_unique_members = partial(
+    unique_json_object,
+    on_duplicate=lambda key: ValueError(f"duplicate JSON member {key!r}"),
+)
 
 
 def _reject_constant(token: str) -> None:
@@ -134,9 +133,7 @@ def _parse_float(token: str) -> float:
 
 def _json_bytes(value: Any, label: str) -> bytes:
     try:
-        return json.dumps(
-            value, sort_keys=True, allow_nan=False, separators=(",", ":")
-        ).encode("ascii")
+        return canonical_json_bytes(value, ensure_ascii=True)
     except (ValueError, RecursionError) as error:
         raise ValueError(f"{label}: expected finite JSON data: {error}") from error
 
@@ -241,9 +238,7 @@ def _retirement(
             "summary": "The same check rejects the buggy fixture and passes the fixed fixture.",
         }
     )
-    proposed_markdown = (
-        f"Verify this behavior with the mechanical check recorded as `{evidence_digest}`."
-    )
+    proposed_markdown = f"Verify this behavior with the mechanical check recorded as `{evidence_digest}`."
     proposal_fields = {
         "schema_version": PROPOSAL_SCHEMA_VERSION,
         "title": "Replace redundant prose with a mechanical check",

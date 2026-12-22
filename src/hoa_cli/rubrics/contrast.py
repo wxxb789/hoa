@@ -58,13 +58,21 @@ def _infer_category_field(
         questions = stage_cfg.get("questions")
         if isinstance(questions, list):
             for q in questions:
-                if isinstance(q, Mapping) and q.get("type") == "choice" and isinstance(q.get("name"), str):
+                if (
+                    isinstance(q, Mapping)
+                    and q.get("type") == "choice"
+                    and isinstance(q.get("name"), str)
+                ):
                     return q["name"]
     for sample in (*focal_answers, *control_answers):
         for name, ans in sample.items():
-            if isinstance(ans, Mapping) and (ans.get("type") == "choice" or "choice" in ans):
+            if isinstance(ans, Mapping) and (
+                ans.get("type") == "choice" or "choice" in ans
+            ):
                 return name
-    raise ValueError("could not auto-detect a choice category question; supply --field explicitly")
+    raise ValueError(
+        "could not auto-detect a choice category question; supply --field explicitly"
+    )
 
 
 def _infer_positive_field(
@@ -80,11 +88,15 @@ def _infer_positive_field(
                 return preferred
     for sample in (*focal_answers, *control_answers):
         for name, ans in sample.items():
-            if isinstance(ans, Mapping) and (ans.get("type") == "predicate" or "probability" in ans):
+            if isinstance(ans, Mapping) and (
+                ans.get("type") == "predicate" or "probability" in ans
+            ):
                 return name
     for sample in (*focal_answers, *control_answers):
         for name, ans in sample.items():
-            if isinstance(ans, Mapping) and (ans.get("type") == "score" or "score" in ans):
+            if isinstance(ans, Mapping) and (
+                ans.get("type") == "score" or "score" in ans
+            ):
                 return name
     return None
 
@@ -125,12 +137,20 @@ def _row_is_positive(
             num = float(raw)
             if math.isfinite(num):
                 return num >= threshold
-            raise ValueError(f"positive field {positive_field!r} in row {row.get('id')!r} must be finite")
-        raise ValueError(f"positive field {positive_field!r} in row {row.get('id')!r} is not numeric/boolean")
-    raise ValueError(f"positive field {positive_field!r} not found in row {row.get('id')!r}")
+            raise ValueError(
+                f"positive field {positive_field!r} in row {row.get('id')!r} must be finite"
+            )
+        raise ValueError(
+            f"positive field {positive_field!r} in row {row.get('id')!r} is not numeric/boolean"
+        )
+    raise ValueError(
+        f"positive field {positive_field!r} not found in row {row.get('id')!r}"
+    )
 
 
-def _extract_manifest_counts(manifest: Mapping[str, object] | None, label: str) -> tuple[int | None, int | None]:
+def _extract_manifest_counts(
+    manifest: Mapping[str, object] | None, label: str
+) -> tuple[int | None, int | None]:
     if manifest is None:
         return None, None
     if not isinstance(manifest, Mapping):
@@ -142,7 +162,9 @@ def _extract_manifest_counts(manifest: Mapping[str, object] | None, label: str) 
             val = manifest[key]
             if isinstance(val, int) and not isinstance(val, bool):
                 if val <= 0:
-                    raise ValueError(f"{label} manifest {key!r} must be a positive integer, got {val}")
+                    raise ValueError(
+                        f"{label} manifest {key!r} must be a positive integer, got {val}"
+                    )
                 sessions = val
                 break
     for key in ("turns", "turn_count", "assistant_turns", "user_turns", "total_turns"):
@@ -150,7 +172,9 @@ def _extract_manifest_counts(manifest: Mapping[str, object] | None, label: str) 
             val = manifest[key]
             if isinstance(val, int) and not isinstance(val, bool):
                 if val <= 0:
-                    raise ValueError(f"{label} manifest {key!r} must be a positive integer, got {val}")
+                    raise ValueError(
+                        f"{label} manifest {key!r} must be a positive integer, got {val}"
+                    )
                 turns = val
                 break
     if sessions is None:
@@ -170,12 +194,16 @@ def _extract_manifest_counts(manifest: Mapping[str, object] | None, label: str) 
                         saw_bucket = True
             if saw_bucket:
                 if included <= 0:
-                    raise ValueError(f"{label} manifest coverage reports 0 included threads")
+                    raise ValueError(
+                        f"{label} manifest coverage reports 0 included threads"
+                    )
                 sessions = included
     return sessions, turns
 
 
-def _extract_manifest_omp_eval(manifest: Mapping[str, object] | None) -> dict[str, object] | None:
+def _extract_manifest_omp_eval(
+    manifest: Mapping[str, object] | None,
+) -> dict[str, object] | None:
     if not isinstance(manifest, Mapping):
         return None
     raw = manifest.get("omp_eval_telemetry")
@@ -367,9 +395,13 @@ def compute_contrast(
     control_valid, control_refusals, control_failed = parse_cohort(control_rows)
 
     if focal_rows and not focal_valid:
-        raise ValueError("focal cohort has no valid scored rows (all failed or refused)")
+        raise ValueError(
+            "focal cohort has no valid scored rows (all failed or refused)"
+        )
     if control_rows and not control_valid:
-        raise ValueError("control cohort has no valid scored rows (all failed or refused)")
+        raise ValueError(
+            "control cohort has no valid scored rows (all failed or refused)"
+        )
 
     focal_denom = _resolve_denominators(
         focal_rows,
@@ -405,16 +437,22 @@ def compute_contrast(
         if isinstance(raw_routine, list):
             routine |= {str(label) for label in raw_routine}
 
-    def count_positives(valid_rows: list[tuple[dict, dict]], side: str) -> tuple[Counter[str], int]:
+    def count_positives(
+        valid_rows: list[tuple[dict, dict]], side: str
+    ) -> tuple[Counter[str], int]:
         counts: Counter[str] = Counter()
         pos_total = 0
         for row, answers in valid_rows:
             ans = answers.get(category_field)
             if not isinstance(ans, Mapping):
-                raise ValueError(f"{side} row {row.get('id')!r} missing category field {category_field!r}")
+                raise ValueError(
+                    f"{side} row {row.get('id')!r} missing category field {category_field!r}"
+                )
             bucket = _answer_choice(ans)
             if bucket is None:
-                raise ValueError(f"{side} row {row.get('id')!r} category field {category_field!r} has no choice label")
+                raise ValueError(
+                    f"{side} row {row.get('id')!r} category field {category_field!r} has no choice label"
+                )
             if _row_is_positive(
                 row,
                 answers,
@@ -475,7 +513,9 @@ def compute_contrast(
         if ci_high_s is not None:
             entry["rr_sessions_ci95_high"] = ci_high_s
         if has_turns:
-            assert focal_denom["turns"] is not None and control_denom["turns"] is not None
+            assert (
+                focal_denom["turns"] is not None and control_denom["turns"] is not None
+            )
             f_per_1k = round(1000.0 * fc / focal_denom["turns"], 4)
             c_per_1k = round(1000.0 * cc / control_denom["turns"], 4)
             _, rr_t, cc_rr_t, ci_low_t, ci_high_t = _rr_and_ci(
@@ -495,8 +535,11 @@ def compute_contrast(
     buckets.sort(
         key=lambda b: (
             class_order[str(b["enrichment_class"])],
-            -(float(b["relative_risk_sessions"]) if b["relative_risk_sessions"] is not None
-              else float(b.get("continuity_corrected_rr_sessions") or 0.0)),
+            -(
+                float(b["relative_risk_sessions"])
+                if b["relative_risk_sessions"] is not None
+                else float(b.get("continuity_corrected_rr_sessions") or 0.0)
+            ),
             -int(b["focal_count"]),
             str(b["category"]),
         )
@@ -509,7 +552,11 @@ def compute_contrast(
         {
             "omp_eval_telemetry": {
                 **({"focal": focal_omp_eval} if focal_omp_eval is not None else {}),
-                **({"control": control_omp_eval} if control_omp_eval is not None else {}),
+                **(
+                    {"control": control_omp_eval}
+                    if control_omp_eval is not None
+                    else {}
+                ),
             }
         }
         if (focal_omp_eval is not None or control_omp_eval is not None)
@@ -519,12 +566,17 @@ def compute_contrast(
         "labels": {"focal": focal_label, "control": control_label},
         "policy": {
             "category_field": category_field,
-            "positive_mode": "stage_admission" if (positive_field is None and stage_cfg is not None) else (
-                "field_threshold" if eff_positive_field is not None else "non_routine_all"
+            "positive_mode": "stage_admission"
+            if (positive_field is None and stage_cfg is not None)
+            else (
+                "field_threshold"
+                if eff_positive_field is not None
+                else "non_routine_all"
             ),
             **(
                 {"stage_mech_question": stage_cfg["mech_question"]}
-                if positive_field is None and stage_cfg is not None
+                if positive_field is None
+                and stage_cfg is not None
                 and stage_cfg.get("mech_question") != category_field
                 else {}
             ),
@@ -554,7 +606,13 @@ def compute_contrast(
         },
         "enrichment_summary": {
             key: summary_counts.get(key, 0)
-            for key in ("focal_only", "focal_amplified", "parity_or_shared", "control_higher", "low_support")
+            for key in (
+                "focal_only",
+                "focal_amplified",
+                "parity_or_shared",
+                "control_higher",
+                "low_support",
+            )
         },
         **omp_eval_section,
         "buckets": buckets,
@@ -583,8 +641,12 @@ def format_contrast_markdown(report: Mapping[str, object]) -> str:
     coverage = report.get("coverage")
     cov_line: str | None = None
     if isinstance(coverage, Mapping):
-        f_unscored = int(coverage.get("focal_refusals") or 0) + int(coverage.get("focal_failed") or 0)
-        c_unscored = int(coverage.get("control_refusals") or 0) + int(coverage.get("control_failed") or 0)
+        f_unscored = int(coverage.get("focal_refusals") or 0) + int(
+            coverage.get("focal_failed") or 0
+        )
+        c_unscored = int(coverage.get("control_refusals") or 0) + int(
+            coverage.get("control_failed") or 0
+        )
         if f_unscored or c_unscored:
             cov_line = (
                 f"- Scoring coverage: focal `{coverage.get('focal_valid')}/{coverage.get('focal_total')}` valid "
@@ -595,8 +657,13 @@ def format_contrast_markdown(report: Mapping[str, object]) -> str:
     omp_eval_lines: list[str] = []
     omp_eval = report.get("omp_eval_telemetry")
     if isinstance(omp_eval, Mapping):
+
         def _fmt_ratio(val: object) -> str:
-            return f"{float(val) * 100:.1f}%" if isinstance(val, (int, float)) and not isinstance(val, bool) else "n/a"
+            return (
+                f"{float(val) * 100:.1f}%"
+                if isinstance(val, (int, float)) and not isinstance(val, bool)
+                else "n/a"
+            )
 
         for side_key, side_label in (("focal", focal_lbl), ("control", control_lbl)):
             entry = omp_eval.get(side_key)
@@ -616,9 +683,17 @@ def format_contrast_markdown(report: Mapping[str, object]) -> str:
         "",
         f"- Category field: `{_md_escape(policy['category_field'])}` (positive mode: `{policy['positive_mode']}`)",
         f"- Focal denominator: `{f_den['sessions']}` sessions (basis: `{f_den['sessions_basis']}`)"
-        + (f", `{f_den['turns']}` turns (basis: `{f_den['turns_basis']}`)" if f_den.get("turns") else ""),
+        + (
+            f", `{f_den['turns']}` turns (basis: `{f_den['turns_basis']}`)"
+            if f_den.get("turns")
+            else ""
+        ),
         f"- Control denominator: `{c_den['sessions']}` sessions (basis: `{c_den['sessions_basis']}`)"
-        + (f", `{c_den['turns']}` turns (basis: `{c_den['turns_basis']}`)" if c_den.get("turns") else ""),
+        + (
+            f", `{c_den['turns']}` turns (basis: `{c_den['turns_basis']}`)"
+            if c_den.get("turns")
+            else ""
+        ),
         *([cov_line] if cov_line else []),
         *omp_eval_lines,
         "",
@@ -634,12 +709,16 @@ def format_contrast_markdown(report: Mapping[str, object]) -> str:
         )
         lines.append("|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---|")
     else:
-        lines.append("| Category | Focal | Control | Focal/100s | Ctrl/100s | RR (sess) | 95% CI | Class |")
+        lines.append(
+            "| Category | Focal | Control | Focal/100s | Ctrl/100s | RR (sess) | 95% CI | Class |"
+        )
         lines.append("|---|---:|---:|---:|---:|---:|---|---|")
 
     def _fmt_rr(val: object, cc_val: object) -> str:
         if val is None:
-            return f"inf (cc={cc_val:.2f})" if isinstance(cc_val, (int, float)) else "n/a"
+            return (
+                f"inf (cc={cc_val:.2f})" if isinstance(cc_val, (int, float)) else "n/a"
+            )
         return f"{float(val):.2f}"
 
     def _fmt_ci(low: object, high: object) -> str:
@@ -651,10 +730,14 @@ def format_contrast_markdown(report: Mapping[str, object]) -> str:
 
     for b in buckets:
         cat = _md_escape(b["category"])
-        rr_s = _fmt_rr(b.get("relative_risk_sessions"), b.get("continuity_corrected_rr_sessions"))
+        rr_s = _fmt_rr(
+            b.get("relative_risk_sessions"), b.get("continuity_corrected_rr_sessions")
+        )
         ci_s = _fmt_ci(b.get("rr_sessions_ci95_low"), b.get("rr_sessions_ci95_high"))
         if has_turns:
-            rr_t = _fmt_rr(b.get("relative_risk_turns"), b.get("continuity_corrected_rr_turns"))
+            rr_t = _fmt_rr(
+                b.get("relative_risk_turns"), b.get("continuity_corrected_rr_turns")
+            )
             lines.append(
                 f"| `{cat}` | {b['focal_count']} | {b['control_count']} | "
                 f"{b['focal_per_100_sessions']:.2f} | {b['control_per_100_sessions']:.2f} | "
