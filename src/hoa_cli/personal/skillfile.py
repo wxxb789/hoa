@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -17,7 +16,12 @@ from typing import Any
 
 import yaml
 
-from ..io import advisory_file_lock, atomic_write_bytes, rename_with_retry
+from ..io import (
+    advisory_file_lock,
+    atomic_write_bytes,
+    path_entry_exists,
+    rename_with_retry,
+)
 
 DEFAULT_CAPABILITIES = (
     "define-goal",
@@ -802,8 +806,8 @@ def commit_skill_change(
                 restore_errors.append(f"files: {err}")
         if siblings_mutated:
             for target, payload in reversed(list(staged.items())):
-                if os.path.lexists(target) and not os.path.lexists(payload):
-                    try:
+                try:
+                    if path_entry_exists(target) and not path_entry_exists(payload):
                         quarantine = snapshot_dir / ".quarantine"
                         quarantine.mkdir(exist_ok=True)
                         reverted = quarantine / target.name
@@ -818,8 +822,8 @@ def commit_skill_change(
                             )
                         else:
                             rename_with_retry(reverted, payload)
-                    except BaseException as err:
-                        restore_errors.append(f"sibling {target.name}: {err}")
+                except BaseException as err:
+                    restore_errors.append(f"sibling {target.name}: {err}")
         if restore_errors:
             exc.add_note(
                 f"commit recovery incomplete; preserved snapshot at {snapshot_dir} "
@@ -1112,16 +1116,17 @@ def rollback_snapshot(
                 restore_errors.append(f"manifest: {err}")
         for sibling in reversed(siblings):
             backup_path = staging_root / sibling.name
-            if os.path.lexists(backup_path):
-                if os.path.lexists(sibling):
+            try:
+                if not path_entry_exists(backup_path):
+                    continue
+                if path_entry_exists(sibling):
                     restore_errors.append(
                         f"sibling {sibling.name}: target path already exists during restore"
                     )
                     continue
-                try:
-                    rename_with_retry(backup_path, sibling)
-                except BaseException as err:
-                    restore_errors.append(f"sibling {sibling.name}: {err}")
+                rename_with_retry(backup_path, sibling)
+            except BaseException as err:
+                restore_errors.append(f"sibling {sibling.name}: {err}")
         if files_mutated:
             try:
                 _restore_files(skill_dir, {rel: current[rel] for rel in changed})
@@ -1147,17 +1152,17 @@ def rollback_snapshot(
     preserve_staged_siblings = False
     for sibling in siblings:
         staged_sibling = staging_root / sibling.name
-        if os.path.lexists(staged_sibling):
-            try:
+        try:
+            if path_entry_exists(staged_sibling):
                 _verify_sibling_digest(
                     staged_sibling, sibling_digests[sibling], label=sibling
                 )
-            except PersonalError as err:
-                preserve_staged_siblings = True
-                cleanup_warnings.append(
-                    f"{staged_sibling}: modified after rollback rename ({err}); "
-                    f"preserved staging at {staging_root}"
-                )
+        except (PersonalError, OSError) as err:
+            preserve_staged_siblings = True
+            cleanup_warnings.append(
+                f"{staged_sibling}: unable to verify staged sibling before cleanup ({err}); "
+                f"preserved staging at {staging_root}"
+            )
     if not preserve_staged_siblings:
         try:
             shutil.rmtree(staging_root)

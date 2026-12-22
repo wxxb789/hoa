@@ -14,7 +14,7 @@ from typing import Any, Sequence
 
 import yaml
 
-from ..io import rename_with_retry
+from ..io import path_entry_exists, rename_with_retry
 from .compose_render import (
     CONDITION_RE,
     _block_map,
@@ -301,9 +301,9 @@ def _promote_packages(
     staging: Path,
     *,
     expected_digests: dict[Path, str | None] | None = None,
-) -> None:
+) -> list[str]:
     if not staged:
-        return
+        return []
     backup = staging / ".previous"
     backup.mkdir()
     quarantine = staging / ".quarantine"
@@ -336,18 +336,18 @@ def _promote_packages(
                         f"{target}: destination changed concurrently before promotion"
                     )
             elif expected_digests is not None:
-                if target.exists():
+                if path_entry_exists(target):
                     raise PersonalError(
                         f"{target}: destination appeared concurrently before promotion"
                     )
-            elif target.exists():
+            elif path_entry_exists(target):
                 rename_with_retry(target, backup / target.name)
             rename_with_retry(payload, target)
     except BaseException as exc:
         restore_errors: list[str] = []
         for target, payload in reversed(list(staged.items())):
-            if target.exists() and not payload.exists():
-                try:
+            try:
+                if path_entry_exists(target) and not path_entry_exists(payload):
                     quarantine.mkdir(exist_ok=True)
                     reverted = quarantine / target.name
                     rename_with_retry(target, reverted)
@@ -360,19 +360,20 @@ def _promote_packages(
                         )
                     else:
                         rename_with_retry(reverted, payload)
-                except BaseException as err:
-                    restore_errors.append(f"revert {target.name}: {err}")
+            except BaseException as err:
+                restore_errors.append(f"revert {target.name}: {err}")
             backup_path = backup / target.name
-            if backup_path.exists():
-                if target.exists():
+            try:
+                if not path_entry_exists(backup_path):
+                    continue
+                if path_entry_exists(target):
                     restore_errors.append(
                         f"restore {target.name}: target path already exists"
                     )
                     continue
-                try:
-                    rename_with_retry(backup_path, target)
-                except BaseException as err:
-                    restore_errors.append(f"restore {target.name}: {err}")
+                rename_with_retry(backup_path, target)
+            except BaseException as err:
+                restore_errors.append(f"restore {target.name}: {err}")
         for directory in created_parents:
             if directory.is_dir():
                 try:
@@ -395,6 +396,27 @@ def _promote_packages(
                 f"({'; '.join(restore_errors)})"
             )
         raise
+    cleanup_warnings: list[str] = []
+    if expected_digests is not None:
+        for target in staged:
+            expected = expected_digests.get(target)
+            if expected is None:
+                continue
+            backup_path = backup / target.name
+            try:
+                if (
+                    path_entry_exists(backup_path)
+                    and package_digest(backup_path, ignore_pycache=True) != expected
+                ):
+                    cleanup_warnings.append(
+                        f"{backup_path}: modified after promotion backup; preserved staging at {staging}"
+                    )
+            except (PersonalError, OSError) as err:
+                cleanup_warnings.append(
+                    f"{backup_path}: unable to verify promotion backup before cleanup ({err}); "
+                    f"preserved staging at {staging}"
+                )
+    return cleanup_warnings
 
 
 def _skill_config(manifest: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
@@ -525,6 +547,7 @@ def _init_skill(
         )
     staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
     promoted = False
+    cleanup_warnings: list[str] = []
     try:
         expected_digests: dict[Path, str | None] = {}
         staged = _stage_packages(
@@ -568,12 +591,22 @@ def _init_skill(
         if findings:
             raise PersonalError("init validation failed: " + "; ".join(findings))
         save_manifest(payload, manifest)
-        _promote_packages(dest, staged, staging, expected_digests=expected_digests)
+        cleanup_warnings = _promote_packages(
+            dest, staged, staging, expected_digests=expected_digests
+        )
         promoted = True
     finally:
         backup = staging / ".previous"
         quarantine = staging / ".quarantine"
-        if promoted or not (
+        if promoted:
+            if not cleanup_warnings:
+                try:
+                    shutil.rmtree(staging)
+                except FileNotFoundError:
+                    pass
+                except OSError as err:
+                    cleanup_warnings.append(f"{staging}: {err}")
+        elif not (
             (backup.is_dir() and any(backup.iterdir()))
             or (quarantine.is_dir() and any(quarantine.iterdir()))
         ):
@@ -581,6 +614,8 @@ def _init_skill(
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
     report["capabilities_closure"] = closure
+    if cleanup_warnings:
+        report["cleanup_warnings"] = cleanup_warnings
     return report
 
 
@@ -913,6 +948,7 @@ def discover_skills(
     enabled_closure: list[str] = []
     if dest is not None:
         dest = Path(dest).absolute()
+        cleanup_warnings: list[str] = []
         if enable:
             _disjoint_target(
                 dest, source_root, *(skill.path for skill in catalog.values())
@@ -955,7 +991,7 @@ def discover_skills(
                         raise PersonalError(
                             "discover validation failed: " + "; ".join(findings)
                         )
-                    _promote_packages(
+                    cleanup_warnings = _promote_packages(
                         dest, staged, staging, expected_digests=expected_digests
                     )
                     promoted = True
@@ -965,13 +1001,23 @@ def discover_skills(
                 finally:
                     backup = staging / ".previous"
                     quarantine = staging / ".quarantine"
-                    if promoted or not (
+                    if promoted:
+                        if not cleanup_warnings:
+                            try:
+                                shutil.rmtree(staging)
+                            except FileNotFoundError:
+                                pass
+                            except OSError as err:
+                                cleanup_warnings.append(f"{staging}: {err}")
+                    elif not (
                         (backup.is_dir() and any(backup.iterdir()))
                         or (quarantine.is_dir() and any(quarantine.iterdir()))
                     ):
                         shutil.rmtree(staging, ignore_errors=True)
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
+    else:
+        cleanup_warnings = []
 
     destination_report = (
         {
@@ -983,7 +1029,7 @@ def discover_skills(
         if dest is not None
         else None
     )
-    return {
+    report: dict[str, Any] = {
         "ok": True,
         "source": str(source_root),
         "available": [
@@ -1000,6 +1046,9 @@ def discover_skills(
         "source_footprint": source_footprint,
         "source_hosts": source_hosts,
     }
+    if cleanup_warnings:
+        report["cleanup_warnings"] = cleanup_warnings
+    return report
 
 
 def route_skills(*, dest: Path, prompt: str, host: str = "claude") -> dict[str, Any]:

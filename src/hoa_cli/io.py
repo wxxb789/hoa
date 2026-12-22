@@ -153,6 +153,20 @@ def rename_with_retry(
             time.sleep(retry_delay * (attempt + 1))
 
 
+def path_entry_exists(path: Path) -> bool:
+    """Return True if ``path`` exists as a directory entry (including dangling symlinks).
+
+    Unlike ``os.path.lexists``, non-``FileNotFoundError``/``NotADirectoryError``
+    ``OSError`` failures (e.g. ``PermissionError``) propagate so callers never
+    misclassify an inaccessible path as absent.
+    """
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def atomic_write_bytes(
     path: Path,
     data: bytes,

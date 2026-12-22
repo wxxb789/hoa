@@ -2449,3 +2449,49 @@ def test_commit_recovery_quarantines_concurrently_modified_sibling(
     quarantined = list((host / "my-flow" / ".hoa-snapshots").glob("*/.quarantine/beta-cap/user-edit.txt"))
     assert len(quarantined) == 1 and quarantined[0].read_text(encoding="utf-8") == "keep-me"
     assert any(".quarantine" in n for n in getattr(exc_info.value, "__notes__", []))
+
+
+def test_path_entry_exists_propagates_permission_error_and_post_commit_oserror_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hoa_cli.io import path_entry_exists
+
+    assert path_entry_exists(tmp_path / "does-not-exist") is False
+    probe = tmp_path / "locked"
+    probe.mkdir()
+
+    def deny_lstat(path: object) -> object:
+        if Path(path) == probe:
+            raise PermissionError("access denied on lstat")
+        return real_lstat(path)
+
+    import os
+
+    real_lstat = os.lstat
+    monkeypatch.setattr(os, "lstat", deny_lstat)
+    with pytest.raises(PermissionError, match="access denied on lstat"):
+        path_entry_exists(probe)
+    monkeypatch.undo()
+
+    # Post-commit rollback sibling verification encountering OSError must warn & preserve staging
+    # rather than failing an already-committed rollback.
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    real_verify = skillfile._verify_sibling_digest
+    verify_calls = 0
+
+    def fail_third_verify(directory: Path, expected: str, *, label: Path) -> None:
+        nonlocal verify_calls
+        verify_calls += 1
+        if verify_calls >= 3:
+            raise PermissionError("transient lock during post-commit verify")
+        real_verify(directory, expected, label=label)
+
+    monkeypatch.setattr(skillfile, "_verify_sibling_digest", fail_third_verify)
+    result = P.rollback_skill(name="my-flow", dest=host)
+    assert result["ok"] is True and result["removed_siblings"] == ["beta-cap"]
+    assert result.get("cleanup_warnings") and any(
+        "unable to verify staged sibling before cleanup" in w for w in result["cleanup_warnings"]
+    )
+    assert list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
