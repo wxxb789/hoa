@@ -233,6 +233,36 @@ def test_reflex_accepts_non_learn_feedback_in_journal(capsys, learn_source):
     _selected(_retrieve(capsys, source, query), "schema", query)
 
 
+@pytest.mark.parametrize(
+    ("field", "replacement", "diagnostic"),
+    [
+        ("decision", None, "feedback record decision"),
+        ("reason", None, "feedback record reason"),
+        ("date", None, "feedback record date"),
+        ("evidence_hash", None, "feedback record evidence_hash"),
+        ("decision", "rejected", "does not match Learn action 'adopt'"),
+    ],
+)
+def test_reflex_rejects_invalid_learn_adoption_feedback(
+    capsys, learn_source, field, replacement, diagnostic
+):
+    store, journal, source = learn_source
+    query = "Validate parquet schemas"
+    _propose(capsys, store, "schema", query)
+    _learn(capsys, store, "adopt", id="schema")
+    proposal, adoption = journal.read_bytes().splitlines(keepends=True)
+    event = json.loads(adoption)
+    if replacement is None:
+        del event[field]
+    else:
+        event[field] = replacement
+    journal.write_bytes(proposal)
+    _append_event(journal, event)
+
+    with pytest.raises(ValueError, match=diagnostic):
+        retrieve(query=query, prefs_store=source)
+
+
 def test_reflex_rejects_unreadable_journal(capsys, tmp_path):
     (tmp_path / "decisions.jsonl").mkdir()
     _retrieval_error(capsys, tmp_path, "Validate parquet schemas", "decisions.jsonl")
@@ -273,15 +303,14 @@ def test_reflex_rejects_linked_learn_journal(capsys, tmp_path, entry):
     _retrieval_error(capsys, source, query, "symlink")
 
 
-@pytest.mark.parametrize("filename", ["legacy.json", "decisions.jsonl"])
-def test_reflex_rejects_linked_legacy_file(capsys, tmp_path, filename):
+def test_reflex_rejects_linked_legacy_file(capsys, tmp_path):
     query = "Validate parquet schemas"
     target = tmp_path / "target.json"
     target.write_text(
         json.dumps({"preferences": [{"id": "schema", "text": query}]}),
         encoding="utf-8",
     )
-    source = tmp_path / filename
+    source = tmp_path / "legacy.json"
     _symlink(source, target)
     _retrieval_error(capsys, source, query, "symlink")
 
@@ -396,6 +425,13 @@ def test_learn_scope_does_not_trim_selector_values(capsys, tmp_path):
             r"C:\work\repo\src\..\src\pkg",
             id="windows",
         ),
+        pytest.param(
+            "C:",
+            ("C:",),
+            ("C:src/task.py", "C:/src/task.py"),
+            "C:src/../src/task.py",
+            id="drive-relative",
+        ),
     ],
 )
 def test_learn_scope_path_matches_whole_components(
@@ -506,11 +542,10 @@ def test_reflex_withholds_same_rank_learn_conflict(capsys, tmp_path):
     _abstained(_retrieve(capsys, tmp_path, query, repo="demo"))
 
 
-@pytest.mark.parametrize("filename", ["legacy.json", "decisions.jsonl"])
 def test_reflex_retains_legacy_json_scope_and_verified_incident_support(
-    capsys, tmp_path, filename
+    capsys, tmp_path
 ):
-    source = tmp_path / filename
+    source = tmp_path / "prefs.json"
     old_text = "Archive ledger snapshots"
     new_text = "Validate parquet schemas"
     incident = {
@@ -560,14 +595,43 @@ def test_reflex_retains_legacy_json_scope_and_verified_incident_support(
         result = _retrieve(capsys, source, new_text, **scope)
         assert result["selected"] == [expected_incident]
         assert result["snippet"] == new_text
-    if filename == "decisions.jsonl":
-        _retrieval_error(capsys, tmp_path, new_text, str(source), stack="python")
 
 
-@pytest.mark.parametrize("filename", ["legacy.json", "decisions.jsonl"])
+def test_reflex_rejects_standalone_legacy_object_as_learn_journal(learn_source):
+    _, journal, source = learn_source
+    query = "Validate parquet schemas"
+    _append_event(journal, {"preferences": [{"id": "schema", "text": query}]})
+
+    with pytest.raises(ValueError, match="cannot contain legacy preferences"):
+        retrieve(query=query, prefs_store=source)
+
+
+@pytest.mark.parametrize(
+    ("scope_path", "request_path", "matches"),
+    [
+        ("C:", "C:src/task.py", False),
+        (r"C:\work\app", "C:/work/app/src/task.py", True),
+        (r"C:\work\app", r"D:\work\app\src\task.py", False),
+    ],
+)
+def test_reflex_legacy_windows_scope_matches_whole_components(
+    capsys, tmp_path, scope_path, request_path, matches
+):
+    source = tmp_path / "prefs.json"
+    query = "Validate parquet schemas"
+    row = {"id": "schema", "text": query, "scope": {"path": scope_path}}
+    source.write_text(json.dumps({"preferences": [row]}), encoding="utf-8")
+
+    result = _retrieve(capsys, source, query, path=request_path)
+    if matches:
+        _selected(result, "schema", query)
+    else:
+        _abstained(result)
+
+
 @pytest.mark.parametrize("selector", ["repo", "path", "stack", "workflow"])
-def test_reflex_rejects_null_legacy_selector(tmp_path, filename, selector):
-    source = tmp_path / filename
+def test_reflex_rejects_null_legacy_selector(tmp_path, selector):
+    source = tmp_path / "legacy.json"
     query = "Validate parquet schemas"
     row = {"id": "schema", "text": query, "scope": {selector: None}}
     source.write_text(json.dumps({"preferences": [row]}), encoding="utf-8")

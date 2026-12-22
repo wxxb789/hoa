@@ -150,14 +150,15 @@ Pass the same store directory or the `decisions.jsonl` file to `hoa reflex retri
 Reflex reads the journal without modifying it. It ranks only the active, unexpired preferences
 that Learn resolves for the request context. Overridden or conflicting preferences never become
 candidate hints. Legacy Reflex JSON files with `preferences` and/or `incidents` arrays are still
-supported.
+supported, but `decisions.jsonl` is reserved for Learn journals.
 
 Both inputs use the same four scope fields: `repo`, `path`, `stack`, and `workflow`, supplied to
 retrieval as `--repo`, `--path`, `--stack`, and `--workflow`. A set `repo`, `stack`, or `workflow`
 must match exactly. A set `path` matches the same path or a descendant by case-sensitive anchor
-and component comparison, not by string prefix. POSIX and Windows drive paths are supported;
-either slash is accepted, and `..` components are rejected. Omitting a request field never matches
-a candidate that constrains that field.
+and component comparison, not by string prefix. Only rooted drive paths such as `C:/work/app`
+use Windows path semantics; other paths use POSIX components. Either slash is accepted, and `..`
+components are rejected. Omitting a request field never matches a candidate that constrains that
+field.
 
 ### 3.3 Local Challenge and Independent Scoring
 

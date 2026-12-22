@@ -56,7 +56,7 @@ def _path(value: str) -> _Path:
     value = value.replace("\\", "/")
     path = (
         PureWindowsPath(value)
-        if re.match(r"^[A-Za-z]:", value)
+        if re.match(r"^[A-Za-z]:/", value)
         else PurePosixPath(value)
     )
     if ".." in path.parts:
@@ -439,11 +439,17 @@ class LearnStore:
                     raise ValueError(
                         "Learn journal records cannot contain legacy preferences or incidents arrays"
                     )
-                if "learn" not in event:
+                is_learn = "learn" in event
+                if required or not is_learn:
                     _validate_feedback(event)
+                if not is_learn:
                     continue
                 learn = event["learn"]
                 action, when = learn["action"], _instant(learn["at"])
+                if required and event["decision"] != _FEEDBACK[action]:
+                    raise ValueError(
+                        f"feedback decision {event['decision']!r} does not match Learn action {action!r}"
+                    )
                 id = event["id"]
                 if action == "propose":
                     if id in states:

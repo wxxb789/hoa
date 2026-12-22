@@ -43,13 +43,6 @@ def read_store(source: Path) -> dict | list[Preference]:
             raise ValueError(
                 f"prefs_store {source.parent}: Learn store must be a directory, not a symlink or special file"
             )
-        try:
-            return LearnStore(source.parent).active_preferences()
-        except ValueError as journal_error:
-            # Legacy stores did not have a filename restriction.
-            try:
-                return _json_store(source)
-            except ValueError:
-                raise journal_error from None
+        return LearnStore(source.parent).active_preferences()
     except OSError as exc:
         raise ValueError(f"prefs_store {source}: cannot read store ({exc})") from exc
