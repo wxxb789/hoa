@@ -68,7 +68,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Literal
 
 import yaml
@@ -432,10 +432,17 @@ def _parse_scope(fields: dict[str, str | None], label: str) -> Context:
 
 
 def _specificity(scope: Context) -> int:
-    return sum(
+    specificity = sum(
         value is not None
         for value in (scope.repo, scope.path, scope.stack, scope.workflow)
-    ) + (len(scope.path.parts) if scope.path is not None else 0)
+    )
+    path = scope.path
+    if path is not None:
+        depth = len(path.parts)
+        if isinstance(path, PureWindowsPath) and path.drive and not path.root:
+            depth = max(1, depth - 1)
+        specificity += depth
+    return specificity
 
 
 def _flag(row: dict, key: str, label: str) -> bool | None:
@@ -530,20 +537,14 @@ def _legacy_candidates(store: dict, request_scope: Context) -> Iterator[_Candida
 
 
 def _store_candidates(
-    source: Path | None, request_scope: Context, selectors: dict[str, str | None]
+    source: Path | None, request_scope: Context, legacy_request_scope: Context
 ) -> list[_Candidate]:
     if source is None:
         return []
     store = read_store(source)
     if isinstance(store, list):
         return list(_learn_candidates(effective_preferences(store, request_scope)))
-    trimmed = {
-        field: raw.strip() if raw is not None else None
-        for field, raw in selectors.items()
-    }
-    if trimmed != selectors:
-        request_scope = _parse_scope(trimmed, "request scope")
-    return list(_legacy_candidates(store, request_scope))
+    return list(_legacy_candidates(store, legacy_request_scope))
 
 
 def _skill_directories(root: Path | None) -> list[Path]:
@@ -828,6 +829,10 @@ def retrieve(
     budget = min(max_tokens, DEFAULT_MAX_TOKENS)
     selectors = {"repo": repo, "path": path, "stack": stack, "workflow": workflow}
     request_scope = _parse_scope(selectors, "request scope")
+    legacy_request_scope = _scope(
+        {field: value for field, value in selectors.items() if value is not None},
+        "request scope",
+    )
     if not isinstance(exclude_skills, Sequence) or isinstance(exclude_skills, str):
         raise ValueError("exclude_skills: expected a sequence of skill names")
     excluded_names = {
@@ -858,7 +863,7 @@ def retrieve(
             )
             return _report([candidate], set(), "explicit_skill", budget)
 
-    candidates = _store_candidates(prefs_store, request_scope, selectors)
+    candidates = _store_candidates(prefs_store, request_scope, legacy_request_scope)
     skills: Iterator[tuple[_Candidate, bool]] | list[tuple[_Candidate, bool]] = (
         _skill_candidates(directories, manual=explicit is not None)
     )

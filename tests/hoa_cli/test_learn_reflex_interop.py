@@ -477,6 +477,26 @@ def test_reflex_scope_path_matches_whole_components(
     _retrieval_error(capsys, source, query, "..", path=traversal)
 
 
+@pytest.mark.parametrize("excluded", [(), ("writer",)], ids=["explicit", "excluded"])
+def test_reflex_rejects_trimmed_traversal_before_explicit_decision(tmp_path, excluded):
+    writer = tmp_path / "writer"
+    writer.mkdir()
+    (writer / "SKILL.md").write_text(
+        "---\nname: writer\ndescription: Draft release announcements\n---\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=r"request scope: path must not contain '\.\.'"):
+        retrieve(
+            query="Use writer",
+            path="src/.. ",
+            skills_dir=tmp_path,
+            prefs_store=tmp_path / "missing.json",
+            explicit_skill="writer",
+            exclude_skills=excluded,
+        )
+
+
 def test_reflex_prefers_relevant_scoped_learn_value_over_global(capsys, tmp_path):
     query = "Archive ledger snapshots"
     global_text = f"{query} weekly"
@@ -624,6 +644,21 @@ def test_reflex_retains_legacy_json_scope_and_verified_incident_support(
         result = _retrieve(capsys, source, new_text, **scope)
         assert result["selected"] == [expected_incident]
         assert result["snippet"] == new_text
+
+
+def test_reflex_legacy_drive_relative_scope_ties_repo_and_workflow(capsys, tmp_path):
+    source = tmp_path / "prefs.json"
+    query = "Validate parquet schemas"
+    repo_workflow = {"repo": "catalog", "workflow": "ingest"}
+    preferences = [
+        {"id": "by-path", "text": query, "scope": {"path": "C:src"}},
+        {"id": "by-workflow", "text": query, "scope": repo_workflow},
+    ]
+    source.write_text(json.dumps({"preferences": preferences}), encoding="utf-8")
+
+    result = _retrieve(capsys, source, query, path="C:src/task.py", **repo_workflow)
+    _abstained(result)
+    assert result["reason"] == "ambiguous"
 
 
 def test_reflex_rejects_standalone_legacy_object_as_learn_journal(learn_source):
