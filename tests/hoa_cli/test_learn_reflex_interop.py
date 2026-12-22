@@ -661,6 +661,39 @@ def test_reflex_legacy_drive_relative_scope_ties_repo_and_workflow(capsys, tmp_p
     assert result["reason"] == "ambiguous"
 
 
+@pytest.mark.parametrize(
+    ("path", "request_path", "ambiguous"),
+    [
+        ("C:src", "C:src/task.py", False),
+        ("C:./src", "C:./src/task.py", True),
+        ("C:/work/app", "C:/work/app/task.py", True),
+        (r"C:\work\app", r"C:\work\app\task.py", True),
+        ("src/hoa_cli", "src/hoa_cli/task.py", True),
+    ],
+)
+def test_reflex_legacy_path_spelling_preserves_specificity(
+    capsys, tmp_path, path, request_path, ambiguous
+):
+    source = tmp_path / "prefs.json"
+    query = "Validate parquet schemas"
+    preferences = [
+        {"id": "by-path", "text": query, "scope": {"path": path}},
+        {
+            "id": "by-path-and-repo",
+            "text": query,
+            "scope": {"path": path, "repo": "catalog"},
+        },
+    ]
+    source.write_text(json.dumps({"preferences": preferences}), encoding="utf-8")
+
+    result = _retrieve(capsys, source, query, path=request_path, repo="catalog")
+    if ambiguous:
+        _abstained(result)
+        assert result["reason"] == "ambiguous"
+    else:
+        _selected(result, "by-path-and-repo", query)
+
+
 def test_reflex_rejects_standalone_legacy_object_as_learn_journal(learn_source):
     _, journal, source = learn_source
     query = "Validate parquet schemas"

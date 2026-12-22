@@ -68,7 +68,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 import yaml
@@ -431,7 +431,7 @@ def _parse_scope(fields: dict[str, str | None], label: str) -> Context:
         raise ValueError(f"{label}: {exc}") from exc
 
 
-def _specificity(scope: Context) -> int:
+def _learn_specificity(scope: Context) -> int:
     specificity = sum(
         value is not None
         for value in (scope.repo, scope.path, scope.stack, scope.workflow)
@@ -472,7 +472,7 @@ def _learn_candidates(preferences: Iterable[Preference]) -> Iterator[_Candidate]
             preference.value,
             _keywords(_words(preference.value)),
             (),
-            _specificity(preference.context),
+            _learn_specificity(preference.context),
         )
 
 
@@ -491,7 +491,8 @@ def _legacy_candidates(store: dict, request_scope: Context) -> Iterator[_Candida
             if identifier in seen:
                 raise ValueError(f"{label}.id: duplicate {kind} ID {identifier!r}")
             seen.add(identifier)
-            scope = _scope(row.get("scope", {}), f"{label}.scope")
+            raw_scope = row.get("scope", {})
+            scope = _scope(raw_scope, f"{label}.scope")
             if not scope.matches(request_scope):
                 continue
             status = row.get("status", "active")
@@ -518,6 +519,11 @@ def _legacy_candidates(store: dict, request_scope: Context) -> Iterator[_Candida
                 evidence_ref = evidence.strip()
             hint = _string(row.get("text"), f"{label}.text")
             terms = _string_list(row.get("terms", []), f"{label}.terms")
+            # Legacy ranking counts the POSIX spelling, not the normalized match path.
+            specificity = len(raw_scope)
+            if "path" in raw_scope:
+                raw_path = raw_scope["path"].strip()
+                specificity += len(PurePosixPath(raw_path.replace("\\", "/")).parts)
             yield _Candidate(
                 kind,
                 identifier,
@@ -528,7 +534,7 @@ def _legacy_candidates(store: dict, request_scope: Context) -> Iterator[_Candida
                     for term in terms
                     if _keywords(cue := _words(term), stop_words=_NON_CUE_WORDS)
                 ),
-                _specificity(scope),
+                specificity,
                 _string_list(row.get("hard_negatives", []), f"{label}.hard_negatives"),
                 _string_list(row.get("conflicts_with", []), f"{label}.conflicts_with"),
                 status == "conflicted" or _flag(row, "conflicted", label) is True,
