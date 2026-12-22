@@ -1,16 +1,22 @@
 """Scoped preferences projected from an append-only decisions journal."""
 
-from collections.abc import Iterator
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
+import stat
 
-from ..io import advisory_file_lock, atomic_write_bytes
+from ..io import advisory_file_lock, atomic_write_bytes, loads_strict_json
 
+JOURNAL_NAME = "decisions.jsonl"
 _RANK = {"global": 0, "repo": 1, "path": 2, "stack": 2, "workflow": 3}
 SCOPES = tuple(_RANK)
 _SCOPE_CONDITIONS = {
@@ -35,11 +41,13 @@ _FEEDBACK = {
     "rollback": "rolled_back",
     "prune": "done",
 }
+_FEEDBACK_DECISIONS = frozenset(_FEEDBACK.values())
 _EXPIRABLE = {"proposed", "deferred", "active"}
 _Path = PurePosixPath | PureWindowsPath
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
-def _text(value: str, label: str) -> str:
+def _text(value: object, label: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label} must be non-empty text")
     return value
@@ -48,9 +56,7 @@ def _text(value: str, label: str) -> str:
 def _path(value: str) -> _Path:
     value = value.replace("\\", "/")
     path = (
-        PureWindowsPath(value)
-        if re.match(r"^[A-Za-z]:", value)
-        else PurePosixPath(value)
+        PureWindowsPath(value) if _DRIVE_PREFIX.match(value) else PurePosixPath(value)
     )
     if ".." in path.parts:
         raise ValueError("path must not contain '..' components")
@@ -58,10 +64,12 @@ def _path(value: str) -> _Path:
 
 
 def _contains(parent: _Path, child: _Path) -> bool:
-    return (
-        parent.anchor == child.anchor
-        and parent.parts == child.parts[: len(parent.parts)]
-    )
+    if type(parent) is not type(child) or parent.anchor != child.anchor:
+        return False
+    parent_parts = parent.parts
+    if parent.drive and not parent.root and len(parent_parts) == 1:
+        return parent_parts == child.parts
+    return parent_parts == child.parts[: len(parent_parts)]
 
 
 @dataclass(frozen=True)
@@ -88,9 +96,15 @@ class Context:
         )
 
     def labels(self) -> dict[str, str | None]:
+        path = None
+        if self.path is not None:
+            path = self.path.as_posix()
+            if isinstance(self.path, PurePosixPath) and _DRIVE_PREFIX.match(path):
+                # Keep the normalized path from being parsed as Windows on replay.
+                path = f"./{path}"
         return {
             "repo": self.repo,
-            "path": self.path.as_posix() if self.path is not None else None,
+            "path": path,
             "stack": self.stack,
             "workflow": self.workflow,
         }
@@ -306,6 +320,31 @@ def _conflicts(states: list[_State]) -> list[dict]:
     return conflicts
 
 
+def _effective(active: Iterable[Preference]) -> dict[str, Preference]:
+    by_key: dict[str, dict[int, Preference]] = defaultdict(dict)
+    blocked: set[str] = set()
+    for preference in active:
+        if preference.key in blocked:
+            continue
+        by_rank = by_key[preference.key]
+        rank = _RANK[preference.scope]
+        peer = by_rank.get(rank)
+        # All these states match the same request, so their selectors overlap.
+        if peer is not None and peer.value != preference.value:
+            blocked.add(preference.key)
+            del by_key[preference.key]
+        elif peer is None or preference.id < peer.id:
+            by_rank[rank] = preference
+    return {key: by_rank[max(by_rank)] for key, by_rank in by_key.items()}
+
+
+def effective_preferences(
+    active: Iterable[Preference], context: Context
+) -> Iterable[Preference]:
+    """Resolve active preferences for one request, withholding contradictory keys."""
+    return _effective(pref for pref in active if pref.context.matches(context)).values()
+
+
 def _activation_conflicts(
     state: _State, peers: dict[str, _State], now: datetime, status: str
 ) -> list[dict]:
@@ -317,12 +356,25 @@ def _activation_conflicts(
     ]
 
 
+def _check_store_directory(store: Path) -> None:
+    if not stat.S_ISDIR(os.lstat(store).st_mode):
+        raise ValueError(
+            f"Learn store must be a real directory, not a symlink: {store}"
+        )
+
+
 @contextmanager
 def _writer_lock(store: Path) -> Iterator[None]:
     store.mkdir(parents=True, exist_ok=True)
+    _check_store_directory(store)
     lock = store / ".learn.lock"
-    if lock.is_symlink():
-        raise ValueError(f"store lock must not be a symlink: {lock}")
+    try:
+        mode = os.lstat(lock).st_mode
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(mode):
+            raise ValueError(f"Learn store lock must be a regular file: {lock}")
     with advisory_file_lock(
         lock,
         on_lock_error=lambda exc: ValueError(
@@ -349,30 +401,62 @@ def _event(preference: Preference, action: str, when: datetime, reason: str) -> 
     return event
 
 
+def _validate_feedback(event: dict) -> None:
+    for name in ("id", "decision", "reason", "date", "evidence_hash"):
+        _text(event.get(name), f"feedback record {name}")
+    if event["decision"] not in _FEEDBACK_DECISIONS:
+        raise ValueError(f"invalid feedback decision: {event['decision']!r}")
+    try:
+        date.fromisoformat(event["date"].strip())
+    except ValueError as exc:
+        raise ValueError(f"invalid feedback date: {event['date']!r}") from exc
+
+
 class LearnStore:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.journal = path / "decisions.jsonl"
+        self.journal = path / JOURNAL_NAME
 
-    def _read(self) -> tuple[bytes, dict[str, _State]]:
-        if self.journal.is_symlink():
-            raise ValueError(f"store journal must not be a symlink: {self.journal}")
+    def _read(self, *, required: bool = False) -> tuple[bytes, dict[str, _State]]:
         try:
+            _check_store_directory(self.path)
+            if not stat.S_ISREG(os.lstat(self.journal).st_mode):
+                raise ValueError(
+                    f"Learn journal must be a regular file, not a symlink or special file: {self.journal}"
+                )
             data = self.journal.read_bytes()
-        except FileNotFoundError:
-            return b"", {}
+        except OSError as exc:
+            if required:
+                raise ValueError(
+                    f"cannot read Learn journal {self.journal}: {exc}"
+                ) from exc
+            if isinstance(exc, FileNotFoundError):
+                return b"", {}
+            raise
+        decode = loads_strict_json if required else json.loads
         states: dict[str, _State] = {}
         for line_num, line in enumerate(data.split(b"\n"), 1):
             if not line.strip():
                 continue
             try:
-                event = json.loads(line.decode("utf-8"))
+                event = decode(line.decode("utf-8"))
                 if not isinstance(event, dict):
                     raise ValueError("expected a JSON object")
-                if "learn" not in event:
+                if "preferences" in event or "incidents" in event:
+                    raise ValueError(
+                        "Learn journal records cannot contain legacy preferences or incidents arrays"
+                    )
+                is_learn = "learn" in event
+                if required or not is_learn:
+                    _validate_feedback(event)
+                if not is_learn:
                     continue
                 learn = event["learn"]
                 action, when = learn["action"], _instant(learn["at"])
+                if required and event["decision"] != _FEEDBACK[action]:
+                    raise ValueError(
+                        f"feedback decision {event['decision']!r} does not match Learn action {action!r}"
+                    )
                 id = event["id"]
                 if action == "propose":
                     if id in states:
@@ -384,7 +468,13 @@ class LearnStore:
                     state = states[id]
                     state.next_status(action, when)
                     state.apply(action)
-            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                OverflowError,
+                RecursionError,
+            ) as exc:
                 raise ValueError(f"{self.journal}:{line_num}: {exc}") from exc
         return data, states
 
@@ -482,6 +572,18 @@ class LearnStore:
             ),
         }
 
+    def active_preferences(self) -> list[Preference]:
+        """Project an existing Learn journal for a read-only consumer."""
+        _, states = self._read(required=True)
+        if not states:
+            raise ValueError(f"Learn journal {self.journal} contains no Learn events")
+        now = datetime.now(UTC)
+        return [
+            state.preference
+            for state in states.values()
+            if state.status_at(now) == "active"
+        ]
+
     def resolve(self, context: Context, key: str | None) -> dict:
         _, states = self._read()
         now = datetime.now(UTC)
@@ -489,33 +591,23 @@ class LearnStore:
         active = []
         for state in states.values():
             preference = state.preference
-            if (key is None or preference.key == key) and preference.context.matches(
-                context
-            ):
-                match state.status_at(now):
-                    case "active":
-                        active.append(state)
-                    case "expired":
-                        expired.append(state.record("expired"))
-        conflicts = _conflicts(active)
-        blocked = {item["key"] for item in conflicts if item["kind"] == "contradiction"}
-        winners: dict[str, _State] = {}
-        for state in active:
-            preference = state.preference
-            if preference.key not in blocked and (
-                (other := winners.get(preference.key)) is None
-                or _RANK[preference.scope] > _RANK[other.preference.scope]
-                or (
-                    _RANK[preference.scope] == _RANK[other.preference.scope]
-                    and preference.id < other.preference.id
-                )
-            ):
-                winners[preference.key] = state
+            if (
+                key is not None and preference.key != key
+            ) or not preference.context.matches(context):
+                continue
+            match state.status_at(now):
+                case "active":
+                    active.append(state)
+                case "expired":
+                    expired.append(state.record("expired"))
         return {
             "effective": {
-                key: state.record("active") for key, state in winners.items()
+                key: states[pref.id].record("active")
+                for key, pref in _effective(
+                    state.preference for state in active
+                ).items()
             },
-            "conflicts": conflicts,
+            "conflicts": _conflicts(active),
             "expired": expired,
         }
 

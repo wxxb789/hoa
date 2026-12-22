@@ -1,8 +1,8 @@
 # Goals
 
-Each active goal contract defines one increment and its pass condition. Completed contracts move
-to [`archive/`](archive/) with only relative link depth adjusted; their evidence remains in Git
-history, `evals/results/`, or `docs/evidence/`.
+Each goal contract defines one increment and its pass condition. Archived contracts are linked
+from [`archive/`](archive/) with only their relative link depth adjusted. The table points to
+completion evidence in Git history, `evals/results/`, or `docs/evidence/`.
 
 | Goal | State | Evidence |
 |---|---|---|
@@ -13,6 +13,6 @@ history, `evals/results/`, or `docs/evidence/`.
 | [0005 — on-demand Reflex abstention selection, Failure Distillation & Sentinel guard](archive/0005-reflex-and-sentinel.md) | archived 2026-12-22 | PR #270 (`60e1525`) |
 | [0006 — evaluated Decision Packs, adaptive cascade vs dual-run shadow & outcome export](archive/0006-decision-packs-and-adaptive-cascade.md) | archived 2026-12-22 | PR #268 (`932d8ab`) |
 | [0007 — Discover residuals, temporal-group split, Time Machine replay & autonomy caps](archive/0007-discover-radar-evolve-time-machine.md) | archived 2026-12-22 | PR #269 (`3d5810c`) |
-| 0008 — standalone Challenge engine & GDD 2.0 verification / nonconvergence loop | active (PR #267) | PR #267 (exact-head review in progress) |
+| 0008 — standalone Challenge engine & GDD 2.0 verification / nonconvergence loop | completed 2026-12-22 | PR #267 (`1a9a2f1`) |
 | 0009 — reproducible three-way eval, ablation, Challenge trial scorer & next-change maintainability | completed 2026-12-22 | PR #271 (`2770e13`) |
-| 0010 — final architecture consolidation & code simplification campaign | queued | Requires human checkpoint after Goal 0008 merges (`TODO.md` debt table) |
+| 0010 — final architecture consolidation & code simplification campaign | completed 2026-12-22 | PR #274 (`83c1b03`), PR #275 (`80557a1`), and [Learn↔Reflex integration and docs seal](../core-design.md#32-learn-journal-retrieval) |

@@ -17,6 +17,7 @@ def _retrieve(args: argparse.Namespace) -> int:
         query=args.query,
         repo=args.repo,
         path=args.path,
+        stack=args.stack,
         workflow=args.workflow,
         skills_dir=args.skills_dir,
         prefs_store=args.prefs_store,
@@ -91,7 +92,8 @@ def _register_commands(parser: argparse.ArgumentParser) -> None:
     )
     retrieval.add_argument("--query", required=True, help="task text")
     retrieval.add_argument("--repo", help="repository scope identifier")
-    retrieval.add_argument("--path", help="repository-relative task path")
+    retrieval.add_argument("--path", help="task path (POSIX or Windows)")
+    retrieval.add_argument("--stack", help="technology stack scope identifier")
     retrieval.add_argument("--workflow", help="workflow scope identifier")
     retrieval.add_argument(
         "--skills-dir", type=Path, help="local installed or curated skills root"
@@ -99,7 +101,7 @@ def _register_commands(parser: argparse.ArgumentParser) -> None:
     retrieval.add_argument(
         "--prefs-store",
         type=Path,
-        help="local JSON object with preferences and/or incidents arrays",
+        help="Learn store directory, its decisions.jsonl, or a Reflex JSON object store",
     )
     retrieval.add_argument(
         "--max-tokens",
