@@ -2264,3 +2264,31 @@ def test_nested_override_marks_skill_managed_and_commit_snapshot_cleanup_note(
         P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
     notes = getattr(exc_info.value, "__notes__", [])
     assert any("failed to remove temporary snapshot" in n and "snapshot locked" in n for n in notes)
+
+
+def test_commit_snapshot_prep_interrupt_cleans_up_without_rewriting_live_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap")
+    before_hash = _tree_hash(host)
+    real_mkdir = Path.mkdir
+    write_calls = 0
+
+    def interrupt_after_snapshot_mkdir(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+        if self.parent.name == ".hoa-snapshots":
+            raise KeyboardInterrupt("interrupted right after snapshot_dir.mkdir")
+
+    def forbid_atomic_write(*args: object, **kwargs: object) -> None:
+        nonlocal write_calls
+        write_calls += 1
+        raise AssertionError("live files must not be rewritten when snapshot prep fails")
+
+    monkeypatch.setattr(Path, "mkdir", interrupt_after_snapshot_mkdir)
+    monkeypatch.setattr(skillfile, "atomic_write_bytes", forbid_atomic_write)
+    with pytest.raises(KeyboardInterrupt, match="interrupted right after snapshot_dir.mkdir"):
+        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
+    assert write_calls == 0
+    assert _tree_hash(host) == before_hash

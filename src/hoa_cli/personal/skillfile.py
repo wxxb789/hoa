@@ -733,10 +733,9 @@ def commit_skill_change(
     changed = {rel: data for rel, data in candidate.items() if data != original[rel]}
     m_path = manifest_path(skill_dir)
     original_manifest_bytes = m_path.read_bytes() if m_path.is_file() else None
-    snapshot_created = False
+    live_mutated = False
     try:
         snapshot_dir.mkdir(parents=True)
-        snapshot_created = True
         for relative, data in original.items():
             if data is not None:
                 target = snapshot_dir / relative
@@ -751,53 +750,55 @@ def commit_skill_change(
                 encoding="utf-8",
                 newline="\n",
             )
+        live_mutated = True
         for target, payload in staged.items():
             rename_with_retry(payload, target)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
     except BaseException as exc:
-        if not snapshot_created:
-            raise
         restore_errors: list[str] = []
-        try:
-            if original_manifest_bytes is None:
-                m_path.unlink(missing_ok=True)
-            else:
-                atomic_write_bytes(m_path, original_manifest_bytes)
-        except BaseException as err:
-            restore_errors.append(f"manifest: {err}")
-        try:
-            _restore_files(
-                skill_dir, {relative: original[relative] for relative in changed}
-            )
-        except BaseException as err:
-            restore_errors.append(f"files: {err}")
-        for target, payload in reversed(list(staged.items())):
-            if target.exists() and not payload.exists():
-                try:
-                    rename_with_retry(target, payload)
-                except BaseException as err:
-                    restore_errors.append(f"sibling {target.name}: {err}")
+        if live_mutated:
+            try:
+                if original_manifest_bytes is None:
+                    m_path.unlink(missing_ok=True)
+                else:
+                    atomic_write_bytes(m_path, original_manifest_bytes)
+            except BaseException as err:
+                restore_errors.append(f"manifest: {err}")
+            try:
+                _restore_files(
+                    skill_dir, {relative: original[relative] for relative in changed}
+                )
+            except BaseException as err:
+                restore_errors.append(f"files: {err}")
+            for target, payload in reversed(list(staged.items())):
+                if target.exists() and not payload.exists():
+                    try:
+                        rename_with_retry(target, payload)
+                    except BaseException as err:
+                        restore_errors.append(f"sibling {target.name}: {err}")
         if restore_errors:
             exc.add_note(
                 f"commit recovery incomplete; preserved snapshot at {snapshot_dir} "
                 f"({'; '.join(restore_errors)})"
             )
-        elif snapshot_created:
-            try:
-                shutil.rmtree(snapshot_dir)
-            except OSError as err:
-                exc.add_note(
-                    f"commit rolled back cleanly, but failed to remove temporary snapshot "
-                    f"at {snapshot_dir}: {err}"
-                )
+        else:
+            if snapshot_dir.exists():
+                try:
+                    shutil.rmtree(snapshot_dir)
+                except OSError as err:
+                    exc.add_note(
+                        f"commit rolled back cleanly, but failed to remove temporary snapshot "
+                        f"at {snapshot_dir}: {err}"
+                    )
             if not present and snapshot_dir.parent.is_dir():
                 try:
                     snapshot_dir.parent.rmdir()
                 except OSError:
                     pass
             if (
-                "agents/openai.yaml" in changed
+                live_mutated
+                and "agents/openai.yaml" in changed
                 and original["agents/openai.yaml"] is None
             ):
                 agents = skill_dir / "agents"
