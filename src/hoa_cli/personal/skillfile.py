@@ -731,7 +731,6 @@ def commit_skill_change(
         created.append(parent)
         parent = parent.parent
     snapshot_dir.mkdir(parents=True)
-    installed: list[Path] = []
     changed = {rel: data for rel, data in candidate.items() if data != original[rel]}
     try:
         for relative, data in original.items():
@@ -747,24 +746,39 @@ def commit_skill_change(
             )
         for target, payload in staged.items():
             rename_with_retry(payload, target)
-            installed.append(target)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
-    except Exception:
-        _restore_files(
-            skill_dir, {relative: original[relative] for relative in changed}
-        )
-        for target in reversed(installed):
-            rename_with_retry(target, staged[target])
-        shutil.rmtree(snapshot_dir)
-        if not present:
-            snapshot_dir.parent.rmdir()
+    except BaseException:
+        try:
+            _restore_files(
+                skill_dir, {relative: original[relative] for relative in changed}
+            )
+        except BaseException:
+            pass
+        for target, payload in reversed(list(staged.items())):
+            if target.exists() and not payload.exists():
+                try:
+                    rename_with_retry(target, payload)
+                except BaseException:
+                    pass
+        shutil.rmtree(snapshot_dir, ignore_errors=True)
+        if not present and snapshot_dir.parent.is_dir():
+            try:
+                snapshot_dir.parent.rmdir()
+            except OSError:
+                pass
         if "agents/openai.yaml" in changed and original["agents/openai.yaml"] is None:
             agents = skill_dir / "agents"
             if agents.is_dir() and not any(agents.iterdir()) and skill_dir in created:
-                agents.rmdir()
+                try:
+                    agents.rmdir()
+                except OSError:
+                    pass
         for directory in created:
-            directory.rmdir()
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
         raise
     return entry
 
