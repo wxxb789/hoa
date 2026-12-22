@@ -1031,8 +1031,13 @@ def rollback_snapshot(
         except BaseException as err:
             restore_errors.append(f"files: {err}")
         if restore_errors:
+            backup_hint = (
+                f"; preserved staging backup at {staging_root}"
+                if any(staging_root.iterdir())
+                else ""
+            )
             exc.add_note(
-                f"rollback recovery incomplete; preserved staging backup at {staging_root} "
+                f"rollback recovery incomplete{backup_hint} "
                 f"({'; '.join(restore_errors)})"
             )
         raise
