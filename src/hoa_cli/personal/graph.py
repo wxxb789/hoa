@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ TARGETS = frozenset(
     }
 )
 KINDS = frozenset({"controller", "stage", "mechanism", "entry"})
+HOA_METADATA_KEYS = frozenset({"revision", "areas", "targets", "kind"})
 HIDDEN_KEY = "disable-model-invocation"
 VISIBLE_DESCRIPTION_MAX = 350
 HIDDEN_DESCRIPTION_MAX = 1024
@@ -86,15 +88,16 @@ def _is_hoa_managed(
     tree: _SkillsTree,
     *,
     personal: set[str] | None = None,
+    referenced_by_personal: set[str] | None = None,
     staged: dict[Path, Path] | None = None,
     overrides: dict[Path, str] | None = None,
     restored: dict[Path, bytes | None] | None = None,
     manifest_overrides: dict[Path, dict[str, Any]] | None = None,
 ) -> bool:
     """Return True when a skill belongs to HOA or is actively targeted by a mutation."""
-    if "metadata" in record.frontmatter:
-        return True
     if personal and record.dir.name in personal:
+        return True
+    if referenced_by_personal and record.dir.name in referenced_by_personal:
         return True
     if tree.is_file(record.dir / MANIFEST_NAME):
         return True
@@ -106,6 +109,9 @@ def _is_hoa_managed(
     if overrides and any(_absolute(path).parent == abs_dir for path in overrides):
         return True
     if restored and any(_absolute(path).parent == abs_dir for path in restored):
+        return True
+    metadata = record.frontmatter.get("metadata")
+    if isinstance(metadata, dict) and any(key in metadata for key in HOA_METADATA_KEYS):
         return True
     return False
 
@@ -621,6 +627,21 @@ def inspect_root(
     manifests = {
         _absolute(path): data for path, data in (manifest_overrides or {}).items()
     }
+    referenced_by_personal: set[str] = set()
+    for record in records:
+        abs_dir = _absolute(record.dir)
+        manifest_data = manifests.get(abs_dir)
+        if manifest_data is None and tree.is_file(record.dir / MANIFEST_NAME):
+            try:
+                manifest_data = json.loads(tree.read_text(record.dir / MANIFEST_NAME))
+            except (PersonalError, ValueError):
+                manifest_data = None
+        if isinstance(manifest_data, dict):
+            base_refs = manifest_data.get("base_refs")
+            if isinstance(base_refs, list):
+                referenced_by_personal.update(
+                    item for item in base_refs if isinstance(item, str)
+                )
     managed_dirs = {
         _absolute(record.dir)
         for record in records
@@ -628,12 +649,14 @@ def inspect_root(
             record,
             tree,
             personal=personal,
+            referenced_by_personal=referenced_by_personal,
             staged=staged,
             overrides=overrides,
             restored=restored,
             manifest_overrides=manifests,
         )
     }
+    scan_errors: list[str] = []
     for record in records:
         hoa_managed = _absolute(record.dir) in managed_dirs
         findings.extend(_frontmatter_findings(record, hoa_managed=hoa_managed))
@@ -649,6 +672,7 @@ def inspect_root(
         try:
             skill_edges, edge_findings = _reference_edges(record, tree)
         except PersonalError as error:
+            scan_errors.append(str(error))
             if hoa_managed:
                 findings.append(str(error))
             continue
@@ -685,6 +709,7 @@ def inspect_root(
             for edge in edges
         ],
         "findings": unique_findings,
+        "scan_errors": scan_errors,
     }
 
 

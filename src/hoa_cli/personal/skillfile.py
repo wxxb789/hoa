@@ -432,6 +432,7 @@ def package_digest(
     *,
     replacements: dict[str, bytes] | None = None,
     ignored: tuple[str, ...] = (),
+    ignore_pycache: bool = False,
 ) -> str:
     """Hash exact package contents, without following any links in a removable tree."""
     if not directory.is_dir() or directory.is_symlink() or directory.is_junction():
@@ -444,6 +445,9 @@ def package_digest(
             continue
         if path.is_symlink() or path.is_junction():
             raise PersonalError(f"{path}: linked path in skill package")
+        if ignore_pycache and path.name == "__pycache__" and path.is_dir():
+            validate_pycache_dir(path)
+            continue
         relative = path.relative_to(directory).as_posix()
         key = relative.encode("utf-8") + b"\0"
         if path.is_file():
@@ -459,6 +463,17 @@ def package_digest(
         else:
             raise PersonalError(f"{path}: expected a regular file or directory")
     return digest.hexdigest()
+
+
+def validate_pycache_dir(directory: Path) -> None:
+    """Ensure a skipped __pycache__ directory contains only regular .pyc/.pyo files."""
+    for entry in sorted(directory.iterdir()):
+        if entry.is_symlink() or entry.is_junction():
+            raise PersonalError(f"{entry}: linked path in skill package")
+        if not entry.is_file() or entry.suffix not in (".pyc", ".pyo"):
+            raise PersonalError(
+                f"{entry}: unexpected non-bytecode entry inside __pycache__"
+            )
 
 
 def _tracked_bytes(
@@ -687,7 +702,7 @@ def commit_skill_change(
         )
         if target != expected or target == skill_dir or target.exists():
             raise PersonalError(f"{target}: cannot install staged sibling")
-        siblings[target.name] = package_digest(payload)
+        siblings[target.name] = package_digest(payload, ignore_pycache=True)
     entry: dict[str, Any] = {
         "id": snapshot_id,
         "reason": reason,
@@ -731,7 +746,7 @@ def commit_skill_change(
                 newline="\n",
             )
         for target, payload in staged.items():
-            payload.rename(target)
+            rename_with_retry(payload, target)
             installed.append(target)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
@@ -740,7 +755,7 @@ def commit_skill_change(
             skill_dir, {relative: original[relative] for relative in changed}
         )
         for target in reversed(installed):
-            target.rename(staged[target])
+            rename_with_retry(target, staged[target])
         shutil.rmtree(snapshot_dir)
         if not present:
             snapshot_dir.parent.rmdir()
@@ -891,7 +906,7 @@ def rollback_snapshot(
             if (
                 target == skill_dir
                 or target in siblings
-                or package_digest(target) != expected
+                or package_digest(target, ignore_pycache=True) != expected
             ):
                 raise PersonalError(
                     f"{target}: snapshot sibling digest mismatch or invalid record"
@@ -950,19 +965,31 @@ def rollback_snapshot(
     )
     changed = {rel: data for rel, data in restored.items() if data != current[rel]}
     moved: list[Path] = []
-    with tempfile.TemporaryDirectory(prefix=".hoa-rollback-", dir=root) as staging:
-        staging_root = Path(staging)
-        try:
-            for sibling in siblings:
-                rename_with_retry(sibling, staging_root / sibling.name)
-                moved.append(sibling)
-            _restore_files(skill_dir, changed)
-            save_manifest(skill_dir, updated_manifest)
-        except Exception:
-            for sibling in reversed(moved):
+    staging_root = Path(tempfile.mkdtemp(prefix=".hoa-rollback-", dir=root))
+    cleanup_staging = True
+    try:
+        for sibling in siblings:
+            rename_with_retry(sibling, staging_root / sibling.name)
+            moved.append(sibling)
+        _restore_files(skill_dir, changed)
+        save_manifest(skill_dir, updated_manifest)
+    except Exception:
+        restore_failed = False
+        for sibling in reversed(moved):
+            try:
                 rename_with_retry(staging_root / sibling.name, sibling)
+            except OSError:
+                restore_failed = True
+        try:
             _restore_files(skill_dir, {rel: current[rel] for rel in changed})
-            raise
+        except OSError:
+            restore_failed = True
+        if restore_failed:
+            cleanup_staging = False
+        raise
+    finally:
+        if cleanup_staging:
+            shutil.rmtree(staging_root, ignore_errors=True)
     for snapshot_dir in retired:
         shutil.rmtree(snapshot_dir)
     return {

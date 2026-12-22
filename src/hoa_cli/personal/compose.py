@@ -71,11 +71,12 @@ from .skillfile import (
     sha256_text,
     skill_writer_lock,
     split_frontmatter,
+    validate_pycache_dir,
     validate_slug,
     write_text_file,
 )
 
-SKIP_COPY = (SNAPSHOT_DIR, MANIFEST_NAME, "__pycache__")
+SKIP_COPY = (SNAPSHOT_DIR, MANIFEST_NAME)
 EXPLICIT_ONLY = frozenset(
     {
         "hoa-mine",
@@ -224,6 +225,9 @@ def _copy_skill_dir(source: Path, destination: Path) -> None:
                     raise PersonalError(
                         f"{path}: cannot copy a linked skill file or directory"
                     )
+                if name == "__pycache__" and path.is_dir():
+                    validate_pycache_dir(path)
+                    skipped.add(name)
         return skipped
 
     shutil.copytree(source, destination, ignore=ignore)
@@ -255,13 +259,16 @@ def _stage_packages(
         visible_files = _visible_files(source.path) if name in enable else {}
         payload = staging / name
         if target.exists():
-            digest = package_digest(target, ignored=("__pycache__",))
-            if digest == package_digest(source.path, ignored=SKIP_COPY):
+            digest = package_digest(target, ignore_pycache=True)
+            if digest == package_digest(
+                source.path, ignored=SKIP_COPY, ignore_pycache=True
+            ):
                 if not visible_files:
                     continue
             elif name not in EXPLICIT_ONLY and digest == package_digest(
                 source.path,
                 ignored=SKIP_COPY,
+                ignore_pycache=True,
                 replacements=visible_files or _visible_files(source.path),
             ):
                 continue
@@ -305,13 +312,29 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
             rename_with_retry(payload, target)
             published.append(target)
     except Exception:
+        restore_failed = False
         for target in reversed(published):
-            rename_with_retry(target, staged[target])
+            try:
+                rename_with_retry(target, staged[target])
+            except OSError:
+                restore_failed = True
         for target in reversed(moved):
-            rename_with_retry(backup / target.name, target)
+            try:
+                rename_with_retry(backup / target.name, target)
+            except OSError:
+                restore_failed = True
         for directory in created_parents:
             if directory.is_dir():
-                directory.rmdir()
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+        if restore_failed:
+            preserved = dest.parent / f".hoa-preserved-{staging.name}"
+            try:
+                rename_with_retry(backup, preserved)
+            except OSError:
+                pass
         raise
 
 

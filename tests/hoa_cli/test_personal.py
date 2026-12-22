@@ -1681,6 +1681,9 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
         "---\n"
         "name: ext-docs\n"
         f"description: {json.dumps('Third-party documentation workflow ' * 15)}\n"
+        "metadata:\n"
+        '  author: "upstream-example"\n'
+        '  source: "third-party"\n'
         "---\n\n"
         "# ext-docs\n\nSee ../upstream-extra/playbook.md when available.\n",
         encoding="utf-8",
@@ -1705,6 +1708,10 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
     cache_dir = source / "skills" / "engineering" / "alpha-cap" / "scripts" / "__pycache__"
     cache_dir.mkdir(parents=True)
     (cache_dir / "helper.cpython-315.pyc").write_bytes(b"pyc-bytes")
+    (source / "skills" / "productivity" / "beta-cap" / "scripts").mkdir(parents=True)
+    (source / "skills" / "productivity" / "beta-cap" / "scripts" / "run.py").write_text(
+        "print('ok')\n", encoding="utf-8"
+    )
     shutil.copytree(
         source / "skills" / "engineering" / "alpha-cap",
         host / "alpha-cap",
@@ -1729,6 +1736,19 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
         host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
     )
     assert updated["applied"] is True
+    # Bytecode created inside an installed capability after adoption must not block rollback.
+    beta_cache = host / "beta-cap" / "scripts" / "__pycache__"
+    beta_cache.mkdir(parents=True)
+    (beta_cache / "run.cpython-315.pyc").write_bytes(b"pyc-bytes")
+    assert not (host / "alpha-cap" / "scripts" / "__pycache__").exists()
+
+    # Non-bytecode files smuggled inside __pycache__ must fail closed.
+    smuggled = beta_cache / "evil.txt"
+    smuggled.write_text("not bytecode", encoding="utf-8")
+    code, _, err = _personal(host, "rollback")
+    assert code != 0 and "unexpected non-bytecode entry inside __pycache__" in err
+    smuggled.unlink()
+
     rolled = _personal_json(host, "rollback")
     assert rolled["ok"] is True
 
@@ -1761,3 +1781,50 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
     code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
     assert code == 1
     assert any("metadata.revision" in f for f in json.loads(out)["findings"])
+
+    # 4) Stripping the entire metadata block from a personal-referenced HOA capability still fails closed.
+    stripped = re.sub(r"metadata:\n(?:  .*\n)+", "", alpha_orig)
+    alpha_md.write_text(stripped, encoding="utf-8")
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("metadata must be a YAML mapping" in f for f in json.loads(out)["findings"])
+    alpha_md.write_text(alpha_orig, encoding="utf-8")
+
+    # 5) Rollback fails closed when an unreadable file prevents scanning sibling references.
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    bad_ref = third_party / "references" / "bad.md"
+    bad_ref.parent.mkdir(parents=True)
+    bad_ref.write_bytes(b"\xff\xfe")
+    code, _, err = _personal(host, "rollback")
+    assert code != 0 and "cannot verify sibling dependencies before rollback" in err
+    bad_ref.unlink()
+    assert _personal_json(host, "rollback")["ok"] is True
+
+
+def test_rollback_preserves_staging_backup_when_restore_rename_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+
+    real_rename = skillfile.rename_with_retry
+    moved_once = False
+
+    def fail_save(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    def fail_restore_rename(src: Path, dst: Path, **kwargs: object) -> None:
+        nonlocal moved_once
+        if not moved_once:
+            moved_once = True
+            real_rename(src, dst, **kwargs)
+            return
+        raise PermissionError("locked during restore")
+
+    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
+    monkeypatch.setattr(skillfile, "rename_with_retry", fail_restore_rename)
+    with pytest.raises(OSError, match="disk full"):
+        P.rollback_skill(name="my-flow", dest=host)
+    preserved = list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
+    assert len(preserved) == 1
