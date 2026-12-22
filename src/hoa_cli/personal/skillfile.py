@@ -733,8 +733,10 @@ def commit_skill_change(
     changed = {rel: data for rel, data in candidate.items() if data != original[rel]}
     m_path = manifest_path(skill_dir)
     original_manifest_bytes = m_path.read_bytes() if m_path.is_file() else None
+    snapshot_created = False
     try:
         snapshot_dir.mkdir(parents=True)
+        snapshot_created = True
         for relative, data in original.items():
             if data is not None:
                 target = snapshot_dir / relative
@@ -771,7 +773,7 @@ def commit_skill_change(
                     rename_with_retry(target, payload)
                 except BaseException:
                     restore_failed = True
-        if not restore_failed:
+        if snapshot_created and not restore_failed:
             shutil.rmtree(snapshot_dir, ignore_errors=True)
             if not present and snapshot_dir.parent.is_dir():
                 try:
