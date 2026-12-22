@@ -906,7 +906,10 @@ def rollback_snapshot(
             if (
                 target == skill_dir
                 or target in siblings
-                or package_digest(target, ignore_pycache=True) != expected
+                or (
+                    package_digest(target, ignore_pycache=True) != expected
+                    and package_digest(target) != expected
+                )
             ):
                 raise PersonalError(
                     f"{target}: snapshot sibling digest mismatch or invalid record"

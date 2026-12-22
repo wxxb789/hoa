@@ -1683,6 +1683,8 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
         f"description: {json.dumps('Third-party documentation workflow ' * 15)}\n"
         "metadata:\n"
         '  author: "upstream-example"\n'
+        '  kind: "guide"\n'
+        '  revision: "2026-12"\n'
         '  source: "third-party"\n'
         "---\n\n"
         "# ext-docs\n\nSee ../upstream-extra/playbook.md when available.\n",

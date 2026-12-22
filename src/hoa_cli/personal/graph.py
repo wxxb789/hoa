@@ -39,7 +39,6 @@ TARGETS = frozenset(
     }
 )
 KINDS = frozenset({"controller", "stage", "mechanism", "entry"})
-HOA_METADATA_KEYS = frozenset({"revision", "areas", "targets", "kind"})
 HIDDEN_KEY = "disable-model-invocation"
 VISIBLE_DESCRIPTION_MAX = 350
 HIDDEN_DESCRIPTION_MAX = 1024
@@ -111,7 +110,7 @@ def _is_hoa_managed(
     if restored and any(_absolute(path).parent == abs_dir for path in restored):
         return True
     metadata = record.frontmatter.get("metadata")
-    if isinstance(metadata, dict) and any(key in metadata for key in HOA_METADATA_KEYS):
+    if isinstance(metadata, dict) and ("areas" in metadata or "targets" in metadata):
         return True
     return False
 

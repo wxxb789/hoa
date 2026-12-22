@@ -290,6 +290,13 @@ def _staging_parent(dest: Path) -> Path:
     return parent
 
 
+class _PreserveOnRestoreFailure(Exception):
+    """Wraps an exception whose rollback could not restore moved backups."""
+
+    def __init__(self, cause: BaseException) -> None:
+        self.cause = cause
+
+
 def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> None:
     if not staged:
         return
@@ -311,7 +318,7 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
                 moved.append(target)
             rename_with_retry(payload, target)
             published.append(target)
-    except Exception:
+    except Exception as exc:
         restore_failed = False
         for target in reversed(published):
             try:
@@ -330,11 +337,7 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
                 except OSError:
                     pass
         if restore_failed:
-            preserved = dest.parent / f".hoa-preserved-{staging.name}"
-            try:
-                rename_with_retry(backup, preserved)
-            except OSError:
-                pass
+            raise _PreserveOnRestoreFailure(exc) from exc
         raise
 
 
@@ -464,10 +467,9 @@ def _init_skill(
         raise PersonalError(
             f"name collision: {skill_dir} already exists without a personal skill manifest"
         )
-    with tempfile.TemporaryDirectory(
-        prefix=".hoa-init-", dir=_staging_parent(dest)
-    ) as temporary:
-        staging = Path(temporary)
+    staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
+    cleanup_staging = True
+    try:
         staged = _stage_packages(catalog, source_root, dest, closure, staging)
         blocks = _render_blocks(
             name,
@@ -502,6 +504,12 @@ def _init_skill(
             raise PersonalError("init validation failed: " + "; ".join(findings))
         save_manifest(payload, manifest)
         _promote_packages(dest, staged, staging)
+    except _PreserveOnRestoreFailure as preserved:
+        cleanup_staging = False
+        raise preserved.cause from preserved.__cause__
+    finally:
+        if cleanup_staging:
+            shutil.rmtree(staging, ignore_errors=True)
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
     report["capabilities_closure"] = closure
@@ -855,30 +863,35 @@ def discover_skills(
                         f"cap for a model-visible skill is {VISIBLE_DESCRIPTION_MAX}"
                     )
             enabled_closure = _closure_names(catalog, enable)
-            with (
-                skill_writer_lock(dest, create=True),
-                tempfile.TemporaryDirectory(
-                    prefix=".hoa-discover-", dir=_staging_parent(dest)
-                ) as temporary,
-            ):
-                staging = Path(temporary)
-                staged = _stage_packages(
-                    catalog,
-                    source_root,
-                    dest,
-                    enabled_closure,
-                    staging,
-                    enable=set(enable),
+            with skill_writer_lock(dest, create=True):
+                staging = Path(
+                    tempfile.mkdtemp(prefix=".hoa-discover-", dir=_staging_parent(dest))
                 )
-                findings = check_skills_root(dest, staged=staged)
-                if findings:
-                    raise PersonalError(
-                        "discover validation failed: " + "; ".join(findings)
+                cleanup_staging = True
+                try:
+                    staged = _stage_packages(
+                        catalog,
+                        source_root,
+                        dest,
+                        enabled_closure,
+                        staging,
+                        enable=set(enable),
                     )
-                _promote_packages(dest, staged, staging)
-                changed_paths = list(
-                    dict.fromkeys(name for name in enable if dest / name in staged)
-                )
+                    findings = check_skills_root(dest, staged=staged)
+                    if findings:
+                        raise PersonalError(
+                            "discover validation failed: " + "; ".join(findings)
+                        )
+                    _promote_packages(dest, staged, staging)
+                    changed_paths = list(
+                        dict.fromkeys(name for name in enable if dest / name in staged)
+                    )
+                except _PreserveOnRestoreFailure as preserved:
+                    cleanup_staging = False
+                    raise preserved.cause from preserved.__cause__
+                finally:
+                    if cleanup_staging:
+                        shutil.rmtree(staging, ignore_errors=True)
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
 
