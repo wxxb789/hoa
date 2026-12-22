@@ -2431,3 +2431,21 @@ def test_rollback_aborts_and_restores_sibling_modified_concurrently_before_renam
     assert (host / "beta-cap" / "concurrent.txt").read_text(encoding="utf-8") == "do-not-lose"
     assert _manifest(host).read_bytes() == manifest_before
     assert not list(host.glob(".hoa-rollback-*"))
+
+
+def test_commit_recovery_quarantines_concurrently_modified_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+
+    def mutate_beta_and_fail_save(*args: object, **kwargs: object) -> None:
+        (host / "beta-cap" / "user-edit.txt").write_text("keep-me", encoding="utf-8")
+        raise OSError("manifest write failed")
+
+    monkeypatch.setattr(skillfile, "save_manifest", mutate_beta_and_fail_save)
+    with pytest.raises(OSError, match="manifest write failed") as exc_info:
+        P.update_skill(name="my-flow", dest=host, add_capabilities=["beta-cap"], source=source, apply=True)
+    quarantined = list((host / "my-flow" / ".hoa-snapshots").glob("*/.quarantine/beta-cap/user-edit.txt"))
+    assert len(quarantined) == 1 and quarantined[0].read_text(encoding="utf-8") == "keep-me"
+    assert any(".quarantine" in n for n in getattr(exc_info.value, "__notes__", []))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -801,9 +802,22 @@ def commit_skill_change(
                 restore_errors.append(f"files: {err}")
         if siblings_mutated:
             for target, payload in reversed(list(staged.items())):
-                if target.exists() and not payload.exists():
+                if os.path.lexists(target) and not os.path.lexists(payload):
                     try:
-                        rename_with_retry(target, payload)
+                        quarantine = snapshot_dir / ".quarantine"
+                        quarantine.mkdir(exist_ok=True)
+                        reverted = quarantine / target.name
+                        rename_with_retry(target, reverted)
+                        if (
+                            package_digest(reverted, ignore_pycache=True)
+                            != siblings[target.name]
+                        ):
+                            restore_errors.append(
+                                f"sibling {target.name}: modified concurrently during commit; "
+                                f"preserved at {reverted}"
+                            )
+                        else:
+                            rename_with_retry(reverted, payload)
                     except BaseException as err:
                         restore_errors.append(f"sibling {target.name}: {err}")
         if restore_errors:
@@ -1098,8 +1112,8 @@ def rollback_snapshot(
                 restore_errors.append(f"manifest: {err}")
         for sibling in reversed(siblings):
             backup_path = staging_root / sibling.name
-            if backup_path.exists():
-                if sibling.exists():
+            if os.path.lexists(backup_path):
+                if os.path.lexists(sibling):
                     restore_errors.append(
                         f"sibling {sibling.name}: target path already exists during restore"
                     )
@@ -1130,12 +1144,27 @@ def rollback_snapshot(
         if safe_to_cleanup and not committed:
             shutil.rmtree(staging_root, ignore_errors=True)
     cleanup_warnings: list[str] = []
-    try:
-        shutil.rmtree(staging_root)
-    except FileNotFoundError:
-        pass
-    except OSError as err:
-        cleanup_warnings.append(f"{staging_root}: {err}")
+    preserve_staged_siblings = False
+    for sibling in siblings:
+        staged_sibling = staging_root / sibling.name
+        if os.path.lexists(staged_sibling):
+            try:
+                _verify_sibling_digest(
+                    staged_sibling, sibling_digests[sibling], label=sibling
+                )
+            except PersonalError as err:
+                preserve_staged_siblings = True
+                cleanup_warnings.append(
+                    f"{staged_sibling}: modified after rollback rename ({err}); "
+                    f"preserved staging at {staging_root}"
+                )
+    if not preserve_staged_siblings:
+        try:
+            shutil.rmtree(staging_root)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            cleanup_warnings.append(f"{staging_root}: {err}")
     for snapshot_dir in retired:
         try:
             shutil.rmtree(snapshot_dir)
