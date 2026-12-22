@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import re
+import sys
+from pathlib import Path
 
 if __package__:
     from ._change_evidence import (
@@ -23,22 +25,30 @@ if __package__:
         _workspace,
     )
 else:
-    from _change_evidence import (
-        _DIFF,
-        _EVIDENCE_KINDS,
-        EvidenceError,
-        _commit,
-        _git,
-        _git_path,
-        _identity,
-        _list,
-        _object,
-        _raw_diff,
-        _report,
-        _require,
-        _text,
-        _workspace,
-    )
+    _script_dir = str(Path(__file__).resolve().parent)
+    _added_script_dir = _script_dir not in sys.path
+    if _added_script_dir:
+        sys.path.insert(0, _script_dir)
+    try:
+        from _change_evidence import (
+            _DIFF,
+            _EVIDENCE_KINDS,
+            EvidenceError,
+            _commit,
+            _git,
+            _git_path,
+            _identity,
+            _list,
+            _object,
+            _raw_diff,
+            _report,
+            _require,
+            _text,
+            _workspace,
+        )
+    finally:
+        if _added_script_dir:
+            sys.path.remove(_script_dir)
 
 
 _HUNK = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)

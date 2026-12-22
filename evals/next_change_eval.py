@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 if __package__:
@@ -36,28 +37,36 @@ if __package__:
         verify_comprehension as verify_comprehension,
     )
 else:
-    from _change_evidence import (
-        _DIFF,
-        _EVIDENCE_KINDS,
-        EvidenceError as EvidenceError,
-        _commit,
-        _git,
-        _git_invocation,
-        _git_path,
-        _identity,
-        _list,
-        _object,
-        _raw_diff,
-        _report,
-        _require,
-        _text,
-        _workspace,
-    )
-    from comprehension_eval import (
-        _COMPREHENSION_LIMITS,
-        comprehension_answer_digest as comprehension_answer_digest,
-        verify_comprehension as verify_comprehension,
-    )
+    _script_dir = str(Path(__file__).resolve().parent)
+    _added_script_dir = _script_dir not in sys.path
+    if _added_script_dir:
+        sys.path.insert(0, _script_dir)
+    try:
+        from _change_evidence import (
+            _DIFF,
+            _EVIDENCE_KINDS,
+            EvidenceError as EvidenceError,
+            _commit,
+            _git,
+            _git_invocation,
+            _git_path,
+            _identity,
+            _list,
+            _object,
+            _raw_diff,
+            _report,
+            _require,
+            _text,
+            _workspace,
+        )
+        from comprehension_eval import (
+            _COMPREHENSION_LIMITS,
+            comprehension_answer_digest as comprehension_answer_digest,
+            verify_comprehension as verify_comprehension,
+        )
+    finally:
+        if _added_script_dir:
+            sys.path.remove(_script_dir)
 
 
 _NEXT_LIMITS = [

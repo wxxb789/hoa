@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import copy
 import hashlib
 import io
@@ -20,6 +19,8 @@ import pytest
 
 from hoa_cli.cli import main
 from hoa_cli.mirror.invariants import validate_analysis_report, validate_compare_report
+
+pytest.register_assert_rewrite("tests.hoa_cli._mirror_import_guard")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "mirror" / "canonical-synthetic"
@@ -619,6 +620,8 @@ runpy.run_module('hoa_cli.cli', run_name='__main__')
 def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_side_effects() -> (
     None
 ):
+    from tests.hoa_cli._mirror_import_guard import assert_mirror_import_surface
+
     out, _ = _run(
         [
             "mirror",
@@ -648,68 +651,7 @@ def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_si
     )
     assert analysis["turns"] == 1
 
-    # Static import/call surface: the sole subprocess is a local Git worktree lookup.
-    files = sorted((REPO_ROOT / "src" / "hoa_cli" / "mirror").glob("*.py"))
-    usage_modules = sorted((REPO_ROOT / "src" / "hoa_cli" / "history").glob("usage*.py"))
-    assert {"usage.py", "usage_codex.py", "usage_gdd.py", "usage_hosts.py"} <= {
-        path.name for path in usage_modules
-    }
-    files.extend(usage_modules)
-    forbidden_modules = {
-        "socket",
-        "ssl",
-        "urllib",
-        "http",
-        "requests",
-        "httpx",
-        "subprocess",
-        "threading",
-        "multiprocessing",
-        "concurrent",
-        "asyncio",
-        "webbrowser",
-    }
-    forbidden_calls = {"Popen", "urlopen", "create_connection", "Thread", "system"}
-    for path in files:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    top = alias.name.split(".")[0]
-                    permitted_git_import = (
-                        path.name == "paths.py"
-                        and alias.name == "subprocess"
-                        and alias.asname is None
-                    )
-                    assert permitted_git_import or top not in forbidden_modules, (
-                        f"{path.name} imports {alias.name}"
-                    )
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                top = node.module.split(".")[0]
-                assert top not in forbidden_modules, (
-                    f"{path.name} imports from {node.module}"
-                )
-            elif isinstance(node, ast.Call):
-                func = node.func
-                if (
-                    isinstance(func, ast.Attribute)
-                    and isinstance(func.value, ast.Name)
-                    and func.value.id == "subprocess"
-                ):
-                    assert path.name == "paths.py" and func.attr == "run"
-                    argv = node.args[0]
-                    assert isinstance(argv, ast.List)
-                    assert [
-                        item.value if isinstance(item, ast.Constant) else None
-                        for item in argv.elts
-                    ] == ["git", "-C", None, "rev-parse", "--show-toplevel"]
-                    assert all(keyword.arg != "shell" for keyword in node.keywords)
-                name = (
-                    func.attr
-                    if isinstance(func, ast.Attribute)
-                    else getattr(func, "id", "")
-                )
-                assert name not in forbidden_calls, f"{path.name} calls {name}"
+    assert_mirror_import_surface(REPO_ROOT / "src" / "hoa_cli")
 
 
 def test_cache_and_reasoning_subsets_cannot_be_counted_twice(tmp_path: Path) -> None:

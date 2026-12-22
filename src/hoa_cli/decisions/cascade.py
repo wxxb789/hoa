@@ -12,6 +12,7 @@ import json
 import math
 from time import perf_counter
 
+from .outcome_export import export_outcomes as export_outcomes
 from .packs import (
     assess_prediction,
     enforce_privacy,
