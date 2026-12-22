@@ -752,30 +752,35 @@ def commit_skill_change(
             rename_with_retry(payload, target)
         _restore_files(skill_dir, changed)
         save_manifest(skill_dir, updated_manifest)
-    except BaseException:
+    except BaseException as exc:
         if not snapshot_created:
             raise
-        restore_failed = False
+        restore_errors: list[str] = []
         try:
             if original_manifest_bytes is None:
                 m_path.unlink(missing_ok=True)
             else:
                 atomic_write_bytes(m_path, original_manifest_bytes)
-        except BaseException:
-            restore_failed = True
+        except BaseException as err:
+            restore_errors.append(f"manifest: {err}")
         try:
             _restore_files(
                 skill_dir, {relative: original[relative] for relative in changed}
             )
-        except BaseException:
-            restore_failed = True
+        except BaseException as err:
+            restore_errors.append(f"files: {err}")
         for target, payload in reversed(list(staged.items())):
             if target.exists() and not payload.exists():
                 try:
                     rename_with_retry(target, payload)
-                except BaseException:
-                    restore_failed = True
-        if snapshot_created and not restore_failed:
+                except BaseException as err:
+                    restore_errors.append(f"sibling {target.name}: {err}")
+        if restore_errors:
+            exc.add_note(
+                f"commit recovery incomplete; preserved snapshot at {snapshot_dir} "
+                f"({'; '.join(restore_errors)})"
+            )
+        elif snapshot_created:
             shutil.rmtree(snapshot_dir, ignore_errors=True)
             if not present and snapshot_dir.parent.is_dir():
                 try:
@@ -1031,6 +1036,7 @@ def rollback_snapshot(
         save_manifest(skill_dir, updated_manifest)
         safe_to_cleanup = True
     except BaseException as exc:
+        safe_to_cleanup = False
         if not live_mutated:
             safe_to_cleanup = True
             raise

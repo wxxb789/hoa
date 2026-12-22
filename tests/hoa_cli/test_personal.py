@@ -1913,6 +1913,18 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Pat
     code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
     assert code == 1
     assert any("corrupt.md" in f for f in json.loads(out)["findings"])
+    (tp_mixed / "references" / "corrupt.md").unlink()
+    # An escaping relative path inside an HOA-reachable third-party skill MUST also fail closed.
+    (tp_mixed / "SKILL.md").write_text(
+        "---\n"
+        "name: tp-mixed\n"
+        'description: "Third-party skill with escaping path."\n'
+        "---\n\n# tp-mixed\n\nSee ../../outside/leak.md for details.\n",
+        encoding="utf-8",
+    )
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("escapes host skills root" in f for f in json.loads(out)["findings"])
     shutil.rmtree(host / "hoa-mixed")
     shutil.rmtree(tp_mixed)
 

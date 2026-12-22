@@ -786,11 +786,14 @@ def inspect_root(
         if hoa_managed:
             findings.extend(edge_findings)
         else:
-            scan_errors.extend(
+            non_missing = [
                 f
                 for f in edge_findings
                 if not f.startswith("missing sibling dependency:")
-            )
+            ]
+            scan_errors.extend(non_missing)
+            if non_missing:
+                unreadable_by_skill.setdefault(record.name, []).extend(non_missing)
     if entries:
         findings.extend(_one_level_findings(edges, entries))
     managed_names = {
