@@ -35,11 +35,11 @@ _GUARDS = frozenset(
         "never skip tests or bypass ci",
         "never run without verification",
         "do not run unit and integration tests without approval",
-        "use pytest -v",
         "run tests and skip cache",
         "skip cache and run tests",
     }
 )
+_COMMANDS = frozenset({"pytest -v"})
 _ROUTING = re.compile(
     r"(?:ship|prepare|draft) (?:a )?release(?: notes)?"
     r"|(?:publish|draft|update) (?:the )?changelog"
@@ -50,14 +50,21 @@ _ROUTING = re.compile(
 
 
 def _directive(line: str) -> str:
-    return line.removeprefix("- ").removesuffix(".").lower()
+    return line.removeprefix("- ").removesuffix(".")
 
 
 def bounded_line(line: str, section: str, *, removable: bool = False) -> bool:
-    value = _directive(line)
+    directive = _directive(line)
+    value = directive.lower()
     if section.casefold() == "triggers":
         return _ROUTING.fullmatch(value) is not None
-    return _STYLE.fullmatch(value) is not None or (not removable and value in _GUARDS)
+    return _STYLE.fullmatch(value) is not None or (
+        not removable
+        and (
+            value in _GUARDS
+            or (value.startswith("use ") and directive[4:] in _COMMANDS)
+        )
+    )
 
 
 def validate_lines(

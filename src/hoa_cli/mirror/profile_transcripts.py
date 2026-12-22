@@ -27,6 +27,26 @@ _CORRECTION_SUMMARY = "User message starts with an explicit correction cue."
 _TOOL_SUMMARY = "Identical tool input failed again after the earlier failure returned."
 _ASSISTANT_SUMMARY = "Distinct assistant attempts recorded the same explicit error."
 
+# These lifecycle items describe conversation or state, not tool invocations.
+# Treat new item kinds as tool lifecycles until their semantics are known.
+_CODEX_NON_TOOL_ITEMS = frozenset(
+    {
+        "agentmessage",
+        "contextcompaction",
+        "enteredreviewmode",
+        "error",
+        "exitedreviewmode",
+        "functioncalloutput",
+        "hookprompt",
+        "message",
+        "plan",
+        "reasoning",
+        "subagentactivity",
+        "todolist",
+        "usermessage",
+    }
+)
+
 
 def _mapping(value: object) -> dict:
     return value if isinstance(value, dict) else {}
@@ -73,7 +93,7 @@ class Transcript:
     observable: set[str] = field(default_factory=set)
     observations: set[tuple[str, str, str, str]] = field(default_factory=set)
     _track_tool_pairs: bool = field(default=False, kw_only=True)
-    _calls: dict[str, tuple[str, object, int]] = field(default_factory=dict)
+    _calls: dict[str, tuple[str | None, object, int]] = field(default_factory=dict)
     _results: set[str] = field(default_factory=set)
     _failed: dict[str, tuple[int, str]] = field(default_factory=dict)
     _assistant_failures: dict[str, str] = field(default_factory=dict)
@@ -114,13 +134,12 @@ class Transcript:
                 )
             )
 
-    def call(self, identifier: str, name: str, arguments: object) -> None:
+    def call(self, identifier: str, name: str | None, arguments: object) -> None:
         if identifier in self._calls:
             return
         if (
             not identifier
-            or not name
-            or arguments is None
+            or (name is not None and (not name or arguments is None))
             or identifier in self._results
         ):
             if self._track_tool_pairs:
@@ -134,10 +153,12 @@ class Transcript:
             if self._track_tool_pairs and identifier not in self._results:
                 self.incomplete_detectors.add("tool_retry")
             return
-        self.observable.add("tool_retry")
         self._results.add(identifier)
-        self._sequence += 1
         name, arguments, started = call
+        if name is None:
+            return  # Lifecycle coverage only: no comparable retry inputs.
+        self.observable.add("tool_retry")
+        self._sequence += 1
         encoded = _encoded([name, arguments])
         # Match exact inputs even when redaction would make distinct inputs look identical.
         key = _digest(encoded)
@@ -263,6 +284,8 @@ def _codex_items(rows: list[tuple[dict, str]]) -> Iterator[tuple[str, dict, str,
         ):
             item = _mapping(row.get("item") or payload.get("item"))
             item_type = _string(item.get("type")).replace("_", "").casefold()
+            if item_type not in _CODEX_NON_TOOL_ITEMS:
+                item_type = f"tool:{item_type}"
             yield (
                 item_type,
                 item,
@@ -278,7 +301,7 @@ def _codex_items(rows: list[tuple[dict, str]]) -> Iterator[tuple[str, dict, str,
             "exec_command_end",
         ):
             yield (
-                "legacy-commandexecution",
+                "tool:legacy-commandexecution",
                 payload,
                 locator,
                 payload["type"] == "exec_command_begin",
@@ -319,12 +342,12 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     command_ids = {
         identifier
         for kind, item, _, _ in items
-        if kind == "commandexecution" and (identifier := _codex_tool_id(item))
+        if kind == "tool:commandexecution" and (identifier := _codex_tool_id(item))
     }
     native_ids = command_ids | {
         identifier
         for kind, item, _, _ in items
-        if kind in ("legacy-commandexecution", "mcptoolcall")
+        if kind in ("tool:legacy-commandexecution", "tool:mcptoolcall")
         and (identifier := _codex_tool_id(item))
     }
     for kind, item, locator, started in items:
@@ -348,20 +371,20 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
             # Multiple Codex record formats can encode the same response. Count
             # coverage without involving those records in explicit-failure dedupe.
             transcript.observable.add("assistant_retry")
-        elif kind in ("commandexecution", "legacy-commandexecution", "mcptoolcall"):
+        elif kind.startswith("tool:"):
             identifier = _codex_tool_id(item)
-            if kind == "legacy-commandexecution" and identifier in command_ids:
+            if kind == "tool:legacy-commandexecution" and identifier in command_ids:
                 continue  # A legacy shadow cannot complete a native item lifecycle.
             if identifier:
                 identifier = f"{kind}:{identifier}"
-            if kind != "mcptoolcall":
+            if kind in ("tool:commandexecution", "tool:legacy-commandexecution"):
                 name, arguments = "exec", item.get("command")
                 exit_code = item.get("exit_code", item.get("exitCode"))
                 output = item.get("aggregated_output", item.get("aggregatedOutput"))
                 failed = (type(exit_code) is int and exit_code != 0) or _failed_output(
                     output
                 )
-            else:
+            elif kind == "tool:mcptoolcall":
                 server, tool = _string(item.get("server")), _string(item.get("tool"))
                 name = f"mcp:{server}/{tool}" if server and tool else ""
                 arguments = item.get("arguments")
@@ -369,11 +392,15 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
                     arguments = {}
                 result = _mapping(item.get("result"))
                 failed = result.get("isError") is True or "Err" in result
+            else:
+                name, arguments, failed = None, None, False
             if started:
                 transcript.call(identifier, name, arguments)
             else:
                 # Ordered completions alone cannot distinguish a retry from parallel calls.
-                failed |= item.get("status") == "failed" or bool(item.get("error"))
+                failed |= name is not None and (
+                    item.get("status") == "failed" or bool(item.get("error"))
+                )
                 transcript.result(identifier, failed, locator)
         elif kind in ("function_call", "function_call_output"):
             identifier = _string(item.get("call_id"))
