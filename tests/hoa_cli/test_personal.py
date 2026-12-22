@@ -2933,3 +2933,192 @@ def test_recovery_cleanup_interrupt_preserves_original_error_and_notes_leftover_
         P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host3, name="my-flow")
     notes3 = getattr(exc_info3.value, "__notes__", [])
     assert any(".hoa-snapshots" in n and "ctrl-c during rmdir" in n for n in notes3)
+
+
+def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import stat
+    from hoa_cli.io import remove_tree_readonly_safe
+    from hoa_cli.personal import compose
+
+    source = _source(tmp_path, "alpha-cap")
+    ro_src = source / "skills" / "engineering" / "alpha-cap" / "assets" / "readonly.txt"
+    ro_src.parent.mkdir(parents=True, exist_ok=True)
+    ro_src.write_text("immutable-source-asset\n", encoding="utf-8")
+    os.chmod(ro_src, stat.S_IREAD)
+    orig_src_mode = stat.S_IMODE(os.lstat(ro_src).st_mode)
+    orig_src_bytes = ro_src.read_bytes()
+
+    try:
+        # 1) _init_skill: aborted validation path cleans up read-only staged copy completely
+        # without altering source permissions/contents or masking the primary PersonalError.
+        host_init = tmp_path / "host-init-ro"
+        host_init.mkdir()
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                compose,
+                "check_skills_root",
+                lambda *a, **kw: ["forced init validation failure"],
+            )
+            with pytest.raises(P.PersonalError, match="forced init validation failure") as exc_init:
+                P.init_skill(
+                    name="my-flow",
+                    dest=host_init,
+                    source=source,
+                    capabilities=["alpha-cap"],
+                    triggers=["ship release"],
+                )
+            assert not getattr(exc_init.value, "__notes__", [])
+        assert not list(host_init.glob(".hoa-init-*"))
+        assert stat.S_IMODE(os.lstat(ro_src).st_mode) == orig_src_mode
+        assert ro_src.read_bytes() == orig_src_bytes
+
+        # 2) discover_skills: both aborted validation cleanup AND successful replacement
+        # backup (.previous) cleanup remove read-only staged files cleanly with no warnings.
+        _write_skill(source / "skills", "engineering", "gamma-cap", hidden=True)
+        gamma_ro = source / "skills" / "engineering" / "gamma-cap" / "assets" / "ro-gamma.txt"
+        gamma_ro.parent.mkdir(parents=True, exist_ok=True)
+        gamma_ro.write_text("gamma-readonly\n", encoding="utf-8")
+        os.chmod(gamma_ro, stat.S_IREAD)
+        orig_gamma_mode = stat.S_IMODE(os.lstat(gamma_ro).st_mode)
+
+        host_disc = tmp_path / "host-disc-ro"
+        host_disc.mkdir()
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                compose,
+                "check_skills_root",
+                lambda *a, **kw: ["forced discover validation failure"],
+            )
+            with pytest.raises(
+                P.PersonalError, match="forced discover validation failure"
+            ) as exc_disc:
+                P.discover_skills(dest=host_disc, source=source, enable=["gamma-cap"])
+            assert not getattr(exc_disc.value, "__notes__", [])
+        assert not list(host_disc.glob(".hoa-discover-*"))
+
+        # Pre-seed an existing read-only copy so successful discover moves it into `.previous`
+        # and cleans up the `.previous` staging backup containing read-only files.
+        shutil.copytree(source / "skills" / "engineering" / "gamma-cap", host_disc / "gamma-cap")
+        disc_report = P.discover_skills(dest=host_disc, source=source, enable=["gamma-cap"])
+        assert disc_report["ok"] is True
+        assert "cleanup_warnings" not in disc_report
+        assert not list(host_disc.glob(".hoa-discover-*"))
+        assert stat.S_IMODE(os.lstat(gamma_ro).st_mode) == orig_gamma_mode
+        assert gamma_ro.read_text(encoding="utf-8") == "gamma-readonly\n"
+
+        # 3) rollback_snapshot: rolling back an added capability containing read-only files
+        # cleans up `.hoa-rollback-*` staging with no cleanup_warnings and preserves rollback guarantees.
+        _write_skill(source / "skills", "engineering", "beta-cap")
+        beta_ro = source / "skills" / "engineering" / "beta-cap" / "assets" / "ro-beta.txt"
+        beta_ro.parent.mkdir(parents=True, exist_ok=True)
+        beta_ro.write_text("beta-readonly\n", encoding="utf-8")
+        os.chmod(beta_ro, stat.S_IREAD)
+        orig_beta_mode = stat.S_IMODE(os.lstat(beta_ro).st_mode)
+
+        host_rb = tmp_path / "host-rb-ro"
+        host_rb.mkdir()
+        init_ok = P.init_skill(
+            name="my-flow",
+            dest=host_rb,
+            source=source,
+            capabilities=["alpha-cap"],
+            triggers=["ship release"],
+        )
+        assert init_ok["ok"] is True
+        assert "cleanup_warnings" not in init_ok
+        assert not list(host_rb.glob(".hoa-init-*"))
+
+        upd_ok = _personal_json(
+            host_rb, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+        )
+        assert upd_ok["applied"] is True
+        assert (host_rb / "beta-cap" / "assets" / "ro-beta.txt").is_file()
+
+        rb_ok = P.rollback_skill(name="my-flow", dest=host_rb)
+        assert rb_ok["ok"] is True
+        assert "beta-cap" in rb_ok["removed_siblings"]
+        assert "cleanup_warnings" not in rb_ok
+        assert not (host_rb / "beta-cap").exists()
+        assert not list(host_rb.glob(".hoa-rollback-*"))
+        assert stat.S_IMODE(os.lstat(beta_ro).st_mode) == orig_beta_mode
+        assert beta_ro.read_text(encoding="utf-8") == "beta-readonly\n"
+
+        # Also verify rollback recovery-path cleanup (when rollback aborts mid-flight with a
+        # read-only sibling staged in `.hoa-rollback-*`) restores live state cleanly and removes
+        # staging without attaching cleanup failure notes or masking the primary error.
+        _personal_json(
+            host_rb, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+        )
+        assert (host_rb / "beta-cap" / "assets" / "ro-beta.txt").is_file()
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                skillfile,
+                "save_manifest",
+                lambda *a, **kw: (_ for _ in ()).throw(OSError("forced rollback manifest fail")),
+            )
+            with pytest.raises(OSError, match="forced rollback manifest fail") as exc_rb:
+                P.rollback_skill(name="my-flow", dest=host_rb)
+            assert not getattr(exc_rb.value, "__notes__", [])
+        assert (host_rb / "beta-cap" / "assets" / "ro-beta.txt").is_file()
+        assert not list(host_rb.glob(".hoa-rollback-*"))
+
+        # 4) Boundary & error propagation checks for remove_tree_readonly_safe:
+        # - Never mutates an external read-only file referenced outside staging.
+        # - Propagates genuine non-read-only PermissionError (e.g. active lock) without swallowing.
+        outside = tmp_path / "outside-ro"
+        outside.mkdir()
+        outside_file = outside / "protected.txt"
+        outside_file.write_text("keep-me-readonly\n", encoding="utf-8")
+        os.chmod(outside_file, stat.S_IREAD)
+        outside_mode = stat.S_IMODE(os.lstat(outside_file).st_mode)
+
+        staged_tree = tmp_path / "staged-boundary"
+        staged_tree.mkdir()
+        inner_ro = staged_tree / "inner.txt"
+        inner_ro.write_text("staged-only\n", encoding="utf-8")
+        os.chmod(inner_ro, stat.S_IREAD)
+        link_created = False
+        try:
+            os.symlink(outside, staged_tree / "ext-link", target_is_directory=True)
+            link_created = True
+        except OSError:
+            link_created = False
+        remove_tree_readonly_safe(staged_tree)
+        assert not staged_tree.exists()
+        assert outside_file.read_text(encoding="utf-8") == "keep-me-readonly\n"
+        assert stat.S_IMODE(os.lstat(outside_file).st_mode) == outside_mode
+        _ = link_created
+
+        # Genuine error propagation (not swallowed): simulate a persistent PermissionError.
+        locked_tree = tmp_path / "locked-tree"
+        locked_tree.mkdir()
+        locked_file = locked_tree / "held.txt"
+        locked_file.write_text("locked\n", encoding="utf-8")
+        real_unlink = os.unlink
+
+        def always_deny_unlink(path: object, *args: object, **kwargs: object) -> None:
+            if str(path).endswith("held.txt"):
+                raise PermissionError("file held open by another process")
+            real_unlink(path, *args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "unlink", always_deny_unlink)
+            with pytest.raises(PermissionError, match="file held open by another process"):
+                remove_tree_readonly_safe(locked_tree)
+        remove_tree_readonly_safe(locked_tree)
+        assert not locked_tree.exists()
+    finally:
+        # Restore write bits on fixture files so pytest tmp_path teardown always succeeds.
+        for ro_path in (
+            ro_src,
+            source / "skills" / "engineering" / "gamma-cap" / "assets" / "ro-gamma.txt",
+            source / "skills" / "engineering" / "beta-cap" / "assets" / "ro-beta.txt",
+            tmp_path / "outside-ro" / "protected.txt",
+            tmp_path / "host-disc-ro" / "gamma-cap" / "assets" / "ro-gamma.txt",
+            tmp_path / "host-rb-ro" / "alpha-cap" / "assets" / "readonly.txt",
+            tmp_path / "host-rb-ro" / "beta-cap" / "assets" / "ro-beta.txt",
+        ):
+            if ro_path.exists():
+                os.chmod(ro_path, stat.S_IWRITE | stat.S_IREAD)

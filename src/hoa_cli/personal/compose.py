@@ -14,7 +14,7 @@ from typing import Any, Sequence
 
 import yaml
 
-from ..io import path_entry_exists, rename_with_retry
+from ..io import path_entry_exists, remove_tree_readonly_safe, rename_with_retry
 from .compose_render import (
     CONDITION_RE,
     _block_map,
@@ -624,7 +624,7 @@ def _init_skill(
                 )
         if safe_to_cleanup:
             try:
-                shutil.rmtree(staging)
+                remove_tree_readonly_safe(staging)
             except FileNotFoundError:
                 pass
             except BaseException as err:
@@ -635,7 +635,7 @@ def _init_skill(
         raise
     if not cleanup_warnings:
         try:
-            shutil.rmtree(staging)
+            remove_tree_readonly_safe(staging)
         except FileNotFoundError:
             pass
         except OSError as err:
@@ -1060,7 +1060,7 @@ def discover_skills(
                             )
                     if safe_to_cleanup:
                         try:
-                            shutil.rmtree(staging)
+                            remove_tree_readonly_safe(staging)
                         except FileNotFoundError:
                             pass
                         except BaseException as err:
@@ -1071,7 +1071,7 @@ def discover_skills(
                     raise
                 if not cleanup_warnings:
                     try:
-                        shutil.rmtree(staging)
+                        remove_tree_readonly_safe(staging)
                     except FileNotFoundError:
                         pass
                     except OSError as err:

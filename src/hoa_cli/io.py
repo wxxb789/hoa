@@ -5,8 +5,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import stat
 import tempfile
 import time
+from typing import Any
 
 
 def unique_json_object(
@@ -165,6 +168,87 @@ def path_entry_exists(path: Path) -> bool:
     except (FileNotFoundError, NotADirectoryError):
         return False
     return True
+
+
+def _make_entry_writable(path: Path) -> None:
+    """Best-effort chmod +u+rwx on a regular entry without following symlinks/junctions."""
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode):
+        return
+    if hasattr(os.path, "isjunction") and os.path.isjunction(path):
+        return
+    target_mode = st.st_mode | stat.S_IWUSR | stat.S_IRUSR
+    if stat.S_ISDIR(st.st_mode):
+        target_mode |= stat.S_IXUSR
+    os.chmod(path, target_mode)
+
+
+def remove_tree_readonly_safe(root: Path) -> None:
+    """Recursively remove a private transaction-owned directory, resetting read-only bits.
+
+    Matches ``tempfile.TemporaryDirectory``'s read-only cleanup guarantee on Windows/POSIX
+    while never traversing or mutating outside ``root`` and never following symlinks or
+    junctions. Genuine non-read-only failures propagate unchanged.
+    """
+    root_path = Path(root)
+    root_resolved = root_path.resolve()
+    retried: set[str] = set()
+
+    def _within_root(candidate: Path) -> bool:
+        try:
+            # Keep symlink/junction entries anchored lexically inside root without
+            # resolving through a link target, while resolving parent directories
+            # to catch any parent traversal escape.
+            if os.path.islink(candidate) or (
+                hasattr(os.path, "isjunction") and os.path.isjunction(candidate)
+            ):
+                parent_resolved = candidate.parent.resolve()
+                return (
+                    parent_resolved == root_resolved
+                    or parent_resolved.is_relative_to(root_resolved)
+                )
+            resolved = candidate.resolve()
+        except OSError:
+            return False
+        return resolved == root_resolved or resolved.is_relative_to(root_resolved)
+
+    def _onexc(
+        func: Callable[..., Any], failed_path: str | bytes, exc: BaseException
+    ) -> None:
+        if not isinstance(exc, PermissionError):
+            raise exc
+        path_str = os.fsdecode(failed_path)
+        key = os.path.normcase(os.path.abspath(path_str))
+        if key in retried or not path_str:
+            raise exc
+        retried.add(key)
+        entry = Path(path_str)
+        if not _within_root(entry):
+            raise exc
+        try:
+            parent = entry.parent
+            if parent != entry and _within_root(parent):
+                _make_entry_writable(parent)
+            _make_entry_writable(entry)
+        except OSError:
+            raise exc
+        is_link_or_junction = os.path.islink(entry) or (
+            hasattr(os.path, "isjunction") and os.path.isjunction(entry)
+        )
+        if func in (os.scandir, os.open):
+            if is_link_or_junction:
+                raise exc
+            shutil.rmtree(entry, onexc=_onexc)
+        else:
+            try:
+                func(failed_path)
+            except OSError as retry_err:
+                if func is os.rmdir and entry.is_dir() and not is_link_or_junction:
+                    shutil.rmtree(entry, onexc=_onexc)
+                else:
+                    raise retry_err
+
+    shutil.rmtree(root_path, onexc=_onexc)
 
 
 def atomic_write_bytes(

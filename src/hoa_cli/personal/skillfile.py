@@ -21,6 +21,7 @@ from ..io import (
     advisory_file_lock,
     atomic_write_bytes,
     path_entry_exists,
+    remove_tree_readonly_safe,
     rename_with_retry,
 )
 
@@ -1173,7 +1174,7 @@ def rollback_snapshot(
     except BaseException as exc:
         if not siblings_mutated:
             try:
-                shutil.rmtree(staging_root)
+                remove_tree_readonly_safe(staging_root)
             except FileNotFoundError:
                 pass
             except BaseException as err:
@@ -1219,7 +1220,7 @@ def rollback_snapshot(
             )
         else:
             try:
-                shutil.rmtree(staging_root)
+                remove_tree_readonly_safe(staging_root)
             except FileNotFoundError:
                 pass
             except BaseException as err:
@@ -1246,7 +1247,7 @@ def rollback_snapshot(
                 )
         if not preserve_staged_siblings:
             try:
-                shutil.rmtree(staging_root)
+                remove_tree_readonly_safe(staging_root)
             except FileNotFoundError:
                 pass
             except OSError as err:
