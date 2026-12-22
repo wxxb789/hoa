@@ -1204,19 +1204,26 @@ def rollback_snapshot(
         raise
     cleanup_warnings: list[str] = []
     preserve_staged_siblings = False
-    for sibling in siblings:
-        staged_sibling = staging_root / sibling.name
-        try:
-            if path_entry_exists(staged_sibling):
-                _verify_sibling_digest(
-                    staged_sibling, sibling_digests[sibling], label=sibling
+    try:
+        for sibling in siblings:
+            staged_sibling = staging_root / sibling.name
+            try:
+                if path_entry_exists(staged_sibling):
+                    _verify_sibling_digest(
+                        staged_sibling, sibling_digests[sibling], label=sibling
+                    )
+            except (PersonalError, OSError) as err:
+                preserve_staged_siblings = True
+                cleanup_warnings.append(
+                    f"{staged_sibling}: unable to verify staged sibling before cleanup ({err}); "
+                    f"preserved staging at {staging_root}"
                 )
-        except (PersonalError, OSError) as err:
-            preserve_staged_siblings = True
-            cleanup_warnings.append(
-                f"{staged_sibling}: unable to verify staged sibling before cleanup ({err}); "
-                f"preserved staging at {staging_root}"
-            )
+    except BaseException as exc:
+        exc.add_note(
+            f"rollback committed to {skill_dir}, but post-rollback sibling verification was "
+            f"interrupted; preserved staging at {staging_root}"
+        )
+        raise
     if not preserve_staged_siblings:
         try:
             shutil.rmtree(staging_root)

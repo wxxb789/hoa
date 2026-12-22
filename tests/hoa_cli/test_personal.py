@@ -2707,3 +2707,31 @@ def test_hoa_reachable_third_party_cycle_is_detected(tmp_path: Path) -> None:
     findings = P.check_skills_root(host)
     assert any("reference cycle:" in f and "tp-a" in f and "tp-b" in f for f in findings)
     assert not any("tp-u" in f or "tp-v" in f for f in findings)
+
+
+def test_rollback_post_commit_verification_interrupt_attaches_note_and_preserves_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    manifest_file = _manifest(host)
+    pre_rollback_manifest = manifest_file.read_bytes()
+    real_open = Path.open
+
+    def interrupt_post_commit_verify(self: Path, *args: object, **kwargs: object) -> object:
+        if (
+            any(part.startswith(".hoa-rollback-") for part in self.parts)
+            and "beta-cap" in self.parts
+            and manifest_file.read_bytes() != pre_rollback_manifest
+        ):
+            raise KeyboardInterrupt("ctrl-c during post-rollback verify")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", interrupt_post_commit_verify)
+    with pytest.raises(KeyboardInterrupt, match="ctrl-c during post-rollback verify") as exc_info:
+        P.rollback_skill(name="my-flow", dest=host)
+    notes = getattr(exc_info.value, "__notes__", [])
+    assert any("rollback committed" in n and ".hoa-rollback-" in n for n in notes)
+    assert manifest_file.read_bytes() != pre_rollback_manifest
+    assert list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
