@@ -679,9 +679,23 @@ def inspect_root(
         edges_by_skill.setdefault(record.name, []).extend(skill_edges)
         if hoa_managed:
             findings.extend(edge_findings)
+        else:
+            scan_errors.extend(
+                f
+                for f in edge_findings
+                if not f.startswith("missing sibling dependency:")
+            )
     if entries:
         findings.extend(_one_level_findings(edges, entries))
-    findings.extend(_cycle_findings(edges_by_skill, skill_md_by_name))
+    managed_names = {
+        record.name for record in records if _absolute(record.dir) in managed_dirs
+    }
+    managed_edges_by_skill = {
+        name: skill_edges
+        for name, skill_edges in edges_by_skill.items()
+        if name in managed_names
+    }
+    findings.extend(_cycle_findings(managed_edges_by_skill, skill_md_by_name))
     unique_findings = list(dict.fromkeys(findings))
     return {
         "root": str(root),
