@@ -509,12 +509,14 @@ def _tracked_bytes(
     result: dict[str, bytes | None] = {}
     for relative in TRACKED_FILES:
         source = skill_dir / relative
-        if source.is_file():
+        try:
             result[relative] = source.read_bytes()
-        elif (relative == "SKILL.md" and not allow_inactive) or source.exists():
-            raise PersonalError(f"{source}: expected a regular file")
-        else:
+        except FileNotFoundError:
+            if relative == "SKILL.md" and not allow_inactive:
+                raise PersonalError(f"{source}: expected a regular file") from None
             result[relative] = None
+        except (IsADirectoryError, NotADirectoryError) as err:
+            raise PersonalError(f"{source}: expected a regular file") from err
     return result
 
 
@@ -879,8 +881,8 @@ def commit_skill_change(
         raise
     try:
         manifest_backup.unlink(missing_ok=True)
-    except OSError:
-        pass
+    except OSError as err:
+        entry["cleanup_warnings"] = [f"{manifest_backup}: {err}"]
     return entry
 
 
