@@ -733,9 +733,17 @@ def commit_skill_change(
     changed = {rel: data for rel, data in candidate.items() if data != original[rel]}
     m_path = manifest_path(skill_dir)
     original_manifest_bytes = m_path.read_bytes() if m_path.is_file() else None
-    live_mutated = False
+    snapshot_owned = False
+    siblings_mutated = False
+    files_mutated = False
+    manifest_mutated = False
     try:
-        snapshot_dir.mkdir(parents=True)
+        try:
+            snapshot_dir.mkdir(parents=True)
+        except FileExistsError:
+            raise
+        else:
+            snapshot_owned = True
         for relative, data in original.items():
             if data is not None:
                 target = snapshot_dir / relative
@@ -750,14 +758,16 @@ def commit_skill_change(
                 encoding="utf-8",
                 newline="\n",
             )
-        live_mutated = True
+        siblings_mutated = True
         for target, payload in staged.items():
             rename_with_retry(payload, target)
+        files_mutated = True
         _restore_files(skill_dir, changed)
+        manifest_mutated = True
         save_manifest(skill_dir, updated_manifest)
     except BaseException as exc:
         restore_errors: list[str] = []
-        if live_mutated:
+        if manifest_mutated:
             try:
                 if original_manifest_bytes is None:
                     m_path.unlink(missing_ok=True)
@@ -765,12 +775,14 @@ def commit_skill_change(
                     atomic_write_bytes(m_path, original_manifest_bytes)
             except BaseException as err:
                 restore_errors.append(f"manifest: {err}")
+        if files_mutated:
             try:
                 _restore_files(
                     skill_dir, {relative: original[relative] for relative in changed}
                 )
             except BaseException as err:
                 restore_errors.append(f"files: {err}")
+        if siblings_mutated:
             for target, payload in reversed(list(staged.items())):
                 if target.exists() and not payload.exists():
                     try:
@@ -783,7 +795,9 @@ def commit_skill_change(
                 f"({'; '.join(restore_errors)})"
             )
         else:
-            if snapshot_dir.exists():
+            if (
+                snapshot_owned or not isinstance(exc, FileExistsError)
+            ) and snapshot_dir.exists():
                 try:
                     shutil.rmtree(snapshot_dir)
                 except OSError as err:
@@ -797,7 +811,7 @@ def commit_skill_change(
                 except OSError:
                     pass
             if (
-                live_mutated
+                files_mutated
                 and "agents/openai.yaml" in changed
                 and original["agents/openai.yaml"] is None
             ):
@@ -1032,7 +1046,9 @@ def rollback_snapshot(
     m_path = manifest_path(skill_dir)
     original_manifest_bytes = m_path.read_bytes()
     staging_root = Path(tempfile.mkdtemp(prefix=".hoa-rollback-", dir=root))
-    live_mutated = False
+    siblings_mutated = False
+    files_mutated = False
+    manifest_mutated = False
     safe_to_cleanup = False
     committed = False
     try:
@@ -1044,24 +1060,27 @@ def rollback_snapshot(
                 backup_file = current_backup_dir / rel
                 backup_file.parent.mkdir(parents=True, exist_ok=True)
                 backup_file.write_bytes(data)
-        live_mutated = True
+        siblings_mutated = True
         for sibling in siblings:
             rename_with_retry(sibling, staging_root / sibling.name)
+        files_mutated = True
         _restore_files(skill_dir, changed)
+        manifest_mutated = True
         save_manifest(skill_dir, updated_manifest)
         committed = True
         safe_to_cleanup = True
     except BaseException as exc:
         committed = False
         safe_to_cleanup = False
-        if not live_mutated:
+        if not siblings_mutated:
             safe_to_cleanup = True
             raise
         restore_errors: list[str] = []
-        try:
-            atomic_write_bytes(m_path, original_manifest_bytes)
-        except BaseException as err:
-            restore_errors.append(f"manifest: {err}")
+        if manifest_mutated:
+            try:
+                atomic_write_bytes(m_path, original_manifest_bytes)
+            except BaseException as err:
+                restore_errors.append(f"manifest: {err}")
         for sibling in reversed(siblings):
             backup_path = staging_root / sibling.name
             if backup_path.exists():
@@ -1074,10 +1093,11 @@ def rollback_snapshot(
                     rename_with_retry(backup_path, sibling)
                 except BaseException as err:
                     restore_errors.append(f"sibling {sibling.name}: {err}")
-        try:
-            _restore_files(skill_dir, {rel: current[rel] for rel in changed})
-        except BaseException as err:
-            restore_errors.append(f"files: {err}")
+        if files_mutated:
+            try:
+                _restore_files(skill_dir, {rel: current[rel] for rel in changed})
+            except BaseException as err:
+                restore_errors.append(f"files: {err}")
         if restore_errors:
             backup_hint = (
                 f"; preserved staging backup at {staging_root}"

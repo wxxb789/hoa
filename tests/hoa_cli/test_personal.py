@@ -2292,3 +2292,29 @@ def test_commit_snapshot_prep_interrupt_cleans_up_without_rewriting_live_files(
         P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
     assert write_calls == 0
     assert _tree_hash(host) == before_hash
+
+
+def test_rollback_first_sibling_rename_failure_does_not_rewrite_live_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    before_hash = _tree_hash(host)
+    write_calls = 0
+
+    def always_locked(src: Path, dst: Path, **kwargs: object) -> None:
+        raise PermissionError(13, "Access is denied (WinError 5)")
+
+    def forbid_atomic_write(*args: object, **kwargs: object) -> None:
+        nonlocal write_calls
+        write_calls += 1
+        raise AssertionError("live files/manifest must not be rewritten when first rename fails")
+
+    monkeypatch.setattr(skillfile, "rename_with_retry", always_locked)
+    monkeypatch.setattr(skillfile, "atomic_write_bytes", forbid_atomic_write)
+    with pytest.raises(PermissionError, match="WinError 5"):
+        P.rollback_skill(name="my-flow", dest=host)
+    assert write_calls == 0
+    assert _tree_hash(host) == before_hash
+    assert not list(host.glob(".hoa-rollback-*"))
