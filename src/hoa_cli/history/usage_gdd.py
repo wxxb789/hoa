@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
+from .gdd_artifacts import GDD_COLUMNS, GDDColumnCountError, parse_gdd_row
 from .usage_common import (
     _as_str,
     _empty_tokens,
@@ -18,21 +19,6 @@ from .usage_common import (
     _source_stats,
 )
 
-GDD_COLUMNS = (
-    "ts",
-    "repo",
-    "goal",
-    "stage",
-    "base_sha",
-    "head_sha",
-    "pr",
-    "gates",
-    "rounds_simplify",
-    "rounds_review",
-    "findings",
-    "next_action",
-    "note",
-)
 AGENT_GDD_STAGES = frozenset(
     {"implement", "verify", "simplify", "apply", "review", "fix"}
 )
@@ -54,20 +40,21 @@ def read_gdd_ledger(path: Path) -> tuple[list[dict], dict]:
                 if not line.strip():
                     continue
                 try:
-                    cells = line.decode("utf-8").rstrip("\n\r").split("\t")
+                    row = parse_gdd_row(
+                        line.decode("utf-8").rstrip("\n\r"), first=index == 1
+                    )
                 except UnicodeDecodeError:
                     stats["errors"].append(f"{path.name}:{index}: invalid UTF-8")
                     stats["skipped_lines"] += 1
                     continue
-                if index == 1 and tuple(cells) == GDD_COLUMNS:
-                    continue
-                if len(cells) != len(GDD_COLUMNS):
+                except GDDColumnCountError as exc:
                     stats["errors"].append(
-                        f"{path.name}:{index}: expected {len(GDD_COLUMNS)} columns, got {len(cells)}"
+                        f"{path.name}:{index}: expected {len(GDD_COLUMNS)} columns, got {exc.actual}"
                     )
                     stats["skipped_lines"] += 1
                     continue
-                row = dict(zip(GDD_COLUMNS, cells, strict=True))
+                if row is None:
+                    continue
                 if row["stage"].strip() not in AGENT_GDD_STAGES and _has_gdd_run(
                     row["note"]
                 ):

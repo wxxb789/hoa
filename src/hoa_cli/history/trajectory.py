@@ -20,16 +20,31 @@ from .omp import (
     extract_pi_root,
     finalize_omp_eval_telemetry,
 )
-from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, _text_blocks, redact_text, strip_omp_reminders
+from .redact import (
+    EXIT_ERR_RE,
+    RegexPatterns,
+    _summarize_tool,
+    _text_blocks,
+    redact_text,
+    strip_omp_reminders,
+)
 from .sources import Scope, commit_cursor_update, compile_patterns, first_user_brief
-from .steps import ABNORMAL_STOP_REASONS, DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK, build_brief_excerpt
+from .steps import (
+    ABNORMAL_STOP_REASONS,
+    DEFAULT_BRIEF_CHARS,
+    DEFAULT_LONG_READ_STREAK,
+    build_brief_excerpt,
+)
 
 DEFAULT_MAX_SPAN_CHARS = 4600
 DEFAULT_READABLE_SKIP_PREFIXES: tuple[str, ...] = ("<system-",)
 
 
 def _annotate_silent_failure_pivots(
-    steps: list[dict], *, long_read_streak: int = DEFAULT_LONG_READ_STREAK, pre_window_read_streak: int = 0,
+    steps: list[dict],
+    *,
+    long_read_streak: int = DEFAULT_LONG_READ_STREAK,
+    pre_window_read_streak: int = 0,
 ) -> list[dict]:
     """Mark silent-failure pivots (settlement turn & long read-only streaks) on a shallow copy."""
     annotated = [dict(step) for step in steps]
@@ -72,7 +87,11 @@ def _annotate_silent_failure_pivots(
             if kind in ("tool_ok", "tool_special") and step.get("read_only"):
                 read_indices.append(idx)
                 span_indices.append(idx)
-            elif kind == "assistant" and not step.get("pivot") and (read_indices or carry):
+            elif (
+                kind == "assistant"
+                and not step.get("pivot")
+                and (read_indices or carry)
+            ):
                 span_indices.append(idx)
             else:
                 flush_streak()
@@ -80,8 +99,11 @@ def _annotate_silent_failure_pivots(
     return annotated
 
 
-def _compress_clean_streaks(steps: list[dict], *, long_read_streak: int = DEFAULT_LONG_READ_STREAK) -> list[dict]:
+def _compress_clean_streaks(
+    steps: list[dict], *, long_read_streak: int = DEFAULT_LONG_READ_STREAK
+) -> list[dict]:
     compressed = []
+
     def _group_key(step: dict) -> tuple[int, bool]:
         sid = int(step.get("long_read_streak_id") or 0)
         return (sid, False) if sid else (0, bool(step.get("compact_ok")))
@@ -96,17 +118,19 @@ def _compress_clean_streaks(steps: list[dict], *, long_read_streak: int = DEFAUL
             for item in streak:
                 if item.get("kind") == "tool_special":
                     compressed.append(item)
-            compressed.append({
-                "line": start,
-                "line_end": end,
-                "pivot": True,
-                "kind": "long_read_streak",
-                "pivot_kind": "long_read_streak",
-                "text": (
-                    f"[L{start}-L{end} LONG_READ_STREAK: {read_count} consecutive read-only tool calls "
-                    f"(threshold={long_read_streak})]"
-                ),
-            })
+            compressed.append(
+                {
+                    "line": start,
+                    "line_end": end,
+                    "pivot": True,
+                    "kind": "long_read_streak",
+                    "pivot_kind": "long_read_streak",
+                    "text": (
+                        f"[L{start}-L{end} LONG_READ_STREAK: {read_count} consecutive read-only tool calls "
+                        f"(threshold={long_read_streak})]"
+                    ),
+                }
+            )
             continue
         if not clean:
             compressed.extend(streak)
@@ -115,10 +139,15 @@ def _compress_clean_streaks(steps: list[dict], *, long_read_streak: int = DEFAUL
             compressed.extend(streak)
         else:
             start, end = streak[0]["line"], streak[-1]["line"]
-            compressed.append({
-                "line": start, "line_end": end, "pivot": False, "kind": "clean_fold",
-                "text": f"[L{start}-L{end}: {len(streak)} clean tool calls]",
-            })
+            compressed.append(
+                {
+                    "line": start,
+                    "line_end": end,
+                    "pivot": False,
+                    "kind": "clean_fold",
+                    "text": f"[L{start}-L{end}: {len(streak)} clean tool calls]",
+                }
+            )
     return compressed
 
 
@@ -136,15 +165,23 @@ def build_skeleton_and_spans(
     brief_chars: int = DEFAULT_BRIEF_CHARS,
     long_read_streak: int = DEFAULT_LONG_READ_STREAK,
 ) -> tuple[dict, list[dict]]:
-    models = sorted({redact_text(str(m), extra_redact) for m in (meta.get("models") or ()) if m})
-    providers = sorted({redact_text(str(p), extra_redact) for p in (meta.get("providers") or ()) if p})
+    models = sorted(
+        {redact_text(str(m), extra_redact) for m in (meta.get("models") or ()) if m}
+    )
+    providers = sorted(
+        {redact_text(str(p), extra_redact) for p in (meta.get("providers") or ()) if p}
+    )
     stop_anomalies = int(meta.get("stop_anomalies") or 0)
     raw_parent = meta.get("parent_session")
     parent_session = redact_text(str(raw_parent), extra_redact) if raw_parent else None
     raw_brief = str(meta.get("brief_excerpt") or "").strip()
     if not raw_brief and brief_chars > 0:
         raw_brief = first_user_brief(steps, max_chars=brief_chars)
-    brief_excerpt = build_brief_excerpt(raw_brief, max_chars=brief_chars) if brief_chars > 0 and raw_brief else ""
+    brief_excerpt = (
+        build_brief_excerpt(raw_brief, max_chars=brief_chars)
+        if brief_chars > 0 and raw_brief
+        else ""
+    )
     annotated = _annotate_silent_failure_pivots(
         steps,
         long_read_streak=long_read_streak,
@@ -180,7 +217,9 @@ def build_skeleton_and_spans(
         "providers": providers,
         "stop_anomalies": stop_anomalies,
     }
-    if thinking_levels := sorted({str(level) for level in (meta.get("thinking_levels") or ()) if level}):
+    if thinking_levels := sorted(
+        {str(level) for level in (meta.get("thinking_levels") or ()) if level}
+    ):
         session_meta["thinking_levels"] = thinking_levels
     location = {"runtime": runtime, "project": project, "path": locator_path}
     skeleton = {
@@ -194,17 +233,27 @@ def build_skeleton_and_spans(
     }
     if brief_excerpt:
         skeleton["brief_excerpt"] = brief_excerpt
-    if runtime == "omp" and isinstance(omp_eval := meta.get("omp_eval_telemetry"), dict):
+    if runtime == "omp" and isinstance(
+        omp_eval := meta.get("omp_eval_telemetry"), dict
+    ):
         skeleton["omp_eval_telemetry"] = omp_eval
-    skeleton["text"] = header + "\n" + "\n".join(step["text"] for step in skeleton_steps)
+    skeleton["text"] = (
+        header + "\n" + "\n".join(step["text"] for step in skeleton_steps)
+    )
 
-    brief_block = f"[TASK_BRIEF]\n{brief_excerpt}\n[/TASK_BRIEF]\n" if attach_brief and brief_excerpt else ""
+    brief_block = (
+        f"[TASK_BRIEF]\n{brief_excerpt}\n[/TASK_BRIEF]\n"
+        if attach_brief and brief_excerpt
+        else ""
+    )
 
     def make_span(chunk: list[dict]) -> dict:
         start = min(step["line"] for step in chunk)
         end = max(step.get("line_end", step["line"]) for step in chunk)
         span_id = f"{session_id}@L{start}-{end}"
-        pivot_kinds = sorted({str(step["pivot_kind"]) for step in chunk if step.get("pivot_kind")})
+        pivot_kinds = sorted(
+            {str(step["pivot_kind"]) for step in chunk if step.get("pivot_kind")}
+        )
         body = "\n".join(step["text"] for step in chunk)
         return {
             "id": span_id,
@@ -282,9 +331,17 @@ def extract_all(
     else:
         cursor_state = None
     effective_since = since
-    if effective_since is None and cursor_state is not None and not cursor_state.is_json:
+    if (
+        effective_since is None
+        and cursor_state is not None
+        and not cursor_state.is_json
+    ):
         effective_since = cursor_state.last_run_at
-    codex_db_since = since if since is not None else (cursor_state.last_run_at if cursor_state is not None else None)
+    codex_db_since = (
+        since
+        if since is not None
+        else (cursor_state.last_run_at if cursor_state is not None else None)
+    )
     if cursor_state is not None and since is not None:
         cursor_state.held_watermark_floor = since
     try:
@@ -296,8 +353,12 @@ def extract_all(
             since=effective_since,
             db_since=codex_db_since,
             redact=tuple(re.compile(pattern) for pattern in redact_regexes),
-            extra_high_signal=tuple(re.compile(pattern) for pattern in extra_high_signal),
-            strip_prefixes=tuple(re.compile(pattern) for pattern in strip_prefix_regexes if pattern),
+            extra_high_signal=tuple(
+                re.compile(pattern) for pattern in extra_high_signal
+            ),
+            strip_prefixes=tuple(
+                re.compile(pattern) for pattern in strip_prefix_regexes if pattern
+            ),
             brief_chars=brief_chars,
             min_lines=min_lines,
             cursor=cursor_state,
@@ -308,22 +369,45 @@ def extract_all(
     seen_skeletons: set[str] = set()
     seen_span_ids: set[str] = set()
     seen_span_hashes: dict[str, str] = {}
-    skeleton_count = span_count = pivot_span_count = deduped_span_count = filtered_session_count = 0
+    skeleton_count = span_count = pivot_span_count = deduped_span_count = (
+        filtered_session_count
+    ) = 0
     omp_eval_totals = empty_omp_eval_counts() if omp_eval_telemetry else None
     omp_eval_sessions = 0
 
     with (
-        (out_dir / "skeletons.jsonl").open("w", encoding="utf-8", newline="\n") as skel_out,
+        (out_dir / "skeletons.jsonl").open(
+            "w", encoding="utf-8", newline="\n"
+        ) as skel_out,
         (out_dir / "spans.jsonl").open("w", encoding="utf-8", newline="\n") as span_out,
     ):
-        def emit(session_id: str, runtime: str, project: str, path: str, meta: dict, steps: list[dict]) -> bool:
-            nonlocal skeleton_count, span_count, pivot_span_count, deduped_span_count, filtered_session_count, omp_eval_sessions
+
+        def emit(
+            session_id: str,
+            runtime: str,
+            project: str,
+            path: str,
+            meta: dict,
+            steps: list[dict],
+        ) -> bool:
+            nonlocal \
+                skeleton_count, \
+                span_count, \
+                pivot_span_count, \
+                deduped_span_count, \
+                filtered_session_count, \
+                omp_eval_sessions
             if not scope.agent_matches(meta):
                 filtered_session_count += 1
                 return False
             commit_cursor_update(meta)
             skeleton, chunks = build_skeleton_and_spans(
-                session_id, runtime, project, path, meta, steps,
+                session_id,
+                runtime,
+                project,
+                path,
+                meta,
+                steps,
                 max_span_chars=max_span_chars,
                 extra_redact=scope.redact,
                 attach_brief=attach_brief,
@@ -347,10 +431,19 @@ def extract_all(
                 if chunk["id"] in seen_span_ids:
                     continue
                 if dedup_spans and (is_branched or runtime in ("omp", "pi")):
-                    body = chunk["text"].split("\n", 1)[1] if "\n" in chunk["text"] else chunk["text"]
-                    if body.startswith("[TASK_BRIEF]\n") and "\n[/TASK_BRIEF]\n" in body:
+                    body = (
+                        chunk["text"].split("\n", 1)[1]
+                        if "\n" in chunk["text"]
+                        else chunk["text"]
+                    )
+                    if (
+                        body.startswith("[TASK_BRIEF]\n")
+                        and "\n[/TASK_BRIEF]\n" in body
+                    ):
                         body = body.split("\n[/TASK_BRIEF]\n", 1)[1]
-                    key = hashlib.sha256(f"{runtime}|{project}|{body}".encode("utf-8")).hexdigest()
+                    key = hashlib.sha256(
+                        f"{runtime}|{project}|{body}".encode("utf-8")
+                    ).hexdigest()
                     if key in seen_span_hashes:
                         deduped_span_count += 1
                         continue
@@ -365,12 +458,22 @@ def extract_all(
             return True
 
         coverage: dict[str, list[dict]] = {
-            "claude": [extract_claude_root(root.expanduser(), scope, emit) for root in claude_roots],
+            "claude": [
+                extract_claude_root(root.expanduser(), scope, emit)
+                for root in claude_roots
+            ],
             "omp": [
-                extract_omp_root(root.expanduser(), scope, emit, omp_eval_telemetry=omp_eval_telemetry)
+                extract_omp_root(
+                    root.expanduser(),
+                    scope,
+                    emit,
+                    omp_eval_telemetry=omp_eval_telemetry,
+                )
                 for root in omp_roots
             ],
-            "pi": [extract_pi_root(root.expanduser(), scope, emit) for root in pi_roots],
+            "pi": [
+                extract_pi_root(root.expanduser(), scope, emit) for root in pi_roots
+            ],
             "codex": [],
             "agy": [],
         }
@@ -395,7 +498,9 @@ def extract_all(
         for root in codex_roots:
             root = root.expanduser()
             try:
-                report = extract_codex_root(root, scope, emit, include_subagents=include_codex_subagents)
+                report = extract_codex_root(
+                    root, scope, emit, include_subagents=include_codex_subagents
+                )
             except sqlite3.Error as exc:
                 raise ValueError(f"codex: {root}: {exc}") from exc
             coverage["codex"].append(report)
@@ -414,10 +519,24 @@ def extract_all(
         cursor_watermark = cursor_state.save(run_started)
     summary = {
         "since": effective_since.isoformat() if effective_since else None,
-        "cursor_written": cursor_watermark.isoformat() if cursor_watermark is not None else None,
-        **({"cursor_watermark_held": True} if cursor_state is not None and cursor_state.hold_watermark else {}),
-        **({"cursor_version": 2, "cursor_last_run_at": codex_db_since.isoformat() if codex_db_since else None}
-           if cursor_state is not None and cursor_state.is_json else {}),
+        "cursor_written": cursor_watermark.isoformat()
+        if cursor_watermark is not None
+        else None,
+        **(
+            {"cursor_watermark_held": True}
+            if cursor_state is not None and cursor_state.hold_watermark
+            else {}
+        ),
+        **(
+            {
+                "cursor_version": 2,
+                "cursor_last_run_at": codex_db_since.isoformat()
+                if codex_db_since
+                else None,
+            }
+            if cursor_state is not None and cursor_state.is_json
+            else {}
+        ),
         "skeleton_count": skeleton_count,
         "span_count": span_count,
         "pivot_span_count": pivot_span_count,
@@ -445,7 +564,10 @@ class SpanNotFound(Exception):
 
 
 def _format_readable_record(
-    line: int, raw: str, *, skip_prefixes: Sequence[str] = DEFAULT_READABLE_SKIP_PREFIXES
+    line: int,
+    raw: str,
+    *,
+    skip_prefixes: Sequence[str] = DEFAULT_READABLE_SKIP_PREFIXES,
 ) -> list[str]:
     try:
         obj = json.loads(raw)
@@ -466,15 +588,21 @@ def _format_readable_record(
             if text and not any(text.startswith(prefix) for prefix in skip_prefixes):
                 lines.append(f"L{line}\t[{role.upper()}] {text}")
             if role == "assistant":
-                stop_reason = str(msg.get("stopReason") or msg.get("stop_reason") or "").strip()
+                stop_reason = str(
+                    msg.get("stopReason") or msg.get("stop_reason") or ""
+                ).strip()
                 err_msg = str(msg.get("errorMessage") or "").strip()
                 if err_msg or stop_reason.casefold() in ABNORMAL_STOP_REASONS:
                     detail = f" ({err_msg})" if err_msg else ""
-                    lines.append(f"L{line}\t[ASST_STOP stop={stop_reason or 'error'}]{detail}")
+                    lines.append(
+                        f"L{line}\t[ASST_STOP stop={stop_reason or 'error'}]{detail}"
+                    )
         elif role == "toolResult" and msg.get("isError"):
             text = _text_blocks(content).strip()
             if text:
-                lines.append(f"L{line}\t[TOOL_ERR {msg.get('toolName', 'tool')}] {text}")
+                lines.append(
+                    f"L{line}\t[TOOL_ERR {msg.get('toolName', 'tool')}] {text}"
+                )
     elif rtype in ("user", "assistant"):
         msg = obj.get("message") or {}
         content = msg.get("content") if isinstance(msg, dict) else obj.get("content")
@@ -490,17 +618,26 @@ def _format_readable_record(
                     if text:
                         lines.append(f"L{line}\t[TOOL_ERR] {text}")
         if rtype == "assistant":
-            stop_reason = str(msg.get("stop_reason") or msg.get("stopReason") or "").strip() if isinstance(msg, dict) else ""
+            stop_reason = (
+                str(msg.get("stop_reason") or msg.get("stopReason") or "").strip()
+                if isinstance(msg, dict)
+                else ""
+            )
             raw_err = obj.get("error")
             err_msg = (
-                raw_err if isinstance(raw_err, str)
-                else str(raw_err.get("message") or raw_err.get("type") or "") if isinstance(raw_err, dict)
-                else str(msg.get("errorMessage") or "") if isinstance(msg, dict)
+                raw_err
+                if isinstance(raw_err, str)
+                else str(raw_err.get("message") or raw_err.get("type") or "")
+                if isinstance(raw_err, dict)
+                else str(msg.get("errorMessage") or "")
+                if isinstance(msg, dict)
                 else ""
             ).strip()
             if err_msg or stop_reason.casefold() in ABNORMAL_STOP_REASONS:
                 detail = f" ({err_msg})" if err_msg else ""
-                lines.append(f"L{line}\t[ASST_STOP stop={stop_reason or 'error'}]{detail}")
+                lines.append(
+                    f"L{line}\t[ASST_STOP stop={stop_reason or 'error'}]{detail}"
+                )
     elif rtype == "event_msg" and isinstance(pl := obj.get("payload"), dict):
         ptype = pl.get("type")
         if ptype == "turn_aborted":
@@ -515,7 +652,10 @@ def _format_readable_record(
         errors = obj.get("hookErrors") or []
         if errors:
             lines.append(f"L{line}\t[HOOK_ERROR] {'; '.join(str(e) for e in errors)}")
-        elif obj.get("level") in ("error", "warning") or obj.get("subtype") in ("api_error", "turn_aborted"):
+        elif obj.get("level") in ("error", "warning") or obj.get("subtype") in (
+            "api_error",
+            "turn_aborted",
+        ):
             text = str(obj.get("content") or obj.get("error") or "").strip()
             if text:
                 lines.append(f"L{line}\t[SYS:{obj.get('subtype')}] {text}")
@@ -527,7 +667,9 @@ def _format_readable_record(
             if text and not any(text.startswith(prefix) for prefix in skip_prefixes):
                 lines.append(f"L{line}\t[USER] {text}")
         elif agy_type == "PLANNER_RESPONSE":
-            text = str(obj.get("content") or obj.get("response") or obj.get("text") or "").strip()
+            text = str(
+                obj.get("content") or obj.get("response") or obj.get("text") or ""
+            ).strip()
             if text:
                 lines.append(f"L{line}\t[ASSISTANT] {text}")
             tool_calls = obj.get("tool_calls") or []
@@ -536,7 +678,9 @@ def _format_readable_record(
                     if isinstance(call, dict):
                         cname = str(call.get("name") or "tool")
                         cargs = call.get("args") or call.get("arguments") or {}
-                        lines.append(f"L{line}\t[TOOL_CALL] {_summarize_tool(cname, cargs)}")
+                        lines.append(
+                            f"L{line}\t[TOOL_CALL] {_summarize_tool(cname, cargs)}"
+                        )
             err_msg = str(obj.get("error") or obj.get("error_message") or "").strip()
             if err_msg or agy_status in _ABNORMAL_AGY_STATUSES:
                 mapped = (
@@ -545,7 +689,11 @@ def _format_readable_record(
                     else "error"
                 )
                 if agy_status in ("FAILED", "CANCELLED", "CANCELED"):
-                    detail_text = f"{agy_status.lower()}: {err_msg}" if err_msg else agy_status.lower()
+                    detail_text = (
+                        f"{agy_status.lower()}: {err_msg}"
+                        if err_msg
+                        else agy_status.lower()
+                    )
                 else:
                     detail_text = err_msg
                 detail = f" ({detail_text})" if detail_text else ""
@@ -574,7 +722,9 @@ def _format_readable_record(
                 label = f"[TOOL {tname}]" if tname else "[TOOL]"
                 lines.append(f"L{line}\t{label} {content}")
         elif agy_type in ("SYSTEM_MESSAGE", "ERROR"):
-            text = str(obj.get("content") or obj.get("error") or obj.get("error_message") or "").strip()
+            text = str(
+                obj.get("content") or obj.get("error") or obj.get("error_message") or ""
+            ).strip()
             if agy_type == "ERROR" or agy_status in _ABNORMAL_AGY_STATUSES:
                 detail = text or agy_status.lower()
                 if detail:
@@ -583,13 +733,21 @@ def _format_readable_record(
 
 
 def show_evidence(
-    spans_path: Path, span_ids: Sequence[str], *, context: int = 0, max_line_chars: int = 2000,
+    spans_path: Path,
+    span_ids: Sequence[str],
+    *,
+    context: int = 0,
+    max_line_chars: int = 2000,
     output_format: str = "raw",
 ) -> Iterator[str]:
     if output_format not in ("raw", "readable"):
-        raise ValueError(f"unsupported show format {output_format!r}; expected 'raw' or 'readable'")
+        raise ValueError(
+            f"unsupported show format {output_format!r}; expected 'raw' or 'readable'"
+        )
     wanted = set(span_ids)
-    spans = {span["id"]: span for span in iter_jsonl(spans_path) if span["id"] in wanted}
+    spans = {
+        span["id"]: span for span in iter_jsonl(spans_path) if span["id"] in wanted
+    }
 
     def clip(text: str) -> str:
         extra = len(text) - max_line_chars
@@ -606,7 +764,9 @@ def show_evidence(
             end = span["l_end"] + context
             yield f"== {span_id} | {locator} | ordinal{start}-{end}"
             try:
-                for ordinal, kind, item in read_codex_evidence(Path(db_path), thread_id, start, end):
+                for ordinal, kind, item in read_codex_evidence(
+                    Path(db_path), thread_id, start, end
+                ):
                     yield clip(f"{ordinal}\t{kind}\t{item}")
             except sqlite3.Error as exc:
                 raise ValueError(f"codex: {db_path}: {exc}") from exc
@@ -616,7 +776,9 @@ def show_evidence(
             end = span["l_end"] + context
             yield f"== {span_id} | {locator} | ordinal{start}-{end}"
             try:
-                for ordinal, kind, item in read_agy_evidence(Path(db_path), conv_id, start, end):
+                for ordinal, kind, item in read_agy_evidence(
+                    Path(db_path), conv_id, start, end
+                ):
                     yield clip(f"{ordinal}\t{kind}\t{item}")
             except sqlite3.Error as exc:
                 raise ValueError(f"agy: {db_path}: {exc}") from exc

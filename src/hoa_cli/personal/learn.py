@@ -6,11 +6,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 
-from ..io import atomic_write_bytes
+from ..io import advisory_file_lock, atomic_write_bytes
 
 _RANK = {"global": 0, "repo": 1, "path": 2, "stack": 2, "workflow": 3}
 SCOPES = tuple(_RANK)
@@ -324,19 +323,12 @@ def _writer_lock(store: Path) -> Iterator[None]:
     lock = store / ".learn.lock"
     if lock.is_symlink():
         raise ValueError(f"store lock must not be a symlink: {lock}")
-    with lock.open("ab") as handle:
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            raise ValueError(f"cannot lock preference store {store}: {exc}") from exc
+    with advisory_file_lock(
+        lock,
+        on_lock_error=lambda exc: ValueError(
+            f"cannot lock preference store {store}: {exc}"
+        ),
+    ):
         yield
 
 

@@ -1,4 +1,5 @@
 """Chunked rule corpus indexing and multi-channel BM25 retrieval for L3 novelty reconciliation."""
+
 from __future__ import annotations
 
 import ast
@@ -13,6 +14,7 @@ from pathlib import Path
 import yaml
 
 from ..history.redact import redact_text
+from .reconcile_tokens import tokenize_weighted as tokenize_weighted
 
 BASELINE_INDEX_VERSION = 1
 DEFAULT_CHUNK_MIN_CHARS = 600
@@ -24,31 +26,30 @@ DEFAULT_DIGEST_MAX_CHARS = 16000
 DEFAULT_BM25_K1 = 1.5
 DEFAULT_BM25_B = 0.75
 
-_SKIP_DIR_NAMES = frozenset({
-    ".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache",
-    "dist", "build", "ref", "local", ".tmp-artifacts", "tests", "evals",
-    "archive", "plans", "specs",
-})
+_SKIP_DIR_NAMES = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".pytest_cache",
+        "dist",
+        "build",
+        "ref",
+        "local",
+        ".tmp-artifacts",
+        "tests",
+        "evals",
+        "archive",
+        "plans",
+        "specs",
+    }
+)
 _CORE_TOP_FILES = ("AGENTS.md", "CLAUDE.md")
 _TOP_LEVEL_STR_KEYS = ("name", "description")
 _METADATA_STR_KEYS = ("summary", "summary_zh")
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
-_BACKTICK_RE = re.compile(r"`([^`\n]{2,80})`")
-_CLI_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_])--[a-z][a-z0-9-]{1,40}\b")
-_ENV_VAR_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
-_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_./:-]{2,}")
-_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{1,}")
-_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
-_CAMEL_SPLIT_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|[0-9]+")
-_STOPWORDS = frozenset({
-    "the", "and", "for", "that", "this", "with", "from", "into", "when", "then",
-    "only", "must", "never", "always", "should", "have", "has", "been", "were",
-    "will", "would", "could", "also", "more", "most", "some", "each", "than",
-    "what", "where", "which", "while", "before", "after", "about", "above",
-    "below", "under", "over", "between", "through", "during", "without", "within",
-    "not", "are", "was", "but", "can", "use", "used", "using", "all", "any",
-    "one", "two", "new", "run", "set", "get", "file", "files", "line", "lines",
-})
 _TAXONOMY_HINTS: dict[str, str] = {
     "agent_delegation_skills_memory": (
         "agent subagent acceptance skill authoring naming installer memory delegation"
@@ -96,67 +97,6 @@ _TAXONOMY_HINTS: dict[str, str] = {
 }
 _SPAN_USER_OR_ERR_RE = re.compile(r"^\[L\d+\s+(?:USER|HOOK_ERROR|TOOL_ERR)\b")
 _SPAN_ASST_RE = re.compile(r"^\[L\d+\s+ASST\b")
-
-
-def _stem_en(word: str) -> str:
-    w = word.lower()
-    if len(w) <= 3:
-        return w
-    for suffix in ("ings", "ing", "ied", "ies", "ed", "es", "s"):
-        if w.endswith(suffix) and len(w) - len(suffix) >= 3:
-            if suffix in ("ied", "ies"):
-                return w[:-3] + "y"
-            return w[: -len(suffix)]
-    return w
-
-
-def tokenize_weighted(text: str) -> dict[str, float]:
-    """Extract multi-channel weighted terms: code/path identifiers, English words, and CJK 2/3-grams."""
-    weights: dict[str, float] = {}
-
-    def _add(term: str, weight: float) -> None:
-        if not term:
-            return
-        weights[term] = weights.get(term, 0.0) + weight
-
-    # Channel 1: high-signal code/CLI/env/path identifiers (2.5x)
-    ident_sources: list[str] = []
-    ident_sources.extend(_BACKTICK_RE.findall(text))
-    ident_sources.extend(_CLI_FLAG_RE.findall(text))
-    ident_sources.extend(_ENV_VAR_RE.findall(text))
-    for match in _IDENT_RE.findall(text):
-        if any(ch in match for ch in ("_", "/", ".", "-", ":")) or any(c.isupper() for c in match[1:]):
-            ident_sources.append(match)
-    for raw in ident_sources:
-        cleaned = raw.strip("`'\"()[]{}.,;:")
-        if len(cleaned) < 2:
-            continue
-        low = cleaned.lower()
-        _add(f"id:{low}", 2.5)
-        for part in re.split(r"[/\\._:\-\s]+", cleaned):
-            if len(part) >= 2:
-                _add(f"id:{part.lower()}", 1.2)
-            for sub in _CAMEL_SPLIT_RE.findall(part):
-                if len(sub) >= 2:
-                    sub_low = _stem_en(sub)
-                    if sub_low not in _STOPWORDS:
-                        _add(f"en:{sub_low}", 0.8)
-
-    # Channel 2: normalized English words (1.0x)
-    for word in _WORD_RE.findall(text):
-        low = _stem_en(word)
-        if len(low) >= 2 and low not in _STOPWORDS:
-            _add(f"en:{low}", 1.0)
-
-    # Channel 3: CJK character 2-grams and 3-grams (1.2x)
-    for run in _CJK_RUN_RE.findall(text):
-        n = len(run)
-        for i in range(n - 1):
-            _add(f"zh:{run[i:i + 2]}", 1.2)
-        for i in range(n - 2):
-            _add(f"zh:{run[i:i + 3]}", 1.2)
-
-    return weights
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
@@ -240,7 +180,11 @@ def _classify_rule_file(rel_posix: str) -> int | None:
     name = parts[-1]
     if rel_posix in _CORE_TOP_FILES:
         return 1
-    if len(parts) == 2 and parts[0] in ("repos", "rules", "prompts") and name.endswith(".md"):
+    if (
+        len(parts) == 2
+        and parts[0] in ("repos", "rules", "prompts")
+        and name.endswith(".md")
+    ):
         return 1
     if parts[0] == "docs" and name.endswith(".md"):
         return 2
@@ -263,11 +207,17 @@ def _list_repo_files(root: Path) -> list[str]:
     try:
         proc = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
             creationflags=_NO_WINDOW,
         )
         if proc.returncode == 0 and proc.stdout:
-            files = [entry.replace("\\", "/") for entry in proc.stdout.split("\0") if entry]
+            files = [
+                entry.replace("\\", "/") for entry in proc.stdout.split("\0") if entry
+            ]
             return sorted(set(files))
     except (OSError, subprocess.SubprocessError):
         pass
@@ -293,7 +243,9 @@ def _split_long_section(
     for offset, line in enumerate(lines):
         if not line.strip():
             if buf:
-                paragraphs.append((p_start, start_line + offset - 1, "\n".join(buf).strip()))
+                paragraphs.append(
+                    (p_start, start_line + offset - 1, "\n".join(buf).strip())
+                )
                 buf = []
             p_start = start_line + offset + 1
         else:
@@ -301,7 +253,9 @@ def _split_long_section(
                 p_start = start_line + offset
             buf.append(line)
     if buf:
-        paragraphs.append((p_start, start_line + len(lines) - 1, "\n".join(buf).strip()))
+        paragraphs.append(
+            (p_start, start_line + len(lines) - 1, "\n".join(buf).strip())
+        )
     if not paragraphs:
         return []
 
@@ -313,7 +267,9 @@ def _split_long_section(
         # Hard fallback for a single giant paragraph (e.g. long table) without dropping tail
         if len(p_text) > max_chars:
             if current:
-                chunks.append((current[0][0], current[-1][1], "\n\n".join(x[2] for x in current)))
+                chunks.append(
+                    (current[0][0], current[-1][1], "\n\n".join(x[2] for x in current))
+                )
                 current = []
                 current_len = 0
             p_lines = p_text.splitlines()
@@ -343,7 +299,9 @@ def _split_long_section(
                 chunks.append((sub_start, para[1], "\n".join(sub_buf)))
             continue
         if current and current_len + len(p_text) + 2 > max_chars:
-            chunks.append((current[0][0], current[-1][1], "\n\n".join(x[2] for x in current)))
+            chunks.append(
+                (current[0][0], current[-1][1], "\n\n".join(x[2] for x in current))
+            )
             overlap = current[-1]
             if len(overlap[2]) + len(p_text) + 2 <= max_chars:
                 current = [overlap, para]
@@ -355,7 +313,9 @@ def _split_long_section(
             current.append(para)
             current_len += len(p_text) + (2 if len(current) > 1 else 0)
     if current:
-        chunks.append((current[0][0], current[-1][1], "\n\n".join(x[2] for x in current)))
+        chunks.append(
+            (current[0][0], current[-1][1], "\n\n".join(x[2] for x in current))
+        )
     return chunks
 
 
@@ -439,19 +399,27 @@ def chunk_markdown(
             if not redacted:
                 continue
             locator = f"{role}:{repo}/{rel_path}#L{l_start}-L{l_end}"
-            chunks.append({
-                "id": locator,
-                "role": role,
-                "repo": repo,
-                "path": rel_path,
-                "tier": tier,
-                "heading": redact_text(heading),
-                "l_start": l_start,
-                "l_end": l_end,
-                "text": redacted,
-            })
+            chunks.append(
+                {
+                    "id": locator,
+                    "role": role,
+                    "repo": repo,
+                    "path": rel_path,
+                    "tier": tier,
+                    "heading": redact_text(heading),
+                    "l_start": l_start,
+                    "l_end": l_end,
+                    "text": redacted,
+                }
+            )
     meta_summary = " ".join(
-        part for part in (meta.get("name", ""), meta.get("summary", ""), meta.get("summary_zh", "")) if part
+        part
+        for part in (
+            meta.get("name", ""),
+            meta.get("summary", ""),
+            meta.get("summary_zh", ""),
+        )
+        if part
     ).strip()
     if meta_summary and chunks:
         chunks[0]["meta_terms"] = redact_text(meta_summary)
@@ -483,14 +451,24 @@ def chunk_python_gate(
     try:
         tree = ast.parse(text)
     except SyntaxError:
-        return [], {"role": role, "repo": repo, "path": rel_path, "tier": tier, "summary": "", "headings": [], "chunk_count": 0}
+        return [], {
+            "role": role,
+            "repo": repo,
+            "path": rel_path,
+            "tier": tier,
+            "summary": "",
+            "headings": [],
+            "chunk_count": 0,
+        }
 
     chunks: list[dict] = []
     module_doc = (ast.get_docstring(tree) or "").strip()
     const_notes: list[str] = []
     for node in tree.body:
         if isinstance(node, ast.Assign):
-            names = [t.id for t in node.targets if isinstance(t, ast.Name) and t.id.isupper()]
+            names = [
+                t.id for t in node.targets if isinstance(t, ast.Name) and t.id.isupper()
+            ]
             if not names:
                 continue
             src_seg = ast.get_source_segment(text, node.value) or ""
@@ -503,21 +481,28 @@ def chunk_python_gate(
         if module_doc:
             header_lines.append(module_doc)
         if const_notes:
-            header_lines.append("Constants:\n" + "\n".join(f"- {c}" for c in const_notes[:20]))
+            header_lines.append(
+                "Constants:\n" + "\n".join(f"- {c}" for c in const_notes[:20])
+            )
         body = redact_text("\n\n".join(header_lines))[:max_chars]
-        l_end = min(len(text.splitlines()), max(1, (tree.body[0].end_lineno or 1) if tree.body else 1))
+        l_end = min(
+            len(text.splitlines()),
+            max(1, (tree.body[0].end_lineno or 1) if tree.body else 1),
+        )
         locator = f"{role}:{repo}/{rel_path}#L1-L{l_end}"
-        chunks.append({
-            "id": locator,
-            "role": role,
-            "repo": repo,
-            "path": rel_path,
-            "tier": tier,
-            "heading": f"{rel_path} (module contract)",
-            "l_start": 1,
-            "l_end": l_end,
-            "text": body,
-        })
+        chunks.append(
+            {
+                "id": locator,
+                "role": role,
+                "repo": repo,
+                "path": rel_path,
+                "tier": tier,
+                "heading": f"{rel_path} (module contract)",
+                "l_start": 1,
+                "l_end": l_end,
+                "text": body,
+            }
+        )
 
     func_names: list[str] = []
     for node in tree.body:
@@ -535,10 +520,18 @@ def chunk_python_gate(
                     messages.append(f"raise {seg[:160]}")
             elif isinstance(sub, ast.Call):
                 fn = sub.func
-                fn_name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+                fn_name = (
+                    fn.attr
+                    if isinstance(fn, ast.Attribute)
+                    else (fn.id if isinstance(fn, ast.Name) else "")
+                )
                 if fn_name in ("error", "fail", "exit", "append", "compile"):
                     for arg in sub.args[:2]:
-                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and len(arg.value) >= 8:
+                        if (
+                            isinstance(arg, ast.Constant)
+                            and isinstance(arg.value, str)
+                            and len(arg.value) >= 8
+                        ):
                             messages.append(f"{fn_name}({arg.value[:160]!r})")
         if not doc and not messages:
             continue
@@ -546,24 +539,33 @@ def chunk_python_gate(
         if doc:
             parts.append(doc)
         if messages:
-            parts.append("Checks/Errors:\n" + "\n".join(f"- {m}" for m in dict.fromkeys(messages[:10])))
+            parts.append(
+                "Checks/Errors:\n"
+                + "\n".join(f"- {m}" for m in dict.fromkeys(messages[:10]))
+            )
         piece = redact_text("\n".join(parts))[:max_chars]
         l_start = node.lineno
         l_end = node.end_lineno or node.lineno
         locator = f"{role}:{repo}/{rel_path}#L{l_start}-L{l_end}"
-        chunks.append({
-            "id": locator,
-            "role": role,
-            "repo": repo,
-            "path": rel_path,
-            "tier": tier,
-            "heading": f"{rel_path}::{node.name}",
-            "l_start": l_start,
-            "l_end": l_end,
-            "text": piece,
-        })
+        chunks.append(
+            {
+                "id": locator,
+                "role": role,
+                "repo": repo,
+                "path": rel_path,
+                "tier": tier,
+                "heading": f"{rel_path}::{node.name}",
+                "l_start": l_start,
+                "l_end": l_end,
+                "text": piece,
+            }
+        )
 
-    first_line = module_doc.splitlines()[0] if module_doc else f"Mechanical gate ({', '.join(func_names[:5])})"
+    first_line = (
+        module_doc.splitlines()[0]
+        if module_doc
+        else f"Mechanical gate ({', '.join(func_names[:5])})"
+    )
     return chunks, {
         "role": role,
         "repo": repo,
@@ -616,7 +618,9 @@ def _build_shared_digest(
             if not desc_parts and item.get("headings"):
                 desc_parts.append(" | ".join(item["headings"][:6]))
             desc = " ".join(desc_parts)
-            lines.append(f"- [{item['role']}:{item['repo']}/{item['path']}] {desc}".rstrip())
+            lines.append(
+                f"- [{item['role']}:{item['repo']}/{item['path']}] {desc}".rstrip()
+            )
     digest = redact_text("\n".join(lines).strip())
     if len(digest) <= max_chars:
         return digest
@@ -677,11 +681,21 @@ def build_baseline_index(
                 continue
             if rel.endswith(".py"):
                 file_chunks, summary = chunk_python_gate(
-                    raw, role=role, repo=repo_name, rel_path=rel, tier=tier, max_chars=chunk_max_chars,
+                    raw,
+                    role=role,
+                    repo=repo_name,
+                    rel_path=rel,
+                    tier=tier,
+                    max_chars=chunk_max_chars,
                 )
             else:
                 file_chunks, summary = chunk_markdown(
-                    raw, role=role, repo=repo_name, rel_path=rel, tier=tier, max_chars=chunk_max_chars,
+                    raw,
+                    role=role,
+                    repo=repo_name,
+                    rel_path=rel,
+                    tier=tier,
+                    max_chars=chunk_max_chars,
                 )
             if file_chunks:
                 chunks.extend(file_chunks)
@@ -689,9 +703,25 @@ def build_baseline_index(
                 by_tier[tier] += len(file_chunks)
 
     # Strict deterministic ordering for cache-key stability
-    chunks.sort(key=lambda c: (0 if c["role"] == "target" else 1, c["repo"], c["path"], c["l_start"]))
-    summaries.sort(key=lambda s: (s["tier"], 0 if s["role"] == "target" else 1, s["repo"], s["path"]))
-    shared_digest = _build_shared_digest(repo_specs, summaries, max_chars=digest_max_chars)
+    chunks.sort(
+        key=lambda c: (
+            0 if c["role"] == "target" else 1,
+            c["repo"],
+            c["path"],
+            c["l_start"],
+        )
+    )
+    summaries.sort(
+        key=lambda s: (
+            s["tier"],
+            0 if s["role"] == "target" else 1,
+            s["repo"],
+            s["path"],
+        )
+    )
+    shared_digest = _build_shared_digest(
+        repo_specs, summaries, max_chars=digest_max_chars
+    )
 
     return {
         "version": BASELINE_INDEX_VERSION,
@@ -759,7 +789,9 @@ def _extract_query_terms(record: dict) -> dict[str, float]:
 class RuleRetriever:
     """In-memory pure-stdlib BM25 retriever over a baseline index."""
 
-    def __init__(self, index: dict, *, k1: float = DEFAULT_BM25_K1, b: float = DEFAULT_BM25_B) -> None:
+    def __init__(
+        self, index: dict, *, k1: float = DEFAULT_BM25_K1, b: float = DEFAULT_BM25_B
+    ) -> None:
         self.index = index
         self.k1 = k1
         self.b = b
@@ -800,7 +832,9 @@ class RuleRetriever:
             return [], {"top_chunks": [], "max_score": 0.0, "low_lexical_overlap": True}
 
         scored: list[tuple[float, int, str, str, int, int]] = []
-        for idx, (chunk, tf, dl) in enumerate(zip(self.chunks, self._doc_tf, self._doc_len, strict=True)):
+        for idx, (chunk, tf, dl) in enumerate(
+            zip(self.chunks, self._doc_tf, self._doc_len, strict=True)
+        ):
             score = 0.0
             for term, q_weight in q_terms.items():
                 freq = tf.get(term)
@@ -811,15 +845,28 @@ class RuleRetriever:
                 score += q_weight * idf * (freq * (self.k1 + 1.0)) / denom
             if score > 0.0:
                 role_rank = 0 if chunk["role"] == "target" else 1
-                scored.append((score, role_rank, chunk["repo"], chunk["path"], chunk["l_start"], idx))
+                scored.append(
+                    (
+                        score,
+                        role_rank,
+                        chunk["repo"],
+                        chunk["path"],
+                        chunk["l_start"],
+                        idx,
+                    )
+                )
 
         # Deterministic tie-breaking: score desc, target before sibling, repo, path, line asc
-        scored.sort(key=lambda item: (-round(item[0], 6), item[1], item[2], item[3], item[4]))
+        scored.sort(
+            key=lambda item: (-round(item[0], 6), item[1], item[2], item[3], item[4])
+        )
 
         selected_indices: list[tuple[float, int]] = []
         file_counts: Counter[tuple[str, str]] = Counter()
         used_chars = 0
-        has_sibling_candidates = any(self.chunks[item[5]]["role"] == "sibling" for item in scored)
+        has_sibling_candidates = any(
+            self.chunks[item[5]]["role"] == "sibling" for item in scored
+        )
         reserve_sibling = 1 if (has_sibling_candidates and top_k >= 3) else 0
 
         def _try_add(score: float, idx: int) -> bool:
@@ -835,15 +882,20 @@ class RuleRetriever:
             file_counts[fkey] += 1
             used_chars += clen
             return True
+
         main_limit = max(1, top_k - reserve_sibling)
         for score, _, _, _, _, idx in scored:
             if len(selected_indices) >= main_limit:
                 break
             _try_add(score, idx)
 
-        if reserve_sibling and not any(self.chunks[idx]["role"] == "sibling" for _, idx in selected_indices):
+        if reserve_sibling and not any(
+            self.chunks[idx]["role"] == "sibling" for _, idx in selected_indices
+        ):
             for score, _, _, _, _, idx in scored:
-                if self.chunks[idx]["role"] == "sibling" and idx not in {i for _, i in selected_indices}:
+                if self.chunks[idx]["role"] == "sibling" and idx not in {
+                    i for _, i in selected_indices
+                }:
                     if _try_add(score, idx):
                         break
 
@@ -854,10 +906,16 @@ class RuleRetriever:
                 continue
             _try_add(score, idx)
 
-        chosen = [{**self.chunks[idx], "score": round(score, 3)} for score, idx in selected_indices]
+        chosen = [
+            {**self.chunks[idx], "score": round(score, 3)}
+            for score, idx in selected_indices
+        ]
         max_score = round(chosen[0]["score"], 3) if chosen else 0.0
         meta = {
-            "top_chunks": [{"locator": c["id"], "heading": c["heading"], "score": c["score"]} for c in chosen],
+            "top_chunks": [
+                {"locator": c["id"], "heading": c["heading"], "score": c["score"]}
+                for c in chosen
+            ],
             "max_score": max_score,
             "low_lexical_overlap": max_score < 5.0,
         }
@@ -879,9 +937,13 @@ class RuleRetriever:
         ]
         if chosen:
             for chunk in chosen:
-                blocks.append(f"### [{chunk['id']} | {chunk['heading']}]\n{chunk['text']}")
+                blocks.append(
+                    f"### [{chunk['id']} | {chunk['heading']}]\n{chunk['text']}"
+                )
         else:
-            blocks.append("(No lexical rule chunks matched this span; inspect Shared Digest catalog above.)")
+            blocks.append(
+                "(No lexical rule chunks matched this span; inspect Shared Digest catalog above.)"
+            )
         retrieved_section = "\n\n".join(blocks)
         span_text = redact_text(str(record.get("text") or ""))
         state = (

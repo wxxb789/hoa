@@ -27,6 +27,7 @@ from itertools import combinations
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from hoa_cli.io import loads_quoted_strict_json, sha256_canonical_json
 from hoa_cli.mirror.cohort import CohortInputs, claim_usage_files, discover_cohort
 from hoa_cli.mirror.compare import compare_cohorts
 from hoa_cli.mirror.rates import RateTable, load_rate_table
@@ -146,10 +147,7 @@ def _seconds(value: object, where: str) -> int | float | None:
 
 def task_digest(task: dict) -> str:
     """Hash the entire frozen task row as sorted, compact UTF-8 JSON."""
-    canonical = json.dumps(
-        task, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return sha256_canonical_json(task)
 
 
 def _validate_task(task: dict, measured: bool, where: str) -> None:
@@ -749,19 +747,6 @@ def evaluate_three_way(
     }
 
 
-def _json_pairs(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        result[key] = value
-    return result
-
-
-def _json_constant(value: str) -> None:
-    raise ValueError(f"invalid JSON constant {value!r}")
-
-
 def _json_float(value: str) -> float:
     result = float(value)
     if not math.isfinite(result):
@@ -772,11 +757,8 @@ def _json_float(value: str) -> float:
 def load_json_object(path: Path) -> dict:
     """Read a local JSON object with unique keys and finite numbers."""
     try:
-        result = json.loads(
-            path.read_text(encoding="utf-8"),
-            object_pairs_hook=_json_pairs,
-            parse_constant=_json_constant,
-            parse_float=_json_float,
+        result = loads_quoted_strict_json(
+            path.read_text(encoding="utf-8"), parse_float=_json_float
         )
     except ValueError as exc:
         raise ValueError(f"{path}: {exc}") from exc

@@ -7,11 +7,10 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
-import hashlib
-import json
 import math
 from time import perf_counter
 
+from ..io import sha256_canonical_json
 from .outcome_export import export_outcomes as export_outcomes
 from .packs import (
     assess_prediction,
@@ -36,14 +35,7 @@ _INVALID_REASONS = {"invalid_prediction", "missing_probabilities"}
 
 
 def _sampling_digest(*parts: int | str) -> str:
-    material = json.dumps(
-        parts,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode()
-    return hashlib.sha256(material).hexdigest()
+    return sha256_canonical_json(parts)
 
 
 def _nonnegative(value: object) -> bool:

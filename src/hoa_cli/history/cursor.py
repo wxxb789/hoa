@@ -90,10 +90,17 @@ class CursorState:
         else:
             payload = {
                 "version": CURSOR_VERSION,
-                "last_run_at": effective_watermark.isoformat() if effective_watermark is not None else None,
-                "files": {path: entry.to_dict() for path, entry in sorted(self.files.items())},
+                "last_run_at": effective_watermark.isoformat()
+                if effective_watermark is not None
+                else None,
+                "files": {
+                    path: entry.to_dict() for path, entry in sorted(self.files.items())
+                },
             }
-            text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+            text = (
+                json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+                + "\n"
+            )
         atomic_write_text(self.path, text)
         return effective_watermark
 
@@ -139,7 +146,9 @@ def load_cursor(path: Path) -> CursorState:
         raise ValueError(f"invalid JSON cursor in {path}: expected a JSON object")
     version = payload.get("version")
     if version != CURSOR_VERSION:
-        raise ValueError(f"unsupported cursor version in {path}: {version!r} (expected {CURSOR_VERSION})")
+        raise ValueError(
+            f"unsupported cursor version in {path}: {version!r} (expected {CURSOR_VERSION})"
+        )
     last_run_raw = payload.get("last_run_at")
     if last_run_raw is not None:
         if not isinstance(last_run_raw, str):
@@ -147,7 +156,9 @@ def load_cursor(path: Path) -> CursorState:
         try:
             state.last_run_at = datetime.fromisoformat(last_run_raw)
         except ValueError as exc:
-            raise ValueError(f"invalid cursor timestamp in {path}: {last_run_raw!r}") from exc
+            raise ValueError(
+                f"invalid cursor timestamp in {path}: {last_run_raw!r}"
+            ) from exc
     raw_files = payload.get("files")
     if raw_files is None:
         return state
@@ -164,8 +175,12 @@ def load_cursor(path: Path) -> CursorState:
             raise ValueError(f"invalid head_sha256 in {path} for {file_key!r}")
         state.files[file_key] = FileCursor(
             size=_parse_int(entry.get("size", 0), field_name="size", cursor_path=path),
-            lines=_parse_int(entry.get("lines", 0), field_name="lines", cursor_path=path),
-            mtime_ns=_parse_int(entry.get("mtime_ns", 0), field_name="mtime_ns", cursor_path=path),
+            lines=_parse_int(
+                entry.get("lines", 0), field_name="lines", cursor_path=path
+            ),
+            mtime_ns=_parse_int(
+                entry.get("mtime_ns", 0), field_name="mtime_ns", cursor_path=path
+            ),
             brief_excerpt=brief,
             head_sha256=head_hash,
         )

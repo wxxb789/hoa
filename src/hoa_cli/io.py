@@ -1,4 +1,7 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from functools import partial
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,22 +9,78 @@ import tempfile
 import time
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+def unique_json_object(
+    pairs: list[tuple[str, object]], on_duplicate: Callable[[str], ValueError]
+) -> dict:
+    """Build a JSON object, letting its decoder choose the duplicate-key error."""
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
+            raise on_duplicate(key)
         result[key] = value
     return result
 
 
-def _reject_constant(value: str) -> None:
+def _duplicate_key(key: str, *, quoted: bool = False) -> ValueError:
+    if quoted:
+        return ValueError(f"duplicate JSON key {key!r}")
+    return ValueError(f"duplicate JSON key: {key}")
+
+
+def _reject_constant(value: str, *, quoted: bool = False) -> None:
+    if quoted:
+        raise ValueError(f"invalid JSON constant {value!r}")
     raise ValueError(f"invalid JSON constant: {value}")
 
 
 STRICT_JSON = json.JSONDecoder(
-    object_pairs_hook=_unique_object, parse_constant=_reject_constant
+    object_pairs_hook=partial(unique_json_object, on_duplicate=_duplicate_key),
+    parse_constant=_reject_constant,
 )
+_quoted_object = partial(
+    unique_json_object, on_duplicate=partial(_duplicate_key, quoted=True)
+)
+_quoted_constant = partial(_reject_constant, quoted=True)
+
+
+def loads_strict_json(text: str) -> object:
+    return STRICT_JSON.decode(text)
+
+
+def read_strict_json(path: Path) -> object:
+    return loads_strict_json(path.read_text(encoding="utf-8"))
+
+
+def loads_quoted_strict_json(
+    text: str, *, parse_float: Callable[[str], float] | None = None
+) -> object:
+    """Read strict JSON with quoted key and constant diagnostics and native BOM errors."""
+    return json.loads(
+        text,
+        object_pairs_hook=_quoted_object,
+        parse_constant=_quoted_constant,
+        parse_float=parse_float,
+    )
+
+
+def canonical_json_text(value: object, *, ensure_ascii: bool = False) -> str:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=ensure_ascii,
+        allow_nan=False,
+    )
+
+
+def canonical_json_bytes(value: object, *, ensure_ascii: bool = False) -> bytes:
+    return canonical_json_text(value, ensure_ascii=ensure_ascii).encode("utf-8")
+
+
+def sha256_canonical_json(value: object, *, ensure_ascii: bool = False) -> str:
+    return hashlib.sha256(
+        canonical_json_bytes(value, ensure_ascii=ensure_ascii)
+    ).hexdigest()
 
 
 def read_json(path: Path) -> object:
@@ -29,12 +88,20 @@ def read_json(path: Path) -> object:
 
 
 def iter_jsonl(path: Path) -> Iterator[dict]:
+    return _iter_jsonl(path, json.loads)
+
+
+def iter_strict_jsonl(path: Path) -> Iterator[dict]:
+    return _iter_jsonl(path, loads_strict_json)
+
+
+def _iter_jsonl(path: Path, decode: Callable[[str], object]) -> Iterator[dict]:
     with path.open(encoding="utf-8") as source:
         for number, line in enumerate(source, 1):
             if not line.strip():
                 continue
             try:
-                row = json.loads(line)
+                row = decode(line)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"{path}:{number}: invalid JSON") from exc
             if not isinstance(row, dict):
@@ -44,6 +111,27 @@ def iter_jsonl(path: Path) -> Iterator[dict]:
 
 def read_jsonl(path: Path) -> list[dict]:
     return list(iter_jsonl(path))
+
+
+@contextmanager
+def advisory_file_lock(
+    lock_path: Path, *, on_lock_error: Callable[[OSError], Exception]
+) -> Iterator[None]:
+    """Hold a non-blocking advisory lock on a caller-validated path until close."""
+    with lock_path.open("ab") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise on_lock_error(error) from error
+        yield
 
 
 def atomic_write_bytes(

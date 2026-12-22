@@ -6,9 +6,11 @@ import difflib
 import json
 import re
 from collections import Counter
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+from ..io import unique_json_object
 from .compose_render import _sync_trigger_description
 from .graph import (
     check_skills_root,
@@ -327,15 +329,15 @@ def validate_proposal_record(
 
 
 def _decode_json(text: str, source: str) -> object:
-    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        obj: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in obj:
-                raise PersonalError(f"{source}: duplicate JSON key {key!r}")
-            obj[key] = value
-        return obj
-
-    return json.loads(text, object_pairs_hook=unique_object)
+    return json.loads(
+        text,
+        object_pairs_hook=partial(
+            unique_json_object,
+            on_duplicate=lambda key: PersonalError(
+                f"{source}: duplicate JSON key {key!r}"
+            ),
+        ),
+    )
 
 
 def record_digest(record: dict[str, Any]) -> str:
