@@ -296,8 +296,6 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
     backup = staging / ".previous"
     backup.mkdir()
     created_parents: list[Path] = []
-    moved: list[Path] = []
-    published: list[Path] = []
     parent = dest
     while not parent.exists():
         created_parents.append(parent)
@@ -308,22 +306,14 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
         for target, payload in staged.items():
             if target.exists():
                 rename_with_retry(target, backup / target.name)
-                moved.append(target)
             rename_with_retry(payload, target)
-            published.append(target)
     except BaseException:
-        for target in reversed(published):
-            try:
-                rename_with_retry(target, staged[target])
-            except BaseException:
-                pass
-        for target in reversed(moved):
-            try:
-                rename_with_retry(backup / target.name, target)
-            except BaseException:
-                pass
-        # Also attempt restoring any backup that was moved just before an interrupt.
-        for target in reversed(list(staged)):
+        for target, payload in reversed(list(staged.items())):
+            if target.exists() and not payload.exists():
+                try:
+                    rename_with_retry(target, payload)
+                except BaseException:
+                    pass
             backup_path = backup / target.name
             if backup_path.exists() and not target.exists():
                 try:
