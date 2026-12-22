@@ -23,6 +23,8 @@ _FORBIDDEN_MODULES = {
 }
 _FORBIDDEN_CALLS = {"Popen", "urlopen", "create_connection", "Thread", "system"}
 _FORBIDDEN_MEMBERS = _FORBIDDEN_MODULES | _FORBIDDEN_CALLS
+_DYNAMIC_IMPORTS = {"__import__", "import_module"}
+_NAMESPACE_LOOKUPS = {"globals", "locals", "vars"}
 
 
 def _expression_names(node: ast.expr, aliases: dict[str, set[str]]) -> Iterator[str]:
@@ -54,6 +56,12 @@ def _local_sources(root: Path, name: str) -> Iterator[Path]:
             break
         if (init := parent / "__init__.py").is_file():
             yield init
+
+
+def _assert_no_forbidden_exports(relative: Path, value: ast.expr) -> None:
+    for item in ast.walk(value):
+        if isinstance(item, ast.Constant) and isinstance(item.value, str):
+            assert item.value not in _FORBIDDEN_MEMBERS, f"{relative} exports {item.value}"
 
 
 def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[str]:
@@ -110,10 +118,7 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
                 if binding is not None:
                     aliases[target.id].add(binding)
                 if target.id == "__all__" and value is not None:
-                    assert not any(
-                        isinstance(item, ast.Constant) and item.value == "subprocess"
-                        for item in ast.walk(value)
-                    ), f"{relative} exports subprocess"
+                    _assert_no_forbidden_exports(relative, value)
 
     # ast.walk visits a call before its receiver, so only the exact receiver can be exempted.
     git_receivers: set[ast.Name] = set()
@@ -124,8 +129,34 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
             )
         elif isinstance(node, ast.Attribute):
             assert node.attr not in _FORBIDDEN_MEMBERS, f"{relative} accesses {node.attr}"
+        elif (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, str)
+            and node.slice.value in _FORBIDDEN_MEMBERS
+        ):
+            assert not any(
+                name in _NAMESPACE_LOOKUPS
+                for name in _expression_names(node.value.func, aliases)
+            ), f"{relative} accesses {node.slice.value} through a namespace lookup"
+        elif (
+            isinstance(node, ast.AugAssign)
+            and isinstance(node.op, ast.Add)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "__all__"
+        ):
+            _assert_no_forbidden_exports(relative, node.value)
         elif isinstance(node, ast.Call):
             func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "__all__"
+                and func.attr in {"append", "extend"}
+            ):
+                for arg in node.args:
+                    _assert_no_forbidden_exports(relative, arg)
             if (
                 isinstance(func, ast.Attribute)
                 and isinstance(func.value, ast.Name)
@@ -149,6 +180,9 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
                     )
                 git_receivers.add(func.value)
             for name in _expression_names(func, aliases):
+                assert name not in _DYNAMIC_IMPORTS, (
+                    f"{relative} calls dynamic import {name}"
+                )
                 assert name not in _FORBIDDEN_CALLS, f"{relative} calls {name}"
                 if name == "getattr" and len(node.args) >= 2:
                     assert "subprocess" not in _expression_names(node.args[0], aliases), (
@@ -165,15 +199,8 @@ def _assert_source_import_surface(relative: Path, source: str | bytes) -> list[s
 def assert_mirror_import_surface(repo_root: Path) -> None:
     root = repo_root / "src" / "hoa_cli"
     usage = sorted((root / "history").glob("usage*.py"))
-    missing = {
-        "usage.py",
-        "usage_codex.py",
-        "usage_codex_reconcile.py",
-        "usage_common.py",
-        "usage_gdd.py",
-        "usage_hosts.py",
-    } - {path.name for path in usage}
-    assert not missing, f"Missing usage modules: {', '.join(sorted(missing))}"
+    assert usage, "Missing usage modules"
+    assert any(path.name == "usage.py" for path in usage), "Missing usage.py facade"
 
     pending = [*sorted((root / "mirror").glob("*.py")), *usage]
     seen: set[Path] = set()

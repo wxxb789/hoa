@@ -655,48 +655,100 @@ def test_overhead_reported_separately_and_mirror_import_surface_has_no_active_si
 
 
 @pytest.mark.parametrize(
-    ("module", "source", "message"),
+    ("module", "source", "category", "offender"),
     [
-        ("mirror/paths.py", "runner = subprocess.run", "accesses subprocess"),
-        ("mirror/paths.py", "def runner(): return subprocess.run", "accesses subprocess"),
-        ("mirror/paths.py", "register(subprocess.run)", "accesses subprocess"),
-        ("mirror/paths.py", "__all__ = ['subprocess']", "exports subprocess"),
-        ("mirror/paths.py", "subprocess.run([])", "is not the Git worktree lookup"),
-        ("history/helper.py", "lookup = getattr; lookup(os, 'system')", "through getattr"),
-    ] + [
-        ("history/usage_codex.py", source, message)
-        for source, message in (
-            ("from ..mirror.paths import subprocess as proc", "imports subprocess from"),
-            ("from ..mirror.paths import *", r"imports \* from"),
-            ("from os import system as run_command", "imports system from os"),
-            ("import urllib.request", r"imports urllib\.request"),
-            ("import os as o; o.system('unused')", "calls system"),
-            ("fn = os.system; fn('unused')", "accesses system"),
-            ("from ..mirror import paths as p; proc = p.subprocess", "accesses subprocess"),
-            ("register(subprocess)", "accesses subprocess"),
-            ("getattr(os, 'system')", "through getattr"),
-            ("import builtins as b; b.getattr(os, 'system')", "through getattr"),
-            ("from builtins import getattr as lookup; lookup(os, 'system')", "through getattr"),
+        ("mirror/paths.py", source, category, offender)
+        for source, category, offender in (
+            ("runner = subprocess.run", "accesses", "subprocess"),
+            ("def runner(): return subprocess.run", "accesses", "subprocess"),
+            ("register(subprocess.run)", "accesses", "subprocess"),
+            ("subprocess.run([])", "Git worktree lookup", "subprocess.run"),
+            ("globals()['subprocess']", "accesses", "subprocess"),
+            ("locals()['subprocess']", "accesses", "subprocess"),
+            ("vars(owner)['subprocess']", "accesses", "subprocess"),
+            ("lookup = globals; lookup()['subprocess']", "accesses", "subprocess"),
+            ("__all__ = ['subprocess']", "exports", "subprocess"),
+            ("__all__ += ['subprocess']", "exports", "subprocess"),
+            ("__all__.append('subprocess')", "exports", "subprocess"),
+            ("__all__.extend(['subprocess'])", "exports", "subprocess"),
         )
+    ] + [
+        ("history/usage_discovered.py", source, category, offender)
+        for source, category, offender in (
+            ("from ..mirror.paths import subprocess as proc", "imports", "subprocess"),
+            ("from ..mirror.paths import *", "imports", "*"),
+            ("from os import system as run_command", "imports", "system"),
+            ("import urllib.request", "imports", "urllib.request"),
+            ("import os as o; o.system('unused')", "calls", "system"),
+            ("fn = os.system; fn('unused')", "accesses", "system"),
+            ("from ..mirror import paths as p; proc = p.subprocess", "accesses", "subprocess"),
+            ("register(subprocess)", "accesses", "subprocess"),
+            ("getattr(os, 'system')", "accesses", "system"),
+            ("import builtins as b; b.getattr(os, 'system')", "accesses", "system"),
+            ("from builtins import getattr as lookup; lookup(os, 'system')", "accesses", "system"),
+            ("vars(owner)['urlopen']", "accesses", "urlopen"),
+            ("__all__.extend(['public', 'Popen'])", "exports", "Popen"),
+            ("__import__('socket')", "dynamic import", "__import__"),
+            ("load = __import__; load(module_name)", "dynamic import", "__import__"),
+            (
+                "from builtins import __import__ as load; load(module_name)",
+                "dynamic import", "__import__",
+            ),
+            (
+                "import importlib; importlib.import_module('urllib.request')",
+                "dynamic import", "import_module",
+            ),
+            (
+                "import importlib as lib; lib.import_module(module_name)",
+                "dynamic import", "import_module",
+            ),
+            (
+                "from importlib import import_module as load; load(module_name)",
+                "dynamic import", "import_module",
+            ),
+        )
+    ] + [
+        ("history/helper.py", "lookup = getattr; lookup(os, 'system')", "accesses", "system"),
     ],
 )
 def test_mirror_import_guard_rejects_active_side_effects_in_reachable_sources(
-    tmp_path: Path, module: str, source: str, message: str
+    tmp_path: Path, module: str, source: str, category: str, offender: str
 ) -> None:
     from tests.hoa_cli._mirror_import_guard import assert_mirror_import_surface
 
     package = tmp_path / "src" / "hoa_cli"
     (package / "history").mkdir(parents=True)
     (package / "mirror").mkdir()
-    for suffix in ("", "_codex", "_codex_reconcile", "_common", "_gdd", "_hosts"):
-        (package / "history" / f"usage{suffix}.py").touch()
-    (package / "history/usage_codex.py").write_text("from . import helper\n", encoding="utf-8")
+    (package / "history/usage.py").touch()
+    (package / "history/usage_discovered.py").write_text(
+        "from . import helper\n", encoding="utf-8"
+    )
     (package / "history/helper.py").write_text("import os\n", encoding="utf-8")
     (package / "mirror/paths.py").write_text("import subprocess\n", encoding="utf-8")
     with (package / module).open("a", encoding="utf-8") as file:
         file.write(source + "\n")
-    with pytest.raises(AssertionError, match=message):
+    with pytest.raises(AssertionError) as exc:
         assert_mirror_import_surface(tmp_path)
+    diagnostic = str(exc.value).partition("\n")[0]
+    assert category in diagnostic
+    assert offender in diagnostic
+
+
+@pytest.mark.parametrize(
+    ("has_split", "missing"), [(False, "usage modules"), (True, "usage.py")]
+)
+def test_mirror_import_guard_requires_usage_facade(
+    tmp_path: Path, has_split: bool, missing: str
+) -> None:
+    from tests.hoa_cli._mirror_import_guard import assert_mirror_import_surface
+
+    history = tmp_path / "src" / "hoa_cli" / "history"
+    history.mkdir(parents=True)
+    if has_split:
+        (history / "usage_discovered.py").touch()
+    with pytest.raises(AssertionError) as exc:
+        assert_mirror_import_surface(tmp_path)
+    assert missing in str(exc.value)
 
 
 def test_cache_and_reasoning_subsets_cannot_be_counted_twice(tmp_path: Path) -> None:

@@ -10,33 +10,18 @@ import json
 import os
 import stat
 import subprocess
-import sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-_directory = Path(__file__).resolve().parent
-_package = sys.modules.get(__package__) if __package__ else None
-_package_file = getattr(_package, "__file__", None)
-# A dotted run name is not proof of package ownership. Mixed namespace paths
-# can also resolve relative imports to a different checkout.
-if (
-    {Path(location).resolve() for location in getattr(_package, "__path__", ())}
-    == {_directory}
-    and (_package_file is None or Path(_package_file).resolve().parent == _directory)
-):
-    from . import _change_evidence as _evidence
-    from . import comprehension_eval as _comprehension
-else:
-    _path = _directory / "comprehension_eval.py"
-    _name = "_hoa_evals_comprehension_" + hashlib.sha256(os.fsencode(_path)).hexdigest()
-    _comprehension = sys.modules.get(_name)
-    if _comprehension is None:
-        _spec = spec_from_file_location(_name, _path)
-        _comprehension = module_from_spec(_spec)
-        _spec.loader.exec_module(_comprehension)
-        _comprehension = sys.modules.setdefault(_name, _comprehension)
-    # Use the same evidence module as the comprehension functions we re-export.
-    _evidence = _comprehension._evidence
+_sibling_spec = spec_from_file_location(
+    f"{__package__}._sibling_import" if __package__ else "_sibling_import",
+    Path(__file__).resolve().with_name("_sibling_import.py"),
+)
+_sibling_import = module_from_spec(_sibling_spec)
+_sibling_spec.loader.exec_module(_sibling_import)
+_load_sibling = _sibling_import._load_sibling
+_evidence = _load_sibling("_change_evidence")
+_comprehension = _load_sibling("comprehension_eval")
 
 _DIFF = _evidence._DIFF
 _EVIDENCE_KINDS = _evidence._EVIDENCE_KINDS

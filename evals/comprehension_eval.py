@@ -4,30 +4,17 @@ import hashlib
 import json
 import os
 import re
-import sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-_directory = Path(__file__).resolve().parent
-_package = sys.modules.get(__package__) if __package__ else None
-_package_file = getattr(_package, "__file__", None)
-# A dotted run name is not proof of package ownership. Mixed namespace paths
-# can also resolve relative imports to a different checkout.
-if (
-    {Path(location).resolve() for location in getattr(_package, "__path__", ())}
-    == {_directory}
-    and (_package_file is None or Path(_package_file).resolve().parent == _directory)
-):
-    from . import _change_evidence as _evidence
-else:
-    _path = _directory / "_change_evidence.py"
-    _name = "_hoa_evals_evidence_" + hashlib.sha256(os.fsencode(_path)).hexdigest()
-    _evidence = sys.modules.get(_name)
-    if _evidence is None:
-        _spec = spec_from_file_location(_name, _path)
-        _evidence = module_from_spec(_spec)
-        _spec.loader.exec_module(_evidence)
-        _evidence = sys.modules.setdefault(_name, _evidence)
+_sibling_spec = spec_from_file_location(
+    f"{__package__}._sibling_import" if __package__ else "_sibling_import",
+    Path(__file__).resolve().with_name("_sibling_import.py"),
+)
+_sibling_import = module_from_spec(_sibling_spec)
+_sibling_spec.loader.exec_module(_sibling_import)
+_load_sibling = _sibling_import._load_sibling
+_evidence = _load_sibling("_change_evidence")
 
 _DIFF = _evidence._DIFF
 _EVIDENCE_KINDS = _evidence._EVIDENCE_KINDS
