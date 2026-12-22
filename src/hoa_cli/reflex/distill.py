@@ -11,8 +11,7 @@ fields to ``constraint.json``, and a raw side of ``minimal_repro`` to
 ``fixture.json``; execute ``command`` as argv. Proofs cover these exact fixtures
 and this check, not adoption of a proposal or behavioral equivalence elsewhere.
 An optional retirement envelope is review only: ``target_text`` is the exact old
-prose, and its canonical proposal is replacement content, not authority to
-apply it to the whole section or remove neighboring prose.
+prose, and its canonical proposal holds a pending suggestion that cannot be adopted.
 """
 
 from __future__ import annotations
@@ -242,15 +241,17 @@ def _retirement(
             "summary": "The same check rejects the buggy fixture and passes the fixed fixture.",
         }
     )
+    proposed_markdown = (
+        f"Verify this behavior with the mechanical check recorded as `{evidence_digest}`."
+    )
     proposal_fields = {
         "schema_version": PROPOSAL_SCHEMA_VERSION,
         "title": "Replace redundant prose with a mechanical check",
         "rationale": "A repeated incident has a reproducible check; review the exact prose separately.",
         "target_skill": item["target_skill"],
         "target_section": item["target_section"],
-        "proposed_markdown": (
-            f"Verify this behavior with the mechanical check recorded as `{evidence_digest}`."
-        ),
+        "proposed_markdown": proposed_markdown,
+        "pending_suggestions": [proposed_markdown],
         "positive_examples": item["positive_examples"],
         "hard_negatives": item["hard_negatives"],
         "evidence_refs": evidence_refs,

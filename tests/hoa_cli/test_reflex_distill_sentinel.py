@@ -543,8 +543,12 @@ def test_distill_positive_proof_emits_canonical_retirement_candidate(
     assert record["schema_version"] == "hoa.proposal.v1"
     assert record["data_origin"] == "synthetic"
     assert record["weakens_gate"] is False
-    assert {"incident-11", "incident-24"} <= {
-        ref["ref"] for ref in record["evidence_refs"]
+    for field in ("positive_examples", "hard_negatives"):
+        assert record[field] == incident_packet["retire_prose"][field]
+    assert {(ref["source"], ref["ref"]) for ref in record["evidence_refs"]} == {
+        ("mine", "incident-11"),
+        ("mine", "incident-24"),
+        ("reflex-distill", f"sha256:{result['evidence']['sha256']}"),
     }
 
     (tmp_path / "check.py").write_text(constraint["assertion_source"], encoding="utf-8")
