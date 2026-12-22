@@ -134,6 +134,25 @@ def advisory_file_lock(
         yield
 
 
+def rename_with_retry(
+    src: Path,
+    dst: Path,
+    *,
+    retries: int = 5,
+    retry_delay: float = 0.02,
+) -> None:
+    """Rename ``src`` to ``dst`` with bounded PermissionError retry for transient OS locks."""
+    attempts = max(1, retries)
+    for attempt in range(attempts):
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(retry_delay * (attempt + 1))
+
+
 def atomic_write_bytes(
     path: Path,
     data: bytes,

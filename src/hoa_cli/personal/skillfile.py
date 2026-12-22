@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from ..io import advisory_file_lock, atomic_write_bytes
+from ..io import advisory_file_lock, atomic_write_bytes, rename_with_retry
 
 DEFAULT_CAPABILITIES = (
     "define-goal",
@@ -954,13 +954,13 @@ def rollback_snapshot(
         staging_root = Path(staging)
         try:
             for sibling in siblings:
-                sibling.rename(staging_root / sibling.name)
+                rename_with_retry(sibling, staging_root / sibling.name)
                 moved.append(sibling)
             _restore_files(skill_dir, changed)
             save_manifest(skill_dir, updated_manifest)
         except Exception:
             for sibling in reversed(moved):
-                (staging_root / sibling.name).rename(sibling)
+                rename_with_retry(staging_root / sibling.name, sibling)
             _restore_files(skill_dir, {rel: current[rel] for rel in changed})
             raise
     for snapshot_dir in retired:

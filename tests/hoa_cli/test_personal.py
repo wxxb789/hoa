@@ -1670,3 +1670,94 @@ def test_preferences_proposal_does_not_adopt_unrelated_managed_edits(tmp_path: P
     code, _, err = _personal(host, "update", "--apply")
     assert code != 0 and "managed block 'capabilities'" in err and "--adopt" in err, err
     assert _tree_hash(host) == before
+
+
+def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> None:
+    source = _source(tmp_path, "alpha-cap", "beta-cap")
+    host = tmp_path / "host"
+    third_party = host / "ext-docs"
+    third_party.mkdir(parents=True)
+    (third_party / "SKILL.md").write_text(
+        "---\n"
+        "name: ext-docs\n"
+        f"description: {json.dumps('Third-party documentation workflow ' * 15)}\n"
+        "---\n\n"
+        "# ext-docs\n\nSee ../upstream-extra/playbook.md when available.\n",
+        encoding="utf-8",
+    )
+    third_party_hidden = host / "ext-hidden"
+    third_party_hidden.mkdir(parents=True)
+    (third_party_hidden / "SKILL.md").write_text(
+        "---\n"
+        "name: ext-hidden\n"
+        'description: "Third-party hidden skill."\n'
+        "disable-model-invocation: true\n"
+        "---\n\n# ext-hidden\n",
+        encoding="utf-8",
+    )
+    (third_party_hidden / "agents").mkdir()
+    (third_party_hidden / "agents" / "openai.yaml").write_text(
+        "policy:\n  allow_implicit_invocation: false\n", encoding="utf-8"
+    )
+
+    # Transient __pycache__ directories inside a live checkout source skill must not
+    # trigger false name collisions or be copied into the host skill tree.
+    cache_dir = source / "skills" / "engineering" / "alpha-cap" / "scripts" / "__pycache__"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "helper.cpython-315.pyc").write_bytes(b"pyc-bytes")
+    shutil.copytree(
+        source / "skills" / "engineering" / "alpha-cap",
+        host / "alpha-cap",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+
+    init = _personal_json(
+        host,
+        "init",
+        "--source",
+        source,
+        "--capability",
+        "alpha-cap",
+        "--trigger",
+        "Ship release",
+    )
+    assert init["ok"] is True
+    assert init["findings"] == []
+    assert _run_cli("personal", "check", "--dest", host)[0] == 0
+
+    updated = _personal_json(
+        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+    )
+    assert updated["applied"] is True
+    rolled = _personal_json(host, "rollback")
+    assert rolled["ok"] is True
+
+    # Must-fail controls:
+    # 1) Third-party visibility parity mismatch still fails closed.
+    (third_party_hidden / "agents" / "openai.yaml").unlink()
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("disable-model-invocation: true needs" in f for f in json.loads(out)["findings"])
+    (third_party_hidden / "agents" / "openai.yaml").write_text(
+        "policy:\n  allow_implicit_invocation: false\n", encoding="utf-8"
+    )
+
+    # 2) Third-party name collision with an HOA skill still fails closed.
+    dup = host / "ext-dup"
+    dup.mkdir()
+    (dup / "SKILL.md").write_text(
+        '---\nname: alpha-cap\ndescription: "Colliding skill."\n---\n\n# dup\n',
+        encoding="utf-8",
+    )
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("name collision" in f for f in json.loads(out)["findings"])
+    shutil.rmtree(dup)
+
+    # 3) Corrupting an HOA-managed skill's metadata still fails closed.
+    alpha_md = host / "alpha-cap" / "SKILL.md"
+    alpha_orig = alpha_md.read_text(encoding="utf-8")
+    alpha_md.write_text(alpha_orig.replace('revision: "1"', 'revision: "bad"'), encoding="utf-8")
+    code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
+    assert code == 1
+    assert any("metadata.revision" in f for f in json.loads(out)["findings"])

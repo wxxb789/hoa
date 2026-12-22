@@ -81,6 +81,35 @@ def _is_hidden(frontmatter: dict[str, Any]) -> bool:
     return frontmatter.get(HIDDEN_KEY) is True
 
 
+def _is_hoa_managed(
+    record: SkillRecord,
+    tree: _SkillsTree,
+    *,
+    personal: set[str] | None = None,
+    staged: dict[Path, Path] | None = None,
+    overrides: dict[Path, str] | None = None,
+    restored: dict[Path, bytes | None] | None = None,
+    manifest_overrides: dict[Path, dict[str, Any]] | None = None,
+) -> bool:
+    """Return True when a skill belongs to HOA or is actively targeted by a mutation."""
+    if "metadata" in record.frontmatter:
+        return True
+    if personal and record.dir.name in personal:
+        return True
+    if tree.is_file(record.dir / MANIFEST_NAME):
+        return True
+    abs_dir = _absolute(record.dir)
+    if manifest_overrides and abs_dir in manifest_overrides:
+        return True
+    if staged and any(_absolute(path) == abs_dir for path in staged):
+        return True
+    if overrides and any(_absolute(path).parent == abs_dir for path in overrides):
+        return True
+    if restored and any(_absolute(path).parent == abs_dir for path in restored):
+        return True
+    return False
+
+
 def discover_skill_dirs(root: Path) -> list[Path]:
     return _SkillsTree(root).discover()
 
@@ -203,7 +232,9 @@ def _visibility_findings(record: SkillRecord) -> list[str]:
     return findings
 
 
-def _frontmatter_findings(record: SkillRecord) -> list[str]:
+def _frontmatter_findings(
+    record: SkillRecord, *, hoa_managed: bool = True
+) -> list[str]:
     skill_md, frontmatter = record.skill_md, record.frontmatter
     findings: list[str] = []
     name = frontmatter.get("name")
@@ -229,7 +260,7 @@ def _frontmatter_findings(record: SkillRecord) -> list[str]:
     description = frontmatter.get("description")
     if not isinstance(description, str) or not description.strip():
         findings.append(f"{skill_md}: description must be a non-empty string")
-    else:
+    elif hoa_managed:
         cap = (
             HIDDEN_DESCRIPTION_MAX
             if frontmatter.get(HIDDEN_KEY) is True
@@ -241,7 +272,8 @@ def _frontmatter_findings(record: SkillRecord) -> list[str]:
                 f"{skill_md}: description is {len(description)} characters; "
                 f"cap for a {kind} skill is {cap}"
             )
-    findings.extend(_metadata_findings(skill_md, frontmatter))
+    if hoa_managed:
+        findings.extend(_metadata_findings(skill_md, frontmatter))
     findings.extend(_visibility_findings(record))
     return findings
 
@@ -589,8 +621,22 @@ def inspect_root(
     manifests = {
         _absolute(path): data for path, data in (manifest_overrides or {}).items()
     }
+    managed_dirs = {
+        _absolute(record.dir)
+        for record in records
+        if _is_hoa_managed(
+            record,
+            tree,
+            personal=personal,
+            staged=staged,
+            overrides=overrides,
+            restored=restored,
+            manifest_overrides=manifests,
+        )
+    }
     for record in records:
-        findings.extend(_frontmatter_findings(record))
+        hoa_managed = _absolute(record.dir) in managed_dirs
+        findings.extend(_frontmatter_findings(record, hoa_managed=hoa_managed))
         if (personal and record.dir.name in personal) or tree.is_file(
             record.dir / MANIFEST_NAME
         ):
@@ -603,11 +649,13 @@ def inspect_root(
         try:
             skill_edges, edge_findings = _reference_edges(record, tree)
         except PersonalError as error:
-            findings.append(str(error))
+            if hoa_managed:
+                findings.append(str(error))
             continue
         edges.extend(skill_edges)
         edges_by_skill.setdefault(record.name, []).extend(skill_edges)
-        findings.extend(edge_findings)
+        if hoa_managed:
+            findings.extend(edge_findings)
     if entries:
         findings.extend(_one_level_findings(edges, entries))
     findings.extend(_cycle_findings(edges_by_skill, skill_md_by_name))

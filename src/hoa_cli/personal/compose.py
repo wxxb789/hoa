@@ -14,6 +14,7 @@ from typing import Any, Sequence
 
 import yaml
 
+from ..io import rename_with_retry
 from .compose_render import (
     CONDITION_RE,
     _block_map,
@@ -74,7 +75,7 @@ from .skillfile import (
     write_text_file,
 )
 
-SKIP_COPY = (SNAPSHOT_DIR, MANIFEST_NAME)
+SKIP_COPY = (SNAPSHOT_DIR, MANIFEST_NAME, "__pycache__")
 EXPLICIT_ONLY = frozenset(
     {
         "hoa-mine",
@@ -254,7 +255,7 @@ def _stage_packages(
         visible_files = _visible_files(source.path) if name in enable else {}
         payload = staging / name
         if target.exists():
-            digest = package_digest(target)
+            digest = package_digest(target, ignored=("__pycache__",))
             if digest == package_digest(source.path, ignored=SKIP_COPY):
                 if not visible_files:
                     continue
@@ -299,15 +300,15 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
             directory.mkdir()
         for target, payload in staged.items():
             if target.exists():
-                target.rename(backup / target.name)
+                rename_with_retry(target, backup / target.name)
                 moved.append(target)
-            payload.rename(target)
+            rename_with_retry(payload, target)
             published.append(target)
     except Exception:
         for target in reversed(published):
-            target.rename(staged[target])
+            rename_with_retry(target, staged[target])
         for target in reversed(moved):
-            (backup / target.name).rename(target)
+            rename_with_retry(backup / target.name, target)
         for directory in created_parents:
             if directory.is_dir():
                 directory.rmdir()
