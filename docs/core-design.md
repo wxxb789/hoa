@@ -242,11 +242,10 @@ results do not authorize blocking or merging a change.
 | `0010` | Final Architecture Improvements & Code Simplification Campaign (`gdd-consolidate` + `ce-simplify-code`) | `0001`–`0009` | `done` (PR #274, `83c1b03`; PR #275, `80557a1`; Learn↔Reflex integration and docs seal) | `cohesive` |
 | `0011` | Portable `core-design` Skill (Active AI Product & Engineering Design Partner) & Catalog Integration | none | `done` (PR #278, `8151953`) | 2–4h |
 | `0012` | Verification-First Rolling-Wave `define-goal` Rewrite, 1-Day Max Cycle & Runtime Dispatch/Budget Guards | `0011` | `done` (PR #279, `c30b437`) | 2–4h |
-| `0013` | Mode-Driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), Signal Interrupts, Nonconvergence Root-Cause & Neighbor Ownership | `0011`, `0012` | `ready` | 2–4h |
-| `0014` | Fresh-Context Behavioral Trials, Prototype Iteration Proof, Counterexample Fixtures & Isolated Install Smoke | `0011`, `0012`, `0013` | `provisional` — revalidate against `0013` before activation | 2–4h |
+| `0013` | Mode-Driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), Signal Interrupts, Nonconvergence Root-Cause & Neighbor Ownership | `0011`, `0012` | `done` (PR #280, `fd00590`) | 2–4h |
+| `0014` | Fresh-Context Behavioral Trials, Prototype Iteration Proof, Counterexample Fixtures & Isolated Install Smoke | `0011`, `0012`, `0013` | `done` ([evidence](../evals/results/2026-12-22-core-design-gdd-modes.md)) | 2–4h |
 
-Goals `0001`–`0010` are complete; Goals `0011`–`0014` govern the active Core Design, rolling-wave
-`define-goal`, and mode-driven GDD evolution. The [goal index](goals/README.md) records the completion
+Goals `0001`–`0014` are complete. The [goal index](goals/README.md) records the completion
 evidence; the [architecture debt table](../TODO.md#architecture-debt-goal-0010-consolidation)
 records what the consolidation resolved and what it retained.
 

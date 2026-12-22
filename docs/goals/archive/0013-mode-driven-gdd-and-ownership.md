@@ -1,9 +1,9 @@
 # Goal 0013 — Mode-Driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), Signal Interrupts & Neighbor Ownership
 
-Status: ready
+Status: completed (PR #280, fd00590)
 Cycle Budget: 2-4h (max 24h full cycle)
 Prerequisite: 0011, 0012
-Core Design: [`docs/core-design.md`](../core-design.md)
+Core Design: [`docs/core-design.md`](../../core-design.md)
 
 ## Purpose & Intended Advance
 
