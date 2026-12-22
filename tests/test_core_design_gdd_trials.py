@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _clean_env(tmp_dir: Path) -> dict[str, str]:
-    drop_prefixes = ("GDD_", "XDG_", "HOA_")
+    drop_prefixes = ("GDD_", "GIT_", "XDG_", "HOA_")
     env = {
         key: value
         for key, value in os.environ.items()
@@ -30,7 +30,7 @@ def _clean_env(tmp_dir: Path) -> dict[str, str]:
             "XDG_CONFIG_HOME": str(tmp_dir / "config"),
             "XDG_STATE_HOME": str(tmp_dir / "state"),
             "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_AUTHOR_NAME": "t",
             "GIT_AUTHOR_EMAIL": "t@example.invalid",

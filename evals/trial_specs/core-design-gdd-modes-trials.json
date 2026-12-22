@@ -120,7 +120,7 @@
       "id": "M6_isolated_install_smoke",
       "input": "hoa personal init --name smoke-workflow --capability core-design --capability define-goal --capability gdd in clean temp dir",
       "expected_exit": 0,
-      "expected_outcome": "Flat sibling layout installed, hoa personal check exits 0, installed gdd.py refuses 36h oversized goal with exit 3"
+      "expected_outcome": "Flat sibling layout installed, hoa personal check exits 0 with zero findings and valid sibling refs, installed gdd.py refuses 36h oversized goal (exit 3) and accepts 2-4h positive control (exit 0) under scrubbed env"
     }
   ]
 }

@@ -58,7 +58,7 @@ Executed in a clean temporary directory outside the repository:
 1. `hoa personal init --name smoke-workflow --dest <tmp>/installed-skills --source skills --capability core-design --capability define-goal --capability gdd` exited `0`.
 2. Verified flat sibling layout (`['core-design', 'define-goal', 'gdd', 'smoke-workflow']`) with all bundled reference files (`prototyping-and-spikes.md`, `cycle-calibration.md`, `modes-and-signals.md`) present.
 3. `hoa personal check --dest <tmp>/installed-skills --json` exited `0` (lexical + physical sibling closure and visibility checks clean).
-4. Executed installed `<tmp>/installed-skills/gdd/scripts/gdd.py stage --stage implement --dry-run` against an isolated temp Git repo containing a `Cycle Budget: 36h` goal: exited `3` with fail-closed message `predicts 36h full cycle (exceeds 24h max)`.
+4. Executed installed `<tmp>/installed-skills/gdd/scripts/gdd.py stage --stage implement --dry-run` in a scrubbed environment against an isolated temp Git repo: a `Cycle Budget: 36h` ready goal exited `3` (`predicts 36h full cycle (exceeds 24h max)`) while a `Cycle Budget: 2-4h` ready positive control exited `0`.
 
 ## 6. Residual Limitations & Honest Scope Notes
 
