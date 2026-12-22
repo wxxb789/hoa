@@ -939,14 +939,21 @@ def rollback_snapshot(
                 )
         for name, expected in records.items():
             target = protected_path(root, name)
-            if (
-                target == skill_dir
-                or target in siblings
-                or (
-                    package_digest(target) != expected
-                    and package_digest(target, ignore_pycache=True) != expected
+            if target == skill_dir or target in siblings:
+                raise PersonalError(
+                    f"{target}: snapshot sibling digest mismatch or invalid record"
                 )
-            ):
+            matched = False
+            pycache_error: PersonalError | None = None
+            try:
+                matched = package_digest(target, ignore_pycache=True) == expected
+            except PersonalError as err:
+                if "unexpected non-bytecode entry inside __pycache__" not in str(err):
+                    raise
+                pycache_error = err
+            if not matched and package_digest(target) != expected:
+                if pycache_error is not None:
+                    raise pycache_error
                 raise PersonalError(
                     f"{target}: snapshot sibling digest mismatch or invalid record"
                 )
