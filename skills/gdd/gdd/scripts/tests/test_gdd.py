@@ -1061,6 +1061,29 @@ class LastRunAttributionTests(GddCase):
         self.assertIn("cycle_timing: active=0s external_wait=0s wall=0s", setup_only.stdout)
         self.assertNotIn("OVER_24H_REPLAN", setup_only.stdout)
 
+        # Post-done bookkeeping (`commit` recorded days after `done`) MUST NOT extend finished duration.
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"2026-12-20T00:00:00+00:00\t{repo_key}\t0095\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write(f"2026-12-20T02:00:00+00:00\t{repo_key}\t0095\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+            handle.write(f"2026-12-22T10:00:00+00:00\t{repo_key}\t0095\tcommit\t-\t-\t-\t-\t-\t-\t-\t-\tlate-record\n")
+        late_book = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0095", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(late_book.returncode, 0, late_book.stderr)
+        self.assertIn("cycle_timing: active=2.00h external_wait=0s wall=2.00h", late_book.stdout)
+        self.assertNotIn("OVER_24H_REPLAN", late_book.stdout)
+
+        # Operator config (`${XDG_CONFIG_HOME}/hoa/skills.toml`) enables cycle timing through gdd.py status,
+        # while repo-level `.hoa/skills.toml` MUST fail closed on operator-only `cycle_timing`.
+        cfg_dir = os.path.join(self.env["XDG_CONFIG_HOME"], "hoa")
+        os.makedirs(cfg_dir, exist_ok=True)
+        cfg_file = os.path.join(cfg_dir, "skills.toml")
+        write(cfg_file, "[gdd]\ncycle_timing = true\n")
+        try:
+            via_status = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0095")
+            self.assertEqual(via_status.returncode, 0, via_status.stderr)
+            self.assertIn("cycle_timing: active=2.00h external_wait=0s wall=2.00h", via_status.stdout)
+        finally:
+            os.remove(cfg_file)
+
 
 if __name__ == "__main__":
     unittest.main()

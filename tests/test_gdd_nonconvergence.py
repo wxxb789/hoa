@@ -574,8 +574,7 @@ def test_shrinking_review_evidence_allows_next_fix(workflow, launcher, convergen
     assert (first["open_after"], fix["open_before"], fix["open_after"], second["open_after"]) == (2, 2, None, 1)
     assert (first["net_loc"], second["net_loc"]) == (4, 1)
     assert second["failures"] == [
-        ["result:finding", "R1", "P1", "app.txt:7", "reader cap 23 failed in <time>"],
-        ["result:gate", "pytest tests", "1", "1 failed, 12 passed in <time>"],
+        ["result:finding", "app.txt", "reader cap 23 failed in <time>"],
     ]
     receipt_path, = attempts.glob(f"verify-{head}-*.json")
     receipt = json.loads(receipt_path.read_bytes())
@@ -602,12 +601,14 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     workflow, launcher, convergence_rounds, monkeypatch, capsys,
 ):
     repo, _, _ = workflow
-    # Timing alone can vary; near matches differing in a meaningful coordinate do not repeat.
+    # Finding family identity ignores cosmetic renumbering (R2->R3), severity relabeling,
+    # and line shifts (details.txt:1 -> details.txt:2), while distinct claims do not repeat.
     oracle, head, findings, launches = convergence_rounds([
         finding("R1", "app.txt:7", "reader cap 17 failed in 0.95s"),
         finding("R3", "details.txt:1", "wrong defaults"),
         finding("R2", "details.txt:1", "wrong defaults", "P2"),
         finding("R2", "details.txt:2", "wrong defaults"),
+        finding("R4", "details.txt:9", "unrelated boundary check"),
     ], [
         gate("2 failed, 12 passed in 0.95s"),
         gate("2 failed, 12 passed in 0.95s", 2),
@@ -624,8 +625,8 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     signal = premise_record(refused, oracle)
     assert head in Path(outputs(refused.stderr)[0]["receipt"]).name
     repeated = [
-        ["result:finding", "R1", "P1", "app.txt:7", "reader cap 17 failed in <time>"],
-        ["result:gate", "pytest tests", "1", "2 failed, 12 passed in <time>"],
+        ["result:finding", "app.txt", "reader cap 17 failed in <time>"],
+        ["result:finding", "details.txt", "wrong defaults"],
     ]
     assert len(signal.pop("candidate_sha256")) == 64
     assert signal == {
@@ -647,17 +648,18 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
             {"attempt": implemented.name, "stage": "implement", "failures": [],
              "open_before": None, "open_after": None, "net_loc": 4},
             {"attempt": reviewed.name, "stage": "review", "failures": [
-                repeated[0], ["result:finding", "R2", "P1", "details.txt:1", "wrong defaults"], repeated[1],
+                repeated[0], repeated[1],
             ], "open_before": None, "open_after": 2, "net_loc": 4},
             {"attempt": fixed.name, "stage": "fix", "failures": [],
              "open_before": 2, "open_after": None, "net_loc": 1},
             {"attempt": reinspected.name, "stage": "review", "failures": [
-                repeated[0], ["result:finding", "R2", "P1", "details.txt:2", "wrong defaults"],
-                ["result:finding", "R2", "P2", "details.txt:1", "wrong defaults"],
-                ["result:finding", "R3", "P1", "details.txt:1", "wrong defaults"],
-                ["result:gate", "pytest other", "1", "2 failed, 12 passed in <time>"], repeated[1],
+                repeated[0],
+                ["result:finding", "details.txt", "unrelated boundary check"],
+                repeated[1],
+                ["result:gate", "pytest other", "1", "2 failed, 12 passed in <time>"],
+                ["result:gate", "pytest tests", "1", "2 failed, 12 passed in <time>"],
                 ["result:gate", "pytest tests", "2", "2 failed, 12 passed in <time>"],
-            ], "open_before": None, "open_after": 4, "net_loc": 1},
+            ], "open_before": None, "open_after": 5, "net_loc": 1},
         ],
     }
     assert launches.read_bytes() == prior_launches
@@ -705,7 +707,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     monkeypatch.setattr(merge, "sh_raw", github_observations)
     report = findings.read_bytes()
     open_findings = json.loads(report)["findings"]
-    assert len(open_findings) == stopped["open_after"] == 4
+    assert len(open_findings) == stopped["open_after"] == 5
     # Hold the same head and report bytes fixed; only the structured findings flag changes.
     for has_findings, exit_code, verdict, reasons in (
         (bool(open_findings), 1, "BLOCKED", ["review"]), (False, 0, "MERGE-OK", []),

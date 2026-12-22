@@ -85,3 +85,147 @@ def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
     assert signal_combined_fix["recommended_action"] == "rethink_premise"
     assert signal_combined_fix["interrupt_level"] == "immediate_pause_affected"
     assert signal_combined_fix["defect_class"] == "missing_contract"
+
+
+def test_finding_family_and_per_gate_evidence_attribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rules = _load_nonconvergence(monkeypatch)
+
+    # 1. Shifted line number + renumbered ID + severity change + backslash path still map to the same finding family.
+    round1 = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [
+                {"id": "R1", "severity": "P1", "location": r"src\parser.py:12", "claim": "missing BOM strip"},
+            ],
+            "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed, 10 passed in 0.8s"}],
+        },
+        {},
+        None,
+        terminal_ok=True,
+    )
+    round2 = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [
+                {"id": "R9", "severity": "P2", "location": "src/parser.py:29:4", "claim": "missing BOM strip"},
+            ],
+            "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed, 10 passed in 1.1s"}],
+        },
+        {},
+        None,
+        terminal_ok=True,
+    )
+    assert round1 == [("result:finding", "src/parser.py", "missing BOM strip")]
+    assert round2 == round1
+    reasons = rules.stop_reasons([
+        {"stage": "review", "failures": round1},
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": round2},
+    ])
+    assert [r["code"] for r in reasons] == ["repeated_failure"]
+
+    # Legacy 5-tuple persisted finding entries match current 3-tuple families across upgrade.
+    legacy_reasons = rules.stop_reasons([
+        {
+            "stage": "review",
+            "failures": [("result:finding", "R1", "P1", r"src\parser.py:12", "missing BOM strip")],
+        },
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": round2},
+    ])
+    assert [r["code"] for r in legacy_reasons] == ["repeated_failure"]
+
+    # 2. Two independent failing gates: finer-grained evidence for pytest MUST NOT suppress a
+    # persistently failing independent mypy gate (regression test for R3 finding #7).
+    r1_multi = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [
+                {"command": "python -m pytest", "exit_code": 1, "counts": "1 failed"},
+                {"command": "python -m mypy src", "exit_code": 1, "counts": None},
+            ],
+        },
+        {"failures": [{"gate": "pytest", "path": "tests/test_a.py", "signature": "AssertionError: A"}]},
+        None,
+        terminal_ok=True,
+    )
+    r2_multi = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [
+                {"command": "python -m pytest", "exit_code": 1, "counts": "1 failed"},
+                {"command": "python -m mypy src", "exit_code": 1, "counts": None},
+            ],
+        },
+        {"failures": [{"gate": "pytest", "path": "tests/test_b.py", "signature": "AssertionError: B"}]},
+        None,
+        terminal_ok=True,
+    )
+    assert ("result:gate", "python -m mypy src", "1", "") in r1_multi
+    assert ("result:gate", "python -m mypy src", "1", "") in r2_multi
+    assert not any(f[0] == "result:gate" and "pytest" in f[1] for f in r1_multi)
+    multi_reasons = rules.stop_reasons([
+        {"stage": "review", "failures": r1_multi},
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": r2_multi},
+    ])
+    assert [r["code"] for r in multi_reasons] == ["repeated_failure"]
+    assert ("result:gate", "python -m mypy src", "1", "") in multi_reasons[0]["signatures"]
+
+    # 3. Single gate whose evidence explains two distinct pytest failures across rounds does NOT false-trigger.
+    r1_distinct = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed, 5 passed in 0.4s"}],
+        },
+        {"failures": [{"gate": "pytest", "path": "tests/test_a.py", "signature": "AssertionError: A"}]},
+        None,
+        terminal_ok=True,
+    )
+    r2_distinct = rules._observed_failures(
+        {
+            "verdict": "MUST_FIX",
+            "findings": [],
+            "gates": [{"command": "pytest", "exit_code": 1, "counts": "1 failed, 5 passed in 0.5s"}],
+        },
+        {"failures": [{"gate": "pytest", "path": "tests/test_b.py", "signature": "AssertionError: B"}]},
+        None,
+        terminal_ok=True,
+    )
+    assert not rules.stop_reasons([
+        {"stage": "review", "failures": r1_distinct},
+        {"stage": "fix", "failures": []},
+        {"stage": "review", "failures": r2_distinct},
+    ])
+
+
+def test_check_skill_links_rejects_broken_intra_skill_markdown_links(tmp_path: Path) -> None:
+    import sys
+
+    checks_dir = str(ROOT / ".harness" / "checks")
+    if checks_dir not in sys.path:
+        sys.path.insert(0, checks_dir)
+    import check_skill_links
+
+    skills_root = tmp_path / "skills"
+    pkg = skills_root / "gdd" / "demo-skill"
+    refs = pkg / "references"
+    refs.mkdir(parents=True)
+    (refs / "valid doc.md").write_text("# Valid\n", encoding="utf-8")
+    (pkg / "SKILL.md").write_text(
+        "# Demo\n\n"
+        "- [good encoded](references/valid%20doc.md#section)\n"
+        "- [broken](references/does-not-exist.md)\n"
+        "- `[code-example](references/ignored-in-code.md)`\n",
+        encoding="utf-8",
+    )
+    errs = check_skill_links.script_reference_errors(pkg, skills_root)
+    assert len(errs) == 1
+    assert "does-not-exist.md" in errs[0]
+    assert "valid" not in errs[0]
+    assert "ignored-in-code.md" not in errs[0]

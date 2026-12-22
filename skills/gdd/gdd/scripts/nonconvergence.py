@@ -386,12 +386,13 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
     reasons = []
     if len(history) >= 2:
         before, after = history[-2:]
-        prior = set(map(tuple, before.get("failures") or ()))
+        prior = {_canonicalize_failure_entry(row) for row in (before.get("failures") or ())}
         if after["stage"] in INSPECTION_STAGES and before["stage"] != after["stage"]:
             # A fix's green gates do not close findings on behalf of the next reviewer.
             inspection = next((row for row in reversed(history) if row is not after and row["stage"] == after["stage"]), {})
-            prior.update(map(tuple, inspection.get("failures") or ()))
-        repeated = sorted(prior & set(map(tuple, after.get("failures") or ())))
+            prior.update(_canonicalize_failure_entry(row) for row in (inspection.get("failures") or ()))
+        after_set = {_canonicalize_failure_entry(row) for row in (after.get("failures") or ())}
+        repeated = sorted(prior & after_set)
         if repeated:
             reasons.append({"code": "repeated_failure", "signatures": repeated})
 
@@ -404,8 +405,8 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         after = history[i]
         followup = next((history[j] for j in range(end - 1, i, -1) if history[j]["stage"] in INSPECTION_STAGES), after)
         old, new = before.get("failures"), followup.get("failures")
-        old_set = set(map(tuple, old or ()))
-        new_set = set(map(tuple, new or ()))
+        old_set = {_canonicalize_failure_entry(row) for row in (old or ())}
+        new_set = {_canonicalize_failure_entry(row) for row in (new or ())}
         additions = (
             old is not None and new is not None and old_set - new_set and new_set - old_set
             and len(new_set) >= len(old_set)
@@ -716,19 +717,106 @@ def _normalize_diagnostic(text):
     return TIMING.sub(lambda match: f"{match[1].rstrip()} <time>", " ".join(text.split()))
 
 
+def _strip_line_col(location):
+    """Strip trailing `:line` or `:line:col` while preserving Windows drive prefixes."""
+    text = location.strip().replace("\\", "/")
+    return re.sub(r":\d+(?::\d+)?$", "", text).strip()
+
+
+def _finding_family(row):
+    """Stable finding identity across shifted line numbers, renumbered IDs, or relabeled severities."""
+    path = _strip_line_col(row["location"])
+    claim = _normalize_diagnostic(row["claim"])
+    return ("result:finding", path, claim)
+
+
+_AGGREGATE_ONLY_COUNTS_RE = re.compile(
+    r"(?i)^\s*(?:\d+\s+(?:failed|passed|errors?|skipped|deselected|warnings?|xfailed|xpassed|subtests?\s+passed)"
+    r"(?:\s*,\s*)?)+(?:\s+in\s+(?:<time>|\d+(?:\.\d+)?\s*(?:ns|[µu]s|ms|s|m)))?\s*$"
+)
+
+
+def _canonicalize_failure_entry(entry):
+    """Normalize both current 3-tuples and legacy 5-tuple persisted finding entries into one family key."""
+    tup = tuple(entry)
+    if len(tup) == 5 and tup[0] == "result:finding":
+        return ("result:finding", _strip_line_col(str(tup[3])), _normalize_diagnostic(str(tup[4])))
+    if len(tup) == 3 and tup[0] == "result:finding":
+        return ("result:finding", _strip_line_col(str(tup[1])), _normalize_diagnostic(str(tup[2])))
+    return tup
+
+
+_GATE_WRAPPERS = frozenset({
+    "uv", "run", "python", "python3", "py", "npx", "npm", "pnpm", "yarn", "bun", "bunx",
+    "poetry", "pipenv", "env", "exec", "command", "bash", "sh", "pwsh", "powershell", "cmd",
+})
+
+
+def _gate_identity(command):
+    """Canonical (full_command, primary_tool) identity for per-gate evidence attribution.
+
+    Avoids colliding distinct gates that merely share a launcher/runtime prefix (such as
+    `python -m pytest` vs `python -m mypy` or `uv run pytest` vs `uv run ruff`).
+    """
+    cmd = " ".join(command.strip().split())
+    if not cmd:
+        return "", ""
+    try:
+        parts = shlex.split(cmd, posix=(os.name != "nt"))
+    except ValueError:
+        parts = cmd.split()
+    tool = ""
+    idx = 0
+    while idx < len(parts):
+        raw = parts[idx].strip("\"'")
+        if raw == "-m" and idx + 1 < len(parts):
+            tool = parts[idx + 1].strip("\"'").lower()
+            break
+        if raw.startswith("-"):
+            idx += 1
+            continue
+        base = os.path.basename(raw).lower()
+        if base.endswith(".exe"):
+            base = base[:-4]
+        if base in _GATE_WRAPPERS:
+            idx += 1
+            continue
+        tool = base
+        break
+    return cmd, tool
+
+
+def _gate_covered_by_evidence(command, evidence_gates):
+    """True when `gate-evidence.json` already recorded finer-grained failures for this specific gate."""
+    if not evidence_gates:
+        return False
+    cmd_full, cmd_tool = _gate_identity(command)
+    for ev_gate in evidence_gates:
+        ev_full, ev_tool = _gate_identity(ev_gate)
+        if cmd_full and cmd_full == ev_full:
+            return True
+        if cmd_tool and ev_tool and cmd_tool == ev_tool:
+            return True
+    return False
+
+
 def _observed_failures(result, evidence, verification, *, terminal_ok):
     failures = set()
     gates = result.get("gates", [])
-    failures.update(
-        ("result:finding", row["id"].strip(), row["severity"], row["location"].strip(),
-         _normalize_diagnostic(row["claim"]))
-        for row in result.get("findings", [])
-    )
-    failures.update(
-        ("result:gate", row["command"].strip(), str(row["exit_code"]),
-         _normalize_diagnostic(row["counts"] or ""))
-        for row in gates if row["exit_code"] != 0
-    )
+    findings = result.get("findings", [])
+    failures.update(_finding_family(row) for row in findings)
+    evidence_gates = {entry["gate"] for entry in (evidence.get("failures", []) if evidence else ())}
+    failing_gates = [row for row in gates if row["exit_code"] != 0]
+    for row in failing_gates:
+        cmd = row["command"].strip()
+        counts = _normalize_diagnostic(row["counts"] or "")
+        is_aggregate = (not counts) or bool(_AGGREGATE_ONLY_COUNTS_RE.match(counts))
+        if is_aggregate and (
+            _gate_covered_by_evidence(cmd, evidence_gates)
+            or (findings and not evidence_gates and len(failing_gates) == 1)
+        ):
+            continue
+        failures.add(("result:gate", cmd, str(row["exit_code"]), counts))
     if evidence:
         failures.update((entry["gate"], entry["path"], entry["signature"]) for entry in evidence["failures"])
     if verification:
@@ -769,7 +857,15 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
     """Observe dispatch lineage and select one verification for the current worktree."""
     head = _head(oracle.repo)
     if target_head is not None and target_head != head:
-        return None, [{"code": "oracle_head_mismatch", "target_head": target_head, "worktree_head": head}], None
+        drift_reasons = [
+            {"code": "frozen_oracle_drift" if kind == "verifier" else "frozen_invariant_drift", "paths": paths}
+            for kind, paths in _drift(oracle).items()
+        ]
+        return (
+            None,
+            [*drift_reasons, {"code": "oracle_head_mismatch", "target_head": target_head, "worktree_head": head}],
+            None,
+        )
     epoch = _active_epoch(oracle)
     generation = epoch["generation"]
     if not _is_ancestor(oracle.repo, epoch["baseline_head"], head):
@@ -867,7 +963,16 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
             not completing and not explicit and not verification and stage not in AUTHORING_STAGES
             and (not dirty or not terminal_ok)
         ):
-            return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}], None
+            drift_reasons = [
+                reason
+                for reason in tree_reasons()
+                if reason["code"] in ("frozen_oracle_drift", "frozen_invariant_drift")
+            ]
+            return (
+                None,
+                [*drift_reasons, {"code": "stage_terminal_exit_unverified", "run_dir": run_dir}],
+                None,
+            )
 
     reasons = reasons or tree_reasons()
     if reasons:
