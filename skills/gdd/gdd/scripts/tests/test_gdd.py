@@ -976,6 +976,53 @@ class LastRunAttributionTests(GddCase):
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertIn(line, status.stdout.splitlines())
 
+    def test_cycle_budget_parser_and_over_day_dispatch_refusal(self):
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("2-4h (max 24h full cycle)"), 4.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("8-16h (justified: seam)"), 16.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("1.5d"), 36.0)
+        self.assertEqual(gdd_stage.parse_cycle_budget_hours("90m"), 1.5)
+        self.assertIsNone(gdd_stage.parse_cycle_budget_hours("unbounded"))
+
+        oversized = os.path.join(self.repo, "docs", "goals", "0099-oversized.md")
+        write(oversized, "# Goal 0099\nStatus: ready\nCycle Budget: 36h\n")
+        commit(self.repo, self.env, "add oversized goal")
+        res = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0099", "--stage", "implement", "--dry-run")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("predicts 36h full cycle", res.stderr)
+        self.assertIn("exceeds 24h max", res.stderr)
+
+        provisional = os.path.join(self.repo, "docs", "goals", "0098-prov.md")
+        write(provisional, "# Goal 0098\nStatus: provisional — revalidate before activation\nCycle Budget: 2-4h\n")
+        commit(self.repo, self.env, "add provisional goal")
+        res_p = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0098", "--stage", "implement", "--dry-run")
+        self.assertEqual(res_p.returncode, 3)
+        self.assertIn("provisional", res_p.stderr)
+
+        ready_ok = os.path.join(self.repo, "docs", "goals", "0097-ok.md")
+        write(ready_ok, "# Goal 0097\nStatus: ready\nCycle Budget: 2-4h (max 24h full cycle)\n")
+        commit(self.repo, self.env, "add ready goal")
+        res_ok = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0097", "--stage", "implement", "--dry-run")
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+
+    def test_delivery_state_separates_active_elapsed_from_external_wait(self):
+        ledger = os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv")
+        os.makedirs(os.path.dirname(ledger), exist_ok=True)
+        repo_key = os.path.basename(self.repo)
+        with open(ledger, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\tnext_action\tnote\n")
+            handle.write(f"2026-12-20T00:00:00+00:00\t{repo_key}\t0091\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write(f"2026-12-21T04:00:00+00:00\t{repo_key}\t0091\treview\t-\t-\t-\t-\t-\t-\t-\tmerge\twaiting external_wait=25h\n")
+        shown = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn("cycle_timing: active=3.00h external_wait=25.00h wall=28.00h", shown.stdout)
+        self.assertNotIn("OVER_24H_REPLAN", shown.stdout)
+
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"2026-12-22T06:00:00+00:00\t{repo_key}\t0091\tfix\t-\t-\t-\t-\t-\t-\t-\treview\tstill active\n")
+        shown2 = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0091", "--state-file", ledger)
+        self.assertEqual(shown2.returncode, 0, shown2.stderr)
+        self.assertIn("OVER_24H_REPLAN", shown2.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,48 @@ import gdd_process
 import skill_config
 from repo_identity import normalize_repo as _normalize_repo
 
+_EXTERNAL_WAIT_RE = re.compile(
+    r"(?i)\bexternal_wait=(\d+(?:\.\d+)?)([smhd]?)\b"
+)
+_UNIT_SECONDS = {"": 60.0, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
+MAX_ACTIVE_CYCLE_SECONDS = 24 * 3600.0
+
+
+def _parse_iso(ts):
+    try:
+        moment = datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+    return moment.astimezone() if moment.tzinfo is None else moment
+
+
+def _format_duration(seconds):
+    seconds = max(0.0, float(seconds))
+    if seconds < 60:
+        return f"{int(round(seconds))}s"
+    if seconds < 3600:
+        return f"{seconds / 60:.1f}m"
+    return f"{seconds / 3600:.2f}h"
+
+
+def summarize_cycle_timing(rows):
+    """Return (wall_seconds, external_wait_seconds, active_seconds) for a goal's ledger rows."""
+    moments = [m for row in rows if (m := _parse_iso(row.get("ts", ""))) is not None]
+    wall_seconds = (
+        max(0.0, (max(moments) - min(moments)).total_seconds())
+        if len(moments) >= 2
+        else 0.0
+    )
+    external_wait = 0.0
+    for row in rows:
+        note = row.get("note", "")
+        for match in _EXTERNAL_WAIT_RE.finditer(note):
+            value = float(match.group(1))
+            unit = (match.group(2) or "m").lower()
+            external_wait += value * _UNIT_SECONDS[unit]
+    active_seconds = max(0.0, wall_seconds - external_wait)
+    return wall_seconds, external_wait, active_seconds
+
 STAGES = [
     "setup",
     "contract",
@@ -445,6 +487,14 @@ def cmd_show(args):
 
     lines.append("")
     lines.append("LIVE")
+    if matching:
+        wall_s, ext_s, active_s = summarize_cycle_timing(matching)
+        over_day = " OVER_24H_REPLAN" if active_s >= MAX_ACTIVE_CYCLE_SECONDS else ""
+        lines.append(
+            f"cycle_timing: active={_format_duration(active_s)} "
+            f"external_wait={_format_duration(ext_s)} "
+            f"wall={_format_duration(wall_s)}{over_day}"
+        )
     if repo:
         lines.extend(
             live_facts(

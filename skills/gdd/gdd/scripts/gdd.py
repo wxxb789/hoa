@@ -144,6 +144,7 @@ from gdd_stage import (
     AUTHORING_STAGES,
     DIFF_STAGES,
     dispatch_problems,
+    goal_cycle_budget_hours,
     goal_sizing_header,
     goal_state_header,
     inject_probe_report,
@@ -324,6 +325,7 @@ def cmd_stage(args):
             head,
             bool(status),
             force=args.force,
+            cycle_budget_hours=goal_cycle_budget_hours(goal_file),
         )
     if problems:
         for problem in problems:

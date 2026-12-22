@@ -1,9 +1,9 @@
 # Goal 0011 — Portable `core-design` Skill & Catalog Integration
 
-Status: ready
+Status: completed (PR #278, 8151953)
 Cycle Budget: 2-4h (max 24h full cycle)
 Prerequisite: none
-Core Design: [`docs/core-design.md`](../core-design.md)
+Core Design: [`docs/core-design.md`](../../core-design.md)
 
 ## Purpose & Intended Advance
 
