@@ -83,8 +83,10 @@ Must-hold rules for every prototype or spike:
 - **One explicit uncertainty per experiment:** state the question it answers and what observation
   would change the design before writing a line.
 - **Isolated & reversible:** write disposable prototypes (HTML/JS UI visions, CLI mocks, data
-  simulations, technical spikes) in the configured non-tracked scratch/artifacts directory (outside
-  the git working tree) or an isolated throwaway path — never pollute tracked source trees.
+  simulations, technical spikes) outside the git working tree: place user-facing HTML/UI prototypes
+  and backing assets in a self-contained bundle under the configured `artifacts_dir` (task-lifetime
+  storage), and reserve process-local OS temp directories strictly for non-user-facing spikes
+  destroyed on exit — never pollute tracked source trees.
 - **Zero real-data or external side effects:** use synthetic/sanitized fixtures only; never mutate
   production data, live configs, personal installs, or remote services.
 - **Validate what was actually shown:** report only behavior directly observed when running or

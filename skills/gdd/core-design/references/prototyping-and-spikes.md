@@ -20,10 +20,13 @@ Every prototype or spike obeys five rules:
 
 1. **Declare the question up front:** state in 1–2 lines what uncertainty the artifact tests and
    what result would change the design.
-2. **Isolate outside tracked production code:** write interactive UI prototypes and bundles under
-   the repo/user configured scratch/artifacts directory (e.g. via HOA's `workspace_paths.py`
-   `artifacts_dir`, or OS temp dir outside the git working tree). Never drop `.tmp/`, `.scratch/`,
-   or throwaway prototype files into tracked source directories.
+2. **Isolate outside tracked production code:** place user-facing HTML/UI prototypes, mockups, and
+   backing assets in a self-contained bundle subfolder under the configured `artifacts_dir`
+   (task-lifetime storage, e.g. resolved via `workspace_paths.py`, outside the git working tree) so
+   users and subsequent turns can inspect them. Reserve OS temp directories strictly for
+   process-local technical spikes destroyed on exit — never use OS temp for user-facing HTML
+   prototypes, and never drop `.tmp/`, `.scratch/`, or throwaway prototype files into tracked source
+   directories.
 3. **Zero real data or external side effects:** use synthetic/anonymized fixtures only. Never
    mutate production databases, live user configs, external APIs, or personal installs.
 4. **Verify what was actually shown:** open/run the artifact yourself (browser/headless check for
