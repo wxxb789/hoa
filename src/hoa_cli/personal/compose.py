@@ -390,24 +390,31 @@ def _promote_packages(
         raise
     cleanup_warnings: list[str] = []
     if expected_digests is not None:
-        for target in staged:
-            expected = expected_digests.get(target)
-            if expected is None:
-                continue
-            backup_path = backup / target.name
-            try:
-                if (
-                    path_entry_exists(backup_path)
-                    and package_digest(backup_path, ignore_pycache=True) != expected
-                ):
+        try:
+            for target in staged:
+                expected = expected_digests.get(target)
+                if expected is None:
+                    continue
+                backup_path = backup / target.name
+                try:
+                    if (
+                        path_entry_exists(backup_path)
+                        and package_digest(backup_path, ignore_pycache=True) != expected
+                    ):
+                        cleanup_warnings.append(
+                            f"{backup_path}: modified after promotion backup; preserved staging at {staging}"
+                        )
+                except (PersonalError, OSError) as err:
                     cleanup_warnings.append(
-                        f"{backup_path}: modified after promotion backup; preserved staging at {staging}"
+                        f"{backup_path}: unable to verify promotion backup before cleanup ({err}); "
+                        f"preserved staging at {staging}"
                     )
-            except (PersonalError, OSError) as err:
-                cleanup_warnings.append(
-                    f"{backup_path}: unable to verify promotion backup before cleanup ({err}); "
-                    f"preserved staging at {staging}"
-                )
+        except BaseException as exc:
+            exc.add_note(
+                f"promotion committed to {dest}, but post-promotion backup verification was "
+                f"interrupted; preserved staging at {staging}"
+            )
+            raise
     return cleanup_warnings
 
 

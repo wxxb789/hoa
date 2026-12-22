@@ -608,6 +608,7 @@ def _cycle_findings(
     skill_md_by_name: dict[str, Path],
     *,
     managed_names: set[str] | None = None,
+    reachable_names: set[str] | None = None,
 ) -> list[str]:
     adjacency: dict[str, set[str]] = {name: set() for name in skill_md_by_name}
     for skill, edges in edges_by_skill.items():
@@ -670,15 +671,17 @@ def _cycle_findings(
             only = component[0]
             if only not in adjacency.get(only, ()):
                 continue
-        if managed_names is not None and not (members & managed_names):
+        scope = reachable_names if reachable_names is not None else managed_names
+        if scope is not None and not (members & scope):
             continue
         # Extract a concrete shortest simple cycle rooted at the lexicographically
-        # first managed node in the SCC (or first node if unscoped).
-        seeds = (
-            sorted(members & managed_names)
-            if managed_names is not None
-            else sorted(members)
-        )
+        # first managed node in the SCC when present, else first reachable/SCC node.
+        if managed_names is not None and (members & managed_names):
+            seeds = sorted(members & managed_names)
+        elif scope is not None:
+            seeds = sorted(members & scope)
+        else:
+            seeds = sorted(members)
         start = seeds[0]
         queue: deque[str] = deque([start])
         predecessor: dict[str, str] = {}
@@ -870,21 +873,27 @@ def inspect_root(
     managed_names = {
         record.name for record in records if _absolute(record.dir) in managed_dirs
     }
+    # Compute full HOA-reachable closure once so both deferred third-party edge
+    # checks and SCC cycle detection enforce fail-closed checks on any third-party
+    # skill reachable from an HOA-managed skill while ignoring unrelated third-party graphs.
+    reachable: set[str] = set(managed_names)
+    frontier = list(managed_names)
+    while frontier:
+        current_name = frontier.pop()
+        for edge in edges_by_skill.get(current_name, ()):
+            if edge.target_name not in reachable:
+                reachable.add(edge.target_name)
+                frontier.append(edge.target_name)
     if deferred_by_skill:
-        # If any HOA-managed skill can reach a third-party skill with unreadable files,
-        # escaping paths, or missing sibling dependencies, fail closed.
-        reachable: set[str] = set(managed_names)
-        frontier = list(managed_names)
-        while frontier:
-            current_name = frontier.pop()
-            for edge in edges_by_skill.get(current_name, ()):
-                if edge.target_name not in reachable:
-                    reachable.add(edge.target_name)
-                    frontier.append(edge.target_name)
         for name in sorted(reachable & deferred_by_skill.keys()):
             findings.extend(deferred_by_skill[name])
     findings.extend(
-        _cycle_findings(edges_by_skill, skill_md_by_name, managed_names=managed_names)
+        _cycle_findings(
+            edges_by_skill,
+            skill_md_by_name,
+            managed_names=managed_names,
+            reachable_names=reachable,
+        )
     )
     unique_findings = list(dict.fromkeys(findings))
     return {

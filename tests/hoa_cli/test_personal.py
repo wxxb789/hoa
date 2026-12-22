@@ -2676,3 +2676,34 @@ def test_partial_file_recovery_restores_remaining_files_when_first_file_locked(
     assert skill_md.read_bytes() != orig_skill
     notes = getattr(exc_info.value, "__notes__", [])
     assert any("files (SKILL.md):" in n and "SKILL.md locked on restore" in n for n in notes)
+
+
+def test_hoa_reachable_third_party_cycle_is_detected(tmp_path: Path) -> None:
+    # hoa-managed (alpha-cap) -> tp-a -> tp-b -> tp-a:
+    # The cycle itself contains only third-party nodes, but is reachable from HOA, so
+    # check_skills_root must fail closed and report it while still ignoring an unrelated
+    # third-party cycle (tp-u <-> tp-v).
+    _, host = _init_host(tmp_path, "alpha-cap")
+    for name, target in (
+        ("tp-a", "tp-b"),
+        ("tp-b", "tp-a"),
+        ("tp-u", "tp-v"),
+        ("tp-v", "tp-u"),
+    ):
+        d = host / name
+        d.mkdir()
+        (d / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Third-party {name}.\n---\n\nRead ../{target}/SKILL.md for context.\n",
+            encoding="utf-8",
+        )
+    # Before HOA points to tp-a, both third-party cycles are unrelated and ignored.
+    assert P.check_skills_root(host) == []
+
+    alpha_md = host / "alpha-cap" / "SKILL.md"
+    alpha_md.write_text(
+        alpha_md.read_text(encoding="utf-8") + "\nRead ../tp-a/SKILL.md for context.\n",
+        encoding="utf-8",
+    )
+    findings = P.check_skills_root(host)
+    assert any("reference cycle:" in f and "tp-a" in f and "tp-b" in f for f in findings)
+    assert not any("tp-u" in f or "tp-v" in f for f in findings)
