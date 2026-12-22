@@ -20,7 +20,7 @@ targets:  runtime-agnostic | repo-only |
 
 - 两个轴都**可多值**（逗号分隔）；skill 中的值是 YAML 字符串，不是列表。
 - **type** 从顶层目录推导——不要重复打标。
-- **Visibility** 为 `visible`、`hidden`（仅显式调用与按需 `../` Read），库文件为 `-`。默认模型可见的 HOA 基础 skill 恰好 5 个；hidden skill 仍可按名称安装与调用。
+- **Visibility** 为 `visible`、`hidden`（仅显式调用与按需 `../` Read），库文件为 `-`。默认模型可见的 HOA 基础 skill 为 6 个（`core-design`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；hidden skill 仍可按名称安装与调用。
 - 一行对应一个**逻辑** artifact（不为双语文件分别建行）。
 - 暂不设 `status` 轴，等实验 / 废弃状态真的出现再加。
 
@@ -32,6 +32,7 @@ targets:  runtime-agnostic | repo-only |
 | agent-contract | skill | software-development,work-management,self-management | runtime-agnostic | hidden | `skills/productivity/agent-contract/` | 按分层演进 agent 身份文件与操作协议：覆盖标记、行为评测、加载范围探测 |
 | bench-evidence | skill | software-development,work-management | runtime-agnostic | hidden | `skills/engineering/bench-evidence/` | 测量活动：先钉候选身份、串行跑、一致报告集，不让基线伪造延迟对比 |
 | claim-boundary | skill | work-management | runtime-agnostic | hidden | `skills/research-writing/claim-boundary/` | 只陈述有日期的来源所能支持的事实：时态对齐日期、来源标签全链路一致、缺失不升级为不存在 |
+| core-design | skill | software-development,work-management | runtime-agnostic | visible | `skills/gdd/core-design/` | 主动式 AI 产品与工程设计伙伴：质疑原问题、用低成本原型/探针迭代反馈，并维护渐进式活 Core Design |
 | define-goal | skill | self-management,software-development,work-management | runtime-agnostic | visible | `skills/gdd/define-goal/` | 把雄心转化为编号 goal 文件，近期清晰、远期可细化，不制定实现步骤 |
 | dotnet-repo-workflow | skill | software-development | runtime-agnostic | hidden | `skills/engineering/dotnet-repo-workflow/` | 运行仓库自带的 .NET 门禁，验证 NuGet 锁定还原，诊断 Roslyn 编译引用缺失 |
 | exact-deliverable | skill | work-management,software-development | runtime-agnostic | hidden | `skills/productivity/exact-deliverable/` | 满足可度量契约：冻结证据包、并行起草、按指定词数/字符数装配、用契约自身的度量脚本验收 |

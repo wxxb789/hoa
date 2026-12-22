@@ -21,10 +21,11 @@ dev = [
 ]
 
 [tool.hatch.build]
-# Keep both direct and sdist-built wheels on the same canonical five skills.
+# Keep both direct and sdist-built wheels on the same canonical six base skills.
 only-include = [
     "src/hoa_cli",
     "skills/engineering/verification-probes",
+    "skills/gdd/core-design",
     "skills/gdd/define-goal",
     "skills/gdd/gdd",
     "skills/productivity/spec-convergence",
@@ -38,6 +39,7 @@ dev-mode-dirs = ["src"]
 [tool.hatch.build.targets.wheel.sources]
 "src" = ""
 "skills/engineering/verification-probes" = "hoa_cli/data/personal-skills/verification-probes"
+"skills/gdd/core-design" = "hoa_cli/data/personal-skills/core-design"
 "skills/gdd/define-goal" = "hoa_cli/data/personal-skills/define-goal"
 "skills/gdd/gdd" = "hoa_cli/data/personal-skills/gdd"
 "skills/productivity/spec-convergence" = "hoa_cli/data/personal-skills/spec-convergence"

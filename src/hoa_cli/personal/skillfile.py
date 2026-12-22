@@ -19,6 +19,7 @@ import yaml
 from ..io import advisory_file_lock, atomic_write_bytes
 
 DEFAULT_CAPABILITIES = (
+    "core-design",
     "define-goal",
     "gdd",
     "hoa-skill-create",

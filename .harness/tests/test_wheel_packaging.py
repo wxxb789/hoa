@@ -15,6 +15,7 @@ HARNESS_DIR = Path(os.path.realpath(__file__)).parents[1]
 REPO_ROOT = HARNESS_DIR.parent
 PERSONAL_SKILLS_DATA = "hoa_cli/data/personal-skills/"
 CANONICAL_BASE = {
+    "core-design": "gdd",
     "define-goal": "gdd",
     "gdd": "gdd",
     "hoa-skill-create": "skill-authoring",

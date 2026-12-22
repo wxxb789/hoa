@@ -18,6 +18,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "hoa.proposal.v1.json"
 BASE_SKILLS = (
+    "core-design",
     "define-goal",
     "gdd",
     "hoa-skill-create",
@@ -268,7 +269,7 @@ def test_default_lean_catalog_and_checkout_fallback(
         else:
             visible[skill_md.parent.name] = fields
     assert set(visible) == set(BASE_SKILLS)
-    assert len(visible) == 5
+    assert len(visible) == 6
     assert len(hidden) == 38
     for name in hidden:
         skill_dir = next((ROOT / "skills").glob(f"*/{name}"))
@@ -294,7 +295,7 @@ def test_default_lean_catalog_and_checkout_fallback(
     payload = json.loads(out)
     assert Path(payload["source"]) == (ROOT / "skills").resolve()
     footprint = payload["source_footprint"]
-    assert footprint["visible_skills"] == 5
+    assert footprint["visible_skills"] == 6
     assert footprint["hidden_skills"] == 38
     assert footprint["visible_description_chars"] == description_chars
     assert footprint["estimated_visible_tokens"] == (description_chars + 3) // 4
@@ -1051,7 +1052,7 @@ def test_host_policy_parity_and_expanded_discovery(tmp_path: Path) -> None:
         assert P.host_visible_names(host, host_name) == sorted(BASE_SKILLS)
         assert P.host_visible_names(ROOT / "skills", host_name) == sorted(BASE_SKILLS)
     footprint_before = P.visible_footprint(host)
-    assert footprint_before["visible_skills"] == 5
+    assert footprint_before["visible_skills"] == 6
 
     ghc_source = next((ROOT / "skills").glob("*/ghc-search"))
     shutil.copytree(ghc_source, host / "ghc-search")
@@ -1086,8 +1087,8 @@ def test_host_policy_parity_and_expanded_discovery(tmp_path: Path) -> None:
     discover_payload = json.loads(out)
     assert "ghc-search" in discover_payload["enabled"]
     assert _tree_hash(ghc_source) == repo_ghc_before
-    assert discover_payload["source_footprint"]["visible_skills"] == 5
-    assert discover_payload["dest"]["footprint"]["visible_skills"] == 6
+    assert discover_payload["source_footprint"]["visible_skills"] == 6
+    assert discover_payload["dest"]["footprint"]["visible_skills"] == 7
     for host_name in HOSTS:
         assert discover_payload["source_hosts"][host_name]["visible"] == sorted(BASE_SKILLS)
     expanded = host / "ghc-search" / "SKILL.md"
@@ -1098,7 +1099,7 @@ def test_host_policy_parity_and_expanded_discovery(tmp_path: Path) -> None:
         assert "ghc-search" in P.host_visible_names(host, host_name)
     code, out, _err = _run_cli("personal", "check", "--dest", host, "--json")
     assert code == 0, out
-    assert P.visible_footprint(host)["visible_skills"] == 6
+    assert P.visible_footprint(host)["visible_skills"] == 7
     assert (
         P.visible_footprint(host)["visible_description_chars"]
         > footprint_before["visible_description_chars"]

@@ -152,14 +152,14 @@ hoa deps install --dry-run  # 仅预览精确的 `npx skills add` 命令
 
 ## 个人 Skill 基座与默认精简发现
 
-默认对模型可见的 HOA 基座恰好是 5 个入口 skill：`define-goal`、`gdd`、`hoa-skill-create`、
-`spec-convergence` 与 `verification-probes`（43 个 skill 中 5 个可见，description 共 1,278
-字符）。其余 38 个 HOA skill 都带有 `disable-model-invocation: true` 以及
+默认对模型可见的 HOA 基座是 6 个入口 skill：`core-design`、`define-goal`、`gdd`、
+`hoa-skill-create`、`spec-convergence` 与 `verification-probes`（44 个 skill 中 6 个可见）。
+其余 38 个 HOA skill 都带有 `disable-model-invocation: true` 以及
 `agents/openai.yaml` 中的 `policy.allow_implicit_invocation: false`：遵循这些设置的宿主不会将
 它们列给模型，但仍可按名称显式调用，或通过同级 `Read` 链接读取。
 
 `hoa personal` 在离线、零历史数据、零云模型、无需手写 skill 的条件下创建并演进具名的用户
-自有入口 skill。checkout 中可使用 `skills/`；CLI wheel 随附 5 个默认能力，因此在 checkout
+自有入口 skill。checkout 中可使用 `skills/`；CLI wheel 随附 6 个默认能力，因此在 checkout
 之外也能运行同一命令。可用 `--source <skills-root-or-checkout>` 指定其他目录，无效路径会报错。
 
 ```sh
@@ -202,7 +202,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 | 验证维度 | 实测结果 | 证据来源 |
 |---|---|---|
 | **留出集路由准确率** | 200 条冻结留出集上 **98.0% LLM top-1 / 100.0% top-3 / 100% `none` 精确率与召回率**（原 95.75% / 98.75%）；英文 BM25 top-1 63.51%（原 52.03%） | [`2026-11-20-description-distinctiveness.md`](evals/results/2026-11-20-description-distinctiveness.md) |
-| **触发评估离线门禁** | 离线校验 **22** 条精选路由用例（5 个默认可见基座 skill、5 个可见外部 skill、5 条 `none`；隐藏 HOA skill 仅作 distractor）；在线 judge 基线按需通过 `--record` 记录 | [`evals/trigger-cases.json`](evals/trigger-cases.json) · [`evals/README.md`](evals/README.md) |
+| **触发评估离线门禁** | 离线校验 **25** 条精选路由用例（6 个默认可见基座 skill、5 个可见外部 skill、6 条 `none`；隐藏 HOA skill 仅作 distractor）；在线 judge 基线按需通过 `--record` 记录 | [`evals/trigger-cases.json`](evals/trigger-cases.json) · [`evals/README.md`](evals/README.md) |
 | **GDD 合并门禁变异测试** | CI 在 **271 格**判决矩阵上击杀 **48 / 48** 个植入的 fail-open 变异体（**0 存活**）（`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`） | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD 真实目标编排对照** | 同一冻结基线上，workflow 内发现并修复 **3 个缺陷（含 2 个真实 bug）**（单次原生运行为 0），代价约为 10 倍耗时与 token（单目标案例研究，`n=1`） | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill 必要性对照评估** | 三臂（`none` / `terse` / `skill`）对照 runner，显式汇报 `no-difference` 结论 | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
@@ -212,9 +212,9 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 ## 精选 Skill 包概览
 
 完整目录与同级闭包安装命令见 [`index.zh-CN.md`](index.zh-CN.md)。
-[`llms.txt`](llms.txt) 仅列出核心指南与 5 个默认可见 skill，并非完整目录。
+[`llms.txt`](llms.txt) 仅列出核心指南与 6 个默认可见 skill，并非完整目录。
 
-- **`hoa-gdd`（`skills/gdd/`）** — 全自动目标驱动交付（`define-goal`、内置全部 8 个 CLI 路由的 `gdd`、`gdd-consolidate`）。
+- **`hoa-gdd`（`skills/gdd/`）** — 主动式核心设计与目标驱动交付（`core-design`、`define-goal`、内置全部 8 个 CLI 路由的 `gdd`、`gdd-consolidate`）。
 - **`hoa-engineering`（`skills/engineering/`）** — fail-closed 门禁（`mechanical-gate-design`）、隔离探针（`verification-probes`）、延迟与基准归因（`inference-latency`、`web-perf-audit`、`bench-evidence`）、安全与发布卫生（`secret-leak-audit`、`ssh-access-forensics`、`release-verify`、`upstream-tree-carry`、`git-auto-sync`、`site-media`）、委派验收与主机运维（`accept-handoff`、`harness-engineering`、`privileged-host-handoff`、`tmux-agent-control`、`dotnet-repo-workflow`）。
 - **`hoa-productivity`（`skills/productivity/`）** — 上游需求清晰与对齐（`spec-convergence`、`reverse-align`、`exact-deliverable`、`revise-candidate`）、跨 harness 配置与运行契约（`harness-parity`、`agent-contract`），以及显式调用的决策 rubric 与防空转控制（`rubric-judge`、`rubric-tune`、`spin-breaker`）。
 - **`hoa-research-writing`（`skills/research-writing/`）** — 有据分析写作与核查（`sourced-analysis`、`claim-boundary`、`report-claim-audit`、`llm-corpus-structuring`、`merge-research`、`writing`、`ghc-search`）。

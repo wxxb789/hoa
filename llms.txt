@@ -14,6 +14,7 @@
 
 ### Goal-Driven Delivery (GDD)
 
+- [core-design](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/gdd/core-design/SKILL.md): active AI product and engineering design partner: challenge problems, iterate via low-cost prototypes and spikes, and maintain a progressive living Core Design
 - [define-goal](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/gdd/define-goal/SKILL.md): preserve ambitious intent in numbered goal files, with clear near-term and provisional later outcomes, not implementation plans
 - [gdd](https://raw.githubusercontent.com/wxxb789/hoa/main/skills/gdd/gdd/SKILL.md): deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping
 
