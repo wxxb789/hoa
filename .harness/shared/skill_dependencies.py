@@ -16,6 +16,22 @@ class Dependency(NamedTuple):
     path: PurePosixPath
 
 
+def is_dependency_file(target: Path, package: Path) -> bool:
+    """Require exact directory entry names even on case-insensitive hosts."""
+    directory = package.parent
+    try:
+        for component in target.relative_to(directory).parts:
+            for entry in directory.iterdir():
+                if entry.name == component:
+                    directory = entry
+                    break
+            else:
+                return False
+        return directory.is_file() and directory.resolve().is_relative_to(package.resolve())
+    except OSError:
+        return False
+
+
 def _portable_path(value: object, field: str) -> PurePosixPath:
     if isinstance(value, str):
         path = PurePosixPath(value)

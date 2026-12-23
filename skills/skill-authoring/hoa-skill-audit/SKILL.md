@@ -43,6 +43,8 @@ If neither flag is given, `SKILL_SET_AUDIT_ROOTS` supplies roots separated by th
 OS path separator (unset by default). `--project DIR` defaults to the current
 working directory for project-level roots. `CLAUDE_CONFIG_DIR` and `CODEX_HOME`
 default to `.claude` and `.codex` under the OS home directory.
+Absent default host locations are not installed roots. Explicit roots and present but unusable
+host locations remain unverified when they cannot be scanned.
 
 | When to read | Reference |
 |---|---|
@@ -115,4 +117,5 @@ End with what was not verified and an explicit statement that nothing was change
 
 - [scripts/inventory.py](scripts/inventory.py) — read-only root scanner; `--help`
   lists flags, JSON fields, and exit codes.
+- [scripts/skill_dependencies.py](scripts/skill_dependencies.py) — bundled reader for declared closures.
 - [scripts/test_inventory.py](scripts/test_inventory.py) — tests on synthetic skill trees.

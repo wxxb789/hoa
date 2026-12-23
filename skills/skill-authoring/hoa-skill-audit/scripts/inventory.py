@@ -16,7 +16,7 @@ document to stdout:
               lexical and physical status, broken
               intra-skill links, bundled files the body never names, body
               lines, content hash
-  closure     managed/full declaration coverage, status and unverified packages
+  closure     managed/full declaration coverage, status and unverified inputs
   duplicates  by_name (same name, distinct realpaths, same_content flag),
               by_hash (different names, identical content), aliases (one
               realpath reached through several roots); compares only the roots
@@ -34,7 +34,9 @@ Roots come from --root (repeatable), --host presets (repeatable, resolved
 against the home directory and --project), or SKILL_SET_AUDIT_ROOTS (os.pathsep
 separated) when neither flag is given. Content hashes normalize CRLF to LF so a
 Windows checkout does not read as drift. Host-specific description caps
-apply only when that host is in --host or a root carries no host.
+apply only when that host is in --host or a root carries no host. A host preset
+location that does not exist is not part of the installed closure; explicit
+roots and invalid preset locations still need usable evidence.
 
 Exit codes: 0 inventory printed, no error/warn findings; 1 inventory printed
 with at least one error/warn finding; 2 usage error (no roots, no root exists,
@@ -56,7 +58,7 @@ SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 sys.dont_write_bytecode = True
-from skill_dependencies import DECLARATION, Dependency, read_dependencies
+from skill_dependencies import DECLARATION, Dependency, is_dependency_file, read_dependencies
 
 SKIP_DIRS = {"node_modules", ".git", "__pycache__"}
 RESOURCE_DIRS = ("references", "scripts", "assets")
@@ -279,8 +281,10 @@ def sibling_links(skill_dir: Path, dependencies: tuple[Dependency, ...]) -> list
 
 def closure_status(lexical: Path, physical: Path, lexical_skill: Path, physical_skill: Path) -> str:
     def valid(target, package):
-        return ((package / "SKILL.md").is_file() and target.is_file()
-                and target.resolve().is_relative_to(package.resolve()))
+        manifest = package / "SKILL.md"
+        return is_dependency_file(manifest, package) and (
+            target.parts == manifest.parts or is_dependency_file(target, package)
+        )
 
     lexical_ok, physical_ok = valid(lexical, lexical_skill), valid(physical, physical_skill)
     if lexical_ok and physical_ok:
@@ -293,13 +297,27 @@ def closure_status(lexical: Path, physical: Path, lexical_skill: Path, physical_
     return "physical-only" if physical_ok else "missing"
 
 
+def _unverified_root(root: dict) -> bool:
+    if root["exists"]:
+        return False
+    if root["host"] is None:
+        return True
+    try:
+        Path(root["path"]).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
 def closure_coverage(skills: list[dict], roots: list[dict], scope: str) -> tuple[dict, list[dict]]:
     by_path = {skill["dir"]: skill for skill in skills}
     graph: dict[str, set[str]] = {}
     required = set(by_path) if scope == "full" else set()
     findings = []
     blocked = False
-    unverified_roots = sorted(root["path"] for root in roots if not root["exists"])
+    unverified_roots = sorted(root["path"] for root in roots if _unverified_root(root))
     unverified = sorted(path for path, skill in by_path.items() if skill["dependency_evidence"] != "declared")
     for path, skill in by_path.items():
         blocked |= skill["dependency_evidence"] == "invalid"
@@ -320,7 +338,7 @@ def closure_coverage(skills: list[dict], roots: list[dict], scope: str) -> tuple
     try:
         TopologicalSorter(graph).prepare()
     except CycleError as error:
-        cycle = error.args[1]
+        cycle = list(reversed(error.args[1]))
         findings.append({"severity": "error", "kind": "closure-cycle",
                          "skill": Path(cycle[0]).name, "dir": cycle[0],
                          "detail": " -> ".join(cycle)})

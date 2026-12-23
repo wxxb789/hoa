@@ -85,6 +85,13 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("belongs to a different category", out)
 
+    def test_declared_target_requires_actual_path_case(self):
+        self.skill("child", files={"References/Guide.md": "Guide.\n"})
+        self.skill("parent", declaration='dependencies = [{skill="child",path="references/Guide.md"}]\n')
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("child/references/Guide.md", out)
+
     def test_missing_dependency_declaration_does_not_mean_leaf(self):
         self.skill("child", declaration=None)
         self.skill("parent", declaration='dependencies = [{skill="child",path="SKILL.md"}]\n')
@@ -107,7 +114,8 @@ class CheckSkillLinksTests(unittest.TestCase):
 
     def test_declared_cycle_is_rejected(self):
         self.skill("parent", declaration='dependencies = [{skill="child",path="SKILL.md"}]\n')
-        self.skill("child", declaration='dependencies = [{skill="parent",path="SKILL.md"}]\n')
+        self.skill("child", declaration='dependencies = [{skill="leaf",path="SKILL.md"}]\n')
+        self.skill("leaf", declaration='dependencies = [{skill="parent",path="SKILL.md"}]\n')
         code, out, _ = self.run_main()
         self.assertEqual(code, 1)
         self.assertIn("skill dependency cycle", out)

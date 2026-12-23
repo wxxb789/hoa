@@ -132,12 +132,16 @@ class InventoryTest(unittest.TestCase):
 
     def test_declared_closure_preserves_real_target_failures(self):
         root = self.tmp / "skills"
-        skill(root, "parent", dependencies=(("child", "SKILL.md"), ("absent", "SKILL.md")))
+        skill(root, "parent", dependencies=(
+            ("child", "SKILL.md"), ("absent", "SKILL.md"), ("child", "skill.md"),
+        ))
         skill(root, "child", dependencies=())
         code, report, _ = self.run_cli("--root", str(root))
         self.assertEqual(code, 1)
         statuses = {row["ref"]: row["status"] for row in self.by_name(report, "parent")["sibling_links"]}
-        self.assertEqual(statuses, {"../child/SKILL.md": "ok", "../absent/SKILL.md": "missing"})
+        self.assertEqual(statuses, {
+            "../child/SKILL.md": "ok", "../absent/SKILL.md": "missing", "../child/skill.md": "missing",
+        })
         self.assertEqual(report["closure"]["status"], "blocked")
         self.assertIn("closure-missing", self.kinds(report, "parent"))
 
@@ -210,6 +214,24 @@ class InventoryTest(unittest.TestCase):
         )
         self.assertEqual(code, 1)
         self.assertEqual(report["closure"]["unverified_roots"], [str(missing)])
+        self.assertIn("closure-root-missing", self.kinds(report))
+
+    def test_full_host_scope_distinguishes_absent_default_from_invalid_root(self):
+        home, project = self.tmp / "claude-home", self.tmp / "project"
+        skill(home / "skills", "leaf", dependencies=())
+        project.mkdir()
+        preset = project / ".claude" / "skills"
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}):
+            args = ("--host", "claude", "--project", str(project), "--closure-scope", "full")
+            code, report, _ = self.run_cli(*args)
+            self.assertEqual(code, 0)
+            self.assertEqual(report["closure"]["status"], "verified")
+            self.assertEqual(report["closure"]["unverified_roots"], [])
+            preset.parent.mkdir()
+            preset.write_text("Not a directory.\n", encoding="utf-8")
+            code, report, _ = self.run_cli(*args)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["closure"]["unverified_roots"], [str(preset)])
         self.assertIn("closure-root-missing", self.kinds(report))
 
     def test_other_skill_paths_in_prose_are_not_broken_links(self):

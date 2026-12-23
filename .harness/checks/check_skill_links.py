@@ -27,7 +27,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
 
 import skill_paths  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
-from shared.skill_dependencies import DECLARATION, read_dependencies  # noqa: E402
+from shared.skill_dependencies import DECLARATION, is_dependency_file, read_dependencies  # noqa: E402
 from shell_tokens import (  # noqa: E402
     POWERSHELL_DIALECTS,
     PYTHON_NAMES,
@@ -124,7 +124,7 @@ def dependency_graph(
                 continue
             required.add(sibling)
             target = sibling.joinpath(*dependency.path.parts)
-            if not target.is_file() or not target.resolve().is_relative_to(sibling.resolve()):
+            if not is_dependency_file(target, sibling):
                 errors.append(f"{source}: sibling target {dependency.skill}/{dependency.path} "
                               "must be an existing file inside the sibling skill")
                 continue
@@ -134,7 +134,7 @@ def dependency_graph(
     try:
         TopologicalSorter(graph).prepare()
     except CycleError as error:
-        cycle = " -> ".join(package.name for package in error.args[1])
+        cycle = " -> ".join(package.name for package in reversed(error.args[1]))
         errors.append(f"skill dependency cycle: {cycle}")
     return graph, errors
 
