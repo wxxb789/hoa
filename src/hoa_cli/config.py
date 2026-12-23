@@ -11,22 +11,21 @@ from urllib.parse import urlsplit
 from ._skill_config import (
     ConfigError as ConfigError,
     ConfigPolicy,
-    FLAG_RANK,
     USER_RANK,
-    _big_snake,
-    _normalize_repo_root,
-    _supplied,
-    _validate_key,
-    _validate_skill,
+    big_snake,
     config_path as config_path,
     discover_repo_root,
     explain as explain_config,
     find_stem_file as find_stem_file,
     hoa_config_dir as hoa_config_dir,
     key_aliases,
+    normalize_repo_root,
     read_config as read_config,
     read_skills_config as read_skills_config,
     stem_path,
+    supplied,
+    validate_key,
+    validate_skill,
 )
 
 SHARED_STEM = "decision"
@@ -39,7 +38,6 @@ DEFAULT_MAX_RPS = "4"
 # Security trust boundary (fail-closed allowlist): endpoint routing, credentials,
 # model selection, effort, and rate/concurrency budgets are strictly operator-only
 # and MUST NOT be supplied by untrusted repository `.hoa/skills.*` files.
-_RANK_FLAG = FLAG_RANK
 (
     _RANK_FALLBACK_ENV,
     _RANK_SHARED_ENV,
@@ -103,18 +101,18 @@ class Endpoint:
 
 def env_name(skill: str, key: str) -> str:
     """The HOA-owned environment variable for one CLI config key."""
-    _validate_skill(skill)
-    _validate_key(key)
+    validate_skill(skill)
+    validate_key(key)
     scope = re.sub(r"^hoa[-_]", "", skill, flags=re.IGNORECASE)
-    return f"HOA_{_big_snake(scope)}_{_big_snake(key)}"
+    return f"HOA_{big_snake(scope)}_{big_snake(key)}"
 
 
 def _cli_aliases(skill: str, key: str) -> tuple[str, ...]:
-    return key_aliases(skill, key, env_alias=env_name(skill, key), short_upper=False)
+    return key_aliases(skill, key, env_alias=env_name(skill, key))
 
 
 # Endpoint settings, model selection, credentials and budgets are operator-only.
-_CLI_POLICY = ConfigPolicy(env_name, _cli_aliases, {}, False)
+_CLI_POLICY = ConfigPolicy(env_name, _cli_aliases, {})
 
 
 def shared_config_path(*, root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
@@ -171,14 +169,14 @@ def _resolve(
             if value := configs.env.get(alias):
                 return Resolved(value, "env", alias, _RANK_FALLBACK_ENV)
     if shared and max_rank >= _RANK_SHARED_ENV:
-        alias = f"{SHARED_PREFIX}_{_big_snake(key)}"
+        alias = f"{SHARED_PREFIX}_{big_snake(key)}"
         if value := configs.env.get(alias):
             return Resolved(value, "env", alias, _RANK_SHARED_ENV)
     if shared and max_rank >= _RANK_SHARED_CONFIG:
         shared_cfg = find_stem_file(hoa_config_dir(root=configs.root, env=configs.env), SHARED_STEM)
         if shared_cfg is not None:
             values = configs.read_flat(shared_cfg)
-            if key in values and _supplied(values[key]):
+            if key in values and supplied(values[key]):
                 return Resolved(values[key], "config", str(shared_cfg), _RANK_SHARED_CONFIG)
     if default is not None:
         return Resolved(default, "default", None, _RANK_DEFAULT)
@@ -220,7 +218,7 @@ def resolve_endpoint(
     elif repo_root is None:
         effective_repo = discover_repo_root()
     else:
-        effective_repo = _normalize_repo_root(repo_root)
+        effective_repo = normalize_repo_root(repo_root)
     configs = _ConfigCache(root, environ, repo_root=effective_repo)
     provider_res = _resolve(skill, "provider", flag=flag_provider, configs=configs,
                             fallback_prefixes=fallback_prefixes, shared=shared, default=None)

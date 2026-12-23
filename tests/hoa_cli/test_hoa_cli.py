@@ -175,11 +175,14 @@ class HoaCliTests(unittest.TestCase):
         (user_root / "hoa" / "skills.toml").write_text(
             '[custom]\nbase_url = "http://127.0.0.1:9/v1"\nmodel = "user-m"\n', encoding="utf-8"
         )
-        (repo_root / ".hoa" / "skills.toml").write_text(
+        repo_config = repo_root / ".hoa" / "skills.toml"
+        repo_config.write_text(
             '[custom]\nmodel = "repo-m"\n', encoding="utf-8"
         )
-        with self.assertRaisesRegex(ConfigError, "operator-only"):
+        with self.assertRaisesRegex(ConfigError, "operator-only") as error:
             resolve_endpoint("custom", env={}, root=user_root, repo_root=repo_root)
+        for fragment in (str(repo_config), "[custom]", "'model'", "user hoa/skills.*"):
+            self.assertIn(fragment, str(error.exception))
 
         # Auto-discovery from cwd and explicit nested subdir also detect & reject repo config
         nested = repo_root / "sub" / "dir"
@@ -227,26 +230,43 @@ class HoaCliTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "conflicting config files"):
             resolve_endpoint("custom", env={}, root=dup_root, repo_root=False)
 
-    def test_endpoint_cli_keeps_typed_yaml_values_and_endpoint_precedence(self):
+    def test_endpoint_resolves_cli_alias_in_a_user_file_with_gdd_tiers(self):
         xdg = self.root / "xdg"
         directory = xdg / "hoa"
         directory.mkdir(parents=True)
-        config = directory / "skills.yaml"
+        config = directory / "skills.toml"
         config.write_text(
-            "custom:\n  model: 'false' # model name, not a YAML boolean\n  workers: ' 7 '\n", encoding="utf-8",
+            '[rubric-judge]\nHOA_RUBRIC_JUDGE_MODEL = "user-alias"\n'
+            'base_url = "http://127.0.0.1:9/v1"\n[gdd.tiers]\nfast = "fixture"\n',
+            encoding="utf-8",
         )
-        (directory / "decision.toml").write_text(
-            'base_url = "http://127.0.0.1:9/v1"\nmodel = "default-model"\n', encoding="utf-8",
-        )
-        endpoint = resolve_endpoint("custom", env={"XDG_CONFIG_HOME": str(xdg)}, repo_root=False)
-        self.assertEqual(endpoint.model, "false")
-        self.assertEqual(endpoint.workers, 7)
-        self.assertEqual(endpoint.sources["model"].detail, str(config))
-        self.assertEqual(
-            resolve_endpoint("custom", env={"XDG_CONFIG_HOME": str(xdg), "HOA_CUSTOM_MODEL": "from-env"},
-                             repo_root=False).model,
-            "from-env",
-        )
+        env = {"XDG_CONFIG_HOME": str(xdg)}
+        endpoint = resolve_endpoint("rubric-judge", env=env, repo_root=False)
+        self.assertEqual((endpoint.model, endpoint.sources["model"].detail), ("user-alias", str(config)))
+
+        repo = self.root / "repo"
+        untrusted = repo / ".hoa" / "skills.toml"
+        untrusted.parent.mkdir(parents=True)
+        untrusted.write_text('[gdd.tiers]\nfast = "fixture"\n', encoding="utf-8")
+        with self.assertRaises(ConfigError) as error:
+            resolve_endpoint("rubric-judge", env=env, repo_root=repo)
+        self.assertIn(str(untrusted), str(error.exception))
+        self.assertIn("gdd.tiers", str(error.exception))
+
+    def test_endpoint_config_errors_name_section_key_and_bad_line_or_encoding(self):
+        config = self.root / "hoa" / "skills.yaml"
+        config.parent.mkdir()
+        for data, fragments in (
+            (b"custom:\n  model:\n", (f"{config}:2:", "model", "section 'custom'", "missing value")),
+            (b"custom:\n  model: # comment\n", (f"{config}:2:", "model", "section 'custom'", "missing value")),
+            (b"\xff", (str(config), "not valid UTF-8")),
+        ):
+            with self.subTest(data=data):
+                config.write_bytes(data)
+                with self.assertRaises(ConfigError) as error:
+                    resolve_endpoint("custom", env={}, root=self.root, repo_root=False)
+                for fragment in fragments:
+                    self.assertIn(fragment, str(error.exception))
 
     def test_repo_skills_config_cannot_exfiltrate_api_key_or_redirect_endpoint(self):
         # Security PoC regression: untrusted repo setting ANY endpoint, credential, model,

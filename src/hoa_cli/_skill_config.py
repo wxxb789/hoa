@@ -87,22 +87,22 @@ class Resolved:
     rank: int = DEFAULT_RANK
 
 
-def _supplied(value) -> bool:
+def supplied(value) -> bool:
     """None and "" mean "not supplied"; this mirrors gdd.py's existing `if value:` checks."""
     return value is not None and value != ""
 
 
-def _validate_skill(skill: str) -> None:
+def validate_skill(skill: str) -> None:
     if not isinstance(skill, str) or not _SKILL.fullmatch(skill) or skill in (".", ".."):
         raise ConfigError(f"invalid skill name {skill!r}")
 
 
-def _validate_key(key: str) -> None:
+def validate_key(key: str) -> None:
     if not isinstance(key, str) or not _KEY.fullmatch(key):
         raise ConfigError(f"invalid config key {key!r}")
 
 
-def _big_snake(value: str) -> str:
+def big_snake(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", value).strip("_").upper()
 
 
@@ -116,12 +116,12 @@ def is_repo_allowed_key(skill: str, key: str) -> bool:
 
 def env_name(skill: str, key: str) -> str:
     """The documented environment variable for one skill/key pair."""
-    _validate_skill(skill)
-    _validate_key(key)
+    validate_skill(skill)
+    validate_key(key)
     if _ENV_KEY.fullmatch(key):
         return key
-    prefix = _big_snake(skill)
-    return f"{prefix}_{_big_snake(key)}" if prefix else _big_snake(key)
+    prefix = big_snake(skill)
+    return f"{prefix}_{big_snake(key)}" if prefix else big_snake(key)
 
 
 def _config_root(*, root=None, env: Mapping[str, str] | None = None) -> Path:
@@ -173,15 +173,15 @@ def skills_config_path(*, root=None, env: Mapping[str, str] | None = None) -> Pa
 
 def repo_skills_config_path(repo_root: Path | str) -> Path | None:
     """Return ``<repo_root>/.hoa/skills.{toml,json,yaml,yml}`` if present, else None."""
-    root = _normalize_repo_root(repo_root)
+    root = normalize_repo_root(repo_root)
     if root is None:
         return None
     directory = root / REPO_CONFIG_DIR
     if not directory.resolve().is_relative_to(root):
         raise ConfigError(f"{directory}: repository config directory resolves outside {root}")
     path = find_stem_file(directory, SKILLS_STEM)
-    if path is not None and not path.resolve().is_relative_to(directory.resolve()):
-        raise ConfigError(f"{path}: repository config resolves outside {directory}")
+    if path is not None and not path.resolve().is_relative_to(root):
+        raise ConfigError(f"{path}: repository config resolves outside {root}")
     return path
 
 
@@ -192,7 +192,7 @@ def _home_path() -> Path | None:
         return None
 
 
-def _normalize_repo_root(repo_root: Path | str) -> Path | None:
+def normalize_repo_root(repo_root: Path | str) -> Path | None:
     """Normalize an explicit ``repo_root`` (mapping a subdir inside a git repo to its toplevel)."""
     try:
         target = Path(os.fspath(repo_root)).resolve()
@@ -230,7 +230,7 @@ def discover_repo_root(start: Path | str | None = None) -> Path | None:
 
 def config_path(skill: str, *, root=None, env: Mapping[str, str] | None = None) -> Path:
     """Return the consolidated ``<root>/hoa/skills.{toml,json,yaml,yml}`` path (validating ``skill``)."""
-    _validate_skill(skill)
+    validate_skill(skill)
     return skills_config_path(root=root, env=env)
 
 
@@ -597,23 +597,23 @@ def _validate_repo_section(
 
 
 def key_aliases(
-    skill: str, key: str, *, env_alias: str | None = None, short_upper: bool = True,
+    skill: str, key: str, *, env_alias: str | None = None,
 ) -> tuple[str, ...]:
     """Candidate keys accepted inside `[<skill>]` for `(skill, key)`.
 
     Supports both exact key (e.g. `GDD_MODEL` or `model`) and its stripped-prefix /
     prefixed counterpart (`model` <-> `GDD_MODEL`, `some_key` <-> `DEMO_SOME_KEY`).
     """
-    prefix = f"{_big_snake(skill)}_"
+    prefix = f"{big_snake(skill)}_"
     candidates: list[str] = [key]
     if env_alias is not None and env_alias != key:
         candidates.append(env_alias)
-    upper_key = _big_snake(key)
+    upper_key = big_snake(key)
     if upper_key.startswith(prefix) and len(upper_key) > len(prefix):
         short = upper_key[len(prefix):].lower()
         if short not in candidates:
             candidates.append(short)
-        if short_upper and short.upper() not in candidates:
+        if short.upper() not in candidates:
             candidates.append(short.upper())
     elif not _ENV_KEY.fullmatch(key):
         prefixed = f"{prefix}{upper_key}"
@@ -663,10 +663,9 @@ class ConfigPolicy:
     env_name: Callable[[str, str], str]
     aliases: Callable[[str, str], tuple[str, ...]]
     repo_keys: Mapping[str, frozenset[str]]
-    allow_structured_tables: bool
 
 
-_SKILL_POLICY = ConfigPolicy(env_name, key_aliases, REPO_ALLOWED_KEYS, True)
+_SKILL_POLICY = ConfigPolicy(env_name, key_aliases, REPO_ALLOWED_KEYS)
 
 
 def explain(
@@ -684,21 +683,21 @@ def explain(
     read_sections=read_skills_config,
 ) -> Resolved:
     """Resolve the flag, env, repository and operator layers in priority order."""
-    _validate_skill(skill)
-    _validate_key(key)
-    if _supplied(flag):
+    validate_skill(skill)
+    validate_key(key)
+    if supplied(flag):
         return Resolved(str(flag), "flag", None, FLAG_RANK)
 
     environ = os.environ if env is None else env
     if max_rank >= ENV_RANK:
         name = policy.env_name(skill, key)
         value = environ.get(name)
-        if _supplied(value):
+        if supplied(value):
             return Resolved(str(value), "env", name, ENV_RANK)
 
-    if max_rank >= REPO_RANK and repo_root is not False:
+    if max_rank >= REPO_RANK:
         effective_repo = discover_repo_root() if repo_root is None else repo_root
-        if effective_repo is not None:
+        if effective_repo:
             repo_cfg = repo_skills_config_path(effective_repo)
             if repo_cfg is not None:
                 section = read_sections(repo_cfg, allow_structured_tables=False).get(skill)
@@ -707,16 +706,16 @@ def explain(
                     allowed = policy.repo_keys.get(skill, frozenset())
                     if allow_repo and any(key in policy.aliases(skill, canonical) for canonical in allowed):
                         hit, val = lookup_section_key(section, skill, key, path=repo_cfg, aliases=policy.aliases(skill, key))
-                        if hit and _supplied(val):
+                        if hit and supplied(val):
                             return Resolved(val, "config", str(repo_cfg), REPO_RANK)
 
     if max_rank >= USER_RANK:
         user_cfg = find_stem_file(hoa_config_dir(root=root, env=environ), SKILLS_STEM)
         if user_cfg is not None:
-            section = read_sections(user_cfg, allow_structured_tables=policy.allow_structured_tables).get(skill)
+            section = read_sections(user_cfg, allow_structured_tables=True).get(skill)
             if section is not None:
                 hit, val = lookup_section_key(section, skill, key, path=user_cfg, aliases=policy.aliases(skill, key))
-                if hit and _supplied(val):
+                if hit and supplied(val):
                     return Resolved(val, "config", str(user_cfg), USER_RANK)
 
     return Resolved(default, "default", None)
