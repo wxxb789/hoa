@@ -74,8 +74,9 @@ pointer, never a shell `&&` chain:
 **CI-Parity Proof (Tier B)**: every repo with `>= 2` CI jobs or `>= 3` checks MUST ship an automated
 proof (runner preflight or self-test) that CI executes the harness without restating individual
 checks and that every CI-targeted group is wired. Inspect declarative workflow fields with a YAML
-parser and native workflow lint. Verify declared action references and inputs, then use actual
-job results as execution evidence. Shell command text is not execution evidence.
+parser and native workflow lint for **static wiring**: verify declared action references and inputs.
+Use actual job results for **execution evidence**. Neither a static wiring proof nor the shell
+command text proves the configured check ran.
 
 ## 4. Check Module Contract
 

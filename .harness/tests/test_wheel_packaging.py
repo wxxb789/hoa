@@ -134,7 +134,10 @@ class WheelPackagingExclusionTests(unittest.TestCase):
             "hoa_cli/data/stacks/rust.md",
             "hoa_cli/data/stacks/typescript.md",
             PERSONAL_SKILLS_DATA + "gdd/scripts/agent_run.py",
+            PERSONAL_SKILLS_DATA + "gdd/references/native-validation.md",
             PERSONAL_SKILLS_DATA + "verification-probes/scripts/mutation_check.py",
+            PERSONAL_SKILLS_DATA
+            + "verification-probes/references/native-validation.md",
         ):
             self.assertIn(
                 required_data,

@@ -1,5 +1,3 @@
-<!-- index: areas=software-development; targets=repo-only; summary="require authoritative structured evidence for gates, verification and lint, with fail-closed controls"; summary_zh="要求门禁、验证和 lint 使用权威结构化证据，并测试失败分支" -->
-
 # Native validation evidence
 
 1. **Authority.** Name the fact each gate, checker, verification step, or lint rule protects. Use
@@ -14,14 +12,16 @@
 3. **Paths.** Use native filesystem APIs for file types, resolved identity, containment, ownership,
    and rollback. Parse declared foreign path formats with their lexical path API; do not infer
    a format from string fragments. Lexical containment is not proof of filesystem identity.
-4. **No text heuristics.** Do not use regex or ad hoc string operations to decide a guard, even
-   for a seemingly complete match. Do not infer intent from prose, rendered diagnostics,
-   free-form commands, or path substrings. A parser's own token kinds, documented record
-   delimiters, and typed fields are evidence; matching raw text in place of parsing is not.
-   Supply explicit declarations or producer evidence when intent was previously implicit. This
-   rule governs checks, not normal application string manipulation or human-readable reporting.
+4. **No text heuristics.** Do not use regex or ad hoc string operations to decide a guard. This
+   includes security scanners and apparently simple fixed-format fields. Use a scanner's native
+   results where it owns the finding, not a hand-written pattern as the deciding check. Do not
+   infer intent from prose, rendered diagnostics, free-form commands, or path substrings. A
+   parser's token kinds, documented record delimiters, and typed fields are evidence; matching
+   raw text in place of parsing is not. Supply an explicit declaration or producer evidence
+   when intent was implicit. Normal application string handling and display are not guard decisions.
 5. **Controls.** Exercise affected callers with a known-good case and a must-fail case per refusal
    class. Include equivalent formatting, misleading comments or strings, and missing or
-   malformed evidence where relevant. Assert parsed fields, native outcomes, or exit status;
-   distinguish the intended refusal from an unrelated crash. Do not test this rule by scanning
-   source text for regexes or string methods.
+   malformed evidence where relevant. Assert parsed fields, native outcomes, or exit status.
+   Attribute a failure through typed results, not phrases in a log, and distinguish the intended
+   refusal from an unrelated crash. Do not enforce this rule by scanning source for regexes or
+   string methods.

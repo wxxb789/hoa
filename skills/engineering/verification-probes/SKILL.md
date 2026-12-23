@@ -5,7 +5,7 @@ description: >-
   boundaries, shadow dependencies, run negative proofs on new tests, check output equivalence
   against prior code, and verify teardown. Not for CI gate policy (mechanical-gate-design).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "verify claims with controlled hermetic probes: stub external world, shadow dependencies, negative-proof tests, prove restores and teardown"
@@ -31,6 +31,9 @@ accepting a full subagent handoff (`accept-handoff`).
 
 ## Core probe disciplines
 
+Read [native validation evidence](references/native-validation.md) when selecting the evidence a
+probe will assert.
+
 1. **Stub external boundaries and read the artifact, not the log.** Use stdlib `http.server` on
    `127.0.0.1`, argv-recording stubs on `PATH`, synthetic streams, fixed timestamps, and adversarial
    filesystem entries (dangling symlink, unreadable file, directory where a file is expected). Run
@@ -40,10 +43,10 @@ accepting a full subagent handoff (`accept-handoff`).
    you never grade a half-written directory. Treat zero-step CI runner failures as infrastructure, not
    code regressions. Anything that writes the tree after a gate ran (including your own probe) voids
    the earlier verdict.
-3. **Separate launch failure from subject failure.** Sub-second failure with an untouched tree means
-   preflight died (wrong shim, unknown wrapper flag, missing input directory, truncated packet).
-   Check liveness from live PID + growing event stream (`references/dispatched-run-liveness.md`) and
-   establish process ownership before teardown (`references/process-ownership-and-teardown.md`).
+3. **Separate launch failure from subject failure.** Require a typed launch result, process status,
+   or a producer event before assigning failure to preflight or the subject. Time alone proves
+   neither. Check liveness from the process and its events (`references/dispatched-run-liveness.md`)
+   and establish ownership before teardown (`references/process-ownership-and-teardown.md`).
 4. **Diff effective surfaces, not load messages.** Accepting a flag or config key is not binding it:
    diff resolved config or loaded inventories with and without the option. Rebuild fixtures from the
    contract rather than replaying only the author's own fixtures. Probe inherited platform

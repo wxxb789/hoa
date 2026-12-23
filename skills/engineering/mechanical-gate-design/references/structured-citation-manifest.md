@@ -20,7 +20,9 @@ test's file). It is deliberately **not parsed** — keep the one human-facing co
   locates declarations, use the language's AST or the runner's structured discovery API.
 - **Batch the execution per package, not per row.** For Go, run `go test -count=1 -json <pkg>`
   once per package, parse JSON events, and require successful process exit and a `pass` action
-  for every cited `(Package, Test)` pair. Fail when the expected inventory is empty or incomplete.
+  for every cited `(Package, Test)` pair. This runs the whole package once; a package pass or
+  a parent test's pass cannot substitute for the exact named test or subtest. Fail when the
+  expected inventory is empty or incomplete.
 - A citation may not point outside what the gate itself tests: refuse a `package` the gate's own target
   list does not cover (resolved, not string-prefixed — §3).
 
