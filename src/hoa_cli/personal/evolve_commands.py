@@ -109,9 +109,12 @@ def _rollback(args: argparse.Namespace) -> int:
         raise PersonalError(
             "explicit --accept is required to roll back an evolution; no files written"
         )
+
     def plan(operation: PersonalWrite) -> dict:
         directory, manifest, (_, receipt, snapshot) = _load_adoption(args)
-        outcome = plan_snapshot_rollback(operation, directory, manifest, snapshot["id"], evolution=True)
+        outcome = plan_snapshot_rollback(
+            operation, directory, manifest, snapshot["id"], evolution=True
+        )
         return {
             "ok": True,
             "proposal_id": receipt["proposal_id"],
@@ -135,7 +138,10 @@ def _measure(args: argparse.Namespace) -> int:
     from .mutation import run_personal_write
 
     result = run_personal_write(
-        args.dest, "measure", lambda operation: _measure_adoption(args, operation), write=args.accept,
+        args.dest,
+        "measure",
+        lambda operation: _measure_adoption(args, operation),
+        write=args.accept,
     )
     delta = result["rate_delta"]
     rates = (
@@ -211,7 +217,9 @@ def _measure_adoption(args: argparse.Namespace, operation) -> dict:
         adoptions[index] = dict(
             receipt, measurements=[*receipt.get("measurements", []), measurement]
         )
-        operation.update_entry(directory, manifest, dict(manifest, proposal_adoptions=adoptions), {}, {})
+        operation.update_entry(
+            directory, manifest, dict(manifest, proposal_adoptions=adoptions), {}, {}
+        )
         persisted = True
     return {
         "ok": True,

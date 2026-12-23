@@ -383,9 +383,21 @@ def evolve_proposal(
         composition.preferences, "Preferences", "--preference"
     )
     return run_personal_write(
-        root, "evolve", lambda operation: _evolve_proposal(
-            operation, record, root, name, composition, baseline, apply, triggers, preferences
-        ), create=composition.create, write=apply,
+        root,
+        "evolve",
+        lambda operation: _evolve_proposal(
+            operation,
+            record,
+            root,
+            name,
+            composition,
+            baseline,
+            apply,
+            triggers,
+            preferences,
+        ),
+        create=composition.create,
+        write=apply,
     )
 
 
@@ -562,9 +574,9 @@ def _evolve_proposal(
         candidate["SKILL.md"] = adapt_newlines(edited, newline).encode("utf-8")
         if composition.create:
             description = _render_description(name, selected, updated["triggers"])
-            candidate["agents/openai.yaml"] = _render_sidecar(
-                name, description
-            ).encode("utf-8")
+            candidate["agents/openai.yaml"] = _render_sidecar(name, description).encode(
+                "utf-8"
+            )
 
     projected = dict(staged)
     if composition.create and not skill_dir.exists():
@@ -626,9 +638,7 @@ def _evolve_proposal(
             raise PersonalError(
                 "retirement would change discovery of another skill or alias"
             )
-    receipt["replay"] = replay = paired_replay(
-        record, name, _SkillsTree(root), tree
-    )
+    receipt["replay"] = replay = paired_replay(record, name, _SkillsTree(root), tree)
     diff, files = _preview_files(name, original, candidate, staged)
     if not files and check is None:
         raise PersonalError("evolution has no change to adopt")
@@ -651,7 +661,8 @@ def _evolve_proposal(
     }
     if apply:
         result["snapshot"] = plan_skill_change(
-            operation, skill_dir,
+            operation,
+            skill_dir,
             manifest,
             updated,
             f"evolve:{record['proposal_id']}",

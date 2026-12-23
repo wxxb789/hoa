@@ -40,7 +40,12 @@ from .graph import (
     trigger_terms,
     visible_footprint,
 )
-from .mutation import PersonalWrite, plan_skill_change, plan_snapshot_rollback, run_personal_write
+from .mutation import (
+    PersonalWrite,
+    plan_skill_change,
+    plan_snapshot_rollback,
+    run_personal_write,
+)
 from .rules import composition_lines
 from .skillfile import (
     DEFAULT_CAPABILITIES,
@@ -345,8 +350,11 @@ def init_skill(
         )
     _disjoint_target(skill_dir, source_root)
     return run_personal_write(
-        dest, "init", lambda operation: _init_skill(
-            operation, dest,
+        dest,
+        "init",
+        lambda operation: _init_skill(
+            operation,
+            dest,
             name,
             selected,
             source_root,
@@ -354,7 +362,8 @@ def init_skill(
             closure,
             trigger_list,
             preference_list,
-        ), create=True,
+        ),
+        create=True,
     )
 
 
@@ -500,9 +509,19 @@ def update_skill(
         raise PersonalError("pass either --preview or --apply, not both")
     dest = Path(dest).absolute()
     return run_personal_write(
-        dest, "update", lambda operation: _update_skill(
-            operation, name, dest, apply, add_capabilities, remove_capabilities, adopt, source
-        ), write=apply,
+        dest,
+        "update",
+        lambda operation: _update_skill(
+            operation,
+            name,
+            dest,
+            apply,
+            add_capabilities,
+            remove_capabilities,
+            adopt,
+            source,
+        ),
+        write=apply,
     )
 
 
@@ -560,7 +579,8 @@ def _update_skill(
         closure = []
     staged = (
         _stage_packages(catalog, source_root, dest, closure, operation.staging)
-        if closure else {}
+        if closure
+        else {}
     )
     skill_md = skill_dir / "SKILL.md"
     old_raw = read_text_file(skill_md)
@@ -598,9 +618,7 @@ def _update_skill(
                 "to overwrite it explicitly"
             )
         updates["capabilities"] = ("managed", capabilities_body)
-    new_text = (
-        apply_block_updates(old_text, updates, skill_md) if updates else old_text
-    )
+    new_text = apply_block_updates(old_text, updates, skill_md) if updates else old_text
     if "capabilities" not in blocks:
         new_text = insert_block_in_section(
             new_text,
@@ -616,9 +634,7 @@ def _update_skill(
         data["metadata"]["summary"] = summary
         data["metadata"]["summary_zh"] = summary
         new_text = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n{body}"
-    findings = check_skills_root(
-        dest, overrides={skill_md: new_text}, staged=staged
-    )
+    findings = check_skills_root(dest, overrides={skill_md: new_text}, staged=staged)
     if findings:
         raise PersonalError("update validation failed: " + "; ".join(findings))
     relative = f"{name}/SKILL.md"
@@ -671,7 +687,8 @@ def _update_skill(
     updated_manifest["triggers"] = triggers
     updated_manifest["blocks"] = new_block_map
     result["snapshot"] = plan_skill_change(
-        operation, skill_dir,
+        operation,
+        skill_dir,
         manifest,
         updated_manifest,
         "update",
@@ -824,9 +841,7 @@ def discover_skills(
         return report([])
 
     assert dest is not None  # Required for --enable above.
-    _disjoint_target(
-        dest, source_root, *(skill.path for skill in catalog.values())
-    )
+    _disjoint_target(dest, source_root, *(skill.path for skill in catalog.values()))
     for name in enable:
         validate_slug(name, label="skill name")
         if name in EXPLICIT_ONLY:
@@ -848,13 +863,20 @@ def discover_skills(
     def plan(operation: PersonalWrite) -> Callable[[], dict[str, Any]]:
         expected_digests: dict[Path, str | None] = {}
         staged = _stage_packages(
-            catalog, source_root, dest, enabled_closure, operation.staging,
-            enable=set(enable), expected_digests=expected_digests,
+            catalog,
+            source_root,
+            dest,
+            enabled_closure,
+            operation.staging,
+            enable=set(enable),
+            expected_digests=expected_digests,
         )
         findings = check_skills_root(dest, staged=staged)
         if findings:
             raise PersonalError("discover validation failed: " + "; ".join(findings))
-        changed_paths = list(dict.fromkeys(name for name in enable if dest / name in staged))
+        changed_paths = list(
+            dict.fromkeys(name for name in enable if dest / name in staged)
+        )
         operation.publish(staged, expected_digests)
         return lambda: report(changed_paths)
 

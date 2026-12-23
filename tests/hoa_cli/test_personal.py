@@ -2705,3 +2705,32 @@ def test_manifest_replace_interrupt_requires_observed_candidate_identity(tmp_pat
         assert payload["status"] == "not-committed"
         assert manifest_path.read_bytes() == before
         assert not list(host.glob(".hoa-proposal-*"))
+
+
+def test_rollback_does_not_change_permissions_through_an_external_hardlink(tmp_path):
+    import stat
+
+    source, host = _init_host(tmp_path, "alpha-cap")
+    beta = _write_skill(source / "skills", "engineering", "beta-cap")
+    (beta / "asset.txt").write_bytes(b"outside data")
+    _personal_json(host, "update", "--apply", "--source", source, "--add-capability", "beta-cap")
+    installed = host / "beta-cap" / "asset.txt"
+    external = tmp_path / "outside-link"
+    os.link(installed, external)
+    external.chmod(stat.S_IREAD)
+    old_mode = stat.S_IMODE(external.stat().st_mode)
+    try:
+        result = _personal_json(host, "rollback")
+        assert not installed.exists()
+        assert external.read_bytes() == b"outside data"
+        assert stat.S_IMODE(external.stat().st_mode) == old_mode
+        if os.name == "nt":
+            assert result["status"] == "committed-with-cleanup-failure"
+            staged, = host.glob(".hoa-rollback-*")
+            assert (staged / "beta-cap" / "asset.txt").samefile(external)
+        else:
+            assert result["status"] == "committed"
+            assert external.stat().st_nlink == 1
+    finally:
+        external.chmod(stat.S_IWRITE | stat.S_IREAD)
+

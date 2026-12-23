@@ -26,14 +26,25 @@ def _emit_cleanup_warnings(payload: dict) -> None:
             print(f"  {warning}", file=sys.stderr)
 
 
-def emit_write_failure(args: argparse.Namespace, label: str, error: BaseException) -> int | None:
+def emit_write_failure(
+    args: argparse.Namespace, label: str, error: BaseException
+) -> int | None:
     status = getattr(error, "personal_write_status", None)
     if status is None:
         return None
     if args.json:
-        print(json.dumps({"ok": False, "error": str(error), **status.fields()}, indent=2, ensure_ascii=False))
+        print(
+            json.dumps(
+                {"ok": False, "error": str(error), **status.fields()},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
     else:
-        print(f"hoa {label}: {status.status}: {format_exception_with_notes(error)}", file=sys.stderr)
+        print(
+            f"hoa {label}: {status.status}: {format_exception_with_notes(error)}",
+            file=sys.stderr,
+        )
     return 130 if isinstance(error, KeyboardInterrupt) else 2
 
 

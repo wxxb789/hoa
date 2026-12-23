@@ -686,12 +686,17 @@ def apply_proposal(
 ) -> dict[str, Any]:
     record = validate_proposal_record(record)
     return run_personal_write(
-        dest, "proposal", lambda operation: _apply_proposal(operation, record, name, adopt_user_blocks),
+        dest,
+        "proposal",
+        lambda operation: _apply_proposal(operation, record, name, adopt_user_blocks),
     )
 
 
 def _apply_proposal(
-    operation: PersonalWrite, record: dict[str, Any], name: str | None, adopt_user_blocks: bool
+    operation: PersonalWrite,
+    record: dict[str, Any],
+    name: str | None,
+    adopt_user_blocks: bool,
 ) -> dict[str, Any]:
     plan, placement = _plan_proposal(record, operation.root, name, adopt_user_blocks)
     skill_dir: Path = plan["skill_dir"]
@@ -774,7 +779,8 @@ def _apply_proposal(
     if plan["block_changes"]:
         updated_manifest["blocks"] = {**manifest["blocks"], **plan["block_changes"]}
     result["snapshot"] = plan_skill_change(
-        operation, skill_dir,
+        operation,
+        skill_dir,
         manifest,
         updated_manifest,
         f"proposal:{proposal_id}",
