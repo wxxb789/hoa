@@ -109,7 +109,8 @@ def check_skill(
         return [f"{skill_md}: frontmatter must be a YAML mapping"]
     findings = []
     for key in data:
-        if key not in FRONTMATTER_KEYS:
+        # The catalog validator reports non-string keys and retired version fields.
+        if isinstance(key, str) and key != "version" and key not in FRONTMATTER_KEYS:
             findings.append(f"{skill_md}: unsupported frontmatter key {key!r}; expected "
                             f"one of {', '.join(sorted(FRONTMATTER_KEYS))}")
     for key in ("name", "description"):

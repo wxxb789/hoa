@@ -111,6 +111,10 @@ class CheckFrontmatterTests(unittest.TestCase):
             'revision: "1"', 'version: "0.1.0"'))
         self.assertTrue(any("use metadata.revision" in finding
                             for finding in frontmatter.check_skill(path)))
+        path = self.skill("legacy-top", valid_frontmatter("legacy-top").replace(
+            'metadata:', 'version: "0.1.0"\nmetadata:'))
+        finding, = frontmatter.check_skill(path)
+        self.assertIn("use metadata.revision", finding)
 
     def test_missing_skill_md_fails_beside_a_valid_skill(self):
         self.skill("good")
@@ -210,6 +214,8 @@ class CheckFrontmatterTests(unittest.TestCase):
              "unsupported frontmatter key 'disable_model_invocation'"),
             ("missing-letter", "disable-model-invokation", "true", None,
              "unsupported frontmatter key 'disable-model-invokation'"),
+            ("menu-off", "user-invocable", "false", None,
+             "unsupported frontmatter key 'user-invocable'"),
         ):
             with self.subTest(name=name):
                 path = self.skill(name, valid_frontmatter(name).replace(

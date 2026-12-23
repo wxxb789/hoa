@@ -93,8 +93,8 @@ CI (`.github/workflows/ci.yml`) fails on:
 On a machine, the user-run hoa-skill-audit diagnoses an installed set: a parent's `../` closure
 missing from the host root, or its lexical and physical siblings disagreeing, and duplicate names.
 
-Not machine-checked, so review owns them: `user-invocable: false`, the exact link wording, one
-level, 1–3 children per path, must-hold placement, gates first, and hidden-is-not-authorization.
+Not machine-checked, so review owns them: the exact link wording, one level, 1–3 children per
+path, must-hold placement, gates first, and hidden-is-not-authorization.
 
 ## Provenance
 
