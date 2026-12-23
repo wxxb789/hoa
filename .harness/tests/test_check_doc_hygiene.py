@@ -211,6 +211,31 @@ class CheckDocHygieneTests(unittest.TestCase):
                 ("broken-link", "//"),
             })
 
+    def test_literal_tabs_cannot_change_markdown_uri_classification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "has space.md").touch()
+            (root / "docs" / "literal%2F.md").touch()
+            (root / "README.md").write_text(
+                "[nonexistent path](</\t/NOT-HERE.md>)\n"
+                "[not the root README](</\t//README.md>)\n"
+                "[root](/README.md) and [space](<docs/has space.md>)\n"
+                "[existing escapes](docs/has%20space.md) and [literal percent](docs/literal%252F.md)\n"
+                "[external scheme](https://example.com/missing.md) and [external host](//example.com/missing.md)\n",
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
+            found = json.loads(proc.stdout)["findings"]
+            self.assertEqual(
+                [(item["kind"], item["line"], item["target"]) for item in found],
+                [
+                    ("broken-link", 1, "/\t/NOT-HERE.md"),
+                    ("broken-link", 2, "/\t//README.md"),
+                ],
+            )
+
     def test_code_citation_preserves_leading_dot_and_rejects_escaping_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

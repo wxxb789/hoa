@@ -357,12 +357,16 @@ def _git_check_ignore(repo: Path, rel_paths: list[str]) -> set[str]:
 
 
 def _link_path(target: str) -> PurePosixPath | None:
-    uri = urlsplit(target)
+    # Encode like Markdown-it before urllib can discard literal URI controls.
+    encoded_target = mdurl.encode(target)
+    uri = urlsplit(encoded_target)
     if uri.scheme or uri.netloc:
         return None
     path = PurePosixPath(uri.path)
     # urllib drops an explicitly empty authority. Markdown-it's URI parser preserves it.
-    if (not uri.path or path.is_absolute()) and mdurl.parse(target, slashes_denote_host=True).slashes:
+    if (not uri.path or path.is_absolute()) and mdurl.parse(
+        encoded_target, slashes_denote_host=True
+    ).slashes:
         raise ValueError("a network-path reference needs a non-empty authority")
     if not uri.path:
         return None
