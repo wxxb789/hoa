@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 import agent_run
@@ -181,15 +182,16 @@ def resolve_failover_context(
     repo_name: str,
     goal: str,
     stage: str,
-    exact: bool,
     explicit_override: bool,
+    exact: bool = False,
+    repos: Collection[str] | None = None,
 ) -> tuple[dict | None, list[str], str]:
     """Validate `--failover-from <run_name>` and return (selected_fallback_role, dirty_paths, reason)."""
     state, run_dir = run_state_for(run_name)
     if not state or not run_dir:
         raise ValueError(f"--failover-from: no unique recorded run state for {run_name!r}")
 
-    rows = ledger_rows(state_path, repo_name, goal, exact=exact)
+    rows = ledger_rows(state_path, repo_name, goal, exact=exact, repos=repos)
     owned_dispatch = any(
         row_stage == stage
         and not note.startswith("exit=")
@@ -321,7 +323,8 @@ def evaluate_escalation(
     state_path: str,
     repo_name: str,
     goal: str,
-    exact: bool,
+    exact: bool = False,
+    repos: Collection[str] | None = None,
 ) -> tuple[dict | None, str | None]:
     """Evaluate L38 finding-density / non-convergence escalation for `fix` or `implement`.
 
@@ -344,10 +347,10 @@ def evaluate_escalation(
             reasons.append(f"open findings {open_count} >= escalate_finding_threshold {threshold}")
 
     if after_rounds is not None:
-        prior_fix = ledger_rounds(state_path, repo_name, goal, "fix", exact=exact)
-        prior_review = ledger_rounds(state_path, repo_name, goal, "review", exact=exact)
-        prior_stage = max(prior_fix, prior_review) if stage == "fix" else ledger_rounds(
-            state_path, repo_name, goal, stage, exact=exact
+        stages = ("fix", "review") if stage == "fix" else (stage,)
+        prior_stage = max(
+            ledger_rounds(state_path, repo_name, goal, name, exact=exact, repos=repos)
+            for name in stages
         )
         if prior_stage >= after_rounds:
             reasons.append(f"prior rounds {prior_stage} >= escalate_after_rounds {after_rounds}")
@@ -492,7 +495,8 @@ def apply_stage_role_overrides(
     state_path: str,
     repo_name: str,
     goal: str,
-    exact: bool,
+    exact: bool = False,
+    repos: Collection[str] | None = None,
 ) -> tuple[dict, bool]:
     """Compute effective role dict after L23 failover or L38 escalation, plus escalated flag."""
     import sys
@@ -510,6 +514,7 @@ def apply_stage_role_overrides(
         repo_name=repo_name,
         goal=goal,
         exact=exact,
+        repos=repos,
     )
     if esc_role:
         effective.update(esc_role)
@@ -525,7 +530,15 @@ def apply_stage_role_overrides(
 
 
 def print_status_plan(
-    plan: dict, plan_path: str, state_path: str, repo_name: str, goal: str, stages: list[str], *, runs_dir: str
+    plan: dict,
+    plan_path: str,
+    state_path: str,
+    repo_name: str,
+    goal: str,
+    stages: list[str],
+    *,
+    runs_dir: str,
+    repos: Collection[str] | None = None,
 ) -> None:
     """Render the RUN PLAN section of `gdd.py status`."""
     from gdd_plan import AGENT_STAGES, STAGE_BUDGETS, accounted_usage
@@ -537,17 +550,17 @@ def print_status_plan(
     budgets = plan.get("budgets") or {}
     token_cap = budgets.get("token_cap")
     if token_cap is not None:
-        total, unknown = accounted_usage(state_path, repo_name, goal, exact=True, runs_dir=runs_dir)
+        total, unknown = accounted_usage(state_path, repo_name, goal, runs_dir=runs_dir, repos=repos)
         print(f"tokens: {total} used, {unknown} unknown (cap {token_cap})")
     for stage in [name for name in stages if name in AGENT_STAGES]:
         role = (plan.get("roles") or {}).get(stage)
         cap = budgets.get("rounds", {}).get(stage)
         if cap is None:
             cap = STAGE_BUDGETS.get(stage)
-        used = ledger_rounds(state_path, repo_name, goal, stage, exact=True)
+        used = ledger_rounds(state_path, repo_name, goal, stage, exact=True, repos=repos)
         if role is None and cap is None and not used:
             continue
-        total, unknown = accounted_usage(state_path, repo_name, goal, stage, exact=True, runs_dir=runs_dir)
+        total, unknown = accounted_usage(state_path, repo_name, goal, stage, runs_dir=runs_dir, repos=repos)
         print(
             f"{stage}: rounds={used}/{cap if cap is not None else '-'} "
             f"tokens={total} unknown={unknown}"
