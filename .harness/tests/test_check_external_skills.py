@@ -401,6 +401,10 @@ sources:
             checkout = dest / ".repos" / "alpha"
             self.assertTrue((checkout / "skills[a]" / "keep-one" / "SKILL.md").is_file())
             self.assertFalse((checkout / "skillsa" / "false-match" / "SKILL.md").exists())
+            shallow = subprocess.check_output(
+                ["git", "rev-parse", "--is-shallow-repository"], cwd=checkout
+            )
+            self.assertIs(json.loads(shallow), True)
 
     def test_uninitialized_awesome_skills_source_skips_unless_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -720,59 +724,10 @@ sources:
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertIn("invalid source key", proc.stderr)
 
-    def test_clone_upstream_requires_dest_and_runs_sparse_shallow_clone(self) -> None:
+    def test_clone_upstream_requires_dest(self) -> None:
         missing_dest = self.run_cli("clone-upstream")
         self.assertEqual(missing_dest.returncode, 2)
         self.assertIn("--dest", missing_dest.stderr)
-
-        sys.path.insert(0, str(HARNESS_DIR))
-        try:
-            from checks import check_external_skills as mod
-        finally:
-            sys.path.pop(0)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            manifest = _write_manifest(root, VALID_MANIFEST)
-            dest = root / "upstream"
-            calls: list[list[str]] = []
-
-            def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                calls.append(cmd)
-                return subprocess.CompletedProcess(cmd, 0)
-
-            with mock.patch.object(mod.subprocess, "run", side_effect=fake_run):
-                rc = mod.main(
-                    ["clone-upstream", "--manifest", str(manifest), "--dest", str(dest)]
-                )
-            self.assertEqual(rc, 0)
-            self.assertEqual(len(calls), 2)
-            self.assertEqual(calls[0][:10], [
-                "git",
-                "clone",
-                "--depth",
-                "1",
-                "--filter=blob:none",
-                "--sparse",
-                "--branch",
-                "main",
-                "--single-branch",
-                "--",
-            ])
-            self.assertEqual(calls[0][10], "https://github.com/example/alpha.git")
-            self.assertEqual(Path(calls[0][11]), dest / ".repos" / "alpha")
-            self.assertEqual(
-                calls[1],
-                [
-                    "git",
-                    "-C",
-                    str(dest / ".repos" / "alpha"),
-                    "sparse-checkout",
-                    "set",
-                    "--no-cone",
-                    "/skills/",
-                ],
-            )
 
     def test_closure_waivers_reject_excluded_skill_wildcards_and_empty_reason(
         self,
