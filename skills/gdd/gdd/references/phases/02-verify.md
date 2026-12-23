@@ -60,12 +60,25 @@ Linked worktrees share the same frozen oracle and attempt history. Use checkout-
 the verifier and invariant commands so they run against the active worktree. GDD moves an
 unambiguous legacy oracle and its receipts before resuming; it refuses conflicting records.
 
-A run can supply `gate-evidence.json` alongside `result.json`, with the matching `run_name` and a
-`failures` array. Each entry supplies `gate`, `path`, and `signature`. Include the executed `argv`
-array (available in `gdd.py commit --json` gate reports) to replace a matching failed gate summary
-with the detailed evidence. If that same `argv` failed more than once, also supply `gate_index`, the
-zero-based position in `result.json`'s full `gates` array. Without an exact invocation match, GDD keeps
-the failed gate summary as separate evidence.
+Nonconvergence attributes gate failures to the frozen oracle executor, not the worker. Each
+frozen verifier or invariant command has a stable slot ID within the oracle and records its argv,
+exit and execution worktree. A failed gate may write a JSON object to stdout with
+`"schema": "gdd-gate-diagnostics:v1"` and a nonempty `"failure_ids"` array of unique, stable
+strings. Use stderr for human diagnostics. Changed argv or another slot does not inherit a gate's
+identity. The executor binds the observation to the run, oracle and unchanged candidate. Failure
+evidence must come from the worktree recorded at dispatch. The recorded path remains usable
+after that worktree is removed.
+
+A failed gate without matching typed diagnostics is still failed, but its defect is unavailable.
+That slot cannot establish improvement or churn; independent typed slots and reviewer findings
+remain comparable. Only pre-schema executor observations are legacy/unattributed. Worker gate
+summaries and sidecars are display only and cannot change executor coverage.
+
+Configured `GDD_GATES` at commit and fast gates at freeze remain required operator checks. Their
+receipts are tied to the commit/freeze operation, not to an immutable oracle slot and a dispatched
+fix attempt. Even if they print typed diagnostics, these commands do not produce run-bound
+nonconvergence evidence. Use a frozen verifier or invariant slot when a gate must contribute that
+signal. Neither their pass requirements nor exact-head verifier receipts or merge authority change.
 
 When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
 assumption to change instead of dispatching the same fix again. Commit a genuinely different

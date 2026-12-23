@@ -12,7 +12,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -29,6 +28,9 @@ from repo_identity import normalize_repo, repo_common_root, repo_worktree_paths
 ORACLE_SCHEMA = "gdd-oracle:v1"
 STOP_SCHEMA = "gdd-premise-reopen:v1"
 EPOCH_SCHEMA = "gdd-oracle-epoch:v1"
+GATE_EVIDENCE_SCHEMA = "gdd-oracle-gate-evidence:v1"
+GATE_DIAGNOSTICS_SCHEMA = "gdd-gate-diagnostics:v1"
+OBSERVATION_SCHEMA = "gdd-oracle-observation:v2"
 TIMEOUT = 120
 FIX_STAGES = frozenset({"fix", "apply"})
 INSPECTION_STAGES = frozenset({"review", "simplify"})
@@ -702,10 +704,17 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         after = history[i]
         followup = next((history[j] for j in range(end - 1, i, -1) if history[j]["stage"] in INSPECTION_STAGES), after)
         old, new = before.get("failures"), followup.get("failures")
-        old_set = set(map(_canonicalize_failure_entry, old or ()))
-        new_set = set(map(_canonicalize_failure_entry, new or ()))
+        # A gate can only add or lose a defect when that slot is attributed on
+        # both sides. One unknown slot does not hide other gates or findings.
+        comparable = before.get("known_gate_slots", frozenset()) & followup.get("known_gate_slots", frozenset())
+        old_set, new_set = (
+            {entry for entry in map(_canonicalize_failure_entry, entries or ())
+             if entry[0] != "oracle:gate" or entry[1] in comparable}
+            for entries in (old, new)
+        )
         additions = (
-            old is not None and new is not None and old_set - new_set and new_set - old_set
+            old is not None and new is not None
+            and old_set - new_set and new_set - old_set
             and len(new_set) >= len(old_set)
         )
         open_before = after.get("open_before")
@@ -782,6 +791,7 @@ def record_premise_reopen(oracle, stage, comparison, signal):
                 "attempt": name, "stage": row["stage"], "failures": row["failures"],
                 "open_before": row["open_before"], "open_after": row["open_after"],
                 "net_loc": row["net_loc"],
+                **({"gate_coverage": row["gate_coverage"]} if row.get("gate_coverage", "complete") != "complete" else {}),
             }
             for name, row in attempts
         ],
@@ -912,24 +922,61 @@ def _tree_reasons(oracle, history, stage, challenge, *, prior_implementation, he
     return reasons
 
 
-def verify_tree(oracle, head, dirty, candidate):
+def _failure_ids(value):
+    if not isinstance(value, list) or not value or not all(
+        isinstance(item, str) and item and item.strip() == item for item in value
+    ) or len(set(value)) != len(value):
+        return None
+    return value
+
+
+def _gate_diagnostics(stdout):
+    # The frozen verifier explicitly opts in by returning the typed object on
+    # stdout. Logs, counts and display commands are not failure identities.
+    if not stdout or len(stdout) > 65536:
+        return None
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate diagnostics key")
+        return result
+
+    try:
+        data = json.loads(stdout, object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or set(data) != {"schema", "failure_ids"} or data["schema"] != GATE_DIAGNOSTICS_SCHEMA:
+        return None
+    return _failure_ids(data["failure_ids"])
+
+
+def verify_tree(oracle, head, dirty, candidate, *, run_name=None):
     """Execute frozen argv on live results. Only an unchanged clean HEAD can get a receipt."""
     commands = []
+    failures = []
     drift = _drift(oracle)
     if not drift:
         checkouts = (*oracle.checkouts, *repo_worktree_paths(oracle.repo))
-        for kind, argv in oracle.commands:
+        for index, (kind, argv) in enumerate(oracle.commands):
             _check_command(oracle.repo, argv, checkouts)
+            ids = None
             try:
                 proc = gdd_process.run(argv, cwd=oracle.repo, capture_output=True, timeout=TIMEOUT)
                 exit_code = proc.returncode
                 signature = "nonzero_exit" if exit_code else None
                 output = (proc.stderr or proc.stdout).decode("utf-8", "replace").strip()[-2000:]
+                if run_name is not None and exit_code:
+                    ids = _gate_diagnostics(proc.stdout)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 exit_code = None
                 signature = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "launch_error"
                 output = str(exc)
             commands.append({"kind": kind, "argv": list(argv), "exit_code": exit_code, "signature": signature, "output": output})
+            if run_name is not None and exit_code != 0:
+                failures.append({"gate_id": f"{kind}:{index}", "index": index, "argv": list(argv),
+                                 "exit_code": exit_code, "coverage": "typed" if ids is not None else "unavailable",
+                                 "failure_ids": ids})
     post_drift = _drift(oracle)
     stable = not post_drift and _candidate_matches(oracle.repo, head, dirty, candidate)
     success = stable and not drift and all(row["exit_code"] == 0 for row in commands)
@@ -942,6 +989,11 @@ def verify_tree(oracle, head, dirty, candidate):
         "commands": commands,
         "changed_paths": drift or post_drift,
         "tree_stable": stable,
+        **({"gate_evidence": {
+            "schema": GATE_EVIDENCE_SCHEMA, "run_name": run_name,
+            "oracle_sha256": oracle.digest, "candidate_sha256": candidate,
+            "cwd": str(oracle.repo), "failures": failures,
+        }} if stable and failures else {}),
     }
 
 
@@ -993,49 +1045,15 @@ def record_dispatch(oracle, name, run_dir, root, stage, findings):
     record = {
         "oracle_sha256": oracle.digest,
         "run_dir": str(run_dir),
+        "worktree": str(oracle.repo),
         "stage": stage,
         "open_before": count_open_json_findings(findings),
     }
     _write_record(_attempt_path(oracle, name), record, immutable=True)
 
 
-def _gate_evidence(run_dir, name):
-    path = Path(run_dir) / "gate-evidence.json"
-    if not path.exists():
-        return {}
-    data = _read_object(path)
-    if data.get("run_name") != name or not isinstance(data.get("failures"), list):
-        raise ValueError(f"expected matching run_name and failures list: {path}")
-    for entry in data["failures"]:
-        if not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) and entry[key].strip() for key in (
-            "gate", "path", "signature",
-        )):
-            raise ValueError(f"each gate failure needs gate, path, and signature: {path}")
-        if "argv" in entry:
-            try:
-                _argv(entry["argv"])
-            except ValueError as exc:
-                raise ValueError(f"{exc}: {path}") from exc
-        if "gate_index" in entry:
-            if "argv" not in entry:
-                raise ValueError(f"gate_index requires argv: {path}")
-            index = entry["gate_index"]
-            if type(index) is not int or index < 0:
-                raise ValueError(f"gate_index must be a nonnegative integer: {path}")
-    if "open_findings" in data and (type(data["open_findings"]) is not int or data["open_findings"] < 0):
-        raise ValueError(f"open_findings must be a nonnegative integer: {path}")
-    return data
-
-
 def _normalize_diagnostic(text):
     return TIMING.sub(lambda match: f"{match[1].rstrip()} <time>", " ".join(text.split()))
-
-
-def _legacy_gate_argv(command):
-    try:
-        return tuple(_argv(shlex.split(command, posix=True)))
-    except ValueError:
-        return None
 
 
 def _strip_line_col(location):
@@ -1056,42 +1074,77 @@ def _finding_family(row):
 def _canonicalize_failure_entry(entry):
     if len(entry) in (3, 5) and entry[0] == "result:finding":
         return (entry[0], _strip_line_col(entry[-2]), _normalize_diagnostic(entry[-1]))
-    if len(entry) == 4 and entry[0] == "result:gate" and (argv := _legacy_gate_argv(entry[1])):
-        return (entry[0], shlex.join(argv), entry[2], entry[3])
     return tuple(entry)
 
 
-def _observed_failures(result, evidence, verification, *, terminal_ok):
-    failures = {_finding_family(row) for row in result.get("findings", [])}
-    covered = set()
-    for entry in evidence.get("failures", ()):
-        gate = entry["gate"]
-        if "argv" in entry:
-            argv = tuple(entry["argv"])
-            covered.add((argv, entry.get("gate_index")))
-            gate = shlex.join(argv)
-        failures.add((gate, entry["path"], entry["signature"]))
-
-    gates = []
-    for index, row in enumerate(result.get("gates", ())):
-        if row["exit_code"] == 0:
+def _produced_gate_failures(oracle, name, candidate, verification, worktree):
+    """Return attributed defects and the slots whose outcome is known."""
+    if (not isinstance(verification, dict) or not verification.get("tree_stable")
+        or candidate is None or verification.get("candidate_sha256") != candidate
+        or verification.get("oracle_sha256") != oracle.digest):
+        return set(), frozenset()
+    if verification.get("status") in ("VERIFIED", "PENDING_COMMIT"):
+        return set(), frozenset(f"{kind}:{i}" for i, (kind, _) in enumerate(oracle.commands))
+    evidence = verification.get("gate_evidence")
+    if (not isinstance(evidence, dict) or not isinstance(worktree, str) or not Path(worktree).is_absolute()
+        or any(evidence.get(key) != expected for key, expected in (
+            ("schema", GATE_EVIDENCE_SCHEMA), ("run_name", name), ("candidate_sha256", candidate),
+            ("oracle_sha256", oracle.digest), ("cwd", worktree),
+        ))):
+        return set(), frozenset()
+    rows = evidence.get("failures")
+    commands = verification.get("commands")
+    if not isinstance(rows, list) or not isinstance(commands, list) or len(commands) != len(oracle.commands):
+        return set(), frozenset()
+    by_slot = {}
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("index")) is not int:
+            return set(), frozenset()
+        index = row["index"]
+        if index in by_slot or not 0 <= index < len(oracle.commands):
+            return set(), frozenset()
+        by_slot[index] = row
+    observed = set()
+    known = set()
+    for index, ((kind, argv), command) in enumerate(zip(oracle.commands, commands, strict=True)):
+        gate_id = f"{kind}:{index}"
+        invocation = list(argv)
+        if not isinstance(command, dict) or command.get("argv") != invocation or command.get("kind") != kind:
             continue
-        gates.append((index, row, _legacy_gate_argv(row["command"])))
+        rc = command.get("exit_code")
+        if type(rc) is not int:
+            continue
+        row = by_slot.get(index)
+        if rc == 0 and row is None:
+            known.add(gate_id)
+        elif (rc != 0 and row is not None and row.get("gate_id") == gate_id
+              and row.get("argv") == invocation and row.get("exit_code") == rc
+              and row.get("coverage") == "typed" and (ids := _failure_ids(row.get("failure_ids"))) is not None):
+            observed.update(("oracle:gate", gate_id, failure_id) for failure_id in ids)
+            known.add(gate_id)
+    return observed, frozenset(known)
 
-    unindexed = Counter(argv for _, _, argv in gates if argv is not None and (argv, None) in covered)
-    for index, row, argv in gates:
-        if (argv, index) not in covered and unindexed[argv] != 1:
-            command = shlex.join(argv) if argv else row["command"].strip()
-            failures.add(("result:gate", command, str(row["exit_code"]), _normalize_diagnostic(row["counts"] or "")))
-    if verification:
-        for row in verification["commands"]:
-            if row["signature"]:
-                normalized = _normalize_diagnostic(row.get("output", ""))
-                digest = _sha(normalized.encode("utf-8"))
-                failures.add((shlex.join(row["argv"]), "", f"{row['signature']}:{row['exit_code']}:{digest}"))
-    known_green = (verification["status"] in ("VERIFIED", "PENDING_COMMIT") if verification else
-                   terminal_ok and result.get("verdict") in ("DONE", "APPROVE"))
-    return sorted(failures) if failures or evidence or known_green else None
+
+def _observed_failures(result, *, terminal_ok):
+    findings = {_finding_family(row) for row in result.get("findings", [])}
+    return sorted(findings) if findings or terminal_ok and result.get("verdict") in ("DONE", "APPROVE") else None
+
+
+def _observation_view(oracle, name, row, worktree):
+    raw = row.get("failures")
+    findings = {_canonicalize_failure_entry(entry) for entry in raw or () if entry and entry[0] == "result:finding"}
+    # Schema presence is a controller-owned migration fact. Worker artifacts
+    # may remain attached for display but cannot set coverage or comparability.
+    if "schema" not in row:
+        coverage = "legacy/unattributed"
+        gates, known = set(), frozenset()
+    else:
+        current = row["schema"] == OBSERVATION_SCHEMA
+        gates, known = _produced_gate_failures(oracle, name, row.get("candidate_sha256"), row.get("verification"), worktree) if current else (set(), frozenset())
+        coverage = "complete" if current and len(known) == len(oracle.commands) else "unavailable"
+    failures = findings | gates
+    return {**row, "gate_coverage": coverage, "known_gate_slots": known,
+            "failures": sorted(failures) if failures or raw == [] and coverage == "complete" else None}
 
 
 def _dispatch_attempts(oracle, repo_name):
@@ -1144,21 +1197,23 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
     all_attempts = _dispatch_attempts(oracle, repo_name)
     attempts = all_attempts[_epoch_start(all_attempts, epoch):]
     history = []
-    for _, path, record in attempts[:-1]:
+    for attempt_name, path, record in attempts[:-1]:
         if "observation" not in record:
             raise ValueError(f"unreconciled earlier oracle attempt: {path}")
-        history.append(record["observation"])
+        history.append(_observation_view(oracle, attempt_name, record["observation"], record.get("worktree")))
 
     dirty = git_inventory(oracle.repo)
     candidate = _candidate_digest(oracle.repo)
     changed = _changes(oracle, dirty)
     old = None
     terminal_ok = False
-    result, evidence = {}, {}
+    result = {}
+    observation = None
     if attempts:
         name, path, last = attempts[-1]
         old = last.get("observation")
         run_dir = last["run_dir"]
+        worktree = last.get("worktree")
         state, observed = _attempt_state(run_dir)
         if not old and observed not in ("done", "failed", "killed", "stale"):
             return None, [
@@ -1167,23 +1222,29 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
             ], None
         terminal_ok = observed == "done" and type(state.get("exit")) is int and state["exit"] == 0
         if old:
-            history.append(old)
+            history.append(_observation_view(oracle, name, old, worktree))
         else:
             result = _read_object(Path(run_dir) / "result.json") if state.get("result") == "valid" else {}
-            evidence = _gate_evidence(run_dir, name)
-            open_after = evidence.get("open_findings")
-            if open_after is None and "findings" in result and (
+            open_after = None
+            if "findings" in result and (
                 last["stage"] in INSPECTION_STAGES or result["findings"]
             ):
                 open_after = len(result["findings"])
-            history.append({
+            observation = {
+                "schema": OBSERVATION_SCHEMA, "candidate_sha256": candidate,
                 "stage": last["stage"],
                 "open_before": last["open_before"],
                 "open_after": open_after,
-                "failures": _observed_failures(result, evidence, None, terminal_ok=terminal_ok),
+                "failures": _observed_failures(result, terminal_ok=terminal_ok),
                 "net_loc": sum(changed.values()),
                 "verification": None,
-            })
+            }
+            legacy = [gate for gate in result.get("gates", ()) if gate["exit_code"] != 0]
+            if legacy:
+                observation["legacy_gates"] = legacy
+            if os.path.lexists(Path(run_dir) / "gate-evidence.json"):
+                observation["legacy_sidecar"] = True
+            history.append(_observation_view(oracle, name, observation, worktree))
 
     stage_for_diff = history[-1]["stage"] if history and stage not in AUTHORING_STAGES else stage
     prior_attempts = all_attempts[:-1] if completing or stage_for_diff != stage else all_attempts
@@ -1204,7 +1265,7 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
         verification = _cached_verification(oracle, head, generation, candidate)
     if not verification and not reasons and (explicit or automatic):
         ran_verifier = True
-        verification = verify_tree(oracle, head, dirty, candidate)
+        verification = verify_tree(oracle, head, dirty, candidate, run_name=name if observation is not None else None)
         if explicit and not dirty and verification["status"] == "FAILED":
             _verification_path(oracle, head, generation).unlink(missing_ok=True)
         if not verification["tree_stable"]:
@@ -1220,12 +1281,12 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
     if attempts:
         # Once reconciled, an attempt keeps its own observation. A later candidate
         # gets separate exact-head verification evidence rather than rewriting it.
-        if old is None:
-            observation = history[-1]
-            if verification:
+        if observation is not None:
+            if verification and verification["tree_stable"]:
                 observation["verification"] = verification
-                if verification["tree_stable"]:
-                    observation["failures"] = _observed_failures(result, evidence, verification, terminal_ok=terminal_ok)
+                if observation["failures"] is None and verification["status"] in ("VERIFIED", "PENDING_COMMIT"):
+                    observation["failures"] = []
+            history[-1] = _observation_view(oracle, name, observation, worktree)
             if not reasons:
                 _write_record(path, {**last, "observation": observation}, immutable=False)
         if not verification and not explicit and dirty and old and (prior := old.get("verification")):
