@@ -11,9 +11,13 @@ from ..io import format_exception_with_notes
 from . import HOSTS
 
 
+def _emit_json(payload: dict) -> None:
+    print(json.dumps(payload, indent=2, ensure_ascii=True))
+
+
 def _emit(payload: dict, args: argparse.Namespace, human: str) -> None:
     if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        _emit_json(payload)
     else:
         print(human)
         _emit_cleanup_warnings(payload)
@@ -26,20 +30,18 @@ def _emit_cleanup_warnings(payload: dict) -> None:
             print(f"  {warning}", file=sys.stderr)
 
 
-def emit_write_failure(
+def emit_json_error(error: str, **fields: object) -> None:
+    _emit_json({"ok": False, "error": error, **fields})
+
+
+def emit_failure(
     args: argparse.Namespace, label: str, error: BaseException
 ) -> int | None:
     status = getattr(error, "personal_write_status", None)
-    if status is None:
+    if getattr(args, "json", False):
+        emit_json_error(str(error), **(status.fields() if status is not None else {}))
+    elif status is None:
         return None
-    if args.json:
-        print(
-            json.dumps(
-                {"ok": False, "error": str(error), **status.fields()},
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
     else:
         print(
             f"hoa {label}: {status.status}: {format_exception_with_notes(error)}",
@@ -94,7 +96,7 @@ def _run_discover(args: argparse.Namespace) -> int:
         hosts=args.host,
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        _emit_json(result)
     else:
         print(f"source: {result['source']}")
         footprint = result["source_footprint"]
@@ -134,7 +136,7 @@ def _run_update(args: argparse.Namespace) -> int:
         source=args.source,
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        _emit_json(result)
         return 0
     if not result.get("changed"):
         _emit(result, args, f"unchanged {args.name}")
@@ -188,7 +190,7 @@ def _run_propose(args: argparse.Namespace) -> int:
         "already_adopted": plan["already_adopted"],
     }
     if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        _emit_json(payload)
     else:
         print(plan["diff"], end="")
     return 0
@@ -231,28 +233,23 @@ def _run_apply(args: argparse.Namespace) -> int:
             name=args.name,
             adopt_user_blocks=args.adopt,
         )
-        if args.json:
-            print(
-                json.dumps(
-                    {
-                        "ok": True,
-                        "proposal_id": record["proposal_id"],
-                        "target_skill": plan["name"],
-                        "target_section": record["target_section"],
-                        "changed": plan["changed"],
-                        "diff": plan["diff"],
-                        "applied": False,
-                        "already_adopted": plan["already_adopted"],
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
-        else:
-            print(plan["diff"], end="")
-        raise PersonalError(
+        error = (
             "explicit --apply is required to adopt this proposal; no files were written"
         )
+        if args.json:
+            emit_json_error(
+                error,
+                proposal_id=record["proposal_id"],
+                target_skill=plan["name"],
+                target_section=record["target_section"],
+                changed=plan["changed"],
+                diff=plan["diff"],
+                applied=False,
+                already_adopted=plan["already_adopted"],
+            )
+            return 2
+        print(plan["diff"], end="")
+        raise PersonalError(error)
     result = apply_proposal(
         record,
         dest=args.dest,
@@ -260,7 +257,7 @@ def _run_apply(args: argparse.Namespace) -> int:
         adopt_user_blocks=args.adopt,
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        _emit_json(result)
     elif result["already_adopted"]:
         print(
             f"proposal {result['proposal_id']} already adopted on {result['target_skill']}"
@@ -281,16 +278,18 @@ def _run_check(args: argparse.Namespace) -> int:
     from .graph import inspect_root
 
     inspection = inspect_root(args.dest)
-    if args.json:
-        print(json.dumps(inspection, indent=2, ensure_ascii=False))
+    findings = inspection["findings"]
+    if args.json and findings:
+        emit_json_error("skill check reported findings", **inspection)
+    elif args.json:
+        _emit_json({"ok": True, **inspection})
+    elif findings:
+        print(f"FAIL {args.dest} ({len(findings)} finding(s))")
+        for finding in findings:
+            print(f"  {finding}")
     else:
-        if inspection["findings"]:
-            print(f"FAIL {args.dest} ({len(inspection['findings'])} finding(s))")
-            for finding in inspection["findings"]:
-                print(f"  {finding}")
-        else:
-            print(f"PASS {args.dest} ({len(inspection['skills'])} skill(s))")
-    return 1 if inspection["findings"] else 0
+        print(f"PASS {args.dest} ({len(inspection['skills'])} skill(s))")
+    return 1 if findings else 0
 
 
 def _run_route(args: argparse.Namespace) -> int:
@@ -302,7 +301,7 @@ def _run_route(args: argparse.Namespace) -> int:
         host=args.host,
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        _emit_json(result)
     else:
         matched = [item["skill"] for item in result["matched"]]
         print(f"matched: {', '.join(matched) or '(none)'}")

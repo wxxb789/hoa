@@ -330,6 +330,16 @@ def fifo_entry(tmp_path, request):
     return fifo, _retrieve_args(fifo, "Validate parquet schemas")
 
 
+def _assert_fifo_refused(fifo, args, code, out, err):
+    assert code == 2, (out, err)
+    if args[0] == "personal":
+        report = json.loads(out)
+        assert not err and report["ok"] is False
+        assert str(fifo) in report["error"]
+    else:
+        assert not out and str(fifo) in err, (out, err)
+
+
 def test_store_rejects_fifo_before_read(capsys, fifo_entry, monkeypatch):
     fifo, args = fifo_entry
     lstat, open_file = os.lstat, io.open
@@ -349,8 +359,7 @@ def test_store_rejects_fifo_before_read(capsys, fifo_entry, monkeypatch):
         patch.setattr(os, "lstat", fifo_lstat)
         patch.setattr(io, "open", forbid_fifo_open)
         code, out, err = _run(capsys, *args)
-    assert code != 0 and not out, (code, out, err)
-    assert str(fifo) in err, err
+    _assert_fifo_refused(fifo, args, code, out, err)
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFOs")
@@ -371,8 +380,7 @@ def test_cli_rejects_fifo_without_blocking(fifo_entry):
         check=False,
         timeout=10,
     )
-    assert result.returncode != 0 and not result.stdout, result
-    assert str(fifo) in result.stderr, result.stderr
+    _assert_fifo_refused(fifo, args, result.returncode, result.stdout, result.stderr)
 
 
 def test_learn_scope_requires_exact_repo_stack_and_workflow(capsys, tmp_path):
@@ -562,14 +570,18 @@ def test_reflex_withholds_same_rank_learn_conflict(capsys, tmp_path):
     first = f"{query} weekly"
     _propose(capsys, tmp_path, "weekly", first, key=key, **scope)
     _propose(capsys, tmp_path, "monthly", f"{query} monthly", key=key, **scope)
-    _learn(capsys, tmp_path, "adopt", id="weekly")
+    adopted = _learn(capsys, tmp_path, "adopt", id="weekly")
+    assert adopted["ok"] is True
     journal = tmp_path / "decisions.jsonl"
     adopt = json.loads(journal.read_bytes().splitlines()[-1])
     learn_args = ("personal", "learn")
     options = ("--store", tmp_path, "--json")
     code, out, err = _run(capsys, *learn_args, "adopt", *options, "--id", "monthly")
     assert code == 1 and not err, (code, out, err)
-    assert json.loads(out)["preference"]["status"] == "proposed"
+    refused = json.loads(out)
+    assert refused["ok"] is False and refused["error"]
+    assert refused["preference"]["status"] == "proposed"
+    assert refused["conflicts"][0]["kind"] == "contradiction"
     _selected(_retrieve(capsys, tmp_path, query, repo="demo"), "weekly", first)
 
     # Both proposals have the same evidence, so the journal can replay this adoption.
@@ -579,6 +591,7 @@ def test_reflex_withholds_same_rank_learn_conflict(capsys, tmp_path):
     )
     assert code == 1 and not err, (code, out, err)
     resolved = json.loads(out)
+    assert resolved["ok"] is False and resolved["error"]
     assert resolved["effective"] == {}
     (conflict,) = resolved["conflicts"]
     assert (conflict["key"], conflict["kind"], conflict["winner"]) == (
