@@ -72,9 +72,11 @@ pointer, never a shell `&&` chain:
 4. **Report (§6) and exit**: `0` pass, `1` check failure, `2` usage or harness setup error.
 
 **CI-Parity Proof (Tier B)**: every repo with `>= 2` CI jobs or `>= 3` checks MUST ship an automated
-proof (runner preflight or self-test) using a **real YAML parser** (`PyYAML`, `Bun.YAML.parse`,
-`YamlDotNet` — never regex) asserting that CI invokes the harness entrypoint without restating
-individual check steps and that every CI-targeted group is wired into a workflow job.
+proof (runner preflight or self-test) that CI executes the harness without restating individual
+checks and that every CI-targeted group is wired. Inspect declarative workflow fields with a YAML
+parser and native workflow lint for **static wiring**: verify declared action references and inputs.
+Use actual job results for **execution evidence**. Neither a static wiring proof nor the shell
+command text proves the configured check ran.
 
 ## 4. Check Module Contract
 
@@ -135,10 +137,8 @@ GATE: PASS | GATE: PASS (partial: a, b) | GATE: FAIL
   before crossing the cap. Generated code (`Code generated`, `DO NOT EDIT`, `@generated` headers or
   `generated/` / `__generated__/` dirs) and upstream-ported files listed in
   `.harness/upstream-manifest.txt` are exempt.
-- **Real parsers only**: use real AST/format parsers (`ast`, `ts.createSourceFile`, `go/parser`,
-  `ast-grep`, `tomllib`, `json`, `PyYAML`, `Bun.YAML.parse`, `markdown-it-py`, `Xml`/`ElementTree`)
-  for checks, doc link/path audits, and CI-parity proofs. Ban complex regexes over YAML, JSON,
-  Markdown, or source code.
+- **Native validation**: apply [native validation evidence](native-validation.md) to checks,
+  doc link/path audits, and CI-parity proofs.
 - **Single dependency path & public lockfile hygiene**: declare harness dependencies once (no dual
   `requirements.txt` + `pyproject.toml`). Guard tracked lockfiles and package manifests (`uv.lock`,
   `pnpm-lock.yaml`, `bun.lock`, `package-lock.json`, `yarn.lock`, `packages.lock.json`, `Cargo.lock`)
