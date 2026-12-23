@@ -1,6 +1,6 @@
 # `dsv41f-enhance`
 
-Allowlist-gated ephemeral user-turn prompt steering and deterministic pre-tool runtime guards for **DeepSeek V4.1 Flash** sessions across 6 coding-agent harnesses.
+Allowlist-gated deterministic pre-tool runtime guards across 6 coding-agent harnesses and ephemeral per-turn user-message steering across 5 harnesses (Pi-family: `omp`/`pi`/`omo`, OpenCode V1/V2, and Hermes; DSH ephemeral steering deferred to #298) for **DeepSeek V4.1 Flash** sessions.
 
 Models not in the explicit allowlist (Claude, Gemini, GPT, DeepSeek R1/V3/V4/V4.1 Pro, etc.) pay **zero prompt tokens**, **zero message/system mutations**, and **zero tool interception overhead**.
 
@@ -37,8 +37,8 @@ extensions/dsv41f-enhance/
 2. **Ephemeral Per-Turn Bilingual User-Message Suffix (`injectUserTurnSuffix`, default ON)**: Appends `spec/prompts/user-turn-suffix.md` ephemerally to the latest real `user` message right before outbound LLM dispatch without mutating persisted transcripts or touching the system prompt (keeping prefix cache hot). Handles both string content and content-part arrays, skips tool-result-only and plugin-sourced user-role messages, and checks an idempotency sentinel to prevent double-appending.
    - `adapters/pi-family.ts`: `context` hook (OMP / Pi / OmO Native).
    - `adapters/opencode.ts`: V2 `session.hook("context")` and V1 `experimental.chat.messages.transform` (replaces modified message slots in-place with cloned objects so V1's direct `msgs` reference receives the steered clone without mutating original message/part objects).
-   - `adapters/hermes/`: Native `PluginContext.register_middleware("llm_request", ...)` middleware — rewrites cloned per-attempt outbound provider `request` messages right before dispatch without mutating persisted history, writing `pre_llm_call` replay sidecars, or leaking to SOTA fallback turns. Opt-in `HOA_DSV41F_SYSTEM_PROMPT=on` is also applied ephemerally inside `llm_request`, and `WT1` resolves native session CWD via `ctx.session_cwd()`.
-   - `adapters/dsh.mjs`: Runtime guards (`L27`/`L28`/`L34`/`WT1`/`LP1`) and opt-in `system-prompt/assemble` are active; ephemeral per-turn user-message steering is explicitly deferred to a separate DSH native projection-hook follow-up (DSH currently retains lean Markdown guidance and performs no durable `agent/pre-step` mutation).
+   - `adapters/hermes/`: Native `PluginContext.register_middleware("llm_request", ...)` middleware — rewrites cloned per-attempt outbound provider `request` messages right before dispatch without mutating persisted history, writing `pre_llm_call` replay sidecars, or leaking to SOTA fallback turns. Opt-in `HOA_DSV41F_SYSTEM_PROMPT=on` is also applied ephemerally inside `llm_request`, and `WT1` resolves host-exposed task-scoped file-tool CWD (`tools.terminal_tool.tool_session_cwd` / `ctx.task_cwd()`) before falling back to logical `ctx.session_cwd()`.
+   - `adapters/dsh.mjs`: Runtime guards (`L27`/`L28`/`L34`/`WT1`/`LP1`) and opt-in `system-prompt/assemble` are active; ephemeral per-turn user-message steering is explicitly deferred to #298 (DSH currently retains lean Markdown guidance and performs no durable `agent/pre-step` mutation).
 
 ### Capability Matrix by Adapter
 
@@ -46,8 +46,8 @@ extensions/dsv41f-enhance/
 |---|---|---|---|
 | Pi-family (`omp`, `pi`, `omo` Native) — `adapters/pi-family.ts` | Active (`tool_call` + `tool_result`) | Active (`context` hook) | Opt-in (`before_agent_start`) |
 | OpenCode V2 & V1 (`opencode`, `omo-opencode`) — `adapters/opencode.ts` | Active (`execute.before`/`execute.after` + V1 `message.part.updated`) | Active (V2 `session.hook("context")`, V1 `experimental.chat.messages.transform`) | Opt-in (V2 `context`, V1 `system.transform`) |
-| Hermes (`hermes`) — `adapters/hermes/` | Active (`pre_tool_call` + `post_tool_call`, native `ctx.session_cwd()`) | Active (native `llm_request` middleware) | Opt-in (ephemeral `llm_request` middleware) |
-| DSH (`dsh`) — `adapters/dsh.mjs` | Active (`tools/pre-execute` + `tools/result`) | Deferred (lean Markdown guidance; awaits DSH ephemeral projection hook) | Opt-in (`system-prompt/assemble`) |
+| Hermes (`hermes`) — `adapters/hermes/` | Active (`pre_tool_call` + `post_tool_call`, task-scoped CWD -> `ctx.session_cwd()`) | Active (native `llm_request` middleware) | Opt-in (ephemeral `llm_request` middleware) |
+| DSH (`dsh`) — `adapters/dsh.mjs` | Active (`tools/pre-execute` + `tools/result`) | Deferred to #298 (lean Markdown guidance; awaits DSH ephemeral projection hook) | Opt-in (`system-prompt/assemble`) |
 3. **Opt-In Legacy System Prompt (`buildPromptAddon`, default OFF)**: System prompt stays untouched by default. Set `HOA_DSV41F_SYSTEM_PROMPT=on` to opt into appending slim `spec/prompts/core.md` plus cached workspace stack overlays (`spec/prompts/stacks/*.md`).
 4. **Deterministic Pre-Tool Runtime Guards**:
    - **`L27`**: Blocks shell heredoc/redirection/inline-script file writes (`cat <<`, `echo >`, `python -c` file writers); directs to structured `write`/`edit` tools.

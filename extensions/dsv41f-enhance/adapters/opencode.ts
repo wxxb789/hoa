@@ -103,7 +103,10 @@ export interface OpenCodeEventPayload {
       input?: unknown;
       error?: unknown;
       output?: unknown;
-      metadata?: unknown;
+      metadata?: {
+        interrupted?: boolean;
+        [key: string]: unknown;
+      };
     };
   };
   info?: {
@@ -1105,6 +1108,12 @@ export const Dsv41fEnhancePlugin = async (
             return;
           }
           const failed = partStatus === "error";
+          // Native OpenCode V1 (`processor.ts`) sets `part.state.metadata.interrupted = true`
+          // when cleaning up an in-flight tool call on user abort. Always consume `inFlightCalls`
+          // above, but never count a user-aborted call as an LP1 edit-retry failure strike.
+          if (failed && part.state?.metadata?.interrupted === true) {
+            return;
+          }
           loopBreaker.recordOutcome(
             sid,
             recorded.tool || part.tool || "",

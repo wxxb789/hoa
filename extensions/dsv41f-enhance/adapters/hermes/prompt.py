@@ -349,11 +349,15 @@ def apply_ephemeral_system_prompt(
         if not changed:
             return False, payload
         return True, {**payload, "system": next_sys}
-    if "instructions" in payload and isinstance(payload.get("instructions"), str):
-        changed, next_inst = _append_addon_to_text(payload["instructions"], addon)
-        if not changed:
-            return False, payload
-        return True, {**payload, "instructions": next_inst}
+    if "instructions" in payload:
+        raw_instructions = payload.get("instructions")
+        if raw_instructions is None:
+            return True, {**payload, "instructions": addon}
+        if isinstance(raw_instructions, str):
+            changed, next_inst = _append_addon_to_text(raw_instructions, addon)
+            if not changed:
+                return False, payload
+            return True, {**payload, "instructions": next_inst}
     msgs = payload.get("messages")
     if isinstance(msgs, list):
         changed, next_msgs = _append_addon_to_system_messages(msgs, addon)

@@ -16,7 +16,7 @@ leaks onto SOTA fallback turns, and honors `HOA_DSV41F_STEER=off` immediately.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .core import (
@@ -112,6 +112,42 @@ def _read_context_cwd(ctx: Any) -> str | None:
             continue
         if isinstance(val, str) and val.strip():
             return val.strip()
+    return None
+
+
+def _read_task_scoped_cwd(ctx: Any, fields: Mapping[str, Any]) -> str | None:
+    """Resolve Hermes task-scoped file-tool CWD (where terminal `cd` and relative file tools land).
+
+    Precedence:
+    1. Context task-cwd accessor if exposed (`ctx.task_cwd(task_id)` / `ctx.tool_session_cwd(task_id)`).
+    2. Native Hermes `tools.terminal_tool.tool_session_cwd(task_id)` (same single source used by
+       `terminal_backends/workspace_paths.py:_authoritative_workspace_root` for relative file/patch
+       tools after a terminal `cd` into a linked worktree).
+    """
+    raw_task_id = fields.get("task_id") or fields.get("session_id")
+    task_id = str(raw_task_id).strip() if isinstance(raw_task_id, str) and raw_task_id.strip() else None
+    if task_id is None:
+        return None
+
+    for attr in ("task_cwd", "tool_session_cwd"):
+        member = getattr(ctx, attr, None)
+        if not callable(member):
+            continue
+        try:
+            val = member(task_id)
+        except Exception:
+            continue
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+
+    try:
+        from tools.terminal_tool import tool_session_cwd  # type: ignore[import-not-found]
+
+        recorded = tool_session_cwd(task_id)
+        if isinstance(recorded, str) and recorded.strip():
+            return recorded.strip()
+    except Exception:
+        pass
     return None
 
 
@@ -266,11 +302,15 @@ def register(ctx: Any) -> None:
         return session_models.get(_DEFAULT_SESSION_KEY, (None, None))
 
     def _resolve_effective_cwd(session_key: str, fields: Mapping[str, Any]) -> str | None:
-        """Resolve CWD: explicit hook/tool arg -> native `ctx.session_cwd()` -> tracked session."""
+        """Resolve CWD: explicit tool arg -> task-scoped file-tool CWD -> `ctx.session_cwd()` -> tracked."""
         direct = _extract_cwd(fields)
         if direct is not None:
             _remember_cwd(session_key, direct)
             return direct
+        task_cwd = _read_task_scoped_cwd(ctx, fields)
+        if task_cwd is not None:
+            _remember_cwd(session_key, task_cwd)
+            return task_cwd
         ctx_cwd = _read_context_cwd(ctx)
         if ctx_cwd is not None:
             _remember_cwd(session_key, ctx_cwd)
@@ -478,6 +518,11 @@ def register(ctx: Any) -> None:
         session_key, has_explicit_sid = _session_key_from(fields)
         if has_explicit_sid:
             _cleanup_session(session_key)
+        deleted_ids = fields.get("deleted_ids")
+        if isinstance(deleted_ids, Iterable) and not isinstance(deleted_ids, (str, bytes)):
+            for raw_id in deleted_ids:
+                if isinstance(raw_id, str) and raw_id.strip():
+                    _cleanup_session(raw_id.strip())
         return None
 
     registered: list[str] = []

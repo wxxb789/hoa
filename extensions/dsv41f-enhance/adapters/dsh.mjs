@@ -126,18 +126,14 @@ export function apply(ctx, config = {}) {
   /**
    * Per-execution dedup for `tools/pre-execute` deny -> `tools/result` callbacks.
    *
-   * Every object execution context is tracked strictly by identity (`preBlockedExecs` for denied
-   * calls, `allowedExecs` for calls that passed `tools/pre-execute`). That guarantees two
+   * Object execution contexts are tracked strictly by identity in `preBlockedExecs` so two
    * simultaneous calls on the SAME agent reusing a provider `callId` (one denied by WT1, one
    * allowed and failing at runtime) NEVER cross-consume each other's dedup marker.
    *
-   * Fallback per-agent/per-scope `callId` buckets are used ONLY when a host passes a fresh/cloned
-   * object or non-object payload into `tools/result` that was never observed as an allowed exec.
+   * Fallback per-scope `callId` buckets are used ONLY for non-object payloads.
    */
   /** @type {WeakSet<object>} */
   const preBlockedExecs = new WeakSet();
-  /** @type {WeakSet<object>} */
-  const allowedExecs = new WeakSet();
   /** @type {Map<string, Set<string>>} */
   const preBlockedScopeCalls = new Map();
 
@@ -338,12 +334,6 @@ export function apply(ctx, config = {}) {
         preBlockedExecs.delete(exec);
         return true;
       }
-      // An execution object explicitly observed and allowed in `tools/pre-execute` MUST NEVER
-      // match any other execution's entry.
-      if (allowedExecs.has(exec)) {
-        allowedExecs.delete(exec);
-        return false;
-      }
       return false;
     }
     const callId = extractCallId(exec);
@@ -454,9 +444,6 @@ export function apply(ctx, config = {}) {
       return { kind: "deny", reason: verdict.reason };
     }
 
-    if (exec && typeof exec === "object") {
-      allowedExecs.add(exec);
-    }
     return typeof next === "function" ? next() : { kind: "allow" };
   });
 

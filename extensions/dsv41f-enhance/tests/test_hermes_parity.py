@@ -49,12 +49,14 @@ class FakeHermesContext:
         supported_hooks: set[str] | None = None,
         *,
         cwd: str | None = None,
+        task_cwds: dict[str, str] | None = None,
         support_middleware: bool = True,
     ) -> None:
         self.supported_hooks = supported_hooks
         self.hooks: dict[str, Any] = {}
         self.middleware: dict[str, Any] = {}
         self._cwd = cwd
+        self._task_cwds = dict(task_cwds or {})
         self._support_middleware = support_middleware
 
     def register_hook(self, name: str, callback: Any) -> None:
@@ -69,6 +71,9 @@ class FakeHermesContext:
 
     def session_cwd(self) -> str:
         return self._cwd or ""
+
+    def task_cwd(self, task_id: str) -> str | None:
+        return self._task_cwds.get(task_id)
 
 
 def test_hermes_plugin_yaml_manifest_valid() -> None:
@@ -321,6 +326,31 @@ def test_hermes_register_gating_and_hooks(
     assert direct_res is not None
     assert direct_res["system"] == f"Anthropic sys\n\n{expected_addon}"
     assert direct_res["messages"][0]["content"] == f"Hi\n\n{suffix}"
+    # Responses payload with `instructions=None` attaches opt-in addon cleanly without error or duplication.
+    none_inst_req = {
+        "model": "deepseek/deepseek-v4.1-flash-preview",
+        "instructions": None,
+        "input": [{"role": "user", "content": "Hi"}],
+    }
+    none_inst_res = ctx.middleware["llm_request"](
+        request=none_inst_req,
+        original_request=none_inst_req,
+        session_id="s-ds",
+        model="deepseek/deepseek-v4.1-flash-preview",
+    )
+    assert none_inst_res is not None
+    assert none_inst_res["request"]["instructions"] == expected_addon
+    assert none_inst_req["instructions"] is None
+    # Idempotent when applied again to the already-populated instructions payload.
+    assert (
+        ctx.middleware["llm_request"](
+            request=none_inst_res["request"],
+            original_request=none_inst_res["request"],
+            session_id="s-ds",
+            model="deepseek/deepseek-v4.1-flash-preview",
+        )
+        is None
+    )
     monkeypatch.delenv("HOA_DSV41F_SYSTEM_PROMPT", raising=False)
 
     # Bidirectional model switching: Flash -> SOTA disables guards, SOTA -> Flash re-arms guards.
@@ -598,6 +628,55 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
         )
         is None
     )
+
+    # Bulk on_session_delete(deleted_ids=[...]) clears every listed session.
+    for sid in ("s-bulk-1", "s-bulk-2"):
+        native_ctx.hooks["pre_llm_call"](
+            session_id=sid,
+            model="opendesign/deepseek-v4.1-flash:high",
+        )
+        assert (
+            native_ctx.hooks["pre_tool_call"](
+                session_id=sid,
+                tool_name="bash",
+                args={"command": "echo hi > out.py"},
+            )
+            is not None
+        )
+    native_ctx.hooks["on_session_delete"](deleted_ids=["s-bulk-1", "s-bulk-2"])
+    for sid in ("s-bulk-1", "s-bulk-2"):
+        assert (
+            native_ctx.hooks["pre_tool_call"](
+                session_id=sid,
+                tool_name="bash",
+                args={"command": "echo hi > out.py"},
+            )
+            is None
+        )
+
+    # Task-scoped file-tool CWD after terminal `cd` into a linked worktree:
+    # logical `ctx.session_cwd()` is still main_dir (NOT a linked worktree), while task-scoped cwd
+    # is wt_dir (linked worktree) -> WT1 MUST block relative `patch` anchored to wt_dir.
+    cd_ctx = FakeHermesContext(
+        cwd=str(main_dir),
+        task_cwds={"task-cd-wt": str(wt_dir)},
+    )
+    HERMES_PLUGIN.register(cd_ctx)
+    cd_ctx.hooks["pre_llm_call"](
+        session_id="s-cd-wt",
+        task_id="task-cd-wt",
+        model="opendesign/deepseek-v4.1-flash:high",
+    )
+    cd_patch_block = cd_ctx.hooks["pre_tool_call"](
+        session_id="s-cd-wt",
+        task_id="task-cd-wt",
+        tool_name="patch",
+        args={"path": "src/cd_target.py"},
+    )
+    assert cd_patch_block is not None
+    assert cd_patch_block["action"] == "block"
+    assert cd_patch_block["rule_id"] == "WT1"
+    assert str((wt_dir / "src/cd_target.py").resolve()) in cd_patch_block["message"]
 
     # Debug telemetry opt-in.
     captured: list[str] = []

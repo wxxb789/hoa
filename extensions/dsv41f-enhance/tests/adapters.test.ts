@@ -547,6 +547,40 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
         { args: { filePath: "/abs/dup.ts" } },
       ),
     ).resolves.toBeUndefined();
+
+    // User-interrupted V1 tool cleanup (`part.state.metadata.interrupted === true`):
+    // 3 interrupted error events consume inFlightCalls and MUST NOT trigger LP1 on the 4th edit.
+    for (let i = 0; i < 3; i += 1) {
+      const callID = `call_abort_${i}`;
+      await hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "ses-v1-b", callID },
+        { args: { filePath: "/abs/aborted.ts" } },
+      );
+      await hooks.event({
+        event: {
+          type: "message.part.updated",
+          properties: {
+            part: {
+              type: "tool",
+              sessionID: "ses-v1-b",
+              callID,
+              tool: "edit",
+              state: {
+                status: "error",
+                error: "Tool execution aborted",
+                metadata: { interrupted: true },
+              },
+            },
+          },
+        },
+      });
+    }
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "ses-v1-b", callID: "call_abort_3" },
+        { args: { filePath: "/abs/aborted.ts" } },
+      ),
+    ).resolves.toBeUndefined();
   });
 
   test("never evicts active or in-flight sessions when >256 other sessions pass through, and prunes idle ones", async () => {
