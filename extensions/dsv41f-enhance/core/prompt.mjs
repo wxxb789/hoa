@@ -194,59 +194,38 @@ function isToolResultPart(part) {
  * (skipping assistant/system/tool messages, tool-result-only user messages,
  * and DSH plugin/tool sourced user-role messages).
  *
- * Supports:
- * - Standard `{ role: "user", content: string | Part[] }` (Pi/OMP, OpenCode V2, DSH, Hermes/OpenAI/Anthropic)
- * - OpenCode V1 `{ info: { role: "user", ... }, parts: Part[] }`
+ * Supports standard `{ role: "user", content: string | Part[] }` messages
+ * (Pi/OMP, OpenCode V2, DSH, Hermes/OpenAI/Anthropic).
  *
  * @param {unknown} message
- * @returns {{ kind: "standard" | "opencode-v1", role: string } | null}
+ * @returns {boolean}
  */
-function classifyUserMessage(message) {
-  if (!message || typeof message !== "object") return null;
+function isRealUserMessage(message) {
+  if (!message || typeof message !== "object") return false;
   const msg = /** @type {Record<string, unknown>} */ (message);
 
-  // OpenCode V1 MessageWithParts shape: `{ info: { role: "user" }, parts: [...] }`
-  if (
-    msg.info &&
-    typeof msg.info === "object" &&
-    Array.isArray(msg.parts)
-  ) {
-    const info = /** @type {Record<string, unknown>} */ (msg.info);
-    if (info.role !== "user") return null;
-    if (info.synthetic === true) return null;
-    const hasUserText = msg.parts.some(
-      (part) =>
-        isTextContentPart(part) &&
-        /** @type {Record<string, unknown>} */ (part).synthetic !== true &&
-        /** @type {Record<string, unknown>} */ (part).ignored !== true &&
-        part.text.trim().length > 0,
-    );
-    return hasUserText ? { kind: "opencode-v1", role: "user" } : null;
-  }
-
-  if (msg.role !== "user") return null;
+  if (msg.role !== "user") return false;
 
   // DSH Message provenance check: skip tool-result and plugin-injected user-role messages.
   if (msg.source && typeof msg.source === "object") {
     const sourceKind = /** @type {Record<string, unknown>} */ (msg.source).kind;
     if (typeof sourceKind === "string" && sourceKind !== "user") {
-      return null;
+      return false;
     }
   }
 
   const content = msg.content;
   if (typeof content === "string") {
-    return content.trim().length > 0 ? { kind: "standard", role: "user" } : null;
+    return content.trim().length > 0;
   }
   if (Array.isArray(content)) {
     // Must contain at least one non-empty text part; tool-result-only user messages are skipped.
-    const hasNonToolText = content.some(
+    return content.some(
       (part) => !isToolResultPart(part) && isTextContentPart(part) && part.text.trim().length > 0,
     );
-    return hasNonToolText ? { kind: "standard", role: "user" } : null;
   }
 
-  return null;
+  return false;
 }
 
 /**
@@ -255,10 +234,9 @@ function classifyUserMessage(message) {
  * @param {readonly unknown[]} parts
  * @param {string} suffix
  * @param {string} sentinel
- * @param {boolean} skipSynthetic
  * @returns {{ changed: boolean, parts: unknown[] }}
  */
-function appendSuffixToParts(parts, suffix, sentinel, skipSynthetic) {
+function appendSuffixToParts(parts, suffix, sentinel) {
   // Idempotency check across all text parts in this message.
   for (const part of parts) {
     if (isTextContentPart(part) && textAlreadyHasSuffix(part.text, suffix, sentinel)) {
@@ -270,8 +248,6 @@ function appendSuffixToParts(parts, suffix, sentinel, skipSynthetic) {
   for (let i = parts.length - 1; i >= 0; i -= 1) {
     const part = parts[i];
     if (!isTextContentPart(part) || isToolResultPart(part)) continue;
-    const rec = /** @type {Record<string, unknown>} */ (part);
-    if (skipSynthetic && (rec.synthetic === true || rec.ignored === true)) continue;
     if (part.text.trim().length > 0) {
       targetIdx = i;
       break;
@@ -323,35 +299,18 @@ export function injectUserTurnSuffix(messages, suffix, opts = {}) {
       : cleanSuffix;
 
   let targetIndex = -1;
-  /** @type {"standard" | "opencode-v1" | null} */
-  let targetKind = null;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const classified = classifyUserMessage(messages[i]);
-    if (classified !== null) {
+    if (isRealUserMessage(messages[i])) {
       targetIndex = i;
-      targetKind = classified.kind;
       break;
     }
   }
 
-  if (targetIndex === -1 || targetKind === null) {
+  if (targetIndex === -1) {
     return { changed: false, messages: /** @type {T[]} */ (messages) };
   }
 
   const targetMsg = /** @type {Record<string, any>} */ (messages[targetIndex]);
-
-  if (targetKind === "opencode-v1") {
-    const res = appendSuffixToParts(targetMsg.parts, cleanSuffix, sentinel, true);
-    if (!res.changed) {
-      return { changed: false, messages: /** @type {T[]} */ (messages) };
-    }
-    const nextMessages = [...messages];
-    nextMessages[targetIndex] = /** @type {T} */ ({
-      ...targetMsg,
-      parts: res.parts,
-    });
-    return { changed: true, messages: nextMessages };
-  }
 
   if (typeof targetMsg.content === "string") {
     const res = appendSuffixToText(targetMsg.content, cleanSuffix, sentinel);
@@ -367,7 +326,7 @@ export function injectUserTurnSuffix(messages, suffix, opts = {}) {
   }
 
   if (Array.isArray(targetMsg.content)) {
-    const res = appendSuffixToParts(targetMsg.content, cleanSuffix, sentinel, false);
+    const res = appendSuffixToParts(targetMsg.content, cleanSuffix, sentinel);
     if (!res.changed) {
       return { changed: false, messages: /** @type {T[]} */ (messages) };
     }
