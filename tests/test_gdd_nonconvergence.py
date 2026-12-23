@@ -574,7 +574,7 @@ def test_shrinking_review_evidence_allows_next_fix(workflow, launcher, convergen
     assert (first["open_after"], fix["open_before"], fix["open_after"], second["open_after"]) == (2, 2, None, 1)
     assert (first["net_loc"], second["net_loc"]) == (4, 1)
     assert second["failures"] == [
-        ["result:finding", "R1", "P1", "app.txt:7", "reader cap 23 failed in <time>"],
+        ["result:finding", "app.txt", "reader cap 23 failed in <time>"],
         ["result:gate", "pytest tests", "1", "1 failed, 12 passed in <time>"],
     ]
     receipt_path, = attempts.glob(f"verify-{head}-*.json")
@@ -602,7 +602,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     workflow, launcher, convergence_rounds, monkeypatch, capsys,
 ):
     repo, _, _ = workflow
-    # Timing alone can vary; near matches differing in a meaningful coordinate do not repeat.
+    # Timing, finding IDs, severity, and line numbers can vary; a different gate or status does not repeat.
     oracle, head, findings, launches = convergence_rounds([
         finding("R1", "app.txt:7", "reader cap 17 failed in 0.95s"),
         finding("R3", "details.txt:1", "wrong defaults"),
@@ -624,7 +624,8 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     signal = premise_record(refused, oracle)
     assert head in Path(outputs(refused.stderr)[0]["receipt"]).name
     repeated = [
-        ["result:finding", "R1", "P1", "app.txt:7", "reader cap 17 failed in <time>"],
+        ["result:finding", "app.txt", "reader cap 17 failed in <time>"],
+        ["result:finding", "details.txt", "wrong defaults"],
         ["result:gate", "pytest tests", "1", "2 failed, 12 passed in <time>"],
     ]
     assert len(signal.pop("candidate_sha256")) == 64
@@ -646,16 +647,12 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
         "root_cause_matrix": [
             {"attempt": implemented.name, "stage": "implement", "failures": [],
              "open_before": None, "open_after": None, "net_loc": 4},
-            {"attempt": reviewed.name, "stage": "review", "failures": [
-                repeated[0], ["result:finding", "R2", "P1", "details.txt:1", "wrong defaults"], repeated[1],
-            ], "open_before": None, "open_after": 2, "net_loc": 4},
+            {"attempt": reviewed.name, "stage": "review", "failures": repeated,
+             "open_before": None, "open_after": 2, "net_loc": 4},
             {"attempt": fixed.name, "stage": "fix", "failures": [],
              "open_before": 2, "open_after": None, "net_loc": 1},
             {"attempt": reinspected.name, "stage": "review", "failures": [
-                repeated[0], ["result:finding", "R2", "P1", "details.txt:2", "wrong defaults"],
-                ["result:finding", "R2", "P2", "details.txt:1", "wrong defaults"],
-                ["result:finding", "R3", "P1", "details.txt:1", "wrong defaults"],
-                ["result:gate", "pytest other", "1", "2 failed, 12 passed in <time>"], repeated[1],
+                *repeated[:2], ["result:gate", "pytest other", "1", "2 failed, 12 passed in <time>"], repeated[2],
                 ["result:gate", "pytest tests", "2", "2 failed, 12 passed in <time>"],
             ], "open_before": None, "open_after": 4, "net_loc": 1},
         ],

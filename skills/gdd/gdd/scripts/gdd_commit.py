@@ -173,8 +173,9 @@ def _run_gates(repo, gates, report):
     env = agent_run.child_env(())
     for command in gates:
         start = time.monotonic()
+        argv = None
         try:
-            argv = shlex.split(command, posix=True)
+            argv = shlex.split(command, posix=True) or None
             if not argv:
                 raise ValueError("empty command")
             name = os.path.expanduser(argv[0])
@@ -200,7 +201,8 @@ def _run_gates(repo, gates, report):
         except ValueError as exc:
             rc, detail = 2, str(exc)
         report["gates"].append(
-            dict(command=command, exit_code=rc, duration_s=time.monotonic() - start)
+            dict(command=command, argv=list(argv) if argv is not None else None,
+                 exit_code=rc, duration_s=time.monotonic() - start)
         )
         if rc:
             raise CommitRefusal("GATE_FAILED", f"{command} rc={rc}: {detail}", 4)

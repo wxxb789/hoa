@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import importlib
+import json
+import shlex
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +18,17 @@ SCRIPTS = ROOT / "skills" / "gdd" / "gdd" / "scripts"
 def _load_nonconvergence(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.syspath_prepend(str(SCRIPTS))
     return importlib.import_module("nonconvergence")
+
+
+def _gate_sidecar(rules, run_dir, *failures):
+    (run_dir / "gate-evidence.json").write_text(
+        json.dumps({"run_name": run_dir.name, "failures": failures}), encoding="utf-8",
+    )
+    return rules._gate_evidence(run_dir, run_dir.name)
+
+
+def _gate(command, counts=None, **fields):
+    return {"command": command, "exit_code": 1, "counts": counts, **fields}
 
 
 def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
@@ -85,6 +99,219 @@ def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
     assert signal_combined_fix["recommended_action"] == "rethink_premise"
     assert signal_combined_fix["interrupt_level"] == "immediate_pause_affected"
     assert signal_combined_fix["defect_class"] == "missing_contract"
+
+
+def test_legacy_gate_evidence_keeps_aggregate_and_repeats(tmp_path, monkeypatch):
+    rules = _load_nonconvergence(monkeypatch)
+    evidence = _gate_sidecar(
+        rules, tmp_path, {"gate": "pytest tests", "path": "tests/test_reader.py", "signature": "wrong reader"},
+    )
+    observed = rules._observed_failures(
+        {"gates": [_gate("pytest tests", "1 failed")]}, evidence, None, terminal_ok=False,
+    )
+    expected = [
+        ("pytest tests", "tests/test_reader.py", "wrong reader"),
+        ("result:gate", "pytest tests", "1", "1 failed"),
+    ]
+    assert observed == expected
+    history = [
+        {"stage": "review", "failures": [list(signature) for signature in expected]},
+        {"stage": "review", "failures": observed},
+    ]
+    assert rules.stop_reasons(history) == [{"code": "repeated_failure", "signatures": expected}]
+
+
+@pytest.mark.parametrize("arg, repeats", [
+    pytest.param("tests/unit cases", True, id="equivalent-posix-quoting"),
+    pytest.param("tests/unit  cases", False, id="different-argument-content"),
+])
+def test_gate_legacy_persisted_command_uses_posix_argv(monkeypatch, arg, repeats):
+    rules = _load_nonconvergence(monkeypatch)
+    observed = rules._observed_failures({"gates": [_gate(f"pytest   '{arg}'")]}, {}, None, terminal_ok=False)
+    assert observed == [("result:gate", f"pytest '{arg}'", "1", "")]
+    history = [
+        {"stage": "review", "failures": [["result:gate", 'pytest    "tests/unit cases"', "1", ""]]},
+        {"stage": "review", "failures": observed},
+    ]
+    expected = ("result:gate", "pytest 'tests/unit cases'", "1", "")
+    assert rules.stop_reasons(history) == (
+        [{"code": "repeated_failure", "signatures": [expected]}] if repeats else []
+    )
+
+
+def test_gate_python_tasks_track_distinct_argv_across_review_and_fix(monkeypatch):
+    rules = _load_nonconvergence(monkeypatch)
+    history = [
+        {"stage": stage, "failures": rules._observed_failures({"gates": [row]}, {}, None, terminal_ok=False)}
+        for stage, row in (
+            ("review", _gate("python -u A")),
+            # Structured argv, not the display string, identifies the fix gate.
+            ("fix", _gate("python -u A", argv=["python", "-u", "B"])),
+            ("review", _gate("python -u A")),
+        )
+    ]
+    assert history[1]["failures"] == [("result:gate", "python -u B", "1", "")]
+    assert rules.stop_reasons(history[:2]) == []
+    assert rules.stop_reasons(history) == [
+        {"code": "repeated_failure", "signatures": [("result:gate", "python -u A", "1", "")]},
+    ]
+
+
+@pytest.mark.parametrize("argv, other_argv", [
+    (["ruff", "--fix"], ["ruff", "check"]),
+    (["python", "-m", "mypy"], ["python", "-m", "pytest"]),
+])
+@pytest.mark.parametrize("counts", ["2 failed", None], ids=["counts", "no-counts"])
+@pytest.mark.parametrize("sidecar", ["missing", "legacy", "wrong-argv", "wrong-index", "exact"])
+def test_gate_attribution_requires_matching_structured_evidence(
+    tmp_path, monkeypatch, argv, other_argv, counts, sidecar,
+):
+    rules = _load_nonconvergence(monkeypatch)
+    command = shlex.join(argv)
+    entry = {"gate": command, "path": "src/parser.py", "signature": "bad type"}
+    if sidecar not in ("missing", "legacy"):
+        entry["argv"] = other_argv if sidecar == "wrong-argv" else argv
+    if sidecar == "exact":
+        entry["gate"] = "type checking"
+    if sidecar == "wrong-index":
+        entry["gate_index"] = 1
+    evidence = (
+        rules._gate_evidence(tmp_path, tmp_path.name) if sidecar == "missing"
+        else _gate_sidecar(rules, tmp_path, entry)
+    )
+    expected = [] if sidecar == "missing" else [(
+        shlex.join(other_argv) if sidecar == "wrong-argv" else command, "src/parser.py", "bad type",
+    )]
+    if sidecar != "exact":
+        expected.append(("result:gate", command, "1", counts or ""))
+    assert rules._observed_failures(
+        {"gates": [_gate(command, counts), _gate(command, exit_code=0)]}, evidence, None, terminal_ok=False,
+    ) == sorted(expected)
+
+
+@pytest.mark.parametrize("gate_index, remaining_counts", [
+    pytest.param(None, ["1 failed", "2 failed"], id="ambiguous"),
+    pytest.param(0, ["2 failed"], id="first-row-only"),
+    pytest.param(2, ["1 failed"], id="index-includes-successful-row"),
+    pytest.param(3, ["1 failed", "2 failed"], id="index-and-argv-disagree"),
+])
+def test_gate_duplicate_argv_requires_exact_index(tmp_path, monkeypatch, gate_index, remaining_counts):
+    rules = _load_nonconvergence(monkeypatch)
+    argv = ["tool", "-k", ""]
+    command = shlex.join(argv)
+    entry = {"gate": command, "argv": argv, "path": "src/parser.py", "signature": "bad type"}
+    if gate_index is not None:
+        entry["gate_index"] = gate_index
+    evidence = _gate_sidecar(rules, tmp_path, entry)
+    result = {
+        "gates": [
+            _gate("tool -k", "1 failed", argv=argv), _gate(command, exit_code=0), _gate(command, "2 failed"),
+            _gate("python -m mypy", "3 failed", argv=None),
+        ],
+        "findings": [{"id": "R1", "severity": "P2", "location": "src/other.py:7", "claim": "wrong reader"}],
+    }
+    assert rules._observed_failures(result, evidence, None, terminal_ok=False) == sorted([
+        (command, "src/parser.py", "bad type"),
+        ("result:gate", "python -m mypy", "1", "3 failed"),
+        ("result:finding", "src/other.py", "wrong reader"),
+        *(("result:gate", command, "1", counts) for counts in remaining_counts),
+    ])
+
+
+@pytest.mark.parametrize("fields", [{}, {"argv": ["", "-k", ""]}], ids=["legacy", "empty-executable"])
+def test_gate_invalid_argv_cannot_match_evidence(tmp_path, monkeypatch, fields):
+    rules = _load_nonconvergence(monkeypatch)
+    command = 'pytest "tests/unit'
+    evidence = _gate_sidecar(rules, tmp_path, {
+        "gate": command, "argv": ["pytest", '"tests/unit'], "gate_index": 0,
+        "path": "tests/test_reader.py", "signature": "wrong reader",
+    })
+    observed = rules._observed_failures(
+        {"gates": [_gate(command, "1 failed", **fields)]}, evidence, None, terminal_ok=False,
+    )
+    assert [row for row in observed if row[0] == "result:gate"] == [("result:gate", command, "1", "1 failed")]
+
+
+@pytest.mark.parametrize("field, value", [
+    ("argv", []), ("argv", ["", "-k"]), ("argv", ["pytest", 7]),
+    ("gate_index", True), ("gate_index", -1),
+])
+def test_gate_sidecar_rejects_invalid_attribution_fields(tmp_path, monkeypatch, field, value):
+    rules = _load_nonconvergence(monkeypatch)
+    with pytest.raises(ValueError, match=rf"\b{field}\b"):
+        _gate_sidecar(rules, tmp_path, {
+            "gate": "pytest", "path": "tests/test_reader.py", "signature": "wrong reader", field: value,
+        })
+
+
+@pytest.mark.parametrize("persisted", ["observed", "current", "legacy"])
+def test_finding_family_ignores_metadata_and_line_movement(monkeypatch, persisted):
+    rules = _load_nonconvergence(monkeypatch)
+    old = {"id": "R1", "severity": "P1", "location": "  src\\parser.py:14:2  ", "claim": "wrong  reader"}
+
+    def observe(row):
+        return rules._observed_failures({"findings": [row]}, {}, None, terminal_ok=False)
+
+    if persisted == "legacy":
+        previous = [["result:finding", old["id"], old["severity"], old["location"], old["claim"]]]
+    elif persisted == "current":
+        previous = [["result:finding", old["location"], old["claim"]]]
+    else:
+        previous = observe(old)
+    current = {"id": "R2", "severity": "P2", "location": "src/parser.py:28:9", "claim": "wrong reader"}
+    history = [{"stage": "review", "failures": previous}, {"stage": "review", "failures": observe(current)}]
+    assert rules.stop_reasons(history) == [
+        {"code": "repeated_failure", "signatures": [("result:finding", "src/parser.py", "wrong reader")]},
+    ]
+    for changed in ({"location": "src/other.py:28:9"}, {"claim": "wrong writer"}):
+        history[-1]["failures"] = observe({**current, **changed})
+        assert rules.stop_reasons(history) == []
+
+
+def test_reconcile_keeps_frozen_drift_with_head_and_terminal_refusals(tmp_path, monkeypatch):
+    rules = _load_nonconvergence(monkeypatch)
+    repo = (tmp_path / "repo").resolve()
+    repo.mkdir()
+    ledger = tmp_path / "ledger.tsv"
+    run_root = tmp_path / "runs"
+    monkeypatch.setenv("GDD_STATE_FILE", str(ledger))
+    monkeypatch.setenv("GDD_RUN_ROOT", str(run_root))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    git("init", "-q", "--template=")
+    for name in ("oracle.py", "invariant.txt"):
+        (repo / name).write_bytes(b"original")
+    git("add", "--", "oracle.py", "invariant.txt")
+    git("-c", "user.name=Test Operator", "-c", "user.email=operator@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "freeze inputs")
+    rules.freeze_oracle(repo, "0123", ["python", "oracle.py"], ["oracle.py"], manifest={"paths": ["invariant.txt"]})
+    oracle = rules.load_oracle(repo, "0123")
+    name = "repo-0123-implement-a1"
+    run_dir = run_root / "2026-01-01" / name
+    run_dir.mkdir(parents=True)
+    (run_dir / "state.json").write_text(json.dumps({"state": "done", "exit": 1}), encoding="utf-8")
+    rules.record_dispatch(oracle, name, run_dir, run_root, "implement", None)
+    ledger.write_text(f"repo\tgoal\tstage\tnote\nrepo\t0123\timplement\trun={name}\n", encoding="utf-8")
+    for path in (*oracle.targets, *oracle.invariants):
+        (repo / path).write_bytes(b"changed")
+
+    for target_head, blocking in (
+        ("0" * len(oracle.base), "oracle_head_mismatch"), (None, "stage_terminal_exit_unverified"),
+    ):
+        verification, reasons, _ = rules.reconcile(oracle, "repo", "review", target_head=target_head)
+        assert verification is None
+        assert {row["code"]: row.get("paths") for row in reasons} == {
+            blocking: None,
+            "frozen_oracle_drift": ["oracle.py"],
+            "frozen_invariant_drift": ["invariant.txt"],
+        }
+        signal = rules.refusal(reasons)
+        assert (signal["interrupt_level"], signal["recommended_action"], signal["defect_class"]) == (
+            "immediate_pause_affected", "rethink_premise", "missing_contract",
+        )
 
 
 def test_check_skill_links_rejects_broken_intra_skill_markdown_links(

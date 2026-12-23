@@ -103,12 +103,15 @@ class CommitTests(unittest.TestCase):
         previous = self.result.rename(self.result.with_name("previous.json"))
         changes += self.purposes("old name.txt", "removed.txt", "renamed name.txt")
         quoted = 'argument with "inner quotes"'
-        gate = self.python_gate("import sys; assert sys.argv[1:] == ['argument with \"inner quotes\"']", quoted)
-        output = self.commit("--result", previous, "--result", self.result, "--gate", gate)
+        python = Path(sys.executable)
+        self.env["PATH"] = os.pathsep.join((str(python.parent), self.env.get("PATH", "")))
+        source = f"import sys; assert sys.stdout.write_through; assert sys.argv[1:] == [{quoted!r}, '']"
+        argv = [python.name, "-u", "-c", source, quoted, ""]
+        output = self.commit("--result", previous, "--result", self.result, "--gate", shlex.join(argv))
         oid = self.git("rev-parse", "HEAD")
         self.assertEqual((output["oid"], output["committed"], output["pushed"]), (oid, True, True))
         self.assertEqual(output["paths"], changes)
-        self.assertEqual(output["gates"][0]["exit_code"], 0)
+        self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in output["gates"]], [(argv, 0)])
         self.assertEqual(self.remote_topic().stdout.strip(), oid)
         self.assertEqual(self.git("log", "-1", "--format=%B").splitlines(), [
             "Ship increment", "", *[f"- {row['path']}: {row['purpose']}" for row in changes],
@@ -197,10 +200,13 @@ class CommitTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
         del self.env["GDD_GATES"]
-        failed = self.commit("--result", self.result, "--gate", self.python_gate("raise SystemExit(7)"),
+        argv = [Path(sys.executable).as_posix(), "-c", "raise SystemExit(7)"]
+        failed = self.commit("--result", self.result, "--gate", shlex.join(argv),
                              "--gate", self.gate,
                              code=4, error="GATE_FAILED")
-        self.assertEqual([gate["exit_code"] for gate in failed["gates"]], [7])
+        self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in failed["gates"]], [(argv, 7)])
+        malformed = self.commit("--gate", f"{self.gate} 'unterminated", code=4, error="GATE_FAILED")
+        self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in malformed["gates"]], [(None, 2)])
         self.assertNotEqual(self.remote_topic().returncode, 0)
         config = Path(self.env["XDG_CONFIG_HOME"]) / "hoa" / "skills.toml"
         config.parent.mkdir(parents=True)

@@ -56,6 +56,13 @@ With a frozen oracle, an inspection stage needs a passing receipt for its exact 
 After a manual implementation with no prior dispatch, run `gdd.py oracle-verify --repo <repo>
 --goal <goal>` before review. An explicit `stage --head` must resolve to the worktree's `HEAD`.
 
+A run can supply `gate-evidence.json` alongside `result.json`, with the matching `run_name` and a
+`failures` array. Each entry supplies `gate`, `path`, and `signature`. Include the executed `argv`
+array (available in `gdd.py commit --json` gate reports) to replace a matching failed gate summary
+with the detailed evidence. If that same `argv` failed more than once, also supply `gate_index`, the
+zero-based position in `result.json`'s full `gates` array. Without an exact invocation match, GDD keeps
+the failed gate summary as separate evidence.
+
 When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
 assumption to change instead of dispatching the same fix again. Commit a genuinely different
 candidate, then record that decision with:
