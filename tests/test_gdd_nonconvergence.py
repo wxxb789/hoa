@@ -496,11 +496,11 @@ def test_freeze_migrates_legacy_oracle_only_on_identical_replay(linked_worktrees
 
 
 def test_legacy_oracle_and_ordered_history_survive_source_worktree_removal(
-    linked_worktrees, workflow_paths, launcher, monkeypatch,
+    linked_worktrees, workflow_paths, launcher,
 ):
     repo, wt_a, wt_b = linked_worktrees
     ledger, _ = workflow_paths
-    frozen = freeze(wt_a)
+    frozen = freeze(wt_a, "after", "--scope", "app.txt")
     assert frozen.returncode == 0, frozen.stderr
     receipt, = outputs(frozen.stdout)
     canonical = Path(receipt["path"])
@@ -530,10 +530,10 @@ def test_legacy_oracle_and_ordered_history_survive_source_worktree_removal(
     old_records = {record.name: record.read_bytes() for record in (old_attempt, old_verification)}
     _use_legacy_ledger_key(ledger, wt_a)
 
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    rules = importlib.import_module("nonconvergence")
-    migrated = rules.load_oracle(wt_b.resolve(), GOAL)
-    assert (migrated.path, migrated.digest, migrated.repo) == (canonical, legacy_hash, wt_b.resolve())
+    migrated = invoke(wt_b, "oracle-verify")
+    assert migrated.returncode == 0, migrated.stdout + migrated.stderr
+    migration_evidence, = outputs(migrated.stdout)
+    assert Path(migration_evidence["receipt"]) == history / old_verification.name
     assert canonical.read_bytes() == old_raw
     assert not legacy.exists() and not old_history.exists()
     sidecar = canonical.with_suffix(".migration")
@@ -542,22 +542,33 @@ def test_legacy_oracle_and_ordered_history_survive_source_worktree_removal(
 
     git(repo, "worktree", "remove", str(wt_a))
     assert not wt_a.exists()
-    assert rules.load_oracle(wt_b.resolve(), GOAL) == migrated
-    assert sidecar.read_bytes() == sidecar_bytes
 
     review = stage(wt_b, "review", launcher)
     assert review.returncode == 0, review.stdout + review.stderr
-    assert f"oracle evidence: {history / old_verification.name}" in review.stdout
+    review_name, = [line.removeprefix("run: ") for line in review.stdout.splitlines() if line.startswith("run: ")]
+    implement_name = old_attempt.stem.removeprefix("run-")
     # A repeated dispatch under the canonical key must not push the original run
     # past the review or make the not-yet-observed review an earlier attempt.
-    plan = importlib.import_module("gdd_plan")
-    plan.ledger_append(
-        str(wt_b), GOAL, "implement", receipt["head_sha"], candidate, "-",
-        note=f"run={old_attempt.stem.removeprefix('run-')}",
+    duplicate = subprocess.run(
+        [sys.executable, str(SCRIPTS / "delivery-state.py"), "append", "--repo", str(wt_b),
+         "--goal", GOAL, "--stage", "implement", "--base", receipt["head_sha"],
+         "--head", candidate, "--note", f"run={implement_name}", "--state-file", str(ledger)],
+        capture_output=True, text=True, timeout=45,
     )
-    ordered = rules._dispatch_attempts(migrated, rules.normalize_repo(str(wt_b)))
-    assert [record["stage"] for _, _, record in ordered] == ["implement", "review"]
-    assert "observation" in ordered[0][2] and "observation" not in ordered[1][2]
+    assert duplicate.returncode == 0, duplicate.stdout + duplicate.stderr
+
+    # A scope violation exposes the ordering in a public stop receipt without another dispatch.
+    rogue = wt_b / "rogue.txt"
+    rogue.write_bytes(b"out of scope\n")
+    refused = invoke(wt_b, "oracle-verify")
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    stop = premise_record(refused, receipt)
+    assert stop["reasons"] == [{"code": "out_of_scope", "paths": ["rogue.txt"]}]
+    assert stop["compared_attempts"] == [implement_name, review_name]
+    assert [(row["attempt"], row["stage"]) for row in stop["root_cause_matrix"]] == [
+        (implement_name, "implement"), (review_name, "review"),
+    ]
+    rogue.unlink()
 
     reconciled = invoke(wt_b, "oracle-verify")
     assert reconciled.returncode == 0, reconciled.stdout + reconciled.stderr
@@ -565,7 +576,10 @@ def test_legacy_oracle_and_ordered_history_survive_source_worktree_removal(
     assert (verified["status"], verified["head_sha"], verified["oracle_sha256"]) == (
         "VERIFIED", candidate, legacy_hash,
     )
-    assert json.loads(ordered[1][1].read_bytes())["observation"]["stage"] == "review"
+    assert Path(verified["receipt"]) == history / old_verification.name
+    assert json.loads((history / f"run-{review_name}.json").read_bytes())["observation"]["stage"] == "review"
+    assert canonical.read_bytes() == old_raw
+    assert sidecar.read_bytes() == sidecar_bytes
     assert {name: (history / name).read_bytes() for name in old_records} == old_records
 
 
