@@ -131,7 +131,7 @@ def run_cmd(
     timeout: float = DEFAULT_CMD_TIMEOUT_SECS,
     structured_stdout: bool = False,
 ) -> CmdOutcome:
-    """Capture diagnostic output, or complete verbatim UTF-8 stdout for a protocol."""
+    """Capture diagnostics, or complete stdout with reversible protocol decoding."""
     executable = resolve_executable(argv[0])
     if executable is None:
         return CmdOutcome(None, "", f"executable not found on PATH: {argv[0]}")
@@ -197,11 +197,11 @@ def run_cmd(
                     raise OSError(
                         f"structured stdout exceeds {MAX_CAPTURE_BYTES} bytes"
                     )
-                stdout = payload.decode("utf-8")
+                stdout = payload.decode("utf-8", errors="surrogateescape")
             else:
                 stdout = _read_temp_output(out_path)
             stderr = _read_temp_output(err_path)
-        except (OSError, UnicodeDecodeError) as exc:
+        except OSError as exc:
             detail = f"failed to read captured output for {argv[0]}: {exc}"
             if timed_out:
                 detail = f"{timeout_msg}\n{detail}"

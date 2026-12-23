@@ -495,6 +495,7 @@ class CheckRunnerTests(unittest.TestCase):
             (root / "binary.dat").write_bytes(b"\0\r\n")
             (root / "empty.txt").touch()
             git("add", "--", ".")
+            git("update-index", "--chmod=+x", "mentions i-crlf.txt")
             (root / "mentions i-crlf.txt").write_bytes(b"worktree only\r\n")
             self.assertEqual(check_runner._check_eol(root).status, "PASS")
 
@@ -513,14 +514,16 @@ class CheckRunnerTests(unittest.TestCase):
             )
 
     def test_eol_check_fails_closed_on_malformed_index_records(self) -> None:
-        for output in (
-            "100644\0lf\0valid.txt\0partial",
-            "100644\0unknown\0file.txt\0",
-            "100644\0\0file.txt\0",
-            "100644\0lf\0\0",
-            "invalid-mode\0lf\0file.txt\0",
-            "120000\0lf\0symlink\0",
+        for fields in (
+            ("100644", "0", "lf", "valid.txt", "partial"),
+            ("100644", "0", "unknown", "file.txt", ""),
+            ("100644", "0", "", "file.txt", ""),
+            ("100644", "0", "lf", "", ""),
+            ("invalid-mode", "0", "lf", "file.txt", ""),
+            ("120000", "0", "lf", "symlink", ""),
+            ("100644", "unknown-stage", "lf", "file.txt", ""),
         ):
+            output = "\0".join(fields)
             with (
                 self.subTest(output=output),
                 mock.patch.object(
@@ -533,28 +536,77 @@ class CheckRunnerTests(unittest.TestCase):
                 self.assertEqual(result.status, "FAIL")
                 self.assertIn("evidence is invalid", result.detail)
 
-    def test_structured_stdout_is_verbatim_and_cannot_be_truncated_or_lossy(
+    def test_eol_check_fails_when_git_cannot_produce_index_evidence(self) -> None:
+        for outcome in (
+            check_runner.CmdOutcome(129, "", "Git exited before emitting evidence"),
+            check_runner.CmdOutcome(None, "", "capture unavailable", setup_error=True),
+        ):
+            with (
+                self.subTest(outcome=outcome),
+                mock.patch.object(check_runner, "_run_cmd", return_value=outcome),
+            ):
+                result = check_runner._check_eol(REPO_ROOT)
+            self.assertEqual(result.status, "FAIL")
+            self.assertEqual(result.setup_error, outcome.setup_error)
+
+    def test_structured_stdout_is_reversible_and_cannot_be_truncated(
         self,
     ) -> None:
         command = [
             sys.executable,
             "-c",
-            r"import sys; sys.stdout.buffer.write(b'a\x00b\r\n')",
+            r"import sys; sys.stdout.buffer.write(b'a\x00b\r\n\xff')",
         ]
         result = harness_proc.run_cmd(command, REPO_ROOT, structured_stdout=True)
-        self.assertEqual((result.returncode, result.stdout), (0, "a\0b\r\n"))
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(
+            result.stdout.encode("utf-8", "surrogateescape"), b"a\0b\r\n\xff"
+        )
         with mock.patch.object(harness_proc, "MAX_CAPTURE_BYTES", 4):
             result = harness_proc.run_cmd(command, REPO_ROOT, structured_stdout=True)
         self.assertTrue(result.setup_error)
         self.assertIn("structured stdout exceeds 4 bytes", result.stderr)
-        invalid = [
-            sys.executable,
-            "-c",
-            r"import sys; sys.stdout.buffer.write(b'\xff')",
-        ]
-        result = harness_proc.run_cmd(invalid, REPO_ROOT, structured_stdout=True)
-        self.assertTrue(result.setup_error)
-        self.assertIn("failed to read captured output", result.stderr)
+
+    def test_eol_check_rejects_unmerged_git_index_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+            blob = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                cwd=root,
+                input=b"unmerged\r\n",
+                capture_output=True,
+                check=True,
+            ).stdout.strip()
+            subprocess.run(
+                ["git", "update-index", "--index-info"],
+                cwd=root,
+                input=b"100644 " + blob + b" 3\tconflict.txt\n",
+                check=True,
+            )
+            result = check_runner._check_eol(root)
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn(
+                "'conflict.txt': unmerged Git index entry (stage 3)", result.detail
+            )
+
+    @unittest.skipIf(
+        os.name == "nt", "Git on Windows does not use raw POSIX path bytes"
+    )
+    def test_eol_check_reports_index_path_with_non_utf8_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            filename = os.fsdecode(b"bad-\xff\r.txt")
+            (root / filename).write_bytes(b"index\r\n")
+            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+            subprocess.run(
+                ["git", "-c", "core.autocrlf=false", "add", "--", filename],
+                cwd=root,
+                check=True,
+            )
+            result = check_runner._check_eol(root)
+            self.assertEqual(result.status, "FAIL")
+            self.assertEqual(result.lines, (f"{filename!r}:1: tracked with i/crlf",))
 
     def test_eol_check_fails_closed_on_zero_tracked_files(self) -> None:
         empty_outcome = check_runner.CmdOutcome(0, "", "")

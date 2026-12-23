@@ -274,15 +274,19 @@ class _IndexEol(StrEnum):
 
 
 def _parse_index_eol(stdout: str) -> tuple[int, list[tuple[str, _IndexEol]]]:
-    # Git -z terminates each record; %x00 separates its three fields.
+    # Git -z terminates each record; %x00 separates the fields.
     fields = stdout.split("\0")
-    if fields.pop() or len(fields) % 3:
+    if fields.pop() or len(fields) % 4:
         raise ValueError("incomplete NUL-delimited index record")
     offenders: list[tuple[str, _IndexEol]] = []
     entries = iter(fields)
-    for object_mode, raw_eol, path in zip(entries, entries, entries):
+    for object_mode, stage, raw_eol, path in zip(entries, entries, entries, entries):
         if not path:
             raise ValueError("index record has an empty path")
+        if stage in {"1", "2", "3"}:
+            raise ValueError(f"{path!r}: unmerged Git index entry (stage {stage})")
+        if stage != "0":
+            raise ValueError(f"{path!r}: unknown Git index stage {stage!r}")
         if object_mode in {"100644", "100755"}:
             is_regular = True
         elif object_mode in {"120000", "160000"}:
@@ -301,7 +305,7 @@ def _parse_index_eol(stdout: str) -> tuple[int, list[tuple[str, _IndexEol]]]:
             )
         if eol in {_IndexEol.CRLF, _IndexEol.MIXED}:
             offenders.append((path, eol))
-    return len(fields) // 3, offenders
+    return len(fields) // 4, offenders
 
 
 def _check_eol(ctx: CheckContext | Path) -> CheckResult:
@@ -310,8 +314,9 @@ def _check_eol(ctx: CheckContext | Path) -> CheckResult:
         [
             "git",
             "ls-files",
+            "--cached",
             "-z",
-            "--format=%(objectmode)%x00%(eolinfo:index)%x00%(path)",
+            "--format=%(objectmode)%x00%(stage)%x00%(eolinfo:index)%x00%(path)",
         ],
         cwd=root,
         structured_stdout=True,
@@ -324,7 +329,7 @@ def _check_eol(ctx: CheckContext | Path) -> CheckResult:
         detail = (
             outcome.timeout_detail
             if outcome.timed_out
-            else f"git ls-files index EOL query failed (exit {outcome.returncode})"
+            else f"git ls-files index EOL query failed (exit {outcome.returncode}; requires Git 2.38+)"
         )
         return CheckResult("FAIL", detail, _failure_lines(outcome))
     try:
