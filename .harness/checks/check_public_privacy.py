@@ -30,7 +30,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from fnmatch import fnmatchcase
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 sys.dont_write_bytecode = True
 CHECKS_DIR = Path(__file__).resolve().parent
@@ -73,7 +73,10 @@ def _is_exempt_path(rel: str, *, include_results: bool = False) -> bool:
         or not _NESTED_TEST_DIRS.isdisjoint(path.parts[1:-1])
         or any(fnmatchcase(path.name, pattern) for pattern in _TEST_FILENAMES)
     )
-    return fixture and not ntpath.isreserved(rel)
+    if not fixture:
+        return False
+    windows = PureWindowsPath(rel)
+    return not windows.anchor and windows.parts == path.parts and not ntpath.isreserved(windows)
 
 
 def _resolve_denylist_path(root: Path, denylist_file: Path | None = None) -> Path | None:
