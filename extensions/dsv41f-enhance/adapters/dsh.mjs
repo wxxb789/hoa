@@ -123,8 +123,16 @@ export function apply(ctx, config = {}) {
   const objectModels = new WeakMap();
   const scopeCwds = new Map();
   const loopBreaker = createEditLoopBreaker();
-  /** @type {Set<string>} */
-  const preBlockedCallIds = new Set();
+  /**
+   * Per-execution and per-agent scoped dedup for `tools/pre-execute` deny -> `tools/result`
+   * callbacks so concurrent DSH agents sharing identical provider `callId`s never collide.
+   */
+  /** @type {WeakSet<object>} */
+  const preBlockedExecs = new WeakSet();
+  /** @type {WeakMap<object, Set<string>>} */
+  const preBlockedAgentCalls = new WeakMap();
+  /** @type {Map<string, Set<string>>} */
+  const preBlockedScopeCalls = new Map();
 
   emitDebugLog("dsh", "loaded");
 
@@ -265,6 +273,93 @@ export function apply(ctx, config = {}) {
       : undefined;
   }
 
+  /**
+   * Extract a provider call identifier if present on a DSH tool execution payload.
+   *
+   * @param {any} exec
+   * @returns {string | undefined}
+   */
+  function extractCallId(exec) {
+    if (typeof exec?.callId === "string" && exec.callId.length > 0) return exec.callId;
+    if (typeof exec?.id === "string" && exec.id.length > 0) return exec.id;
+    if (typeof exec?.token === "string" && exec.token.length > 0) return exec.token;
+    return undefined;
+  }
+
+  /**
+   * Record that `exec` was denied in `tools/pre-execute`, scoped strictly to this execution
+   * object and agent/scope identity so concurrent DSH agents cannot collide on `callId`.
+   *
+   * @param {any} exec
+   * @param {string} sessionKey
+   */
+  function markPreBlocked(exec, sessionKey) {
+    if (exec && typeof exec === "object") {
+      preBlockedExecs.add(exec);
+    }
+    const callId = extractCallId(exec);
+    if (!callId) return;
+    if (exec?.agent && typeof exec.agent === "object") {
+      let set = preBlockedAgentCalls.get(exec.agent);
+      if (!set) {
+        set = new Set();
+        preBlockedAgentCalls.set(exec.agent, set);
+      }
+      if (set.size >= MAX_TRACKED_SCOPES) {
+        const oldest = set.values().next().value;
+        if (oldest !== undefined) set.delete(oldest);
+      }
+      set.add(callId);
+      return;
+    }
+    let set = preBlockedScopeCalls.get(sessionKey);
+    if (!set) {
+      if (preBlockedScopeCalls.size >= MAX_TRACKED_SCOPES) {
+        const oldestScope = preBlockedScopeCalls.keys().next().value;
+        if (oldestScope !== undefined) preBlockedScopeCalls.delete(oldestScope);
+      }
+      set = new Set();
+      preBlockedScopeCalls.set(sessionKey, set);
+    }
+    if (set.size >= MAX_TRACKED_SCOPES) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+    set.add(callId);
+  }
+
+  /**
+   * Consume the pre-blocked marker for `exec` if and only if this exact execution or this
+   * agent/scope's `callId` was previously denied in `tools/pre-execute`.
+   *
+   * @param {any} exec
+   * @param {string} sessionKey
+   * @returns {boolean}
+   */
+  function consumePreBlocked(exec, sessionKey) {
+    let matched = false;
+    if (exec && typeof exec === "object" && preBlockedExecs.has(exec)) {
+      preBlockedExecs.delete(exec);
+      matched = true;
+    }
+    const callId = extractCallId(exec);
+    if (callId) {
+      if (exec?.agent && typeof exec.agent === "object") {
+        const set = preBlockedAgentCalls.get(exec.agent);
+        if (set && set.delete(callId)) {
+          matched = true;
+        }
+      } else {
+        const set = preBlockedScopeCalls.get(sessionKey);
+        if (set && set.delete(callId)) {
+          if (set.size === 0) preBlockedScopeCalls.delete(sessionKey);
+          matched = true;
+        }
+      }
+    }
+    return matched;
+  }
+
   ctx.on("system-prompt/assemble", async (assembly, context, next) => {
     const assembled = typeof next === "function" ? await next() : assembly;
     const model = extractAssemblyModel(assembled, context, config);
@@ -330,28 +425,10 @@ export function apply(ctx, config = {}) {
     const cwd = resolveExecCwd(exec);
     const toolName = exec?.name ?? "";
     const toolArgs = exec?.arguments;
-    const callKey =
-      typeof exec?.callId === "string"
-        ? exec.callId
-        : typeof exec?.id === "string"
-          ? exec.id
-          : typeof exec?.token === "string"
-            ? exec.token
-            : undefined;
-
-    function markPreBlocked() {
-      if (callKey) {
-        if (preBlockedCallIds.size >= MAX_TRACKED_SCOPES) {
-          const oldest = preBlockedCallIds.values().next().value;
-          if (oldest !== undefined) preBlockedCallIds.delete(oldest);
-        }
-        preBlockedCallIds.add(callKey);
-      }
-    }
 
     const loopVerdict = loopBreaker.beforeToolCall(sessionKey, toolName, toolArgs, cwd);
     if (loopVerdict.action === "block") {
-      markPreBlocked();
+      markPreBlocked(exec, sessionKey);
       emitDebugLog("dsh", "tool_blocked", {
         ruleId: loopVerdict.ruleId,
         tool: toolName,
@@ -362,7 +439,7 @@ export function apply(ctx, config = {}) {
     const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd);
     if (wtVerdict.action === "block") {
       loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
-      markPreBlocked();
+      markPreBlocked(exec, sessionKey);
       emitDebugLog("dsh", "tool_blocked", {
         ruleId: wtVerdict.ruleId,
         tool: toolName,
@@ -372,7 +449,7 @@ export function apply(ctx, config = {}) {
 
     const verdict = inspectToolCall(toolName, toolArgs);
     if (verdict.action === "block") {
-      markPreBlocked();
+      markPreBlocked(exec, sessionKey);
       emitDebugLog("dsh", "tool_blocked", {
         ruleId: verdict.ruleId,
         tool: toolName,
@@ -384,23 +461,14 @@ export function apply(ctx, config = {}) {
   });
 
   ctx.on("tools/result", (exec, result) => {
-    const callKey =
-      typeof exec?.callId === "string"
-        ? exec.callId
-        : typeof exec?.id === "string"
-          ? exec.id
-          : typeof exec?.token === "string"
-            ? exec.token
-            : undefined;
-    if (callKey && preBlockedCallIds.has(callKey)) {
-      preBlockedCallIds.delete(callKey);
+    const sessionKey = resolveScopeKey(exec);
+    if (consumePreBlocked(exec, sessionKey)) {
       return;
     }
     const model = resolveScopedModel(exec);
     if (!model) return;
     const profile = resolveModelProfile(model.modelId, model.providerId);
     if (!profile || profile.shellGuard === false) return;
-    const sessionKey = resolveScopeKey(exec);
     const cwd = resolveExecCwd(exec);
     const failed = result?.isError === true || Boolean(result?.error);
     loopBreaker.recordOutcome(sessionKey, exec?.name ?? "", exec?.arguments, failed, cwd);

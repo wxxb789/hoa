@@ -154,6 +154,8 @@ def test_hermes_register_gating_and_hooks(
     assert "pre_api_request" in ctx.hooks
     assert "pre_tool_call" in ctx.hooks
     assert "post_tool_call" in ctx.hooks
+    # Do NOT register on_session_end (which fires per-turn in Hermes, not per-session end).
+    assert "on_session_end" not in ctx.hooks
 
     # Non-DSv4.1F session: zero context injection, zero message mutation, zero tool blocks.
     other_msgs = [{"role": "user", "content": "Hello"}]
@@ -177,28 +179,15 @@ def test_hermes_register_gating_and_hooks(
         is None
     )
 
-    # DSv4.1F session (default): ephemeral user-turn suffix injected via Hermes's real
-    # pre_llm_call {"context": ...} channel; pre_api_request is observer-only (returns None).
-    expected_suffix = HERMES_PLUGIN.get_user_turn_suffix()
+    # DSv4.1F session (default): pre_llm_call MUST NOT emit {"context": ...} steering by default
+    # because native Hermes persists pre_llm_call context as a replay sidecar across later turns
+    # and SOTA fallbacks. pre_api_request is observer-only (returns None).
     default_llm_res = ctx.hooks["pre_llm_call"](
         session_id="s-ds",
         model="opendesign/deepseek-v4.1-flash-1214:high",
         cwd=str(tmp_path),
     )
-    assert default_llm_res is not None
-    assert set(default_llm_res.keys()) == {"context"}
-    assert default_llm_res["context"] == expected_suffix
-
-    # Idempotent when context already contains the suffix.
-    assert (
-        ctx.hooks["pre_llm_call"](
-            session_id="s-ds",
-            model="opendesign/deepseek-v4.1-flash-1214:high",
-            context=default_llm_res["context"],
-            cwd=str(tmp_path),
-        )
-        is None
-    )
+    assert default_llm_res is None
 
     # pre_api_request is observer-only (never returns dead messages/request dicts).
     assert (
@@ -213,19 +202,7 @@ def test_hermes_register_gating_and_hooks(
         is None
     )
 
-    # HOA_DSV41F_STEER=off suppresses suffix injection.
-    monkeypatch.setenv("HOA_DSV41F_STEER", "off")
-    assert (
-        ctx.hooks["pre_llm_call"](
-            session_id="s-ds",
-            model="opendesign/deepseek-v4.1-flash-1214:high",
-            cwd=str(tmp_path),
-        )
-        is None
-    )
-    monkeypatch.delenv("HOA_DSV41F_STEER", raising=False)
-
-    # Opt-in legacy system context via HOA_DSV41F_SYSTEM_PROMPT=on combines addon + suffix.
+    # Opt-in host-level context via HOA_DSV41F_SYSTEM_PROMPT=on returns only the system addon.
     monkeypatch.setenv("HOA_DSV41F_SYSTEM_PROMPT", "on")
     expected_addon = HERMES_PLUGIN.build_prompt_addon(tmp_path)
     prompt_res = ctx.hooks["pre_llm_call"](
@@ -235,9 +212,9 @@ def test_hermes_register_gating_and_hooks(
     )
     assert prompt_res is not None
     assert set(prompt_res.keys()) == {"context"}
-    assert prompt_res["context"] == f"{expected_addon}\n\n{expected_suffix}"
+    assert prompt_res["context"] == expected_addon
 
-    # Idempotent when context already contains both addon and suffix.
+    # Idempotent when context already contains the addon.
     assert (
         ctx.hooks["pre_llm_call"](
             session_id="s-ds",
@@ -249,7 +226,7 @@ def test_hermes_register_gating_and_hooks(
     )
     monkeypatch.delenv("HOA_DSV41F_SYSTEM_PROMPT", raising=False)
 
-    # Bidirectional model switching: Flash -> SOTA disables steering & guards, SOTA -> Flash re-arms.
+    # Bidirectional model switching: Flash -> SOTA disables guards, SOTA -> Flash re-arms guards.
     assert (
         ctx.hooks["pre_llm_call"](
             session_id="s-ds",
@@ -266,12 +243,14 @@ def test_hermes_register_gating_and_hooks(
         )
         is None
     )
-    re_armed = ctx.hooks["pre_llm_call"](
-        session_id="s-ds",
-        model="opendesign/deepseek-v4.1-flash:high",
-        cwd=str(tmp_path),
+    assert (
+        ctx.hooks["pre_llm_call"](
+            session_id="s-ds",
+            model="opendesign/deepseek-v4.1-flash:high",
+            cwd=str(tmp_path),
+        )
+        is None
     )
-    assert re_armed == {"context": expected_suffix}
 
     block_res = ctx.hooks["pre_tool_call"](
         session_id="s-ds",
@@ -281,6 +260,9 @@ def test_hermes_register_gating_and_hooks(
     assert block_res is not None
     assert block_res["block"] is True
     assert block_res["rule_id"] == "L34"
+    # Native Hermes plugins.py requires "message" for pre_tool_call blocks to take effect.
+    assert isinstance(block_res["message"], str) and len(block_res["message"]) > 10
+    assert block_res["message"] == block_res["reason"]
 
     # Safe single-quoted CLI argument is allowed.
     assert (
@@ -319,6 +301,7 @@ def test_hermes_pre_api_request_tracks_model_only_without_unsupported_fields() -
     assert block_res is not None
     assert block_res["block"] is True
     assert block_res["rule_id"] == "L27"
+    assert block_res["message"] == block_res["reason"]
 
 
 def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) -> None:
@@ -351,19 +334,54 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
 
     ctx = FakeHermesContext()
     HERMES_PLUGIN.register(ctx)
+    # Unknown cwd: WT1 must NOT falsely block a relative path when session/tool cwd is absent.
+    ctx.hooks["pre_api_request"](
+        {"session_id": "s-no-cwd", "model": "opendesign/deepseek-v4.1-flash:high"}
+    )
+    assert (
+        ctx.hooks["pre_tool_call"](
+            session_id="s-no-cwd",
+            tool_name="edit",
+            tool_args={"path": "src/main.py"},
+        )
+        is None
+    )
+
     ctx.hooks["pre_api_request"](
         {"session_id": "s-wt", "model": "opendesign/deepseek-v4.1-flash:high", "cwd": str(wt_dir)}
     )
 
-    wt_block = ctx.hooks["pre_tool_call"](
-        session_id="s-wt",
-        tool_name="edit",
-        tool_args={"path": "src/main.py"},
+    # Two WT1 blocks followed by native Hermes post_tool_call(status="blocked") must count
+    # as 2 strikes total (NOT 4 via double-counting), so an absolute edit on attempt 3 succeeds.
+    for i in range(2):
+        wt_block = ctx.hooks["pre_tool_call"](
+            session_id="s-wt",
+            call_id=f"wt-{i}",
+            tool_name="edit",
+            tool_args={"path": "src/main.py"},
+        )
+        assert wt_block is not None
+        assert wt_block["block"] is True
+        assert wt_block["rule_id"] == "WT1"
+        assert wt_block["message"] == wt_block["reason"]
+        assert str((wt_dir / "src/main.py").resolve()) in wt_block["message"]
+        # Native Hermes emits post_tool_call with status="blocked" (both with and without call_id).
+        ctx.hooks["post_tool_call"](
+            session_id="s-wt",
+            call_id=f"wt-{i}" if i == 0 else None,
+            tool_name="edit",
+            tool_args={"path": "src/main.py"},
+            status="blocked",
+        )
+    abs_main = str((wt_dir / "src/main.py").resolve())
+    assert (
+        ctx.hooks["pre_tool_call"](
+            session_id="s-wt",
+            tool_name="edit",
+            tool_args={"path": abs_main},
+        )
+        is None
     )
-    assert wt_block is not None
-    assert wt_block["block"] is True
-    assert wt_block["rule_id"] == "WT1"
-    assert str((wt_dir / "src/main.py").resolve()) in wt_block["reason"]
 
     abs_target = str((wt_dir / "src/other.py").resolve())
     # Verify post_tool_call detects status="error", result={"success": False}, and is_error=True.
@@ -396,6 +414,7 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
     assert loop_block is not None
     assert loop_block["block"] is True
     assert loop_block["rule_id"] == "LP1"
+    assert loop_block["message"] == loop_block["reason"]
 
     # Reading the file with OMP :50-100:raw selector clears the streak.
     assert (
@@ -411,17 +430,6 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
             session_id="s-wt",
             tool_name="edit",
             tool_args={"path": abs_target},
-        )
-        is None
-    )
-
-    # on_session_end cleans up tracked session state.
-    ctx.hooks["on_session_end"](session_id="s-wt")
-    assert (
-        ctx.hooks["pre_tool_call"](
-            session_id="s-wt",
-            tool_name="terminal",
-            tool_args={"command": "echo hi > a.py"},
         )
         is None
     )

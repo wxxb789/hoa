@@ -108,11 +108,17 @@ def _parse_model_reference(
     tag_suffixes: frozenset[str] | set[str],
     effort_suffixes: frozenset[str] | set[str] = DEFAULT_EFFORT_SUFFIXES,
     effort_delimiters: Sequence[str] = DEFAULT_EFFORT_DELIMITERS,
-) -> tuple[str, str, str]:
-    """Split a lowercased model string into (slash_prefix, colon_prefix, candidate)."""
+) -> tuple[str, str]:
+    """Split a lowercased model string into (slash_prefix, candidate).
+
+    Provider prefixes are delimited strictly by `/`. On `:` and `#`, ONLY known trailing
+    route tag suffixes and known trailing effort suffixes are stripped from the right-hand
+    side; left-hand model names before `:` (e.g. `llama3:deepseek-v4.1-flash`) are NEVER
+    discarded.
+    """
     trimmed = _strip_ascii(raw_model_id).lower()
     if not trimmed:
-        return "", "", ""
+        return "", ""
 
     slash_parts = [part for part in trimmed.split("/") if part]
     slash_prefix = "/".join(slash_parts[:-1]) if len(slash_parts) > 1 else ""
@@ -120,12 +126,9 @@ def _parse_model_reference(
     tail = _strip_hash_effort_suffixes(raw_tail, effort_suffixes, effort_delimiters)
 
     if ":" not in tail:
-        return slash_prefix, "", tail
+        return slash_prefix, tail
 
-    colon_parts = [part for part in tail.split(":") if part]
-    if not colon_parts:
-        return slash_prefix, "", ""
-
+    colon_parts = tail.split(":")
     allow_colon_effort = ":" in effort_delimiters
     while len(colon_parts) > 1:
         last = _strip_hash_effort_suffixes(colon_parts[-1], effort_suffixes, effort_delimiters)
@@ -134,9 +137,10 @@ def _parse_model_reference(
             continue
         break
 
-    candidate = _strip_hash_effort_suffixes(colon_parts[-1], effort_suffixes, effort_delimiters)
-    colon_prefix = ":".join(colon_parts[:-1]) if len(colon_parts) > 1 else ""
-    return slash_prefix, colon_prefix, candidate
+    candidate = _strip_hash_effort_suffixes(
+        ":".join(colon_parts), effort_suffixes, effort_delimiters
+    )
+    return slash_prefix, candidate
 
 
 def normalize_model_candidate(
@@ -145,7 +149,7 @@ def normalize_model_candidate(
     effort_suffixes: set[str] | frozenset[str] = DEFAULT_EFFORT_SUFFIXES,
 ) -> str:
     """Normalize a model ID by stripping provider prefixes, route tags, and effort suffixes."""
-    return _parse_model_reference(raw_model_id, tag_suffixes, effort_suffixes)[2]
+    return _parse_model_reference(raw_model_id, tag_suffixes, effort_suffixes)[1]
 
 
 def _tokenize_model_id(value: str) -> list[str]:
@@ -281,7 +285,7 @@ def resolve_model_profile(
     effort_suffixes = frozenset(model_spec.get("effortSuffixes", DEFAULT_EFFORT_SUFFIXES))
     effort_delimiters = tuple(model_spec.get("effortDelimiters", DEFAULT_EFFORT_DELIMITERS))
 
-    slash_prefix, colon_prefix, candidate = _parse_model_reference(
+    slash_prefix, candidate = _parse_model_reference(
         raw_lower,
         tag_suffixes,
         effort_suffixes,
@@ -299,7 +303,7 @@ def resolve_model_profile(
     if isinstance(extra_raw, str) and _strip_ascii(extra_raw):
         split_valid, split_base, _ = _split_upstream_tag(candidate)
         base_candidate_extra = split_base if split_valid else candidate
-        effective_provider = provider_lower or slash_prefix or colon_prefix
+        effective_provider = provider_lower or slash_prefix
         combined_base = (
             f"{effective_provider}/{base_candidate_extra}"
             if effective_provider
@@ -309,12 +313,12 @@ def resolve_model_profile(
         for pattern in (
             _strip_ascii(p).lower() for p in extra_raw.split(",") if _strip_ascii(p)
         ):
-            p_slash, p_colon, p_cand = _parse_model_reference(
+            p_slash, p_cand = _parse_model_reference(
                 pattern, tag_suffixes, effort_suffixes, effort_delimiters
             )
             p_valid, p_base_split, _ = _split_upstream_tag(p_cand)
             p_base = p_base_split if p_valid else p_cand
-            p_provider = p_slash or p_colon
+            p_provider = p_slash
             if (
                 pattern in (raw_lower, combined_raw, candidate, base_candidate_extra, combined_base)
                 or (
@@ -374,7 +378,6 @@ def resolve_model_profile(
         has_scoped_provider = bool(provider_token_lower) and (
             _contains_boundary_token(provider_lower, provider_token_lower)
             or _contains_boundary_token(slash_prefix, provider_token_lower)
-            or _contains_boundary_token(colon_prefix, provider_token_lower)
         )
 
         if has_scoped_provider and (

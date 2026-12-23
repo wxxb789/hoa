@@ -188,14 +188,20 @@ function stripHashEffortSuffixes(segment, effortSuffixes, effortDelimiters) {
  */
 
 /**
- * Split a lowercased model string into slash prefix, colon prefix, and normalized candidate.
- * Strips trailing route tag suffixes (`:free`, `:nitro`, ...) and effort suffixes (`:high`, `#max`, ...).
+ * Split a lowercased model string into slash provider prefix and normalized candidate.
+ *
+ * Provider prefixes are delimited strictly by `/` (e.g. `opendesign/deepseek-v4.1-flash:high`).
+ * On `:` and `#`, ONLY known trailing route tag suffixes (`:free`, `:latest`, `:nitro`, ...)
+ * and known trailing effort suffixes (`:low`, `:medium`, `:high`, `:xhigh`, `:max`, `:off`,
+ * `:none`, `#high`, ...) are stripped from the RIGHT-hand side. The left-hand model name before
+ * `:` is NEVER discarded, so Ollama-style `model:tag` identifiers like `llama3:deepseek-v4.1-flash`
+ * or `ollama/llama3:deepseek-v4.1-flash` stay intact and are strictly rejected.
  *
  * @param {string} rawModelId
  * @param {Set<string>} tagSuffixes
  * @param {Set<string>} [effortSuffixes]
  * @param {string[]} [effortDelimiters]
- * @returns {{ slashPrefix: string, colonPrefix: string, candidate: string }}
+ * @returns {{ slashPrefix: string, candidate: string }}
  */
 function parseModelReference(
   rawModelId,
@@ -205,7 +211,7 @@ function parseModelReference(
 ) {
   const trimmed = trimAscii(rawModelId).toLowerCase();
   if (!trimmed) {
-    return { slashPrefix: "", colonPrefix: "", candidate: "" };
+    return { slashPrefix: "", candidate: "" };
   }
 
   const slashParts = trimmed.split("/").filter((part) => part.length > 0);
@@ -214,14 +220,12 @@ function parseModelReference(
   const tail = stripHashEffortSuffixes(rawTail, effortSuffixes, effortDelimiters);
 
   if (!tail.includes(":")) {
-    return { slashPrefix, colonPrefix: "", candidate: tail };
+    return { slashPrefix, candidate: tail };
   }
 
-  const colonParts = tail.split(":").filter((part) => part.length > 0);
-  if (colonParts.length === 0) {
-    return { slashPrefix, colonPrefix: "", candidate: "" };
-  }
-
+  // Preserve exact segments (do not filter empty segments, so malformed `:deepseek-v4.1-flash`
+  // or `deepseek-v4.1-flash:` is rejected rather than silently stripped).
+  const colonParts = tail.split(":");
   const allowColonEffort = effortDelimiters.includes(":");
   while (colonParts.length > 1) {
     const lastRaw = colonParts[colonParts.length - 1];
@@ -234,12 +238,11 @@ function parseModelReference(
   }
 
   const candidate = stripHashEffortSuffixes(
-    colonParts[colonParts.length - 1],
+    colonParts.join(":"),
     effortSuffixes,
     effortDelimiters,
   );
-  const colonPrefix = colonParts.length > 1 ? colonParts.slice(0, -1).join(":") : "";
-  return { slashPrefix, colonPrefix, candidate };
+  return { slashPrefix, candidate };
 }
 
 /**
@@ -463,7 +466,7 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
     ? modelSpec.effortDelimiters
     : DEFAULT_EFFORT_DELIMITERS;
 
-  const { slashPrefix, colonPrefix, candidate } = parseModelReference(
+  const { slashPrefix, candidate } = parseModelReference(
     rawLower,
     tagSuffixes,
     effortSuffixes,
@@ -481,7 +484,7 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
   if (typeof extraRaw === "string" && trimAscii(extraRaw).length > 0) {
     const splitCandidate = splitUpstreamTag(candidate);
     const baseCandidate = splitCandidate.valid ? splitCandidate.base : candidate;
-    const effectiveProvider = providerLower || slashPrefix || colonPrefix;
+    const effectiveProvider = providerLower || slashPrefix;
     const combinedBase = effectiveProvider ? `${effectiveProvider}/${baseCandidate}` : baseCandidate;
     const combinedRaw = providerLower ? `${providerLower}/${rawLower}` : rawLower;
     const extras = extraRaw
@@ -497,7 +500,7 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
       );
       const patternSplit = splitUpstreamTag(parsedPattern.candidate);
       const patternBase = patternSplit.valid ? patternSplit.base : parsedPattern.candidate;
-      const patternProvider = parsedPattern.slashPrefix || parsedPattern.colonPrefix;
+      const patternProvider = parsedPattern.slashPrefix;
       if (
         pattern === rawLower ||
         pattern === combinedRaw ||
@@ -559,8 +562,7 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
     const hasScopedProvider =
       providerToken.length > 0 &&
       (containsBoundaryToken(providerLower, providerToken) ||
-        containsBoundaryToken(slashPrefix, providerToken) ||
-        containsBoundaryToken(colonPrefix, providerToken));
+        containsBoundaryToken(slashPrefix, providerToken));
 
     if (
       hasScopedProvider &&

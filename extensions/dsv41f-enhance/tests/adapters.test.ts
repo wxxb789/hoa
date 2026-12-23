@@ -393,7 +393,7 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
     });
   });
 
-  test("V1 tool.execute.after gates on allowlisted model and detects OpenCode edit error strings for LP1", async () => {
+  test("V1 tool.execute.after gates on allowlisted model, ignores free-form 'error:' output text, uses structured errors only, and bounds inFlightCalls", async () => {
     const hooks = await openCodePlugin({ directory: PKG_ROOT });
     // Non-allowlisted session: tool.execute.after must NOT accumulate LP1 strikes.
     await hooks["experimental.chat.system.transform"](
@@ -403,7 +403,7 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
     for (let i = 0; i < 4; i += 1) {
       await hooks["tool.execute.after"](
         { tool: "edit", sessionID: "s-sota", callID: `sota-${i}`, args: { filePath: "/abs/x.ts" } },
-        { title: "edit", output: "Error: oldString not found in content", metadata: {} },
+        { title: "edit", isError: true, error: "edit failed", metadata: {} },
       );
     }
     // Switching that session to Flash starts clean (0 strikes leaked from SOTA turns).
@@ -415,7 +415,35 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
       ),
     ).resolves.toBeUndefined();
 
-    // Allowlisted session: 3 real OpenCode edit error outputs trip LP1; read clears it.
+    // Successful edit whose diff/LSP output contains "error:" MUST NOT false-positive as an error;
+    // in fact it counts as a successful edit and resets any prior LP1 strikes.
+    for (let i = 0; i < 4; i += 1) {
+      await hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "s-sota", callID: `ok-${i}` },
+        { args: { filePath: "/abs/diff.ts" } },
+      );
+      await hooks["tool.execute.after"](
+        { tool: "edit", sessionID: "s-sota", callID: `ok-${i}` },
+        {
+          title: "edit",
+          output: "+ console.log('Error: expected validation message')\nLSP diagnostics: 0 error: ok",
+          metadata: {},
+        },
+      );
+    }
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "s-sota", callID: "ok-4" },
+        { args: { filePath: "/abs/diff.ts" } },
+      ),
+    ).resolves.toBeUndefined();
+
+    // Structured errors (`isError: true` / `metadata.error` / `status: "error"`) trip LP1 after 3 strikes.
+    const structuredErrors = [
+      { isError: true },
+      { metadata: { error: "patch rejected" } },
+      { status: "error" },
+    ];
     for (let i = 0; i < 3; i += 1) {
       await hooks["tool.execute.before"](
         { tool: "edit", sessionID: "s-sota", callID: `c-${i}` },
@@ -423,7 +451,7 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
       );
       await hooks["tool.execute.after"](
         { tool: "edit", sessionID: "s-sota", callID: `c-${i}` },
-        { title: "edit", output: "oldString not found in content", metadata: {} },
+        structuredErrors[i],
       );
     }
     await expect(
@@ -432,6 +460,19 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
         { args: { filePath: "/abs/y.ts" } },
       ),
     ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
+
+    // Thrown V1 tool calls (which skip tool.execute.after) are bounded/evicted on cap & idle.
+    for (let i = 0; i < 600; i += 1) {
+      await hooks["tool.execute.before"](
+        { tool: "bash", sessionID: "s-sota", callID: `leak-${i}` },
+        { args: { command: "pytest" } },
+      );
+    }
+    await markV1Idle(hooks, "s-sota");
+    // Stale evicted callID without sessionID/args must not crash or leak state into after.
+    await expect(
+      hooks["tool.execute.after"]({ tool: "bash", callID: "leak-0" }, { output: "ok" }),
+    ).resolves.toBeUndefined();
   });
 
   test("never evicts active or in-flight sessions when >256 other sessions pass through, and prunes idle ones", async () => {
@@ -556,7 +597,16 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
 describe("adapter contract: opencode (V2 native plugin)", () => {
   function createFakeV2Host(options?: {
     directory?: string;
-    sessionRecords?: Record<string, { id: string; model?: { id: string; providerID: string } }>;
+    sessionRecords?: Record<
+      string,
+      {
+        id: string;
+        model?: { id: string; providerID: string };
+        directory?: string;
+        worktree?: string;
+        location?: { directory?: string; worktree?: string };
+      }
+    >;
   }) {
     const sessionHooks = new Map<string, (input: OpenCodeV2ContextHookInput) => void | Promise<void>>();
     const toolHooks = new Map<
@@ -776,8 +826,19 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
   });
 
   test("V2 wires tool.hook(execute.after) for LP1, enforces WT1 with session cwd, and clears LP1 on session.deleted", async () => {
-    await withRealGitWorktreeFixtureAsync(async ({ worktreeDir }) => {
-      const host = createFakeV2Host({ directory: worktreeDir });
+    await withRealGitWorktreeFixtureAsync(async ({ mainDir, worktreeDir }) => {
+      // Host base directory is mainDir (not a linked worktree), while ses-lp1 lives in worktreeDir
+      // (proving V2 resolves per-session cwd via ctx.session.get even when model is already tracked!).
+      const host = createFakeV2Host({
+        directory: mainDir,
+        sessionRecords: {
+          "ses-lp1": {
+            id: "ses-lp1",
+            model: DS_HIGH_MODEL,
+            location: { directory: worktreeDir },
+          },
+        },
+      });
       const dispose = await openCodeDefaultPlugin.setup(host.ctx);
       const contextHook = host.sessionHooks.get("context")!;
       const beforeHook = host.toolHooks.get("execute.before")!;
@@ -785,13 +846,15 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       expect(afterHook).toBeDefined();
 
       try {
+        // Model is already tracked via contextHook (no tracker miss), yet ses-lp1 cwd is resolved
+        // from ctx.session.get (worktreeDir), NOT plugin host base directory (mainDir).
         await contextHook({ sessionID: "ses-lp1", model: DS_HIGH_MODEL, messages: [] });
         // WT1 blocks relative path in linked worktree.
         await expect(
           beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: "w1", input: { path: "rel.ts" } }),
         ).rejects.toThrow(/\[dsv41f-enhance:WT1\]/);
 
-        // 3 consecutive failed absolute-path edits via execute.after trip LP1.
+        // 3 consecutive structured-error edits via execute.after trip LP1.
         const absFile = `${worktreeDir}/target.ts`;
         for (let i = 0; i < 3; i += 1) {
           await beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: `e-${i}`, input: { path: absFile } });
@@ -799,7 +862,8 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
             tool: "edit",
             sessionID: "ses-lp1",
             callID: `e-${i}`,
-            output: "oldString not found",
+            isError: true,
+            error: "oldString not found",
           });
         }
         await expect(
@@ -1137,6 +1201,45 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
         async () => ({ kind: "allow" }),
       );
       expect(thirdAbs).toEqual({ kind: "allow" });
+
+      // Concurrent DSH agents sharing identical provider `callId` ("call-shared-1"):
+      // Agent A's pre-blocked call must NOT suppress Agent B's real failed edit outcome!
+      const agentA = {
+        id: "agent-concurrent-a",
+        options: { provider: "deepseek", model: "deepseek-v4.1-flash:high" },
+        session: { header: { cwd: worktreeDir } },
+      };
+      const agentB = {
+        id: "agent-concurrent-b",
+        options: { provider: "deepseek", model: "deepseek-v4.1-flash:high" },
+        session: { header: { cwd: worktreeDir } },
+      };
+      const absShared = `${worktreeDir}/shared.ts`;
+      for (let i = 0; i < 3; i += 1) {
+        const sharedId = `call-shared-${i}`;
+        // Agent A gets pre-blocked by WT1 on `sharedId`.
+        const deniedA = await preExec(
+          { callId: sharedId, name: "edit", arguments: { path: "rel.ts" }, agent: agentA },
+          async () => ({ kind: "allow" }),
+        );
+        expect(deniedA.kind).toBe("deny");
+        // Agent B runs an allowed absolute edit with the SAME provider `callId`, which fails at runtime.
+        const callB = {
+          callId: sharedId,
+          name: "edit",
+          arguments: { path: absShared },
+          agent: agentB,
+        };
+        expect(await preExec(callB, async () => ({ kind: "allow" }))).toEqual({ kind: "allow" });
+        onResult(callB, { isError: true, error: { message: "patch mismatch" } });
+      }
+      // Agent B accumulated all 3 real failures (none swallowed by Agent A's pre-blocked callId) -> LP1 trips.
+      const lp1B = await preExec(
+        { callId: "call-shared-3", name: "edit", arguments: { path: absShared }, agent: agentB },
+        async () => ({ kind: "allow" }),
+      );
+      expect(lp1B.kind).toBe("deny");
+      expect(lp1B.reason).toContain("3 consecutive");
     });
   });
 });

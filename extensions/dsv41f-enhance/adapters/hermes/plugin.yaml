@@ -3,13 +3,12 @@ label: DSv4.1F Enhance
 kind: standalone
 version: 0.2.0
 description: >
-  Allowlist-gated ephemeral user-turn steering suffix, opt-in system prompt
-  guidance, and deterministic pre-tool shell guard for DeepSeek V4.1 Flash
-  sessions. Adds zero prompt tokens or tool overhead to unlisted models.
+  Allowlist-gated deterministic pre-tool runtime guards (L27/L28/L34/WT1/LP1)
+  and opt-in host-level context guidance for DeepSeek V4.1 Flash sessions.
+  Adds zero prompt tokens or tool overhead to unlisted models.
 author: hoa
 provides_hooks:
   - pre_llm_call
   - pre_api_request
   - pre_tool_call
   - post_tool_call
-  - on_session_end

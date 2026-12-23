@@ -1,8 +1,15 @@
 """Hermes plugin adapter for dsv41f-enhance.
 
-Registers allowlist-gated ephemeral user-turn suffix injection, optional legacy system-prompt
-enhancement (HOA_DSV41F_SYSTEM_PROMPT=on), and deterministic pre-tool shell guards while
-adding zero prompt tokens or tool overhead to unlisted models.
+Registers allowlist-gated deterministic pre-tool runtime guards (L27/L28/L34/WT1/LP1) and
+opt-in host-level context enhancement (HOA_DSV41F_SYSTEM_PROMPT=on) while adding zero prompt
+tokens or tool overhead to unlisted models.
+
+Ephemeral user-turn steering note:
+Native Hermes persists `pre_llm_call` `{"context": ...}` return values as replay sidecars /
+multimodal parts across subsequent turns and SOTA fallbacks, and treats `pre_api_request` as
+an observer-only hook. Until Hermes exposes a truly ephemeral non-persisted per-turn message
+projection hook, default per-turn steering is intentionally disabled (no-op) here so Flash
+steering never leaks into durable transcripts or SOTA fallback turns.
 """
 
 from __future__ import annotations
@@ -37,12 +44,12 @@ __version__ = "0.2.0"
 
 _DEFAULT_SESSION_KEY = "__default__"
 _MAX_TRACKED_SESSIONS = 256
+_MAX_BLOCKED_CALLS = 512
 _CANDIDATE_PROMPT_HOOKS = ("pre_llm_call",)
 _CANDIDATE_API_REQUEST_HOOKS = ("pre_api_request",)
 _CANDIDATE_TOOL_HOOKS = ("pre_tool_call",)
 _CANDIDATE_POST_TOOL_HOOKS = ("post_tool_call",)
-_CANDIDATE_SESSION_END_HOOKS = ("on_session_end",)
-_ERROR_STATUS_VALUES = frozenset({"error", "failed", "failure", "denied", "blocked"})
+_ERROR_STATUS_VALUES = frozenset({"error", "failed", "failure", "denied"})
 
 
 def _hook_fields(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -85,8 +92,28 @@ def _extract_cwd(fields: Mapping[str, Any]) -> str | None:
     for key in ("cwd", "working_dir", "workspace", "directory"):
         val = fields.get(key)
         if isinstance(val, str) and val.strip():
-            return val
+            return val.strip()
     return None
+
+
+def _extract_call_key(session_key: str, fields: Mapping[str, Any]) -> str | None:
+    for key in ("call_id", "callId", "tool_call_id", "toolCallId", "id"):
+        val = fields.get(key)
+        if isinstance(val, str) and val.strip():
+            return f"{session_key}:{val.strip()}"
+    return None
+
+
+def _is_blocked_status(fields: Mapping[str, Any]) -> bool:
+    status = fields.get("status")
+    if isinstance(status, str) and status.strip().lower() == "blocked":
+        return True
+    result = fields.get("result")
+    if isinstance(result, Mapping):
+        res_status = result.get("status")
+        if isinstance(res_status, str) and res_status.strip().lower() == "blocked":
+            return True
+    return False
 
 
 def _is_tool_call_error(fields: Mapping[str, Any]) -> bool:
@@ -145,8 +172,28 @@ def register(ctx: Any) -> None:
 
     session_models: dict[str, tuple[str | None, str | None]] = {}
     session_cwds: dict[str, str] = {}
+    pre_blocked_calls: dict[str, None] = {}
     loop_breaker = EditLoopBreaker()
     emit_debug_log("hermes", "loaded")
+
+    def _mark_pre_blocked(call_key: str | None) -> None:
+        if call_key is None:
+            return
+        if len(pre_blocked_calls) >= _MAX_BLOCKED_CALLS and call_key not in pre_blocked_calls:
+            oldest = next(iter(pre_blocked_calls))
+            pre_blocked_calls.pop(oldest, None)
+        pre_blocked_calls[call_key] = None
+
+    def _make_block_response(rule_id: str, reason: str) -> dict[str, Any]:
+        """Return native Hermes `pre_tool_call` block payload (`message` required by plugins.py)."""
+        return {
+            "block": True,
+            "allow": False,
+            "action": "block",
+            "rule_id": rule_id,
+            "message": reason,
+            "reason": reason,
+        }
 
     def _remember(session_key: str, model_pair: tuple[str | None, str | None]) -> None:
         if len(session_models) >= _MAX_TRACKED_SESSIONS and session_key not in session_models:
@@ -184,10 +231,12 @@ def register(ctx: Any) -> None:
         return session_models.get(_DEFAULT_SESSION_KEY, (None, None))
 
     def _on_pre_llm_call(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
-        """Inject ephemeral per-turn context via Hermes's real `pre_llm_call` return channel.
+        """Track active model/cwd and inject opt-in host-level context only when requested.
 
-        Hermes only consumes `{"context": str}` from `pre_llm_call` (it ignores returned
-        `messages`/`request` dicts and treats `pre_api_request` as an observer-only hook).
+        Default ephemeral per-turn steering is intentionally NOT emitted through `pre_llm_call`
+        `{"context": ...}` because native Hermes persists returned `context` as a replay sidecar
+        or multimodal part across later turns and SOTA fallbacks. Only the explicit opt-in
+        `HOA_DSV41F_SYSTEM_PROMPT=on` guidance uses `{"context": ...}`.
         """
         fields = _hook_fields(args, kwargs)
         session_key, _ = _session_key_from(fields)
@@ -199,41 +248,20 @@ def register(ctx: Any) -> None:
         if profile is None:
             return None
 
+        if not is_system_prompt_enabled(profile):
+            return None
+
         existing_context = fields.get("context")
         existing_prompt = fields.get("system_prompt")
-        chunks: list[str] = []
-
-        if is_system_prompt_enabled(profile):
-            addon = build_prompt_addon(cwd, profile=profile, cache=True)
-            if addon:
-                already_present = (
-                    isinstance(existing_context, str) and addon in existing_context
-                ) or (isinstance(existing_prompt, str) and addon in existing_prompt)
-                if not already_present:
-                    chunks.append(addon)
-
-        if is_user_turn_steer_enabled(profile):
-            suffix = get_user_turn_suffix(profile)
-            sentinel = get_user_turn_suffix_sentinel(profile)
-            if suffix:
-                already_steered = (
-                    isinstance(existing_context, str)
-                    and (suffix in existing_context or (sentinel and sentinel in existing_context))
-                ) or (
-                    isinstance(existing_prompt, str)
-                    and (suffix in existing_prompt or (sentinel and sentinel in existing_prompt))
-                )
-                if not already_steered:
-                    chunks.append(suffix)
-                    emit_debug_log(
-                        "hermes",
-                        "user_suffix_injected",
-                        {"hook": "pre_llm_call", "profile": profile.get("id"), "model": model_id},
-                    )
-
-        if not chunks:
+        addon = build_prompt_addon(cwd, profile=profile, cache=True)
+        if not addon:
             return None
-        return {"context": "\n\n".join(chunks)}
+        already_present = (
+            isinstance(existing_context, str) and addon in existing_context
+        ) or (isinstance(existing_prompt, str) and addon in existing_prompt)
+        if already_present:
+            return None
+        return {"context": addon}
 
     def _on_pre_api_request(*args: Any, **kwargs: Any) -> None:
         """Observer-only hook tracking active model and cwd per session."""
@@ -265,57 +293,54 @@ def register(ctx: Any) -> None:
             else fields.get("input")
         )
         cwd = _extract_cwd(fields) or session_cwds.get(session_key)
+        call_key = _extract_call_key(session_key, fields)
 
         loop_verdict = loop_breaker.before_tool_call(session_key, tool_name, tool_args, cwd)
         if loop_verdict["action"] == "block":
+            _mark_pre_blocked(call_key)
             emit_debug_log(
                 "hermes",
                 "tool_blocked",
                 {"ruleId": loop_verdict["ruleId"], "tool": tool_name},
             )
-            return {
-                "block": True,
-                "allow": False,
-                "action": "block",
-                "rule_id": loop_verdict["ruleId"],
-                "reason": loop_verdict["reason"],
-            }
+            return _make_block_response(loop_verdict["ruleId"], loop_verdict["reason"])
 
-        wt_verdict = inspect_worktree_relative_path(tool_name, tool_args, cwd)
-        if wt_verdict["action"] == "block":
-            loop_breaker.record_outcome(session_key, tool_name, tool_args, failed=True, cwd=cwd)
-            emit_debug_log(
-                "hermes",
-                "tool_blocked",
-                {"ruleId": wt_verdict["ruleId"], "tool": tool_name},
-            )
-            return {
-                "block": True,
-                "allow": False,
-                "action": "block",
-                "rule_id": wt_verdict["ruleId"],
-                "reason": wt_verdict["reason"],
-            }
+        if cwd is not None:
+            wt_verdict = inspect_worktree_relative_path(tool_name, tool_args, cwd)
+            if wt_verdict["action"] == "block":
+                loop_breaker.record_outcome(
+                    session_key, tool_name, tool_args, failed=True, cwd=cwd
+                )
+                _mark_pre_blocked(call_key)
+                emit_debug_log(
+                    "hermes",
+                    "tool_blocked",
+                    {"ruleId": wt_verdict["ruleId"], "tool": tool_name},
+                )
+                return _make_block_response(wt_verdict["ruleId"], wt_verdict["reason"])
 
         verdict = inspect_tool_call(tool_name, tool_args)
         if verdict["action"] == "block":
+            _mark_pre_blocked(call_key)
             emit_debug_log(
                 "hermes",
                 "tool_blocked",
                 {"ruleId": verdict["ruleId"], "tool": tool_name},
             )
-            return {
-                "block": True,
-                "allow": False,
-                "action": "block",
-                "rule_id": verdict["ruleId"],
-                "reason": verdict["reason"],
-            }
+            return _make_block_response(verdict["ruleId"], verdict["reason"])
         return None
 
     def _on_post_tool_call(*args: Any, **kwargs: Any) -> None:
         fields = _hook_fields(args, kwargs)
         session_key, _ = _session_key_from(fields)
+        call_key = _extract_call_key(session_key, fields)
+        if call_key is not None and call_key in pre_blocked_calls:
+            pre_blocked_calls.pop(call_key, None)
+            return None
+        # Native Hermes emits post_tool_call with status="blocked" after pre_tool_call blocks.
+        # Never double-count a pre_tool_call block as a second LP1 strike (even without call_id).
+        if _is_blocked_status(fields):
+            return None
         model_id, provider_id = _resolve_active_model(fields, remember=False)
         profile = resolve_model_profile(model_id, provider_id)
         if profile is None or profile.get("shellGuard") is False:
@@ -337,15 +362,6 @@ def register(ctx: Any) -> None:
         loop_breaker.record_outcome(session_key, tool_name, tool_args, failed=failed, cwd=cwd)
         return None
 
-    def _on_session_end(*args: Any, **kwargs: Any) -> None:
-        fields = _hook_fields(args, kwargs)
-        session_key, has_explicit = _session_key_from(fields)
-        if has_explicit:
-            session_models.pop(session_key, None)
-            session_cwds.pop(session_key, None)
-            loop_breaker.clear_session(session_key)
-        return None
-
     registered: list[str] = []
     for hook in _CANDIDATE_PROMPT_HOOKS:
         if _register_if_supported(ctx, hook, _on_pre_llm_call, supported_hooks):
@@ -358,9 +374,6 @@ def register(ctx: Any) -> None:
             registered.append(hook)
     for hook in _CANDIDATE_POST_TOOL_HOOKS:
         if _register_if_supported(ctx, hook, _on_post_tool_call, supported_hooks):
-            registered.append(hook)
-    for hook in _CANDIDATE_SESSION_END_HOOKS:
-        if _register_if_supported(ctx, hook, _on_session_end, supported_hooks):
             registered.append(hook)
 
     logger.info("dsv41f-enhance v%s armed (%s)", __version__, ", ".join(registered))
