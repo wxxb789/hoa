@@ -3719,14 +3719,15 @@ def test_apply_preserves_closed_fences_as_opaque_content(tmp_path, fence, at_eof
     )
 
 
-def test_claim_boundary_fenced_self_check_allows_section_edit():
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_claim_boundary_fenced_self_check_allows_section_edit(newline):
     skill = ROOT / "skills" / "research-writing" / "claim-boundary" / "SKILL.md"
-    original = skill.read_bytes().decode("utf-8")
+    original = skill.read_text(encoding="utf-8").replace("\n", newline)
     heading = "6. Self-check before delivering"
-    updated = skillfile.insert_block_in_section(
-        original, heading, "An additional self-check.", skill
-    )
-    assert updated.replace("\n\nAn additional self-check.", "", 1) == original
+    addition = "An additional self-check."
+    updated = skillfile.insert_block_in_section(original, heading, addition, skill)
+    before, after = updated.split(newline * 2 + addition, 1)
+    assert before + after == original
 
 
 @pytest.mark.parametrize("addition", ["List pending notes.", "- List pending notes."])
