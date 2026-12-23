@@ -8,7 +8,7 @@ description: >-
   refinement.
 disable-model-invocation: true
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "self-management,software-development"
   targets: "runtime-agnostic"
   summary: "mine local session history and memory stores for reusable guardrails and unknown unknowns using a decision model"

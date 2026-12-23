@@ -7,7 +7,7 @@ description: >-
   Not for pre-report perf sanity checks (benchmark-checklist), iterative tuning (ce-optimize), or
   release verification (release-verify).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "bind the candidate, measure serially, keep one report set, never let a comparator fake a latency"

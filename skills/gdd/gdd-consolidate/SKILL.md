@@ -7,7 +7,7 @@ description: >-
   bloat, compress tests with C1 proof, and reconcile Core Design. Not for single-PR cleanup
   (ce-simplify-code), single-module design (codebase-design), or read-only review (hoa-reckon).
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "evidence-triggered architectural deepening, anti-rot consolidation, and Core Design reconciliation when churn or duplication signals warrant"

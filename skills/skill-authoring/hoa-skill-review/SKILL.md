@@ -6,7 +6,7 @@ description: >-
   referenced files, trace actual downstream consumers, and separate proven findings from untested
   risks. Not for full skill-set audits (hoa-skill-audit).
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "review skill behavior and changes against consumer evidence without editing the target"

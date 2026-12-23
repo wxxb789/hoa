@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,11 +18,17 @@ import inventory  # noqa: E402
 
 
 def skill(root: Path, name: str, description: str = "Use when testing.", extra: str = "",
-          body: str = "", newline: str = "\n", dirname: str | None = None) -> Path:
+          body: str = "", newline: str = "\n", dirname: str | None = None,
+          dependencies: tuple[tuple[str, str], ...] | None = None) -> Path:
     directory = root / (dirname or name)
     directory.mkdir(parents=True)
     text = f"---\nname: {name}\ndescription: {description}\n{extra}---\n\n# {name}\n{body}"
     (directory / "SKILL.md").write_bytes(text.replace("\n", newline).encode("utf-8"))
+    if dependencies is not None:
+        rows = ", ".join(f'{{skill = {json.dumps(name)}, path = {json.dumps(path)}}}'
+                         for name, path in dependencies)
+        (directory / "skill-dependencies.toml").write_text(
+            f"dependencies = [ {rows} ]\n", encoding="utf-8")
     return directory
 
 
@@ -123,35 +130,87 @@ class InventoryTest(unittest.TestCase):
         self.assertIn("same-name-diverged", self.kinds(report, "alpha"))
         self.assertNotIn("same-name-diverged", self.kinds(report, "twin"))
 
-    def test_sibling_closure_flat(self):
+    def test_declared_closure_preserves_real_target_failures(self):
         root = self.tmp / "skills"
-        skill(root, "parent", body="Read ../child/SKILL.md (relative to this skill's directory) and follow it.\n"
-                                    "Also ../absent/SKILL.md and ../child/SKILL.md#anchor.\n")
-        skill(root, "child")
-        _, report, _ = self.run_cli("--root", str(root))
-        statuses = {l["ref"]: l["status"] for l in self.by_name(report, "parent")["sibling_links"]}
+        skill(root, "parent", dependencies=(("child", "SKILL.md"), ("absent", "SKILL.md")))
+        skill(root, "child", dependencies=())
+        code, report, _ = self.run_cli("--root", str(root))
+        self.assertEqual(code, 1)
+        statuses = {row["ref"]: row["status"] for row in self.by_name(report, "parent")["sibling_links"]}
         self.assertEqual(statuses, {"../child/SKILL.md": "ok", "../absent/SKILL.md": "missing"})
+        self.assertEqual(report["closure"]["status"], "blocked")
         self.assertIn("closure-missing", self.kinds(report, "parent"))
 
-    def test_nested_reference_back_link_is_intra_skill(self):
+    def test_mixed_managed_scope_reports_unrelated_unmanaged_package(self):
         root = self.tmp / "skills"
-        parent = skill(root, "parent", body="See [x](references/x.md).\n")
-        (parent / "references").mkdir()
-        (parent / "references" / "x.md").write_text("Back to ../SKILL.md.\n", encoding="utf-8")
-        _, report, _ = self.run_cli("--root", str(root))
-        self.assertEqual(self.by_name(report, "parent")["sibling_links"], [])
+        skill(root, "parent", dependencies=(("child", "SKILL.md"),),
+              body="<!-- Read ../absent/SKILL.md -->\nA literal `../example/SKILL.md`.\n")
+        skill(root, "child", dependencies=())
+        unmanaged = skill(root, "unmanaged")
+        code, report, _ = self.run_cli("--root", str(root))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["closure"]["scope"], "managed")
+        self.assertEqual(report["closure"]["status"], "partial")
+        self.assertEqual(report["closure"]["unverified_packages"], [str(unmanaged)])
+        code, report, _ = self.run_cli("--root", str(root), "--closure-scope", "full")
+        self.assertEqual(code, 1)
+        self.assertEqual(report["closure"]["status"], "blocked")
+        self.assertIn("closure-evidence-missing", self.kinds(report, "unmanaged"))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(inventory.main(["--root", str(root), "--format", "summary"]), 0)
+        self.assertIn(f"Unverified closure: {unmanaged}", output.getvalue().splitlines())
 
-    def test_nested_reference_sibling_is_relative_to_its_file(self):
+    def test_reachable_external_package_needs_evidence_and_an_empty_leaf_suffices(self):
         root = self.tmp / "skills"
-        parent = skill(root, "parent", body="See [x](references/x.md).\n")
-        (parent / "references").mkdir()
-        (parent / "references" / "x.md").write_text(
-            "Read [child](../../child/SKILL.md) and ../../absent/SKILL.md.\n", encoding="utf-8")
-        skill(root, "child")
-        _, report, _ = self.run_cli("--root", str(root))
-        statuses = {l["ref"]: (l["source"], l["status"]) for l in self.by_name(report, "parent")["sibling_links"]}
-        self.assertEqual(statuses, {"../../child/SKILL.md": ("references/x.md", "ok"),
-                                    "../../absent/SKILL.md": ("references/x.md", "missing")})
+        skill(root, "parent", dependencies=(("child", "references/policy.md"),))
+        child = skill(root, "child")
+        (child / "references").mkdir()
+        (child / "references" / "policy.md").write_text("Policy.\n", encoding="utf-8")
+        code, report, _ = self.run_cli("--root", str(root))
+        self.assertEqual(code, 1)
+        self.assertIn("closure-evidence-missing", self.kinds(report, "child"))
+        (child / "skill-dependencies.toml").write_text("dependencies = []\n", encoding="utf-8")
+        code, report, _ = self.run_cli("--root", str(root), "--closure-scope", "full")
+        self.assertEqual(code, 0)
+        self.assertEqual(report["closure"]["status"], "verified")
+        self.assertEqual(report["closure"]["unverified_packages"], [])
+
+    def test_malformed_declaration_and_cycle_block(self):
+        root = self.tmp / "skills"
+        skill(root, "a", dependencies=(("b", "SKILL.md"),))
+        skill(root, "b", dependencies=(("a", "SKILL.md"),))
+        bad = skill(root, "bad")
+        (bad / "skill-dependencies.toml").write_text('dependencies = "not an array"\n', encoding="utf-8")
+        code, report, _ = self.run_cli("--root", str(root))
+        self.assertEqual(code, 1)
+        self.assertEqual(report["closure"]["status"], "blocked")
+        self.assertIn("closure-cycle", self.kinds(report))
+        self.assertIn("closure-evidence-invalid", self.kinds(report, "bad"))
+
+    def test_isolated_installed_audit_needs_no_repo_path_or_dependencies(self):
+        installed = self.tmp / "audit"
+        shutil.copytree(Path(inventory.__file__).resolve().parent, installed)
+        root = self.tmp / "skills"
+        skill(root, "parent", dependencies=(("child", "SKILL.md"),))
+        skill(root, "child", dependencies=())
+        result = subprocess.run(
+            [sys.executable, "-I", str(installed / "inventory.py"), "--root", str(root),
+             "--closure-scope", "full"], cwd=self.tmp, capture_output=True,
+            encoding="utf-8", timeout=20, check=True,
+        )
+        self.assertEqual(json.loads(result.stdout)["closure"]["status"], "verified")
+
+    def test_full_scope_reports_a_missing_requested_root(self):
+        root = self.tmp / "present"
+        skill(root, "leaf", dependencies=())
+        missing = self.tmp / "absent"
+        code, report, _ = self.run_cli(
+            "--root", str(root), "--root", str(missing), "--closure-scope", "full",
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(report["closure"]["unverified_roots"], [str(missing)])
+        self.assertIn("closure-root-missing", self.kinds(report))
 
     def test_other_skill_paths_in_prose_are_not_broken_links(self):
         root = self.tmp / "skills"
@@ -174,8 +233,8 @@ class InventoryTest(unittest.TestCase):
 
     def test_linked_parent_resolves_lexically_and_physically_apart(self):
         source, host = self.tmp / "source", self.tmp / "host"
-        skill(source, "parent", body="Read ../child/SKILL.md and follow it.\n")
-        skill(source, "child")
+        skill(source, "parent", dependencies=(("child", "SKILL.md"),))
+        skill(source, "child", dependencies=())
         host.mkdir()
         if not make_dir_link(host / "parent", source / "parent"):
             self.skipTest("OS refused both a directory symlink and a junction")

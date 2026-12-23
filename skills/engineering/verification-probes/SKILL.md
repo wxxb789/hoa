@@ -5,7 +5,7 @@ description: >-
   boundaries, shadow dependencies, run negative proofs on new tests, check output equivalence
   against prior code, and verify teardown. Not for CI gate policy (mechanical-gate-design).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "verify claims with controlled hermetic probes: stub external world, shadow dependencies, negative-proof tests, prove restores and teardown"

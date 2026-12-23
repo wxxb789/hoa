@@ -6,7 +6,7 @@ description: >-
   update and verify locked NuGet restores (packages.lock.json), and diagnose Roslyn reference or
   target-framework errors.
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "run the repo's own .NET gates, verify locked NuGet restore, and diagnose missing Roslyn compilation references"

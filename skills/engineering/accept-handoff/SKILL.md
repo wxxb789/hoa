@@ -7,7 +7,7 @@ description: >-
   worker's directory, reproduce it and route to the path owner. Not for dispatch (gdd) or PR
   review (ce-code-review).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "work-management,software-development"
   targets: "runtime-agnostic"
   summary: "verify delegated work against artifacts and write scope; route rejected or out-of-scope fixes to their owner"

@@ -7,7 +7,7 @@ description: >-
   factual paragraphs without inferring absence. Not for net-new briefs (sourced-analysis) or count
   audits (report-claim-audit).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "state only what a dated source supports: tense to dateline, provenance-label parity, absence never escalates"

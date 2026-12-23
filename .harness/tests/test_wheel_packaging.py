@@ -111,10 +111,13 @@ class WheelPackagingExclusionTests(unittest.TestCase):
                 {*CANONICAL_BASE, "workspace-entry"},
             )
             for name, category in CANONICAL_BASE.items():
-                source = REPO_ROOT / "skills" / category / name / "SKILL.md"
-                self.assertEqual(
-                    (output / name / "SKILL.md").read_bytes(), source.read_bytes(), name
-                )
+                source = REPO_ROOT / "skills" / category / name
+                for filename in ("SKILL.md", "skill-dependencies.toml"):
+                    self.assertEqual(
+                        (output / name / filename).read_bytes(),
+                        (source / filename).read_bytes(),
+                        f"{name}/{filename}",
+                    )
 
     def _assert_wheel_contents(self, names: list[str]) -> None:
         self.assertTrue(names, "built wheel is empty")

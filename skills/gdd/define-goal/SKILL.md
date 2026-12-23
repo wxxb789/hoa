@@ -5,7 +5,7 @@ description: >-
   full cycle with mechanical Done-when and must-fail proofs, without dictating implementation. Not
   for problem/product design (core-design), narrow specs (spec-convergence), or running goals (gdd).
 metadata:
-  revision: "12"
+  revision: "13"
   areas: "self-management,software-development,work-management"
   targets: "runtime-agnostic"
   summary: "verification-first rolling-wave decomposition into smallest independently verifiable <=1-day GDD goals with positive and must-fail proofs"

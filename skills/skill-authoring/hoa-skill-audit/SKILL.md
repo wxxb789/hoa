@@ -9,7 +9,7 @@ description: >-
   practices (the explicit hoa-reckon shortcut), or editing skills.
 disable-model-invocation: true
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,self-management"
   targets: "runtime-agnostic"
   summary: "audit the whole offered skill set: per-skill quality, overlap, shadowing, contradictions, same-name drift, visibility, ../ closure, listing budget; report-only"
@@ -62,6 +62,11 @@ For recommendations based on recent work, use `hoa-skill-curate`.
    play in one run, so `duplicates.by_name` compares copies across hosts:
    `uv run scripts/inventory.py --host <host> [--host <host> ...] [--root DIR ...] --offered <listing> > <scratch>/inventory.json`.
    Exit 1 means findings exist — the normal case; 2 means no usable root or listing.
+   Check `closure.status` and `closure.unverified_packages` before reporting coverage. The default
+   `--closure-scope managed` checks declared packages and every reachable dependency; unrelated
+   unmanaged packages make coverage partial without failing the scoped check. Use
+   `--closure-scope full` to require declarations for all discovered packages. Add `--format summary`
+   for a human-readable coverage and findings report instead of JSON.
    `offered.not_on_disk` holds namespaced plugin entries (`plugin:name`, expected: plugin skills
    come from the listing) and built-ins; for any other entry, add the missing root.
    `offered-twice` marks one bare name offered more than once (e.g. a plugin skill plus a disk copy).

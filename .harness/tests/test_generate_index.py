@@ -58,6 +58,7 @@ def make_skill(root: Path, name: str, *, category="engineering", index=None, fro
         parts += [f"<!-- index: {index} -->", ""]
     parts += [f"# {name}", ""]
     (d / "SKILL.md").write_bytes("\n".join(parts).encode("utf-8"))
+    (d / "skill-dependencies.toml").write_text("dependencies = []\n", encoding="utf-8")
     return d
 
 
@@ -289,25 +290,20 @@ class CheckDriftTests(unittest.TestCase):
         (self.tmp / "index.md").write_text("stale", encoding="utf-8")
         self.assertEqual(self._run(check=True), 1)
 
-    def test_install_commands_carry_the_transitive_closure_and_go_stale(self):
-        make_skill(self.tmp, "a")
-        make_skill(self.tmp, "b")
-        make_skill(self.tmp, "c")
-        make_skill(self.tmp, "solo")
-        append(self.tmp / "skills" / "engineering" / "a" / "SKILL.md",
-               "Read ../b/SKILL.md and follow it.\n")
-        (self.tmp / "skills" / "engineering" / "b" / "references").mkdir()
-        (self.tmp / "skills" / "engineering" / "b" / "references" / "x.md").write_text(
-            "Run ../../c/scripts/ and ../../a/SKILL.md.\n", encoding="utf-8")
+    def test_install_commands_carry_declared_transitive_closure_and_go_stale(self):
+        a, b, _, solo = (make_skill(self.tmp, name) for name in ("a", "b", "c", "solo"))
+        for source, target in ((a, "b"), (b, "c")):
+            (source / "skill-dependencies.toml").write_text(
+                f'[[dependencies]]\nskill = "{target}"\npath = "SKILL.md"\n', encoding="utf-8")
+        append(a / "SKILL.md", "<!-- Read ../ghost/SKILL.md -->\n`../solo/SKILL.md`\n")
+        with patch.object(gi, "LIBRARY_FOLDERS", {}):
+            rows = gi.collect(root=self.tmp)
+        self.assertEqual({row["name"]: row["closure"] for row in rows},
+                         {"a": ["b", "c"], "b": ["c"], "c": [], "solo": []})
         self.assertEqual(self._run(check=False), 0)
-        index = (self.tmp / "index.md").read_text(encoding="utf-8").split("## Install")[1]
-        self.assertIn("`npx skills add wxxb789/hoa -g -s a -s b -s c -y`", index)
-        self.assertIn("`npx skills add wxxb789/hoa -g -s b -s a -s c -y`", index)
-        self.assertNotIn("| c |", index)
-        self.assertNotIn("| solo |", index)
-
-        append(self.tmp / "skills" / "engineering" / "solo" / "SKILL.md",
-               "Read ../c/SKILL.md.\n")
+        self.assertEqual(self._run(check=True), 0)
+        (solo / "skill-dependencies.toml").write_text(
+            'dependencies = [{path="SKILL.md", skill="c"}]\n', encoding="utf-8")
         self.assertEqual(self._run(check=True), 1)
 
     def test_retired_registry_becomes_one_remove_command_and_is_validated(self):

@@ -38,11 +38,13 @@ class CheckSkillLinksTests(unittest.TestCase):
         self.skills.mkdir()
 
     def skill(self, name: str, body: str = "", files: dict[str, str] | None = None,
-              category: str = "engineering") -> Path:
+              category: str = "engineering", declaration: str | None = "dependencies = []\n") -> Path:
         directory = self.skills / category / name
         directory.mkdir(parents=True)
         (directory / "SKILL.md").write_text(f"---\nname: {name}\n---\n{body}\n",
                                             encoding="utf-8")
+        if declaration is not None:
+            (directory / "skill-dependencies.toml").write_text(declaration, encoding="utf-8")
         for relative, text in (files or {}).items():
             path = directory / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,95 +58,59 @@ class CheckSkillLinksTests(unittest.TestCase):
             code = links.main([])
         return code, out.getvalue(), err.getvalue()
 
-    def test_sibling_references_resolve_relative_to_their_own_file(self):
+    def test_only_typed_declaration_establishes_a_dependency(self):
         self.skill("child", files={"references/table.md": "rows\n"})
-        self.skill("parent", "Read ../child/SKILL.md (relative to this skill's directory), "
-                             "see [rows](../child/references/table.md#a) and "
-                             "../child/references/<kind>/; not links: gh api .../contents/, "
-                             "skills/x/../y/z, ../name and ../../../scripts/tool.py.",
-                   files={"references/phases/one.md": "See ../../../child/SKILL.md.",
-                          "references/transport.md": "Also ../../child/SKILL.md."})
+        self.skill("parent", (
+            "Read [rows](../child/references/table.md#a).\n"
+            "<!-- Read ../gone/SKILL.md -->\nA string: `Read ../ghost/SKILL.md`.\n"
+        ), declaration='dependencies = [ { path = "references/table.md", skill = "child" } ]\n')
         code, out, err = self.run_main()
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("sibling references OK", out)
+        self.assertEqual((code, err), (0, ""), out)
 
-    def test_broken_sibling_references_fail(self):
+    def test_missing_sibling_or_target_file_fails(self):
         self.skill("child")
-        self.skill("parent", "Read `../gone/SKILL.md` and ../child/references/old.md.",
-                   files={"references/x.md": "Read ../child/SKILL.md and ../local/notes.md.",
-                          "references/local/notes.md": "own file\n",
-                          "references/phases/one.md": "Read ../child/SKILL.md."})
+        self.skill("parent", declaration=(
+            '[[dependencies]]\nskill = "gone"\npath = "SKILL.md"\n'
+            '[[dependencies]]\nskill = "child"\npath = "references/missing.md"\n'
+        ))
         code, out, err = self.run_main()
         self.assertEqual(code, 1)
-        self.assertEqual(len(out.splitlines()), 4, out)
-        self.assertIn("skills/engineering/parent/SKILL.md:4: ../gone/SKILL.md names no sibling skill", out)
-        self.assertIn("../child/references/old.md does not exist in skills/engineering/child/", out)
-        self.assertIn("skills/engineering/parent/references/x.md:1: ../child/SKILL.md resolves inside "
-                      "the skill; paths are relative to the file holding them, so the "
-                      "sibling is ../../child/", out)
-        self.assertIn("skills/engineering/parent/references/phases/one.md:1: ../child/SKILL.md resolves "
-                      "inside the skill; paths are relative to the file holding them, so the "
-                      "sibling is ../../../child/", out)
-        self.assertIn("4 error(s)", err)
+        self.assertIn("sibling skill 'gone' is missing", out)
+        self.assertIn("child/references/missing.md", out)
 
-    def test_cross_category_reference_fails_after_a_move(self):
-        self.skill("child")
-        self.skill("parent", "Read ../child/SKILL.md.")
-        code, out, err = self.run_main()
-        self.assertEqual(code, 0, out + err)
-        (self.skills / "productivity").mkdir()
-        shutil.move(self.skills / "engineering" / "child", self.skills / "productivity" / "child")
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1, out + err)
-        self.assertIn("skills/engineering/parent/SKILL.md:4: ../child/SKILL.md is a "
-                      "cross-category reference to skills/productivity/child/SKILL.md", out)
-
-    def test_explicit_category_traversal_fails(self):
-        self.skill("child")
-        self.skill("moved", category="productivity")
-        self.skill("parent", "Read ../child/SKILL.md and ../../engineering/child/SKILL.md "
-                             "and ../../productivity/moved/SKILL.md.")
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1, out + err)
-        self.assertIn("../../engineering/child/SKILL.md climbs above engineering/ and resolves "
-                      "to skills/engineering/child/SKILL.md", out)
-        self.assertIn("../../productivity/moved/SKILL.md climbs above engineering/ and resolves "
-                      "to skills/productivity/moved/SKILL.md", out)
-
-    def test_sibling_suffix_that_escapes_the_sibling_fails(self):
-        self.skill("child")
-        self.skill("other")
-        self.skill("parent", "Read ../child/../../other/SKILL.md.")
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1, out + err)
-        self.assertIn("../child/../../other/SKILL.md escapes skills/engineering/child/ through "
-                      "'../../other/SKILL.md'", out)
-
-    def test_cross_category_target_reached_through_references_fails(self):
+    def test_cross_category_declared_target_fails(self):
         self.skill("child", category="productivity")
-        self.skill("parent", files={"references/x.md":
-                                    "See ../references/../../../productivity/child/SKILL.md."})
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1, out + err)
-        self.assertIn("skills/engineering/parent/references/x.md:1: "
-                      "../references/../../../productivity/child/SKILL.md climbs above engineering/ "
-                      "and resolves to skills/productivity/child/SKILL.md", out)
+        self.skill("parent", declaration='dependencies = [{skill="child",path="SKILL.md"}]\n')
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("belongs to a different category", out)
 
-    def test_document_outside_the_curated_root_is_ignored(self):
-        self.skill("parent", "Read ../../engineering/../../docs/contributing.md.")
-        (self.tmp / "docs").mkdir()
-        (self.tmp / "docs" / "contributing.md").write_text("outside\n", encoding="utf-8")
-        code, out, err = self.run_main()
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("sibling references OK", out)
+    def test_missing_dependency_declaration_does_not_mean_leaf(self):
+        self.skill("child", declaration=None)
+        self.skill("parent", declaration='dependencies = [{skill="child",path="SKILL.md"}]\n')
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("child", out)
+        self.assertIn("missing dependency declaration", out)
 
-    def test_terminal_parent_segment_is_not_punctuation(self):
-        self.skill("peer")
-        self.skill("parent", "Read ../peer/..")
-        code, out, err = self.run_main()
-        self.assertEqual(code, 1, out + err)
-        self.assertIn("skills/engineering/parent/SKILL.md:4: ../peer/.. escapes "
-                      "skills/engineering/peer/ through '..'", out)
+    def test_malformed_toml_and_nonportable_structured_targets_fail(self):
+        malformed = ("dependencies = [", 'dependencies = "child"',
+                     'dependencies = [{skill="child",path="../SKILL.md"}]',
+                     'dependencies = [{skill="child",path="C:/SKILL.md"}]',
+                     'dependencies = [{skill="child",path="references/a:b.md"}]')
+        for number, payload in enumerate(malformed):
+            self.skill(f"malformed-{number}", declaration=payload)
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        for number in range(len(malformed)):
+            self.assertIn(f"malformed-{number}", out)
+
+    def test_declared_cycle_is_rejected(self):
+        self.skill("parent", declaration='dependencies = [{skill="child",path="SKILL.md"}]\n')
+        self.skill("child", declaration='dependencies = [{skill="parent",path="SKILL.md"}]\n')
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("skill dependency cycle", out)
 
     PEP_723 = "# /// script\n# requires-python = \">=3.13\"\n# dependencies = []\n# ///\n"
 

@@ -7,7 +7,7 @@ description: >-
   verification, and safe log-only redaction. Not for routine CI gate design (use
   mechanical-gate-design).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "find, classify, redact, and re-verify leaked credentials across working trees, git history, remotes, and SQLite log stores without leaking values or breaking operational auth stores"

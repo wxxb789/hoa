@@ -6,7 +6,7 @@ description: >-
   publishing X.Y.Z or npm/PyPI still shows an old version, check the changelog, tag or dispatch,
   passing gates on the exact release commit, and provenance. Not for gdd.
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "changelog → gate-on-the-same-commit → dispatch → per-version registry check → approved cleanup"

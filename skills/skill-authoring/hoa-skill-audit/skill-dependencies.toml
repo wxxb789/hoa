@@ -1,0 +1,3 @@
+[[dependencies]]
+skill = "hoa-skill-create"
+path = "references/skill-family-integrity.md"

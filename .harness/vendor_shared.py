@@ -51,6 +51,7 @@ CONSUMERS: dict[str, list[str]] = {
         "skills/gdd/gdd/scripts",
     ],
     "findings.py": ["skills/skill-authoring/hoa-retro/scripts"],
+    "skill_dependencies.py": ["skills/skill-authoring/hoa-skill-audit/scripts"],
     "panel.md": ["skills/skill-authoring/hoa-retro/references"],
     "usage-based-recommendations.md": [
         "skills/skill-authoring/hoa-skill-curate/references"],

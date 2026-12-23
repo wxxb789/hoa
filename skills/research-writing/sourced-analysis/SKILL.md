@@ -6,7 +6,7 @@ description: >-
   evidence map and claim-evidence-mechanism-limitation spine with recency windows and negative
   findings. Not for revising existing pages (claim-boundary) or general tech posts (writing).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "evidence map plus a claim → evidence → mechanism → limitation spine for Chinese analytical reports; recency window, status ladder, negative findings"
@@ -45,8 +45,7 @@ to verify, not a fact to preserve.
    falsifier is opinion and is labelled as such. When explaining a change in a number, give
    signed driver contributions that reconcile to the total change, and never a circular
    ("rose because of growth") or catch-all ("various factors") driver. For the dated-tense, provenance-label, and
-   absence audit, read `../claim-boundary/SKILL.md` (relative to this skill's
-   directory) and follow its evidence checks. Do not call the Skill tool for it.
+   absence audit, read [claim-boundary](../claim-boundary/SKILL.md) and follow its evidence checks. Do not call the Skill tool for it.
 5. **Verify and deliver.** Cite as you draft, then reread every load-bearing citation against the
    edited sentence. An existing citation ID is not proof of support. Deliver the requested prose
    first, with a short coverage caveat when material; put long source lists after it.

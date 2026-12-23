@@ -7,7 +7,7 @@ description: >-
   run on such a host or its pasted output needs checking. Not for wizard scripts or steps you can
   run yourself.
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "probe the host, pin what runs, hand over self-contained gated blocks, dry run before execute, read the paste as evidence"

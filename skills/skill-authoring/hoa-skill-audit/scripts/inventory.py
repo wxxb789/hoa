@@ -12,10 +12,11 @@ document to stdout:
   roots       every scanned root: path, label, host, exists, host depth
   skills      per copy: name, dir (as found), realpath, root, depth, link kind,
               frontmatter keys, description/when_to_use length, hidden flags
-              (frontmatter + agents/openai.yaml), ../ sibling links (relative to
-              the file holding them) with lexical and physical status, broken
+              (frontmatter + agents/openai.yaml), declared sibling links with
+              lexical and physical status, broken
               intra-skill links, bundled files the body never names, body
               lines, content hash
+  closure     managed/full declaration coverage, status and unverified packages
   duplicates  by_name (same name, distinct realpaths, same_content flag),
               by_hash (different names, identical content), aliases (one
               realpath reached through several roots); compares only the roots
@@ -47,8 +48,15 @@ import json
 import os
 import re
 import sys
+from graphlib import CycleError, TopologicalSorter
 from itertools import combinations
 from pathlib import Path
+
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+sys.dont_write_bytecode = True
+from skill_dependencies import DECLARATION, Dependency, read_dependencies
 
 SKIP_DIRS = {"node_modules", ".git", "__pycache__"}
 RESOURCE_DIRS = ("references", "scripts", "assets")
@@ -65,9 +73,6 @@ only also more most must should would will out off own same each other such
 skill skills agent agents user users asked request requests work task tasks
 """.split())
 
-# A `../` run that starts a path token (not `x/../`), then a name segment and the rest.
-SIBLING_LINK = re.compile(r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9_][A-Za-z0-9._-]*)(/[^\s)\]`'\"<>|]*)?")
-SKILL_LAYOUT = re.compile(r"^/(SKILL\.md$|references/|scripts/|assets/)")
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
 MD_LINK_SPAN = re.compile(r"\[[^\]\n]*\]\([^)\s]+\)")
 BACKTICK_NAME = re.compile(r"`([A-Za-z0-9][A-Za-z0-9._-]*)`")
@@ -257,49 +262,79 @@ def discover(root: Path, max_depth: int):
     yield from walk(root, 1)
 
 
-def sibling_links(skill_dir: Path, texts: dict[str, str], skill_names: set[str]) -> list[dict]:
-    """Check every ../<sibling>/ reference lexically and physically.
-
-    A path resolves relative to the file that holds it (for SKILL.md, the skill
-    directory), so in `references/x.md` a sibling is `../../<sibling>/`; fewer
-    `../` stay inside the skill, more leave the host root. A sibling counts only
-    when it is a scanned skill name or the path continues into a skill layout
-    (SKILL.md, references/, scripts/, assets/).
-    """
-    lexical_base = os.path.abspath(skill_dir)
-    physical_base = os.path.realpath(skill_dir)
-    links, seen = [], set()
-    for source, text in texts.items():
-        depth = len(source.split("/")) - 1
-        for match in SIBLING_LINK.finditer(text):
-            ups = match.group(1).count("../")
-            sibling, rest = match.group(2), (match.group(3) or "").split("#", 1)[0].rstrip(".,;:")
-            if ups != depth + 1 or "<" in rest or "*" in rest or (source, sibling, rest) in seen:
-                continue
-            if sibling not in skill_names and not SKILL_LAYOUT.match(rest):
-                continue
-            seen.add((source, sibling, rest))
-            relative = f"../{sibling}{rest}"  # from the skill directory
-            lexical = Path(os.path.normpath(os.path.join(lexical_base, relative)))
-            physical = Path(os.path.normpath(os.path.join(physical_base, relative)))
-            links.append({"source": source, "ref": match.group(1) + sibling + rest,
-                          "lexical": str(lexical), "physical": str(physical),
-                          "status": closure_status(lexical, physical,
-                                                   Path(lexical_base).parent / sibling,
-                                                   Path(physical_base).parent / sibling)})
+def sibling_links(skill_dir: Path, dependencies: tuple[Dependency, ...]) -> list[dict]:
+    lexical_base = skill_dir.absolute().parent
+    physical_base = skill_dir.resolve().parent
+    links = []
+    for name, relative in dependencies:
+        lexical_skill, physical_skill = lexical_base / name, physical_base / name
+        lexical, physical = (skill.joinpath(*relative.parts)
+                             for skill in (lexical_skill, physical_skill))
+        status = closure_status(lexical, physical, lexical_skill, physical_skill)
+        links.append({"source": DECLARATION, "ref": f"../{name}/{relative}",
+                      "lexical": str(lexical), "physical": str(physical),
+                      "package": str(lexical_skill), "status": status})
     return links
 
 
 def closure_status(lexical: Path, physical: Path, lexical_skill: Path, physical_skill: Path) -> str:
-    lexical_ok, physical_ok = lexical.exists(), physical.exists()
+    def valid(target, package):
+        return ((package / "SKILL.md").is_file() and target.is_file()
+                and target.resolve().is_relative_to(package.resolve()))
+
+    lexical_ok, physical_ok = valid(lexical, lexical_skill), valid(physical, physical_skill)
     if lexical_ok and physical_ok:
-        if os.path.realpath(lexical) == os.path.realpath(physical):
+        if lexical_skill.samefile(physical_skill):
             return "ok"
         same = content_hash(lexical_skill) == content_hash(physical_skill)
         return "ok-identical" if same else "diverged"
     if lexical_ok:
         return "lexical-only"
     return "physical-only" if physical_ok else "missing"
+
+
+def closure_coverage(skills: list[dict], roots: list[dict], scope: str) -> tuple[dict, list[dict]]:
+    by_path = {skill["dir"]: skill for skill in skills}
+    graph: dict[str, set[str]] = {}
+    required = set(by_path) if scope == "full" else set()
+    findings = []
+    blocked = False
+    unverified_roots = sorted(root["path"] for root in roots if not root["exists"])
+    unverified = sorted(path for path, skill in by_path.items() if skill["dependency_evidence"] != "declared")
+    for path, skill in by_path.items():
+        blocked |= skill["dependency_evidence"] == "invalid"
+        graph[path] = set()
+        for link in skill["sibling_links"]:
+            if link["status"] not in {"ok", "ok-identical"}:
+                blocked = True
+                continue
+            sibling = link["package"]
+            required.add(sibling)
+            graph[path].add(sibling)
+    for path in sorted(required):
+        skill = by_path.get(path)
+        if skill is None or skill["dependency_evidence"] == "missing":
+            findings.append({"severity": "error", "kind": "closure-evidence-missing",
+                             "skill": Path(path).name, "dir": path,
+                             "detail": f"Missing {DECLARATION}; use dependencies = [] for a declared leaf"})
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as error:
+        cycle = error.args[1]
+        findings.append({"severity": "error", "kind": "closure-cycle",
+                         "skill": Path(cycle[0]).name, "dir": cycle[0],
+                         "detail": " -> ".join(cycle)})
+    if scope == "full":
+        for root in unverified_roots:
+            findings.append({"severity": "error", "kind": "closure-root-missing",
+                             "skill": None, "dir": root, "detail": f"Root not available: {root}"})
+        if not skills:
+            findings.append({"severity": "error", "kind": "closure-empty",
+                             "skill": None, "dir": None, "detail": "No packages discovered"})
+    status = ("blocked" if blocked or findings else
+              "partial" if unverified or unverified_roots or not skills else "verified")
+    return {"scope": scope, "status": status, "unverified_packages": unverified,
+            "unverified_roots": unverified_roots}, findings
 
 
 def intra_links(skill_dir: Path, body: str, other_skills: set[str]) -> list[str]:
@@ -369,11 +404,14 @@ def inspect_skill(skill_dir: Path, root: dict, depth: int, skill_names: set[str]
     when = frontmatter.get("when_to_use") if isinstance(frontmatter.get("when_to_use"), str) else ""
     metadata = frontmatter.get("metadata") if isinstance(frontmatter.get("metadata"), dict) else {}
     hidden_key = frontmatter.get("disable-model-invocation")
-    texts = {"SKILL.md": body}
-    for folder in ("references",):
-        for path in _files(skill_dir / folder) if (skill_dir / folder).is_dir() else ():
-            if path.suffix == ".md":
-                texts[path.relative_to(skill_dir).as_posix()] = path.read_text(encoding="utf-8", errors="replace")
+    dependency_error = None
+    try:
+        dependencies = read_dependencies(skill_dir)
+    except ValueError as exc:
+        dependency_error = str(exc)
+        dependencies = None
+    dependency_evidence = ("invalid" if dependency_error is not None else
+                           "missing" if dependencies is None else "declared")
     record = {
         "name": name,
         "dir": str(skill_dir),
@@ -393,13 +431,18 @@ def inspect_skill(skill_dir: Path, root: dict, depth: int, skill_names: set[str]
             "codex_allow_implicit": openai_policy(skill_dir),
             "opencode_autoinvoke": metadata.get("opencode/autoinvoke"),
         },
-        "sibling_links": sibling_links(skill_dir, texts, skill_names),
+        "dependency_evidence": dependency_evidence,
+        "sibling_links": sibling_links(skill_dir, dependencies or ()),
         "broken_links": intra_links(skill_dir, body, skill_names - {name, skill_dir.name}),
         "unreferenced_files": unreferenced(skill_dir, body),
         "body_lines": len(body.splitlines()),
         "hash": content_hash(skill_dir),
     }
-    return record, skill_findings(record, frontmatter, skill_dir, root, hosts)
+    findings = skill_findings(record, frontmatter, skill_dir, root, hosts)
+    if dependency_error is not None:
+        findings.append({"severity": "error", "kind": "closure-evidence-invalid",
+                         "skill": name, "dir": str(skill_dir), "detail": dependency_error})
+    return record, findings
 
 
 def skill_findings(record: dict, frontmatter: dict, skill_dir: Path, root: dict,
@@ -580,7 +623,7 @@ def resolve_roots(args) -> list[dict]:
 
 
 def build(roots: list[dict], max_depth: int, offered: str | None, threshold: float, limit: int,
-          hosts: set[str | None]) -> dict:
+          hosts: set[str | None], closure_scope: str = "managed") -> dict:
     """`hosts` selects host-specific caps; None in it (an unlabeled root) applies every cap."""
     skills, findings, discovered = [], [], []
     for root in roots:
@@ -592,9 +635,11 @@ def build(roots: list[dict], max_depth: int, offered: str | None, threshold: flo
         record, found = inspect_skill(skill_dir, root, depth, skill_names, hosts)
         skills.append(record)
         findings.extend(found)
+    closure, closure_findings = closure_coverage(skills, roots, closure_scope)
+    findings.extend(closure_findings)
     dupes, dupe_findings = duplicates(skills)
     findings.extend(dupe_findings)
-    report = {"roots": roots, "skills": skills, "duplicates": dupes}
+    report = {"roots": roots, "skills": skills, "duplicates": dupes, "closure": closure}
     candidates = skills
     if offered is not None:
         entries = offered_entries(offered)
@@ -631,6 +676,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="lowest description Jaccard score reported in overlap (default: 0.1)")
     parser.add_argument("--max-pairs", type=int, default=50, metavar="N",
                         help="overlap pairs reported (default: 50)")
+    parser.add_argument("--closure-scope", choices=("managed", "full"), default="managed",
+                        help="managed checks declared closures; full requires evidence for every discovered skill")
+    parser.add_argument("--format", choices=("json", "summary"), default="json")
     args = parser.parse_args(argv)
 
     roots = resolve_roots(args)
@@ -648,11 +696,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"inventory: cannot read --offered {args.offered}: {error}", file=sys.stderr)
             return 2
     hosts = {root["host"] for root in roots}
-    report = build(roots, args.max_depth, offered, args.min_similarity, args.max_pairs, hosts)
+    report = build(roots, args.max_depth, offered, args.min_similarity, args.max_pairs, hosts,
+                   args.closure_scope)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    json.dump(report, sys.stdout, indent=1, ensure_ascii=False)
-    sys.stdout.write("\n")
+    if args.format == "summary":
+        coverage = report["closure"]
+        print(f"Closure ({coverage['scope']}): {coverage['status']}")
+        for package in coverage["unverified_packages"]:
+            print(f"Unverified closure: {package}")
+        for root in coverage["unverified_roots"]:
+            print(f"Unverified root: {root}")
+        for finding in report["findings"]:
+            print(f"{finding['severity']} {finding['kind']}: {finding['detail']}")
+    else:
+        json.dump(report, sys.stdout, indent=1, ensure_ascii=False)
+        sys.stdout.write("\n")
     return 1 if any(f["severity"] != "info" for f in report["findings"]) else 0
 
 

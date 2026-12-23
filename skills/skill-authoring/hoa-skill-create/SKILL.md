@@ -5,7 +5,7 @@ description: >-
   validate its behavior without regressions. Not for prose-only AGENTS.md tightening
   (writing-for-agents) or porting private skills (hoa-skill-port).
 metadata:
-  revision: "12"
+  revision: "13"
   areas: "software-development,work-management,self-management"
   targets: "runtime-agnostic"
   summary: "directly create, evolve or compose a defined skill with focused, risk-scaled validation"

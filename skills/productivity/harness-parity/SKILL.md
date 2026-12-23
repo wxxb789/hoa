@@ -7,7 +7,7 @@ description: >-
   differences and verify effective values with config readback and session traces. Not for
   harness-engineering.
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "hold one policy across every coding harness despite different config files, knob names and units"

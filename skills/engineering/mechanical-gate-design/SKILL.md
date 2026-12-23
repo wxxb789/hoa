@@ -7,7 +7,7 @@ description: >-
   regex-bypassed pins) never read green. Not for runtime fault probes (verification-probes) or
   script consolidation (harness-engineering).
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "design fail-closed gates that reject degenerate inputs: empty sets, pagination, resolved refs, bound verdicts, pure guards, structural pins"
