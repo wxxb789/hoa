@@ -6,7 +6,7 @@ import io
 import json
 import os
 import subprocess
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
@@ -319,30 +319,46 @@ def test_loc_uses_staged_declarations_and_does_not_exempt_from_worktree_edits(
     assert name in err
 
 
-def test_loc_does_not_ignore_linked_active_harness_directory(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    name = ".harness/loc-exclusions.toml"
-    _loc_fixture(repo, {name: "schema_version = 1\n", "live.py": "x = 1\n" * 3})
-    harness = repo / ".harness"
-    redirected = tmp_path / "outside"
-    harness.rename(redirected)
+@contextmanager
+def _directory_alias(path: Path, target: Path):
     if os.name == "nt":
         subprocess.run(
-            ["cmd.exe", "/c", "mklink", "/J", str(harness), str(redirected)],
+            ["cmd.exe", "/c", "mklink", "/J", str(path), str(target)],
             check=True,
             capture_output=True,
         )
     else:
-        harness.symlink_to(redirected, target_is_directory=True)
+        path.symlink_to(target, target_is_directory=True)
     try:
-        rc, out, err = _run_cli(["harness", "loc-scan", str(repo), "--json"])
-        assert (rc, out) == (2, "")
-        assert ".harness" in err
+        yield
     finally:
         if os.name == "nt":
-            harness.rmdir()
+            path.rmdir()
         else:
-            harness.unlink()
+            path.unlink()
+
+
+@pytest.mark.parametrize("relative", [".harness/loc-exclusions.toml", "src/live.py"])
+def test_loc_does_not_ignore_indexed_path_behind_checkout_link(
+    tmp_path: Path, relative: str
+) -> None:
+    repo = tmp_path / "repo"
+    _loc_fixture(repo, {relative: "schema_version = 1\n", "live.py": "x = 1\n" * 3})
+    directory = (repo / relative).parent
+    redirected = tmp_path / "outside"
+    directory.rename(redirected)
+    with _directory_alias(directory, redirected):
+        rc, out, err = _run_cli(["harness", "loc-scan", str(repo), "--json"])
+    assert (rc, out) == (2, "")
+    assert "crosses a filesystem link" in err
+
+
+def test_loc_does_not_ignore_an_unstaged_source_deletion(tmp_path: Path) -> None:
+    _loc_fixture(tmp_path, {"live.py": "x = 1\n" * 3})
+    (tmp_path / "live.py").unlink()
+    rc, out, err = _run_cli(["harness", "loc-scan", str(tmp_path), "--json"])
+    assert (rc, out) == (2, "")
+    assert "indexed source is not a regular checkout file" in err
 
 
 def test_loc_reads_git_mode_when_checkout_materializes_symlink_as_plain_file(

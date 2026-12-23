@@ -4,9 +4,10 @@
 report contains `ok`, `repo`, `path`, `threshold`, `scanned_files`, and `violations` (`path` and
 `loc` per entry). Exit `0` means no violations; `1` means the threshold was exceeded; `2` means
 the scanner could not establish the input or run. `scanned_files` does not depend on the threshold.
-The Git index supplies file modes and the exact declaration bytes. The scanner counts working-tree
-source bytes as UTF-8; undecodable source is an input error, not an exemption. Indexed symbolic
-links and submodules are not source files, even if the checkout presents them as ordinary paths.
+Git 2.38 or later supplies index file modes and exact declaration bytes. The scanner counts
+working-tree source bytes as UTF-8. An indexed regular source file that is missing, has been
+replaced by a filesystem link, or cannot be decoded is an input error, not an exemption. Indexed
+symbolic links and submodules are not source files, even if presented as ordinary paths.
 
 Declare generated files in staged `.gitattributes` using `linguist-generated` or
 `linguist-generated=true`. The scanner queries Git. Generated-looking source comments and folder

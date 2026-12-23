@@ -240,25 +240,20 @@ def _inside(path: PurePosixPath, directories: set[PurePosixPath]) -> bool:
     )
 
 
-def _physical_path(
-    root: Path, relative: PurePosixPath, *, declaration: bool = False
-) -> Path | None:
+def _physical_path(root: Path, relative: PurePosixPath) -> Path | None:
     native = Path(*relative.parts)
     if native.anchor or native.parts != relative.parts:
         raise LocScanError(
             f"{relative!s}: Git path is not representable in this checkout"
         )
-    path = root / native
-    if path.is_symlink() or path.is_junction() or path.resolve() != path:
-        if declaration:
+    path = root
+    for part in native.parts:
+        path /= part
+        if path.is_symlink() or path.is_junction():
             raise LocScanError(
-                f"{relative}: declaration path crosses a filesystem link"
+                f"{relative}: indexed path crosses a filesystem link at {path}"
             )
-        return None
-    for parent in path.parents:
-        if parent == root:
-            break
-        if os.path.lexists(parent / ".git") and resolve_git_root(parent) != root:
+        if os.path.lexists(path / ".git") and resolve_git_root(path) != root:
             return None
     return path
 
@@ -317,7 +312,7 @@ def _exclusions(
         ):
             continue
         manifest_dir = harness / ".harness"
-        checkout_dir = _physical_path(root, manifest_dir, declaration=True)
+        checkout_dir = _physical_path(root, manifest_dir)
         if checkout_dir is None:
             continue
         if _LOC_DECLARATIONS in names:
@@ -488,7 +483,7 @@ def scan_repo_loc(
         ):
             continue
         path = _physical_path(git_root, candidate)
-        if path is not None and path.is_file(follow_symlinks=False):
+        if path is not None:
             candidates[candidate] = path
     generated = _generated_paths(git_root, candidates)
     scanned = 0
@@ -497,6 +492,10 @@ def scan_repo_loc(
     for candidate, path in candidates.items():
         if candidate in generated:
             continue
+        if not path.is_file(follow_symlinks=False):
+            raise LocScanError(
+                f"{candidate}: indexed source is not a regular checkout file"
+            )
         try:
             with path.open(encoding="utf-8-sig") as source:
                 loc = sum(1 for _ in source)
