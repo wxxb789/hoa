@@ -84,7 +84,7 @@ CI (`.github/workflows/ci.yml`) fails on:
 | Behavior | Check | Enforces |
 |---|---|---|
 | A model-visible description over 350 characters; a hidden one over 1024 (agentskills spec, Codex) | `.harness/checks/check_frontmatter.py` | listing budget; hosts truncate long descriptions |
-| `disable-model-invocation` not a kebab-case YAML boolean, or `true` without `agents/openai.yaml` `policy.allow_implicit_invocation: false`, or the reverse | `.harness/checks/check_frontmatter.py` | Visibility 1–2 |
+| Top-level key outside the [Agent Skills frontmatter schema](https://agentskills.io/specification#frontmatter) and `disable-model-invocation`; a non-boolean flag; or a mismatch with `agents/openai.yaml` `policy.allow_implicit_invocation` | `.harness/checks/check_frontmatter.py` | Visibility 1–2 |
 | A `../<sibling>/` reference in `SKILL.md` or `references/**/*.md` that names no sibling skill, no existing path, a sibling in another category, or a checkout-only path that climbs above the category | `.harness/checks/check_skill_links.py` | Chaining 1–2 |
 | A hidden skill in `must_pick` (`R10`) | `.harness/checks/check_contract_graph.py` | Visibility 5 |
 | A visible mechanism that no other skill names or links in its `SKILL.md` or `references/**/*.md` (`R11`) | `.harness/checks/check_contract_graph.py` | visible mechanisms have a caller |

@@ -5,16 +5,16 @@ rejected instead of silently resolved. Install dependencies with `uv sync`.
 """
 from __future__ import annotations
 
-import re
+from json import JSONDecoder
 from pathlib import Path
 from typing import Any
 
 import yaml
 from yaml.nodes import MappingNode, ScalarNode
 
-REVISION = re.compile(r"[1-9][0-9]*")
 STRING = "tag:yaml.org,2002:str"
 MAPPING = "tag:yaml.org,2002:map"
+_REVISION_DECODER = JSONDecoder()
 
 
 def extract_frontmatter(
@@ -118,7 +118,14 @@ def catalog_metadata(text: str, source: Path) -> dict[str, str]:
         if not isinstance(value, ScalarNode) or value.tag != STRING:
             raise ValueError(f"metadata.{key} must be a YAML string in {source}")
         values[key] = value.value
-    if REVISION.fullmatch(values["revision"]) is None:
+    raw_revision = values["revision"]
+    try:
+        # A standalone JSON integer has the catalog's decimal spelling. Require
+        # the parser to consume the whole YAML string, including any suffix.
+        revision, consumed = _REVISION_DECODER.raw_decode(raw_revision)
+    except (ValueError, RecursionError):
+        revision, consumed = None, 0
+    if type(revision) is not int or revision <= 0 or consumed != len(raw_revision):
         raise ValueError(f"metadata.revision must be a positive integer string, "
-                         f"got {values['revision']!r} in {source}")
+                         f"got {raw_revision!r} in {source}")
     return values

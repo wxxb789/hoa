@@ -14,7 +14,8 @@ is an error even when valid packages exist.
 
 Visibility: `disable-model-invocation` (kebab-case only) must be a YAML boolean,
 and it must agree with `agents/openai.yaml` `policy.allow_implicit_invocation`:
-a hidden skill ships that key as `false`, and a `false` key needs the flag.
+a hidden skill ships that key as `false`, and a `false` key needs the flag. The
+flag is the only extension to the Agent Skills top-level frontmatter key set.
 A model-visible description over 350 characters is an error: every host lists visible
 descriptions in one shared, size-limited catalog. A hidden skill is not listed, so only
 the 1024-character agentskills spec cap applies to it.
@@ -48,17 +49,15 @@ ROOT = HARNESS_DIR.parent
 SKILLS = ROOT / "skills"
 CATEGORIES = ("engineering", "gdd", "productivity", "research-writing", "skill-authoring")
 HIDDEN = "disable-model-invocation"
+FRONTMATTER_KEYS = frozenset(
+    {"allowed-tools", "compatibility", "description", HIDDEN, "license", "metadata", "name"}
+)
 DESCRIPTION_MAX = 1024
 VISIBLE_DESCRIPTION_MAX = 350
 
 
 def _visibility(skill_md: Path, data: dict) -> list[str]:
     findings = []
-    for key in data:
-        if (isinstance(key, str) and key != HIDDEN
-                and re.sub(r"[-_]", "", key).lower() == HIDDEN.replace("-", "")):
-            findings.append(f"{skill_md}: {key!r} is misspelled; hosts read only "
-                            f"{HIDDEN!r} (DSH drops the skill)")
     hidden = data.get(HIDDEN)
     if HIDDEN in data and not isinstance(hidden, bool):
         findings.append(f"{skill_md}: {HIDDEN} must be a YAML boolean, got {hidden!r}")
@@ -109,6 +108,10 @@ def check_skill(
     if not isinstance(data, dict):
         return [f"{skill_md}: frontmatter must be a YAML mapping"]
     findings = []
+    for key in data:
+        if key not in FRONTMATTER_KEYS:
+            findings.append(f"{skill_md}: unsupported frontmatter key {key!r}; expected "
+                            f"one of {', '.join(sorted(FRONTMATTER_KEYS))}")
     for key in ("name", "description"):
         value = data.get(key)
         if not isinstance(value, str) or not value.strip():
