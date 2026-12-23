@@ -38,6 +38,23 @@ def _capture_main(
     return rc, stdout.getvalue(), stderr.getvalue()
 
 
+def _seed_index_blob(root: Path, path: bytes, contents: bytes, *, stage: int) -> None:
+    subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+    (object_id,) = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=root,
+        input=contents,
+        capture_output=True,
+        check=True,
+    ).stdout.splitlines()
+    subprocess.run(
+        ["git", "update-index", "-z", "--index-info"],
+        cwd=root,
+        input=b"100644 %s %d\t%s\0" % (object_id, stage, path),
+        check=True,
+    )
+
+
 class CheckRunnerTests(unittest.TestCase):
     def test_cwd_independence_from_temp_directory_runs_real_check(self) -> None:
         script = REPO_ROOT / ".harness" / "check.py"
@@ -570,20 +587,7 @@ class CheckRunnerTests(unittest.TestCase):
     def test_eol_check_rejects_unmerged_git_index_entries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
-            blob = subprocess.run(
-                ["git", "hash-object", "-w", "--stdin"],
-                cwd=root,
-                input=b"unmerged\r\n",
-                capture_output=True,
-                check=True,
-            ).stdout.strip()
-            subprocess.run(
-                ["git", "update-index", "--index-info"],
-                cwd=root,
-                input=b"100644 " + blob + b" 3\tconflict.txt\n",
-                check=True,
-            )
+            _seed_index_blob(root, b"conflict.txt", b"unmerged\r\n", stage=3)
             result = check_runner._check_eol(root)
             self.assertEqual(result.status, "FAIL")
             self.assertIn(
@@ -596,17 +600,13 @@ class CheckRunnerTests(unittest.TestCase):
     def test_eol_check_reports_index_path_with_non_utf8_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            filename = os.fsdecode(b"bad-\xff\r.txt")
-            (root / filename).write_bytes(b"index\r\n")
-            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
-            subprocess.run(
-                ["git", "-c", "core.autocrlf=false", "add", "--", filename],
-                cwd=root,
-                check=True,
-            )
+            path = b"bad-\xff\r.txt"
+            _seed_index_blob(root, path, b"index\r\n", stage=0)
             result = check_runner._check_eol(root)
             self.assertEqual(result.status, "FAIL")
-            self.assertEqual(result.lines, (f"{filename!r}:1: tracked with i/crlf",))
+            self.assertEqual(
+                result.lines, (f"{os.fsdecode(path)!r}:1: tracked with i/crlf",)
+            )
 
     def test_eol_check_fails_closed_on_zero_tracked_files(self) -> None:
         empty_outcome = check_runner.CmdOutcome(0, "", "")
