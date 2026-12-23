@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -1028,16 +1029,55 @@ def test_personal_update_preview_failure_reports_json(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "command,missing", [(("update",), "--name"), (("evolve", "preview"), "--file")]
+    "command,missing,json_flag",
+    [
+        (("update",), "--name", "--json"),
+        (("evolve", "preview"), "--file", "--json"),
+        (("check",), "--dest", "--js"),
+        (("evolve", "preview"), "--file", "--jso"),
+    ],
 )
 def test_personal_argument_error_reports_json(
-    command: tuple[str, ...], missing: str
+    command: tuple[str, ...], missing: str, json_flag: str
 ) -> None:
-    code, out, err = _run_cli("personal", *command, "--dest", ".", "--json")
+    code, out, err = _run_cli("personal", *command, json_flag)
 
     assert code == 2 and not err, (out, err)
     report = json.loads(out)
     assert report["ok"] is False and missing in report["error"]
+
+
+@pytest.mark.parametrize("args", [("--", "--js"), ("--json=1",)])
+def test_personal_argument_error_stays_text_without_json_mode(args, capsys) -> None:
+    with pytest.raises(SystemExit) as exc:
+        hoa_main(["personal", "check", *args])
+    out, err = capsys.readouterr()
+    assert exc.value.code == 2 and not out
+    assert "usage: hoa personal check" in err
+
+
+def test_personal_json_preserves_non_ascii_error_on_cp1252_stdout(tmp_path: Path) -> None:
+    dest = tmp_path / "missing-\u4e2d"
+    source = Path(P.__file__).resolve().parents[2]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "hoa_cli.cli",
+            "personal",
+            "check",
+            "--dest",
+            str(dest),
+            "--json",
+        ],
+        env=os.environ | {"PYTHONPATH": str(source), "PYTHONIOENCODING": "cp1252"},
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 2 and not result.stderr, result.stderr
+    report = json.loads(result.stdout)
+    assert report["ok"] is False and str(dest) in report["error"]
 
 
 def test_removed_capability_still_validates_for_rollback(tmp_path: Path) -> None:
@@ -1105,7 +1145,9 @@ def test_check_and_route_distinguish_identical_and_diverged_files(tmp_path: Path
                 physical.write_bytes(physical.read_bytes() + b"\nPhysical-only notes.\n")
             code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
             assert code == (status == "diverged"), out
-            (reference,) = json.loads(out)["references"]
+            report = json.loads(out)
+            assert report["ok"] is (status != "diverged")
+            (reference,) = report["references"]
             (load,) = _load_plan(host, "ship release with alpha-cap")
             for reported in (reference, load):
                 assert reported["status"] == status
@@ -2299,7 +2341,6 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
 ) -> None:
     import errno
     import stat
-    import subprocess
     from hoa_cli.io import remove_tree_readonly_safe
     from hoa_cli.personal import compose
 

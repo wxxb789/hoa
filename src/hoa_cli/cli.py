@@ -2,7 +2,6 @@ import argparse
 import re
 import sqlite3
 import sys
-from itertools import takewhile
 from typing import NoReturn
 
 from . import __version__
@@ -18,9 +17,25 @@ from .rubrics import mining_commands as mining
 from .spec import commands as spec
 
 
-class _PersonalJSONParser(argparse.ArgumentParser):
+class _PersonalUsageError(Exception):
+    def __init__(self, parser: argparse.ArgumentParser, message: str) -> None:
+        super().__init__(message)
+        self.parser = parser
+
+
+class _PersonalParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
-        raise argparse.ArgumentError(None, message)
+        raise _PersonalUsageError(self, message)
+
+
+def _wants_personal_json(argv: list[str]) -> bool:
+    # The command parser may stop before it reaches --json. Let argparse resolve
+    # abbreviations and the -- delimiter independently of the failed arguments.
+    probe = argparse.ArgumentParser(add_help=False)
+    probe.add_argument("--json", action="store_true")
+    # An attached value is not a request for this valueless option.
+    args, _ = probe.parse_known_args(arg for arg in argv if "=" not in arg)
+    return args.json
 
 
 def build_parser(
@@ -52,19 +67,18 @@ def build_parser(
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    personal_json = (
-        bool(argv)
-        and argv[0] == "personal"
-        and "--json" in takewhile(lambda arg: arg != "--", argv)
-    )
     parser = build_parser(
-        parser_class=_PersonalJSONParser if personal_json else argparse.ArgumentParser
+        parser_class=(
+            _PersonalParser
+            if argv and argv[0] == "personal"
+            else argparse.ArgumentParser
+        )
     )
     try:
         args = parser.parse_args(argv)
-    except argparse.ArgumentError as exc:
-        if not personal_json:
-            raise
+    except _PersonalUsageError as exc:
+        if not _wants_personal_json(argv):
+            argparse.ArgumentParser.error(exc.parser, str(exc))
         personal.emit_json_error(str(exc))
         return 2
     try:

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from .commands import _emit_json, emit_json_error
 
 if TYPE_CHECKING:
     from .learn import Context
@@ -30,8 +31,13 @@ def _context(args: argparse.Namespace) -> Context:
 
 def _report(result: dict, as_json: bool, *, reject_conflicts: bool) -> int:
     conflicts = result.get("conflicts", ())
-    if as_json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+    refused = reject_conflicts and any(
+        conflict["kind"] == "contradiction" for conflict in conflicts
+    )
+    if as_json and refused:
+        emit_json_error("scoped preferences contradict each other", **result)
+    elif as_json:
+        _emit_json({"ok": True, **result})
     else:
         rows = (
             ([result["preference"]] if "preference" in result else [])
@@ -62,10 +68,7 @@ def _report(result: dict, as_json: bool, *, reject_conflicts: bool) -> int:
             )
         if not rows and not conflicts:
             print("No preferences.")
-    return int(
-        reject_conflicts
-        and any(conflict["kind"] == "contradiction" for conflict in conflicts)
-    )
+    return int(refused)
 
 
 def _run(args: argparse.Namespace) -> int:

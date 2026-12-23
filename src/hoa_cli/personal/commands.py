@@ -11,9 +11,13 @@ from ..io import format_exception_with_notes
 from . import HOSTS
 
 
+def _emit_json(payload: dict) -> None:
+    print(json.dumps(payload, indent=2, ensure_ascii=True))
+
+
 def _emit(payload: dict, args: argparse.Namespace, human: str) -> None:
     if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        _emit_json(payload)
     else:
         print(human)
         _emit_cleanup_warnings(payload)
@@ -27,11 +31,7 @@ def _emit_cleanup_warnings(payload: dict) -> None:
 
 
 def emit_json_error(error: str, **fields: object) -> None:
-    print(
-        json.dumps(
-            {"ok": False, "error": error, **fields}, indent=2, ensure_ascii=False
-        )
-    )
+    _emit_json({"ok": False, "error": error, **fields})
 
 
 def emit_failure(
@@ -96,7 +96,7 @@ def _run_discover(args: argparse.Namespace) -> int:
         hosts=args.host,
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        _emit_json(result)
     else:
         print(f"source: {result['source']}")
         footprint = result["source_footprint"]
@@ -136,7 +136,7 @@ def _run_update(args: argparse.Namespace) -> int:
         source=args.source,
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        _emit_json(result)
         return 0
     if not result.get("changed"):
         _emit(result, args, f"unchanged {args.name}")
@@ -190,7 +190,7 @@ def _run_propose(args: argparse.Namespace) -> int:
         "already_adopted": plan["already_adopted"],
     }
     if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        _emit_json(payload)
     else:
         print(plan["diff"], end="")
     return 0
@@ -257,7 +257,7 @@ def _run_apply(args: argparse.Namespace) -> int:
         adopt_user_blocks=args.adopt,
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        _emit_json(result)
     elif result["already_adopted"]:
         print(
             f"proposal {result['proposal_id']} already adopted on {result['target_skill']}"
@@ -282,7 +282,7 @@ def _run_check(args: argparse.Namespace) -> int:
     if args.json and findings:
         emit_json_error("skill check reported findings", **inspection)
     elif args.json:
-        print(json.dumps(inspection, indent=2, ensure_ascii=False))
+        _emit_json({"ok": True, **inspection})
     elif findings:
         print(f"FAIL {args.dest} ({len(findings)} finding(s))")
         for finding in findings:
@@ -301,7 +301,7 @@ def _run_route(args: argparse.Namespace) -> int:
         host=args.host,
     )
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        _emit_json(result)
     else:
         matched = [item["skill"] for item in result["matched"]]
         print(f"matched: {', '.join(matched) or '(none)'}")

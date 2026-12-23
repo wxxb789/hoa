@@ -570,14 +570,18 @@ def test_reflex_withholds_same_rank_learn_conflict(capsys, tmp_path):
     first = f"{query} weekly"
     _propose(capsys, tmp_path, "weekly", first, key=key, **scope)
     _propose(capsys, tmp_path, "monthly", f"{query} monthly", key=key, **scope)
-    _learn(capsys, tmp_path, "adopt", id="weekly")
+    adopted = _learn(capsys, tmp_path, "adopt", id="weekly")
+    assert adopted["ok"] is True
     journal = tmp_path / "decisions.jsonl"
     adopt = json.loads(journal.read_bytes().splitlines()[-1])
     learn_args = ("personal", "learn")
     options = ("--store", tmp_path, "--json")
     code, out, err = _run(capsys, *learn_args, "adopt", *options, "--id", "monthly")
     assert code == 1 and not err, (code, out, err)
-    assert json.loads(out)["preference"]["status"] == "proposed"
+    refused = json.loads(out)
+    assert refused["ok"] is False and refused["error"]
+    assert refused["preference"]["status"] == "proposed"
+    assert refused["conflicts"][0]["kind"] == "contradiction"
     _selected(_retrieve(capsys, tmp_path, query, repo="demo"), "weekly", first)
 
     # Both proposals have the same evidence, so the journal can replay this adoption.
@@ -587,6 +591,7 @@ def test_reflex_withholds_same_rank_learn_conflict(capsys, tmp_path):
     )
     assert code == 1 and not err, (code, out, err)
     resolved = json.loads(out)
+    assert resolved["ok"] is False and resolved["error"]
     assert resolved["effective"] == {}
     (conflict,) = resolved["conflicts"]
     assert (conflict["key"], conflict["kind"], conflict["winner"]) == (

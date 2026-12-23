@@ -200,9 +200,10 @@ in the JSON `status` field. An interrupt during post-commit cleanup exits with c
 reports the committed cleanup failure. This recovery covers errors and interrupts while the CLI
 is running, not abrupt process termination or power loss.
 
-Personal commands run with `--json` report failures as a single JSON object on stdout, with
-`"ok": false` and an `error` message. Check findings, proposal preview details and write recovery
-fields remain available when applicable. Exit codes still distinguish findings, errors and interrupts.
+Personal commands run with `--json` report `"ok": true` on success or `"ok": false` and an `error`
+message on failure, in a single JSON object on stdout. Check findings, preference conflicts,
+proposal preview details and write recovery fields remain available when applicable. Exit codes
+still distinguish findings, errors and interrupts.
 
 `hoa personal check --json` reports each skill's `provenance`: `personal-manifest`, `catalog`,
 `legacy-metadata`, or `unknown`. A curated name alone does not establish provenance. Mutation
