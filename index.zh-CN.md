@@ -82,6 +82,7 @@ targets:  runtime-agnostic | repo-only |
 | cross-platform-skills | rule | software-development | repo-only | - | `rules/cross-platform-skills.md` | 技能在 Windows、Linux、macOS 上原样可跑：安装完整 ../ 依赖闭包、正斜杠相对路径、标准库 Python 显式 UTF-8、技能脚本用 uv run 且带 PEP 723 块 |
 | generalization-rubric | rule | software-development,work-management | repo-only | - | `rules/generalization-rubric.md` | 技能进入公开目录的唯一标准：陌生人在全新机器上能跑通——六道门槛、硬性失败项、回灌不变量 |
 | generated-means-generated | rule | software-development,work-management,self-management | repo-only | - | `rules/generated-means-generated.md` | 生成文件绝不手改；再生成随同一提交，漂移即 CI 失败 |
+| native-validation | rule | software-development | repo-only | - | `rules/native-validation.md` | 要求门禁、验证和 lint 使用权威结构化证据，并测试失败分支 |
 | skill-composition | rule | software-development | repo-only | - | `rules/skill-composition.md` | 隐藏子技能：一个可见性标记加 Codex 旁路文件，以 Read 链接串联扁平同级目录且只下一层，必守规则留在父技能，隐藏不等于授权 |
 | skill-naming | rule | software-development | repo-only | - | `rules/skill-naming.md` | 技能名是稳定 ID 和兜底路由信号：kebab-case 且与目录同名、族内按“族-对象-动词”排列、动词全库一义、禁用泛词、hoa- 只给技能库元技能族、改名走退役登记 |
 | adopt-a-pattern | workflow | software-development | repo-only | - | `workflows/adopt-a-pattern.md` | 把 ref 地图里的 what-to-steal 笔记变成落地、归类、带署名 artifact 的有限步骤 |

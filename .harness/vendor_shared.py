@@ -30,11 +30,16 @@ SHARED = HARNESS_DIR / "shared"
 # Optional overrides when a canonical vendored source lives outside .harness/shared/.
 SOURCES: dict[str, Path] = {
     "external-skills.yaml": ROOT / "catalog" / "external-skills.yaml",
+    "native-validation.md": ROOT / "rules" / "native-validation.md",
 }
 
 # shared file name → destination skill dirs
 CONSUMERS: dict[str, list[str]] = {
     "external-skills.yaml": ["src/hoa_cli/data"],
+    "native-validation.md": [
+        "skills/engineering/harness-engineering/references",
+        "skills/engineering/mechanical-gate-design/references",
+    ],
     "challenge.py": ["skills/gdd/gdd/scripts"],
     "_challenge_runner.py": ["skills/gdd/gdd/scripts"],
     "gdd_process.py": ["skills/gdd/gdd/scripts"],

@@ -6,8 +6,8 @@ gate resolves. This is the shape that worked, in the order the decisions are tak
 ## The manifest
 
 - One file per goal, beside its evidence record: `docs/evidence/<goal>-citations.tsv`.
-- Tab-separated; a header row names the columns in order; `#` comments and blank lines ignored. Columns:
-  `rule_id`, `test`, `package`, `artifact`.
+- Parse TSV with a delimited-record reader; require the header columns `rule_id`, `test`, `package`,
+  `artifact` in order. Keep comments outside the manifest rather than defining a second grammar.
 - `artifact` is free text naming where the run's own bytes live (the evidence record's section, the
 test's file). It is deliberately **not parsed** — keep the one human-facing column out of the machine's
   path, so a later re-wording of the prose cannot break the check, and the check cannot be satisfied by
@@ -15,16 +15,12 @@ test's file). It is deliberately **not parsed** — keep the one human-facing co
 
 ## What the check does, per row
 
-- The named test must **exist** in the named package (grep the package's `_test.go` for `func <test>(`),
-  and then it must **run and pass**. Existence alone certifies a name, not a rule — the citation is an
-  *executed* pass.
-- A test the runner reports as `--- SKIP` is a FAIL. A cited test that is skipped on this platform is not
-  the evidence the row claims.
-- **Batch the execution per package, not per row.** One `go test -count=1 -v -run '^(<a>|<b>|<c>)$' <pkg>`
-  per package, then require each cited test's own `--- PASS` line (and a positive count — a filter that
-  matches nothing exits 0, which is §1 one level down). A per-row invocation pays a full compile per
-  citation; on a manifest of a few dozen rows that is gate wall-clock nobody can explain later, and it is
-  the difference between a step the harness tolerates and one someone eventually widens the timeout for.
+- The named test must **run and pass**. Match its exact identity in the test runner's parsed
+  evidence; a skipped, failed or missing test cannot discharge a citation. If a preflight also
+  locates declarations, use the language's AST or the runner's structured discovery API.
+- **Batch the execution per package, not per row.** For Go, run `go test -count=1 -json <pkg>`
+  once per package, parse JSON events, and require successful process exit and a `pass` action
+  for every cited `(Package, Test)` pair. Fail when the expected inventory is empty or incomplete.
 - A citation may not point outside what the gate itself tests: refuse a `package` the gate's own target
   list does not cover (resolved, not string-prefixed — §3).
 
@@ -45,9 +41,9 @@ The manifest can cover only the obligations a **re-runnable** test discharges. O
 is a one-off external run (a native harness, a paid API, a production read, a live model turn) cannot be
 re-executed by a gate, and no amount of design makes them so.
 
-- Do **not** silently omit them. Name the excluded rule ids in the manifest's own header comment, with the
-  reason, so the file says what it leaves out. A manifest that is quietly short is a claim stronger than its
-  evidence — precisely the defect the mechanism exists to stop, reintroduced by the fix.
+- Do **not** silently omit them. Record each non-rerunnable rule id and its reason in the adjacent
+  evidence record. A passing citation gate does not discharge those obligations; each still requires
+  its own execution evidence.
 - Do **not** close the gap by parsing the prose to discover rule ids. Prose parsing is the fragility being
   replaced; a check that depends on the matrix's wording inherits the loop it was built to end. Completeness
   is asserted by the author at write time, through the excluded-set list.
@@ -58,7 +54,8 @@ re-executed by a gate, and no amount of design makes them so.
 
 The seed comes from a goal whose matrix was already frozen and merged; the goals that follow usually carry no
 matrix at all — their contract is a `Done when` list, a `Bounds` paragraph, and an instruction-file area they
-touch. Derive the ids at write time, one number space per source, and name the spaces in the header:
+touch. Derive the ids at write time, one number space per source, and describe those spaces in the
+adjacent evidence record:
 
 - `D*` — the contract's `Done when` clauses, in order.
 - `B*` — its `Bounds` clauses, in order.
@@ -76,8 +73,7 @@ hides it. Keep the clause's own words out of the row: the id, the test, and wher
 ## Landing it without reddening what already merged
 
 - **Scope the step to the goals that opt in — in data the repo carries** (the goal's own declared surface),
-  never through an exemption list of older goal ids. An exemption list is a second exclusion mechanism beside
-  the manifest's own header, and it is the half nobody updates.
+  never through an exemption list of older goal ids.
 - **Enforce the per-goal obligation where the goal is still open.** Goals that predate the mechanism keep
   their landed record; the requirement reaches new work through the driver, which refuses to run or accept a
   goal whose manifest is missing (a block naming the path), rather than through the gate failing every tree

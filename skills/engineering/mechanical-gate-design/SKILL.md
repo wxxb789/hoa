@@ -4,10 +4,10 @@ disable-model-invocation: true
 description: >-
   Design or audit fail-closed pass/fail CI, merge, publish, or delete gates so degenerate inputs
   (empty check sets, truncated pagination, ambiguous refs, unbound verdicts, inherited env,
-  regex-bypassed pins) never read green. Not for runtime fault probes (verification-probes) or
+  missing structured evidence) never read green. Not for runtime fault probes (verification-probes) or
   script consolidation (harness-engineering).
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "design fail-closed gates that reject degenerate inputs: empty sets, pagination, resolved refs, bound verdicts, pure guards, structural pins"
@@ -75,12 +75,11 @@ Not for: general unit-test design, refactoring sprawling scheduled scripts into 
 13. **Scope silencers and prove them in pairs.** Store temporary suppressions as re-read data at the
     shared choke point, scoped to one resolved source. Prove with a control run (off -> fails,
     on -> silent for that source while neighbor findings survive).
-14. **Harder verdict wins when exit status and parsed counts disagree.** Reject the entire batch on
-    nonzero exit regardless of printed `PASS` markers; fail an item if both `FAIL`/`SKIP` and `PASS`
-    appear; order outer timeouts strictly above inner timeouts and emit a named `FAIL` verdict.
-15. **Parse documents structurally — never pin claims with raw text grep.** Tokenize or parse YAML/
-    JSON/AST into the structure the consumer actually evaluates, fail closed on unmodeled constructs,
-    and disclose any uncheckable residue explicitly.
+14. **Harder verdict wins when exit status and structured counts disagree.** Reject the batch on
+    nonzero exit. Conflicting item statuses fail; order outer timeouts above inner timeouts and emit
+    a named failure verdict.
+15. **Use native evidence.** Read [native validation evidence](references/native-validation.md)
+    before implementing the decision; fail closed when the consumer's semantics are unmodeled.
 
 Detailed operational rules for sections 7–15 live in
 [`references/environment-and-structural-pins.md`](references/environment-and-structural-pins.md).

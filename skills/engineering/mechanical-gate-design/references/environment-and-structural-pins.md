@@ -77,16 +77,16 @@ Detailed discipline for §7–§15 of `mechanical-gate-design`.
 
 ## §14 Exit status vs parsed summary counts
 
-- Check process exit status independently of parsed output lines: a nonzero exit invalidates the
-  entire batch even if every printed test line says `PASS`.
-- Evaluate `FAIL` and `SKIP` markers before `PASS` markers when an item emits both.
+- Check process exit status independently of the producer's parsed verdict: a nonzero exit
+  invalidates the batch even if every item reports success.
+- Reject conflicting terminal states for the same item; a skip is not a passing execution.
 - Order outer runner deadlines strictly above inner component deadlines, enforce a total budget
   across N batches (not just per batch), and catch outer timeout to emit a named `FAIL` verdict.
 
 ## §15 Structural pins over documents
 
-- Parse workflows, manifests, and configs with a real parser or domain tokenizer instead of regex
-  grep; refuse unknown or folded constructs loudly.
+- Parse workflows, manifests, and configs under [native validation evidence](native-validation.md).
+  Accept equivalent formatting when the consumer does; reject unsupported semantics explicitly.
 - Model the consumer's actual semantics (e.g. `exclude` before `include`, ordered branch negation
   `[main, '!main']`, literal quotes inside plain YAML scalars) or explicitly refuse unmodeled
   features in the pin's docstring.

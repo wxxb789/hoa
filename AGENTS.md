@@ -51,6 +51,9 @@ identifiers.
 
 ## Engineering restraint
 
+Use [native validation evidence](rules/native-validation.md) when authoring or migrating any
+guard, checker, verification step, or lint rule.
+
 Scripts and tests follow one bar: default to deletion. Keep a gate, check, or abstraction only when
 removing it risks real, irreversible harm, or after the same pain has hit three times.
 
