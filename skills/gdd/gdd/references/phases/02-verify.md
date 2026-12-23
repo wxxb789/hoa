@@ -3,8 +3,8 @@
 The agent's report is a claim, never evidence:
 
 - Settle the tree before gating: sample `git status --porcelain` and the newest mtime under changed
-  paths twice a few seconds apart, and run gates only when both samples match. A failure within seconds
-  of a `done` report is suspect by default — re-run once on the settled tree before calling it real.
+  paths twice a few seconds apart, and run gates only when both samples match. Invalidate a gate run
+  if the execution evidence shows it observed a different tree.
 - **Resolve local gate concurrency from the project profile, not from CI's default.** Take the worker
   count from the profile or a `GDD_*` key with a conservative documented default; on a host smaller than
   the CI runner, the default parallelism triggers an OOM kill that reads like a code regression. Record
@@ -14,13 +14,13 @@ The agent's report is a claim, never evidence:
 - Read model and provider metadata early before `events.ndjson` truncates (`events_truncated`); when the
   run record says `model: null`, cite the CLI config's default as config default, never as the run's fact.
 - Run the repo's gates yourself and read real exit codes.
-- **Exit 0 means the process ended, not that the phase finished.** Read the run's final assistant text
-  (`answer.md`): a report ending with "the gate is running, waiting for its result" ended mid-gate.
-  Reconcile the run's partial work first (phase 7) and run the remaining gates yourself — never
-  accept the exit code as completion; a further attempt is a new `gdd.py stage` dispatch that
-  spends a round.
-- **A non-zero gate that names a missing build output is a prerequisite failure, not a regression.**
-  Read the message before calling it a delta; produce the artifacts and re-run.
+- **Exit 0 means the process ended, not that the phase finished.** Require terminal gate results
+  for the observed tree; `answer.md` can explain a missing result but cannot supply it. Reconcile
+  partial work first (phase 7) and run the remaining gates yourself. A further `gdd.py stage`
+  dispatch spends a round.
+- **Verify prerequisites at the boundary that owns them.** For a missing build output, use a
+  native filesystem check on the required artifact or the producer's typed result; repair the
+  prerequisite and rerun without treating the diagnostic text as the failure classification.
 - Map every contract clause to a test name or evidence row; a clause with no test is unfinished work.
 - **Check proof order.** For each clause, the report must show the pre-change expected failure or
   characterization baseline that was observed and then the green command with its exit code; where

@@ -69,9 +69,8 @@ Not for: general unit-test design, refactoring sprawling scheduled scripts into 
     directory, absolute tool paths, and explicit platform-capability guards. Never let ambient
     `$HOME` state or runtime recursion/path defaults decide pass/fail.
 12. **Treat never-ran external dependencies as a third state.** Separate `passed`, `ran-and-failed`,
-    and `never-ran` (zero steps, infra/quota refusal). Keep never-ran blocking by default; any
-    override must re-read live preconditions, match specific evidence, self-expire, and live in the
-    caller.
+    and `never-ran` using producer fields. Keep a required check blocking unless its execution
+    and passing terminal result are established.
 13. **Scope silencers and prove them in pairs.** Store temporary suppressions as re-read data at the
     shared choke point, scoped to one resolved source. Prove with a control run (off -> fails,
     on -> silent for that source while neighbor findings survive).
