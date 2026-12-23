@@ -479,7 +479,8 @@ def test_personal_update_preserves_user_edits_and_is_idempotent(tmp_path: Path) 
     assert b"\n" not in stable_bytes.replace(b"\r\n", b"")
     stable_manifest = manifest_path.read_bytes()
 
-    assert _personal_json(host, "update", "--apply")["changed"] is False
+    unchanged = _personal_json(host, "update", "--apply")
+    assert unchanged["changed"] is False and unchanged["status"] == "unchanged"
     assert skill_md.read_bytes() == stable_bytes
     assert manifest_path.read_bytes() == stable_manifest
     assert len(json.loads(stable_manifest)["snapshots"]) == 1
@@ -2705,6 +2706,593 @@ def test_manifest_replace_interrupt_requires_observed_candidate_identity(tmp_pat
         assert payload["status"] == "not-committed"
         assert manifest_path.read_bytes() == before
         assert not list(host.glob(".hoa-proposal-*"))
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_personal_writes_accept_parent_components_in_dest(
+    tmp_path, monkeypatch, relative
+):
+    source = _source(tmp_path, "alpha-cap", "beta-cap", hidden=("beta-cap",))
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    host = tmp_path / "host"
+    dest = (Path() if relative else cwd) / ".." / host.name
+    init = (
+        "--source",
+        source,
+        "--capability",
+        "alpha-cap",
+        "--trigger",
+        "ship release",
+    )
+    assert _personal_json(dest, "init", *init)["status"] == "committed"
+    initial = _tree_hash(host)
+    assert _personal_json(dest, "init", *init)["status"] == "unchanged"
+    assert _tree_hash(host) == initial
+    code, out, err = _run_cli(
+        "personal",
+        "discover",
+        "--source",
+        source,
+        "--dest",
+        dest,
+        "--enable",
+        "beta-cap",
+        "--json",
+    )
+    assert code == 0, (out, err)
+    assert json.loads(out)["status"] == "committed"
+    assert (host / "beta-cap" / "SKILL.md").is_file()
+    # Use the same noncanonical spelling for a separate, visible update source.
+    update_source = _source(tmp_path / "update", "alpha-cap", "gamma-cap")
+    assert (
+        _personal_json(
+            dest,
+            "update",
+            "--apply",
+            "--source",
+            update_source,
+            "--add-capability",
+            "gamma-cap",
+        )["status"]
+        == "committed"
+    )
+    assert _personal_json(dest, "rollback")["removed_siblings"] == ["gamma-cap"]
+    assert (
+        _personal_json(dest, "apply", "--file", FIXTURE, "--apply")["status"]
+        == "committed"
+    )
+    assert json.loads(_manifest(host).read_bytes())["active_proposals"]
+
+
+@pytest.mark.parametrize("extra", ["legacy-file", "legacy-directory", "unknown-file"])
+def test_rollback_accepts_only_the_legacy_precommit_file(tmp_path, extra):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    old_manifest = _manifest(host).read_bytes()
+    skill = host / "my-flow" / "SKILL.md"
+    initial = skill.read_bytes()
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    update = _personal_json(
+        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
+    )
+    snapshot = skill.parent / ".hoa-snapshots" / update["snapshot"]["id"]
+    extra_path = snapshot / (
+        "user-notes"
+        if extra == "unknown-file"
+        else f"{skillfile.MANIFEST_NAME}.precommit"
+    )
+    if extra == "legacy-directory":
+        extra_path.mkdir()
+        extra_path = extra_path / "user-file"
+    extra_path.write_bytes(old_manifest)
+    before = _tree_hash(host)
+
+    rc, out, err = _personal(host, "rollback", "--json")
+    result = json.loads(out)
+    if extra == "legacy-file":
+        assert rc == 0 and result["status"] == "committed", (out, err)
+        assert skill.read_bytes() == initial and not snapshot.exists()
+        assert result["removed_siblings"] == ["beta-cap"]
+    else:
+        assert rc == 2 and result["status"] == "not-committed", (out, err)
+        assert "snapshot contains unrecorded files or directories" in result["error"]
+        assert _tree_hash(host) == before
+
+
+def test_personal_update_blocks_the_same_third_party_defect_only_when_reachable(
+    tmp_path,
+):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    external = host / "external-helper"
+    external.mkdir()
+    (external / "SKILL.md").write_text(
+        '---\nname: external-helper\ndescription: "An independent helper."\n---\n\n'
+        "See ../missing-helper/SKILL.md for optional upstream context.\n",
+        encoding="utf-8",
+    )
+    beta = _write_skill(source / "skills", "engineering", "beta-cap") / "SKILL.md"
+    plain = beta.read_bytes()
+    opts = ("--apply", "--source", source, "--add-capability", "beta-cap")
+    # The source catalog is separate; introduce the installed edge after beta is in the host.
+    _personal_json(host, "update", *opts)
+    installed = host / "beta-cap" / "SKILL.md"
+    installed.write_bytes(plain + b"\nSee ../external-helper/SKILL.md.\n")
+    before = _tree_hash(host)
+    rc, out, _ = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    result = json.loads(out)
+    assert rc == 2 and result["status"] == "not-committed", result
+    assert (
+        "missing sibling dependency:" in result["error"]
+        and "missing-helper" in result["error"]
+    )
+    assert _tree_hash(host) == before
+    installed.write_bytes(plain)
+    assert (
+        _personal_json(host, "apply", "--file", FIXTURE, "--apply")["status"]
+        == "committed"
+    )
+
+
+def test_nested_projected_edit_applies_hoa_validation_to_its_skill(tmp_path):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    external = host / "external-helper"
+    external.mkdir()
+    (external / "SKILL.md").write_text(
+        '---\nname: external-helper\ndescription: "An independent helper."\n---\n',
+        encoding="utf-8",
+    )
+    assert P.check_skills_root(host) == []
+    findings = P.check_skills_root(
+        host,
+        overrides={
+            external / "agents" / "openai.yaml": "policy:\n  allow_implicit_invocation: false\n"
+        },
+    )
+    assert any(
+        "external-helper" in finding and "metadata must be a YAML mapping" in finding
+        for finding in findings
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["destination", "source", "backup-disappeared", "publish-interrupted"]
+)
+def test_discover_guards_package_replacement_placement(tmp_path, monkeypatch, fault):
+    source = _source(
+        tmp_path, "alpha-cap", "beta-cap", hidden=("alpha-cap", "beta-cap")
+    )
+    host = tmp_path / "host"
+    alpha = host / "alpha-cap"
+    beta = host / "beta-cap"
+    shutil.copytree(source / "skills" / "engineering" / alpha.name, alpha)
+    shutil.copytree(source / "skills" / "productivity" / beta.name, beta)
+    original_alpha = _tree_hash(alpha)
+    original_beta = _tree_hash(beta)
+    rename = Path.rename
+    if fault == "destination":
+        # A new target can appear after planning even though there was no old package.
+        shutil.rmtree(beta)
+
+    def race(path, target):
+        if target == alpha and path.parent.name.startswith(".hoa-discover-"):
+            if fault == "source":
+                (beta / "user-note").write_bytes(b"outside edit")
+            elif fault == "destination":
+                beta.mkdir()
+                (beta / "user-note").write_bytes(b"outside placement")
+            elif fault == "publish-interrupted":
+                rename(path, target)
+                raise KeyboardInterrupt("interrupted after publishing replacement")
+        if path == beta and fault == "backup-disappeared":
+            rename(path, tmp_path / "external-beta")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", race)
+    code, out, err = _run_cli(
+        "personal",
+        "discover",
+        "--dest",
+        host,
+        "--source",
+        source,
+        "--enable",
+        "alpha-cap,beta-cap",
+        "--json",
+    )
+    result = json.loads(out)
+    assert result["status"] == (
+        "needs-manual-recovery" if fault == "backup-disappeared" else "not-committed"
+    ), (out, err)
+    assert _tree_hash(alpha) == original_alpha
+    if fault == "destination":
+        assert code == 2 and "destination appeared concurrently" in result["error"]
+        assert (beta / "user-note").read_bytes() == b"outside placement"
+    elif fault == "source":
+        assert code == 2 and "changed since planning" in result["error"]
+        assert (beta / "user-note").read_bytes() == b"outside edit"
+    elif fault == "backup-disappeared":
+        assert code == 2 and not beta.exists()
+        assert _tree_hash(tmp_path / "external-beta") == original_beta
+        assert Path(result["recovery_path"]).is_dir()
+    else:
+        assert code == 130 and _tree_hash(beta) == original_beta
+    if fault != "backup-disappeared":
+        assert not list(host.glob(".hoa-discover-*"))
+
+
+@pytest.mark.parametrize("fault", ["locked", "changed", "recreated", "stat-denied"])
+def test_rollback_guards_sibling_move_and_preserves_external_data(
+    tmp_path, monkeypatch, fault
+):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(
+        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
+    )
+    beta = host / "beta-cap"
+    skill = host / "my-flow" / "SKILL.md"
+    original = _manifest(host).read_bytes()
+    previous = _tree_hash(beta)
+    identity = skill.stat().st_ino
+    rename, replace, lstat = Path.rename, Path.replace, Path.lstat
+
+    def race(path, target):
+        if path == beta:
+            if fault == "locked":
+                raise PermissionError("sibling locked")
+            (path / "user-note").write_bytes(b"external edit")
+        return rename(path, target)
+
+    def fail_manifest(path, target):
+        if target == _manifest(host):
+            beta.mkdir()
+            (beta / "user-note").write_bytes(b"external replacement")
+            raise OSError("manifest refused")
+        return replace(path, target)
+
+    def deny_stat(path, *args, **kwargs):
+        if path.name == beta.name and path.parent.name.startswith(".hoa-rollback-"):
+            raise PermissionError("backup lstat denied")
+        return lstat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if fault == "recreated":
+            patch.setattr(Path, "replace", fail_manifest)
+        elif fault == "stat-denied":
+            patch.setattr(Path, "lstat", deny_stat)
+        else:
+            patch.setattr(Path, "rename", race)
+        rc, out, err = _personal(host, "rollback", "--json")
+    result = json.loads(out)
+    assert rc == 2 and _manifest(host).read_bytes() == original, (out, err)
+    if fault == "recreated":
+        assert (
+            result["status"] == "needs-manual-recovery"
+            and result["error"] == "manifest refused"
+        )
+        backup = Path(result["recovery_path"]) / beta.name
+        assert _tree_hash(backup) == previous
+        assert (beta / "user-note").read_bytes() == b"external replacement"
+    else:
+        assert result["status"] == "not-committed"
+        assert skill.stat().st_ino == identity
+        assert not list(host.glob(".hoa-rollback-*"))
+        if fault == "changed":
+            assert "changed since planning" in result["error"]
+            assert (beta / "user-note").read_bytes() == b"external edit"
+        else:
+            assert (
+                "sibling locked" if fault == "locked" else "backup lstat denied"
+            ) in result["error"]
+            assert _tree_hash(beta) == previous
+
+
+@pytest.mark.parametrize("fault", ["live", "candidate"])
+def test_executor_rejects_replaced_tracked_file_even_with_identical_bytes(
+    tmp_path, monkeypatch, fault
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    previous = _tree_hash(host)
+    rename, replace = Path.rename, Path.replace
+    new_inode = None
+
+    def substitute(path, target):
+        nonlocal new_inode
+        if path.name == ".new-snapshot":
+            changed = (
+                skill if fault == "live" else path.with_name(".candidate") / skill.name
+            )
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(changed.read_bytes())
+            new_inode = replacement.stat().st_ino
+            replace(replacement, changed)
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", substitute)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    result = json.loads(out)
+    assert rc == 2 and result["status"] == "not-committed", (out, err)
+    assert ("ownership changed" if fault == "live" else "candidate changed") in result[
+        "error"
+    ]
+    assert _tree_hash(host) == previous
+    if fault == "live":
+        assert skill.stat().st_ino == new_inode
+
+
+def test_rollback_continues_tracked_file_recovery_after_first_restore_is_locked(
+    tmp_path, monkeypatch
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    skill = host / "my-flow" / "SKILL.md"
+    sidecar = skill.parent / "agents" / "openai.yaml"
+    original_skill = skill.read_bytes()
+    original_sidecar = sidecar.read_bytes()
+    edited_sidecar = original_sidecar + b"\n# Operator annotation.\n"
+    sidecar.write_bytes(edited_sidecar)
+    original_manifest = _manifest(host).read_bytes()
+    replace, write = Path.replace, mutation.atomic_write_bytes
+
+    def fail_manifest(path, target):
+        if target == _manifest(host):
+            replace(path, target)
+            raise OSError("interrupted after manifest replacement")
+        return replace(path, target)
+
+    def fail_restore(path, data, **kwargs):
+        if path == _manifest(host):
+            raise PermissionError("manifest locked on restore")
+        if path == sidecar:
+            raise PermissionError("sidecar locked on restore")
+        return write(path, data, **kwargs)
+
+    monkeypatch.setattr(Path, "replace", fail_manifest)
+    monkeypatch.setattr(mutation, "atomic_write_bytes", fail_restore)
+    rc, out, err = _personal(host, "rollback", "--json")
+    result = json.loads(out)
+    assert rc == 2 and result["status"] == "needs-manual-recovery", (out, err)
+    assert result["error"] == "interrupted after manifest replacement"
+    assert "manifest locked" in " ".join(result["recovery_errors"])
+    assert "sidecar locked" in " ".join(result["recovery_errors"])
+    backup = Path(result["recovery_path"]) / ".current"
+    assert (backup / skillfile.MANIFEST_NAME).read_bytes() == original_manifest
+    assert (backup / "agents" / sidecar.name).read_bytes() == edited_sidecar
+    assert (
+        skill.read_bytes() == original_skill
+        and sidecar.read_bytes() == original_sidecar
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["before-mkdir", "after-mkdir", "external-mkdir", "parent-cleanup"]
+)
+def test_snapshot_parent_recovery_removes_only_owned_directories(
+    tmp_path, monkeypatch, fault
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    parent = host / "my-flow" / ".hoa-snapshots"
+    before = _tree_hash(host)
+    mkdir, rmdir, replace = Path.mkdir, Path.rmdir, Path.replace
+
+    def race(path, *args, **kwargs):
+        if path == parent and fault != "parent-cleanup":
+            if fault != "before-mkdir":
+                mkdir(path, *args, **kwargs)
+            if fault == "external-mkdir":
+                (path / "user-data").write_bytes(b"external data")
+                raise PermissionError("external parent appeared")
+            raise KeyboardInterrupt("interrupted while creating parent")
+        return mkdir(path, *args, **kwargs)
+
+    def abort_apply(path, target):
+        if target == _manifest(host):
+            raise OSError("manifest refused")
+        return replace(path, target)
+
+    def interrupt_cleanup(path):
+        if path == parent:
+            raise KeyboardInterrupt("parent cleanup interrupted")
+        return rmdir(path)
+
+    monkeypatch.setattr(Path, "mkdir", race)
+    if fault == "parent-cleanup":
+        monkeypatch.setattr(Path, "replace", abort_apply)
+        monkeypatch.setattr(Path, "rmdir", interrupt_cleanup)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    result = json.loads(out)
+    assert rc == (130 if fault in {"before-mkdir", "after-mkdir"} else 2), (out, err)
+    if fault == "before-mkdir":
+        assert result["status"] == "not-committed" and not parent.exists()
+        assert _tree_hash(host) == before
+        assert not list(host.glob(".hoa-proposal-*"))
+    else:
+        assert result["status"] == "needs-manual-recovery"
+        staging = Path(result["recovery_path"])
+        assert (staging / ".current" / skillfile.MANIFEST_NAME).is_file()
+        expected = (
+            "parent cleanup interrupted"
+            if fault == "parent-cleanup"
+            else "directory ownership is uncertain"
+        )
+        assert any(
+            str(parent) in message and expected in message
+            for message in result["recovery_errors"]
+        )
+        if fault == "external-mkdir":
+            assert (parent / "user-data").read_bytes() == b"external data"
+        else:
+            assert not list(parent.iterdir())
+
+
+@pytest.mark.parametrize("command", ["update", "rollback"])
+def test_locked_first_tracked_file_can_be_retried_without_orphaning_a_snapshot(
+    tmp_path, monkeypatch, command
+):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    opts = ("--apply", "--source", source, "--add-capability", "beta-cap")
+    if command == "rollback":
+        _personal_json(host, "update", *opts)
+        opts = ()
+    skill = host / "my-flow" / "SKILL.md"
+    before = _tree_hash(host)
+    replace = Path.replace
+
+    def deny_replace(path, target):
+        if target == skill:
+            raise PermissionError("tracked file locked")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", deny_replace)
+        rc, out, err = _personal(host, command, *opts, "--json")
+    result = json.loads(out)
+    assert rc == 2 and result["status"] == "not-committed", (out, err)
+    assert "tracked file locked" in result["error"] and _tree_hash(host) == before
+    assert not list(host.glob(f".hoa-{command}-*"))
+    assert _personal_json(host, command, *opts)["status"] == "committed"
+
+
+@pytest.mark.parametrize(
+    "fault", ["interrupt", "noted-missing", "plain-missing", "permission"]
+)
+def test_failed_apply_keeps_original_error_and_reports_secondary_cleanup(
+    tmp_path, monkeypatch, fault
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    original = _tree_hash(host)
+    replace, cleanup = Path.replace, mutation.remove_tree_readonly_safe
+    staging = None
+
+    def abort(path, target):
+        if target == _manifest(host):
+            raise OSError("manifest refused")
+        return replace(path, target)
+
+    def dispose(path):
+        nonlocal staging
+        if not path.name.startswith(".hoa-proposal-"):
+            return cleanup(path)
+        staging = path
+        if fault == "plain-missing":
+            cleanup(path)
+            raise FileNotFoundError("staging already gone")
+        if fault == "interrupt":
+            raise KeyboardInterrupt("staging cleanup interrupted")
+        error = (
+            FileNotFoundError("staging missing")
+            if fault == "noted-missing"
+            else PermissionError("staging locked")
+        )
+        error.add_note("permissions could not be restored")
+        raise error
+
+    monkeypatch.setattr(Path, "replace", abort)
+    monkeypatch.setattr(mutation, "remove_tree_readonly_safe", dispose)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    result = json.loads(out)
+    assert (
+        rc == 2
+        and result["error"] == "manifest refused"
+        and result["status"] == "not-committed"
+    ), (out, err)
+    if fault == "plain-missing":
+        assert "cleanup_warnings" not in result and _tree_hash(host) == original
+    else:
+        assert Path(result["recovery_path"]) == staging and staging.is_dir()
+        (warning,) = result["cleanup_warnings"]
+        assert (
+            "staging cleanup interrupted"
+            if fault == "interrupt"
+            else "permissions could not be restored"
+        ) in warning
+        cleanup(staging)
+        assert _tree_hash(host) == original
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "exit-apply",
+        "backup-inspect",
+        "backup-denied",
+        "staging-cleanup",
+        "snapshot-cleanup",
+    ],
+)
+def test_post_commit_failures_keep_the_published_manifest(tmp_path, monkeypatch, fault):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(
+        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
+    )
+    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    snapshots = host / "my-flow" / ".hoa-snapshots"
+    first, second = sorted(snapshots.iterdir())
+    apply, open_file, rmtree = mutation.PersonalWrite._apply, Path.open, shutil.rmtree
+    retired_backups = set()
+
+    def interrupt_on_return(operation):
+        apply(operation)
+        raise KeyboardInterrupt("after successful apply")
+
+    def inspect(path, *args, **kwargs):
+        if path.parent in retired_backups:
+            if fault == "backup-denied":
+                raise PermissionError("backup inspection denied")
+            raise KeyboardInterrupt("backup inspection interrupted")
+        return open_file(path, *args, **kwargs)
+
+    def dispose(path, *args, **kwargs):
+        selected = (
+            Path(path) == first
+            if fault == "snapshot-cleanup"
+            else Path(path).name.startswith(".hoa-rollback-")
+        )
+        if selected:
+            raise KeyboardInterrupt("post-commit cleanup interrupted")
+        return rmtree(path, *args, **kwargs)
+
+    if fault == "exit-apply":
+        monkeypatch.setattr(mutation.PersonalWrite, "_apply", interrupt_on_return)
+    elif fault.startswith("backup-"):
+        replace = Path.replace
+
+        def watch_commit(path, target):
+            result = replace(path, target)
+            if target == _manifest(host):
+                retired_backups.add(path.parents[1] / "beta-cap")
+            return result
+
+        monkeypatch.setattr(Path, "replace", watch_commit)
+        monkeypatch.setattr(Path, "open", inspect)
+    else:
+        monkeypatch.setattr(shutil, "rmtree", dispose)
+
+    rc, out, err = _personal(host, "rollback", "--snapshot", first.name, "--json")
+    result = json.loads(out)
+    assert rc == (0 if fault == "backup-denied" else 130), (out, err)
+    assert result["status"] == (
+        "committed" if fault == "exit-apply" else "committed-with-cleanup-failure"
+    )
+    manifest = json.loads(_manifest(host).read_bytes())
+    assert (
+        manifest["snapshots"] == []
+        and manifest["rollbacks"][-1]["snapshot_id"] == first.name
+    )
+    assert not (host / "beta-cap").exists()
+    if fault == "backup-denied":
+        assert not second.exists() and "backup inspection denied" in " ".join(
+            result["cleanup_warnings"]
+        )
+    else:
+        assert first.exists() and second.exists()  # Ctrl-C must stop cleanup.
+    if fault != "snapshot-cleanup":
+        (staging,) = host.glob(".hoa-rollback-*")
+        assert (staging / "beta-cap" / "SKILL.md").is_file()
 
 
 def test_rollback_does_not_change_permissions_through_an_external_hardlink(tmp_path):

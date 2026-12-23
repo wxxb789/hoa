@@ -8,6 +8,7 @@ import tempfile
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -199,6 +200,7 @@ class PersonalWrite:
         self._attempted: list[_Move | _Edit] = []
         self._parents: dict[Path, tuple[int, int, int]] = {}
         self._uncertain_parent: Path | None = None
+        self._committed = False
 
     @property
     def staging(self) -> Path:
@@ -249,6 +251,12 @@ class PersonalWrite:
         }
         if has_receipt:
             expected.add(Path("siblings.json"))
+        legacy = Path(f"{MANIFEST_NAME}.precommit")
+        legacy_stat = _entry_stat(path / legacy)
+        # Older HOA versions could leave this backup after a successful commit.
+        # It is never a restoration source, and only the regular file is disposable.
+        if legacy_stat is not None and stat.S_ISREG(legacy_stat.st_mode):
+            expected.add(legacy)
         directories = {relative.parent for relative in expected} - {Path(".")}
         actual = {item.relative_to(path) for item in path.rglob("*")}
         if actual != expected | directories:
@@ -313,7 +321,7 @@ class PersonalWrite:
         self._parents[path] = _identity(path.lstat())
         self._uncertain_parent = None
 
-    def _apply(self) -> bool:
+    def _apply(self) -> None:
         for move in self._moves:
             source, target = (
                 self._checked_path(move.source),
@@ -330,7 +338,7 @@ class PersonalWrite:
             path = self._checked_path(edit.path)
             self._mkdir(path.parent)
             edit.apply(self._checked_path, self._attempted)
-        return bool(self._attempted)
+        self._committed = bool(self._attempted)
 
     def _recover(self) -> list[str]:
         errors = []
@@ -343,10 +351,7 @@ class PersonalWrite:
                 errors.append(f"{path}: {format_exception_with_notes(error)}")
         for action in reversed(self._attempted):
             try:
-                if isinstance(action, _Move):
-                    action.undo(self._checked_path)
-                else:
-                    action.undo(self._checked_path)
+                action.undo(self._checked_path)
             except BaseException as error:
                 location = action.source if isinstance(action, _Move) else action.path
                 errors.append(f"{location}: {format_exception_with_notes(error)}")
@@ -360,33 +365,42 @@ class PersonalWrite:
                 errors.append(f"{directory}: {format_exception_with_notes(error)}")
         return errors
 
-    def _cleanup(self, *, committed: bool) -> list[str]:
+    def _cleanup(self, *, recovering: bool = False) -> list[str]:
         warnings = []
-        if self._staging is not None:
+        retired = self._retire.items() if self._committed else ()
+        for path, tree in chain(((self._staging, None),), retired):
+            if path is None:
+                continue
             try:
-                if _identity(_entry_stat(self._staging)) != self._staging_identity:
-                    raise PersonalError(
-                        f"{self._staging}: staging ownership is no longer provable"
-                    )
-                if committed:
-                    for action in self._moves:
-                        if action.retired:
-                            action.tree.check(self._checked_path(action.target))
-                remove_tree_readonly_safe(self._staging)
-            except BaseException as error:
-                if not is_benign_cleanup_absence(error):
-                    warnings.append(
-                        f"{self._staging}: {format_exception_with_notes(error)}"
-                    )
-        if committed:
-            for path, tree in self._retire.items():
-                try:
+                if tree is None:
+                    if _identity(_entry_stat(path)) != self._staging_identity:
+                        raise PersonalError(
+                            f"{path}: staging ownership is no longer provable"
+                        )
+                    if self._committed:
+                        for action in self._moves:
+                            if action.retired:
+                                action.tree.check(self._checked_path(action.target))
+                else:
                     path = self._checked_path(path)
                     tree.check(path)
-                    remove_tree_readonly_safe(path)
-                except BaseException as error:
-                    if not is_benign_cleanup_absence(error):
-                        warnings.append(f"{path}: {format_exception_with_notes(error)}")
+                remove_tree_readonly_safe(path)
+            except BaseException as error:
+                if not is_benign_cleanup_absence(error):
+                    warnings.append(f"{path}: {format_exception_with_notes(error)}")
+                if isinstance(error, KeyboardInterrupt) and not recovering:
+                    if self.write:
+                        error.personal_write_status = WriteStatus(
+                            "committed-with-cleanup-failure"
+                            if self._committed
+                            else "not-committed",
+                            path,
+                            tuple(warnings),
+                        )
+                    for warning in warnings[:-1]:
+                        error.add_note(warning)
+                    error.add_note(f"cleanup interrupted at {path}")
+                    raise
         return warnings
 
 
@@ -417,15 +431,24 @@ def run_personal_write(
     create: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
-    operation = PersonalWrite(root.absolute(), verb, write=write)
+    root = Path(root)
+    operation = PersonalWrite(
+        root.resolve() if write else root.absolute(), verb, write=write
+    )
+    status = None
     try:
-        with skill_writer_lock(root, create=create) if write else nullcontext():
+        with (
+            skill_writer_lock(operation.root, create=create) if write else nullcontext()
+        ):
             try:
                 result = plan(operation)
-                committed = operation._apply() if write else False
+                if write:
+                    operation._apply()
             except BaseException as error:
+                if operation._committed:
+                    raise
                 recovery = operation._recover()
-                details = recovery or operation._cleanup(committed=False)
+                details = recovery or operation._cleanup(recovering=True)
                 if write:
                     status = WriteStatus(
                         "needs-manual-recovery" if recovery else "not-committed",
@@ -438,29 +461,31 @@ def run_personal_write(
                             f"{status.status}: {status.recovery_path}: {detail}"
                         )
                 raise
-            warnings = operation._cleanup(committed=committed)
+            warnings = operation._cleanup()
             status = WriteStatus(
                 "committed-with-cleanup-failure"
-                if committed and warnings
+                if operation._committed and warnings
                 else "committed"
-                if committed
-                else "not-committed",
+                if operation._committed
+                else "unchanged",
                 None,
                 tuple(warnings),
             )
-            try:
-                if callable(result):
-                    result = result()
-            except BaseException as error:
-                if write:
-                    error.personal_write_status = status
-                raise
+            if callable(result):
+                result = result()
             if write or warnings:
                 result.update(status.fields())
             return result
     except BaseException as error:
         if write and not hasattr(error, "personal_write_status"):
-            error.personal_write_status = WriteStatus("not-committed")
+            if operation._committed:
+                error.personal_write_status = status or WriteStatus(
+                    "committed", operation._staging
+                )
+                if status is None and operation._staging is not None:
+                    error.add_note(f"staging retained at {operation._staging}")
+            else:
+                error.personal_write_status = WriteStatus("not-committed")
         raise
 
 

@@ -474,13 +474,17 @@ def package_digest(
     return digest.hexdigest()
 
 
+class _UnexpectedPycacheEntry(PersonalError):
+    """The entry counts as package content rather than disposable bytecode."""
+
+
 def validate_pycache_dir(directory: Path) -> None:
     """Ensure a skipped __pycache__ directory contains only regular .pyc/.pyo files."""
     for entry in sorted(directory.iterdir()):
         if entry.is_symlink() or entry.is_junction():
             raise PersonalError(f"{entry}: linked path in skill package")
         if not entry.is_file() or entry.suffix not in (".pyc", ".pyo"):
-            raise PersonalError(
+            raise _UnexpectedPycacheEntry(
                 f"{entry}: unexpected non-bytecode entry inside __pycache__"
             )
 
@@ -490,9 +494,7 @@ def _verify_sibling_digest(directory: Path, expected: str, *, label: Path) -> No
     pycache_error: PersonalError | None = None
     try:
         matched = package_digest(directory, ignore_pycache=True) == expected
-    except PersonalError as err:
-        if "unexpected non-bytecode entry inside __pycache__" not in str(err):
-            raise
+    except _UnexpectedPycacheEntry as err:
         pycache_error = err
     if not matched and package_digest(directory) != expected:
         if pycache_error is not None:

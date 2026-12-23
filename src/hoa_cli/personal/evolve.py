@@ -376,19 +376,17 @@ def evolve_proposal(
         raise PersonalError("pending_suggestions are advisory and cannot be adopted")
     if record["target_section"].casefold() == "conditional capabilities":
         raise PersonalError("use --merge to change Conditional Capabilities")
-    root = dest.absolute()
     name = target_name(record, name)
     triggers = composition_lines(composition.triggers, "Triggers", "--trigger")
     preferences = composition_lines(
         composition.preferences, "Preferences", "--preference"
     )
     return run_personal_write(
-        root,
+        dest,
         "evolve",
         lambda operation: _evolve_proposal(
             operation,
             record,
-            root,
             name,
             composition,
             baseline,
@@ -404,7 +402,6 @@ def evolve_proposal(
 def _evolve_proposal(
     operation: PersonalWrite,
     record: dict[str, Any],
-    root: Path,
     name: str,
     composition: Composition,
     baseline: dict[str, Any] | None,
@@ -412,6 +409,7 @@ def _evolve_proposal(
     triggers: list[str],
     preferences: list[str],
 ) -> dict[str, Any]:
+    root = operation.root
     skill_dir = entry_path(root, name)
     path = skill_dir / "SKILL.md"
     action = record.get("action")

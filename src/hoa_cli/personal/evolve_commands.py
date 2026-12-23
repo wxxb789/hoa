@@ -82,14 +82,14 @@ def _plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def _load_adoption(args: argparse.Namespace):
+def _load_adoption(args: argparse.Namespace, root: Path):
     from .evolve import adoption_receipt, target_name
     from .proposal import load_proposal
     from .skillfile import PersonalError, entry_path, load_manifest, validate_slug
 
     record = load_proposal(args.file, proposal_id=args.proposal_id)
     name = target_name(record, args.name)
-    directory = entry_path(args.dest.absolute(), name)
+    directory = entry_path(root, name)
     if args.snapshot is not None:
         validate_slug(args.snapshot, label="snapshot ID")
     manifest = load_manifest(directory)
@@ -111,7 +111,9 @@ def _rollback(args: argparse.Namespace) -> int:
         )
 
     def plan(operation: PersonalWrite) -> dict:
-        directory, manifest, (_, receipt, snapshot) = _load_adoption(args)
+        directory, manifest, (_, receipt, snapshot) = _load_adoption(
+            args, operation.root
+        )
         outcome = plan_snapshot_rollback(
             operation, directory, manifest, snapshot["id"], evolution=True
         )
@@ -165,7 +167,9 @@ def _measure_adoption(args: argparse.Namespace, operation) -> dict:
         verify_manifest,
     )
 
-    directory, manifest, (index, receipt, snapshot) = _load_adoption(args)
+    directory, manifest, (index, receipt, snapshot) = _load_adoption(
+        args, operation.root
+    )
     ensure_evolution_state(directory, manifest, snapshot)
     baseline = receipt["baseline"]
     if not baseline.get("signal_kind"):

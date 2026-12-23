@@ -337,7 +337,6 @@ def init_skill(
     preferences: Sequence[str] = (),
     source: Path | None = None,
 ) -> dict[str, Any]:
-    dest = Path(dest).absolute()
     skill_dir = entry_path(dest, name)
     trigger_list = composition_lines(triggers, "Triggers", "--trigger")
     preference_list = composition_lines(preferences, "Preferences", "--preference")
@@ -354,7 +353,6 @@ def init_skill(
         "init",
         lambda operation: _init_skill(
             operation,
-            dest,
             name,
             selected,
             source_root,
@@ -369,7 +367,6 @@ def init_skill(
 
 def _init_skill(
     operation: PersonalWrite,
-    dest: Path,
     name: str,
     selected: list[str],
     source_root: Path,
@@ -378,6 +375,7 @@ def _init_skill(
     trigger_list: list[str],
     preference_list: list[str],
 ) -> dict[str, Any] | Callable[[], dict[str, Any]]:
+    dest = operation.root
     skill_dir = entry_path(dest, name)
     if skill_dir.exists():
         if manifest_path(skill_dir).is_file():
@@ -507,14 +505,12 @@ def update_skill(
 ) -> dict[str, Any]:
     if apply and preview:
         raise PersonalError("pass either --preview or --apply, not both")
-    dest = Path(dest).absolute()
     return run_personal_write(
         dest,
         "update",
         lambda operation: _update_skill(
             operation,
             name,
-            dest,
             apply,
             add_capabilities,
             remove_capabilities,
@@ -528,13 +524,13 @@ def update_skill(
 def _update_skill(
     operation: PersonalWrite,
     name: str,
-    dest: Path,
     apply: bool,
     add_capabilities: Sequence[str],
     remove_capabilities: Sequence[str],
     adopt: bool,
     source: Path | None,
 ) -> dict[str, Any]:
+    dest = operation.root
     skill_dir = entry_path(dest, name)
     if not skill_dir.is_dir():
         raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
@@ -805,7 +801,7 @@ def discover_skills(
         dest = Path(dest).absolute()
     enabled_closure = []
 
-    def report(changed_paths: list[str]) -> dict[str, Any]:
+    def report(dest: Path | None, changed_paths: list[str]) -> dict[str, Any]:
         destination_report = (
             {
                 "path": str(dest),
@@ -838,7 +834,7 @@ def discover_skills(
     if not enable:
         if dest is not None and not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
-        return report([])
+        return report(dest, [])
 
     assert dest is not None  # Required for --enable above.
     _disjoint_target(dest, source_root, *(skill.path for skill in catalog.values()))
@@ -861,6 +857,7 @@ def discover_skills(
     enabled_closure = _closure_names(catalog, enable)
 
     def plan(operation: PersonalWrite) -> Callable[[], dict[str, Any]]:
+        dest = operation.root
         expected_digests: dict[Path, str | None] = {}
         staged = _stage_packages(
             catalog,
@@ -878,7 +875,7 @@ def discover_skills(
             dict.fromkeys(name for name in enable if dest / name in staged)
         )
         operation.publish(staged, expected_digests)
-        return lambda: report(changed_paths)
+        return lambda: report(dest, changed_paths)
 
     return run_personal_write(dest, "discover", plan, create=True)
 
