@@ -34,6 +34,8 @@ Environment or operator config file:
                     (default <script dir>/../references/stage-templates)
     GDD_GOAL_GLOB   goal-contract glob (default docs/goals/*<goal>*.md)
     GDD_BASE_BRANCH default base branch name (default: remote HEAD, else main)
+    GDD_CYCLE_TIMING
+                    opt in to the active-cycle dispatch cap and status timing (default: off)
     GDD_WORKER_GUIDANCE_FILE
                     optional operator-maintained worker guidance file; when set,
                     must exist and is injected as a Read-first pointer into
@@ -143,8 +145,9 @@ from gdd_plan import (
 from gdd_stage import (
     AUTHORING_STAGES,
     DIFF_STAGES,
+    HardDispatchProblem,
     dispatch_problems,
-    goal_cycle_budget_hours,
+    goal_cycle_budget_spec,
     goal_sizing_header,
     goal_state_header,
     inject_probe_report,
@@ -198,16 +201,6 @@ def git(repo, *args):
     return proc.stdout.strip()
 
 
-def validate_stage(stage):
-    if stage not in STAGES:
-        fail(f"invalid stage {stage!r}; expected one of: {', '.join(STAGES)}")
-    if stage not in AGENT_STAGES:
-        fail(
-            f"stage {stage!r} is mechanical and belongs to the orchestrator, "
-            f"not the agent (agent stages: {', '.join(sorted(AGENT_STAGES))})"
-        )
-
-
 def resolve_ref(repo, value):
     """Commit SHA for a supplied endpoint; the value unchanged when git cannot resolve it."""
     if not value:
@@ -230,7 +223,8 @@ def _stage_refusal(reasons, *, oracle=None, stage=None, comparison=None):
 
 
 def cmd_stage(args):
-    validate_stage(args.stage)
+    if args.stage not in STAGES:
+        fail(f"invalid stage {args.stage!r}; expected one of: {', '.join(STAGES)}")
     if args.stage in NEEDS_FINDINGS:
         if not args.findings:
             fail("--findings is required for stage " + args.stage)
@@ -265,18 +259,6 @@ def cmd_stage(args):
         else None
     )
 
-    templates = os.path.expanduser(
-        config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, allow_repo=False)
-    )
-    launcher = os.path.expanduser(
-        config("GDD_LAUNCHER", flag=args.launcher, default=DEFAULT_LAUNCHER, allow_repo=False)
-    )
-    template_path = os.path.join(templates, args.stage + ".md")
-    if not os.path.isfile(template_path):
-        fail(f"template not found: {template_path}")
-    with open(template_path, encoding="utf-8") as handle:
-        template_text = handle.read()
-
     goal_file = resolve_goal_file(repo, args.goal)
     base = args.base or git(
         repo, "merge-base", base_ref(repo, flag=args.base_branch), "HEAD"
@@ -288,8 +270,7 @@ def cmd_stage(args):
     base = resolve_ref(repo, base)
     head = resolve_ref(repo, head)
 
-    # `GDD_DISPATCH_GUARDS=off` exists for harness fixtures that dispatch synthetic
-    # goals on purpose; a real run leaves it unset.
+    # Harness fixtures can skip advisory checks for synthetic goals, not hard limits.
     guard_off = os.environ.get("GDD_DISPATCH_GUARDS", "on").lower() in (
         "off",
         "0",
@@ -297,7 +278,8 @@ def cmd_stage(args):
         "no",
     )
     snapshot_tool = None
-    problems = []
+    status = None
+    dirty = ()
     if not guard_off and args.stage in ("implement", *DIFF_STAGES):
         tool = scope_tool()
         status = scope_status(tool, repo, args.goal)
@@ -316,22 +298,62 @@ def cmd_stage(args):
             dirty = pending_paths(inventory)
             if args.stage == "implement" and not inventory:
                 snapshot_tool = tool
-        problems = dispatch_problems(
-            args.stage,
-            goal_file,
-            goal_state_header(goal_file),
-            sorted(dirty),
-            base,
-            head,
-            bool(status),
-            force=args.force,
-            cycle_budget_hours=goal_cycle_budget_hours(goal_file),
-        )
+
+    budget_raw, budget = goal_cycle_budget_spec(goal_file) if args.stage == "implement" else (None, None)
+    timing_setting = config("GDD_CYCLE_TIMING", default="", repo=repo, allow_repo=False)
+    timing_enabled = timing_setting is True or str(timing_setting).strip().lower() in ("1", "true", "yes", "on")
+    active_seconds = None
+    if timing_enabled:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("delivery_state", DELIVERY_STATE)
+        ds_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ds_mod)
+        rows = [
+            row for row in ds_mod.read_rows(os.path.expanduser(state_file(repo=repo)))
+            if row["repo"] == repo_name and row["goal"] == args.goal
+        ]
+        _, _, active_seconds = ds_mod.summarize_cycle_timing(rows)
+
+    force = args.force or guard_off
+    problems = dispatch_problems(
+        args.stage,
+        goal_file,
+        goal_state_header(goal_file) if args.stage == "implement" and not force else "",
+        sorted(dirty),
+        base,
+        head,
+        bool(status),
+        force=force,
+        cycle_budget_raw=budget_raw,
+        cycle_budget=budget,
+        active_cycle_seconds=active_seconds,
+    )
     if problems:
         for problem in problems:
             print(f"gdd: {problem}", file=sys.stderr)
-        print("gdd: dispatch refused (use --force to override)", file=sys.stderr)
+        if any(isinstance(problem, HardDispatchProblem) for problem in problems):
+            print("gdd: dispatch refused (24h cap cannot be bypassed with --force; reslice or replan)", file=sys.stderr)
+        else:
+            print("gdd: dispatch refused (use --force to override)", file=sys.stderr)
         return 3
+
+    if args.stage not in AGENT_STAGES:
+        fail(
+            f"stage {args.stage!r} is mechanical and belongs to the orchestrator, "
+            f"not the agent (agent stages: {', '.join(sorted(AGENT_STAGES))})"
+        )
+    templates = os.path.expanduser(
+        config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, allow_repo=False)
+    )
+    launcher = os.path.expanduser(
+        config("GDD_LAUNCHER", flag=args.launcher, default=DEFAULT_LAUNCHER, allow_repo=False)
+    )
+    template_path = os.path.join(templates, args.stage + ".md")
+    if not os.path.isfile(template_path):
+        fail(f"template not found: {template_path}")
+    with open(template_path, encoding="utf-8") as handle:
+        template_text = handle.read()
 
     oracle = None
     if not args.dry_run:
@@ -791,6 +813,8 @@ Environment or operator config file:
   GDD_TEMPLATES   template root (default <script dir>/../references/stage-templates)
   GDD_GOAL_GLOB   goal-contract glob (default docs/goals/*<goal>*.md)
   GDD_BASE_BRANCH default base branch name (default: remote HEAD, else main)
+  GDD_CYCLE_TIMING
+                  opt in to the active-cycle dispatch cap and status timing (default: off)
   GDD_WORKER_GUIDANCE_FILE
                   optional operator-maintained worker guidance file; when set,
                   validated and injected into implement/apply/fix prompts
@@ -893,7 +917,10 @@ def build_parser():
     stage.add_argument("--require-oracle", action="store_true", help="refuse dispatch without a frozen oracle")
     stage.add_argument("--dry-run", action="store_true", help="render only")
     stage.add_argument("--wait", action="store_true", help="poll until the run ends")
-    stage.add_argument("--force", action="store_true", help="ignore active-run guard")
+    stage.add_argument(
+        "--force", action="store_true",
+        help="override advisory and active-run guards, not malformed budgets or cycle limits",
+    )
     stage.add_argument(
         "--over-budget",
         action="store_true",
