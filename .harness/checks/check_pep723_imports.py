@@ -13,6 +13,7 @@ Exit codes: 0 all scripts pass, 1 invalid metadata or undeclared imports.
 from __future__ import annotations
 
 import ast
+import codecs
 import io
 import json
 import subprocess
@@ -26,6 +27,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ROOT = HARNESS_DIR.parent
@@ -135,6 +137,7 @@ def _native_metadata(requests: list[tuple[int | None, str]]) -> list[object]:
         [NATIVE_BIN],
         input=json.dumps(requests, ensure_ascii=False).encode("utf-8"),
         capture_output=True,
+        creationflags=NO_WINDOW,
         timeout=30,
     )
     if outcome.returncode:
@@ -248,10 +251,14 @@ def run(ctx: CheckContext) -> CheckResult:
         try:
             source = path.read_bytes()
             tree = ast.parse(source, filename=str(rel))
-            # Python accepts a BOM as an encoding marker; uv does not treat a
-            # PEP 723 opening delimiter preceded by that BOM as a header.
             text = source.decode("utf-8")
-            requests.append((_authored_start(text, tree), text))
+            encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
+            bom = encoding == "utf-8-sig"
+            # Python consumes the BOM before lexing. uv receives it unchanged.
+            start = _authored_start(text[1:] if bom else text, tree)
+            if bom and start is not None:
+                start += len(codecs.BOM_UTF8)
+            requests.append((start, text))
             parsed.append((rel, tree))
         except (OSError, ValueError, SyntaxError, tokenize.TokenError) as error:
             errors.append(f"{rel}: {error}")

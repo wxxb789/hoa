@@ -71,7 +71,7 @@ def test_header_after_a_long_docstring_uses_toml_and_pep508(tmp_path):
             "@(\n" + EMPTY + "decorate\n)\ndef sample():\n    pass\n",
             "outside a top-level Python comment",
         ),
-        ("\ufeff" + EMPTY, "missing required PEP 723 script block"),
+        ("\ufeff" + EMPTY, "uv did not select the authored PEP 723 header"),
         (START + "# dependencies = []\n", "uv rejected PEP 723 metadata"),
         (START + "# dependencies = []\n# /// \n", "uv rejected PEP 723 metadata"),
         (EMPTY + "\n" + EMPTY, "duplicate PEP 723 script block"),
@@ -135,6 +135,18 @@ def test_helpers_and_repository_only_scripts_can_omit_inline_metadata(tmp_path):
         },
     )
     assert result.status == "PASS"
+
+
+@pytest.mark.parametrize("script", [SCRIPT, "scripts/opt_in.py", "evals/opt_in.py"])
+def test_bom_does_not_hide_an_authored_opt_in_header(tmp_path, script):
+    result = _gate(tmp_path, {script: "\ufeff" + EMPTY})
+    assert result.status == "FAIL"
+    assert result.lines == (f"{script}: uv did not select the authored PEP 723 header",)
+
+
+def test_bom_before_multiline_fstring_preserves_tokens_and_header_offset(tmp_path):
+    source = '\ufefff"{\n    1\n}"\n\n' + EMPTY + ENTRYPOINT
+    assert _gate(tmp_path, {SCRIPT: source}).status == "PASS"
 
 
 def test_native_parser_only_reads_metadata_not_scripts_or_requirement_urls(tmp_path):
