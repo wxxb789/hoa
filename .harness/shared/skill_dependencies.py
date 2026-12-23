@@ -56,6 +56,8 @@ def read_dependencies(package: Path) -> tuple[Dependency, ...] | None:
     source = package / DECLARATION
     try:
         mode = source.lstat().st_mode
+        if not any(entry.name == DECLARATION for entry in package.iterdir()):
+            return None
     except FileNotFoundError:
         return None
     except OSError as error:

@@ -51,7 +51,7 @@ import os
 import re
 import sys
 from graphlib import CycleError, TopologicalSorter
-from itertools import combinations
+from itertools import chain, combinations
 from pathlib import Path
 
 SCRIPT_DIR = str(Path(__file__).resolve().parent)
@@ -302,12 +302,16 @@ def _unverified_root(root: dict) -> bool:
         return False
     if root["host"] is None:
         return True
-    try:
-        Path(root["path"]).lstat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        pass
+    location = Path(root["path"])
+    # Windows can report a missing child even when a regular file blocks its parent path.
+    for path in chain((location,), location.parents):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        return path == location or not path.is_dir()
     return True
 
 

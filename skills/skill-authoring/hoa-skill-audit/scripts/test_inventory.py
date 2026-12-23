@@ -216,6 +216,15 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(report["closure"]["unverified_roots"], [str(missing)])
         self.assertIn("closure-root-missing", self.kinds(report))
 
+    def test_miscased_dependency_manifest_is_not_portable_evidence(self):
+        root = self.tmp / "skills"
+        package = skill(root, "leaf")
+        (package / "SKILL-DEPENDENCIES.TOML").write_text("dependencies = []\n", encoding="utf-8")
+        code, report, _ = self.run_cli("--root", str(root), "--closure-scope", "full")
+        self.assertEqual(code, 1)
+        self.assertEqual(report["closure"]["unverified_packages"], [str(package)])
+        self.assertIn("closure-evidence-missing", self.kinds(report, "leaf"))
+
     def test_full_host_scope_distinguishes_absent_default_from_invalid_root(self):
         home, project = self.tmp / "claude-home", self.tmp / "project"
         skill(home / "skills", "leaf", dependencies=())
@@ -230,9 +239,16 @@ class InventoryTest(unittest.TestCase):
             preset.parent.mkdir()
             preset.write_text("Not a directory.\n", encoding="utf-8")
             code, report, _ = self.run_cli(*args)
-        self.assertEqual(code, 1)
-        self.assertEqual(report["closure"]["unverified_roots"], [str(preset)])
-        self.assertIn("closure-root-missing", self.kinds(report))
+            self.assertEqual(code, 1)
+            self.assertEqual(report["closure"]["unverified_roots"], [str(preset)])
+            self.assertIn("closure-root-missing", self.kinds(report))
+            preset.unlink()
+            preset.parent.rmdir()
+            preset.parent.write_text("Regular file instead of the config directory.\n", encoding="utf-8")
+            code, report, _ = self.run_cli(*args)
+            self.assertEqual(code, 1)
+            self.assertEqual(report["closure"]["unverified_roots"], [str(preset)])
+            self.assertIn("closure-root-missing", self.kinds(report))
 
     def test_other_skill_paths_in_prose_are_not_broken_links(self):
         root = self.tmp / "skills"
