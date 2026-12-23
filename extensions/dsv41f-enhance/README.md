@@ -1,6 +1,6 @@
 # `dsv41f-enhance`
 
-Allowlist-gated deterministic pre-tool runtime guards across 6 coding-agent harnesses and ephemeral per-turn user-message steering across 5 harnesses (Pi-family: `omp`/`pi`/`omo`, OpenCode V1/V2, and Hermes; DSH ephemeral steering deferred to #298) for **DeepSeek V4.1 Flash** sessions.
+Allowlist-gated deterministic pre-tool runtime guards across 6 coding-agent harnesses and ephemeral per-turn user-message steering across 5 harnesses (Pi-family: `omp`/`pi`/`omo`, OpenCode V2, and Hermes; DSH ephemeral steering deferred to #298) for **DeepSeek V4.1 Flash** sessions.
 
 Models not in the explicit allowlist (Claude, Gemini, GPT, DeepSeek R1/V3/V4/V4.1 Pro, etc.) pay **zero prompt tokens**, **zero message/system mutations**, and **zero tool interception overhead**.
 
@@ -19,7 +19,7 @@ extensions/dsv41f-enhance/
 ├── core/                               # Zero-dependency ESM core (Node 20+ and Bun)
 ├── adapters/
 │   ├── pi-family.ts                    # Adapter for omp, pi, and omo (native / Senpi edition)
-│   ├── opencode.ts                     # Native OpenCode V2 & V1 plugin (also OmO Ultimate / omo-opencode)
+│   ├── opencode.ts                     # Native OpenCode V2 plugin (`>= 2.x`, `{ id, setup }`)
 │   ├── dsh.mjs                         # Native DeepSeek Harness (Cordis) plugin
 │   └── hermes/                         # Native Hermes Python plugin (plugin.yaml + __init__.py)
 └── tests/
@@ -36,7 +36,7 @@ extensions/dsv41f-enhance/
 1. **Explicit Allowlist + Per-Model Profile (`resolveModelProfile` / `isDsv41fModel`)**: Strict zero-regex structured matching after stripping slash provider prefixes (`provider/model`), strictly validated `@upstream` tags (`[a-z0-9._-]+`), and right-hand-only route tags (`:free`, `:latest`, `:nitro`, ...) and effort suffixes (`:high`, `:max`, `:low`, `:medium`, `:xhigh`, `:off`, `:none`, `#high`, `#max`). Never discards left-hand model names before `:` (so Ollama-style `llama3:deepseek-v4.1-flash` is strictly rejected). Matches `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1214:high`, `opencode-go/deepseek-v4.1-flash#high`, `deepseek-v4.1-flash-fast:high`, `deepseek-v4.1-flash:latest`, etc. (only explicitly allowlisted variant tokens and 4/6/8-digit date snapshots), while rejecting arbitrary suffixes and bypassing all unlisted SOTA models with zero overhead.
 2. **Ephemeral Per-Turn Bilingual User-Message Suffix (`injectUserTurnSuffix`, default ON)**: Appends `spec/prompts/user-turn-suffix.md` ephemerally to the latest real `user` message right before outbound LLM dispatch without mutating persisted transcripts or touching the system prompt (keeping prefix cache hot). Handles both string content and content-part arrays, skips tool-result-only and plugin-sourced user-role messages, and checks an idempotency sentinel to prevent double-appending.
    - `adapters/pi-family.ts`: `context` hook (OMP / Pi / OmO Native).
-   - `adapters/opencode.ts`: V2 `session.hook("context")` and V1 `experimental.chat.messages.transform` (replaces modified message slots in-place with cloned objects so V1's direct `msgs` reference receives the steered clone without mutating original message/part objects).
+   - `adapters/opencode.ts`: OpenCode V2 `session.hook("context")` (replaces modified message slots in-place with cloned objects so the outbound `input.messages` array receives the steered clone without mutating original message/part objects).
    - `adapters/hermes/`: Native `PluginContext.register_middleware("llm_request", ...)` middleware — rewrites cloned per-attempt outbound provider `request` messages right before dispatch without mutating persisted history, writing `pre_llm_call` replay sidecars, or leaking to SOTA fallback turns. Opt-in `HOA_DSV41F_SYSTEM_PROMPT=on` is also applied ephemerally inside `llm_request`, and `WT1` resolves host-exposed task-scoped file-tool CWD (`tools.terminal_tool.tool_session_cwd` / `ctx.task_cwd()`) before falling back to logical `ctx.session_cwd()`.
    - `adapters/dsh.mjs`: Runtime guards (`L27`/`L28`/`L34`/`WT1`/`LP1`) and opt-in `system-prompt/assemble` are active; ephemeral per-turn user-message steering is explicitly deferred to #298 (DSH currently retains lean Markdown guidance and performs no durable `agent/pre-step` mutation).
 
@@ -45,7 +45,7 @@ extensions/dsv41f-enhance/
 | Harness / Adapter | Runtime Guards (`L27`/`L28`/`L34`/`WT1`/`LP1`) | Ephemeral Per-Turn User-Message Steering | Opt-In System Prompt (`HOA_DSV41F_SYSTEM_PROMPT=on`) |
 |---|---|---|---|
 | Pi-family (`omp`, `pi`, `omo` Native) — `adapters/pi-family.ts` | Active (`tool_call` + `tool_result`) | Active (`context` hook) | Opt-in (`before_agent_start`) |
-| OpenCode V2 & V1 (`opencode`, `omo-opencode`) — `adapters/opencode.ts` | Active (`execute.before`/`execute.after` + V1 `message.part.updated`) | Active (V2 `session.hook("context")`, V1 `experimental.chat.messages.transform`) | Opt-in (V2 `context`, V1 `system.transform`) |
+| OpenCode V2 (`opencode`) — `adapters/opencode.ts` | Active (`tool.hook("execute.before")` + `tool.hook("execute.after")`) | Active (`session.hook("context")`) | Opt-in (`session.hook("context")`) |
 | Hermes (`hermes`) — `adapters/hermes/` | Active (`pre_tool_call` + `post_tool_call`, task-scoped CWD -> `ctx.session_cwd()`) | Active (native `llm_request` middleware) | Opt-in (ephemeral `llm_request` middleware) |
 | DSH (`dsh`) — `adapters/dsh.mjs` | Active (`tools/pre-execute` + `tools/result`) | Deferred to #298 (lean Markdown guidance; awaits DSH ephemeral projection hook) | Opt-in (`system-prompt/assemble`) |
 3. **Opt-In Legacy System Prompt (`buildPromptAddon`, default OFF)**: System prompt stays untouched by default. Set `HOA_DSV41F_SYSTEM_PROMPT=on` to opt into appending slim `spec/prompts/core.md` plus cached workspace stack overlays (`spec/prompts/stacks/*.md`).
@@ -77,13 +77,9 @@ Clone `wxxb789/hoa` (for example to `~/.local/share/hoa`), then wire the adapter
    Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.pi/agent/extensions/dsv41f-enhance.ts` (or pass `--extension <hoa>/extensions/dsv41f-enhance/adapters/pi-family.ts`).
 3. **`omo` (Oh My OpenAgent — depends on host edition)**:
    - **OmO Native (standalone `omo` CLI on Senpi, Pi-compatible)**: Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.omo/agent/extensions/dsv41f-enhance.ts` (or `$OMO_CODING_AGENT_DIR/extensions/`).
-   - **OmO Ultimate (OpenCode plugin edition / `omo-opencode`)**: Runs inside OpenCode, so install `extensions/dsv41f-enhance/adapters/opencode.ts` via OpenCode's plugin directory (`~/.config/opencode/plugins/dsv41f-enhance.ts` or `opencode.json`).
-4. **`opencode` (OpenCode)**:
-   - **OpenCode V2 (`>= 2.x`, verified against `opencode v2.5.1`) and newer V1 (`default.server`, e.g. `1.14.x`)**: Symlink or directly re-export `extensions/dsv41f-enhance/adapters/opencode.ts` under `~/.config/opencode/plugins/dsv41f-enhance.ts` (or register it in `opencode.json`: `"plugins"` with a plugin directory on V2.x, or singular `"plugin"` on V1.x). The default export (`OpenCodeV2Plugin`) satisfies the OpenCode V2 native plugin module contract (`{ id: "hoa-dsv41f-enhance", setup(ctx), server(input) }`), registering `session.hook("context")`, `tool.hook("execute.before")`, and `event.subscribe(...)`, while `default.server` retains V1 hook compatibility (`experimental.chat.messages.transform`, `experimental.chat.system.transform`, `tool.execute.before`, `tool.execute.after`, `event`).
-   - **Legacy OpenCode V1 (`1.2.0`)**: Legacy OpenCode 1.2.0 invokes every module export as a plugin factory function (so importing the V2 object/string exports directly fails on 1.2.0). Use a 1-line factory-only wrapper in `~/.config/opencode/plugins/dsv41f-enhance.ts`:
-     ```ts
-     export { Dsv41fEnhancePlugin } from "<hoa>/extensions/dsv41f-enhance/adapters/opencode.ts";
-     ```
+   - **OmO OpenCode V2 edition**: Runs inside OpenCode V2, so install `extensions/dsv41f-enhance/adapters/opencode.ts` via OpenCode V2's plugin directory (`~/.config/opencode/plugins/dsv41f-enhance.ts` or `opencode.json`).
+4. **`opencode` (OpenCode V2, `>= 2.x`)**:
+   - **OpenCode V2 (`>= 2.x`, verified against `opencode v2.6.7`)**: Symlink or directly re-export `extensions/dsv41f-enhance/adapters/opencode.ts` under `~/.config/opencode/plugins/dsv41f-enhance.ts` (or register a plugin directory under `"plugins"` in `opencode.json`). The default export (`OpenCodeV2Plugin`) satisfies the pure OpenCode V2 native plugin module contract (`{ id: "hoa-dsv41f-enhance", setup(ctx) }`), registering `session.hook("context")`, `tool.hook("execute.before")`, `tool.hook("execute.after")`, and `event.subscribe(...)`.
 5. **`dsh` (DeepSeek Harness)**:
    Register `<hoa>/extensions/dsv41f-enhance/adapters/dsh.mjs` as a Cordis plugin (`hoa-dsv41f-enhance`) in your `~/.dsh/cordis.yml` / plugin config.
 6. **`hermes` (Hermes Agent)**:
