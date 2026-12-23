@@ -35,6 +35,12 @@ SOURCES: dict[str, Path] = {
 # shared file name → destination skill dirs
 CONSUMERS: dict[str, list[str]] = {
     "external-skills.yaml": ["src/hoa_cli/data"],
+    "native-validation.md": [
+        "skills/engineering/harness-engineering/references",
+        "skills/engineering/mechanical-gate-design/references",
+        "skills/engineering/verification-probes/references",
+        "skills/gdd/gdd/references",
+    ],
     "challenge.py": ["skills/gdd/gdd/scripts"],
     "_challenge_runner.py": ["skills/gdd/gdd/scripts"],
     "gdd_process.py": ["skills/gdd/gdd/scripts"],
@@ -52,6 +58,7 @@ CONSUMERS: dict[str, list[str]] = {
     ],
     "findings.py": ["skills/skill-authoring/hoa-retro/scripts"],
     "skill_dependencies.py": ["skills/skill-authoring/hoa-skill-audit/scripts"],
+    "loc-scan-inputs.md": ["skills/engineering/upstream-tree-carry/references"],
     "panel.md": ["skills/skill-authoring/hoa-retro/references"],
     "usage-based-recommendations.md": [
         "skills/skill-authoring/hoa-skill-curate/references"],

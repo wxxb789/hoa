@@ -126,6 +126,7 @@ from gdd_plan import (
     config,
     configured_gates,
     duration_seconds as duration_seconds,
+    find_run_plan_path,
     forwarded_duration,
     ledger_append,
     ledger_rounds,
@@ -163,6 +164,7 @@ import gdd_wave2
 import freeze_gate
 import nonconvergence
 from repo_identity import normalize_repo as repo_key
+from repo_identity import repo_legacy_names
 
 STAGES = [
     "setup",
@@ -258,8 +260,10 @@ def cmd_stage(args):
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
     repo = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel"))
-    repo_name = repo_key(args.repo)
-    plan = read_run_plan(repo_name, args.goal)
+    repo_names = repo_legacy_names(repo)
+    repo_name = repo_names[0]
+    repo_keys = frozenset(repo_names)
+    plan = read_run_plan(repo_name, args.goal, legacy_repos=repo_names)
     role = ((plan or {}).get("roles") or {}).get(args.stage) or {}
     guidance_file = (
         resolve_guidance_file(
@@ -321,7 +325,7 @@ def cmd_stage(args):
         spec.loader.exec_module(ds_mod)
         rows = [
             row for row in ds_mod.read_rows(os.path.expanduser(state_file(repo=repo)))
-            if row["repo"] == repo_name and row["goal"] == args.goal
+            if row["repo"] in repo_keys and row["goal"] == args.goal
         ]
         _, _, active_seconds = ds_mod.summarize_cycle_timing(rows)
 
@@ -393,9 +397,8 @@ def cmd_stage(args):
             print(f"oracle evidence: {verification['receipt']}")
 
     rounds_state = os.path.expanduser(state_file())
-    # A plan governs accounting with the exact repo key; without one, keep the legacy match.
     rounds_seen = ledger_rounds(
-        rounds_state, repo_name, args.goal, args.stage, exact=plan is not None
+        rounds_state, repo_name, args.goal, args.stage, repos=repo_keys
     )
     budgets = (plan or {}).get("budgets") or {}
     failover_from = getattr(args, "failover_from", None)
@@ -412,8 +415,8 @@ def cmd_stage(args):
             repo_name=repo_name,
             goal=args.goal,
             stage=args.stage,
-            exact=plan is not None,
             explicit_override=explicit_override,
+            repos=repo_keys,
         )
         print(f"failover: from={failover_from} ({failover_reason})")
         if dirty_paths:
@@ -431,7 +434,7 @@ def cmd_stage(args):
 
     token_cap = budgets.get("token_cap")
     if token_cap is not None and not args.over_budget:
-        used, unknown = accounted_usage(rounds_state, repo_name, args.goal, exact=True)
+        used, unknown = accounted_usage(rounds_state, repo_name, args.goal, repos=repo_keys)
         if unknown > 0:
             print(
                 f"gdd: {args.stage}: goal {args.goal} has {unknown} attempt(s) with unknown "
@@ -530,7 +533,7 @@ def cmd_stage(args):
         state_path=rounds_state,
         repo_name=repo_name,
         goal=args.goal,
-        exact=plan is not None,
+        repos=repo_keys,
     )
 
     agent = resolve_field(args.agent, effective_role.get("agent"), config("GDD_AGENT", repo=repo))
@@ -682,7 +685,7 @@ def cmd_setup(args):
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
     repo = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel"))
-    repo_name = repo_key(args.repo)
+    repo_name = repo_key(repo)
     defaults = {}
     defaults_path = config("GDD_RUN_PLAN_DEFAULTS", allow_repo=False)
     if defaults_path:
@@ -792,18 +795,20 @@ def cmd_status(args):
     if result.returncode != 0:
         return result.returncode
 
-    repo_name = repo_key(args.repo)
-    plan = read_run_plan(repo_name, args.goal, tasks_dir=tasks_dir)
-    if plan is None:
+    repo_names = repo_legacy_names(target_repo or args.repo)
+    repo_name = repo_names[0]
+    path = find_run_plan_path(repo_name, args.goal, tasks_dir=tasks_dir, legacy_repos=repo_names)
+    if path is None:
         return 0  # no plan file: exactly the legacy show output
     gdd_wave2.print_status_plan(
-        plan,
-        run_plan_path(repo_name, args.goal, tasks_dir=tasks_dir),
+        read_plan_source(path, "run plan"),
+        path,
         state_path,
         repo_name,
         args.goal,
         STAGES,
         runs_dir=runs_dir,
+        repos=frozenset(repo_names),
     )
     return 0
 

@@ -579,16 +579,17 @@ class CheckFetchTests(unittest.TestCase):
         with patch.object(gate, "sh_raw", return_value=result) as run:
             checks = gate.fetch_checks(7, ".")
         run.assert_called_once_with(
-            ["gh", "pr", "checks", "7", "--json", "name,state,bucket"], cwd="."
+            ["gh", "pr", "checks", "7", "--json", "name,state,bucket,link"], cwd="."
         )
         return checks, [run.call_args.args[0]]
 
     def test_json_asks_for_the_bucket_not_the_removed_conclusion(self):
         rows = [{"name": "build", "state": "SUCCESS", "bucket": "pass"}]
         checks, calls = self.fetch((0, json.dumps(rows), ""))
-        self.assertEqual(calls[0][-2:], ["--json", "name,state,bucket"])
+        self.assertEqual(calls[0][-2:], ["--json", "name,state,bucket,link"])
         self.assertNotIn("conclusion", " ".join(calls[0]))
-        self.assertEqual(checks, [{"name": "build", "state": "COMPLETED", "conclusion": "SUCCESS"}])
+        self.assertEqual(checks, [{"name": "build", "state": "COMPLETED", "conclusion": "SUCCESS",
+                                   "observed_state": "SUCCESS", "link": None}])
 
     def test_bucket_vocabulary_maps_ok_fail_and_pending(self):
         rows = [{"name": "unit", "state": "SUCCESS", "bucket": "pass"},
@@ -603,7 +604,8 @@ class CheckFetchTests(unittest.TestCase):
         self.assertEqual((facts["ok"], facts["pending"], facts["failing"]), (3, 2, 2))
         self.assertFalse(facts["pass"])
         # A bucket this version has not learned yet is never ok, and never a claimed failure.
-        self.assertEqual(checks[6], {"name": "future", "state": "PENDING", "conclusion": None})
+        self.assertEqual(checks[6], {"name": "future", "state": "PENDING", "conclusion": None,
+                                     "observed_state": "MYSTERY", "link": None})
 
 
     def test_non_object_check_row_raises_instead_of_being_dropped(self):
@@ -619,7 +621,8 @@ class CheckFetchTests(unittest.TestCase):
         # gh's bucket — not the removed/raw `state` — is the per-check verdict (gh >= 2.103).
         rows = [{"name": "future", "state": "SUCCESS", "bucket": "unreleased-bucket"}]
         checks, _ = self.fetch((0, json.dumps(rows), ""))
-        self.assertEqual(checks, [{"name": "future", "state": "PENDING", "conclusion": None}])
+        self.assertEqual(checks, [{"name": "future", "state": "PENDING", "conclusion": None,
+                                   "observed_state": "SUCCESS", "link": None}])
         facts = gate.evaluate_checks(checks)
         self.assertFalse(facts["pass"])
         self.assertEqual((facts["ok"], facts["pending"], facts["failing"]), (0, 1, 0))
@@ -642,9 +645,12 @@ class CheckFetchTests(unittest.TestCase):
                 {"name": "pending-bucket-skipped-state", "state": "PENDING", "bucket": "skipping"}]
         checks, _ = self.fetch((0, json.dumps(rows), ""))
         self.assertEqual(checks, [
-            {"name": "pass-bucket-failed-state", "state": "COMPLETED", "conclusion": "FAILURE"},
-            {"name": "fail-bucket-passed-state", "state": "COMPLETED", "conclusion": "SUCCESS"},
-            {"name": "pending-bucket-skipped-state", "state": "COMPLETED", "conclusion": "SKIPPED"},
+            {"name": "pass-bucket-failed-state", "state": "COMPLETED", "conclusion": "FAILURE",
+             "observed_state": "SUCCESS", "link": None},
+            {"name": "fail-bucket-passed-state", "state": "COMPLETED", "conclusion": "SUCCESS",
+             "observed_state": "FAILURE", "link": None},
+            {"name": "pending-bucket-skipped-state", "state": "COMPLETED", "conclusion": "SKIPPED",
+             "observed_state": "PENDING", "link": None},
         ])
         facts = gate.evaluate_checks(checks)
         self.assertEqual((facts["ok"], facts["pending"], facts["failing"]), (2, 0, 1))
@@ -659,7 +665,8 @@ class CheckFetchTests(unittest.TestCase):
             with self.subTest(row=row):
                 checks, _ = self.fetch((0, json.dumps([row]), ""))
                 self.assertEqual(checks,
-                                 [{"name": row.get("name"), "state": "PENDING", "conclusion": None}])
+                                 [{"name": row.get("name"), "state": "PENDING", "conclusion": None,
+                                   "observed_state": row.get("state"), "link": None}])
                 facts = gate.evaluate_checks(checks)
                 self.assertFalse(facts["pass"])
                 self.assertEqual((facts["ok"], facts["pending"], facts["failing"]), (0, 1, 0))
@@ -712,7 +719,7 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
                 branch = "--abbrev-ref" in cmd
                 return subprocess.CompletedProcess(cmd, 0, "feature" if branch else HEAD, "")
             if cmd[:3] == ["gh", "pr", "checks"]:
-                self.assertEqual(cmd, ["gh", "pr", "checks", "7", "--json", "name,state,bucket"])
+                self.assertEqual(cmd, ["gh", "pr", "checks", "7", "--json", "name,state,bucket,link"])
                 return subprocess.CompletedProcess(cmd, *json_result)
             if cmd[:3] == ["gh", "pr", "view"]:
                 fields = cmd[cmd.index("--json") + 1].split(",")
@@ -807,6 +814,33 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
                     self.assertEqual(err, "")
                     self.assertTrue(any(cmd[:3] == ["gh", "pr", "checks"] for cmd in calls))
                     self.assertFalse(any(cmd[:3] == ["gh", "pr", "merge"] for cmd in calls))
+
+    def test_actions_failure_remains_blocked_with_clean_review_and_local_gates(self):
+        link = "https://example.invalid/ci/build"
+        for state in ("FAILURE", "STARTUP_FAILURE"):
+            with self.subTest(state=state):
+                row = {"name": "build", "bucket": "fail", "state": state, "link": link,
+                       "description": "The job was not started because of a billing limit."}
+                code, out, err, calls = self.run_boundary(
+                    json_result=(0, json.dumps([row]), ""), comments=[comment(clean_evidence())],
+                    extra=("--verified-head", HEAD, "--gates-rc", "0", "--json"),
+                )
+                result = json.loads(out)
+                self.assertEqual((code, result["verdict"], result["reasons"], err),
+                                 (1, "BLOCKED", ["checks"], ""))
+                self.assertEqual(result["non_passing_checks"],
+                                 [{"name": "build", "state": state, "link": link}])
+                self.assertFalse(any(cmd[:3] == ["gh", "pr", "merge"] for cmd in calls))
+
+    def test_human_blocked_verdict_reports_observed_check_state_and_link(self):
+        link = "https://example.invalid/ci/build"
+        checks = [{"name": "build", "bucket": "fail", "state": "STARTUP_FAILURE", "link": link}]
+        code, out, err, _ = self.run_boundary(
+            json_result=(0, json.dumps(checks), ""), comments=[comment(clean_evidence())],
+            extra=("--verified-head", HEAD, "--gates-rc", "0"),
+        )
+        self.assertEqual((code, err), (1, ""))
+        self.assertIn(f"  build: STARTUP_FAILURE - {link}", out.splitlines())
 
     def test_auto_still_requires_gdd_evidence(self):
         capability = {self.REPO_API: (0, "true", ""),

@@ -2,18 +2,11 @@
 
 from .loc_scan import (
     DEFAULT_THRESHOLD,
-    GENERATED_HEADER_LINES,
-    GENERATED_HEADER_RE,
-    LOCKFILE_NAMES as LOC_LOCKFILE_NAMES,
-    SKIP_DIR_NAMES,
     SOURCE_EXTENSIONS,
     UPSTREAM_MANIFEST,
     LocScanError,
     LocViolation,
     RepoLocScan,
-    UpstreamExemption,
-    is_generated_source,
-    load_upstream_manifest,
     scan_repo_loc,
 )
 from .lockfiles import (
@@ -31,9 +24,6 @@ from .lockfiles import (
 __all__ = [
     "DEFAULT_THRESHOLD",
     "DEPENDENCY_MANIFESTS",
-    "GENERATED_HEADER_LINES",
-    "GENERATED_HEADER_RE",
-    "LOC_LOCKFILE_NAMES",
     "LOCKFILE_NAMES",
     "LockfileFinding",
     "LockfileScanError",
@@ -44,12 +34,8 @@ __all__ = [
     "PUBLIC_NPM_REGISTRY_PREFIX",
     "PUBLIC_PYPI",
     "RepoLocScan",
-    "SKIP_DIR_NAMES",
     "SOURCE_EXTENSIONS",
     "UPSTREAM_MANIFEST",
-    "UpstreamExemption",
-    "is_generated_source",
-    "load_upstream_manifest",
     "scan_repo_loc",
     "scan_repo_lockfiles",
 ]

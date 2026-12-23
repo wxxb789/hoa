@@ -155,17 +155,16 @@ gh api graphql -f query='query{node(id:"<thread-id>"){... on PullRequestReviewTh
 The last read must show the expected reply and `isResolved: true`. A `null` means an invalid id,
 not success. Finally let the merge gate recount **all** threads before accepting the verdict.
 
-## Infra flakes vs real failures
+## Failed checks and retry authority
 
-- `gh pr checks <PR>` lists status/duration. A fast failed download step with a 5xx may be infra;
-  inspect its log rather than labeling every fast failure a flake.
-- Read the actual job log before diagnosing a red required step:
+- Use [`Phase 6`](phases/06-merge.md) for disposition. A job conclusion proves the observed result;
+  duration, step count, and message text do not authorize a cause-specific action.
+- Read the actual job log for human diagnosis:
   `gh api repos/$GH_REPO/actions/jobs/<job-id>/logs --allow-escape-sequences` (job IDs via
   `gh run view <run-id> --json jobs`), separate one root cause from cascading outer test failures,
   and distinguish platform blocks (`gh pr view --json mergeable,mergeStateStatus`) from repo rules.
-- Re-run only failed jobs on the **same commit**: `gh run rerun <run-id> --failed`.
-- `uv run scripts/watch-pr-checks.py <PR>` bounds infra-only reruns and logs polls.
-  Bound retries instead of turning a broken job green-adjacent by attrition.
+- An independently authorized retry is limited to failed jobs on the **same commit**:
+  `gh run rerun <run-id> --failed`. The bounded watcher is read-only.
 - A new commit does not repair a mirror outage and invalidates the review already measured.
 
 ## Multi-writer pre-flight and clean-head sequencing

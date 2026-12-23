@@ -1194,6 +1194,84 @@ class CycleBudgetTests(GddCase):
         self.assertEqual(mechanical.returncode, 2, mechanical.stderr)
         self.assertIn("mechanical", mechanical.stderr)
 
+    def test_worktree_upgrade_preserves_active_time_rounds_tokens_and_run_plan(self):
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(home)
+        self.env.update(HOME=home, USERPROFILE=home)
+        goal = "0099"
+        write(os.path.join(self.repo, "docs", "goals", f"{goal}-handoff.md"),
+              f"# Goal {goal}\nStatus: ready\nCycle Budget: 4h\n")
+        self.commit("add handoff goal")
+        worktree = os.path.join(self.tmp, "handoff-wt")
+        git(self.repo, self.env, "worktree", "add", "--detach", worktree)
+
+        state = os.path.join(self.state_home, "hoa", "gdd")
+        plan_path = os.path.join(state, "tasks", f"handoff-wt-{goal}", "run-plan.json")
+        write(plan_path, json.dumps({"budgets": {"rounds": {"implement": 1}, "token_cap": 44}}))
+        now = datetime.now(timezone.utc)
+        rows = ["ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\tnext_action\tnote"]
+        rows.append(f"{(now - timedelta(hours=50)).isoformat()}\tother-repo\t{goal}\timplement"
+                    "\t-\t-\t-\t-\t-\t-\t-\treview\texternal_wait=50h")
+        for attempt, age, tokens in ((1, 26, 18), (2, 1, 26)):
+            name = f"handoff-wt-{goal}-implement-a{attempt}"
+            self.craft_run(name, state="done", exit=0, cwd=worktree, usage={"total_tokens": tokens})
+            rows.append(f"{(now - timedelta(hours=age)).isoformat()}\thandoff-wt\t{goal}\timplement"
+                        f"\t-\t-\t-\t-\t-\t-\t-\treview\trun={name}")
+        write(os.path.join(state, "ledger.tsv"), "\n".join(rows) + "\n")
+
+        def gdd(command, *flags, **settings):
+            return self.run_tool(GDD, command, "--repo", worktree, "--goal", goal, *flags, env=settings)
+
+        timed = gdd("stage", "--stage", "implement", "--dry-run", "--force", GDD_CYCLE_TIMING="1")
+        self.assert_hard_dispatch_refusal(timed)
+        self.assertIn("OVER_24H_REPLAN", timed.stderr)
+
+        shown = gdd("status", "--cycle-timing")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        for expected in ("OVER_24H_REPLAN", f"plan: {os.path.realpath(plan_path)}",
+                         "implement: rounds=2/1 tokens=44 unknown=0"):
+            self.assertIn(expected, shown.stdout)
+        self.assertNotIn("external_wait=50h", shown.stdout)
+
+        capped = gdd("stage", "--stage", "implement", "--dry-run")
+        self.assertEqual(capped.returncode, 3, capped.stderr)
+        self.assertIn("already run 2x for this goal (cap 1)", capped.stderr)
+        token_capped = gdd("stage", "--stage", "review", "--dry-run")
+        self.assertEqual(token_capped.returncode, 3, token_capped.stderr)
+        self.assertIn("token cap 44 reached (44 used, 0 unknown)", token_capped.stderr)
+
+        rows.append(f"{now.isoformat()}\tworkrepo\t{goal}\tcommit"
+                    "\t-\t-\t-\t-\t-\t-\t-\t-\texternal_wait=1h")
+        write(os.path.join(state, "ledger.tsv"), "\n".join(rows) + "\n")
+        inferred = self.run_tool(DELIVERY, "show", "--goal", goal, "--cycle-timing",
+                                 env={"GDD_REPO_ROOT": self.tmp})
+        self.assertEqual(inferred.returncode, 0, inferred.stderr)
+        timing = next(line for line in inferred.stdout.splitlines() if line.startswith("cycle_timing:"))
+        self.assertIn("external_wait=1.00h", timing)
+        self.assertIn("OVER_24H_REPLAN", timing)
+
+    def test_worktree_run_plan_refuses_ambiguous_legacy_only_lookup(self):
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(home)
+        self.env.update(HOME=home, USERPROFILE=home)
+        task_root = os.path.join(self.state_home, "hoa", "gdd", "tasks")
+        for name, cap in (("handoff-a", 2), ("handoff-b", 3)):
+            worktree = os.path.join(self.tmp, name)
+            git(self.repo, self.env, "worktree", "add", "--detach", worktree)
+            write(os.path.join(task_root, f"{name}-0001", "run-plan.json"),
+                  json.dumps({"budgets": {"rounds": {"implement": cap}}}))
+
+        refused = self.stage("implement", "--dry-run")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("ambiguous legacy run plans", refused.stderr)
+
+        canonical = os.path.join(task_root, "workrepo-0001", "run-plan.json")
+        write(canonical, json.dumps({"budgets": {"rounds": {"implement": 4}}}))
+        shown = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0001")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn(f"plan: {os.path.realpath(canonical)}", shown.stdout)
+        self.assertIn("implement: rounds=0/4", shown.stdout)
+
     def test_delivery_state_separates_active_elapsed_from_external_wait(self):
         ledger = os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv")
         os.makedirs(os.path.dirname(ledger), exist_ok=True)

@@ -52,8 +52,8 @@ Three things decide whether the review is useful, and the orchestrator owes all 
 - **Do-not-report list** — later goals' scope, formatting taste, prose length, "could be structured
   differently". Without it half the findings are unactionable taste.
 - **Prior disposition table (round 2+)** — `Fixed / Dismissed / Known` from earlier rounds with
-  the rule "re-raise only with new evidence". Before dispatching reviewers, run a fast diff grep
-  for any contract-forbidden literals so trivial omissions do not waste a full review round.
+  the rule "re-raise only with new evidence". Before dispatching reviewers, run the contract's
+  native linters or structured checks for already-enforced conditions.
 
 Ask for the diff of the branch against its base, never a single commit, and for each finding:
 severity, exact `file:line`, and **a concrete reproduction or breaking input** — never speculative

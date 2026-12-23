@@ -118,6 +118,10 @@ class WheelPackagingExclusionTests(unittest.TestCase):
                         (source / filename).read_bytes(),
                         f"{name}/{filename}",
                     )
+            rule = (REPO_ROOT / ".harness/shared/native-validation.md").read_bytes()
+            for name in ("gdd", "verification-probes"):
+                installed_rule = output / name / "references/native-validation.md"
+                self.assertEqual(installed_rule.read_bytes(), rule, name)
 
     def _assert_wheel_contents(self, names: list[str]) -> None:
         self.assertTrue(names, "built wheel is empty")
@@ -137,7 +141,10 @@ class WheelPackagingExclusionTests(unittest.TestCase):
             "hoa_cli/data/stacks/rust.md",
             "hoa_cli/data/stacks/typescript.md",
             PERSONAL_SKILLS_DATA + "gdd/scripts/agent_run.py",
+            PERSONAL_SKILLS_DATA + "gdd/references/native-validation.md",
             PERSONAL_SKILLS_DATA + "verification-probes/scripts/mutation_check.py",
+            PERSONAL_SKILLS_DATA
+            + "verification-probes/references/native-validation.md",
         ):
             self.assertIn(
                 required_data,

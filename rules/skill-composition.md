@@ -97,7 +97,7 @@ CI (`.github/workflows/ci.yml`) fails on:
 | Behavior | Check | Enforces |
 |---|---|---|
 | A model-visible description over 350 characters; a hidden one over 1024 (agentskills spec, Codex) | `.harness/checks/check_frontmatter.py` | listing budget; hosts truncate long descriptions |
-| `disable-model-invocation` not a kebab-case YAML boolean, or `true` without `agents/openai.yaml` `policy.allow_implicit_invocation: false`, or the reverse | `.harness/checks/check_frontmatter.py` | Visibility 1–2 |
+| Top-level key outside the [Agent Skills frontmatter schema](https://agentskills.io/specification#frontmatter) and `disable-model-invocation`; a non-boolean flag; or a mismatch with `agents/openai.yaml` `policy.allow_implicit_invocation` | `.harness/checks/check_frontmatter.py` | Visibility 1–2 |
 | Missing or malformed `skill-dependencies.toml`, a missing target, a cross-category dependency, or a cycle | `.harness/checks/check_skill_links.py` | Chaining 1–2 |
 | A hidden skill in `must_pick` (`R10`) | `.harness/checks/check_contract_graph.py` | Visibility 5 |
 | A visible mechanism that no other skill names or links in its `SKILL.md` or `references/**/*.md` (`R11`) | `.harness/checks/check_contract_graph.py` | visible mechanisms have a caller |
@@ -106,7 +106,7 @@ CI (`.github/workflows/ci.yml`) fails on:
 On a machine, the user-run hoa-skill-audit diagnoses an installed set: a parent's `../` closure
 missing from the host root, or its lexical and physical siblings disagreeing, and duplicate names.
 
-Review owns `user-invocable: false`, whether instructions match declared dependencies, one level,
+Review owns the exact link wording, whether instructions match declared dependencies, one level,
 1–3 children per path, must-hold placement, gates first, and hidden-is-not-authorization.
 
 ## Provenance

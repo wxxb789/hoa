@@ -116,13 +116,14 @@ become the documented interface.
 Delivery-specific transport rules: one headless run per stage = fresh context; never resume a previous
 increment; parallel increments need `git worktree add` per branch; a fresh worktree has no build
 outputs, so run the repo's build before any gate that reads compiled assemblies; never run two heavy
-builds at once on a host sized for one — that is an OOM kill of whichever run loses, not a code
-failure. Launcher contract, artifacts, recovery and liveness: [`references/transport.md`](../transport.md).
+builds at once on a host sized for one. Launcher contract, artifacts, recovery and liveness:
+[`references/transport.md`](../transport.md).
 
 ## Pitfalls this phase answers
 
-- **`exit -9` is an OOM kill, not a bug.** The partial tree is usually salvageable — inspect it and
-  dispatch a finish/verify instead of redoing the increment.
+- **A process killed by a signal has no established cause.** Record the launcher's termination
+  result; require an OS resource event to attribute it to OOM. Check whether the partial tree can
+  be resumed before dispatching a new increment.
 
 ## Support files
 
@@ -130,14 +131,14 @@ failure. Launcher contract, artifacts, recovery and liveness: [`references/trans
 - `references/phase-prompts.md` — the variable table for those templates (no prompt bodies).
 - `references/transport.md` — launcher contract, artifacts, recovery, liveness.
 - `references/bot-review-loop.md` — model-pinned machine-review invocation, full report/hash
-  evidence, comment readback, finding dispositions, thread ids, infra vs real CI failure.
+  evidence, comment readback, finding dispositions, thread IDs, retry authority.
 - `references/pr-body.md` — the PR body shape for a goal increment (evidence table, non-adoptions,
   clause→evidence mapping).
 - `references/evidence-fairness.md` — making a "cheaper/faster" claim survive review.
 - `references/profiles/_template.md` — per-repo profile template.
 - `scripts/` — `gdd.py` (dispatch), `delivery-state.py` (ledger/resume), `pr-merge-check.py`
   (merge gate), `review-evidence.py` (full report evidence generator), `watch-pr-checks.py`
-  (bounded CI poller with infra-only rerun),
+  (bounded, read-only CI poller),
   `agent_run.py` (bundled cross-platform headless runner, one for every agent CLI),
   `adapters/{orca,paseo}-run.py` (opt-in orchestrator launchers), `tests/test_gdd.py` (dispatch and ledger),
   `tests/test_agent_run.py` (the runner suite that runs on any platform),

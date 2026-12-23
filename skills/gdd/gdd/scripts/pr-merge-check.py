@@ -23,7 +23,7 @@ Usage:
 Exit codes: 0 MERGE-OK or MERGE-QUEUED, 1 BLOCKED, 2 usage/gh/git error.
 
 Checks:
-  1. Manual CI reads `gh pr checks --json name,state,bucket`. All checks must
+  1. Manual CI reads `gh pr checks --json name,state,bucket,link`. All checks must
      pass, skip or be neutral; unknown buckets block. An unreadable response
      exits 2. `--allow-no-checks` accepts only a confirmed zero-check result.
   2. Newest --marker comment from a trusted author (repository admin/maintain/write
@@ -59,10 +59,6 @@ sys.dont_write_bytecode = True  # no __pycache__ inside an installed skill
 import gdd_process
 from machine_review import (
     DEFAULT_MARKER, EvidenceError, parse_marker, review_facts, validate_marker,
-)
-from pr_billing_gate import (
-    is_billing_blocked_run as is_billing_blocked_run,
-    verify_billing_blocked_ci as _verify_billing_blocked_ci,
 )
 from pr_merge_report import print_human, run_selftest
 
@@ -298,7 +294,7 @@ def evaluate_checks(checks, allow_no_checks=False):
 
 
 def bucket_check(entry):
-    """One `--json name,state,bucket` row, in the state/conclusion vocabulary evaluate_checks reads."""
+    """Convert a GH check bucket and retain its observed state and link for reporting."""
     bucket = str(entry.get("bucket") or "").lower()
     conclusion = CHECK_VOCABULARY.get(bucket)
     # A declared pending bucket and an unknown one alike carry no completed verdict, so both reach
@@ -308,12 +304,14 @@ def bucket_check(entry):
         "name": entry.get("name"),
         "state": "PENDING" if waits else "COMPLETED",
         "conclusion": conclusion,
+        "observed_state": entry.get("state"),
+        "link": entry.get("link"),
     }
 
 
 def fetch_checks(pr, repo):
     returncode, stdout, stderr = sh_raw(
-        ["gh", "pr", "checks", str(pr), "--json", "name,state,bucket"], cwd=repo
+        ["gh", "pr", "checks", str(pr), "--json", "name,state,bucket,link"], cwd=repo
     )
     if returncode == 0:
         try:
@@ -495,27 +493,17 @@ def supports_auto_merge(repo, name_with_owner, base):
     return (ruleset_checks or classic_checks) and (ruleset_threads or classic_threads)
 
 
-def verify_billing_blocked_ci(owner, name, head, repo, checks, head_verified, gates_rc):
-    """Verify every failed check-run on `head` is an Actions billing block (never bypasses pending)."""
-    return _verify_billing_blocked_ci(
-        owner,
-        name,
-        head,
-        repo,
-        checks,
-        head_verified=head_verified,
-        gates_rc=gates_rc,
-        sh_fn=sh,
-        sh_raw_fn=sh_raw,
-        error_cls=GateError,
-    )
-
-
 def evaluate_ci(pr, repo, facts, reasons, allow_no_checks):
-    checks = evaluate_checks(fetch_checks(pr, repo), allow_no_checks=allow_no_checks)
+    rows = fetch_checks(pr, repo)
+    checks = evaluate_checks(rows, allow_no_checks=allow_no_checks)
     facts["checks"] = checks
     facts["checks_source"] = "json"
     if not checks["pass"]:
+        facts["non_passing_checks"] = [
+            {"name": row.get("name"), "state": row.get("observed_state"), "link": row.get("link")}
+            for row in rows
+            if row["state"] != "COMPLETED" or row["conclusion"] not in GOOD_CONCLUSIONS
+        ]
         if checks["total"] == 0:
             reasons.append("no checks")
         elif checks["pending"] and not checks["failing"]:
@@ -621,7 +609,6 @@ def evaluate(
     allowed_review_authors=None,
     allow_behind_base=False,
     remote="origin",
-    billing_blocked_local_verified=False,
     require_cross_model=False,
     author_model=None,
 ):
@@ -677,25 +664,6 @@ def evaluate(
         facts["base"] = base
     else:
         evaluate_ci(pr, repo, facts, reasons, allow_no_checks)
-        if (
-            billing_blocked_local_verified
-            and "checks" in reasons
-            and "checks pending" not in reasons
-        ):
-            ok, detail = verify_billing_blocked_ci(
-                owner,
-                name,
-                head,
-                repo,
-                facts["checks"],
-                head_verified=head_verified,
-                gates_rc=gates_rc,
-            )
-            facts["billing_blocked_override"] = {"verified": ok, "detail": detail}
-            if ok:
-                reasons.remove("checks")
-                facts["checks"]["pass"] = True
-                facts["checks"]["reason"] = f"billing-blocked (local verified: {detail})"
 
     comments = fetch_issue_comments(owner, name, pr, repo)
     trust_checker = make_author_trust_checker(
@@ -798,15 +766,6 @@ def build_parser():
     parser.add_argument("--auto", action="store_true",
                         help="submit auto-merge if GitHub enforces required checks and review-thread resolution; otherwise gate only")
     parser.add_argument(
-        "--billing-blocked-local-verified",
-        action="store_true",
-        help=(
-            "opt-in override when GitHub Actions billing blocks CI: requires --verified-head "
-            "(40-hex), --gates-rc 0, zero pending checks, and structured API proof that every "
-            "failed check-run ran <=15s with a billing/spending-limit annotation"
-        ),
-    )
-    parser.add_argument(
         "--require-cross-model",
         action="store_true",
         help="opt-in L52 check: reject machine review when review_model matches --author-model",
@@ -830,19 +789,6 @@ def main():
     if not str(args.pr).isdigit():
         print(f"pr-merge-check: PR must be numeric, got {args.pr!r}", file=sys.stderr)
         return 2
-    if args.billing_blocked_local_verified:
-        if not args.verified_head or not re.fullmatch(r"[0-9a-f]{40}", args.verified_head):
-            print(
-                "pr-merge-check: --billing-blocked-local-verified requires --verified-head <40-hex>",
-                file=sys.stderr,
-            )
-            return 2
-        if args.gates_rc != 0:
-            print(
-                "pr-merge-check: --billing-blocked-local-verified requires --gates-rc 0",
-                file=sys.stderr,
-            )
-            return 2
     if args.require_cross_model and not (args.author_model and args.author_model.strip()):
         print(
             "pr-merge-check: --require-cross-model requires --author-model <id>",
@@ -864,7 +810,6 @@ def main():
             allowed_review_authors=args.allowed_review_authors,
             allow_behind_base=args.allow_behind_base,
             remote=args.remote,
-            billing_blocked_local_verified=args.billing_blocked_local_verified,
             require_cross_model=args.require_cross_model,
             author_model=args.author_model,
         )
@@ -879,8 +824,10 @@ def main():
     facts["verdict"] = verdict
     facts["reasons"] = reasons
     if args.json:
-        print(json.dumps(facts, indent=2, ensure_ascii=False))
+        print(json.dumps(facts, indent=2))
     else:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="backslashreplace")
         print_human(facts, reasons)
     return 0 if not reasons else 1
 

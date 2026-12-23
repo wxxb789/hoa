@@ -92,11 +92,9 @@ silently-narrowed guarantee.
   tree, downloaded upstream binary vs. pinned digest, tool source bytes vs. recorded tool digest).
   Comparing two hashes computed by the same code in the same run from the same input is
   self-satisfying ritual, not protection.
-- **Regex over structured formats is a heuristic, not a guardrail.** Do not use regexes to enforce
-  routes, test summaries, URL credential redaction, or UUID validation: structured inputs and
-  decoy log lines bypass them. Use a real parser or structured event stream (JSON test formatter,
-  AST, `urlsplit`, `uuid.UUID`); where parsing is impossible, downgrade and label the check as a
-  policy heuristic rather than a proof.
+- **Use [native validation evidence](native-validation.md).** Read runner result fields for
+  routes and tests; use format APIs for URLs and UUIDs. If the producer does not expose the
+  decision's evidence, report it missing and block the dependent gate.
 - **Derive audit file lists from the tree.** Build audit target sets from `git ls-files` minus
   explicit exclusions instead of hand-enumerating files, which silently misses newly added paths.
 - **Config-gate false-greens: UTF-8 BOM and quoting/whitespace equivalence.** Hand-rolled text

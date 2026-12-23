@@ -28,14 +28,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import ntpath
 import os
 import re
 import shutil
 import subprocess
 import sys
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 import yaml
 
@@ -75,6 +77,32 @@ def _clean_ref_tail(token: str) -> str:
 
 class ManifestError(ValueError):
     """Raised when catalog/external-skills.yaml violates schema invariants."""
+
+
+def _git_path(value: str) -> PurePosixPath:
+    path = PurePosixPath(value)
+    # Git emits canonical relative paths, not path expressions to normalize.
+    if (
+        not path.parts or path.is_absolute() or ".." in path.parts or path.as_posix() != value
+    ):
+        raise ManifestError(f"invalid relative Git path: {value!r}")
+    return path
+
+
+def _portable_git_path(value: str) -> PurePosixPath:
+    path = _git_path(value)
+    windows = PureWindowsPath(value)
+    if windows.anchor or windows.parts != path.parts or ntpath.isreserved(value):
+        raise ManifestError(f"not a portable relative Git path: {value!r}")
+    return path
+
+
+def _github_repo(value: str) -> PurePosixPath:
+    url = urlsplit(value)
+    path = _git_path(url.path)
+    if len(path.parts) != 2 or url.path != value:
+        raise ManifestError(f"GitHub repository must be owner/name: {value!r}")
+    return path
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -128,10 +156,12 @@ def _validate_skill_map(source_name: str, field: str, raw: Any) -> dict[str, str
             raise ManifestError(
                 f"sources.{source_name}.{field} contains invalid skill name {skill!r}"
             )
-        if skill.startswith("/") or skill.endswith("/") or ".." in Path(skill).parts:
+        try:
+            _portable_git_path(skill)
+        except ManifestError as error:
             raise ManifestError(
-                f"sources.{source_name}.{field}.{skill!r} must be a clean relative skill path"
-            )
+                f"sources.{source_name}.{field}.{skill!r} must be a clean relative skill path: {error}"
+            ) from error
         if not isinstance(reason, str) or not reason.strip():
             raise ManifestError(
                 f"sources.{source_name}.{field}.{skill} must have a non-empty reason"
@@ -232,6 +262,14 @@ def validate_manifest(data: dict[str, Any]) -> list[str]:
                 errors.append(
                     f"sources.{source_name}.{req} must be a non-empty string"
                 )
+                continue
+            try:
+                if req == "repo":
+                    _github_repo(val)
+                elif req == "skill_root":
+                    _portable_git_path(val)
+            except ValueError as error:
+                errors.append(f"sources.{source_name}.{req}: {error}")
         for opt_str in ("group", "role"):
             if opt_str in spec and spec[opt_str] is not None:
                 val = spec[opt_str]
@@ -291,30 +329,33 @@ def discover_local_skills(source_dir: Path, skill_root: str) -> list[str] | None
         return None
     if not any(source_dir.iterdir()):
         return None
-    base = source_dir / skill_root
+    base = source_dir.joinpath(*_portable_git_path(skill_root).parts)
     if not base.is_dir():
         return []
     found: list[str] = []
-    for skill_md in base.rglob("SKILL.md"):
-        rel_dir = skill_md.parent.relative_to(base).as_posix()
-        if rel_dir and rel_dir != ".":
-            found.append(rel_dir)
+    for skill_md in base.rglob("SKILL.md", case_sensitive=True):
+        if not skill_md.is_file(follow_symlinks=False):
+            continue
+        if skill_md.parent != base:
+            found.append(skill_md.parent.relative_to(base).as_posix())
     return sorted(set(found))
 
 
 def discover_github_skills(repo: str, branch: str, skill_root: str) -> list[str]:
     """Fetch live upstream skill list via `gh api` (falling back to GitHub REST API)."""
-    endpoint = f"repos/{repo}/git/trees/{branch}?recursive=1"
-    data: dict[str, Any] | None = None
+    base = _portable_git_path(skill_root)
+    repo_path = quote(_github_repo(repo).as_posix(), safe="/")
+    endpoint = f"repos/{repo_path}/git/trees/{quote(branch, safe='')}?recursive=1"
     try:
         out = subprocess.check_output(
             ["gh", "api", endpoint],
-            text=True,
+            encoding="utf-8",
             stderr=subprocess.PIPE,
             creationflags=NO_WINDOW,
+            timeout=30,
         )
         data = json.loads(out)
-    except (FileNotFoundError, subprocess.CalledProcessError):
+    except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         url = f"https://api.github.com/{endpoint}"
         headers = {
             "Accept": "application/vnd.github+json",
@@ -327,14 +368,47 @@ def discover_github_skills(repo: str, branch: str, skill_root: str) -> list[str]
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read().decode("utf-8"))
 
-    prefix = skill_root.strip("/") + "/"
+    if not isinstance(data, dict) or not isinstance(data.get("truncated"), bool):
+        raise ManifestError("Git tree response must include a boolean truncated field")
+    if data["truncated"]:
+        raise ManifestError(
+            "GitHub returned a truncated tree; use a complete local checkout"
+        )
+    entries = data.get("tree")
+    if not isinstance(entries, list):
+        raise ManifestError("Git tree response must include a tree array")
+    kinds = {
+        "100644": "blob",
+        "100755": "blob",
+        "120000": "blob",
+        "040000": "tree",
+        "160000": "commit",
+    }
     found: list[str] = []
-    for entry in (data or {}).get("tree", []):
-        path = entry.get("path", "")
-        if path.startswith(prefix) and path.endswith("/SKILL.md"):
-            rel_dir = path[len(prefix) : -len("/SKILL.md")]
-            if rel_dir:
-                found.append(rel_dir)
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise ManifestError(f"Git tree entry {index} must include a path string")
+        try:
+            path = _git_path(entry["path"])
+        except ManifestError as error:
+            raise ManifestError(f"Git tree entry {index}: {error}") from error
+        mode, kind = entry.get("mode"), entry.get("type")
+        if (
+            not isinstance(mode, str)
+            or mode not in kinds
+            or kind != kinds[mode]
+        ):
+            raise ManifestError(
+                f"Git tree entry {path.as_posix()!r} has an invalid mode/type pair: "
+                f"{mode!r}/{kind!r}"
+            )
+        if path == base and kind != "tree":
+            raise ManifestError(f"configured skill root {skill_root!r} is not a directory tree")
+        if mode not in {"100644", "100755"} or path.name != "SKILL.md":
+            continue
+        if path.parent == base or not path.parent.is_relative_to(base):
+            continue
+        found.append(path.parent.relative_to(base).as_posix())
     return sorted(set(found))
 
 
@@ -496,7 +570,7 @@ def clone_upstream_sources(
         spec = sources[source_name]
         repo = spec["repo"]
         branch = spec["branch"]
-        skill_root = spec["skill_root"].strip("/")
+        skill_root = spec["skill_root"]
         target = repos_root / source_name
         if target.exists():
             shutil.rmtree(target)
@@ -524,11 +598,17 @@ def clone_upstream_sources(
             creationflags=NO_WINDOW,
         )
         subprocess.run(
-            ["git", "-C", str(target), "sparse-checkout", "set", "--no-cone", f"/{skill_root}/"],
+            ["git", "-C", str(target), "sparse-checkout", "set", "--cone", "--stdin"],
+            # Git trims outer whitespace before normalizing cone directories.
+            # Relative-directory syntax keeps the exact root inside that trim boundary.
+            input=f"./{skill_root}/\n".encode(),
             check=True,
             env=env,
             creationflags=NO_WINDOW,
         )
+        checked_out = target / skill_root
+        if not checked_out.is_dir(follow_symlinks=False) or not checked_out.resolve().is_relative_to(target.resolve()):
+            raise OSError(f"configured skill root is not a directory in the clone: {checked_out}")
         cloned.append((source_name, target))
     return cloned
 
