@@ -52,9 +52,28 @@ a path only works where it was written.
 `gdd.py stage` refuses to start an `implement` run when the contract cannot carry the increment: no
 goal file resolved from `GDD_GOAL_GLOB` (it prints `-` otherwise, which an agent would happily
 implement against), an archived contract, or a header declaring `Provisional` / `superseded` /
-`completed`, or a `Cycle Budget:` predicting >24h full cycle. It also refuses `implement` on a dirty worktree — uncommitted work makes the increment
-unattributable — and refuses `simplify` / `apply` / `review` / `fix` when `base == head`, because the
-range to read is empty.
+`completed` / `draft`. It also refuses `implement` on a dirty worktree — uncommitted work makes the
+increment unattributable — and refuses `simplify` / `apply` / `review` / `fix` when `base == head`,
+because the range to read is empty.
 
-`--force` overrides all of it for a case you can defend out loud. `GDD_DISPATCH_GUARDS=off` exists for
-harness fixtures only.
+An optional `Cycle Budget:` header (`Estimated Cycle:` and `Full Cycle:` are aliases) is read from
+the first 15 lines. Give one duration (`1d`, `2h30m`) or an ordered range (`2-4h`, `8h to 1d`),
+using positive decimals and units in descending order (`d`, `h`, `m`; no repeats). Unit names
+and common abbreviations are case-insensitive. Ranges use `-`, `–`, `—`, or a spaced `to`, and
+the upper bound is the estimate. Arithmetic, nested parentheses, trailing junk, and a blank value
+are invalid. Trailing parentheses may contain only these structured clauses:
+
+- A policy ceiling: `max`, `maximum`, `cap`, `limit`, `ceiling`, or `upper bound`, an optional
+  colon, and a duration of at most 24h. The optional suffix is `full cycle`, `cycle`, `hard cap`,
+  or `per goal`. A ceiling neither adds to the estimate nor counts as a rationale.
+- An explicit rationale: `justified:`, `justification:`, `reason:`, or `because` followed by a reason.
+
+Separate clauses with semicolons or a comma before another structured clause.
+An estimate from 8h through 24h needs a meaningful rationale, not a placeholder. For example:
+`Cycle Budget: 8-16h (justified: atomic migration; max 24h full cycle)`.
+
+`--force` can override advisory checks, including missing rationale, but cannot override an
+unparseable budget, a prediction above 24h, or `OVER_24H_REPLAN`. The operator-only setting
+`GDD_CYCLE_TIMING=1` (default: off) enables that last stop on any stage dispatch at 24h or more of
+active time, excluding recorded `external_wait`. Reslice or replan instead of adding retries.
+`GDD_DISPATCH_GUARDS=off` skips advisory checks for harness fixtures only; hard limits still apply.

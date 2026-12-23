@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import tempfile
+from pathlib import Path
 
 import agent_run
 import gdd_process
@@ -202,10 +203,9 @@ def plan_path_problem(repo_name, goal, *, tasks_dir=None):
     for value, label in ((repo_name, "repo"), (goal, "goal")):
         if problem := path_segment_problem(value):
             return f"run plan: {label} {value!r} {problem}"
-    root = os.path.realpath(task_root() if tasks_dir is None else tasks_dir)
-    directory = os.path.join(root, f"{repo_name}-{goal}")
-    resolved = os.path.realpath(directory)
-    if resolved != directory and not resolved.startswith(root + os.sep):
+    root = Path(task_root() if tasks_dir is None else tasks_dir).resolve()
+    directory = root / f"{repo_name}-{goal}"
+    if root not in directory.resolve().parents:
         return f"run plan directory {directory} resolves outside the task root {root}"
     return None
 
@@ -416,19 +416,39 @@ def read_plan_source(path, label):
     return plan
 
 
-def read_run_plan(repo_name, goal, *, tasks_dir=None):
-    """The validated plan for one repo+goal; None when setup has not run or the selector is legacy.
+def find_run_plan_path(repo_name, goal, *, tasks_dir=None, legacy_repos=()):
+    """Find the canonical plan or an unambiguous legacy plan for this repo+goal.
 
     A selector that cannot name a plan path (or whose directory redirects outside the task root)
     is treated as "no plan": plan lookup must not change the failure text, exit status or bytes
     of a command origin/main accepted. `setup` still refuses such a selector before writing.
     """
-    if plan_path_problem(repo_name, goal, tasks_dir=tasks_dir):
+    try:
+        path = run_plan_path(repo_name, goal, tasks_dir=tasks_dir)
+    except ValueError:
         return None
-    path = run_plan_path(repo_name, goal, tasks_dir=tasks_dir)
-    if not os.path.exists(path):
-        return None
-    return read_plan_source(path, "run plan")
+    if Path(path).exists():
+        return path
+
+    matches = []
+    for legacy_repo in dict.fromkeys(legacy_repos):
+        if legacy_repo == repo_name:
+            continue
+        try:
+            path = run_plan_path(legacy_repo, goal, tasks_dir=tasks_dir)
+        except ValueError:
+            continue
+        if Path(path).exists():
+            matches.append(path)
+    if len(matches) > 1:
+        raise ValueError(f"ambiguous legacy run plans for {repo_name!r} goal {goal!r}: {', '.join(matches)}")
+    return matches[0] if matches else None
+
+
+def read_run_plan(repo_name, goal, *, tasks_dir=None, legacy_repos=()):
+    """Read the validated plan, if one exists for this repo+goal."""
+    path = find_run_plan_path(repo_name, goal, tasks_dir=tasks_dir, legacy_repos=legacy_repos)
+    return read_plan_source(path, "run plan") if path is not None else None
 
 
 def write_run_plan(path, plan):
@@ -492,11 +512,11 @@ def run_usage(state):
     return total if total > 0 else None
 
 
-def ledger_rows(state_path, repo_name, goal, *, exact=False):
+def ledger_rows(state_path, repo_name, goal, *, exact=False, repos=None):
     """(stage, note) for this repo+goal's ledger rows, oldest first.
 
-    A plan-governed reader matches the canonical repo key exactly; without a plan the
-    legacy substring match is kept.
+    When supplied, repos takes precedence and matches those keys exactly. Otherwise
+    keep the single-key exact/legacy substring behavior.
     """
     try:
         with open(
@@ -515,6 +535,7 @@ def ledger_rows(state_path, repo_name, goal, *, exact=False):
     except ValueError:
         return []
     i_note = header.index("note") if "note" in header else None
+    repo_keys = frozenset(repos) if repos is not None else None
     rows = []
     for line in lines[1:]:
         cells = line.split("\t")
@@ -522,7 +543,10 @@ def ledger_rows(state_path, repo_name, goal, *, exact=False):
             continue
         if cells[i_goal] != goal:
             continue
-        if repo_name:
+        if repo_keys is not None:
+            if cells[i_repo] not in repo_keys:
+                continue
+        elif repo_name:
             same_repo = (
                 cells[i_repo] == repo_name if exact else repo_name in cells[i_repo]
             )
@@ -533,7 +557,7 @@ def ledger_rows(state_path, repo_name, goal, *, exact=False):
     return rows
 
 
-def ledger_rounds(state_path, repo_name, goal, stage, *, exact=False):
+def ledger_rounds(state_path, repo_name, goal, stage, *, exact=False, repos=None):
     """How many runs of this stage the ledger already records for this repo+goal."""
     # `--wait` writes a dispatch row and then a completion row for the same stage (its note
     # starts with `exit=`). The cap counts dispatches, so a completion must not spend a round.
@@ -541,7 +565,7 @@ def ledger_rounds(state_path, repo_name, goal, stage, *, exact=False):
     # also does not charge an extra semantic round against `implement`/`fix`.
     return sum(
         1
-        for row_stage, note in ledger_rows(state_path, repo_name, goal, exact=exact)
+        for row_stage, note in ledger_rows(state_path, repo_name, goal, exact=exact, repos=repos)
         if row_stage == stage
         and not note.startswith("exit=")
         and not (stage in ("implement", "fix") and "failover_from=" in note)
@@ -575,14 +599,14 @@ def run_state_for(run_name, *, runs_dir=None):
     return agent_run.read_state(run_dir), run_dir
 
 
-def accounted_usage(state_path, repo_name, goal, stage=None, *, exact=True, runs_dir=None):
+def accounted_usage(state_path, repo_name, goal, stage=None, *, exact=True, runs_dir=None, repos=None):
     """(tokens known from launcher state, unknown attempts) over agent dispatch rows.
 
     Reading is best effort: a running, missing or malformed run state is unknown and is
     never summed, and accounting never fails the stage.
     """
     known = unknown = 0
-    for row_stage, note in ledger_rows(state_path, repo_name, goal, exact=exact):
+    for row_stage, note in ledger_rows(state_path, repo_name, goal, exact=exact, repos=repos):
         if row_stage not in AGENT_STAGES or note.startswith("exit="):
             continue
         if stage is not None and row_stage != stage:

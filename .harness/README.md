@@ -22,6 +22,8 @@ CWD-independent: resolves the repository root from `__file__` (works from repo r
 
 All Python runtime and harness dependencies live in one place: root `pyproject.toml` (explicit public PyPI `[[tool.uv.index]]`) + committed `uv.lock` (`dev` group provides `pytest`, `pytest-timeout`, `pytest-xdist`, `ruff`). Curated skills still carry self-contained PEP 723 `# /// script` headers because `npx skills` installs each skill folder standalone.
 
+The index EOL check requires Git 2.38 or later for `git ls-files --format`. It checks staged contents, not working-tree line endings, and fails on unmerged entries or index evidence exceeding the harness's 4 MB capture limit.
+
 ## Layout
 
 - `.harness/check.py` — data-driven Tier B runner (in-process static checks + shared `CheckContext`)
