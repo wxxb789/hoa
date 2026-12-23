@@ -101,6 +101,39 @@ def test_scans_untracked_non_ignored_files_and_skips_ignored(tmp_path: Path) -> 
     assert "untracked_draft.md:1: github-token" in res.stdout
 
 
+def test_native_fixture_scopes_preserve_live_paths_and_introduced_result_scan(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "README.md").write_text("clean\n", encoding="utf-8")
+    _git(tmp_path, "add", "README.md")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    base = subprocess.check_output(
+        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True, creationflags=NO_WINDOW,
+    ).strip()
+
+    token = "gh" + "p_" + "D" * 22
+    for path in (
+        "package/test/fixture.txt", "package/tests/fixture.txt", "docs/test_fixture.py",
+        "docs/sample.test.tsx", "evals/tasks/scenario/fixture.txt", "evals/results/run.md",
+    ):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"{token}\n{path}\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "fixture scopes")
+    assert _run(tmp_path).returncode == 0
+    assert _run(tmp_path, "--base", base).returncode == 1
+
+    for path in ("tests/live.txt", "package/contests/live.txt", "docs/test_.py",
+                 "docs/sample.test.tsx.bak", "evals/results-extra/live.txt"):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(token + "\n", encoding="utf-8")
+        try:
+            assert _run(tmp_path).returncode == 1, path
+        finally:
+            target.unlink()
+
+
 def test_local_denylist_env_and_default_file(tmp_path: Path) -> None:
     _git(tmp_path, "init", "-q")
     (tmp_path / ".gitignore").write_text(".harness/local-privacy-denylist.txt\n", encoding="utf-8")

@@ -23,12 +23,14 @@ Exit codes: 0 clean, 1 findings or git error.
 from __future__ import annotations
 
 import argparse
+import ntpath
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Sequence
-from pathlib import Path
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
 CHECKS_DIR = Path(__file__).resolve().parent
@@ -45,20 +47,10 @@ ROOT_DEFAULT = HARNESS_DIR.parent
 DENYLIST_ENV = "HOA_PRIVACY_DENYLIST_FILE"
 DEFAULT_LOCAL_DENYLIST = Path(".harness") / "local-privacy-denylist.txt"
 
-# Synthetic fixture paths and test suites that intentionally construct dummy
-# addresses or home paths to test redaction/isolation logic.
-_EXEMPT_PATH_RE = re.compile(
-    r"^(?:"
-    r"evals/tasks/|"
-    r".*/tests?/|"
-    r"(?:.*/)?test_[^/]+\.py$|"
-    r".*\.test\.[tj]sx?$"
-    r")"
-)
-
-# Legacy evals/results/ snapshots are exempted from the full worktree scan,
-# but newly introduced blobs under evals/results/ ARE scanned by --base.
-_WORKTREE_ONLY_EXEMPT_RE = re.compile(r"^evals/results/")
+_EVAL_TASKS = PurePosixPath("evals", "tasks")
+_EVAL_RESULTS = PurePosixPath("evals", "results")
+_NESTED_TEST_DIRS = frozenset({"test", "tests"})
+_TEST_FILENAMES = ("test_?*.py", "*.test.[tj]s", "*.test.[tj]sx")
 
 # Clearly synthetic home-path placeholders (e.g. ExampleUser, ..., <trial>/home).
 _SYNTHETIC_HOME_RE = re.compile(
@@ -71,11 +63,17 @@ _SYNTHETIC_HOME_RE = re.compile(
 
 
 def _is_exempt_path(rel: str, *, include_results: bool = False) -> bool:
-    if _EXEMPT_PATH_RE.match(rel) is not None:
-        return True
-    if not include_results and _WORKTREE_ONLY_EXEMPT_RE.match(rel) is not None:
-        return True
-    return False
+    # Git supplies POSIX paths. Only portable names in existing fixture scopes are exempt.
+    path = PurePosixPath(rel)
+    fixture = (
+        (path != _EVAL_TASKS and path.is_relative_to(_EVAL_TASKS))
+        # Historical results are exempt only in the full worktree scan.
+        or (not include_results and path != _EVAL_RESULTS and path.is_relative_to(_EVAL_RESULTS))
+        # Root-level test/ and tests/ were not directory exemptions; names still apply.
+        or not _NESTED_TEST_DIRS.isdisjoint(path.parts[1:-1])
+        or any(fnmatchcase(path.name, pattern) for pattern in _TEST_FILENAMES)
+    )
+    return fixture and not ntpath.isreserved(rel)
 
 
 def _resolve_denylist_path(root: Path, denylist_file: Path | None = None) -> Path | None:
