@@ -363,6 +363,43 @@ def test_reconcile_keeps_frozen_drift_with_attempt_refusals(tmp_path, monkeypatc
     )
 
 
+def test_worktree_repository_identity_uses_git_common_directory(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    identity = importlib.import_module("repo_identity")
+    for key, dirname in (("HOME", "home"), ("USERPROFILE", "home"), ("XDG_CONFIG_HOME", "config"),
+                         ("XDG_STATE_HOME", "state"), ("GDD_REPO_ROOT", ".")):
+        monkeypatch.setenv(key, str(tmp_path / dirname))
+
+    def git(repo, *args):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    primary, worktree = tmp_path / "primary", tmp_path / "linked with space"
+    primary.mkdir()
+    git(primary, "init", "-q", "--template=")
+    git(primary, "-c", "user.name=Test Operator", "-c", "user.email=operator@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "seed")
+    git(primary, "worktree", "add", "--detach", str(worktree))
+    separate, common = tmp_path / "separate-checkout", tmp_path / "git-metadata"
+    separate.mkdir()
+    git(separate, "init", "-q", "--template=", "--separate-git-dir", str(common))
+    unrelated = tmp_path / "unrelated.git"
+    git(tmp_path, "init", "-q", "--bare", "--template=", str(unrelated))
+
+    assert identity.repo_common_root(primary) == identity.repo_common_root(worktree) == str(primary.resolve())
+    assert identity.repo_common_root(separate) == str(common.resolve())
+    assert identity.repo_common_root(unrelated) == str(unrelated.resolve())
+    assert identity.normalize_repo(worktree.name) == primary.name
+    assert identity.normalize_repo(separate.name, default_root=tmp_path) == common.name
+    assert set(identity.repo_worktree_paths(worktree)) == {primary.resolve(), worktree.resolve()}
+    canonical, *aliases = identity.repo_legacy_names(worktree.name)
+    assert (canonical, *aliases) == (primary.name, worktree.name)
+    nested = worktree / "source-directory"
+    nested.mkdir()
+    assert nested.resolve() in identity.repo_worktree_paths(nested)
+    assert identity.repo_legacy_names(str(nested)) == (canonical, *aliases)
+    assert identity.repo_legacy_names("unresolved-short-name") == ("unresolved-short-name",)
+
+
 def test_check_skill_links_rejects_broken_intra_skill_markdown_links(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

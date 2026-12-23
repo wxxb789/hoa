@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
 from unittest import mock
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -217,6 +221,10 @@ sources:
             awesome = root / "awesome-skills"
             _make_skill(awesome, ".repos/alpha", "skills", "keep-one")
             _make_skill(awesome, ".repos/alpha", "skills", "drop-one")
+            (awesome / ".repos/alpha/skills/dir-decoy/SKILL.md").mkdir(parents=True)
+            wrong_case = awesome / ".repos/alpha/skills/case-decoy/skill.md"
+            wrong_case.parent.mkdir(parents=True)
+            wrong_case.touch()
 
             proc = self.run_cli(
                 "--manifest",
@@ -227,24 +235,232 @@ sources:
             )
             self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
 
-    def test_check_upstream_defaults_to_github_when_no_local_dir(self) -> None:
+    def test_check_upstream_reads_complete_github_tree_entries(self) -> None:
         sys.path.insert(0, str(HARNESS_DIR))
         try:
             from checks import check_external_skills as mod
         finally:
             sys.path.pop(0)
 
+        tree = [
+            {"path": path, "mode": mode, "type": kind}
+            for path, mode, kind in (
+                ("skills/keep-one/SKILL.md", "100644", "blob"),
+                ("skills/drop-one/SKILL.md", "100755", "blob"),
+                ("skills/nested/über/SKILL.md", "100644", "blob"),
+                ("skills/symlink/SKILL.md", "120000", "blob"),
+                ("skills/directory/SKILL.md", "040000", "tree"),
+                ("skills/SKILL.md", "100644", "blob"),
+                ("skills-shadow/decoy/SKILL.md", "100644", "blob"),
+                ("skills/case-decoy/skill.md", "100644", "blob"),
+            )
+        ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             manifest = _write_manifest(root, VALID_MANIFEST)
-            with mock.patch.object(
-                mod,
-                "discover_github_skills",
-                return_value=["keep-one", "drop-one"],
-            ) as mocked:
-                rc = mod.main(["--manifest", str(manifest), "--check-upstream"])
-            self.assertEqual(rc, 0)
-            mocked.assert_called_once_with("example/alpha", "main", "skills")
+            args = ["--manifest", str(manifest), "--check-upstream", "--json"]
+            for entries, expected in ((tree[:2], 0), (tree, 1)):
+                with (
+                    self.subTest(expected=expected),
+                    mock.patch.object(
+                        mod.subprocess,
+                        "check_output",
+                        return_value=json.dumps({"tree": entries, "truncated": False}),
+                    ),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    rc = mod.main(args)
+                self.assertEqual(rc, expected)
+                result = json.loads(out.getvalue())
+                self.assertIs(result["ok"], expected == 0)
+                if expected:
+                    self.assertEqual(
+                        result["drift"]["alpha"], {"new": ["nested/über"], "stale": []}
+                    )
+
+    def test_check_upstream_fails_on_incomplete_or_malformed_github_evidence(
+        self,
+    ) -> None:
+        sys.path.insert(0, str(HARNESS_DIR))
+        try:
+            from checks import check_external_skills as mod
+        finally:
+            sys.path.pop(0)
+
+        complete = [
+            {"path": f"skills/{skill}/SKILL.md", "mode": "100644", "type": "blob"}
+            for skill in ("keep-one", "drop-one")
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = _write_manifest(Path(tmp), VALID_MANIFEST)
+            args = ["--manifest", str(manifest), "--check-upstream", "--json"]
+            for response, reason in (
+                ([], "boolean truncated field"),
+                ({"tree": complete, "truncated": True}, "truncated tree"),
+                ({"tree": complete, "truncated": "false"}, "boolean truncated field"),
+                ({"tree": complete}, "boolean truncated field"),
+                ({"truncated": False}, "tree array"),
+                ({"tree": {}, "truncated": False}, "tree array"),
+                ({"tree": [*complete, {}], "truncated": False}, "path string"),
+                (
+                    {"tree": [*complete, {"path": "skills/trap/SKILL.md"}], "truncated": False},
+                    "mode/type pair",
+                ),
+                (
+                    {"tree": [*complete, {"path": "skills/../trap/SKILL.md"}], "truncated": False},
+                    "invalid relative Git path",
+                ),
+                (
+                    {"tree": [*complete, {"path": "skills//extra/SKILL.md"}], "truncated": False},
+                    "invalid relative Git path",
+                ),
+                (
+                    {"tree": [*complete, {"path": "skills/./extra/SKILL.md"}], "truncated": False},
+                    "invalid relative Git path",
+                ),
+                (
+                    {"tree": [*complete, {"path": "skills/trap/SKILL.md", "mode": "100644", "type": "tree"}], "truncated": False},
+                    "mode/type pair",
+                ),
+                (
+                    {"tree": [{"path": "skills", "mode": "160000", "type": "commit"}], "truncated": False},
+                    "configured skill root 'skills' is not a directory tree",
+                ),
+            ):
+                with (
+                    self.subTest(reason=reason, response=response),
+                    mock.patch.object(
+                        mod.subprocess, "check_output", return_value=json.dumps(response)
+                    ),
+                    contextlib.redirect_stderr(io.StringIO()) as err,
+                ):
+                    rc = mod.main(args)
+                self.assertEqual(rc, 2)
+                self.assertIn(reason, err.getvalue())
+
+    def test_invalid_git_tree_coordinates_fail_manifest_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for original, malformed in (
+                ("repo: example/alpha", "repo: 'example/alpha?not-a-repo'"),
+                ("skill_root: skills", "skill_root: /skills"),
+                ("skill_root: skills", "skill_root: skills/../outside"),
+                ("skill_root: skills", "skill_root: skills/"),
+                ("skill_root: skills", r"skill_root: 'skills\nested'"),
+                ("skill_root: skills", "skill_root: 'skills/aux'"),
+                ("skill_root: skills", "skill_root: 'C:/skills'"),
+                ("keep-one:", "'C:/keep-one':"),
+            ):
+                with self.subTest(malformed=malformed):
+                    manifest = _write_manifest(root, VALID_MANIFEST.replace(original, malformed))
+                    self.assertEqual(self.run_cli("--manifest", str(manifest)).returncode, 1)
+
+    def test_github_rest_fallback_uses_branch_as_one_url_component(self) -> None:
+        sys.path.insert(0, str(HARNESS_DIR))
+        try:
+            from checks import check_external_skills as mod
+        finally:
+            sys.path.pop(0)
+
+        for failure in (FileNotFoundError(), subprocess.TimeoutExpired("gh", 30)):
+            with (
+                self.subTest(failure=failure),
+                mock.patch.object(mod.subprocess, "check_output", side_effect=failure),
+                mock.patch.object(mod.urllib.request, "urlopen") as request,
+            ):
+                request.return_value.__enter__.return_value.read.return_value = json.dumps({
+                    "tree": [{"path": "skills/one/SKILL.md", "mode": "100644", "type": "blob"}],
+                    "truncated": False,
+                }).encode()
+                self.assertEqual(mod.discover_github_skills("example/alpha", "release/one", "skills"), ["one"])
+                url = urlsplit(request.call_args.args[0].full_url)
+                self.assertEqual(url.hostname, "api.github.com")
+                self.assertEqual(unquote(PurePosixPath(url.path).name), "release/one")
+
+    def test_clone_upstream_selects_literal_directory_not_gitignore_pattern(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            contents = {
+                "skills[a]": b"literal bracket root",
+                "skillsa": b"pattern decoy",
+                " leading": b"leading-space root",
+                "leading": b"plain sibling",
+            }
+            for name, body in contents.items():
+                skill = source / name / "keep-one" / "SKILL.md"
+                skill.parent.mkdir(parents=True)
+                skill.write_bytes(body)
+
+            commit = (
+                "-c",
+                "user.name=Example",
+                "-c",
+                "user.email=dev@example.com",
+                "commit",
+                "--quiet",
+                "-m",
+                "Fixture",
+            )
+            for git_args in (
+                ("init", "--quiet", "--initial-branch=main"),
+                ("add", "--", "."),
+                commit,
+            ):
+                subprocess.run(
+                    ["git", *git_args], cwd=source, check=True, capture_output=True
+                )
+
+            def clone(name: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+                dest = Path(tempfile.mkdtemp(dir=root))
+                manifest = _write_manifest(
+                    root,
+                    VALID_MANIFEST.replace(
+                        "skill_root: skills", f"skill_root: {json.dumps(name)}"
+                    ),
+                )
+                result = self.run_cli(
+                    "clone-upstream", "--manifest", str(manifest), "--dest", str(dest)
+                )
+                return result, dest / ".repos" / "alpha"
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": f"url.{source.as_uri()}.insteadOf",
+                    "GIT_CONFIG_VALUE_0": "https://github.com/example/alpha.git",
+                },
+            ):
+                for name in ("skills[a]", " leading", "leading"):
+                    with self.subTest(root=name):
+                        result, checkout = clone(name)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        found = {
+                            skill_root: path.read_bytes()
+                            for skill_root in contents
+                            if (
+                                path := checkout / skill_root / "keep-one" / "SKILL.md"
+                            ).is_file()
+                        }
+                        self.assertEqual(found, {name: contents[name]})
+                        shallow = subprocess.check_output(
+                            ["git", "rev-parse", "--is-shallow-repository"],
+                            cwd=checkout,
+                        )
+                        self.assertIs(json.loads(shallow), True)
+
+                for git_args in (("rm", "-r", "--", " leading"), commit):
+                    subprocess.run(
+                        ["git", *git_args], cwd=source, check=True, capture_output=True
+                    )
+                with self.subTest(root=" leading", state="absent"):
+                    result, checkout = clone(" leading")
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("configured skill root", result.stderr)
+                    self.assertFalse((checkout / "leading").exists())
 
     def test_uninitialized_awesome_skills_source_skips_unless_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -564,59 +780,10 @@ sources:
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertIn("invalid source key", proc.stderr)
 
-    def test_clone_upstream_requires_dest_and_runs_sparse_shallow_clone(self) -> None:
+    def test_clone_upstream_requires_dest(self) -> None:
         missing_dest = self.run_cli("clone-upstream")
         self.assertEqual(missing_dest.returncode, 2)
         self.assertIn("--dest", missing_dest.stderr)
-
-        sys.path.insert(0, str(HARNESS_DIR))
-        try:
-            from checks import check_external_skills as mod
-        finally:
-            sys.path.pop(0)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            manifest = _write_manifest(root, VALID_MANIFEST)
-            dest = root / "upstream"
-            calls: list[list[str]] = []
-
-            def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                calls.append(cmd)
-                return subprocess.CompletedProcess(cmd, 0)
-
-            with mock.patch.object(mod.subprocess, "run", side_effect=fake_run):
-                rc = mod.main(
-                    ["clone-upstream", "--manifest", str(manifest), "--dest", str(dest)]
-                )
-            self.assertEqual(rc, 0)
-            self.assertEqual(len(calls), 2)
-            self.assertEqual(calls[0][:10], [
-                "git",
-                "clone",
-                "--depth",
-                "1",
-                "--filter=blob:none",
-                "--sparse",
-                "--branch",
-                "main",
-                "--single-branch",
-                "--",
-            ])
-            self.assertEqual(calls[0][10], "https://github.com/example/alpha.git")
-            self.assertEqual(Path(calls[0][11]), dest / ".repos" / "alpha")
-            self.assertEqual(
-                calls[1],
-                [
-                    "git",
-                    "-C",
-                    str(dest / ".repos" / "alpha"),
-                    "sparse-checkout",
-                    "set",
-                    "--no-cone",
-                    "/skills/",
-                ],
-            )
 
     def test_closure_waivers_reject_excluded_skill_wildcards_and_empty_reason(
         self,

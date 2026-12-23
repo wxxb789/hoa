@@ -1,3 +1,5 @@
+import csv
+import errno
 import hashlib
 import importlib
 import json
@@ -47,19 +49,38 @@ def make_repo(repo, *, required=False):
 
 
 @pytest.fixture
-def workflow(tmp_path, monkeypatch):
+def workflow_paths(tmp_path, monkeypatch):
     for key in os.environ:
         if key.startswith(("GDD_", "XDG_")):
             monkeypatch.delenv(key)
+    home = tmp_path / "home"
+    home.mkdir()
+    for key in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(key, str(home))
     state = tmp_path / "state"
     monkeypatch.setenv("XDG_STATE_HOME", str(state))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     run_root = tmp_path / "runs"
     monkeypatch.setenv("GDD_RUN_ROOT", str(run_root))
     monkeypatch.setenv("GDD_TASK_ROOT", str(tmp_path / "tasks"))
+    return state / "hoa" / "gdd" / "ledger.tsv", run_root
+
+
+@pytest.fixture
+def workflow(tmp_path, workflow_paths):
+    _, run_root = workflow_paths
     repo = tmp_path / "repo"
     head = make_repo(repo, required=True)
     return repo, head, run_root
+
+
+@pytest.fixture
+def linked_worktrees(tmp_path, workflow_paths):
+    repo, wt_a, wt_b = (tmp_path / name for name in ("repo", "wt-a", "wt-b"))
+    make_repo(repo)
+    for worktree in (wt_a, wt_b):
+        git(repo, "worktree", "add", "-qb", worktree.name, str(worktree))
+    return repo, wt_a, wt_b
 
 
 def gdd(repo, command, *flags):
@@ -208,6 +229,56 @@ def test_freeze_is_immutable_and_scoped_to_the_checkout(workflow, tmp_path):
     assert Path(outputs(second.stdout)[0]["path"]) != path
 
 
+def _symlink(target, link):
+    try:
+        os.symlink(target, link, target_is_directory=target.is_dir())
+    except OSError as error:
+        if error.errno in (errno.EACCES, errno.EPERM, errno.ENOSYS, errno.ENOTSUP) or getattr(error, "winerror", None) == 1314:
+            pytest.skip(f"symlinks are not permitted: {error}")
+        raise
+
+
+def test_freeze_resolves_symlink_above_state(workflow, tmp_path, monkeypatch):
+    repo, _, _ = workflow
+    real = tmp_path / "real"
+    real.mkdir()
+    alias = tmp_path / "alias"
+    _symlink(real, alias)
+    monkeypatch.setenv("XDG_STATE_HOME", str(alias / "state"))
+
+    frozen = freeze(repo, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    path = Path(outputs(frozen.stdout)[0]["path"])
+    assert path.is_relative_to(real.resolve() / "state") and path.is_file()
+    verified = invoke(repo, "oracle-verify")
+    assert verified.returncode == 0, verified.stdout + verified.stderr
+
+
+@pytest.mark.parametrize("component", ["key", "oracles", "payload"])
+def test_freeze_rejects_symlink_below_state(workflow, tmp_path, component):
+    repo, _, _ = workflow
+    frozen = freeze(repo, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    path = Path(outputs(frozen.stdout)[0]["path"])
+    link = {"key": path.parents[1], "oracles": path.parent, "payload": path}[component]
+    target = link.rename(tmp_path / "moved")
+    _symlink(target, link)
+
+    refused = freeze(repo, "before")
+    assert refused.returncode != 0
+    assert f"without symlinks: {link}" in refused.stderr
+
+
+def test_freeze_rejects_state_inside_worktree(linked_worktrees, monkeypatch):
+    _, wt_a, wt_b = linked_worktrees
+    state_home = wt_a / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state_home))
+    refused = freeze(wt_b, "before")
+    assert refused.returncode != 0
+    assert "oracle state must be outside the repository and worktrees" in refused.stderr
+    assert not state_home.exists()
+
+
 def test_stage_hard_gate_cannot_be_forced_or_budgeted(workflow, launcher):
     repo, _, runs = workflow
     refused = stage(repo, "implement", launcher, "--force", "--over-budget", "--failover-from", "prior")
@@ -232,6 +303,314 @@ def test_explicit_opt_in_refuses_without_oracle(workflow, launcher, tmp_path):
     refused = stage(repo, "implement", launcher, "--require-oracle", "--force")
     assert refused.returncode == 3
     assert outputs(refused.stderr)[0]["reasons"][0]["code"] == "oracle_missing_or_invalid"
+
+
+def _legacy_freeze(canonical, checkout):
+    key = hashlib.sha256(os.fsencode(os.path.normcase(checkout.resolve()))).hexdigest()
+    path = canonical.parents[2] / key / "oracles" / canonical.name
+    data = json.loads(canonical.read_bytes())
+    del data["repo_common_root"]
+    data["repo"] = str(checkout.resolve())
+    raw = (json.dumps(data, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    return path, raw
+
+
+def _use_legacy_ledger_key(ledger, checkout):
+    with ledger.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        columns = reader.fieldnames
+        rows = list(reader)
+    assert rows
+    with ledger.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({**row, "repo": checkout.name})
+
+
+def _assert_invalid_oracle(blocked, detail):
+    assert blocked.returncode == 3, blocked.stdout + blocked.stderr
+    signal, = outputs(blocked.stderr)
+    reason, = signal["reasons"]
+    assert reason["code"] == "oracle_missing_or_invalid"
+    assert detail in reason["detail"]
+
+
+def test_linked_worktree_relative_verifier_uses_current_checkout(linked_worktrees):
+    _, wt_a, wt_b = linked_worktrees
+    frozen = freeze(wt_a)
+    assert frozen.returncode == 0, frozen.stderr
+    oracle, = outputs(frozen.stdout)
+
+    (wt_b / "app.txt").write_bytes(b"after\n")
+    head_b = commit(wt_b, "change only the second checkout")
+    assert (wt_a / "app.txt").read_bytes() == b"before\n"
+    checked = invoke(wt_b, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    evidence, = outputs(checked.stdout)
+    assert (evidence["status"], evidence["head_sha"], evidence["oracle_sha256"]) == (
+        "VERIFIED", head_b, oracle["oracle_sha256"],
+    )
+
+
+def test_active_writer_in_sibling_worktree_blocks_oracle_commands(linked_worktrees, workflow_paths):
+    _, wt_a, wt_b = linked_worktrees
+    frozen = freeze(wt_a, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    oracle = Path(outputs(frozen.stdout)[0]["path"])
+    _, runs = workflow_paths
+    run_dir = runs / "2026-01-01" / "active-writer"
+    run_dir.mkdir(parents=True)
+    state = run_dir / "state.json"
+    state.write_text(json.dumps({
+        "name": run_dir.name, "cwd": str(wt_a.resolve()), "state": "running", "execution_owner": "external",
+    }), encoding="utf-8")
+
+    refused_freeze = freeze(wt_b, "before")
+    refused_reopen = invoke(
+        wt_b, "oracle-reopen", "--stop-receipt", str(runs / "stop.json"), "--reason", "Revised premise.",
+    )
+    refused_verify = invoke(wt_b, "oracle-verify")
+    for refused in (refused_freeze, refused_reopen, refused_verify):
+        assert refused.returncode != 0
+        assert "while a writer is active" in refused.stderr
+    assert not oracle.with_suffix(".runs").exists()
+
+    state.unlink()
+    verified = invoke(wt_b, "oracle-verify")
+    assert verified.returncode == 0, verified.stdout + verified.stderr
+
+
+def test_linked_worktree_round_cap_includes_legacy_dispatch(linked_worktrees, workflow_paths, launcher, monkeypatch):
+    _, wt_a, wt_b = linked_worktrees
+    ledger, runs = workflow_paths
+    monkeypatch.setenv("GDD_FIXTURE_MODE", "noop")
+    frozen = freeze(wt_a, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    first = stage(wt_a, "implement", launcher)
+    assert first.returncode == 0, first.stdout + first.stderr
+    _use_legacy_ledger_key(ledger, wt_a)
+
+    second = stage(wt_b, "implement", launcher)
+    assert second.returncode == 0, second.stdout + second.stderr
+    blocked = stage(wt_b, "implement", launcher, "--force")
+    assert blocked.returncode == 3, blocked.stdout + blocked.stderr
+    assert "implement has already run 2x for this goal (cap 2)" in blocked.stderr
+    assert len(list(runs.glob("*/*/state.json"))) == 2
+
+
+@pytest.mark.parametrize("legacy_key", [False, True], ids=["canonical", "legacy"])
+def test_linked_worktree_cannot_first_freeze_after_implementation(
+    linked_worktrees, workflow_paths, launcher, legacy_key,
+):
+    _, wt_a, wt_b = linked_worktrees
+    dispatched = stage(wt_a, "implement", launcher)
+    assert dispatched.returncode == 0, dispatched.stdout + dispatched.stderr
+    if legacy_key:
+        _use_legacy_ledger_key(workflow_paths[0], wt_a)
+    blocked = freeze(wt_b)
+    assert blocked.returncode != 0
+    assert "cannot freeze oracle after implementation was dispatched" in blocked.stderr
+
+
+@pytest.mark.parametrize("conflict", ["two-legacy", "canonical-and-legacy", "legacy-runs-only"])
+def test_optional_oracle_blocks_ambiguous_worktree_state(linked_worktrees, workflow_paths, launcher, conflict):
+    _, wt_a, wt_b = linked_worktrees
+    frozen = freeze(wt_a, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    canonical = Path(outputs(frozen.stdout)[0]["path"])
+    _legacy_freeze(canonical, wt_a)
+    if conflict != "canonical-and-legacy":
+        other, _ = _legacy_freeze(canonical, wt_b)
+        if conflict == "legacy-runs-only":
+            other.unlink()
+            other.with_suffix(".runs").mkdir()
+        canonical.unlink()
+
+    blocked = stage(wt_b, "implement", launcher)
+    _assert_invalid_oracle(blocked, "ambiguous oracle state")
+    assert not workflow_paths[1].exists()
+
+
+@pytest.mark.parametrize("form", [
+    "raw", "equals", "compact-absolute", "split-parent", "compact-parent", "invariant", "windows-flavor",
+    "compact-pytest-config", "single-dash-equals", "windows-drive-relative",
+])
+def test_freeze_rejects_verifier_bound_to_other_worktree(linked_worktrees, tmp_path, monkeypatch, form):
+    _, wt_a, wt_b = linked_worktrees
+    sibling_script = str(wt_a.resolve() / "oracle.py")
+    paths = {
+        "raw": [sys.executable, sibling_script],
+        "equals": [sys.executable, "oracle.py", f"--script={sibling_script}"],
+        "compact-absolute": ["git", f"-C{wt_a.resolve()}", "rev-parse", "HEAD"],
+        "split-parent": ["git", "-C", "../wt-a", "rev-parse", "HEAD"],
+        "compact-parent": ["git", "-C../wt-a", "rev-parse", "HEAD"],
+        "compact-pytest-config": ["pytest", "-c../wt-a/pyproject.toml", "tests/test_app.py"],
+        "single-dash-equals": ["tool", "-dir=../wt-a/oracle.py"],
+    }
+    if form == "invariant":
+        manifest = tmp_path / "invariants.json"
+        manifest.write_text(json.dumps({"commands": [paths["raw"]]}), encoding="utf-8")
+        rejected = freeze(wt_b, "before", "--invariants", str(manifest))
+    else:
+        if form == "windows-flavor":
+            if os.name != "nt":
+                pytest.skip("alternate Windows spelling needs a real Windows worktree")
+            paths[form] = [sys.executable, (wt_a.resolve() / "oracle.py").as_posix().upper()]
+        elif form == "windows-drive-relative":
+            if os.name != "nt":
+                pytest.skip("drive-relative paths need a real Windows worktree")
+            monkeypatch.chdir(tmp_path)
+            paths[form] = [sys.executable, f"{wt_b.drive.lower()}../wt-a/oracle.py"]
+        rejected = invoke(
+            wt_b, "oracle-freeze", "--target", "oracle.py", "--verifier", shlex.join(paths[form]),
+        )
+    assert rejected.returncode != 0
+    assert "another worktree" in rejected.stderr
+
+
+@pytest.mark.parametrize("replay", ["other-worktree", "different-data", "identical"])
+def test_freeze_migrates_legacy_oracle_only_on_identical_replay(linked_worktrees, replay):
+    _, wt_a, wt_b = linked_worktrees
+    frozen = freeze(wt_a, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    canonical = Path(outputs(frozen.stdout)[0]["path"])
+    legacy, old_raw = _legacy_freeze(canonical, wt_a)
+    canonical.unlink()
+    sidecar = canonical.with_suffix(".migration")
+
+    result = freeze(wt_b if replay == "other-worktree" else wt_a, "after" if replay == "different-data" else "before")
+    if replay == "identical":
+        assert result.returncode == 0, result.stderr
+        receipt, = outputs(result.stdout)
+        assert Path(receipt["path"]) == canonical
+        assert canonical.read_bytes() == old_raw
+        assert not legacy.exists() and sidecar.is_file()
+    else:
+        assert result.returncode != 0
+        assert "immutable record already exists" in result.stderr
+        assert legacy.read_bytes() == old_raw
+        assert not canonical.exists() and not sidecar.exists()
+
+
+def test_legacy_oracle_and_ordered_history_survive_source_worktree_removal(
+    linked_worktrees, workflow_paths, launcher,
+):
+    repo, wt_a, wt_b = linked_worktrees
+    ledger, _ = workflow_paths
+    frozen = freeze(wt_a, "after", "--scope", "app.txt")
+    assert frozen.returncode == 0, frozen.stderr
+    receipt, = outputs(frozen.stdout)
+    canonical = Path(receipt["path"])
+    canonical_hash = receipt["oracle_sha256"]
+    implementation = stage(wt_a, "implement", launcher)
+    assert implementation.returncode == 0, implementation.stdout + implementation.stderr
+    candidate = commit(wt_a, "implement in the original checkout")
+    checked = invoke(wt_a, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    evidence, = outputs(checked.stdout)
+    git(wt_b, "merge", "--ff-only", candidate)
+
+    # Restore the checkout-keyed v1 layout. The real history above differs from a
+    # pre-upgrade run only in its repo key and the hash of its immutable freeze bytes.
+    legacy, old_raw = _legacy_freeze(canonical, wt_a)
+    legacy_hash = hashlib.sha256(old_raw).hexdigest()
+    canonical.unlink()
+    history = canonical.with_suffix(".runs")
+    old_history = legacy.with_suffix(".runs")
+    history.rename(old_history)
+    for record in old_history.glob("*.json"):
+        record.write_bytes(record.read_bytes().replace(canonical_hash.encode(), legacy_hash.encode()))
+        if canonical_hash in record.name:
+            record.rename(record.with_name(record.name.replace(canonical_hash, legacy_hash)))
+    old_attempt, = old_history.glob("run-*.json")
+    old_verification = old_history / Path(evidence["receipt"]).name.replace(canonical_hash, legacy_hash)
+    old_records = {record.name: record.read_bytes() for record in (old_attempt, old_verification)}
+    _use_legacy_ledger_key(ledger, wt_a)
+
+    migrated = invoke(wt_b, "oracle-verify")
+    assert migrated.returncode == 0, migrated.stdout + migrated.stderr
+    migration_evidence, = outputs(migrated.stdout)
+    assert Path(migration_evidence["receipt"]) == history / old_verification.name
+    assert canonical.read_bytes() == old_raw
+    assert not legacy.exists() and not old_history.exists()
+    sidecar = canonical.with_suffix(".migration")
+    sidecar_bytes = sidecar.read_bytes()
+    assert {name: (history / name).read_bytes() for name in old_records} == old_records
+
+    git(repo, "worktree", "remove", str(wt_a))
+    assert not wt_a.exists()
+
+    review = stage(wt_b, "review", launcher)
+    assert review.returncode == 0, review.stdout + review.stderr
+    review_name, = [line.removeprefix("run: ") for line in review.stdout.splitlines() if line.startswith("run: ")]
+    implement_name = old_attempt.stem.removeprefix("run-")
+    # A repeated dispatch under the canonical key must not push the original run
+    # past the review or make the not-yet-observed review an earlier attempt.
+    duplicate = subprocess.run(
+        [sys.executable, str(SCRIPTS / "delivery-state.py"), "append", "--repo", str(wt_b),
+         "--goal", GOAL, "--stage", "implement", "--base", receipt["head_sha"],
+         "--head", candidate, "--note", f"run={implement_name}", "--state-file", str(ledger)],
+        capture_output=True, text=True, timeout=45,
+    )
+    assert duplicate.returncode == 0, duplicate.stdout + duplicate.stderr
+
+    # A scope violation exposes the ordering in a public stop receipt without another dispatch.
+    rogue = wt_b / "rogue.txt"
+    rogue.write_bytes(b"out of scope\n")
+    refused = invoke(wt_b, "oracle-verify")
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    stop = premise_record(refused, receipt)
+    assert stop["reasons"] == [{"code": "out_of_scope", "paths": ["rogue.txt"]}]
+    assert stop["compared_attempts"] == [implement_name, review_name]
+    assert [(row["attempt"], row["stage"]) for row in stop["root_cause_matrix"]] == [
+        (implement_name, "implement"), (review_name, "review"),
+    ]
+    rogue.unlink()
+
+    reconciled = invoke(wt_b, "oracle-verify")
+    assert reconciled.returncode == 0, reconciled.stdout + reconciled.stderr
+    verified, = outputs(reconciled.stdout)
+    assert (verified["status"], verified["head_sha"], verified["oracle_sha256"]) == (
+        "VERIFIED", candidate, legacy_hash,
+    )
+    assert Path(verified["receipt"]) == history / old_verification.name
+    assert json.loads((history / f"run-{review_name}.json").read_bytes())["observation"]["stage"] == "review"
+    assert canonical.read_bytes() == old_raw
+    assert sidecar.read_bytes() == sidecar_bytes
+    assert {name: (history / name).read_bytes() for name in old_records} == old_records
+
+
+@pytest.mark.parametrize("tamper", ["invalid-object", "different-source", "wrong-digest"])
+def test_optional_oracle_fails_closed_on_tampered_migration_sidecar(
+    linked_worktrees, launcher, workflow_paths, tamper,
+):
+    repo, wt_a, wt_b = linked_worktrees
+    frozen = freeze(wt_a, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    canonical = Path(outputs(frozen.stdout)[0]["path"])
+    _legacy_freeze(canonical, wt_a)
+    canonical.unlink()
+    checked = invoke(wt_b, "oracle-verify")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    git(repo, "worktree", "remove", str(wt_a))
+
+    sidecar = canonical.with_suffix(".migration")
+    data = json.loads(sidecar.read_bytes())
+    if tamper == "different-source":
+        data["migrated_from_repo"] = str(wt_b.resolve())
+    elif tamper == "wrong-digest":
+        data["oracle_sha256"] = "0" * 64
+    else:
+        data = []
+    sidecar.write_text(json.dumps(data), encoding="utf-8")
+    _assert_invalid_oracle(stage(wt_b, "implement", launcher), "oracle migration sidecar")
+    refused = invoke(wt_b, "oracle-verify")
+    assert refused.returncode != 0
+    assert "oracle migration sidecar" in refused.stderr
+    assert not workflow_paths[1].exists()
 
 
 @pytest.mark.parametrize("wait", [False, True])
