@@ -240,7 +240,7 @@ def _inside(path: PurePosixPath, directories: set[PurePosixPath]) -> bool:
     )
 
 
-def _physical_path(root: Path, relative: PurePosixPath) -> Path | None:
+def _physical_path(root: Path, relative: PurePosixPath) -> Path:
     native = Path(*relative.parts)
     if native.anchor or native.parts != relative.parts:
         raise LocScanError(
@@ -253,22 +253,24 @@ def _physical_path(root: Path, relative: PurePosixPath) -> Path | None:
             raise LocScanError(
                 f"{relative}: indexed path crosses a filesystem link at {path}"
             )
-        if os.path.lexists(path / ".git") and resolve_git_root(path) != root:
-            return None
+        if os.path.lexists(path / ".git"):
+            foreign_root = resolve_git_root(path)
+            if foreign_root != root:
+                raise LocScanError(
+                    f"{relative}: indexed path is shadowed by foreign Git root {foreign_root}"
+                )
     return path
 
 
 def _read_declaration(
     root: Path,
-    directory: Path,
     relative: PurePosixPath,
     entry: tuple[str, str],
     keys: set[str],
 ) -> dict:
     mode, object_id = entry
-    if mode not in _REGULAR_MODES or not (directory / relative.name).is_file(
-        follow_symlinks=False
-    ):
+    path = _physical_path(root, relative)
+    if mode not in _REGULAR_MODES or not path.is_file(follow_symlinks=False):
         raise LocScanError(
             f"{relative}: declaration must be a staged regular file in this checkout"
         )
@@ -312,14 +314,10 @@ def _exclusions(
         ):
             continue
         manifest_dir = harness / ".harness"
-        checkout_dir = _physical_path(root, manifest_dir)
-        if checkout_dir is None:
-            continue
         if _LOC_DECLARATIONS in names:
             config = manifest_dir / _LOC_DECLARATIONS
             data = _read_declaration(
                 root,
-                checkout_dir,
                 config,
                 tracked[config],
                 {"frozen_evaluation", "fixture_roots"},
@@ -340,7 +338,7 @@ def _exclusions(
             continue
         manifest = harness / UPSTREAM_MANIFEST.as_posix()
         data = _read_declaration(
-            root, checkout_dir, manifest, tracked[manifest], {"layout", "carried"}
+            root, manifest, tracked[manifest], {"layout", "carried"}
         )
         layout, carried = data.get("layout"), data.get("carried")
         if not isinstance(layout, dict) or layout.keys() - {"carry_root", "own_dir"}:
@@ -482,9 +480,7 @@ def scan_repo_loc(
             or _inside(candidate, excluded_dirs)
         ):
             continue
-        path = _physical_path(git_root, candidate)
-        if path is not None:
-            candidates[candidate] = path
+        candidates[candidate] = _physical_path(git_root, candidate)
     generated = _generated_paths(git_root, candidates)
     scanned = 0
     violations: list[LocViolation] = []

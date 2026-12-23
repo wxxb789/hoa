@@ -8,6 +8,9 @@ Git 2.38 or later supplies index file modes and exact declaration bytes. The sca
 working-tree source bytes as UTF-8. An indexed regular source file that is missing, has been
 replaced by a filesystem link, or cannot be decoded is an input error, not an exemption. Indexed
 symbolic links and submodules are not source files, even if presented as ordinary paths.
+If a foreign Git root shadows an active indexed source or declaration, the scanner reports
+the indexed path and stops without reading the foreign contents. A native indexed gitlink is
+not scanned. Explicit carry and frozen scopes prune archives before their contents are inspected.
 
 Declare generated files in staged `.gitattributes` using `linguist-generated` or
 `linguist-generated=true`. The scanner queries Git. Generated-looking source comments and folder

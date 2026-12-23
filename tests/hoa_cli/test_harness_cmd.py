@@ -255,19 +255,59 @@ def test_loc_excludes_only_the_pinned_carry_inventory(tmp_path: Path) -> None:
     assert [v.path for v in report.violations] == expected
 
 
-def test_loc_does_not_read_source_or_declarations_across_a_nested_git_boundary(
+@pytest.mark.parametrize(
+    "relative",
+    ["foreign/vendor.py", "foreign/.harness/upstream-manifest.toml", "replacement.py"],
+)
+def test_loc_rejects_tracked_content_shadowed_by_foreign_git_root(
     tmp_path: Path,
+    relative: str,
 ) -> None:
     _loc_fixture(
         tmp_path,
         {
-            "foreign/.harness/upstream-manifest.toml": "invalid external configuration\n",
-            "foreign/vendor.py": "x = 1\n" * 3,
+            relative: "not valid TOML; must not read this foreign file\n",
             "src/local.py": "x = 1\n" * 3,
         },
     )
-    _init_repo(tmp_path / "foreign")
-    report = scan_repo_loc(tmp_path, threshold=2)
+    if relative == "replacement.py":
+        foreign = tmp_path / relative
+        foreign.unlink()
+    else:
+        foreign = tmp_path / "foreign"
+    _init_repo(foreign)
+    rc, out, err = _run_cli(["harness", "loc-scan", str(tmp_path), "--json"])
+    assert (rc, out) == (2, "")
+    assert "shadowed by foreign Git root" in err
+    assert relative in err
+
+
+def test_loc_skips_real_gitlink_and_scans_outer_first_party_source(
+    tmp_path: Path,
+) -> None:
+    foreign = tmp_path / "foreign-source"
+    _loc_fixture(
+        foreign,
+        {
+            ".harness/loc-exclusions.toml": "invalid foreign configuration\n",
+            "foreign.py": "x = 1\n" * 4,
+        },
+    )
+    _git(foreign, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "foreign")
+    repo = tmp_path / "repo"
+    _loc_fixture(repo, {"src/local.py": "x = 1\n" * 3})
+    _git(
+        repo,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "--",
+        str(foreign),
+        "vendor",
+    )
+    report = scan_repo_loc(repo, threshold=2)
+    assert report.scanned_files == 1
     assert [v.path for v in report.violations] == ["src/local.py"]
 
 
@@ -286,6 +326,7 @@ def test_loc_does_not_activate_manifest_in_carried_directory(tmp_path: Path) -> 
             "src/local.py": "x = 1\n" * 3,
         },
     )
+    _init_repo(tmp_path / "vendor" / "copied")
     report = scan_repo_loc(tmp_path, threshold=2)
     assert report.scanned_files == 2
     assert [v.path for v in report.violations] == [
