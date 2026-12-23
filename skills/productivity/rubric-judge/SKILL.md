@@ -11,7 +11,7 @@ description: >-
   iterative rubric optimization.
 disable-model-invocation: true
 metadata:
-  revision: "11"
+  revision: "12"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "opt-in native decisions, Gemini Decisions, System One, and chat-completions rubric classifier with 10 bundled presets"

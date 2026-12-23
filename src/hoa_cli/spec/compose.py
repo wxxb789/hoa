@@ -195,12 +195,11 @@ def load_profiles(
         )
 
     environ = os.environ if env is None else env
-    cfg_dir = hoa_config.hoa_config_dir(root=config_root, env=environ)
     try:
-        skills_path = hoa_config.find_stem_file(cfg_dir, hoa_config.SKILLS_STEM)
+        skills_path = hoa_config.config_path("spec", root=config_root, env=environ)
     except hoa_config.ConfigError as exc:
         raise SpecComposeError(str(exc)) from exc
-    if skills_path is None:
+    if not os.path.lexists(skills_path):
         return {}
     data = _parse_structured_file(skills_path)
     if "spec" not in data:

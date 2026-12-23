@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -559,6 +560,74 @@ class SkillConfigTests(unittest.TestCase):
             self.assertEqual(sc.main(["--skill", "demo", "--key", "absent",
                                       "--root", str(self.tmp)]), 0)
         self.assertEqual(out.getvalue(), "absent=(unset) (from default)\n")
+
+    def test_standalone_cli_empty_repo_root_skips_untrusted_cwd_config(self):
+        vendor = HARNESS_DIR.parent / "skills" / "gdd" / "gdd" / "scripts" / "skill_config.py"
+        isolated = self.tmp / "skill_config.py"
+        shutil.copyfile(vendor, isolated)
+        xdg = self.tmp / "xdg"
+        write_skills_file(xdg, "skills.yaml", "gdd:\n  model: 'yes' # no implicit boolean\n")
+        repo = self.tmp / "repo"
+        (repo / ".git").mkdir(parents=True)
+        cwd = repo / "nested"
+        cwd.mkdir()
+        repo_config = write_repo_skills_file(repo, "skills.toml", '[gdd]\nGDD_MODEL = "repo"\n')
+        env = dict(os.environ, XDG_CONFIG_HOME=str(xdg))
+        env.pop("GDD_MODEL", None)
+        command = [sys.executable, "-I", "-S", str(isolated), "--skill", "gdd", "--key", "GDD_MODEL"]
+        explicit = subprocess.run(
+            [*command, "--repo-root", ""], env=env, cwd=cwd, capture_output=True, text=True,
+        )
+        self.assertEqual(explicit.returncode, 0, explicit.stderr)
+        self.assertIn("GDD_MODEL=yes", explicit.stdout)
+        automatic = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True)
+        self.assertEqual(automatic.returncode, 1, automatic.stdout)
+        self.assertIn(str(repo_config), automatic.stderr)
+        self.assertIn("GDD_MODEL", automatic.stderr)
+
+    def test_repo_config_relative_link_may_stay_inside_repo(self):
+        repo = self.tmp / "repo"
+        actual = repo / "config" / "skills.toml"
+        actual.parent.mkdir(parents=True)
+        actual.write_text('[gdd]\ngoal_glob = "repo/**"\n', encoding="utf-8")
+        link = repo / ".hoa" / "skills.toml"
+        link.parent.mkdir()
+        try:
+            link.symlink_to(Path("..") / "config" / "skills.toml")
+        except OSError as error:
+            if os.name == "nt" and getattr(error, "winerror", None) == 1314:
+                self.skipTest("creating a relative file symlink needs Windows Developer Mode")
+            raise
+
+        result = sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
+        self.assertEqual((result.value, result.detail), ("repo/**", str(link)))
+
+        outside = self.tmp / "other.toml"
+        outside.write_bytes(actual.read_bytes())
+        link.unlink()
+        link.symlink_to(Path("..") / ".." / outside.name)
+        with self.assertRaises(sc.ConfigError) as error:
+            sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
+        self.assertIn(str(link), str(error.exception))
+        self.assertIn(str(repo), str(error.exception))
+
+    def test_repo_config_directory_cannot_escape_through_link(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "skills.toml").write_text('[gdd]\ngoal_glob = "outside/**"\n', encoding="utf-8")
+        repo = self.tmp / "repo"
+        repo.mkdir()
+        link = repo / ".hoa"
+        if os.name == "nt":
+            subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(link), str(outside)],
+                           capture_output=True, check=True)
+            self.addCleanup(link.rmdir)
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(sc.ConfigError) as error:
+            sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
+        self.assertIn(str(link), str(error.exception))
+        self.assertIn("resolves outside", str(error.exception))
 
     def test_cli_malformed_config_exits_one(self):
         path = write_skills_file(self.tmp, "skills.yaml", "demo:\n  nested:\n")

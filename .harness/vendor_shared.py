@@ -97,19 +97,20 @@ CONSUMERS: dict[str, list[str]] = {
 }
 
 
-CHALLENGE_MODULES = {
-    "challenge.py": "_challenge_engine.py",
-    "_challenge_runner.py": "_challenge_runner.py",
-    "gdd_process.py": "gdd_process.py",
+CLI_MODULES = {
+    "challenge.py": "harness/_challenge_engine.py",
+    "_challenge_runner.py": "harness/_challenge_runner.py",
+    "gdd_process.py": "harness/gdd_process.py",
+    "skill_config.py": "_skill_config.py",
 }
 
 
-def vendor_challenge_modules(root: Path, *, check: bool) -> list[str]:
-    """Keep the Challenge CLI self-contained in the wheel."""
+def vendor_cli_modules(root: Path, *, check: bool) -> list[str]:
+    """Keep the CLI self-contained in the wheel."""
     errors = []
-    for name, module in CHALLENGE_MODULES.items():
+    for name, module in CLI_MODULES.items():
         source = root / ".harness" / "shared" / name
-        dest = root / "src" / "hoa_cli" / "harness" / module
+        dest = root / "src" / "hoa_cli" / module
         if dest.is_symlink():
             errors.append(f"vendor_shared: {dest.relative_to(root)} must be a regular file")
             continue
@@ -159,14 +160,14 @@ def run(ctx: CheckContext) -> CheckResult:
                     f"vendor_shared: {dest} is stale; run "
                     "uv run python .harness/vendor_shared.py"
                 )
-    errors.extend(vendor_challenge_modules(ctx.root, check=True))
+    errors.extend(vendor_cli_modules(ctx.root, check=True))
     if errors:
         return CheckResult(
             "FAIL",
             f"vendor_shared: {len(errors)} stale/invalid vendored file(s)",
             tuple(errors),
         )
-    return CheckResult("PASS", f"vendored shared files up to date ({checked + len(CHALLENGE_MODULES)} copies)")
+    return CheckResult("PASS", f"vendored shared files up to date ({checked + len(CLI_MODULES)} copies)")
 
 
 def main(argv=None) -> int:
@@ -206,7 +207,7 @@ def main(argv=None) -> int:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(src_bytes)
                 print(f"vendored {name} → {consumer}/")
-    for error in vendor_challenge_modules(ROOT, check=args.check):
+    for error in vendor_cli_modules(ROOT, check=args.check):
         print(error, file=sys.stderr)
         status = 1
     if not args.check and status == 0:

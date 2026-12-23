@@ -20,6 +20,9 @@ CLI flag → environment variable → <repo>/.hoa/skills.{toml,json,yaml,yml} (o
   `base_branch`, GC budgets, agent/model/profile/thinking, external commands, endpoints,
   credentials, rate/worker budgets, state/path roots, and any unlisted key — is operator-only and
   rejected in repository `.hoa/skills.*` with `ConfigError`.
+  Both `.hoa` and the selected `skills.*` file must resolve inside the repository root. A file link
+  may point outside `.hoa` to another location in the same repository; links and directory junctions
+  that resolve outside the repository raise `ConfigError` even for an operator-only lookup.
 - **Key names:** inside `[<skill>]`, clean lowercase keys (e.g. `model`, `thinking`) and
   uppercase env-style keys (e.g. `GDD_MODEL`, `GDD_THINKING`) both resolve cleanly; specifying both
   aliases in the same section raises `ConfigError`.
