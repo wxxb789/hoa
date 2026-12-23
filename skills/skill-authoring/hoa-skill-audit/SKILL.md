@@ -3,7 +3,7 @@ name: hoa-skill-audit
 description: >-
   Use when asked to audit, prune or consolidate the whole set of skills a session is offered,
   across plugin, hub, project and repo sources. Finds overlapping or contradictory skills,
-  shadowing, same-name drift, visibility mistakes, broken ../ closure and listing-budget
+  shadowing, same-name drift, visibility mistakes, broken dependency closure and listing-budget
   truncation, ranks fixes and gives necessity verdicts. Not for reviewing one skill
   (hoa-skill-review), provenance or upstream freshness (hoa-skill-curate), reviewing one repo's
   practices (the explicit hoa-reckon shortcut), or editing skills.
@@ -12,8 +12,8 @@ metadata:
   revision: "2"
   areas: "software-development,self-management"
   targets: "runtime-agnostic"
-  summary: "audit the whole offered skill set: per-skill quality, overlap, shadowing, contradictions, same-name drift, visibility, ../ closure, listing budget; report-only"
-  summary_zh: "审计会话实际提供的整套技能：单项质量、重叠、遮蔽、指令冲突、同名漂移、可见性、../ 闭包、清单预算；只出报告"
+  summary: "audit the whole offered skill set: per-skill quality, overlap, shadowing, contradictions, same-name drift, visibility, declared dependency closure, listing budget; report-only"
+  summary_zh: "审计会话实际提供的整套技能：单项质量、重叠、遮蔽、指令冲突、同名漂移、可见性、声明的依赖闭包、清单预算；只出报告"
   kind: "entry"
 ---
 
@@ -64,11 +64,11 @@ For recommendations based on recent work, use `hoa-skill-curate`.
    play in one run, so `duplicates.by_name` compares copies across hosts:
    `uv run scripts/inventory.py --host <host> [--host <host> ...] [--root DIR ...] --offered <listing> > <scratch>/inventory.json`.
    Exit 1 means findings exist — the normal case; 2 means no usable root or listing.
-   Check `closure.status` and `closure.unverified_packages` before reporting coverage. The default
-   `--closure-scope managed` checks declared packages and every reachable dependency; unrelated
-   unmanaged packages make coverage partial without failing the scoped check. Use
-   `--closure-scope full` to require declarations for all discovered packages. Add `--format summary`
-   for a human-readable coverage and findings report instead of JSON.
+   Check `closure.status`, `closure.unverified_packages`, and `closure.unverified_roots` before
+   reporting coverage. The default `--closure-scope managed` checks declared packages and their
+   reachable dependencies; unrelated unmanaged packages or unreadable directories make coverage
+   partial. `--closure-scope full` requires a complete scan of the requested roots and declarations
+   for every discovered package. Add `--format summary` for human-readable output.
    `offered.not_on_disk` holds namespaced plugin entries (`plugin:name`, expected: plugin skills
    come from the listing) and built-ins; for any other entry, add the missing root.
    `offered-twice` marks one bare name offered more than once (e.g. a plugin skill plus a disk copy).

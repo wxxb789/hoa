@@ -240,7 +240,7 @@ def link_kind(path: Path) -> str | None:
     return "junction" if is_junction and is_junction() else None
 
 
-def discover(root: Path, max_depth: int):
+def discover(root: Path, max_depth: int, failures: list[tuple[Path, Path, OSError]]):
     """Yield (skill_dir, depth); stop at a SKILL.md, follow links, avoid cycles."""
     seen: set[str] = set()
 
@@ -251,7 +251,8 @@ def discover(root: Path, max_depth: int):
         seen.add(real)
         try:
             entries = sorted(directory.iterdir())
-        except OSError:
+        except OSError as error:
+            failures.append((root, directory, error))
             return
         for entry in entries:
             if entry.name in SKIP_DIRS or not entry.is_dir():
@@ -315,13 +316,15 @@ def _unverified_root(root: dict) -> bool:
     return True
 
 
-def closure_coverage(skills: list[dict], roots: list[dict], scope: str) -> tuple[dict, list[dict]]:
+def closure_coverage(skills: list[dict], roots: list[dict], scope: str,
+                     failures: list[tuple[Path, Path, OSError]]) -> tuple[dict, list[dict]]:
     by_path = {skill["dir"]: skill for skill in skills}
     graph: dict[str, set[str]] = {}
     required = set(by_path) if scope == "full" else set()
     findings = []
     blocked = False
-    unverified_roots = sorted(root["path"] for root in roots if _unverified_root(root))
+    unavailable = {root["path"] for root in roots if _unverified_root(root)}
+    unverified_roots = sorted(unavailable | {str(root) for root, _, _ in failures})
     unverified = sorted(path for path, skill in by_path.items() if skill["dependency_evidence"] != "declared")
     for path, skill in by_path.items():
         blocked |= skill["dependency_evidence"] == "invalid"
@@ -347,13 +350,18 @@ def closure_coverage(skills: list[dict], roots: list[dict], scope: str) -> tuple
                          "skill": Path(cycle[0]).name, "dir": cycle[0],
                          "detail": " -> ".join(cycle)})
     if scope == "full":
-        for root in unverified_roots:
+        for root in sorted(unavailable):
             findings.append({"severity": "error", "kind": "closure-root-missing",
                              "skill": None, "dir": root, "detail": f"Root not available: {root}"})
         if not skills:
             findings.append({"severity": "error", "kind": "closure-empty",
                              "skill": None, "dir": None, "detail": "No packages discovered"})
-    status = ("blocked" if blocked or findings else
+    severity = "error" if scope == "full" else "info"
+    for _, directory, error in failures:
+        findings.append({"severity": severity, "kind": "closure-discovery-failed",
+                         "skill": None, "dir": str(directory),
+                         "detail": f"Cannot enumerate {directory}: {error.strerror or error}"})
+    status = ("blocked" if blocked or any(f["severity"] == "error" for f in findings) else
               "partial" if unverified or unverified_roots or not skills else "verified")
     return {"scope": scope, "status": status, "unverified_packages": unverified,
             "unverified_roots": unverified_roots}, findings
@@ -648,16 +656,18 @@ def build(roots: list[dict], max_depth: int, offered: str | None, threshold: flo
           hosts: set[str | None], closure_scope: str = "managed") -> dict:
     """`hosts` selects host-specific caps; None in it (an unlabeled root) applies every cap."""
     skills, findings, discovered = [], [], []
+    failures: list[tuple[Path, Path, OSError]] = []
     for root in roots:
         if not root["exists"]:
             continue
-        discovered.extend((root, d, depth) for d, depth in discover(Path(root["path"]), max_depth))
+        discovered.extend((root, d, depth)
+                          for d, depth in discover(Path(root["path"]), max_depth, failures))
     skill_names = {skill_dir.name for _, skill_dir, _ in discovered}
     for root, skill_dir, depth in discovered:
         record, found = inspect_skill(skill_dir, root, depth, skill_names, hosts)
         skills.append(record)
         findings.extend(found)
-    closure, closure_findings = closure_coverage(skills, roots, closure_scope)
+    closure, closure_findings = closure_coverage(skills, roots, closure_scope, failures)
     findings.extend(closure_findings)
     dupes, dupe_findings = duplicates(skills)
     findings.extend(dupe_findings)

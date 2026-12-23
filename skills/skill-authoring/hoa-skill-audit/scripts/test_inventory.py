@@ -216,6 +216,39 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(report["closure"]["unverified_roots"], [str(missing)])
         self.assertIn("closure-root-missing", self.kinds(report))
 
+    def test_unreadable_directory_does_not_verify_its_root(self):
+        good, other = self.tmp / "good", self.tmp / "other"
+        category = other / "category"
+        skill(good, "leaf", dependencies=())
+        skill(category, "hidden-by-error", dependencies=())
+        skill(other, "visible-sibling", dependencies=())
+        args = ("--root", str(good), "--root", str(other))
+        code, report, _ = self.run_cli(*args, "--closure-scope", "full")
+        self.assertEqual((code, report["closure"]["status"]), (0, "verified"))
+        iterdir = Path.iterdir
+
+        for denied in (other, category):
+            def enumerate_directory(directory, denied=denied):
+                if directory == denied:
+                    raise PermissionError("permission denied")
+                return iterdir(directory)
+
+            with patch.object(Path, "iterdir", enumerate_directory):
+                for scope, expected in (("full", (1, "blocked", "error")),
+                                        ("managed", (0, "partial", "info"))):
+                    with self.subTest(directory=denied, scope=scope):
+                        code, report, _ = self.run_cli(*args, "--closure-scope", scope)
+                        closure = report["closure"]
+                        self.assertEqual((code, closure["status"]), expected[:2])
+                        self.assertEqual(closure["unverified_roots"], [str(other)])
+                        [failure] = [f for f in report["findings"]
+                                     if f["kind"] == "closure-discovery-failed"]
+                        self.assertEqual((failure["dir"], failure["severity"]),
+                                         (str(denied), expected[2]))
+                        names = {package["name"] for package in report["skills"]}
+                        self.assertEqual(names, {"leaf", "visible-sibling"}
+                                         if denied == category else {"leaf"})
+
     def test_miscased_dependency_manifest_is_not_portable_evidence(self):
         root = self.tmp / "skills"
         package = skill(root, "leaf")

@@ -101,9 +101,9 @@ CI (`.github/workflows/ci.yml`) fails on:
 | Missing or malformed `skill-dependencies.toml`, a missing target, a cross-category dependency, or a cycle | `.harness/checks/check_skill_links.py` | Chaining 1–2 |
 | A hidden skill in `must_pick` (`R10`) | `.harness/checks/check_contract_graph.py` | Visibility 5 |
 | A visible mechanism that no other skill names or links in its `SKILL.md` or `references/**/*.md` (`R11`) | `.harness/checks/check_contract_graph.py` | visible mechanisms have a caller |
-| A generated `npx skills add` row that does not name a skill's whole `../` closure, or an `npx skills remove` line that does not match `.harness/retired_skills.toml` (a registry entry that is a current skill or lacks `replacement`/`reason` fails too) | `.harness/generate_index.py --check` | install-closure invariant ([cross-platform-skills.md](cross-platform-skills.md)); stale names after a rename or split |
+| A generated `npx skills add` row that does not name a skill's whole declared dependency closure, or an `npx skills remove` line that does not match `.harness/retired_skills.toml` (a registry entry that is a current skill or lacks `replacement`/`reason` fails too) | `.harness/generate_index.py --check` | install-closure invariant ([cross-platform-skills.md](cross-platform-skills.md)); stale names after a rename or split |
 
-On a machine, the user-run hoa-skill-audit diagnoses an installed set: a parent's `../` closure
+On a machine, the user-run hoa-skill-audit diagnoses an installed set: a parent's declared closure
 missing from the host root, or its lexical and physical siblings disagreeing, and duplicate names.
 
 Review owns the exact link wording, whether instructions match declared dependencies, one level,

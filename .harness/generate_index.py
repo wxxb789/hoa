@@ -366,12 +366,12 @@ targets:  runtime-agnostic | repo-only |
 INSTALL_EN = """
 ## Install
 
-`npx skills` installs only the skills you name and does not follow the `../` links between them.
+`npx skills` installs only the skills you name and does not resolve dependencies.
 Install all skills (`skills/`) with `npx skills add wxxb789/hoa -g -s '*' -y`, or install one skill with its row's
 command below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g -s <skill> -y`.
 `gdd` ships all eight CLI routes (`omp`, `dsh`, `codex`, `claude`, `pi`, `opencode`, `omo`, `copilot`) built in; installing `gdd` alone works out of the box.
 
-| Skill | Needs (transitive `../` closure) | Install command |
+| Skill | Needs (declared transitive dependencies) | Install command |
 |---|---|---|
 """
 
@@ -425,12 +425,12 @@ targets:  runtime-agnostic | repo-only |
 INSTALL_ZH = """
 ## 安装
 
-`npx skills` 只安装你点名的 skill，不跟随它们之间的 `../` 链接。
+`npx skills` 只安装你点名的 skill，不解析依赖。
 安装全部 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`；单装某个 skill 用下表该行的命令。
 表中没有的 skill 没有依赖：`npx skills add wxxb789/hoa -g -s <skill> -y`。
 `gdd` 已内置全部 8 个 CLI 路由（`omp`、`dsh`、`codex`、`claude`、`pi`、`opencode`、`omo`、`copilot`），单独安装 `gdd` 即可开箱使用。
 
-| Skill | 依赖（`../` 传递闭包） | 安装命令 |
+| Skill | 依赖（声明的传递依赖） | 安装命令 |
 |---|---|---|
 """
 

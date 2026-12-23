@@ -1,4 +1,4 @@
-<!-- index: areas=software-development; targets=repo-only; summary="a skill runs unchanged on Windows, Linux and macOS: install the whole ../ closure, forward-slash relative paths, stdlib Python with explicit UTF-8, skill scripts run with uv run and a PEP 723 block"; summary_zh="技能在 Windows、Linux、macOS 上原样可跑：安装完整 ../ 依赖闭包、正斜杠相对路径、标准库 Python 显式 UTF-8、技能脚本用 uv run 且带 PEP 723 块" -->
+<!-- index: areas=software-development; targets=repo-only; summary="a skill runs unchanged on Windows, Linux and macOS: install the whole declared dependency closure, forward-slash relative paths, stdlib Python with explicit UTF-8, skill scripts run with uv run and a PEP 723 block"; summary_zh="技能在 Windows、Linux、macOS 上原样可跑：安装完整的声明依赖闭包、正斜杠相对路径、标准库 Python 显式 UTF-8、技能脚本用 uv run 且带 PEP 723 块" -->
 
 # Cross-platform skills
 
@@ -30,7 +30,7 @@ they show the model (link path or realpath; OMP dedups by realpath).
 For every dependency in an installed skill's `skill-dependencies.toml`, **both** the lexical sibling
 `<host-root>/<sibling>` and the physical sibling `realpath(<host-root>/<parent>)/../<sibling>` exist
 and are the same skill (same realpath, or byte-identical). Installing a parent means installing its
-whole `../` dependency closure into the same host root. On a categorized host (`<root>/<category>/<name>`)
+whole declared dependency closure into the same host root. On a categorized host (`<root>/<category>/<name>`)
 the host root is the parent's category directory, so the closure shares the parent's category.
 
 - `npx skills` has no dependency concept and installs only the names it is given. The closure is
