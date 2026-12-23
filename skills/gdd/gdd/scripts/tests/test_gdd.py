@@ -1228,7 +1228,8 @@ class CycleBudgetTests(GddCase):
 
         shown = gdd("status", "--cycle-timing")
         self.assertEqual(shown.returncode, 0, shown.stderr)
-        for expected in ("OVER_24H_REPLAN", f"plan: {plan_path}", "implement: rounds=2/1 tokens=44 unknown=0"):
+        for expected in ("OVER_24H_REPLAN", f"plan: {os.path.realpath(plan_path)}",
+                         "implement: rounds=2/1 tokens=44 unknown=0"):
             self.assertIn(expected, shown.stdout)
         self.assertNotIn("external_wait=50h", shown.stdout)
 
@@ -1268,7 +1269,7 @@ class CycleBudgetTests(GddCase):
         write(canonical, json.dumps({"budgets": {"rounds": {"implement": 4}}}))
         shown = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0001")
         self.assertEqual(shown.returncode, 0, shown.stderr)
-        self.assertIn(f"plan: {canonical}", shown.stdout)
+        self.assertIn(f"plan: {os.path.realpath(canonical)}", shown.stdout)
         self.assertIn("implement: rounds=0/4", shown.stdout)
 
     def test_delivery_state_separates_active_elapsed_from_external_wait(self):
