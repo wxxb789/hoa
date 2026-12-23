@@ -704,11 +704,16 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         after = history[i]
         followup = next((history[j] for j in range(end - 1, i, -1) if history[j]["stage"] in INSPECTION_STAGES), after)
         old, new = before.get("failures"), followup.get("failures")
-        old_set = set(map(_canonicalize_failure_entry, old or ()))
-        new_set = set(map(_canonicalize_failure_entry, new or ()))
+        # A gate can only add or lose a defect when that slot is attributed on
+        # both sides. One unknown slot does not hide other gates or findings.
+        comparable = before.get("known_gate_slots", frozenset()) & followup.get("known_gate_slots", frozenset())
+        old_set, new_set = (
+            {entry for entry in map(_canonicalize_failure_entry, entries or ())
+             if entry[0] != "oracle:gate" or entry[1] in comparable}
+            for entries in (old, new)
+        )
         additions = (
             old is not None and new is not None
-            and before.get("gate_coverage", "complete") == followup.get("gate_coverage", "complete") == "complete"
             and old_set - new_set and new_set - old_set
             and len(new_set) >= len(old_set)
         )
@@ -984,7 +989,7 @@ def verify_tree(oracle, head, dirty, candidate, *, run_name=None):
         "commands": commands,
         "changed_paths": drift or post_drift,
         "tree_stable": stable,
-        **({"gate_evidence": {
+        **({"execution_cwd": str(oracle.repo), "gate_evidence": {
             "schema": GATE_EVIDENCE_SCHEMA, "run_name": run_name,
             "oracle_sha256": oracle.digest, "candidate_sha256": candidate,
             "cwd": str(oracle.repo), "failures": failures,
@@ -1072,51 +1077,52 @@ def _canonicalize_failure_entry(entry):
 
 
 def _produced_gate_failures(oracle, name, candidate, verification):
-    """Consume only exact-run evidence from this oracle's executor."""
-    if not isinstance(verification, dict):
-        return set(), "unavailable"
-    if (verification.get("status") in ("VERIFIED", "PENDING_COMMIT") and verification.get("tree_stable")
-        and verification.get("candidate_sha256") == candidate and verification.get("oracle_sha256") == oracle.digest):
-        return set(), "complete"
+    """Return attributed defects and the slots whose outcome is known."""
+    if (not isinstance(verification, dict) or not verification.get("tree_stable")
+        or candidate is None or verification.get("candidate_sha256") != candidate
+        or verification.get("oracle_sha256") != oracle.digest):
+        return set(), frozenset()
+    if verification.get("status") in ("VERIFIED", "PENDING_COMMIT"):
+        return set(), frozenset(f"{kind}:{i}" for i, (kind, _) in enumerate(oracle.commands))
     evidence = verification.get("gate_evidence")
-    if (not verification.get("tree_stable") or candidate is None or verification.get("candidate_sha256") != candidate
-        or verification.get("oracle_sha256") != oracle.digest or not isinstance(evidence, dict)
+    cwd = verification.get("execution_cwd")
+    if (not isinstance(evidence, dict) or not isinstance(cwd, str) or not Path(cwd).is_absolute()
         or any(evidence.get(key) != expected for key, expected in (
             ("schema", GATE_EVIDENCE_SCHEMA), ("run_name", name), ("candidate_sha256", candidate),
-            ("oracle_sha256", oracle.digest),
-        )) or not isinstance(evidence.get("cwd"), str)
-        or Path(evidence["cwd"]) not in (*oracle.checkouts, oracle.repo)):
-        return set(), "unavailable"
+            ("oracle_sha256", oracle.digest), ("cwd", cwd),
+        ))):
+        return set(), frozenset()
     rows = evidence.get("failures")
     commands = verification.get("commands")
     if not isinstance(rows, list) or not isinstance(commands, list) or len(commands) != len(oracle.commands):
-        return set(), "unavailable"
-    observed = set()
-    coverage = "complete"
-    seen = set()
+        return set(), frozenset()
+    by_slot = {}
     for row in rows:
         if not isinstance(row, dict) or type(row.get("index")) is not int:
-            return set(), "unavailable"
+            return set(), frozenset()
         index = row["index"]
-        if index in seen or not 0 <= index < len(oracle.commands):
-            return set(), "unavailable"
-        seen.add(index)
-        kind, argv = oracle.commands[index]
+        if index in by_slot or not 0 <= index < len(oracle.commands):
+            return set(), frozenset()
+        by_slot[index] = row
+    observed = set()
+    known = set()
+    for index, ((kind, argv), command) in enumerate(zip(oracle.commands, commands, strict=True)):
         gate_id = f"{kind}:{index}"
-        command = commands[index]
-        rc = row.get("exit_code")
-        if (row.get("gate_id") != gate_id or row.get("argv") != list(argv)
-            or not isinstance(command, dict) or command.get("argv") != list(argv)
-            or command.get("kind") != kind or command.get("exit_code") != rc or rc == 0):
-            return set(), "unavailable"
-        ids = _failure_ids(row.get("failure_ids"))
-        if row.get("coverage") == "typed" and type(rc) is int and ids is not None:
+        invocation = list(argv)
+        if not isinstance(command, dict) or command.get("argv") != invocation or command.get("kind") != kind:
+            continue
+        rc = command.get("exit_code")
+        if type(rc) is not int:
+            continue
+        row = by_slot.get(index)
+        if rc == 0 and row is None:
+            known.add(gate_id)
+        elif (rc != 0 and row is not None and row.get("gate_id") == gate_id
+              and row.get("argv") == invocation and row.get("exit_code") == rc
+              and row.get("coverage") == "typed" and (ids := _failure_ids(row.get("failure_ids"))) is not None):
             observed.update(("oracle:gate", gate_id, failure_id) for failure_id in ids)
-        else:
-            coverage = "unavailable"
-    if seen != {index for index, row in enumerate(commands) if not isinstance(row, dict) or row.get("exit_code") != 0}:
-        coverage = "unavailable"
-    return observed, coverage
+            known.add(gate_id)
+    return observed, frozenset(known)
 
 
 def _observed_failures(result, *, terminal_ok):
@@ -1127,17 +1133,17 @@ def _observed_failures(result, *, terminal_ok):
 def _observation_view(oracle, name, row):
     raw = row.get("failures")
     findings = {_canonicalize_failure_entry(entry) for entry in raw or () if entry and entry[0] == "result:finding"}
-    if row.get("schema") != OBSERVATION_SCHEMA:
-        has_legacy_gate = any(entry and entry[0] != "result:finding" for entry in raw or ())
-        coverage = "legacy/unattributed" if has_legacy_gate else "complete"
-        gates = set()
+    # Schema presence is a controller-owned migration fact. Worker artifacts
+    # may remain attached for display but cannot set coverage or comparability.
+    if "schema" not in row:
+        coverage = "legacy/unattributed"
+        gates, known = set(), frozenset()
     else:
-        gates, coverage = _produced_gate_failures(oracle, name, row.get("candidate_sha256"), row.get("verification"))
-        if row.get("legacy_gates") or row.get("legacy_sidecar"):
-            if coverage == "complete":
-                coverage = "legacy/unattributed"
+        current = row["schema"] == OBSERVATION_SCHEMA
+        gates, known = _produced_gate_failures(oracle, name, row.get("candidate_sha256"), row.get("verification")) if current else (set(), frozenset())
+        coverage = "complete" if current and len(known) == len(oracle.commands) else "unavailable"
     failures = findings | gates
-    return {**row, "gate_coverage": coverage,
+    return {**row, "gate_coverage": coverage, "known_gate_slots": known,
             "failures": sorted(failures) if failures or raw == [] and coverage == "complete" else None}
 
 

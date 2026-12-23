@@ -65,11 +65,19 @@ frozen verifier or invariant command has a stable slot ID within the oracle and 
 exit and execution worktree. A failed gate may write a JSON object to stdout with
 `"schema": "gdd-gate-diagnostics:v1"` and a nonempty `"failure_ids"` array of unique, stable
 strings. Use stderr for human diagnostics. Changed argv or another slot does not inherit a gate's
-identity. The executor binds the observation to the run, oracle and unchanged candidate.
+identity. The executor binds the observation to the run, oracle and unchanged candidate. Its
+recorded execution checkout remains valid even after that worktree is removed.
 
 A failed gate without matching typed diagnostics is still failed, but its defect is unavailable.
-Worker counts and old `gate-evidence.json` files stay legacy/unattributed; they cannot establish a
-repeat. This does not change exact-head verifier receipts, operator gates, or merge authority.
+That slot cannot establish improvement or churn; independent typed slots and reviewer findings
+remain comparable. Only pre-schema executor observations are legacy/unattributed. Worker gate
+summaries and sidecars are display only and cannot change executor coverage.
+
+Configured `GDD_GATES` at commit and fast gates at freeze remain required operator checks. Their
+receipts are tied to the commit/freeze operation, not to an immutable oracle slot and a dispatched
+fix attempt. Even if they print typed diagnostics, these commands do not produce run-bound
+nonconvergence evidence. Use a frozen verifier or invariant slot when a gate must contribute that
+signal. Neither their pass requirements nor exact-head verifier receipts or merge authority change.
 
 When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
 assumption to change instead of dispatching the same fix again. Commit a genuinely different

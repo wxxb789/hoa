@@ -1027,11 +1027,11 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
             {"attempt": implemented.name, "stage": "implement", "failures": [],
              "open_before": None, "open_after": None, "net_loc": 4},
             {"attempt": reviewed.name, "stage": "review", "failures": repeated,
-             "open_before": None, "open_after": 2, "net_loc": 4, "gate_coverage": "legacy/unattributed"},
+             "open_before": None, "open_after": 2, "net_loc": 4},
             {"attempt": fixed.name, "stage": "fix", "failures": [],
              "open_before": 2, "open_after": None, "net_loc": 1},
             {"attempt": reinspected.name, "stage": "review", "failures": repeated,
-             "open_before": None, "open_after": 4, "net_loc": 1, "gate_coverage": "legacy/unattributed"},
+             "open_before": None, "open_after": 4, "net_loc": 1},
         ],
     }
     assert launches.read_bytes() == prior_launches
