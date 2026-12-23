@@ -1,12 +1,18 @@
-"""Dynamic workspace stack detection and prompt assembly mirroring core/prompt.mjs."""
+"""Dynamic workspace stack detection, prompt assembly, and ephemeral user-turn suffix injection."""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
-from .spec import load_rules, load_spec_text
+from .spec import load_rules, load_spec_text, resolve_spec_dir
+
+_MAX_STACK_CACHE_ENTRIES = 128
+_STACK_CACHE: dict[tuple[Path, str], tuple[str, ...]] = {}
+_TOOL_RESULT_TYPES = frozenset({"tool_result", "tool-result", "toolResult"})
+_TEXT_PART_TYPES = frozenset({"text", "input_text"})
 
 
 def detect_workspace_stacks(
@@ -14,12 +20,21 @@ def detect_workspace_stacks(
     *,
     env: Mapping[str, str] | None = None,
     spec_dir: str | Path | None = None,
+    cache: bool = False,
 ) -> list[str]:
     """Detect stack overlay IDs from marker files in cwd."""
     effective_env = os.environ if env is None else env
     rules = load_rules(spec_dir, effective_env)
     if cwd is None or not str(cwd).strip():
         return []
+
+    cwd_str = str(cwd)
+    cache_key: tuple[Path, str] | None = None
+    if cache:
+        cache_key = (resolve_spec_dir(spec_dir, effective_env), cwd_str)
+        cached = _STACK_CACHE.get(cache_key)
+        if cached is not None:
+            return list(cached)
 
     try:
         entries = os.listdir(cwd)
@@ -40,6 +55,12 @@ def detect_workspace_stacks(
         if has_marker or has_glob_suffix:
             matched.append(stack["id"])
 
+    if cache and cache_key is not None:
+        if len(_STACK_CACHE) >= _MAX_STACK_CACHE_ENTRIES and cache_key not in _STACK_CACHE:
+            oldest = next(iter(_STACK_CACHE))
+            _STACK_CACHE.pop(oldest, None)
+        _STACK_CACHE[cache_key] = tuple(matched)
+
     return matched
 
 
@@ -48,13 +69,22 @@ def build_prompt_addon(
     *,
     env: Mapping[str, str] | None = None,
     spec_dir: str | Path | None = None,
+    profile: Mapping[str, Any] | None = None,
+    cache: bool = False,
 ) -> str:
-    """Build the concise dynamic system prompt addon for DSv4.1F sessions."""
+    """Build the concise dynamic system prompt addon (opt-in via HOA_DSV41F_SYSTEM_PROMPT=on)."""
     effective_env = os.environ if env is None else env
     rules = load_rules(spec_dir, effective_env)
-    sections = [load_spec_text(rules["prompt"]["coreFile"], spec_dir, effective_env)]
+    core_file = (
+        profile.get("systemPromptCoreFile")
+        if isinstance(profile, Mapping) and isinstance(profile.get("systemPromptCoreFile"), str)
+        else rules["prompt"]["coreFile"]
+    )
+    sections = [load_spec_text(core_file, spec_dir, effective_env)]
 
-    stack_ids = set(detect_workspace_stacks(cwd, env=effective_env, spec_dir=spec_dir))
+    stack_ids = set(
+        detect_workspace_stacks(cwd, env=effective_env, spec_dir=spec_dir, cache=cache)
+    )
     for stack in rules["prompt"]["stacks"]:
         if stack["id"] in stack_ids:
             overlay = load_spec_text(stack["file"], spec_dir, effective_env)
@@ -62,3 +92,185 @@ def build_prompt_addon(
                 sections.append(overlay)
 
     return "\n\n".join(sections)
+
+
+def get_user_turn_suffix(
+    profile: Mapping[str, Any] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    spec_dir: str | Path | None = None,
+) -> str:
+    """Load the canonical bilingual ephemeral user-turn steering suffix."""
+    effective_env = os.environ if env is None else env
+    rules = load_rules(spec_dir, effective_env)
+    suffix_file = (
+        profile.get("userTurnSuffixFile")
+        if isinstance(profile, Mapping) and isinstance(profile.get("userTurnSuffixFile"), str)
+        else rules["prompt"].get("userTurnSuffixFile", "")
+    )
+    if not isinstance(suffix_file, str) or not suffix_file.strip():
+        return ""
+    return load_spec_text(suffix_file, spec_dir, effective_env)
+
+
+def get_user_turn_suffix_sentinel(
+    profile: Mapping[str, Any] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    spec_dir: str | Path | None = None,
+) -> str:
+    """Return the idempotency sentinel substring for user-turn suffix injection."""
+    effective_env = os.environ if env is None else env
+    rules = load_rules(spec_dir, effective_env)
+    sentinel = (
+        profile.get("userTurnSuffixSentinel")
+        if isinstance(profile, Mapping)
+        and isinstance(profile.get("userTurnSuffixSentinel"), str)
+        else rules["prompt"].get("userTurnSuffixSentinel", "")
+    )
+    if isinstance(sentinel, str) and sentinel.strip():
+        return sentinel.strip()
+    return get_user_turn_suffix(profile, env=effective_env, spec_dir=spec_dir)
+
+
+def _text_already_has_suffix(text: str, suffix: str, sentinel: str) -> bool:
+    if suffix and suffix in text:
+        return True
+    if sentinel and sentinel in text:
+        return True
+    return False
+
+
+def _append_suffix_to_text(text: str, suffix: str, sentinel: str) -> tuple[bool, str]:
+    if _text_already_has_suffix(text, suffix, sentinel):
+        return False, text
+    if not text:
+        return True, suffix
+    if text.endswith("\n\n"):
+        sep = ""
+    elif text.endswith("\n"):
+        sep = "\n"
+    else:
+        sep = "\n\n"
+    return True, f"{text}{sep}{suffix}"
+
+
+def _is_text_part(part: Any) -> bool:
+    if not isinstance(part, Mapping):
+        return False
+    if not isinstance(part.get("text"), str):
+        return False
+    part_type = part.get("type")
+    return part_type is None or part_type in _TEXT_PART_TYPES
+
+
+def _is_tool_result_part(part: Any) -> bool:
+    return isinstance(part, Mapping) and part.get("type") in _TOOL_RESULT_TYPES
+
+
+def _is_real_user_message(message: Any) -> bool:
+    if not isinstance(message, Mapping):
+        return False
+    if message.get("role") != "user":
+        return False
+    source = message.get("source")
+    if isinstance(source, Mapping):
+        source_kind = source.get("kind")
+        if isinstance(source_kind, str) and source_kind != "user":
+            return False
+
+    content = message.get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, list):
+        return any(
+            not _is_tool_result_part(part)
+            and _is_text_part(part)
+            and bool(part["text"].strip())
+            for part in content
+        )
+    return False
+
+
+def _append_suffix_to_parts(
+    parts: Sequence[Any],
+    suffix: str,
+    sentinel: str,
+) -> tuple[bool, list[Any]]:
+    for part in parts:
+        if _is_text_part(part) and _text_already_has_suffix(part["text"], suffix, sentinel):
+            return False, list(parts)
+
+    target_idx = -1
+    for i in range(len(parts) - 1, -1, -1):
+        part = parts[i]
+        if not _is_text_part(part) or _is_tool_result_part(part):
+            continue
+        if part["text"].strip():
+            target_idx = i
+            break
+
+    if target_idx == -1:
+        return False, list(parts)
+
+    original_part = parts[target_idx]
+    changed, new_text = _append_suffix_to_text(original_part["text"], suffix, sentinel)
+    if not changed:
+        return False, list(parts)
+
+    cloned = list(parts)
+    cloned[target_idx] = {**dict(original_part), "text": new_text}
+    return True, cloned
+
+
+def inject_user_turn_suffix(
+    messages: Sequence[Any] | None,
+    suffix: str,
+    *,
+    sentinel: str | None = None,
+) -> tuple[bool, list[Any]]:
+    """Ephemerally append suffix to the latest real user message without mutating inputs."""
+    if not isinstance(messages, (list, tuple)) or len(messages) == 0:
+        return False, list(messages) if isinstance(messages, (list, tuple)) else []
+
+    clean_suffix = suffix.strip() if isinstance(suffix, str) else ""
+    if not clean_suffix:
+        return False, list(messages)
+
+    effective_sentinel = (
+        sentinel.strip()
+        if isinstance(sentinel, str) and sentinel.strip()
+        else clean_suffix
+    )
+
+    target_idx = -1
+    for i in range(len(messages) - 1, -1, -1):
+        if _is_real_user_message(messages[i]):
+            target_idx = i
+            break
+
+    if target_idx == -1:
+        return False, list(messages)
+
+    target_msg = messages[target_idx]
+    content = target_msg.get("content")
+
+    if isinstance(content, str):
+        changed, new_text = _append_suffix_to_text(content, clean_suffix, effective_sentinel)
+        if not changed:
+            return False, list(messages)
+        next_messages = list(messages)
+        next_messages[target_idx] = {**dict(target_msg), "content": new_text}
+        return True, next_messages
+
+    if isinstance(content, list):
+        changed, new_parts = _append_suffix_to_parts(
+            content, clean_suffix, effective_sentinel
+        )
+        if not changed:
+            return False, list(messages)
+        next_messages = list(messages)
+        next_messages[target_idx] = {**dict(target_msg), "content": new_parts}
+        return True, next_messages
+
+    return False, list(messages)

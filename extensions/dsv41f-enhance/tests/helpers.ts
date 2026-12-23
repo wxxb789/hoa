@@ -18,6 +18,58 @@ export function withTempWorkspace(files: string[], fn: (dir: string) => void): v
   }
 }
 
+export function withEnv<T>(
+  overrides: Record<string, string | undefined>,
+  fn: () => T,
+): T {
+  const previous: Record<string, string | undefined> = {};
+  for (const [key, val] of Object.entries(overrides)) {
+    previous[key] = process.env[key];
+    if (val === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = val;
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    for (const [key, val] of Object.entries(previous)) {
+      if (val === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = val;
+      }
+    }
+  }
+}
+
+export async function withEnvAsync<T>(
+  overrides: Record<string, string | undefined>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous: Record<string, string | undefined> = {};
+  for (const [key, val] of Object.entries(overrides)) {
+    previous[key] = process.env[key];
+    if (val === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = val;
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, val] of Object.entries(previous)) {
+      if (val === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = val;
+      }
+    }
+  }
+}
+
 export async function withTempWorkspaceAsync(
   files: string[],
   fn: (dir: string) => Promise<void>,

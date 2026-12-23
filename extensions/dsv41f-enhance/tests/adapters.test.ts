@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
-import { buildPromptAddon } from "../core/index.mjs";
+import { buildPromptAddon, getUserTurnSuffix } from "../core/index.mjs";
 import piFamilyExtension, {
   type PiBeforeAgentStartEvent,
+  type PiContextEvent,
   type PiExtensionAPI,
   type PiHookContext,
   type PiToolCallEvent,
+  type PiToolResultEvent,
 } from "../adapters/pi-family.ts";
 import openCodeDefaultPlugin, {
   Dsv41fEnhancePlugin as openCodePlugin,
@@ -18,57 +20,97 @@ import openCodeDefaultPlugin, {
   type OpenCodeV2ToolBeforeInput,
 } from "../adapters/opencode.ts";
 import * as dshPlugin from "../adapters/dsh.mjs";
-import { PKG_ROOT, withTempWorkspace, withTempWorkspaceAsync } from "./helpers.ts";
+import {
+  PKG_ROOT,
+  withEnv,
+  withEnvAsync,
+  withTempWorkspace,
+  withTempWorkspaceAsync,
+} from "./helpers.ts";
 
 const DS_MODEL = { id: "deepseek-v4.1-flash", providerID: "deepseek" };
+const DS_HIGH_MODEL = { id: "deepseek-v4.1-flash-1214:high", providerID: "opendesign" };
 const OTHER_MODEL = { id: "example-model-b", providerID: "example-provider" };
 const L27_CMD = "echo hi > out.py";
 const L27_RE = /\[dsv41f-enhance:L27\]/;
+const USER_SUFFIX = getUserTurnSuffix();
 
 describe("adapter contract: pi-family (omp / pi / omo)", () => {
   function setupPiHarness() {
     let onStart: ((e: PiBeforeAgentStartEvent, c?: PiHookContext) => any) | undefined;
+    let onContext: ((e: PiContextEvent, c?: PiHookContext) => any) | undefined;
     let onTool: ((e: PiToolCallEvent, c?: PiHookContext) => any) | undefined;
+    let onResult: ((e: PiToolResultEvent, c?: PiHookContext) => any) | undefined;
     const api: PiExtensionAPI = {
       on(event: string, handler: any) {
         if (event === "before_agent_start") onStart = handler;
+        if (event === "context") onContext = handler;
         if (event === "tool_call") onTool = handler;
+        if (event === "tool_result") onResult = handler;
       },
     };
     piFamilyExtension(api);
-    return { onStart: onStart!, onTool: onTool! };
+    return { onStart: onStart!, onContext: onContext!, onTool: onTool!, onResult: onResult! };
   }
 
-  test("non-DSv4.1F models receive 0 prompt modification and 0 blocks", () => {
-    const { onStart, onTool } = setupPiHarness();
+  test("non-DSv4.1F models receive 0 prompt modification, 0 message mutation, and 0 blocks", () => {
+    const { onStart, onContext, onTool } = setupPiHarness();
     const ctx: PiHookContext = {
-      model: { id: "example-model-a", provider: "example-provider" },
+      model: { id: "example-model-a:high", provider: "example-provider" },
       cwd: PKG_ROOT,
     };
-    expect(onStart({ systemPrompt: "Base prompt" }, ctx)).toBeUndefined();
-    expect(onStart({ systemPrompt: ["Section A", "Section B"] }, ctx)).toBeUndefined();
-    expect(
-      onTool({ toolName: "bash", input: { command: L27_CMD } }, ctx),
-    ).toBeUndefined();
+    const msgs = [{ role: "user", content: "Hello" }];
+    withEnv({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, () => {
+      expect(onStart({ systemPrompt: "Base prompt" }, ctx)).toBeUndefined();
+      expect(onStart({ systemPrompt: ["Section A", "Section B"] }, ctx)).toBeUndefined();
+      expect(onContext({ messages: msgs }, ctx)).toBeUndefined();
+      expect(msgs).toEqual([{ role: "user", content: "Hello" }]);
+      expect(
+        onTool({ toolName: "bash", input: { command: L27_CMD } }, ctx),
+      ).toBeUndefined();
+    });
   });
 
-  test("DSv4.1F models preserve string systemPrompt shape and block violations", () => {
-    const { onStart, onTool } = setupPiHarness();
+  test("DSv4.1F models default to ephemeral context suffix (0 systemPrompt mutation) and honor kill-switch", () => {
+    const { onStart, onContext, onTool } = setupPiHarness();
     withTempWorkspace(["go.mod"], (dir) => {
       const ctxObj: PiHookContext = {
-        model: { id: "deepseek-v4.1-flash-fast", provider: "deepseek" },
+        model: { id: "deepseek-v4.1-flash-1214:high", provider: "opendesign" },
         cwd: dir,
+        sessionId: "pi-s1",
       };
-      const startRes = onStart({ systemPrompt: "Base prompt" }, ctxObj);
-      expect(typeof startRes?.systemPrompt).toBe("string");
-      expect(startRes?.systemPrompt).toBe(`Base prompt\n\n${buildPromptAddon(dir)}`);
+      // Default: systemPrompt is untouched.
+      expect(onStart({ systemPrompt: "Base prompt" }, ctxObj)).toBeUndefined();
 
-      // Idempotent when addon is already present in string prompt.
-      expect(onStart({ systemPrompt: startRes?.systemPrompt }, ctxObj)).toBeUndefined();
+      // Default: context hook injects ephemeral bilingual suffix on latest real user turn.
+      const transcript = [
+        { role: "user", content: "Check build" },
+        { role: "assistant", content: "Running..." },
+        { role: "user", content: [{ type: "text", text: "Fix the test" }] },
+      ];
+      const ctxRes = onContext({ messages: transcript }, ctxObj);
+      expect(ctxRes).toBeDefined();
+      expect(ctxRes.messages).not.toBe(transcript);
+      expect(ctxRes.messages[2]).toEqual({
+        role: "user",
+        content: [{ type: "text", text: `Fix the test\n\n${USER_SUFFIX}` }],
+      });
+      // Persisted transcript must remain untouched.
+      expect(transcript[2]).toEqual({
+        role: "user",
+        content: [{ type: "text", text: "Fix the test" }],
+      });
+      // Idempotent on second pass.
+      expect(onContext({ messages: ctxRes.messages }, ctxObj)).toBeUndefined();
+
+      // HOA_DSV41F_STEER=off disables user-turn suffix injection immediately.
+      withEnv({ HOA_DSV41F_STEER: "off" }, () => {
+        expect(onContext({ messages: transcript }, ctxObj)).toBeUndefined();
+      });
 
       const blockRes = onTool(
         { toolName: "bash", input: { command: "pytest 2>&1 | tail -n 20" } },
-        { model: "opencode-go/deepseek-v4.1-flash" },
+        { model: "opencode-go/deepseek-v4.1-flash#high" },
       );
       expect(blockRes?.block).toBe(true);
       expect(blockRes?.reason).toContain("tail/head");
@@ -81,8 +123,23 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
     });
   });
 
-  test("OMP native string[] systemPrompt preserves all existing sections without clobbering", () => {
+  test("DSv4.1F models opt into legacy string and string[] systemPrompt when HOA_DSV41F_SYSTEM_PROMPT=on", () => {
     const { onStart } = setupPiHarness();
+    withTempWorkspace(["go.mod"], (dir) => {
+      const ctxObj: PiHookContext = {
+        model: { id: "deepseek-v4.1-flash-fast:high", provider: "deepseek" },
+        cwd: dir,
+      };
+      withEnv({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, () => {
+        const startRes = onStart({ systemPrompt: "Base prompt" }, ctxObj);
+        expect(typeof startRes?.systemPrompt).toBe("string");
+        expect(startRes?.systemPrompt).toBe(`Base prompt\n\n${buildPromptAddon(dir)}`);
+
+        // Idempotent when addon is already present in string prompt.
+        expect(onStart({ systemPrompt: startRes?.systemPrompt }, ctxObj)).toBeUndefined();
+      });
+    });
+
     withTempWorkspace(["pyproject.toml"], (dir) => {
       const originalSections = ["Host section 1", "Host section 2"];
       const ctxObj: PiHookContext = {
@@ -90,18 +147,47 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
         cwd: dir,
         sessionId: "omp-s1",
       };
-      const startRes = onStart({ systemPrompt: originalSections }, ctxObj);
-      expect(Array.isArray(startRes?.systemPrompt)).toBe(true);
-      const resultSections = startRes?.systemPrompt as string[];
-      expect(resultSections).toHaveLength(3);
-      expect(resultSections[0]).toBe("Host section 1");
-      expect(resultSections[1]).toBe("Host section 2");
-      expect(resultSections[2]).toBe(buildPromptAddon(dir));
-      // Original input array must not be mutated.
-      expect(originalSections).toEqual(["Host section 1", "Host section 2"]);
+      withEnv({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, () => {
+        const startRes = onStart({ systemPrompt: originalSections }, ctxObj);
+        expect(Array.isArray(startRes?.systemPrompt)).toBe(true);
+        const resultSections = startRes?.systemPrompt as string[];
+        expect(resultSections).toHaveLength(3);
+        expect(resultSections[0]).toBe("Host section 1");
+        expect(resultSections[1]).toBe("Host section 2");
+        expect(resultSections[2]).toBe(buildPromptAddon(dir));
+        // Original input array must not be mutated.
+        expect(originalSections).toEqual(["Host section 1", "Host section 2"]);
 
-      // Idempotent when addon is already present in string[] prompt.
-      expect(onStart({ systemPrompt: resultSections }, ctxObj)).toBeUndefined();
+        // Idempotent when addon is already present in string[] prompt.
+        expect(onStart({ systemPrompt: resultSections }, ctxObj)).toBeUndefined();
+      });
+    });
+  });
+
+  test("DSv4.1F enforces WT1 worktree path guard and LP1 edit loop-breaker in pi-family", () => {
+    const { onTool, onResult } = setupPiHarness();
+    withTempWorkspace([".git"], (wtDir) => {
+      const ctxObj: PiHookContext = {
+        model: { id: "deepseek-v4.1-flash:high", provider: "opendesign" },
+        cwd: wtDir,
+        sessionId: "pi-wt",
+      };
+      const wtBlocked = onTool({ toolName: "edit", input: { path: "a.ts" } }, ctxObj);
+      expect(wtBlocked?.block).toBe(true);
+      expect(wtBlocked?.reason).toContain("Linked git worktree");
+
+      // 3 consecutive failed absolute-path edits trigger LP1 loop-breaker; read resets it.
+      const absPath = `${wtDir}/b.ts`;
+      for (let i = 0; i < 3; i += 1) {
+        expect(onTool({ toolName: "edit", input: { path: absPath } }, ctxObj)).toBeUndefined();
+        onResult({ toolName: "edit", input: { path: absPath }, isError: true }, ctxObj);
+      }
+      const loopBlocked = onTool({ toolName: "edit", input: { path: absPath } }, ctxObj);
+      expect(loopBlocked?.block).toBe(true);
+      expect(loopBlocked?.reason).toContain("3 consecutive");
+
+      expect(onTool({ toolName: "read", input: { path: absPath } }, ctxObj)).toBeUndefined();
+      expect(onTool({ toolName: "edit", input: { path: absPath } }, ctxObj)).toBeUndefined();
     });
   });
 });
@@ -132,11 +218,23 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
   test("non-DSv4.1F sessions have zero prompt mutation and zero tool throws", async () => {
     const hooks = await openCodePlugin({ directory: PKG_ROOT });
     const out = { system: ["Base"] };
-    await hooks["experimental.chat.system.transform"](
-      { sessionID: "s-other", model: OTHER_MODEL },
-      out,
-    );
+    const msgOut = {
+      messages: [
+        {
+          info: { id: "m1", sessionID: "s-other", role: "user", model: OTHER_MODEL },
+          parts: [{ type: "text", text: "Hello" }],
+        },
+      ],
+    };
+    await withEnvAsync({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, async () => {
+      await hooks["experimental.chat.system.transform"](
+        { sessionID: "s-other", model: OTHER_MODEL },
+        out,
+      );
+      await hooks["experimental.chat.messages.transform"]({}, msgOut);
+    });
     expect(out.system).toEqual(["Base"]);
+    expect(msgOut.messages[0].parts[0].text).toBe("Hello");
 
     await expect(
       hooks["tool.execute.before"](
@@ -146,13 +244,59 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
     ).resolves.toBeUndefined();
   });
 
-  test("DSv4.1F sessions inject prompt addon, isolate sessions, and clean up on session.deleted", async () => {
+  test("DSv4.1F sessions inject ephemeral user suffix by default, gate system prompt behind opt-in, isolate sessions, and clean up", async () => {
     await withTempWorkspaceAsync(["pyproject.toml"], async (asyncDir) => {
       const hooks = await openCodePlugin({ worktree: asyncDir });
       const out = { system: ["Base"] };
-      await registerV1Ds(hooks, "s-ds", out);
-      expect(out.system).toHaveLength(2);
-      expect(out.system[1]).toBe(buildPromptAddon(asyncDir));
+      // Default: system prompt is NOT mutated.
+      await hooks["experimental.chat.system.transform"](
+        { sessionID: "s-ds", model: DS_HIGH_MODEL },
+        out,
+      );
+      expect(out.system).toEqual(["Base"]);
+
+      // Default: experimental.chat.messages.transform appends ephemeral suffix to last real user message.
+      const origPart = { type: "text", text: "Solve this" };
+      const msgOut = {
+        messages: [
+          {
+            info: { id: "m1", sessionID: "s-ds", role: "user", model: DS_HIGH_MODEL },
+            parts: [origPart],
+          },
+        ],
+      };
+      await hooks["experimental.chat.messages.transform"]({}, msgOut);
+      expect(msgOut.messages[0]).toEqual({
+        info: { id: "m1", sessionID: "s-ds", role: "user", model: DS_HIGH_MODEL },
+        parts: [{ type: "text", text: `Solve this\n\n${USER_SUFFIX}` }],
+      });
+      // Original part object not mutated in place.
+      expect(origPart.text).toBe("Solve this");
+      // Idempotent on second call.
+      const beforeSecond = msgOut.messages;
+      await hooks["experimental.chat.messages.transform"]({}, msgOut);
+      expect(msgOut.messages).toBe(beforeSecond);
+
+      // HOA_DSV41F_STEER=off suppresses suffix injection.
+      await withEnvAsync({ HOA_DSV41F_STEER: "off" }, async () => {
+        const offOut = {
+          messages: [
+            {
+              info: { id: "m2", sessionID: "s-ds", role: "user", model: DS_HIGH_MODEL },
+              parts: [{ type: "text", text: "No steer" }],
+            },
+          ],
+        };
+        await hooks["experimental.chat.messages.transform"]({}, offOut);
+        expect(offOut.messages[0].parts[0].text).toBe("No steer");
+      });
+
+      // Opt-in legacy system prompt via HOA_DSV41F_SYSTEM_PROMPT=on.
+      await withEnvAsync({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, async () => {
+        await registerV1Ds(hooks, "s-ds", out);
+        expect(out.system).toHaveLength(2);
+        expect(out.system[1]).toBe(buildPromptAddon(asyncDir));
+      });
 
       await expect(
         hooks["tool.execute.before"](
@@ -410,7 +554,7 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
     expect(openCodeDefaultPlugin.server).toBe(openCodePlugin);
   });
 
-  test("V2 setup appends AI.SystemPart text entries, guards shell tool, and disposes cleanly", async () => {
+  test("V2 setup injects ephemeral user suffix by default, gates AI.SystemPart behind opt-in, guards shell tool, and disposes cleanly", async () => {
     await withTempWorkspaceAsync(["pyproject.toml"], async (dir) => {
       const host = createFakeV2Host({ directory: dir });
       const dispose = await openCodeDefaultPlugin.setup(host.ctx);
@@ -444,24 +588,63 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         expect(subscribed).not.toContain(nonV2Event);
       }
       const otherSystem = [{ type: "text" as const, text: "Base prompt" }];
-      await contextHook({ sessionID: "ses-other", model: OTHER_MODEL, system: otherSystem });
+      const otherMessages = [{ role: "user", content: "Hello" }];
+      await contextHook({
+        sessionID: "ses-other",
+        model: OTHER_MODEL,
+        system: otherSystem,
+        messages: otherMessages,
+      });
       expect(otherSystem).toHaveLength(1);
+      expect(otherMessages).toEqual([{ role: "user", content: "Hello" }]);
       await expect(runV2Write(toolHook, "ses-other")).resolves.toBeUndefined();
 
       const dsSystem = [{ type: "text" as const, text: "Base prompt" }];
+      const origUserMsg = { role: "user", content: [{ type: "text", text: "Fix bug" }] };
+      const dsMessages = [origUserMsg];
       await contextHook({
         sessionID: "ses-ds",
-        model: { id: "deepseek-v4.1-flash", providerID: "opendesign" },
+        model: { id: "deepseek-v4.1-flash-1214:high", providerID: "opendesign" },
         system: dsSystem,
+        messages: dsMessages,
       });
-      expect(dsSystem).toHaveLength(2);
-      expect(dsSystem[1]).toEqual({ type: "text", text: buildPromptAddon(dir) });
+      // Default: system untouched, ephemeral suffix injected onto cloned user message.
+      expect(dsSystem).toHaveLength(1);
+      expect(dsMessages).toHaveLength(1);
+      expect(dsMessages[0]).toEqual({
+        role: "user",
+        content: [{ type: "text", text: `Fix bug\n\n${USER_SUFFIX}` }],
+      });
+      expect(origUserMsg.content[0].text).toBe("Fix bug");
+
+      // Idempotent second call.
       await contextHook({
         sessionID: "ses-ds",
-        model: { id: "deepseek-v4.1-flash", providerID: "opendesign" },
+        model: { id: "deepseek-v4.1-flash-1214:high", providerID: "opendesign" },
         system: dsSystem,
+        messages: dsMessages,
       });
-      expect(dsSystem).toHaveLength(2);
+      expect(dsMessages[0]).toEqual({
+        role: "user",
+        content: [{ type: "text", text: `Fix bug\n\n${USER_SUFFIX}` }],
+      });
+
+      // Opt-in system prompt via HOA_DSV41F_SYSTEM_PROMPT=on.
+      await withEnvAsync({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, async () => {
+        await contextHook({
+          sessionID: "ses-ds",
+          model: { id: "deepseek-v4.1-flash", providerID: "opendesign" },
+          system: dsSystem,
+        });
+        expect(dsSystem).toHaveLength(2);
+        expect(dsSystem[1]).toEqual({ type: "text", text: buildPromptAddon(dir) });
+        await contextHook({
+          sessionID: "ses-ds",
+          model: { id: "deepseek-v4.1-flash", providerID: "opendesign" },
+          system: dsSystem,
+        });
+        expect(dsSystem).toHaveLength(2);
+      });
       await expect(
         toolHook({ tool: "shell", sessionID: "ses-ds", input: { command: `gh pr create --body "Fix \`bug\`"` } }),
       ).rejects.toThrow(/\[dsv41f-enhance:L34\]/);
@@ -543,8 +726,15 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       await expect(runV2Write(toolHook, "ses-nonds-mid")).rejects.toThrow(L27_RE);
 
       const nextDsSystem = [{ type: "text" as const, text: "Base" }];
-      await contextHook({ sessionID: "ses-nonds-mid", model: DS_MODEL, system: nextDsSystem });
-      expect(nextDsSystem).toHaveLength(2);
+      const nextDsMsgs = [{ role: "user", content: "Continue" }];
+      await contextHook({
+        sessionID: "ses-nonds-mid",
+        model: DS_MODEL,
+        system: nextDsSystem,
+        messages: nextDsMsgs,
+      });
+      expect(nextDsSystem).toHaveLength(1);
+      expect(nextDsMsgs[0]).toEqual({ role: "user", content: `Continue\n\n${USER_SUFFIX}` });
       await expect(runV2Write(toolHook, "ses-nonds-mid")).rejects.toThrow(L27_RE);
     } finally {
       await dispose();
@@ -610,16 +800,31 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
   test("non-DSv4.1F model passes through assembly and tools/pre-execute unchanged", async () => {
     const handlers = setupDshHarness();
     const assemble = handlers.get("system-prompt/assemble")!;
+    const preStep = handlers.get("agent/pre-step")!;
     const preExec = handlers.get("tools/pre-execute")!;
 
     const baseAssembly = {
       sections: [{ name: "core", text: "Hello" }],
       contexts: [],
       tools: [],
-      variables: { provider: "example-provider", model: "example-model-b" },
+      variables: { provider: "example-provider", model: "example-model-b:high" },
     };
     const res = await assemble(baseAssembly, { scope: "agent-1" }, async () => baseAssembly);
     expect(res.sections).toHaveLength(1);
+
+    const stepDecision = {
+      kind: "enter",
+      messages: [
+        Object.freeze({
+          id: "u1",
+          role: "user",
+          source: Object.freeze({ kind: "user" }),
+          content: Object.freeze([Object.freeze({ type: "text", text: "Hello" })]),
+        }),
+      ],
+    };
+    const stepRes = await preStep({ scope: "agent-1" }, async () => stepDecision);
+    expect(stepRes).toBe(stepDecision);
 
     const decision = await preExec(
       { name: "bash", arguments: { command: "echo x > foo.py" }, scope: "agent-1" },
@@ -628,9 +833,10 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
     expect(decision).toEqual({ kind: "allow" });
   });
 
-  test("DSv4.1F model appends prompt section and isolates concurrent/ownerless agents", async () => {
+  test("DSv4.1F model injects frozen user suffix in agent/pre-step, gates system-prompt/assemble behind opt-in, and isolates agents", async () => {
     const handlers = setupDshHarness();
     const assemble = handlers.get("system-prompt/assemble")!;
+    const preStep = handlers.get("agent/pre-step")!;
     const preExec = handlers.get("tools/pre-execute")!;
     const agentDs = { id: "agent-ds" };
     const agentOther = { id: "agent-other" };
@@ -641,7 +847,7 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
         sections: [{ name: "core", text: "Hello" }],
         contexts: [],
         tools: [],
-        variables: { provider: "deepseek", model: "deepseek-v4.1-flash-eco", cwd: asyncDir },
+        variables: { provider: "deepseek", model: "deepseek-v4.1-flash-eco:high", cwd: asyncDir },
       };
       const otherAssembly = {
         sections: [{ name: "core", text: "Hello" }],
@@ -650,36 +856,83 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
         variables: { provider: "example-provider", model: "example-model-a", cwd: asyncDir },
       };
 
-      const res = await assemble(dsAssembly, { scope: agentDs }, async () => dsAssembly);
-      expect(res.sections).toHaveLength(2);
-      expect(res.sections[1].name).toBe("hoa:dsv41f-enhance");
-      expect(res.sections[1].text).toBe(buildPromptAddon(asyncDir));
-      expect(typeof res.sections[1].order).toBe("number");
-      expect(Number.isFinite(res.sections[1].order)).toBe(true);
+      // Default: system-prompt/assemble tracks model but does NOT mutate sections.
+      const defaultRes = await assemble(dsAssembly, { scope: agentDs }, async () => dsAssembly);
+      expect(defaultRes.sections).toHaveLength(1);
 
-      // When existing sections specify numeric orders, appended section emits a finite order placed after them.
-      const orderedAssembly = {
-        sections: [
-          { name: "harness:identity", order: -1000, text: "Identity" },
-          { name: "deployment:persona", order: 0, text: "Persona" },
-          { name: "tool:bash", order: 1000, text: "Bash" },
-        ],
-        contexts: [],
-        tools: [],
-        variables: { provider: "deepseek", model: "deepseek-v4.1-flash", cwd: asyncDir },
+      // Default: agent/pre-step clones frozen real user message without mutating original.
+      const frozenUserMsg = Object.freeze({
+        id: "m-user",
+        role: "user",
+        source: Object.freeze({ kind: "user" }),
+        content: Object.freeze([Object.freeze({ type: "text", text: "Run cargo test" })]),
+      });
+      const frozenPluginMsg = Object.freeze({
+        id: "m-ctx",
+        role: "user",
+        source: Object.freeze({ kind: "plugin", plugin: "runtime-context" }),
+        content: Object.freeze([Object.freeze({ type: "text", text: "Runtime snapshot" })]),
+      });
+      const preStepDecision = {
+        kind: "enter",
+        messages: [frozenUserMsg, frozenPluginMsg],
       };
-      const orderedRes = await assemble(
-        orderedAssembly,
-        { scope: { id: "agent-ordered" } },
-        async () => orderedAssembly,
-      );
-      expect(orderedRes.sections).toHaveLength(4);
-      for (const sec of orderedRes.sections) {
-        expect(typeof sec.order).toBe("number");
-        expect(Number.isFinite(sec.order)).toBe(true);
-      }
-      expect(orderedRes.sections[3].name).toBe("hoa:dsv41f-enhance");
-      expect(orderedRes.sections[3].order).toBeGreaterThan(1000);
+      const steered = await preStep({ agent: agentDs }, async () => preStepDecision);
+      expect(steered.messages).toHaveLength(2);
+      expect(steered.messages[0]).not.toBe(frozenUserMsg);
+      expect(Object.isFrozen(steered.messages[0])).toBe(true);
+      expect(Object.isFrozen(steered.messages[0].content)).toBe(true);
+      expect(steered.messages[0].content[0]).toEqual({
+        type: "text",
+        text: `Run cargo test\n\n${USER_SUFFIX}`,
+      });
+      // Plugin-sourced user-role message untouched; original frozen user message untouched.
+      expect(steered.messages[1]).toBe(frozenPluginMsg);
+      expect(frozenUserMsg.content[0].text).toBe("Run cargo test");
+
+      // Idempotent on retry.
+      const steeredAgain = await preStep({ agent: agentDs }, async () => steered);
+      expect(steeredAgain).toBe(steered);
+
+      // HOA_DSV41F_STEER=off disables agent/pre-step suffix injection.
+      await withEnvAsync({ HOA_DSV41F_STEER: "off" }, async () => {
+        const offRes = await preStep({ agent: agentDs }, async () => preStepDecision);
+        expect(offRes).toBe(preStepDecision);
+      });
+
+      // Opt-in legacy system-prompt/assemble via HOA_DSV41F_SYSTEM_PROMPT=on.
+      await withEnvAsync({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, async () => {
+        const res = await assemble(dsAssembly, { scope: agentDs }, async () => dsAssembly);
+        expect(res.sections).toHaveLength(2);
+        expect(res.sections[1].name).toBe("hoa:dsv41f-enhance");
+        expect(res.sections[1].text).toBe(buildPromptAddon(asyncDir));
+        expect(typeof res.sections[1].order).toBe("number");
+        expect(Number.isFinite(res.sections[1].order)).toBe(true);
+
+        // When existing sections specify numeric orders, appended section emits a finite order placed after them.
+        const orderedAssembly = {
+          sections: [
+            { name: "harness:identity", order: -1000, text: "Identity" },
+            { name: "deployment:persona", order: 0, text: "Persona" },
+            { name: "tool:bash", order: 1000, text: "Bash" },
+          ],
+          contexts: [],
+          tools: [],
+          variables: { provider: "deepseek", model: "deepseek-v4.1-flash", cwd: asyncDir },
+        };
+        const orderedRes = await assemble(
+          orderedAssembly,
+          { scope: { id: "agent-ordered" } },
+          async () => orderedAssembly,
+        );
+        expect(orderedRes.sections).toHaveLength(4);
+        for (const sec of orderedRes.sections) {
+          expect(typeof sec.order).toBe("number");
+          expect(Number.isFinite(sec.order)).toBe(true);
+        }
+        expect(orderedRes.sections[3].name).toBe("hoa:dsv41f-enhance");
+        expect(orderedRes.sections[3].order).toBeGreaterThan(1000);
+      });
 
       const otherRes = await assemble(
         otherAssembly,

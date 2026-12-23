@@ -1,4 +1,16 @@
-import { buildPromptAddon, inspectToolCall, isDsv41fModel } from "../core/index.mjs";
+import {
+  buildPromptAddon,
+  createEditLoopBreaker,
+  emitDebugLog,
+  getUserTurnSuffix,
+  getUserTurnSuffixSentinel,
+  injectUserTurnSuffix,
+  inspectToolCall,
+  inspectWorktreeRelativePath,
+  isSystemPromptEnabled,
+  isUserTurnSteerEnabled,
+  resolveModelProfile,
+} from "../core/index.mjs";
 
 export const name = "hoa-dsv41f-enhance";
 
@@ -89,12 +101,37 @@ function extractCwd(assembled, context, config) {
 }
 
 /**
+ * Recursively freeze a cloned message object so DSH's immutable UserMessage invariant holds.
+ *
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+function deepFreezeValue(value) {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) {
+    return value;
+  }
+  Object.freeze(value);
+  for (const prop of Object.values(/** @type {Record<string, unknown>} */ (value))) {
+    deepFreezeValue(prop);
+  }
+  return value;
+}
+
+/**
  * Native Cordis plugin for DeepSeek Harness (`dsh`).
  *
  * Hooks:
- * - `system-prompt/assemble` (waterfall): appends concise DSv4.1F prompt section when active model matches.
+ * - `system-prompt/assemble` (waterfall): tracks active model per scope/agent; appends opt-in
+ *   `hoa:dsv41f-enhance` system-prompt section only when `HOA_DSV41F_SYSTEM_PROMPT=on`.
+ * - `agent/pre-step` (waterfall): clones and appends bilingual user-turn steering suffix onto
+ *   the latest real user message entering the step when an allowlisted model is active and
+ *   `HOA_DSV41F_STEER` is not `off`. (DSH's `agent-loop/invariant` enforces that `llm/stream`
+ *   matches `session.deriveMessages()`, so `agent/pre-step` is the sole invariant-safe boundary
+ *   for message transforms without mutating frozen `llm/stream` options.)
  * - `agent/request` (waterfall): tracks mid-session model switches per scope/agent.
- * - `tools/pre-execute` (waterfall): enforces deterministic shell guard, returning `{ kind: "deny", reason }` on block.
+ * - `tools/pre-execute` (waterfall): enforces deterministic shell guard, returning
+ *   `{ kind: "deny", reason }` on block.
  *
  * @param {any} ctx
  * @param {Record<string, any>} [config]
@@ -102,6 +139,10 @@ function extractCwd(assembled, context, config) {
 export function apply(ctx, config = {}) {
   const scopeModels = new Map();
   const objectModels = new WeakMap();
+  const scopeCwds = new Map();
+  const loopBreaker = createEditLoopBreaker();
+
+  emitDebugLog("dsh", "loaded");
 
   /**
    * Store the resolved model strictly under a concrete agent/scope/session identity.
@@ -151,62 +192,105 @@ export function apply(ctx, config = {}) {
   }
 
   /**
-   * Resolve the active model strictly for this execution's agent/scope/session identity.
-   * If no concrete identity matches, return undefined (fail-safe non-DSv4.1F no-op)
+   * Resolve the active model strictly for this execution/step's agent/scope/session identity.
+   * If no concrete identity matches, return undefined (fail-safe non-allowlisted no-op)
    * rather than borrowing another agent's model.
    *
-   * @param {any} exec
+   * @param {any} holder
    */
-  function resolveExecModel(exec) {
-    const direct = extractModelRef(exec?.model);
+  function resolveScopedModel(holder) {
+    const direct = extractModelRef(holder?.model);
     if (direct.modelId) {
       return direct;
     }
-    if (exec?.agent && typeof exec.agent === "object") {
-      const fromAgentProp = extractModelRef(exec.agent.model ?? exec.agent.selection);
+    if (holder?.agent && typeof holder.agent === "object") {
+      const fromAgentProp = extractModelRef(
+        holder.agent.model ?? holder.agent.selection ?? holder.agent.options,
+      );
       if (fromAgentProp.modelId) {
         return fromAgentProp;
       }
-      const fromAgentMap = objectModels.get(exec.agent);
+      const fromAgentMap = objectModels.get(holder.agent);
       if (fromAgentMap) {
         return fromAgentMap;
       }
-      if (typeof exec.agent.id === "string" && scopeModels.has(exec.agent.id.trim())) {
-        return scopeModels.get(exec.agent.id.trim());
+      if (typeof holder.agent.id === "string" && scopeModels.has(holder.agent.id.trim())) {
+        return scopeModels.get(holder.agent.id.trim());
       }
-    } else if (typeof exec?.agent === "string" && scopeModels.has(exec.agent.trim())) {
-      return scopeModels.get(exec.agent.trim());
+    } else if (typeof holder?.agent === "string" && scopeModels.has(holder.agent.trim())) {
+      return scopeModels.get(holder.agent.trim());
     }
-    if (typeof exec?.agentId === "string" && scopeModels.has(exec.agentId.trim())) {
-      return scopeModels.get(exec.agentId.trim());
+    if (typeof holder?.agentId === "string" && scopeModels.has(holder.agentId.trim())) {
+      return scopeModels.get(holder.agentId.trim());
     }
-    if (typeof exec?.scope === "string" && scopeModels.has(exec.scope.trim())) {
-      return scopeModels.get(exec.scope.trim());
+    if (typeof holder?.scope === "string" && scopeModels.has(holder.scope.trim())) {
+      return scopeModels.get(holder.scope.trim());
     }
-    if (exec?.scope && typeof exec.scope === "object") {
-      if (objectModels.has(exec.scope)) {
-        return objectModels.get(exec.scope);
+    if (holder?.scope && typeof holder.scope === "object") {
+      if (objectModels.has(holder.scope)) {
+        return objectModels.get(holder.scope);
       }
-      if (typeof exec.scope.id === "string" && scopeModels.has(exec.scope.id.trim())) {
-        return scopeModels.get(exec.scope.id.trim());
+      if (typeof holder.scope.id === "string" && scopeModels.has(holder.scope.id.trim())) {
+        return scopeModels.get(holder.scope.id.trim());
       }
     }
-    if (typeof exec?.sessionId === "string" && scopeModels.has(exec.sessionId.trim())) {
-      return scopeModels.get(exec.sessionId.trim());
+    if (typeof holder?.sessionId === "string" && scopeModels.has(holder.sessionId.trim())) {
+      return scopeModels.get(holder.sessionId.trim());
     }
     return undefined;
+  }
+
+  /** @param {any} holder */
+  function resolveScopeKey(holder) {
+    if (!holder || typeof holder !== "object") return "__default__";
+    if (typeof holder.sessionId === "string" && holder.sessionId.trim()) return holder.sessionId.trim();
+    if (typeof holder.agentId === "string" && holder.agentId.trim()) return holder.agentId.trim();
+    if (holder.agent && typeof holder.agent === "object" && typeof holder.agent.id === "string" && holder.agent.id.trim()) {
+      return holder.agent.id.trim();
+    }
+    if (typeof holder.agent === "string" && holder.agent.trim()) return holder.agent.trim();
+    if (holder.scope && typeof holder.scope === "object" && typeof holder.scope.id === "string" && holder.scope.id.trim()) {
+      return holder.scope.id.trim();
+    }
+    if (typeof holder.scope === "string" && holder.scope.trim()) return holder.scope.trim();
+    return "__default__";
+  }
+
+  /** @param {any} holder */
+  function resolveExecCwd(holder) {
+    const direct = holder?.cwd ?? holder?.agent?.options?.cwd ?? config?.cwd;
+    if (typeof direct === "string" && direct.trim().length > 0) {
+      return direct;
+    }
+    const key = resolveScopeKey(holder);
+    return scopeCwds.get(key);
   }
 
   ctx.on("system-prompt/assemble", async (assembly, context, next) => {
     const assembled = typeof next === "function" ? await next() : assembly;
     const model = extractAssemblyModel(assembled, context, config);
     rememberAllIdentities(context, model);
+    const cwd = extractCwd(assembled, context, config);
+    if (typeof cwd === "string" && cwd.trim().length > 0) {
+      const key = resolveScopeKey(context);
+      if (key !== "__default__") {
+        if (scopeCwds.size >= MAX_TRACKED_SCOPES && !scopeCwds.has(key)) {
+          const oldest = scopeCwds.keys().next().value;
+          if (oldest !== undefined) scopeCwds.delete(oldest);
+        }
+        scopeCwds.set(key, cwd);
+      }
+    }
 
-    if (!isDsv41fModel(model.modelId, model.providerId)) {
+    const profile = resolveModelProfile(model.modelId, model.providerId);
+    if (!profile || !isSystemPromptEnabled(profile)) {
       return assembled;
     }
 
-    const addon = buildPromptAddon(extractCwd(assembled, context, config));
+    const addon = buildPromptAddon(cwd, {
+      profile,
+      cache: true,
+    });
     if (!addon) {
       return assembled;
     }
@@ -223,6 +307,50 @@ export function apply(ctx, config = {}) {
     };
   });
 
+  ctx.on("agent/pre-step", async (payload, next) => {
+    const decision = typeof next === "function" ? await next() : payload;
+    if (!decision || decision.kind === "reject" || !Array.isArray(decision.messages)) {
+      return decision;
+    }
+
+    const model = resolveScopedModel(payload);
+    if (!model) {
+      return decision;
+    }
+
+    const profile = resolveModelProfile(model.modelId, model.providerId);
+    if (!profile || !isUserTurnSteerEnabled(profile)) {
+      return decision;
+    }
+
+    const suffix = getUserTurnSuffix(profile);
+    if (!suffix) {
+      return decision;
+    }
+
+    const result = injectUserTurnSuffix(decision.messages, suffix, {
+      sentinel: getUserTurnSuffixSentinel(profile),
+    });
+    if (!result.changed) {
+      return decision;
+    }
+
+    // Freeze any newly cloned message so DSH's frozen-message contract is preserved
+    // without mutating the original frozen messages in place.
+    const nextMessages = result.messages.map((msg, idx) =>
+      msg === decision.messages[idx] ? msg : deepFreezeValue(msg),
+    );
+    emitDebugLog("dsh", "user_suffix_injected", {
+      hook: "agent/pre-step",
+      profile: profile.id,
+      model: model.modelId,
+    });
+    return {
+      ...decision,
+      messages: nextMessages,
+    };
+  });
+
   ctx.on("agent/request", async (payload, next) => {
     const resolved = typeof next === "function" ? await next() : payload;
     const model = extractModelRef(resolved);
@@ -233,17 +361,61 @@ export function apply(ctx, config = {}) {
   });
 
   ctx.on("tools/pre-execute", async (exec, next) => {
-    const model = resolveExecModel(exec);
-    if (!model || !isDsv41fModel(model.modelId, model.providerId)) {
+    const model = resolveScopedModel(exec);
+    if (!model) {
       return typeof next === "function" ? next() : { kind: "allow" };
     }
 
-    const verdict = inspectToolCall(exec?.name ?? "", exec?.arguments);
+    const profile = resolveModelProfile(model.modelId, model.providerId);
+    if (!profile || profile.shellGuard === false) {
+      return typeof next === "function" ? next() : { kind: "allow" };
+    }
+
+    const sessionKey = resolveScopeKey(exec);
+    const cwd = resolveExecCwd(exec);
+    const toolName = exec?.name ?? "";
+    const toolArgs = exec?.arguments;
+
+    const loopVerdict = loopBreaker.beforeToolCall(sessionKey, toolName, toolArgs, cwd);
+    if (loopVerdict.action === "block") {
+      emitDebugLog("dsh", "tool_blocked", {
+        ruleId: loopVerdict.ruleId,
+        tool: toolName,
+      });
+      return { kind: "deny", reason: loopVerdict.reason };
+    }
+
+    const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd);
+    if (wtVerdict.action === "block") {
+      loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
+      emitDebugLog("dsh", "tool_blocked", {
+        ruleId: wtVerdict.ruleId,
+        tool: toolName,
+      });
+      return { kind: "deny", reason: wtVerdict.reason };
+    }
+
+    const verdict = inspectToolCall(toolName, toolArgs);
     if (verdict.action === "block") {
+      emitDebugLog("dsh", "tool_blocked", {
+        ruleId: verdict.ruleId,
+        tool: toolName,
+      });
       return { kind: "deny", reason: verdict.reason };
     }
 
     return typeof next === "function" ? next() : { kind: "allow" };
+  });
+
+  ctx.on("tools/result", (exec, result) => {
+    const model = resolveScopedModel(exec);
+    if (!model) return;
+    const profile = resolveModelProfile(model.modelId, model.providerId);
+    if (!profile || profile.shellGuard === false) return;
+    const sessionKey = resolveScopeKey(exec);
+    const cwd = resolveExecCwd(exec);
+    const failed = result?.isError === true || Boolean(result?.error);
+    loopBreaker.recordOutcome(sessionKey, exec?.name ?? "", exec?.arguments, failed, cwd);
   });
 }
 

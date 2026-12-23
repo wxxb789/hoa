@@ -1,4 +1,17 @@
-import { buildPromptAddon, inspectToolCall, isDsv41fModel } from "../core/index.mjs";
+import {
+  buildPromptAddon,
+  createEditLoopBreaker,
+  emitDebugLog,
+  getUserTurnSuffix,
+  getUserTurnSuffixSentinel,
+  injectUserTurnSuffix,
+  inspectToolCall,
+  inspectWorktreeRelativePath,
+  isSystemPromptEnabled,
+  isUserTurnSteerEnabled,
+  resolveModelProfile,
+} from "../core/index.mjs";
+import type { EditLoopBreaker } from "../core/index.d.ts";
 
 export const PLUGIN_ID = "hoa-dsv41f-enhance";
 
@@ -41,6 +54,16 @@ export interface OpenCodeSystemTransformInput {
 
 export interface OpenCodeSystemTransformOutput {
   system: Array<string | OpenCodeSystemPart> | string;
+}
+
+export interface OpenCodeMessagesTransformInput {
+  sessionID?: string;
+  model?: OpenCodeModelRef | string | null;
+  providerID?: string;
+}
+
+export interface OpenCodeMessagesTransformOutput {
+  messages: unknown[];
 }
 
 export interface OpenCodeToolBeforeInput {
@@ -96,12 +119,20 @@ export interface OpenCodeToolAfterInput {
   tool: string;
   sessionID?: string;
   callID?: string;
+  args?: unknown;
+  input?: unknown;
+  error?: unknown;
+  isError?: boolean;
 }
 
 export interface OpenCodeHooks {
   "experimental.chat.system.transform": (
     input: OpenCodeSystemTransformInput,
     output: OpenCodeSystemTransformOutput,
+  ) => Promise<void>;
+  "experimental.chat.messages.transform": (
+    input: OpenCodeMessagesTransformInput,
+    output: OpenCodeMessagesTransformOutput,
   ) => Promise<void>;
   "tool.execute.before": (
     input: OpenCodeToolBeforeInput,
@@ -316,6 +347,75 @@ function appendPromptAddonToSystem(
     return system ? `${system}\n\n${addon}` : addon;
   }
   return system;
+}
+
+function runOpenCodeToolGuards(
+  adapterName: "opencode-v1" | "opencode-v2",
+  loopBreaker: EditLoopBreaker,
+  sessionKey: string,
+  toolName: string,
+  toolArgs: unknown,
+  cwd: string | undefined,
+): void {
+  const loopVerdict = loopBreaker.beforeToolCall(sessionKey, toolName, toolArgs, cwd);
+  if (loopVerdict.action === "block") {
+    emitDebugLog(adapterName, "tool_blocked", { ruleId: loopVerdict.ruleId, tool: toolName });
+    throw new Error(`[dsv41f-enhance:${loopVerdict.ruleId}] ${loopVerdict.reason}`);
+  }
+  const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd);
+  if (wtVerdict.action === "block") {
+    loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
+    emitDebugLog(adapterName, "tool_blocked", { ruleId: wtVerdict.ruleId, tool: toolName });
+    throw new Error(`[dsv41f-enhance:${wtVerdict.ruleId}] ${wtVerdict.reason}`);
+  }
+  const verdict = inspectToolCall(toolName, toolArgs);
+  if (verdict.action === "block") {
+    emitDebugLog(adapterName, "tool_blocked", { ruleId: verdict.ruleId, tool: toolName });
+    throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
+  }
+}
+
+function extractSessionIdFromMessages(messages: readonly unknown[] | undefined): string | undefined {
+  if (!Array.isArray(messages)) {
+    return undefined;
+  }
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const entry = messages[i];
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const info = rec.info && typeof rec.info === "object"
+      ? (rec.info as Record<string, unknown>)
+      : undefined;
+    const sid = info?.sessionID ?? rec.sessionID;
+    if (typeof sid === "string" && sid.trim().length > 0) {
+      return sid.trim();
+    }
+  }
+  return undefined;
+}
+
+function extractModelFromMessages(messages: readonly unknown[] | undefined): ResolvedModel {
+  if (!Array.isArray(messages)) {
+    return { modelId: undefined, providerId: undefined };
+  }
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const entry = messages[i];
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const info = rec.info && typeof rec.info === "object"
+      ? (rec.info as Record<string, unknown>)
+      : undefined;
+    if (info && info.role === "user") {
+      const fromInfo = extractOpenCodeModel(
+        (info.model ?? info.modelID ?? info.modelId) as OpenCodeModelRef | string | null | undefined,
+        (info.providerID ?? info.providerId ?? info.provider) as string | undefined,
+      );
+      if (fromInfo.modelId) {
+        return fromInfo;
+      }
+    }
+  }
+  return { modelId: undefined, providerId: undefined };
 }
 
 interface SessionModelState {
@@ -569,17 +669,22 @@ export const Dsv41fEnhancePlugin = async (
 ): Promise<OpenCodeHooks> => {
   const cwd = pluginInput.worktree ?? pluginInput.directory;
   const tracker = createSessionModelTracker();
+  const loopBreaker = createEditLoopBreaker();
+  const inFlightCalls = new Map<string, { sessionKey: string; tool: string; args: unknown }>();
+
+  emitDebugLog("opencode-v1", "loaded");
 
   return {
     "experimental.chat.system.transform": async (input, output) => {
       const model = extractOpenCodeModel(input?.model, input?.providerID);
       tracker.rememberActiveRequestModel(input?.sessionID, model);
 
-      if (!isDsv41fModel(model.modelId, model.providerId)) {
+      const profile = resolveModelProfile(model.modelId, model.providerId);
+      if (!profile || !isSystemPromptEnabled(profile)) {
         return;
       }
 
-      const addon = buildPromptAddon(cwd);
+      const addon = buildPromptAddon(cwd, { profile, cache: true });
       if (!addon) {
         return;
       }
@@ -592,27 +697,110 @@ export const Dsv41fEnhancePlugin = async (
       }
     },
 
+    "experimental.chat.messages.transform": async (input, output) => {
+      const explicit = extractOpenCodeModel(input?.model, input?.providerID);
+      const sessionID = input?.sessionID ?? extractSessionIdFromMessages(output?.messages);
+      const fromMessages = explicit.modelId ? explicit : extractModelFromMessages(output?.messages);
+      const stored = tracker.lookupAndTouch(sessionID);
+      const model = explicit.modelId ? explicit : stored?.modelId ? stored : fromMessages;
+
+      if (explicit.modelId && sessionID) {
+        tracker.rememberActiveRequestModel(sessionID, explicit);
+      }
+      if (!model || !model.modelId) {
+        return;
+      }
+
+      const profile = resolveModelProfile(model.modelId, model.providerId);
+      if (!profile || !isUserTurnSteerEnabled(profile)) {
+        return;
+      }
+
+      const suffix = getUserTurnSuffix(profile);
+      if (!suffix || !output || !Array.isArray(output.messages)) {
+        return;
+      }
+
+      const result = injectUserTurnSuffix(output.messages, suffix, {
+        sentinel: getUserTurnSuffixSentinel(profile),
+      });
+      if (result.changed) {
+        emitDebugLog("opencode-v1", "user_suffix_injected", {
+          hook: "experimental.chat.messages.transform",
+          profile: profile.id,
+          model: model.modelId,
+        });
+        output.messages = result.messages;
+      }
+    },
+
     "tool.execute.before": async (input, output) => {
       const explicit = extractOpenCodeModel(input?.model);
       const stored = tracker.lookupAndTouch(input?.sessionID);
       const model = explicit.modelId ? explicit : stored;
 
-      if (!model || !isDsv41fModel(model.modelId, model.providerId)) {
+      if (!model) {
+        return;
+      }
+      const profile = resolveModelProfile(model.modelId, model.providerId);
+      if (!profile || profile.shellGuard === false) {
         return;
       }
 
-      const verdict = inspectToolCall(input?.tool ?? "", output?.args ?? input?.args ?? input?.input);
-      if (verdict.action === "block") {
-        throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
+      const sessionKey =
+        typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
+          ? input.sessionID.trim()
+          : "__default__";
+      const toolName = input?.tool ?? "";
+      const toolArgs = output?.args ?? input?.args ?? input?.input;
+      runOpenCodeToolGuards("opencode-v1", loopBreaker, sessionKey, toolName, toolArgs, cwd);
+
+      const callKey = input?.callID ?? input?.id;
+      if (typeof callKey === "string" && callKey.length > 0) {
+        inFlightCalls.set(callKey, { sessionKey, tool: toolName, args: toolArgs });
       }
     },
 
-    "tool.execute.after": async () => {
-      // No-op: OpenCode V1 does not guarantee tool.execute.after on throw/cancel;
-      // session.idle and session.status(idle) are authoritative turn-end signals.
+    "tool.execute.after": async (input, output) => {
+      const callKey = input?.callID;
+      const recorded = typeof callKey === "string" ? inFlightCalls.get(callKey) : undefined;
+      if (typeof callKey === "string") {
+        inFlightCalls.delete(callKey);
+      }
+      const sessionKey =
+        recorded?.sessionKey ??
+        (typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
+          ? input.sessionID.trim()
+          : undefined);
+      if (!sessionKey) {
+        return;
+      }
+      const outRec =
+        output && typeof output === "object" ? (output as Record<string, unknown>) : undefined;
+      const failed =
+        input?.isError === true ||
+        Boolean(input?.error) ||
+        outRec?.isError === true ||
+        Boolean(outRec?.error);
+      loopBreaker.recordOutcome(
+        sessionKey,
+        recorded?.tool ?? input?.tool ?? "",
+        recorded?.args ?? input?.args ?? input?.input,
+        failed,
+        cwd,
+      );
     },
 
     event: async (input) => {
+      const evt = input?.event;
+      if (evt && typeof evt.type === "string" && SESSION_CLEANUP_EVENTS[evt.type]) {
+        const payload = evt.properties ?? evt.data;
+        const sid =
+          payload?.sessionID ?? payload?.info?.sessionID ?? payload?.info?.id ?? payload?.id;
+        if (typeof sid === "string" && sid.trim().length > 0) {
+          loopBreaker.clearSession(sid.trim());
+        }
+      }
       tracker.handleLifecycleEvent(input?.event);
     },
   };
@@ -637,7 +825,10 @@ export async function setupOpenCodeV2Plugin(
 
   const baseCwd = ctx.worktree ?? ctx.directory ?? extractLocationCwd(ctx.location);
   const tracker = createSessionModelTracker();
+  const loopBreaker = createEditLoopBreaker();
   const disposables: OpenCodeV2Disposable[] = [];
+
+  emitDebugLog("opencode-v2", "loaded");
 
   async function resolveV2ToolModel(
     input: OpenCodeV2ToolBeforeInput,
@@ -680,17 +871,33 @@ export async function setupOpenCodeV2Plugin(
       const model = extractOpenCodeModel(input?.model, input?.providerID);
       tracker.rememberActiveRequestModel(input?.sessionID, model);
 
-      if (!isDsv41fModel(model.modelId, model.providerId)) {
+      const profile = resolveModelProfile(model.modelId, model.providerId);
+      if (!profile) {
         return;
       }
 
-      const addon = buildPromptAddon(baseCwd);
-      if (!addon) {
-        return;
+      if (isUserTurnSteerEnabled(profile) && Array.isArray(input?.messages)) {
+        const suffix = getUserTurnSuffix(profile);
+        if (suffix) {
+          const result = injectUserTurnSuffix(input.messages, suffix, {
+            sentinel: getUserTurnSuffixSentinel(profile),
+          });
+          if (result.changed) {
+            emitDebugLog("opencode-v2", "user_suffix_injected", {
+              hook: "session:context",
+              profile: profile.id,
+              model: model.modelId,
+            });
+            input.messages.splice(0, input.messages.length, ...result.messages);
+          }
+        }
       }
 
-      if (Array.isArray(input?.system)) {
-        appendPromptAddonToSystem(input.system, addon, true);
+      if (isSystemPromptEnabled(profile) && Array.isArray(input?.system)) {
+        const addon = buildPromptAddon(baseCwd, { profile, cache: true });
+        if (addon) {
+          appendPromptAddonToSystem(input.system, addon, true);
+        }
       }
     });
     if (contextHook && typeof contextHook.dispose === "function") {
@@ -699,14 +906,21 @@ export async function setupOpenCodeV2Plugin(
 
     const toolHook = await ctx.tool.hook("execute.before", async (input) => {
       const model = await resolveV2ToolModel(input);
-      if (!model || !isDsv41fModel(model.modelId, model.providerId)) {
+      if (!model) {
+        return;
+      }
+      const profile = resolveModelProfile(model.modelId, model.providerId);
+      if (!profile || profile.shellGuard === false) {
         return;
       }
 
-      const verdict = inspectToolCall(input?.tool ?? "", input?.input ?? input?.args);
-      if (verdict.action === "block") {
-        throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
-      }
+      const sessionKey =
+        typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
+          ? input.sessionID.trim()
+          : "__default__";
+      const toolName = input?.tool ?? "";
+      const toolArgs = input?.input ?? input?.args;
+      runOpenCodeToolGuards("opencode-v2", loopBreaker, sessionKey, toolName, toolArgs, baseCwd);
     });
     if (toolHook && typeof toolHook.dispose === "function") {
       disposables.push(toolHook);
