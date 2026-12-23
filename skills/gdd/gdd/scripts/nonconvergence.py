@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -386,12 +387,12 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
     reasons = []
     if len(history) >= 2:
         before, after = history[-2:]
-        prior = set(map(tuple, before.get("failures") or ()))
+        prior = set(map(_canonicalize_failure_entry, before.get("failures") or ()))
         if after["stage"] in INSPECTION_STAGES and before["stage"] != after["stage"]:
             # A fix's green gates do not close findings on behalf of the next reviewer.
             inspection = next((row for row in reversed(history) if row is not after and row["stage"] == after["stage"]), {})
-            prior.update(map(tuple, inspection.get("failures") or ()))
-        repeated = sorted(prior & set(map(tuple, after.get("failures") or ())))
+            prior.update(map(_canonicalize_failure_entry, inspection.get("failures") or ()))
+        repeated = sorted(prior & set(map(_canonicalize_failure_entry, after.get("failures") or ())))
         if repeated:
             reasons.append({"code": "repeated_failure", "signatures": repeated})
 
@@ -404,8 +405,8 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         after = history[i]
         followup = next((history[j] for j in range(end - 1, i, -1) if history[j]["stage"] in INSPECTION_STAGES), after)
         old, new = before.get("failures"), followup.get("failures")
-        old_set = set(map(tuple, old or ()))
-        new_set = set(map(tuple, new or ()))
+        old_set = set(map(_canonicalize_failure_entry, old or ()))
+        new_set = set(map(_canonicalize_failure_entry, new or ()))
         additions = (
             old is not None and new is not None and old_set - new_set and new_set - old_set
             and len(new_set) >= len(old_set)
@@ -587,8 +588,14 @@ def _scope_matches(path, pattern):
     return PurePosixPath(path).full_match(pattern, case_sensitive=True)
 
 
+def _frozen_drift_reasons(oracle):
+    return [
+        {"code": "frozen_oracle_drift" if kind == "verifier" else "frozen_invariant_drift", "paths": paths}
+        for kind, paths in _drift(oracle).items()
+    ]
+
+
 def _tree_reasons(oracle, history, stage, challenge, *, prior_implementation, head, dirty, changed, initial_net_loc):
-    drift = _drift(oracle)
     mixed = (
         (stage in FIX_STAGES or (stage == "implement" and prior_implementation))
         and bool(set(changed) & oracle.targets.keys())
@@ -604,9 +611,7 @@ def _tree_reasons(oracle, history, stage, challenge, *, prior_implementation, he
         mixed=mixed,
         preserved=mixed and _challenge_preserved(challenge, oracle, head, dirty=dirty),
     )
-    for kind, paths in drift.items():
-        code = "frozen_oracle_drift" if kind == "verifier" else "frozen_invariant_drift"
-        reasons.append({"code": code, "paths": paths})
+    reasons.extend(_frozen_drift_reasons(oracle))
     return reasons
 
 
@@ -707,6 +712,17 @@ def _gate_evidence(run_dir, name):
             "gate", "path", "signature",
         )):
             raise ValueError(f"each gate failure needs gate, path, and signature: {path}")
+        if "argv" in entry:
+            try:
+                _argv(entry["argv"])
+            except ValueError as exc:
+                raise ValueError(f"{exc}: {path}") from exc
+        if "gate_index" in entry:
+            if "argv" not in entry:
+                raise ValueError(f"gate_index requires argv: {path}")
+            index = entry["gate_index"]
+            if type(index) is not int or index < 0:
+                raise ValueError(f"gate_index must be a nonnegative integer: {path}")
     if "open_findings" in data and (type(data["open_findings"]) is not int or data["open_findings"] < 0):
         raise ValueError(f"open_findings must be a nonnegative integer: {path}")
     return data
@@ -716,21 +732,58 @@ def _normalize_diagnostic(text):
     return TIMING.sub(lambda match: f"{match[1].rstrip()} <time>", " ".join(text.split()))
 
 
+def _legacy_gate_argv(command):
+    try:
+        return tuple(_argv(shlex.split(command, posix=True)))
+    except ValueError:
+        return None
+
+
+def _strip_line_col(location):
+    drive, location = ntpath.splitdrive(location.strip().replace("\\", "/"))
+    remaining = location.rstrip(":")
+    for _ in range(2):
+        path, _, number = remaining.rpartition(":")
+        if not path or not number.isdecimal():
+            break
+        location = remaining = path
+    return drive + (str(PurePosixPath(location)) if location else "")
+
+
+def _finding_family(row):
+    return ("result:finding", _strip_line_col(row["location"]), _normalize_diagnostic(row["claim"]))
+
+
+def _canonicalize_failure_entry(entry):
+    if len(entry) in (3, 5) and entry[0] == "result:finding":
+        return (entry[0], _strip_line_col(entry[-2]), _normalize_diagnostic(entry[-1]))
+    if len(entry) == 4 and entry[0] == "result:gate" and (argv := _legacy_gate_argv(entry[1])):
+        return (entry[0], shlex.join(argv), entry[2], entry[3])
+    return tuple(entry)
+
+
 def _observed_failures(result, evidence, verification, *, terminal_ok):
-    failures = set()
-    gates = result.get("gates", [])
-    failures.update(
-        ("result:finding", row["id"].strip(), row["severity"], row["location"].strip(),
-         _normalize_diagnostic(row["claim"]))
-        for row in result.get("findings", [])
-    )
-    failures.update(
-        ("result:gate", row["command"].strip(), str(row["exit_code"]),
-         _normalize_diagnostic(row["counts"] or ""))
-        for row in gates if row["exit_code"] != 0
-    )
-    if evidence:
-        failures.update((entry["gate"], entry["path"], entry["signature"]) for entry in evidence["failures"])
+    failures = {_finding_family(row) for row in result.get("findings", [])}
+    covered = set()
+    for entry in evidence.get("failures", ()):
+        gate = entry["gate"]
+        if "argv" in entry:
+            argv = tuple(entry["argv"])
+            covered.add((argv, entry.get("gate_index")))
+            gate = shlex.join(argv)
+        failures.add((gate, entry["path"], entry["signature"]))
+
+    gates = []
+    for index, row in enumerate(result.get("gates", ())):
+        if row["exit_code"] == 0:
+            continue
+        gates.append((index, row, _legacy_gate_argv(row["command"])))
+
+    unindexed = Counter(argv for _, _, argv in gates if argv is not None and (argv, None) in covered)
+    for index, row, argv in gates:
+        if (argv, index) not in covered and unindexed[argv] != 1:
+            command = shlex.join(argv) if argv else row["command"].strip()
+            failures.add(("result:gate", command, str(row["exit_code"]), _normalize_diagnostic(row["counts"] or "")))
     if verification:
         for row in verification["commands"]:
             if row["signature"]:
@@ -769,7 +822,10 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
     """Observe dispatch lineage and select one verification for the current worktree."""
     head = _head(oracle.repo)
     if target_head is not None and target_head != head:
-        return None, [{"code": "oracle_head_mismatch", "target_head": target_head, "worktree_head": head}], None
+        return None, [
+            {"code": "oracle_head_mismatch", "target_head": target_head, "worktree_head": head},
+            *_frozen_drift_reasons(oracle),
+        ], None
     epoch = _active_epoch(oracle)
     generation = epoch["generation"]
     if not _is_ancestor(oracle.repo, epoch["baseline_head"], head):
@@ -796,7 +852,10 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
         run_dir = last["run_dir"]
         state, observed = _attempt_state(run_dir)
         if not old and observed not in ("done", "failed", "killed", "stale"):
-            return None, [{"code": "previous_attempt_not_terminal", "run_dir": run_dir}], None
+            return None, [
+                {"code": "previous_attempt_not_terminal", "run_dir": run_dir},
+                *_frozen_drift_reasons(oracle),
+            ], None
         terminal_ok = observed == "done" and type(state.get("exit")) is int and state["exit"] == 0
         if old:
             history.append(old)
@@ -867,7 +926,10 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
             not completing and not explicit and not verification and stage not in AUTHORING_STAGES
             and (not dirty or not terminal_ok)
         ):
-            return None, [{"code": "stage_terminal_exit_unverified", "run_dir": run_dir}], None
+            return None, [
+                {"code": "stage_terminal_exit_unverified", "run_dir": run_dir},
+                *_frozen_drift_reasons(oracle),
+            ], None
 
     reasons = reasons or tree_reasons()
     if reasons:

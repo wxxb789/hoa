@@ -173,10 +173,12 @@ def _run_gates(repo, gates, report):
     env = agent_run.child_env(())
     for command in gates:
         start = time.monotonic()
+        argv = None
         try:
-            argv = shlex.split(command, posix=True)
-            if not argv:
-                raise ValueError("empty command")
+            argv = shlex.split(command, posix=True) or None
+            if not argv or not argv[0].strip() or any("\0" in token for token in argv):
+                argv = None
+                raise ValueError("invalid command")
             name = os.path.expanduser(argv[0])
             binary = (
                 os.path.join(repo, name)
@@ -200,7 +202,8 @@ def _run_gates(repo, gates, report):
         except ValueError as exc:
             rc, detail = 2, str(exc)
         report["gates"].append(
-            dict(command=command, exit_code=rc, duration_s=time.monotonic() - start)
+            dict(command=command, argv=list(argv) if argv is not None else None,
+                 exit_code=rc, duration_s=time.monotonic() - start)
         )
         if rc:
             raise CommitRefusal("GATE_FAILED", f"{command} rc={rc}: {detail}", 4)
@@ -450,7 +453,7 @@ def execute_commit(args):
                 "commit",
                 base,
                 oid,
-                gates,
+                gates.replace("\0", r"\0"),  # The ledger receives this as a CLI argument.
                 note=note,
             )
         except (LedgerError, OSError, skill_config.ConfigError) as exc:
