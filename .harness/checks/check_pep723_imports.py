@@ -1,39 +1,43 @@
-"""Verify that every PEP 723 non-test script declares all third-party imports it uses.
+"""Verify portable script metadata and declared third-party imports.
 
 Statically parses each PEP 723 script's AST imports and `# /// script`
-`dependencies` block (recursively following sibling local-module imports in the
-same script directory), ensuring no third-party module is imported without
-being declared in `# /// script`. Runs in milliseconds with zero subprocesses.
+`dependencies` block (recursively following sibling local-module imports).
+Curated skill Python entrypoints require the block; repository-only scripts
+with a block opt into the same validation. Python strings cannot declare it.
 
 Usage:
     uv run python .harness/checks/check_pep723_imports.py
 
-Exit codes: 0 all scripts pass, 1 at least one script has undeclared imports.
+Exit codes: 0 all scripts pass, 1 invalid metadata or undeclared imports.
 """
+
 from __future__ import annotations
 
 import ast
-import re
-import subprocess
+import io
 import sys
+import tokenize
 import tomllib
-from pathlib import Path
+from collections.abc import Iterator
+from itertools import chain
+from pathlib import Path, PurePosixPath
+
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.utils import canonicalize_name
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ROOT = HARNESS_DIR.parent
-TEST_PREFIXES = ("test_", "test-")
-
-PEP723_BLOCK_RE = re.compile(
-    r"(?m)^# /// script\s*\r?\n((?:#(?: .*)?\r?\n)+?)# ///\s*$"
-)
-DIST_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+")
+SCRIPT_ROOTS = {"skills", "scripts", "evals"}
+TEST_FILES = ("test_*.py", "test-*.py")
+SCRIPT_START = "# /// script"
+BLOCK_END = "# ///"
 
 # Map normalized PyPI distribution names -> top-level import package names when they differ.
 DIST_TO_MODULES: dict[str, set[str]] = {
@@ -48,61 +52,114 @@ DIST_TO_MODULES: dict[str, set[str]] = {
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
 
-def discover_scripts(
-    root: Path, *, tracked_files: tuple[str, ...] | None = None
-) -> list[Path]:
-    roots = ["skills"]
-    if (root / "scripts").is_dir():
-        roots.append("scripts")
-    if (root / "evals").is_dir():
-        roots.append("evals")
-    prefixes = tuple(f"{r}/" for r in roots)
-    if tracked_files is None:
-        out = subprocess.check_output(
-            ["git", "-C", str(root), "ls-files", "-z", *roots],
-            creationflags=NO_WINDOW,
-        )
-        rels = [raw.decode("utf-8", "surrogateescape") for raw in out.split(b"\0") if raw]
-    else:
-        rels = [rel for rel in tracked_files if rel.startswith(prefixes)]
-    found: list[Path] = []
-    for rel in rels:
-        if not rel.endswith(".py"):
+def _python_files(ctx: CheckContext) -> Iterator[PurePosixPath]:
+    for filename in ctx.tracked_files():
+        rel = PurePosixPath(filename)
+        if rel.parts[0] not in SCRIPT_ROOTS or rel.suffix != ".py":
             continue
-        p = root / rel
-        if not p.is_file():
+        if "tests" in rel.parts or any(rel.match(pattern) for pattern in TEST_FILES):
             continue
-        parts = Path(rel).parts
-        if "tests" in parts or p.name.startswith(TEST_PREFIXES):
-            continue
-        head = p.read_text(encoding="utf-8", errors="replace")[:600]
-        if "# /// script" in head:
-            found.append(p)
-    return sorted(found)
+        if ctx.root.joinpath(*rel.parts).is_file():
+            yield rel
 
 
-def parse_declared_modules(text: str) -> set[str]:
-    match = PEP723_BLOCK_RE.search(text)
-    if not match:
-        return set()
-    body = "\n".join(
-        line[2:] if line.startswith("# ") else line[1:]
-        for line in match.group(1).splitlines()
-    )
-    meta = tomllib.loads(body)
+def _main_guard(tree: ast.Module) -> bool:
+    for statement in tree.body:
+        if not isinstance(statement, ast.If):
+            continue
+        match statement.test:
+            case ast.Compare(left=left, ops=[ast.Eq()], comparators=[right]):
+                for name, value in ((left, right), (right, left)):
+                    if (
+                        isinstance(name, ast.Name)
+                        and name.id == "__name__"
+                        and isinstance(value, ast.Constant)
+                        and value.value == "__main__"
+                    ):
+                        return True
+    return False
+
+
+def _top_level_comments(text: str, tree: ast.Module) -> Iterator[tokenize.TokenInfo]:
+    statements = iter(tree.body)
+    statement = next(statements, None)
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type != tokenize.COMMENT or token.start[1] != 0:
+            continue
+        row = token.start[0]
+        while statement is not None and statement.end_lineno < row:
+            statement = next(statements, None)
+        if statement is None or row < statement.lineno:
+            yield token
+
+
+def _script_block(text: str, tree: ast.Module) -> str | None:
+    result = None
+    body: list[str] = []
+    start = previous = end = None
+    for token in chain(_top_level_comments(text, tree), (None,)):
+        row = token.start[0] if token is not None else None
+        comment = token.string if token is not None else ""
+        # The lexer has already proved these are real comments. PEP 723 uses
+        # adjacent comment tokens and a one-space payload prefix for framing.
+        payload = comment[1:2] == " "
+        if start is not None and (
+            row != previous + 1 or not (payload or comment == "#")
+        ):
+            if end is None:
+                raise ValueError(f"unclosed PEP 723 script block at line {start}")
+            result = "".join(body[:end])
+            body.clear()
+            start = end = None
+        if comment == SCRIPT_START:
+            if start is not None or result is not None:
+                raise ValueError(f"duplicate PEP 723 script block at line {row}")
+            start = row
+        elif start is not None:
+            if comment == BLOCK_END:
+                # A later closing delimiter can leave this line in a TOML string.
+                end = len(body)
+            body.append(f"{comment[2:] if payload else ''}\n")
+        previous = row
+    return result
+
+
+def _declared_modules(block: str) -> set[str]:
+    try:
+        meta = tomllib.loads(block)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"invalid PEP 723 TOML: {error}") from error
+    if "requires-python" in meta:
+        specifier = meta["requires-python"]
+        if not isinstance(specifier, str):
+            raise ValueError("PEP 723 requires-python must be a string")
+        try:
+            SpecifierSet(specifier)
+        except InvalidSpecifier as error:
+            raise ValueError(
+                f"invalid PEP 723 requires-python: {specifier!r}"
+            ) from error
+    if "tool" in meta and not isinstance(meta["tool"], dict):
+        raise ValueError("PEP 723 tool must be a table")
+    dependencies = meta.get("dependencies", [])
+    if not isinstance(dependencies, list) or any(
+        not isinstance(dep, str) for dep in dependencies
+    ):
+        raise ValueError("PEP 723 dependencies must be an array of requirement strings")
     modules: set[str] = set()
-    for dep in meta.get("dependencies") or []:
-        m = DIST_NAME_RE.match(str(dep).strip())
-        if not m:
-            continue
-        norm = m.group(0).lower().replace("_", "-")
+    for dep in dependencies:
+        try:
+            norm = canonicalize_name(Requirement(dep).name)
+        except InvalidRequirement as error:
+            raise ValueError(
+                f"invalid PEP 723 dependency requirement: {dep!r}"
+            ) from error
         modules.add(norm.replace("-", "_"))
         modules.update(DIST_TO_MODULES.get(norm, set()))
     return modules
 
 
-def _direct_imports(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+def _direct_imports(tree: ast.Module) -> set[str]:
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -136,31 +193,30 @@ def _is_local_namespace_pkg(name: str, extra_dirs: tuple[Path, ...]) -> bool:
     return False
 
 
-def collect_third_party_imports(path: Path, *, root: Path | None = None) -> set[str]:
+def _third_party_imports(
+    path: Path, tree: ast.Module, *, root: Path, eval_script: bool
+) -> set[str]:
     """Return all non-stdlib, non-local top-level imports reachable via sibling local modules."""
     extra_dirs: tuple[Path, ...] = ()
-    if root is not None:
-        try:
-            rel = path.resolve().relative_to(root.resolve()).as_posix()
-        except ValueError:
-            rel = ""
-        if rel.startswith("evals/"):
-            extra_dirs = (
-                root,
-                root / ".harness",
-                root / ".harness" / "lib",
-                root / ".harness" / "checks",
-                root / "src",
-            )
+    if eval_script:
+        extra_dirs = (
+            root,
+            root / ".harness",
+            root / ".harness" / "lib",
+            root / ".harness" / "checks",
+            root / "src",
+        )
+    path = path.resolve()
     visited: set[Path] = set()
-    queue = [path.resolve()]
+    queue = [path]
     third_party: set[str] = set()
     while queue:
         cur = queue.pop()
         if cur in visited:
             continue
         visited.add(cur)
-        for mod in _direct_imports(cur):
+        syntax = tree if cur == path else ast.parse(cur.read_bytes(), filename=str(cur))
+        for mod in _direct_imports(syntax):
             if mod in STDLIB:
                 continue
             local = _resolve_local_module(cur.parent, mod, extra_dirs=extra_dirs)
@@ -173,48 +229,52 @@ def collect_third_party_imports(path: Path, *, root: Path | None = None) -> set[
     return third_party
 
 
-def check_repo(
-    root: Path, *, scripts: list[Path] | None = None
-) -> list[str]:
+def run(ctx: CheckContext) -> CheckResult:
     errors: list[str] = []
-    for path in (discover_scripts(root) if scripts is None else scripts):
-        text = path.read_text(encoding="utf-8")
-        declared = parse_declared_modules(text)
-        needed = collect_third_party_imports(path, root=root)
-        rel = path.relative_to(root).as_posix()
+    try:
+        candidates = list(_python_files(ctx))
+    except (RuntimeError, OSError) as exc:
+        return CheckResult("FAIL", f"check_pep723_imports: {exc}")
+    checked = 0
+    for rel in candidates:
+        path = ctx.root.joinpath(*rel.parts)
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+            tree = ast.parse(text, filename=str(rel))
+            block = _script_block(text, tree)
+            if block is None:
+                if rel.parts[0] == "skills" and _main_guard(tree):
+                    raise ValueError("missing required PEP 723 script block")
+                continue
+            declared = _declared_modules(block)
+            needed = _third_party_imports(
+                path, tree, root=ctx.root, eval_script=rel.parts[0] == "evals"
+            )
+        except (OSError, ValueError, SyntaxError, tokenize.TokenError) as error:
+            checked += 1
+            errors.append(f"{rel}: {error}")
+            continue
+        checked += 1
         missing = sorted(needed - declared)
         if missing:
             errors.append(
                 f"{rel}: imports {', '.join(missing)} not declared in PEP 723 dependencies"
             )
-    return errors
-
-
-def run(ctx: CheckContext) -> CheckResult:
-    try:
-        scripts = discover_scripts(ctx.root, tracked_files=ctx.tracked_files())
-    except (RuntimeError, OSError) as exc:
-        return CheckResult("FAIL", f"check_pep723_imports: {exc}")
-    errors = check_repo(ctx.root, scripts=scripts)
     if errors:
         return CheckResult(
             "FAIL",
-            f"check_pep723_imports: {len(errors)}/{len(scripts)} script(s) failed",
+            f"check_pep723_imports: {len(errors)}/{checked} script(s) failed",
             tuple(errors),
         )
-    return CheckResult("PASS", f"check_pep723_imports: {len(scripts)} script(s) OK")
+    return CheckResult("PASS", f"check_pep723_imports: {checked} script(s) OK")
 
 
 def main() -> int:
-    scripts = discover_scripts(ROOT)
-    errors = check_repo(ROOT)
-    for err in errors:
+    result = run(CheckContext(ROOT))
+    for err in result.lines:
         print(err)
-    if errors:
-        print(f"check_pep723_imports: {len(errors)}/{len(scripts)} script(s) failed", file=sys.stderr)
-        return 1
-    print(f"check_pep723_imports: {len(scripts)} script(s) OK")
-    return 0
+    print(result.detail, file=sys.stderr if result.status == "FAIL" else sys.stdout)
+    return int(result.status == "FAIL")
 
 
 if __name__ == "__main__":
