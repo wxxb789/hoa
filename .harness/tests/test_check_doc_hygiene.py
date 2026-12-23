@@ -194,6 +194,7 @@ class CheckDocHygieneTests(unittest.TestCase):
             (root / "README.md").write_text(
                 "[encoded name](docs/guide%20%23v2.md?x=y#topic)\n"
                 "[encoded slash](docs%2Fguide.md) and [encoded backslash](docs%5Cguide.md)\n"
+                "[encoded root](docs/%2F/README.md) and [double root](missing/%2F%2F/README.md)\n"
                 "[empty authority](///docs/guide.md) and [bare authority](//)\n"
                 "[remote](//example.com/docs/guide.md) and [here](#topic)\n",
                 encoding="utf-8",
@@ -204,6 +205,8 @@ class CheckDocHygieneTests(unittest.TestCase):
             self.assertEqual({(item["kind"], item["target"]) for item in found}, {
                 ("broken-link", "docs%2Fguide.md"),
                 ("broken-link", "docs%5Cguide.md"),
+                ("broken-link", "docs/%2F/README.md"),
+                ("broken-link", "missing/%2F%2F/README.md"),
                 ("broken-link", "///docs/guide.md"),
                 ("broken-link", "//"),
             })

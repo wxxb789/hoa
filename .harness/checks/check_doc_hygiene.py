@@ -370,7 +370,8 @@ def _link_path(target: str) -> PurePosixPath | None:
     parts = []
     for segment in relative.parts:
         decoded = unquote(segment, errors="strict")
-        if decoded != "." and PurePosixPath(decoded).parts != (decoded,):
+        component = PurePosixPath(decoded)
+        if component.anchor or (decoded != "." and component.parts != (decoded,)):
             raise ValueError(f"not a single path component after URI decoding: {decoded!r}")
         parts.append(decoded)
     return PurePosixPath(path.anchor, *parts)
