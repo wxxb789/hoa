@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
 from pathlib import Path
 
 from .commands import _emit, _proposal_input, _source_path
@@ -83,14 +82,14 @@ def _plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def _load_adoption(args: argparse.Namespace):
+def _load_adoption(args: argparse.Namespace, root: Path):
     from .evolve import adoption_receipt, target_name
     from .proposal import load_proposal
     from .skillfile import PersonalError, entry_path, load_manifest, validate_slug
 
     record = load_proposal(args.file, proposal_id=args.proposal_id)
     name = target_name(record, args.name)
-    directory = entry_path(args.dest.absolute(), name)
+    directory = entry_path(root, name)
     if args.snapshot is not None:
         validate_slug(args.snapshot, label="snapshot ID")
     manifest = load_manifest(directory)
@@ -103,39 +102,49 @@ def _load_adoption(args: argparse.Namespace):
 
 
 def _rollback(args: argparse.Namespace) -> int:
-    from .skillfile import PersonalError, rollback_snapshot, skill_writer_lock
+    from .mutation import PersonalWrite, plan_snapshot_rollback, run_personal_write
+    from .skillfile import PersonalError
 
     if not args.accept:
         raise PersonalError(
             "explicit --accept is required to roll back an evolution; no files written"
         )
-    with skill_writer_lock(args.dest):
-        directory, manifest, (_, receipt, snapshot) = _load_adoption(args)
-        outcome = rollback_snapshot(directory, manifest, snapshot["id"], evolution=True)
-    result = {
-        "ok": True,
-        "proposal_id": receipt["proposal_id"],
-        "target_skill": directory.name,
-        "snapshot_id": snapshot["id"],
-        "restored": outcome["restored"],
-        "removed_siblings": outcome["removed_siblings"],
-        "rolled_back": True,
-    }
-    if outcome.get("cleanup_warnings"):
-        result["cleanup_warnings"] = outcome["cleanup_warnings"]
+
+    def plan(operation: PersonalWrite) -> dict:
+        directory, manifest, (_, receipt, snapshot) = _load_adoption(
+            args, operation.root
+        )
+        outcome = plan_snapshot_rollback(
+            operation, directory, manifest, snapshot["id"], evolution=True
+        )
+        return {
+            "ok": True,
+            "proposal_id": receipt["proposal_id"],
+            "target_skill": directory.name,
+            "snapshot_id": snapshot["id"],
+            "restored": outcome["restored"],
+            "removed_siblings": outcome["removed_siblings"],
+            "rolled_back": True,
+        }
+
+    result = run_personal_write(args.dest, "rollback", plan)
     _emit(
         result,
         args,
-        f"rolled back {receipt['proposal_id']} on {directory.name} to {snapshot['id']}",
+        f"rolled back {result['proposal_id']} on {result['target_skill']} to {result['snapshot_id']}",
     )
     return 0
 
 
 def _measure(args: argparse.Namespace) -> int:
-    from .skillfile import skill_writer_lock
+    from .mutation import run_personal_write
 
-    with skill_writer_lock(args.dest) if args.accept else nullcontext():
-        result = _measure_adoption(args)
+    result = run_personal_write(
+        args.dest,
+        "measure",
+        lambda operation: _measure_adoption(args, operation),
+        write=args.accept,
+    )
     delta = result["rate_delta"]
     rates = (
         f" ({result['baseline']['rate']:.1%} → {result['post']['rate']:.1%})"
@@ -150,16 +159,17 @@ def _measure(args: argparse.Namespace) -> int:
     return 0
 
 
-def _measure_adoption(args: argparse.Namespace) -> dict:
+def _measure_adoption(args: argparse.Namespace, operation) -> dict:
     from ..mirror.recurrence import read_recurrence_profile
     from .skillfile import (
         PersonalError,
         ensure_evolution_state,
-        save_manifest,
         verify_manifest,
     )
 
-    directory, manifest, (index, receipt, snapshot) = _load_adoption(args)
+    directory, manifest, (index, receipt, snapshot) = _load_adoption(
+        args, operation.root
+    )
     ensure_evolution_state(directory, manifest, snapshot)
     baseline = receipt["baseline"]
     if not baseline.get("signal_kind"):
@@ -211,7 +221,9 @@ def _measure_adoption(args: argparse.Namespace) -> dict:
         adoptions[index] = dict(
             receipt, measurements=[*receipt.get("measurements", []), measurement]
         )
-        save_manifest(directory, dict(manifest, proposal_adoptions=adoptions))
+        operation.update_entry(
+            directory, manifest, dict(manifest, proposal_adoptions=adoptions), {}, {}
+        )
         persisted = True
     return {
         "ok": True,

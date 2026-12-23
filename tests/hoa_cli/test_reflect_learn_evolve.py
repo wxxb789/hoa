@@ -205,6 +205,9 @@ def test_closed_loop_from_passive_evidence_to_exact_rollback(
     assert effective["status-format"]["value"] == "three bullets"
 
     _, host = personal_skill
+    work = tmp_path / "work"
+    work.mkdir()
+    noncanonical_dest = work / ".." / host.name
     skill = host / "release-flow" / "SKILL.md"
     manual = b"\n## Local notes\n\nRetain this note owned by the operator.\n"
     skill.write_bytes(skill.read_bytes() + manual)
@@ -222,7 +225,7 @@ def test_closed_loop_from_passive_evidence_to_exact_rollback(
     code, _, err = _try_evolve("apply", host, proposal, *options)
     assert code != 0 and "--accept" in err
     assert _bytes(host) == before_tree
-    application = _evolve("apply", host, proposal, *options, "--accept")
+    application = _evolve("apply", noncanonical_dest, proposal, *options, "--accept")
     assert application["diff"] == preview["diff"]
     assert skill.read_bytes().endswith(manual)
     assert b"List open questions." in skill.read_bytes()
@@ -247,7 +250,7 @@ def test_closed_loop_from_passive_evidence_to_exact_rollback(
 
     monkeypatch.setattr(recurrence, "read_recurrence_profile", try_concurrent_apply)
     measurement = _evolve(
-        "measure", host, proposal, "--post-profile", post_path, "--accept"
+        "measure", noncanonical_dest, proposal, "--post-profile", post_path, "--accept"
     )
     assert (
         measurement["persisted"]
@@ -260,7 +263,7 @@ def test_closed_loop_from_passive_evidence_to_exact_rollback(
     )
     assert refused and "overlap" in err
 
-    _evolve("rollback", host, proposal, "--accept")
+    _evolve("rollback", noncanonical_dest, proposal, "--accept")
     assert skill.read_bytes() == before_skill
     relative = Path("release-flow", ".hoa-skill-manifest.json")
     current = _bytes(host)
@@ -424,7 +427,7 @@ def test_scoped_preferences_conflicts_expiry_revocation_and_audit(
 
 
 def test_skill_retirement_is_reversible_and_removes_discovery(
-    tmp_path, baseline, personal_skill
+    tmp_path, baseline, personal_skill, monkeypatch
 ):
     _, host = personal_skill
     _, _, profile = baseline
@@ -444,6 +447,21 @@ def test_skill_retirement_is_reversible_and_removes_discovery(
     opts = ("--baseline-profile", profile, "--signal", SIGNAL)
     draft = _evolve("preview", host, record, *opts)
     assert "/dev/null" in draft["diff"]
+    original = _bytes(host)
+    replace = Path.replace
+    manifest = skill.with_name(".hoa-skill-manifest.json")
+
+    def interrupt_manifest(path, target):
+        if target == manifest:
+            assert not skill.exists() and sidecar.read_bytes() == saved_sidecar
+            raise KeyboardInterrupt("interrupted after retiring tracked files")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", interrupt_manifest)
+        rc, out, err = _try_evolve("apply", host, record, *opts, "--accept", "--json")
+    assert rc == 130 and json.loads(out)["status"] == "not-committed", (out, err)
+    assert _bytes(host) == original and _route(host)
     _evolve("apply", host, record, *opts, "--accept")
     assert not _route(host)
     _evolve("rollback", host, record, "--accept")
@@ -788,7 +806,7 @@ def test_preference_ttl_cannot_be_rolled_back_into_active_resolution(
 
 
 def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
-    tmp_path, baseline, personal_skill
+    tmp_path, baseline, personal_skill, monkeypatch
 ):
     source, _ = personal_skill
     _, _, profile = baseline
@@ -812,11 +830,28 @@ def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
     _json("personal", "init", "--dest", init, "--name", "new-flow", *initial)
     assert _evolve("validate", host, create, *create_opts)["changed"]
     assert not host.parent.exists()
+    skill = host / "new-flow" / "SKILL.md"
+    sidecar = skill.parent / "agents" / "openai.yaml"
+    manifest = skill.with_name(".hoa-skill-manifest.json")
+    replace = Path.replace
+
+    def interrupt_manifest(path, target):
+        if target == manifest:
+            assert skill.is_file() and sidecar.is_file()
+            raise KeyboardInterrupt("interrupted after creating tracked files")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", interrupt_manifest)
+        rc, out, err = _try_evolve(
+            "apply", host, create, *create_opts, "--accept", "--json"
+        )
+    assert rc == 130 and json.loads(out)["status"] == "not-committed", (out, err)
+    assert not skill.parent.exists() and not (host / "release-notes").exists()
     applied = _evolve("apply", host, create, *create_opts, "--accept")
     assert "Read ../release-notes/SKILL.md" in applied["diff"]
     cases = applied["replay"]["cases"]
     assert any(not c["baseline_match"] and c["candidate_match"] for c in cases)
-    skill = host / "new-flow" / "SKILL.md"
     created = skill.read_bytes()
     assert markdown.encode() in created
     initialized = (init / "new-flow" / "SKILL.md").read_bytes()
@@ -850,7 +885,6 @@ def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
     _evolve("rollback", host, create, "--accept")
     assert not skill.exists()
     assert not _route(host)
-    manifest = skill.with_name(".hoa-skill-manifest.json")
     rollbacks = json.loads(manifest.read_bytes())["rollbacks"]
     _evolve("apply", host, create, *create_opts, "--accept")
     assert (

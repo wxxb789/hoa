@@ -1,5 +1,6 @@
 """Protect present and historical package references when rolling back composition."""
 
+from os.path import abspath
 from pathlib import Path
 from typing import Any
 
@@ -22,13 +23,16 @@ def check_rollback_sibling_references(
 ) -> None:
     root = skill_dir.parent
     retiring = {path.name for path in sibling_dirs} | {skill_dir.name}
+    lexical_dirs = {Path(abspath(root / name)) for name in retiring - {skill_dir.name}}
+
+    def targets_sibling(path: Path) -> bool:
+        lexical, physical = Path(abspath(path)), path.resolve()
+        return any(lexical.is_relative_to(item) for item in lexical_dirs) or any(
+            physical.is_relative_to(item) for item in sibling_dirs
+        )
 
     def needs_sibling(target: str, parents: set[Path]) -> bool:
-        for parent in parents:
-            resolved = (parent / target).resolve()
-            if any(resolved.is_relative_to(directory) for directory in sibling_dirs):
-                return True
-        return False
+        return any(targets_sibling(parent / target) for parent in parents)
 
     inspection = inspect_root(root)
     if inspection.get("scan_errors"):
@@ -41,8 +45,7 @@ def check_rollback_sibling_references(
         if source.relative_to(root).parts[0] in retiring:
             continue
         for key in ("lexical", "physical"):
-            resolved = Path(reference[key]).resolve()
-            if any(resolved.is_relative_to(directory) for directory in sibling_dirs):
+            if targets_sibling(Path(reference[key])):
                 raise PersonalError(
                     f"{source}: still needs snapshot sibling {reference['target']!r}"
                 )
@@ -56,7 +59,7 @@ def check_rollback_sibling_references(
     for directory in sorted(directories):
         if directory.relative_to(root).parts[0] in retiring and directory != skill_dir:
             continue
-        parents = {directory.parent.resolve(), directory.resolve().parent}
+        parents = {directory.parent, directory.resolve().parent}
         if directory == skill_dir:
             snapshots = kept_snapshots
         elif manifest_path(directory).is_file():

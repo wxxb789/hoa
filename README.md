@@ -180,6 +180,13 @@ User and managed blocks live between `<!-- hoa:block:begin <id> owner=... sha256
 and are tracked in `.hoa-skill-manifest.json`. Updates preserve user-owned text and require
 `--adopt` to overwrite edited managed content. Rollback restores tracked files byte-for-byte and
 removes unchanged sibling packages installed by the reverted update.
+Personal writes coordinate through a skills-root lock; editors that do not use that lock are not
+serialized. A write failure reports `not-committed` or `needs-manual-recovery`; in the latter case,
+keep the reported recovery directory and inspect it before retrying. `committed-with-cleanup-failure`
+means the write took effect and only cleanup failed. Successful no-op writes report `unchanged`
+in the JSON `status` field. An interrupt during post-commit cleanup exits with code 130 and
+reports the committed cleanup failure. This recovery covers errors and interrupts while the CLI
+is running, not abrupt process termination or power loss.
 
 From a checkout, `hoa personal discover --source skills --dest "$skills_root" --enable ghc-search`
 opts in to that skill's discovery on an isolated copy. The seven strictly explicit-only workflows

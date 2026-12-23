@@ -30,7 +30,7 @@ AUXILIARY_NAMES = ("scripts", "assets", "references", "tests", "agents")
 
 from hoa_cli import personal as P  # noqa: E402
 from hoa_cli.cli import main as hoa_main  # noqa: E402
-from hoa_cli.personal import skillfile  # noqa: E402
+from hoa_cli.personal import mutation, skillfile  # noqa: E402
 
 
 def _run_cli(*args: object) -> tuple[int, str, str]:
@@ -479,7 +479,8 @@ def test_personal_update_preserves_user_edits_and_is_idempotent(tmp_path: Path) 
     assert b"\n" not in stable_bytes.replace(b"\r\n", b"")
     stable_manifest = manifest_path.read_bytes()
 
-    assert _personal_json(host, "update", "--apply")["changed"] is False
+    unchanged = _personal_json(host, "update", "--apply")
+    assert unchanged["changed"] is False and unchanged["status"] == "unchanged"
     assert skill_md.read_bytes() == stable_bytes
     assert manifest_path.read_bytes() == stable_manifest
     assert len(json.loads(stable_manifest)["snapshots"]) == 1
@@ -583,8 +584,10 @@ def test_changes_reject_invalid_current_managed_block_record(
 
     if command == "commit":
         with pytest.raises(P.PersonalError, match=re.escape(finding)):
-            skillfile.commit_skill_change(
-                skill_dir, invalid_manifest, valid_manifest, "update", skill_text=original, newline="\n",
+            mutation.run_personal_write(
+                host, "update", lambda operation: mutation.plan_skill_change(
+                    operation, skill_dir, invalid_manifest, valid_manifest, "update", skill_text=original,
+                ),
             )
     else:
         args = ("--file", FIXTURE, "--adopt") if command == "apply" else ()
@@ -608,8 +611,10 @@ def test_commit_rejects_invalid_updated_block_owner_without_writes(tmp_path: Pat
     before = _tree_hash(host)
 
     with pytest.raises(P.PersonalError, match=r"blocks\.preferences\.owner"):
-        skillfile.commit_skill_change(
-            skill_dir, manifest, updated, "proposal", skill_text=edited, newline="\n",
+        mutation.run_personal_write(
+            host, "proposal", lambda operation: mutation.plan_skill_change(
+                operation, skill_dir, manifest, updated, "proposal", skill_text=edited,
+            ),
         )
 
     assert _tree_hash(host) == before
@@ -815,11 +820,15 @@ def test_manifest_write_failure_leaves_files_and_snapshots_intact(
         _personal_json(host, "update", *update_args)
         args = ("--snapshot", "snap-0001")
 
-    def fail_manifest(*_args, **_kwargs) -> None:
-        raise OSError("simulated manifest write failure")
+    replace = Path.replace
+
+    def fail_manifest(path: Path, target: Path) -> Path:
+        if target == _manifest(host):
+            raise OSError("simulated manifest write failure")
+        return replace(path, target)
 
     before = _tree_hash(host)
-    monkeypatch.setattr(skillfile, "save_manifest", fail_manifest)
+    monkeypatch.setattr(Path, "replace", fail_manifest)
     code, _, err = _personal(host, command, *args)
     assert code != 0 and "simulated manifest write failure" in err
     assert _tree_hash(host) == before
@@ -2067,482 +2076,6 @@ def test_rollback_succeeds_under_transient_rename_lock(
     assert not list(host.glob(".hoa-rollback-*"))
 
 
-def test_rollback_preserves_staging_backup_when_restore_rename_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-
-    real_rename = skillfile.rename_with_retry
-    moved_once = False
-
-    def fail_save(*args: object, **kwargs: object) -> None:
-        raise OSError("disk full")
-
-    def fail_restore_rename(src: Path, dst: Path, **kwargs: object) -> None:
-        nonlocal moved_once
-        if not moved_once:
-            moved_once = True
-            real_rename(src, dst, **kwargs)
-            return
-        raise PermissionError("locked during restore")
-
-    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
-    monkeypatch.setattr(skillfile, "rename_with_retry", fail_restore_rename)
-    with pytest.raises(OSError, match="disk full") as exc_info:
-        P.rollback_skill(name="my-flow", dest=host)
-    preserved = list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
-    assert len(preserved) == 1
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any(".hoa-rollback-" in note and "beta-cap" in note for note in notes)
-
-
-def test_rollback_preserves_current_files_on_secondary_file_restore_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, host = _init_host(tmp_path, "alpha-cap")
-    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
-    skill_md = host / "my-flow" / "SKILL.md"
-    pre_rollback_bytes = skill_md.read_bytes()
-    pre_rollback_manifest = _manifest(host).read_bytes()
-
-    real_atomic_write = skillfile.atomic_write_bytes
-    save_failed = False
-
-    def fail_save(*args: object, **kwargs: object) -> None:
-        nonlocal save_failed
-        save_failed = True
-        raise KeyboardInterrupt("interrupted during manifest save")
-
-    def fail_recovery_write(path: Path, data: bytes, **kwargs: object) -> None:
-        if save_failed and path == skill_md:
-            raise PermissionError("locked during file restore")
-        real_atomic_write(path, data, **kwargs)
-
-    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
-    monkeypatch.setattr(skillfile, "atomic_write_bytes", fail_recovery_write)
-    with pytest.raises(KeyboardInterrupt, match="interrupted during manifest save") as exc_info:
-        P.rollback_skill(name="my-flow", dest=host)
-    preserved_skill = list(host.glob(".hoa-rollback-*/.current/SKILL.md"))
-    preserved_manifest = list(
-        host.glob(f".hoa-rollback-*/.current/{skillfile.MANIFEST_NAME}")
-    )
-    assert len(preserved_skill) == 1 and preserved_skill[0].read_bytes() == pre_rollback_bytes
-    assert len(preserved_manifest) == 1 and preserved_manifest[0].read_bytes() == pre_rollback_manifest
-    assert _manifest(host).read_bytes() == pre_rollback_manifest
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any(".hoa-rollback-" in note and "files (SKILL.md):" in note for note in notes)
-
-
-def test_rollback_recovers_cleanly_on_keyboard_interrupt_after_sibling_rename(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-    before_hash = _tree_hash(host)
-
-    def interrupt_save(*args: object, **kwargs: object) -> None:
-        raise KeyboardInterrupt("ctrl-c")
-
-    monkeypatch.setattr(skillfile, "save_manifest", interrupt_save)
-    with pytest.raises(KeyboardInterrupt, match="ctrl-c"):
-        P.rollback_skill(name="my-flow", dest=host)
-    assert _tree_hash(host) == before_hash
-    assert not list(host.glob(".hoa-rollback-*"))
-
-
-def test_rollback_preserves_backup_when_sibling_path_recreated_during_restore(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-
-    def recreate_sibling_and_fail(*args: object, **kwargs: object) -> None:
-        (host / "beta-cap").mkdir(exist_ok=True)
-        (host / "beta-cap" / "collision.txt").write_text("concurrent", encoding="utf-8")
-        raise OSError("manifest write failed")
-
-    monkeypatch.setattr(skillfile, "save_manifest", recreate_sibling_and_fail)
-    with pytest.raises(OSError, match="manifest write failed") as exc_info:
-        P.rollback_skill(name="my-flow", dest=host)
-    preserved = list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
-    assert len(preserved) == 1
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any("target path already exists during restore" in note for note in notes)
-
-
-def test_commit_persists_precommit_manifest_backup_on_recovery_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, host = _init_host(tmp_path, "alpha-cap")
-    precommit_manifest = _manifest(host).read_bytes()
-    real_save = skillfile.save_manifest
-    real_atomic_write = skillfile.atomic_write_bytes
-    interrupted = False
-
-    def save_then_interrupt(skill_dir: Path, manifest: dict[str, object]) -> None:
-        nonlocal interrupted
-        real_save(skill_dir, manifest)
-        interrupted = True
-        raise KeyboardInterrupt("interrupted right after manifest replace")
-
-    def locked_manifest_restore(path: Path, data: bytes, **kwargs: object) -> None:
-        if interrupted and path.name == skillfile.MANIFEST_NAME:
-            raise PermissionError("manifest locked during recovery")
-        real_atomic_write(path, data, **kwargs)
-
-    monkeypatch.setattr(skillfile, "save_manifest", save_then_interrupt)
-    monkeypatch.setattr(skillfile, "atomic_write_bytes", locked_manifest_restore)
-    with pytest.raises(KeyboardInterrupt, match="interrupted right after manifest replace") as exc_info:
-        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    backups = list((host / "my-flow" / ".hoa-snapshots").glob(f"*/{skillfile.MANIFEST_NAME}.precommit"))
-    assert len(backups) == 1 and backups[0].read_bytes() == precommit_manifest
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any("commit recovery incomplete" in note and "manifest:" in note for note in notes)
-
-
-def test_rollback_reports_cleanup_warning_instead_of_failing_after_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, host = _init_host(tmp_path, "alpha-cap")
-    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
-    real_rmtree = skillfile.shutil.rmtree
-
-    def fail_retired_rmtree(path: object, *args: object, **kwargs: object) -> None:
-        if ".hoa-snapshots" in str(path) or ".hoa-rollback-" in str(path):
-            raise PermissionError("locked retired snapshot")
-        real_rmtree(path, *args, **kwargs)
-
-    monkeypatch.setattr(skillfile.shutil, "rmtree", fail_retired_rmtree)
-    result = P.rollback_skill(name="my-flow", dest=host)
-    assert result["restored"]
-    assert result.get("cleanup_warnings") and any(
-        "locked retired snapshot" in w for w in result["cleanup_warnings"]
-    )
-    assert any(".hoa-rollback-" in w for w in result["cleanup_warnings"])
-    assert any(".hoa-snapshots" in w for w in result["cleanup_warnings"])
-
-
-def test_nested_override_marks_skill_managed_and_commit_snapshot_cleanup_note(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, host = _init_host(tmp_path, "alpha-cap")
-    # 1) Targeting a nested file (agents/openai.yaml) via `overrides` must classify the
-    # skill as HOA-managed so metadata/description validation cannot be bypassed.
-    standalone = host / "nested-target"
-    (standalone / "agents").mkdir(parents=True)
-    (standalone / "SKILL.md").write_text(
-        '---\nname: nested-target\ndescription: "Missing metadata."\n---\n\n# nested-target\n',
-        encoding="utf-8",
-    )
-    findings = P.check_skills_root(
-        host,
-        overrides={standalone / "agents" / "openai.yaml": "policy:\n  allow_implicit_invocation: false\n"},
-    )
-    assert any("metadata must be a YAML mapping" in f for f in findings)
-    shutil.rmtree(standalone)
-
-    # 2) If commit recovery succeeds but removing the unused snapshot directory hits a lock,
-    # the exception note must report the leftover snapshot directory path.
-    real_rmtree = skillfile.shutil.rmtree
-
-    def fail_save(*args: object, **kwargs: object) -> None:
-        raise OSError("manifest write failed")
-
-    def locked_snapshot_rmtree(path: object, *args: object, **kwargs: object) -> None:
-        if ".hoa-snapshots" in str(path):
-            raise PermissionError("snapshot locked")
-        real_rmtree(path, *args, **kwargs)
-
-    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
-    monkeypatch.setattr(skillfile.shutil, "rmtree", locked_snapshot_rmtree)
-    with pytest.raises(OSError, match="manifest write failed") as exc_info:
-        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any("failed to remove temporary snapshot" in n and "snapshot locked" in n for n in notes)
-
-
-def test_commit_snapshot_prep_interrupt_cleans_up_without_rewriting_live_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, host = _init_host(tmp_path, "alpha-cap")
-    before_hash = _tree_hash(host)
-    real_mkdir = Path.mkdir
-    write_calls = 0
-
-    def interrupt_after_snapshot_mkdir(
-        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
-    ) -> None:
-        real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
-        if self.parent.name == ".hoa-snapshots":
-            raise KeyboardInterrupt("interrupted right after snapshot_dir.mkdir")
-
-    def forbid_atomic_write(*args: object, **kwargs: object) -> None:
-        nonlocal write_calls
-        write_calls += 1
-        raise AssertionError("live files must not be rewritten when snapshot prep fails")
-
-    monkeypatch.setattr(Path, "mkdir", interrupt_after_snapshot_mkdir)
-    monkeypatch.setattr(skillfile, "atomic_write_bytes", forbid_atomic_write)
-    with pytest.raises(KeyboardInterrupt, match="interrupted right after snapshot_dir.mkdir"):
-        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    assert write_calls == 0
-    assert _tree_hash(host) == before_hash
-
-    # If removing that empty snapshot directory encounters PermissionError, keep KeyboardInterrupt
-    # primary and attach a note identifying the leftover snapshot directory that could block retries.
-    real_rmdir = Path.rmdir
-
-    def locked_snapshot_rmdir(self: Path) -> None:
-        if self.parent.name == ".hoa-snapshots":
-            raise PermissionError("snapshot dir locked on rmdir")
-        real_rmdir(self)
-
-    monkeypatch.setattr(Path, "rmdir", locked_snapshot_rmdir)
-    with pytest.raises(
-        KeyboardInterrupt, match="interrupted right after snapshot_dir.mkdir"
-    ) as exc_info_lock:
-        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    notes_lock = getattr(exc_info_lock.value, "__notes__", [])
-    assert any(
-        "snap-0001" in n and "snapshot dir locked on rmdir" in n for n in notes_lock
-    )
-    monkeypatch.setattr(Path, "rmdir", real_rmdir)
-    shutil.rmtree(host / "my-flow" / ".hoa-snapshots")
-
-    # If an external process created a populated snapshot dir and mkdir fails with a non-FileExistsError
-    # (e.g. PermissionError), recovery must NOT recursively delete the unowned directory.
-    ext_snap = host / "my-flow" / ".hoa-snapshots" / "snap-0001"
-
-    def race_external_and_deny(
-        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
-    ) -> None:
-        if self.parent.name == ".hoa-snapshots":
-            real_mkdir(self, mode=mode, parents=True, exist_ok=True)
-            (self / "external.txt").write_text("do-not-delete", encoding="utf-8")
-            raise PermissionError("access denied on external snapshot")
-        real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
-
-    monkeypatch.setattr(Path, "mkdir", race_external_and_deny)
-    with pytest.raises(PermissionError, match="access denied on external snapshot"):
-        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    assert (ext_snap / "external.txt").read_text(encoding="utf-8") == "do-not-delete"
-
-
-def test_rollback_first_sibling_rename_failure_does_not_rewrite_live_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-    before_hash = _tree_hash(host)
-    write_calls = 0
-
-    def always_locked(src: Path, dst: Path, **kwargs: object) -> None:
-        raise PermissionError(13, "Access is denied (WinError 5)")
-
-    def forbid_atomic_write(*args: object, **kwargs: object) -> None:
-        nonlocal write_calls
-        write_calls += 1
-        raise AssertionError("live files/manifest must not be rewritten when first rename fails")
-
-    monkeypatch.setattr(skillfile, "rename_with_retry", always_locked)
-    monkeypatch.setattr(skillfile, "atomic_write_bytes", forbid_atomic_write)
-    with pytest.raises(PermissionError, match="WinError 5"):
-        P.rollback_skill(name="my-flow", dest=host)
-    assert write_calls == 0
-    assert _tree_hash(host) == before_hash
-    assert not list(host.glob(".hoa-rollback-*"))
-
-
-def test_promote_rejects_concurrently_created_target_without_deleting_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from hoa_cli.personal import compose
-
-    # 1) External installer creates a target concurrently after staging recorded it as absent:
-    # public P.init_skill must reject promotion without deleting the concurrent user directory.
-    source = _source(tmp_path, "alpha-cap", "beta-cap")
-    host1 = tmp_path / "host-appeared"
-    host1.mkdir()
-    real_exists = compose.path_entry_exists
-    created_concurrent = False
-
-    def race_create_alpha(path: Path) -> bool:
-        nonlocal created_concurrent
-        if not created_concurrent and path == host1 / "alpha-cap":
-            created_concurrent = True
-            path.mkdir(parents=True, exist_ok=True)
-            (path / "user-data.txt").write_text("keep-me", encoding="utf-8")
-        return real_exists(path)
-
-    monkeypatch.setattr(compose, "path_entry_exists", race_create_alpha)
-    with pytest.raises(P.PersonalError, match="appeared concurrently before promotion"):
-        P.init_skill(
-            name="my-flow",
-            dest=host1,
-            source=source,
-            capabilities=["alpha-cap"],
-            triggers=["ship release"],
-        )
-    assert (host1 / "alpha-cap" / "user-data.txt").read_text(encoding="utf-8") == "keep-me"
-    monkeypatch.undo()
-
-    # 2) Disappearing expected target during public P.discover_skills must fail closed
-    # instead of silently recreating the removed target.
-    host2 = tmp_path / "host-disappeared"
-    _write_skill(source / "skills", "engineering", "gamma-cap", hidden=True)
-    P.init_skill(
-        name="my-flow",
-        dest=host2,
-        source=source,
-        capabilities=["alpha-cap"],
-        triggers=["ship release"],
-    )
-    shutil.copytree(source / "skills" / "engineering" / "gamma-cap", host2 / "gamma-cap")
-    real_rename = compose.rename_with_retry
-    removed_gamma = False
-
-    def race_remove_gamma(src: Path, dst: Path, **kwargs: object) -> None:
-        nonlocal removed_gamma
-        if not removed_gamma and src == host2 / "gamma-cap":
-            removed_gamma = True
-            shutil.rmtree(src)
-        real_rename(src, dst, **kwargs)
-
-    monkeypatch.setattr(compose, "rename_with_retry", race_remove_gamma)
-    with pytest.raises(P.PersonalError, match="disappeared concurrently before promotion"):
-        P.discover_skills(dest=host2, source=source, enable=["gamma-cap"])
-    assert not (host2 / "gamma-cap").exists()
-    monkeypatch.undo()
-
-    # 3) Multi-package public P.discover_skills recovery must preserve a concurrently modified
-    # published package in .quarantine AND keep the staging directory intact after the public call fails.
-    host3 = tmp_path / "host-quarantine"
-    _write_skill(source / "skills", "engineering", "delta-cap", hidden=True)
-    P.init_skill(
-        name="my-flow",
-        dest=host3,
-        source=source,
-        capabilities=["alpha-cap"],
-        triggers=["ship release"],
-    )
-    shutil.copytree(source / "skills" / "engineering" / "gamma-cap", host3 / "gamma-cap")
-    mutated_delta = False
-
-    def mutate_delta_and_remove_gamma(src: Path, dst: Path, **kwargs: object) -> None:
-        nonlocal mutated_delta
-        if src == host3 / "gamma-cap":
-            shutil.rmtree(src)
-        real_rename(src, dst, **kwargs)
-        if not mutated_delta and dst == host3 / "delta-cap":
-            mutated_delta = True
-            (dst / "user-edit.txt").write_text("keep-user-edit", encoding="utf-8")
-
-    monkeypatch.setattr(compose, "rename_with_retry", mutate_delta_and_remove_gamma)
-    with pytest.raises(P.PersonalError, match="disappeared concurrently") as exc_info:
-        P.discover_skills(dest=host3, source=source, enable=["delta-cap", "gamma-cap"])
-    quarantined = list(host3.glob(".hoa-discover-*/.quarantine/delta-cap/user-edit.txt"))
-    assert len(quarantined) == 1
-    assert quarantined[0].read_text(encoding="utf-8") == "keep-user-edit"
-    assert any(".quarantine" in n for n in getattr(exc_info.value, "__notes__", []))
-
-
-def test_rollback_aborts_and_restores_sibling_modified_concurrently_before_rename(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-    manifest_before = _manifest(host).read_bytes()
-    real_rename = skillfile.rename_with_retry
-    injected = False
-
-    def mutate_then_rename(src: Path, dst: Path, **kwargs: object) -> None:
-        nonlocal injected
-        if not injected and src == host / "beta-cap":
-            injected = True
-            (src / "concurrent.txt").write_text("do-not-lose", encoding="utf-8")
-        real_rename(src, dst, **kwargs)
-
-    monkeypatch.setattr(skillfile, "rename_with_retry", mutate_then_rename)
-    with pytest.raises(P.PersonalError, match="snapshot sibling digest mismatch"):
-        P.rollback_skill(name="my-flow", dest=host)
-    assert (host / "beta-cap" / "concurrent.txt").read_text(encoding="utf-8") == "do-not-lose"
-    assert _manifest(host).read_bytes() == manifest_before
-    assert not list(host.glob(".hoa-rollback-*"))
-
-
-def test_commit_recovery_quarantines_concurrently_modified_sibling(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-
-    def mutate_beta_and_fail_save(*args: object, **kwargs: object) -> None:
-        (host / "beta-cap" / "user-edit.txt").write_text("keep-me", encoding="utf-8")
-        raise OSError("manifest write failed")
-
-    monkeypatch.setattr(skillfile, "save_manifest", mutate_beta_and_fail_save)
-    with pytest.raises(OSError, match="manifest write failed") as exc_info:
-        P.update_skill(name="my-flow", dest=host, add_capabilities=["beta-cap"], source=source, apply=True)
-    quarantined = list((host / "my-flow" / ".hoa-snapshots").glob("*/.quarantine/beta-cap/user-edit.txt"))
-    assert len(quarantined) == 1 and quarantined[0].read_text(encoding="utf-8") == "keep-me"
-    assert any(".quarantine" in n for n in getattr(exc_info.value, "__notes__", []))
-
-
-def test_path_entry_exists_propagates_permission_error_and_post_commit_oserror_warns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from hoa_cli.io import path_entry_exists
-
-    assert path_entry_exists(tmp_path / "does-not-exist") is False
-    probe = tmp_path / "locked"
-    probe.mkdir()
-
-    def deny_lstat(path: object) -> object:
-        if Path(path) == probe:
-            raise PermissionError("access denied on lstat")
-        return real_lstat(path)
-
-    import os
-
-    real_lstat = os.lstat
-    monkeypatch.setattr(os, "lstat", deny_lstat)
-    with pytest.raises(PermissionError, match="access denied on lstat"):
-        path_entry_exists(probe)
-    monkeypatch.undo()
-
-    # Post-commit rollback sibling verification encountering OSError must warn & preserve staging
-    # rather than failing an already-committed rollback (inject via Path.open after manifest commit).
-    source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-    manifest_file = _manifest(host)
-    pre_rollback_manifest = manifest_file.read_bytes()
-    real_open = Path.open
-
-    def fail_post_commit_staged_open(self: Path, *args: object, **kwargs: object) -> object:
-        if (
-            any(part.startswith(".hoa-rollback-") for part in self.parts)
-            and "beta-cap" in self.parts
-            and manifest_file.read_bytes() != pre_rollback_manifest
-        ):
-            raise PermissionError("transient lock during post-commit verify")
-        return real_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", fail_post_commit_staged_open)
-    result = P.rollback_skill(name="my-flow", dest=host)
-    assert result["ok"] is True and result["removed_siblings"] == ["beta-cap"]
-    assert result.get("cleanup_warnings") and any(
-        "unable to verify staged sibling before cleanup" in w for w in result["cleanup_warnings"]
-    )
-    assert list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
-
-
 def test_iterative_scc_handles_deep_third_party_chain_and_deep_mixed_cycle(
     tmp_path: Path,
 ) -> None:
@@ -2585,120 +2118,6 @@ def test_iterative_scc_handles_deep_third_party_chain_and_deep_mixed_cycle(
     )
 
 
-def test_commit_first_file_lock_cleans_snapshot_so_retry_succeeds_after_unlock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, host = _init_host(tmp_path, "alpha-cap")
-    skill_md = host / "my-flow" / "SKILL.md"
-    before_bytes = skill_md.read_bytes()
-    before_manifest = _manifest(host).read_bytes()
-    real_atomic_write = skillfile.atomic_write_bytes
-    locked = True
-
-    def locked_skill_write(path: Path, data: bytes, **kwargs: object) -> None:
-        if locked and path == skill_md:
-            raise PermissionError(13, "Access is denied (WinError 5)")
-        real_atomic_write(path, data, **kwargs)
-
-    monkeypatch.setattr(skillfile, "atomic_write_bytes", locked_skill_write)
-    with pytest.raises(PermissionError, match="WinError 5"):
-        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    assert skill_md.read_bytes() == before_bytes
-    assert _manifest(host).read_bytes() == before_manifest
-    assert not list((host / "my-flow" / ".hoa-snapshots").glob("*"))
-
-    # Once the transient lock clears, retrying the exact same update must succeed cleanly
-    # rather than failing with "snapshot already exists".
-    locked = False
-    result = P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    assert result["applied"] is True
-
-    # Symmetric rollback case: first-file lock during rollback must not leave `.hoa-rollback-*`
-    # behind when the file was never altered, and retrying after unlock must succeed cleanly.
-    before_rb_bytes = skill_md.read_bytes()
-    before_rb_manifest = _manifest(host).read_bytes()
-    locked = True
-    with pytest.raises(PermissionError, match="WinError 5"):
-        P.rollback_skill(name="my-flow", dest=host)
-    assert skill_md.read_bytes() == before_rb_bytes
-    assert _manifest(host).read_bytes() == before_rb_manifest
-    assert not list(host.glob(".hoa-rollback-*"))
-
-    locked = False
-    rb_result = P.rollback_skill(name="my-flow", dest=host)
-    assert rb_result["ok"] is True
-    assert not list(host.glob(".hoa-rollback-*"))
-
-    # If rollback recovery succeeds after a lock but removing `.hoa-rollback-*` itself hits a lock,
-    # the original exception must be preserved with a note naming the leftover staging directory.
-    P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    real_rmtree = skillfile.shutil.rmtree
-
-    def locked_rollback_cleanup(path: object, *args: object, **kwargs: object) -> None:
-        if ".hoa-rollback-" in str(path):
-            raise PermissionError("staging backup locked")
-        real_rmtree(path, *args, **kwargs)
-
-    locked = True
-    monkeypatch.setattr(skillfile.shutil, "rmtree", locked_rollback_cleanup)
-    with pytest.raises(PermissionError, match="WinError 5") as exc_info:
-        P.rollback_skill(name="my-flow", dest=host)
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any(".hoa-rollback-" in n and "staging backup locked" in n for n in notes)
-    assert list(host.glob(".hoa-rollback-*"))
-
-
-def test_partial_file_recovery_restores_remaining_files_when_first_file_locked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Multi-file commit recovery: when both SKILL.md and agents/openai.yaml change and
-    # manifest save fails, a lock on restoring SKILL.md must still restore agents/openai.yaml.
-    _, host = _init_host(tmp_path, "alpha-cap")
-    skill_dir = host / "my-flow"
-    skill_md = skill_dir / "SKILL.md"
-    sidecar = skill_dir / "agents" / "openai.yaml"
-    orig_skill = skill_md.read_bytes()
-    orig_sidecar = sidecar.read_bytes()
-    import copy
-
-    manifest = skillfile.load_manifest(skill_dir)
-    updated = copy.deepcopy(manifest)
-    real_atomic_write = skillfile.atomic_write_bytes
-    save_failed = False
-
-    def fail_save(*args: object, **kwargs: object) -> None:
-        nonlocal save_failed
-        save_failed = True
-        raise OSError("manifest write failed")
-
-    def lock_skill_on_recovery(path: Path, data: bytes, **kwargs: object) -> None:
-        if save_failed and path == skill_md:
-            raise PermissionError("SKILL.md locked on restore")
-        real_atomic_write(path, data, **kwargs)
-
-    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
-    monkeypatch.setattr(skillfile, "atomic_write_bytes", lock_skill_on_recovery)
-    with pytest.raises(OSError, match="manifest write failed") as exc_info:
-        skillfile.commit_skill_change(
-            skill_dir,
-            manifest,
-            updated,
-            "evolution",
-            evolution_files={
-                "SKILL.md": orig_skill + b"\n# mutated\n",
-                "agents/openai.yaml": orig_sidecar + b"# mutated\n",
-            },
-            expected_files={
-                "SKILL.md": orig_skill,
-                "agents/openai.yaml": orig_sidecar,
-            },
-        )
-    assert sidecar.read_bytes() == orig_sidecar
-    assert skill_md.read_bytes() != orig_skill
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any("files (SKILL.md):" in n and "SKILL.md locked on restore" in n for n in notes)
-
-
 def test_hoa_reachable_third_party_cycle_is_detected(tmp_path: Path) -> None:
     # hoa-managed (alpha-cap) -> tp-a -> tp-b -> tp-a:
     # The cycle itself contains only third-party nodes, but is reachable from HOA, so
@@ -2728,211 +2147,6 @@ def test_hoa_reachable_third_party_cycle_is_detected(tmp_path: Path) -> None:
     findings = P.check_skills_root(host)
     assert any("reference cycle:" in f and "tp-a" in f and "tp-b" in f for f in findings)
     assert not any("tp-u" in f or "tp-v" in f for f in findings)
-
-
-def test_rollback_post_commit_verification_interrupt_attaches_note_and_preserves_staging(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, host = _init_host(tmp_path, "alpha-cap")
-    _write_skill(source / "skills", "engineering", "beta-cap")
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-    manifest_file = _manifest(host)
-    pre_rollback_manifest = manifest_file.read_bytes()
-    real_open = Path.open
-
-    def interrupt_post_commit_verify(self: Path, *args: object, **kwargs: object) -> object:
-        if (
-            any(part.startswith(".hoa-rollback-") for part in self.parts)
-            and "beta-cap" in self.parts
-            and manifest_file.read_bytes() != pre_rollback_manifest
-        ):
-            raise KeyboardInterrupt("ctrl-c during post-rollback verify")
-        return real_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", interrupt_post_commit_verify)
-    with pytest.raises(KeyboardInterrupt, match="ctrl-c during post-rollback verify") as exc_info:
-        P.rollback_skill(name="my-flow", dest=host)
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any("rollback committed" in n and ".hoa-rollback-" in n for n in notes)
-    assert manifest_file.read_bytes() != pre_rollback_manifest
-    assert list(host.glob(".hoa-rollback-*/beta-cap/SKILL.md"))
-
-    # Interrupt during post-rollback rmtree cleanup must also attach a committed-status note.
-    monkeypatch.undo()
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
-    real_rmtree = skillfile.shutil.rmtree
-
-    def interrupt_cleanup_rmtree(path: object, *args: object, **kwargs: object) -> None:
-        if ".hoa-rollback-" in str(path):
-            raise KeyboardInterrupt("ctrl-c during post-rollback rmtree")
-        real_rmtree(path, *args, **kwargs)
-
-    monkeypatch.setattr(skillfile.shutil, "rmtree", interrupt_cleanup_rmtree)
-    with pytest.raises(KeyboardInterrupt, match="ctrl-c during post-rollback rmtree") as exc_info2:
-        P.rollback_skill(name="my-flow", dest=host)
-    notes2 = getattr(exc_info2.value, "__notes__", [])
-    assert any("rollback committed" in n and ".hoa-rollback-" in n for n in notes2)
-
-
-def test_promotion_post_commit_backup_verify_interrupt_preserves_staging(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from hoa_cli.personal import compose
-
-    # 1) Existing hidden skill enabled via discover_skills: interrupt during `.previous`
-    # digest verification preserves staging and attaches committed-status note.
-    source = _source(tmp_path, "alpha-cap")
-    host = tmp_path / "host"
-    host.mkdir()
-    real_exists = compose.path_entry_exists
-
-    def interrupt_after_promote(path: Path) -> bool:
-        if path.parent.name == ".previous":
-            raise KeyboardInterrupt("ctrl-c during post-promotion verify")
-        return real_exists(path)
-
-    _write_skill(source / "skills", "engineering", "gamma-cap", hidden=True)
-    shutil.copytree(source / "skills" / "engineering" / "gamma-cap", host / "gamma-cap")
-    monkeypatch.setattr(compose, "path_entry_exists", interrupt_after_promote)
-    with pytest.raises(KeyboardInterrupt, match="ctrl-c during post-promotion verify") as exc_info:
-        P.discover_skills(dest=host, source=source, enable=["gamma-cap"])
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any("promotion committed" in n and ".hoa-discover-" in n for n in notes)
-    assert list(host.glob(".hoa-discover-*"))
-    monkeypatch.undo()
-
-    # 2) Purely new package promotion (empty `.previous`): interrupting post-promotion
-    # verification MUST still preserve staging (would fail without `recovery_state["committed"]`).
-    host_new = tmp_path / "host-new"
-    host_new.mkdir()
-    real_promote = compose._promote_packages
-
-    class InterruptOnSecondGet(dict):
-        def __init__(self) -> None:
-            super().__init__()
-            self._gets = 0
-
-        def get(self, key: object, default: object = None) -> object:
-            self._gets += 1
-            # First `.get()` happens during promotion loop; second happens during post-promotion
-            # verification after `recovery_state["committed"] = True` with `.previous` empty.
-            if self._gets > len(self):
-                raise KeyboardInterrupt("ctrl-c during post-promotion verify on empty .previous")
-            return super().get(key, default)
-
-    def promote_with_interrupting_digests(
-        dest: Path,
-        staged: dict[Path, Path],
-        staging: Path,
-        *,
-        expected_digests: dict[Path, str | None] | None = None,
-        recovery_state: dict[str, bool] | None = None,
-    ) -> list[str]:
-        wrapped = InterruptOnSecondGet()
-        if expected_digests:
-            wrapped.update(expected_digests)
-        return real_promote(
-            dest,
-            staged,
-            staging,
-            expected_digests=wrapped,
-            recovery_state=recovery_state,
-        )
-
-    monkeypatch.setattr(compose, "_promote_packages", promote_with_interrupting_digests)
-    with pytest.raises(
-        KeyboardInterrupt, match="ctrl-c during post-promotion verify on empty .previous"
-    ) as exc_info_new:
-        P.init_skill(
-            name="my-flow",
-            dest=host_new,
-            source=source,
-            capabilities=["alpha-cap"],
-            triggers=["ship release"],
-        )
-    notes_new = getattr(exc_info_new.value, "__notes__", [])
-    assert any("promotion committed" in n and ".hoa-init-" in n for n in notes_new)
-    assert (host_new / "alpha-cap" / "SKILL.md").is_file()
-    staging_dirs = list(host_new.glob(".hoa-init-*"))
-    assert len(staging_dirs) == 1
-    assert list((staging_dirs[0] / ".previous").iterdir()) == []
-
-
-def test_recovery_cleanup_interrupt_preserves_original_error_and_notes_leftover_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, host = _init_host(tmp_path, "alpha-cap")
-    before_skill = (host / "my-flow" / "SKILL.md").read_bytes()
-    before_manifest = _manifest(host).read_bytes()
-    real_rmtree = skillfile.shutil.rmtree
-
-    def fail_save(*args: object, **kwargs: object) -> None:
-        raise OSError("disk full")
-
-    def interrupt_snapshot_rmtree(path: object, *args: object, **kwargs: object) -> None:
-        if ".hoa-snapshots" in str(path):
-            raise KeyboardInterrupt("ctrl-c during recovery rmtree")
-        real_rmtree(path, *args, **kwargs)
-
-    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
-    monkeypatch.setattr(skillfile.shutil, "rmtree", interrupt_snapshot_rmtree)
-    with pytest.raises(OSError, match="disk full") as exc_info:
-        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host, name="my-flow")
-    assert (host / "my-flow" / "SKILL.md").read_bytes() == before_skill
-    assert _manifest(host).read_bytes() == before_manifest
-    notes = getattr(exc_info.value, "__notes__", [])
-    assert any(".hoa-snapshots" in n and "ctrl-c during recovery rmtree" in n for n in notes)
-
-    # Recovery-time staging inspection and empty-directory rmdir interrupts must also
-    # keep the original transaction exception primary with a diagnostic note.
-    monkeypatch.undo()
-    from hoa_cli.personal import compose
-
-    source = _source(tmp_path, "alpha-cap")
-    host2 = tmp_path / "host-inspect-interrupt"
-    host2.mkdir()
-    real_exists = compose.path_entry_exists
-
-    def interrupt_staging_inspect(path: Path) -> bool:
-        if path.name == ".previous":
-            raise KeyboardInterrupt("ctrl-c during staging inspect")
-        return real_exists(path)
-
-    monkeypatch.setattr(compose, "path_entry_exists", interrupt_staging_inspect)
-    monkeypatch.setattr(
-        compose,
-        "check_skills_root",
-        lambda *a, **kw: ["forced validation failure"],
-    )
-    with pytest.raises(P.PersonalError, match="forced validation failure") as exc_info2:
-        P.init_skill(
-            name="my-flow",
-            dest=host2,
-            source=source,
-            capabilities=["alpha-cap"],
-            triggers=["ship release"],
-        )
-    notes2 = getattr(exc_info2.value, "__notes__", [])
-    assert any(".hoa-init-" in n and "ctrl-c during staging inspect" in n for n in notes2)
-    assert list(host2.glob(".hoa-init-*"))
-    monkeypatch.undo()
-
-    # Interrupted rmdir of snapshot parent during commit recovery keeps primary OSError.
-    host3 = tmp_path / "host-rmdir-interrupt"
-    _, host3 = _init_host(tmp_path / "sub3", "alpha-cap")
-    real_rmdir = Path.rmdir
-
-    def interrupt_snapshot_parent_rmdir(self: Path) -> None:
-        if self.name == ".hoa-snapshots":
-            raise KeyboardInterrupt("ctrl-c during rmdir")
-        real_rmdir(self)
-
-    monkeypatch.setattr(skillfile, "save_manifest", fail_save)
-    monkeypatch.setattr(Path, "rmdir", interrupt_snapshot_parent_rmdir)
-    with pytest.raises(OSError, match="disk full") as exc_info3:
-        P.apply_proposal(json.loads(FIXTURE.read_bytes()), dest=host3, name="my-flow")
-    notes3 = getattr(exc_info3.value, "__notes__", [])
-    assert any(".hoa-snapshots" in n and "ctrl-c during rmdir" in n for n in notes3)
 
 
 def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
@@ -3054,12 +2268,15 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
             host_rb, "update", "--apply", "--add-capability", "beta-cap", "--source", source
         )
         assert (host_rb / "beta-cap" / "assets" / "ro-beta.txt").is_file()
+        replace = Path.replace
+
+        def fail_manifest(path: Path, target: Path) -> Path:
+            if target == _manifest(host_rb):
+                raise OSError("forced rollback manifest fail")
+            return replace(path, target)
+
         with monkeypatch.context() as mp:
-            mp.setattr(
-                skillfile,
-                "save_manifest",
-                lambda *a, **kw: (_ for _ in ()).throw(OSError("forced rollback manifest fail")),
-            )
+            mp.setattr(Path, "replace", fail_manifest)
             with pytest.raises(OSError, match="forced rollback manifest fail") as exc_rb:
                 P.rollback_skill(name="my-flow", dest=host_rb)
             assert not getattr(exc_rb.value, "__notes__", [])
@@ -3319,759 +2536,789 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
                     if p.is_file():
                         os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
 
+@pytest.mark.parametrize("as_json", [False, True])
+@pytest.mark.parametrize("unrestorable", [False, True])
+def test_rollback_recovers_observed_renames_independently(tmp_path, monkeypatch, as_json, unrestorable):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    for name in ("beta-cap", "gamma-cap"):
+        _write_skill(source / "skills", "engineering", name)
+    _personal_json(host, "update", "--apply", "--source", source, "--add-capability", "beta-cap,gamma-cap")
+    before = _tree_hash(host)
+    manifest = _manifest(host).read_bytes()
+    beta = host / "beta-cap"
+    gamma = host / "gamma-cap"
+    beta_bytes = (beta / "SKILL.md").read_bytes()
+    gamma_bytes = (gamma / "SKILL.md").read_bytes()
+    real_rename = Path.rename
 
-def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Verify cleanup exception notes propagate through init, discover, and rollback reporting boundaries."""
-    import errno
-    import stat
-    import hoa_cli.personal.compose as compose
-    import hoa_cli.personal.skillfile as skillfile
-    from hoa_cli.io import format_exception_with_notes, is_benign_cleanup_absence
+    def rename(path, target):
+        if target == gamma and unrestorable:
+            raise PermissionError("restore gamma denied")
+        moved = real_rename(path, target)
+        if path == gamma:
+            raise KeyboardInterrupt("interrupt after second rename")
+        return moved
 
-    # 1) Direct formatting behavior: ordinary error without notes stays clean; notes join verbatim.
-    plain_err = PermissionError(errno.EACCES, "plain unlink denied")
-    assert format_exception_with_notes(plain_err) == str(plain_err)
-    assert is_benign_cleanup_absence(plain_err) is False
-    plain_missing = FileNotFoundError(errno.ENOENT, "staging already gone")
-    assert is_benign_cleanup_absence(plain_missing) is True
-    blank_note_missing = FileNotFoundError(errno.ENOENT, "staging already gone")
-    blank_note_missing.add_note("   ")
-    assert is_benign_cleanup_absence(blank_note_missing) is True
-    noted_missing = FileNotFoundError(errno.ENOENT, "vanished on retry")
-    noted_missing.add_note("cleanup retry failed and could not restore read-only permissions on staged.txt: restore denied")
-    assert is_benign_cleanup_absence(noted_missing) is False
-    noted_err = PermissionError(errno.EACCES, "retry unlink denied")
-    noted_err.add_note("cleanup retry failed and could not restore read-only permissions on staged.txt: restore denied")
-    formatted = format_exception_with_notes(noted_err)
-    assert "retry unlink denied" in formatted
-    assert "could not restore read-only permissions" in formatted
-    assert "restore denied" in formatted
+    monkeypatch.setattr(Path, "rename", rename)
+    rc, out, err = _personal(host, "rollback", *(('--json',) if as_json else ()))
+    assert rc == 130
+    expected = "needs-manual-recovery" if unrestorable else "not-committed"
+    assert (beta / "SKILL.md").read_bytes() == beta_bytes
+    assert _manifest(host).read_bytes() == manifest
+    if as_json:
+        payload = json.loads(out)
+        assert payload["status"] == expected
+        assert payload["error"] == "interrupt after second rename"
+    else:
+        assert expected in err and "interrupt after second rename" in err
+    if unrestorable:
+        backup, = host.glob(".hoa-rollback-*")
+        if as_json:
+            assert Path(payload["recovery_path"]) == backup
+            assert any("restore gamma denied" in item for item in payload["recovery_errors"])
+        else:
+            assert str(backup) in err and "restore gamma denied" in err
+        assert not gamma.exists()
+        assert (backup / gamma.name / "SKILL.md").read_bytes() == gamma_bytes
+        assert (backup / ".current" / skillfile.MANIFEST_NAME).read_bytes() == manifest
+    else:
+        assert _tree_hash(host) == before
+        assert not list(host.glob(".hoa-rollback-*"))
 
-    source = _source(tmp_path, "alpha-cap", "beta-cap", "gamma-cap", hidden=("gamma-cap",))
-    cap_dirs = {
-        cap: next((source / "skills").glob(f"*/{cap}"))
-        for cap in ("alpha-cap", "beta-cap", "gamma-cap")
-    }
-    for cap, cap_dir in cap_dirs.items():
-        assets = cap_dir / "assets"
-        assets.mkdir(parents=True, exist_ok=True)
-        ro = assets / f"ro-{cap}.txt"
-        ro.write_text(f"{cap}-readonly\n", encoding="utf-8")
-        os.chmod(ro, stat.S_IREAD)
 
-    def _make_noted_cleanup_error(staging: Path, *, with_note: bool) -> PermissionError:
-        err = PermissionError(errno.EACCES, "unlink retry denied")
-        if with_note:
-            err.add_note(
-                f"cleanup retry failed and could not restore read-only permissions on "
-                f"{staging / 'held.txt'}: restore chmod blocked"
-            )
-        return err
+@pytest.mark.parametrize("as_json", [False, True])
+def test_committed_rollback_cleanup_failure_matches_manifest(tmp_path, monkeypatch, as_json):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    initial = (host / "my-flow" / "SKILL.md").read_bytes()
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--source", source, "--add-capability", "beta-cap")
+    snapshot, = json.loads(_manifest(host).read_bytes())["snapshots"]
+    retired = host / "my-flow" / ".hoa-snapshots" / snapshot["id"]
+    rmtree = shutil.rmtree
 
-    def _make_absence_error(staging: Path, *, with_note: bool) -> FileNotFoundError:
-        err = FileNotFoundError(errno.ENOENT, "vanished on retry")
-        if with_note:
-            err.add_note(
-                f"cleanup retry failed and could not restore read-only permissions on "
-                f"{staging / 'held.txt'}: restore chmod blocked"
-            )
-        return err
+    def fail_cleanup(path, *args, **kwargs):
+        if Path(path) == retired:
+            error = FileNotFoundError("retired snapshot cleanup failed")
+            error.add_note("cleanup detail must not be lost")
+            raise error
+        return rmtree(path, *args, **kwargs)
 
+    monkeypatch.setattr(shutil, "rmtree", fail_cleanup)
+    rc, out, err = _personal(host, "rollback", *(('--json',) if as_json else ()))
+    assert rc == 0
+    manifest = json.loads(_manifest(host).read_bytes())
+    assert manifest["base_refs"] == ["alpha-cap"] and manifest["snapshots"] == []
+    assert manifest["rollbacks"][-1]["snapshot_id"] == snapshot["id"]
+    assert (host / "my-flow" / "SKILL.md").read_bytes() == initial
+    assert not (host / "beta-cap").exists()
+    if as_json:
+        payload = json.loads(out)
+        assert payload["status"] == "committed-with-cleanup-failure"
+        assert any(str(retired) in item and "cleanup detail must not be lost" in item for item in payload["cleanup_warnings"])
+    else:
+        assert "committed-with-cleanup-failure" in err
+        assert str(retired) in err and "cleanup detail must not be lost" in err
+    assert retired.is_dir()
+
+
+@pytest.mark.parametrize("modified", [False, True])
+def test_interrupted_publish_never_removes_an_uncertain_live_package(tmp_path, monkeypatch, modified):
+    source = _source(tmp_path, "alpha-cap")
+    host = tmp_path / "host"
+    alpha = host / "alpha-cap"
+    real_rename = Path.rename
+
+    def rename(path, target):
+        if target != alpha:
+            return real_rename(path, target)
+        if modified:
+            real_rename(path, target)
+        else:
+            target.mkdir()
+        (target / "user-file").write_bytes(b"not owned by the operation")
+        raise KeyboardInterrupt("publish interrupted")
+
+    monkeypatch.setattr(Path, "rename", rename)
+    rc, out, err = _personal(host, "init", "--source", source, "--capability", "alpha-cap", "--json")
+    payload = json.loads(out)
+    assert rc == 130 and payload["error"] == "publish interrupted", err
+    assert payload["status"] == ("needs-manual-recovery" if modified else "not-committed")
+    assert (alpha / "user-file").read_bytes() == b"not owned by the operation"
+    assert not (host / "my-flow").exists()
+
+
+def test_rollback_refuses_historical_reference_with_distinct_lexical_and_physical_targets(tmp_path):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(host, "update", "--apply", "--source", source, "--add-capability", "beta-cap")
+    physical = tmp_path / "other-host"
+    P.init_skill(name="other-flow", dest=physical, source=source, capabilities=["beta-cap"], triggers=["ship release"])
+    foreign = physical / "beta-cap" / "SKILL.md"
+    foreign.write_bytes(foreign.read_bytes() + b"\nDifferent content at the physical target.\n")
+    lexical = host / "beta-cap" / "SKILL.md"
+    assert lexical.read_bytes() != foreign.read_bytes()
+    skill = physical / "other-flow" / "SKILL.md"
+    # The kept snapshot is the only referrer to beta from this entry.
+    P.update_skill(name="other-flow", dest=physical, apply=True, source=source, add_capabilities=["alpha-cap"])
+    P.update_skill(name="other-flow", dest=physical, apply=True, remove_capabilities=["beta-cap"])
+    assert b"../beta-cap/SKILL.md" not in skill.read_bytes()
+    alias = host / "other-flow"
+    if not _make_dir_link(physical / "other-flow", alias):
+        pytest.skip("directory links are unavailable on this host")
     try:
-        # 2) Post-commit warning paths across init, discover, and rollback:
-        #    both noted (unlink + restore failure) and ordinary no-note errors.
-        for with_note in (True, False):
-            suffix = "noted" if with_note else "plain"
-
-            # 2a) init_skill post-commit staging cleanup warning
-            host_init = tmp_path / f"host-init-warn-{suffix}"
-            with monkeypatch.context() as mp:
-                def fail_init_cleanup(path: Path, *, _wn: bool = with_note) -> None:
-                    raise _make_noted_cleanup_error(path, with_note=_wn)
-
-                mp.setattr(compose, "remove_tree_readonly_safe", fail_init_cleanup)
-                report_init = P.init_skill(
-                    name="my-flow",
-                    dest=host_init,
-                    capabilities=["alpha-cap"],
-                    triggers=["ship release"],
-                    source=source,
-                )
-            warnings = report_init.get("cleanup_warnings") or []
-            assert len(warnings) == 1
-            assert "unlink retry denied" in warnings[0]
-            if with_note:
-                assert "could not restore read-only permissions" in warnings[0]
-                assert "restore chmod blocked" in warnings[0]
-            else:
-                assert "could not restore read-only permissions" not in warnings[0]
-
-            # 2b) discover_skills post-commit staging cleanup warning
-            host_disc = tmp_path / f"host-disc-warn-{suffix}"
-            host_disc.mkdir()
-            with monkeypatch.context() as mp:
-                def fail_disc_cleanup(path: Path, *, _wn: bool = with_note) -> None:
-                    raise _make_noted_cleanup_error(path, with_note=_wn)
-
-                mp.setattr(compose, "remove_tree_readonly_safe", fail_disc_cleanup)
-                report_disc = P.discover_skills(
-                    dest=host_disc, source=source, enable=["gamma-cap"]
-                )
-            warnings = report_disc.get("cleanup_warnings") or []
-            assert len(warnings) == 1
-            assert "unlink retry denied" in warnings[0]
-            if with_note:
-                assert "could not restore read-only permissions" in warnings[0]
-                assert "restore chmod blocked" in warnings[0]
-            else:
-                assert "could not restore read-only permissions" not in warnings[0]
-
-            # 2c) rollback_skill post-commit staging cleanup warning
-            host_rb = tmp_path / f"host-rb-warn-{suffix}"
-            P.init_skill(
-                name="my-flow",
-                dest=host_rb,
-                capabilities=["alpha-cap"],
-                triggers=["ship release"],
-                source=source,
-            )
-            _personal_json(
-                host_rb, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-            )
-            with monkeypatch.context() as mp:
-                def fail_rb_cleanup(path: Path, *, _wn: bool = with_note) -> None:
-                    raise _make_noted_cleanup_error(path, with_note=_wn)
-
-                mp.setattr(skillfile, "remove_tree_readonly_safe", fail_rb_cleanup)
-                report_rb = P.rollback_skill(name="my-flow", dest=host_rb)
-            warnings = report_rb.get("cleanup_warnings") or []
-            assert len(warnings) == 1
-            assert "unlink retry denied" in warnings[0]
-            if with_note:
-                assert "could not restore read-only permissions" in warnings[0]
-                assert "restore chmod blocked" in warnings[0]
-            else:
-                assert "could not restore read-only permissions" not in warnings[0]
-
-        # 3) Recovery-path exception note preservation across init, discover, and rollback
-        #    (both pre-mutation and post-mutation rollback abort) without masking the primary error.
-        # 3a) init_skill abort recovery
-        host_init_abort = tmp_path / "host-init-abort-noted"
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                compose,
-                "check_skills_root",
-                lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("forced init failure")),
-            )
-            mp.setattr(
-                compose,
-                "remove_tree_readonly_safe",
-                lambda p: (_ for _ in ()).throw(_make_noted_cleanup_error(p, with_note=True)),
-            )
-            with pytest.raises(RuntimeError, match="forced init failure") as exc_init:
-                P.init_skill(
-                    name="my-flow",
-                    dest=host_init_abort,
-                    capabilities=["alpha-cap"],
-                    triggers=["ship release"],
-                    source=source,
-                )
-        init_notes = "\n".join(getattr(exc_init.value, "__notes__", []))
-        assert "unlink retry denied" in init_notes
-        assert "restore chmod blocked" in init_notes
-
-        # 3b) discover_skills abort recovery
-        host_disc_abort = tmp_path / "host-disc-abort-noted"
-        host_disc_abort.mkdir()
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                compose,
-                "check_skills_root",
-                lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("forced discover failure")),
-            )
-            mp.setattr(
-                compose,
-                "remove_tree_readonly_safe",
-                lambda p: (_ for _ in ()).throw(_make_noted_cleanup_error(p, with_note=True)),
-            )
-            with pytest.raises(RuntimeError, match="forced discover failure") as exc_disc:
-                P.discover_skills(dest=host_disc_abort, source=source, enable=["gamma-cap"])
-        disc_notes = "\n".join(getattr(exc_disc.value, "__notes__", []))
-        assert "unlink retry denied" in disc_notes
-        assert "restore chmod blocked" in disc_notes
-
-        # 3c) rollback_skill pre-mutation abort recovery (before siblings_mutated)
-        host_rb_pre = tmp_path / "host-rb-pre-abort-noted"
-        P.init_skill(
-            name="my-flow",
-            dest=host_rb_pre,
-            capabilities=["alpha-cap"],
-            triggers=["ship release"],
-            source=source,
-        )
-        _personal_json(
-            host_rb_pre, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-        )
-        with monkeypatch.context() as mp:
-            real_mkdir = Path.mkdir
-
-            def fail_current_backup_mkdir(self: Path, *a: object, **kw: object) -> None:
-                if self.name == ".current" and self.parent.name.startswith(".hoa-rollback-"):
-                    raise OSError("forced pre-mutation rollback failure")
-                real_mkdir(self, *a, **kw)
-
-            mp.setattr(Path, "mkdir", fail_current_backup_mkdir)
-            mp.setattr(
-                skillfile,
-                "remove_tree_readonly_safe",
-                lambda p: (_ for _ in ()).throw(_make_noted_cleanup_error(p, with_note=True)),
-            )
-            with pytest.raises(
-                OSError, match="forced pre-mutation rollback failure"
-            ) as exc_rb_pre:
-                P.rollback_skill(name="my-flow", dest=host_rb_pre)
-        rb_pre_notes = "\n".join(getattr(exc_rb_pre.value, "__notes__", []))
-        assert "unlink retry denied" in rb_pre_notes
-        assert "restore chmod blocked" in rb_pre_notes
-
-        # 3d) rollback_skill post-mutation recovery (after siblings_mutated)
-        host_rb_post = tmp_path / "host-rb-post-abort-noted"
-        P.init_skill(
-            name="my-flow",
-            dest=host_rb_post,
-            capabilities=["alpha-cap"],
-            triggers=["ship release"],
-            source=source,
-        )
-        _personal_json(
-            host_rb_post, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-        )
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                skillfile,
-                "save_manifest",
-                lambda *a, **kw: (_ for _ in ()).throw(
-                    OSError("forced post-mutation rollback failure")
-                ),
-            )
-            mp.setattr(
-                skillfile,
-                "remove_tree_readonly_safe",
-                lambda p: (_ for _ in ()).throw(_make_noted_cleanup_error(p, with_note=True)),
-            )
-            with pytest.raises(
-                OSError, match="forced post-mutation rollback failure"
-            ) as exc_rb_post:
-                P.rollback_skill(name="my-flow", dest=host_rb_post)
-        rb_post_notes = "\n".join(getattr(exc_rb_post.value, "__notes__", []))
-        assert "unlink retry denied" in rb_post_notes
-        assert "restore chmod blocked" in rb_post_notes
-
-        # 4) End-to-end Windows test through real remove_tree_readonly_safe() (no helper stub):
-        #    inject real os.unlink + second os.chmod failure on a read-only staged file during
-        #    both a post-commit warning path (discover_skills) and a recovery path (init_skill),
-        #    proving both unlink and restoration diagnostics reach the caller intact.
-        if os.name == "nt":
-            host_e2e_warn = tmp_path / "host-e2e-warn"
-            host_e2e_warn.mkdir()
-            # Pre-install gamma-cap so discover_skills backs it up into staging/.previous,
-            # leaving its read-only ro-gamma.txt inside staging for post-promotion cleanup.
-            shutil.copytree(
-                cap_dirs["gamma-cap"],
-                host_e2e_warn / "gamma-cap",
-            )
-            os.chmod(
-                host_e2e_warn / "gamma-cap" / "assets" / "ro-gamma-cap.txt",
-                stat.S_IREAD,
-            )
-            real_unlink = os.unlink
-            real_chmod = os.chmod
-            e2e_unlink_calls = 0
-            e2e_chmod_calls = 0
-
-            def e2e_deny_unlink(path: object, *a: object, **kw: object) -> None:
-                nonlocal e2e_unlink_calls
-                p_str = os.fsdecode(path)
-                if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
-                    e2e_unlink_calls += 1
-                    raise PermissionError(errno.EACCES, "e2e staged unlink locked")
-                real_unlink(path, *a, **kw)
-
-            def e2e_fail_restore_chmod(
-                path: object, mode: int, *a: object, **kw: object
-            ) -> None:
-                nonlocal e2e_chmod_calls
-                p_str = os.fsdecode(path)
-                # Staging copies can call chmod via copystat before cleanup starts.
-                if (
-                    e2e_unlink_calls > 0
-                    and p_str.endswith("ro-gamma-cap.txt")
-                    and ".hoa-discover-" in p_str
-                ):
-                    e2e_chmod_calls += 1
-                    if e2e_chmod_calls == 2:
-                        raise PermissionError(errno.EACCES, "e2e restore chmod denied")
-                real_chmod(path, mode, *a, **kw)
-
-            with monkeypatch.context() as mp:
-                mp.setattr(os, "unlink", e2e_deny_unlink)
-                mp.setattr(os, "chmod", e2e_fail_restore_chmod)
-                e2e_disc = P.discover_skills(
-                    dest=host_e2e_warn, source=source, enable=["gamma-cap"]
-                )
-            assert e2e_disc["ok"] is True
-            assert e2e_unlink_calls == 2
-            assert e2e_chmod_calls == 2
-            e2e_warnings = e2e_disc.get("cleanup_warnings") or []
-            assert len(e2e_warnings) == 1
-            assert "e2e staged unlink locked" in e2e_warnings[0]
-            assert "could not restore read-only permissions" in e2e_warnings[0]
-            assert "e2e restore chmod denied" in e2e_warnings[0]
-
-            # End-to-end recovery path via real remove_tree_readonly_safe() in init_skill:
-            host_e2e_rec = tmp_path / "host-e2e-rec"
-            rec_unlink_calls = 0
-            rec_chmod_calls = 0
-
-            def e2e_rec_deny_unlink(path: object, *a: object, **kw: object) -> None:
-                nonlocal rec_unlink_calls
-                p_str = os.fsdecode(path)
-                if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
-                    rec_unlink_calls += 1
-                    raise PermissionError(errno.EACCES, "e2e rec unlink locked")
-                real_unlink(path, *a, **kw)
-
-            def e2e_rec_fail_restore_chmod(
-                path: object, mode: int, *a: object, **kw: object
-            ) -> None:
-                nonlocal rec_chmod_calls
-                p_str = os.fsdecode(path)
-                if (
-                    rec_unlink_calls > 0
-                    and p_str.endswith("ro-alpha-cap.txt")
-                    and ".hoa-init-" in p_str
-                ):
-                    rec_chmod_calls += 1
-                    if rec_chmod_calls == 2:
-                        raise PermissionError(errno.EACCES, "e2e rec restore chmod denied")
-                real_chmod(path, mode, *a, **kw)
-
-            with monkeypatch.context() as mp:
-                mp.setattr(
-                    compose,
-                    "check_skills_root",
-                    lambda *a, **kw: (_ for _ in ()).throw(
-                        RuntimeError("forced e2e init abort")
-                    ),
-                )
-                mp.setattr(os, "unlink", e2e_rec_deny_unlink)
-                mp.setattr(os, "chmod", e2e_rec_fail_restore_chmod)
-                with pytest.raises(
-                    RuntimeError, match="forced e2e init abort"
-                ) as exc_e2e_rec:
-                    P.init_skill(
-                        name="my-flow",
-                        dest=host_e2e_rec,
-                        capabilities=["alpha-cap"],
-                        triggers=["ship release"],
-                        source=source,
-                    )
-            assert rec_unlink_calls == 2
-            assert rec_chmod_calls == 2
-            e2e_rec_notes = "\n".join(getattr(exc_e2e_rec.value, "__notes__", []))
-            assert "e2e rec unlink locked" in e2e_rec_notes
-            assert "could not restore read-only permissions" in e2e_rec_notes
-            assert "e2e rec restore chmod denied" in e2e_rec_notes
-
-            # End-to-end rollback paths via real remove_tree_readonly_safe() (warning & recovery):
-            host_e2e_rb_warn = tmp_path / "host-e2e-rb-warn"
-            P.init_skill(
-                name="my-flow",
-                dest=host_e2e_rb_warn,
-                capabilities=["alpha-cap"],
-                triggers=["ship release"],
-                source=source,
-            )
-            _personal_json(
-                host_e2e_rb_warn,
-                "update",
-                "--apply",
-                "--add-capability",
-                "beta-cap",
-                "--source",
-                source,
-            )
-            os.chmod(
-                host_e2e_rb_warn / "beta-cap" / "assets" / "ro-beta-cap.txt",
-                stat.S_IREAD,
-            )
-            rb_warn_unlink_calls = 0
-            rb_warn_chmod = 0
-
-            def e2e_rb_warn_unlink(path: object, *a: object, **kw: object) -> None:
-                nonlocal rb_warn_unlink_calls
-                p_str = os.fsdecode(path)
-                if p_str.endswith("ro-beta-cap.txt") and ".hoa-rollback-" in p_str:
-                    rb_warn_unlink_calls += 1
-                    raise PermissionError(errno.EACCES, "e2e rb warn unlink locked")
-                real_unlink(path, *a, **kw)
-
-            def e2e_rb_warn_chmod(
-                path: object, mode: int, *a: object, **kw: object
-            ) -> None:
-                nonlocal rb_warn_chmod
-                p_str = os.fsdecode(path)
-                if (
-                    rb_warn_unlink_calls > 0
-                    and p_str.endswith("ro-beta-cap.txt")
-                    and ".hoa-rollback-" in p_str
-                ):
-                    rb_warn_chmod += 1
-                    if rb_warn_chmod == 2:
-                        raise PermissionError(errno.EACCES, "e2e rb warn restore denied")
-                real_chmod(path, mode, *a, **kw)
-
-            with monkeypatch.context() as mp:
-                mp.setattr(os, "unlink", e2e_rb_warn_unlink)
-                mp.setattr(os, "chmod", e2e_rb_warn_chmod)
-                e2e_rb = P.rollback_skill(name="my-flow", dest=host_e2e_rb_warn)
-            assert rb_warn_unlink_calls == 2
-            assert rb_warn_chmod == 2
-            rb_warnings = e2e_rb.get("cleanup_warnings") or []
-            assert len(rb_warnings) == 1
-            assert "e2e rb warn unlink locked" in rb_warnings[0]
-            assert "could not restore read-only permissions" in rb_warnings[0]
-            assert "e2e rb warn restore denied" in rb_warnings[0]
-
-        # 5) Cleanup absence classification across all 7 staging cleanup boundaries
-        #    (init, discover, rollback on both post-commit warning and abort-recovery paths):
-        #    - plain FileNotFoundError (no notes): benign, suppressed (no warning / no recovery note)
-        #    - noted FileNotFoundError (attached recovery failure): NEVER swallowed; surfaces both
-        #      the FileNotFoundError and the attached note without masking primary exceptions.
-        for with_note in (False, True):
-            tag = "noted-fnf" if with_note else "plain-fnf"
-
-            # 5a) init_skill post-commit staging cleanup
-            host_i = tmp_path / f"host-init-{tag}"
-            with monkeypatch.context() as mp:
-                mp.setattr(
-                    compose,
-                    "remove_tree_readonly_safe",
-                    lambda p, _wn=with_note: (_ for _ in ()).throw(
-                        _make_absence_error(p, with_note=_wn)
-                    ),
-                )
-                rep_i = P.init_skill(
-                    name="my-flow",
-                    dest=host_i,
-                    capabilities=["alpha-cap"],
-                    triggers=["ship release"],
-                    source=source,
-                )
-            if with_note:
-                w = rep_i.get("cleanup_warnings") or []
-                assert len(w) == 1
-                assert "vanished on retry" in w[0] and "restore chmod blocked" in w[0]
-            else:
-                assert not rep_i.get("cleanup_warnings")
-
-            # 5b) init_skill abort recovery
-            host_ia = tmp_path / f"host-init-abort-{tag}"
-            with monkeypatch.context() as mp:
-                mp.setattr(
-                    compose,
-                    "check_skills_root",
-                    lambda *a, **kw: (_ for _ in ()).throw(
-                        RuntimeError("primary init fnf abort")
-                    ),
-                )
-                mp.setattr(
-                    compose,
-                    "remove_tree_readonly_safe",
-                    lambda p, _wn=with_note: (_ for _ in ()).throw(
-                        _make_absence_error(p, with_note=_wn)
-                    ),
-                )
-                with pytest.raises(
-                    RuntimeError, match="primary init fnf abort"
-                ) as exc_ia:
-                    P.init_skill(
-                        name="my-flow",
-                        dest=host_ia,
-                        capabilities=["alpha-cap"],
-                        triggers=["ship release"],
-                        source=source,
-                    )
-            ia_notes = "\n".join(getattr(exc_ia.value, "__notes__", []))
-            if with_note:
-                assert "vanished on retry" in ia_notes and "restore chmod blocked" in ia_notes
-            else:
-                assert ia_notes == ""
-
-            # 5c) discover_skills post-commit staging cleanup
-            host_d = tmp_path / f"host-disc-{tag}"
-            host_d.mkdir()
-            with monkeypatch.context() as mp:
-                mp.setattr(
-                    compose,
-                    "remove_tree_readonly_safe",
-                    lambda p, _wn=with_note: (_ for _ in ()).throw(
-                        _make_absence_error(p, with_note=_wn)
-                    ),
-                )
-                rep_d = P.discover_skills(
-                    dest=host_d, source=source, enable=["gamma-cap"]
-                )
-            if with_note:
-                w = rep_d.get("cleanup_warnings") or []
-                assert len(w) == 1
-                assert "vanished on retry" in w[0] and "restore chmod blocked" in w[0]
-            else:
-                assert not rep_d.get("cleanup_warnings")
-
-            # 5d) discover_skills abort recovery
-            host_da = tmp_path / f"host-disc-abort-{tag}"
-            host_da.mkdir()
-            with monkeypatch.context() as mp:
-                mp.setattr(
-                    compose,
-                    "check_skills_root",
-                    lambda *a, **kw: (_ for _ in ()).throw(
-                        RuntimeError("primary disc fnf abort")
-                    ),
-                )
-                mp.setattr(
-                    compose,
-                    "remove_tree_readonly_safe",
-                    lambda p, _wn=with_note: (_ for _ in ()).throw(
-                        _make_absence_error(p, with_note=_wn)
-                    ),
-                )
-                with pytest.raises(
-                    RuntimeError, match="primary disc fnf abort"
-                ) as exc_da:
-                    P.discover_skills(
-                        dest=host_da, source=source, enable=["gamma-cap"]
-                    )
-            da_notes = "\n".join(getattr(exc_da.value, "__notes__", []))
-            if with_note:
-                assert "vanished on retry" in da_notes and "restore chmod blocked" in da_notes
-            else:
-                assert da_notes == ""
-
-            # 5e) rollback_skill post-commit staging cleanup
-            host_r = tmp_path / f"host-rb-{tag}"
-            P.init_skill(
-                name="my-flow",
-                dest=host_r,
-                capabilities=["alpha-cap"],
-                triggers=["ship release"],
-                source=source,
-            )
-            _personal_json(
-                host_r, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-            )
-            with monkeypatch.context() as mp:
-                mp.setattr(
-                    skillfile,
-                    "remove_tree_readonly_safe",
-                    lambda p, _wn=with_note: (_ for _ in ()).throw(
-                        _make_absence_error(p, with_note=_wn)
-                    ),
-                )
-                rep_r = P.rollback_skill(name="my-flow", dest=host_r)
-            if with_note:
-                w = rep_r.get("cleanup_warnings") or []
-                assert len(w) == 1
-                assert "vanished on retry" in w[0] and "restore chmod blocked" in w[0]
-            else:
-                assert not rep_r.get("cleanup_warnings")
-
-            # 5f) rollback_skill pre-mutation abort recovery
-            host_rpre = tmp_path / f"host-rb-pre-{tag}"
-            P.init_skill(
-                name="my-flow",
-                dest=host_rpre,
-                capabilities=["alpha-cap"],
-                triggers=["ship release"],
-                source=source,
-            )
-            _personal_json(
-                host_rpre, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-            )
-            with monkeypatch.context() as mp:
-                real_mkdir_fnf = Path.mkdir
-
-                def fail_pre_mkdir(self: Path, *a: object, **kw: object) -> None:
-                    if self.name == ".current" and self.parent.name.startswith(".hoa-rollback-"):
-                        raise OSError("primary rb pre fnf abort")
-                    real_mkdir_fnf(self, *a, **kw)
-
-                mp.setattr(Path, "mkdir", fail_pre_mkdir)
-                mp.setattr(
-                    skillfile,
-                    "remove_tree_readonly_safe",
-                    lambda p, _wn=with_note: (_ for _ in ()).throw(
-                        _make_absence_error(p, with_note=_wn)
-                    ),
-                )
-                with pytest.raises(
-                    OSError, match="primary rb pre fnf abort"
-                ) as exc_rpre:
-                    P.rollback_skill(name="my-flow", dest=host_rpre)
-            rpre_notes = "\n".join(getattr(exc_rpre.value, "__notes__", []))
-            if with_note:
-                assert "vanished on retry" in rpre_notes and "restore chmod blocked" in rpre_notes
-            else:
-                assert rpre_notes == ""
-
-            # 5g) rollback_skill post-mutation recovery
-            host_rpost = tmp_path / f"host-rb-post-{tag}"
-            P.init_skill(
-                name="my-flow",
-                dest=host_rpost,
-                capabilities=["alpha-cap"],
-                triggers=["ship release"],
-                source=source,
-            )
-            _personal_json(
-                host_rpost, "update", "--apply", "--add-capability", "beta-cap", "--source", source
-            )
-            with monkeypatch.context() as mp:
-                mp.setattr(
-                    skillfile,
-                    "save_manifest",
-                    lambda *a, **kw: (_ for _ in ()).throw(
-                        OSError("primary rb post fnf abort")
-                    ),
-                )
-                mp.setattr(
-                    skillfile,
-                    "remove_tree_readonly_safe",
-                    lambda p, _wn=with_note: (_ for _ in ()).throw(
-                        _make_absence_error(p, with_note=_wn)
-                    ),
-                )
-                with pytest.raises(
-                    OSError, match="primary rb post fnf abort"
-                ) as exc_rpost:
-                    P.rollback_skill(name="my-flow", dest=host_rpost)
-            rpost_notes = "\n".join(getattr(exc_rpost.value, "__notes__", []))
-            if with_note:
-                assert "vanished on retry" in rpost_notes and "restore chmod blocked" in rpost_notes
-            else:
-                assert rpost_notes == ""
-
-        # 6) End-to-end Windows counterexample regression through real remove_tree_readonly_safe():
-        #    unlink retry raises FileNotFoundError + restore chmod fails -> NEVER swallowed.
-        if os.name == "nt":
-            host_e2e_fnf = tmp_path / "host-e2e-noted-fnf"
-            host_e2e_fnf.mkdir()
-            shutil.copytree(cap_dirs["gamma-cap"], host_e2e_fnf / "gamma-cap")
-            os.chmod(
-                host_e2e_fnf / "gamma-cap" / "assets" / "ro-gamma-cap.txt",
-                stat.S_IREAD,
-            )
-            real_unlink_fnf = os.unlink
-            real_chmod_fnf = os.chmod
-            fnf_u_calls = 0
-            fnf_c_calls = 0
-
-            def e2e_fnf_unlink(path: object, *a: object, **kw: object) -> None:
-                nonlocal fnf_u_calls
-                p_str = os.fsdecode(path)
-                if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
-                    fnf_u_calls += 1
-                    if fnf_u_calls == 1:
-                        raise PermissionError(errno.EACCES, "initial readonly unlink denied")
-                    raise FileNotFoundError(errno.ENOENT, "e2e retry vanished")
-                real_unlink_fnf(path, *a, **kw)
-
-            def e2e_fnf_chmod(path: object, mode: int, *a: object, **kw: object) -> None:
-                nonlocal fnf_c_calls
-                p_str = os.fsdecode(path)
-                if (
-                    fnf_u_calls > 0
-                    and p_str.endswith("ro-gamma-cap.txt")
-                    and ".hoa-discover-" in p_str
-                ):
-                    fnf_c_calls += 1
-                    if fnf_c_calls == 2:
-                        raise PermissionError(errno.EACCES, "e2e fnf restore blocked")
-                real_chmod_fnf(path, mode, *a, **kw)
-
-            with monkeypatch.context() as mp:
-                mp.setattr(os, "unlink", e2e_fnf_unlink)
-                mp.setattr(os, "chmod", e2e_fnf_chmod)
-                rep_e2e_fnf = P.discover_skills(
-                    dest=host_e2e_fnf, source=source, enable=["gamma-cap"]
-                )
-            assert fnf_u_calls == 2 and fnf_c_calls == 2
-            fnf_warnings = rep_e2e_fnf.get("cleanup_warnings") or []
-            assert len(fnf_warnings) == 1
-            assert "e2e retry vanished" in fnf_warnings[0]
-            assert "could not restore read-only permissions" in fnf_warnings[0]
-            assert "e2e fnf restore blocked" in fnf_warnings[0]
-
-            # End-to-end Windows counterexample on abort-recovery path (init_skill):
-            host_e2e_fnf_rec = tmp_path / "host-e2e-noted-fnf-rec"
-            fnf_rec_u = 0
-            fnf_rec_c = 0
-
-            def e2e_fnf_rec_unlink(path: object, *a: object, **kw: object) -> None:
-                nonlocal fnf_rec_u
-                p_str = os.fsdecode(path)
-                if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
-                    fnf_rec_u += 1
-                    if fnf_rec_u == 1:
-                        raise PermissionError(errno.EACCES, "initial readonly unlink denied")
-                    raise FileNotFoundError(errno.ENOENT, "e2e rec retry vanished")
-                real_unlink_fnf(path, *a, **kw)
-
-            def e2e_fnf_rec_chmod(path: object, mode: int, *a: object, **kw: object) -> None:
-                nonlocal fnf_rec_c
-                p_str = os.fsdecode(path)
-                if (
-                    fnf_rec_u > 0
-                    and p_str.endswith("ro-alpha-cap.txt")
-                    and ".hoa-init-" in p_str
-                ):
-                    fnf_rec_c += 1
-                    if fnf_rec_c == 2:
-                        raise PermissionError(errno.EACCES, "e2e rec fnf restore blocked")
-                real_chmod_fnf(path, mode, *a, **kw)
-
-            with monkeypatch.context() as mp:
-                mp.setattr(
-                    compose,
-                    "check_skills_root",
-                    lambda *a, **kw: (_ for _ in ()).throw(
-                        RuntimeError("forced e2e fnf init abort")
-                    ),
-                )
-                mp.setattr(os, "unlink", e2e_fnf_rec_unlink)
-                mp.setattr(os, "chmod", e2e_fnf_rec_chmod)
-                with pytest.raises(
-                    RuntimeError, match="forced e2e fnf init abort"
-                ) as exc_e2e_fnf_rec:
-                    P.init_skill(
-                        name="my-flow",
-                        dest=host_e2e_fnf_rec,
-                        capabilities=["alpha-cap"],
-                        triggers=["ship release"],
-                        source=source,
-                    )
-            assert fnf_rec_u == 2 and fnf_rec_c == 2
-            fnf_rec_notes = "\n".join(getattr(exc_e2e_fnf_rec.value, "__notes__", []))
-            assert "e2e rec retry vanished" in fnf_rec_notes
-            assert "could not restore read-only permissions" in fnf_rec_notes
-            assert "e2e rec fnf restore blocked" in fnf_rec_notes
+        rc, out, err = _personal(host, "rollback", "--json")
+        assert rc == 2, (out, err)
+        assert json.loads(out)["status"] == "not-committed"
+        assert "still needs sibling 'beta-cap'" in json.loads(out)["error"]
+        assert lexical.is_file() and foreign.is_file()
     finally:
-        for p in tmp_path.rglob("*"):
-            if p.is_file():
-                try:
-                    os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
-                except OSError:
-                    pass
+        _remove_dir_link(alias)
+
+
+@pytest.mark.parametrize("substitute", [False, True])
+def test_manifest_replace_interrupt_requires_observed_candidate_identity(tmp_path, monkeypatch, substitute):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    manifest_path = _manifest(host)
+    before = manifest_path.read_bytes()
+    replace = Path.replace
+
+    def interrupt(path, target):
+        if target != manifest_path:
+            return replace(path, target)
+        if substitute:
+            other = tmp_path / "other-writer.json"
+            other.write_bytes(path.read_bytes())
+            replace(other, target)
+        else:
+            replace(path, target)
+        raise KeyboardInterrupt("manifest replacement interrupted")
+
+    monkeypatch.setattr(Path, "replace", interrupt)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    payload = json.loads(out)
+    assert rc == 130 and payload["error"] == "manifest replacement interrupted", err
+    if substitute:
+        assert payload["status"] == "needs-manual-recovery"
+        assert manifest_path.read_bytes() != before
+        recovery = Path(payload["recovery_path"])
+        assert (recovery / ".current" / skillfile.MANIFEST_NAME).read_bytes() == before
+    else:
+        assert payload["status"] == "not-committed"
+        assert manifest_path.read_bytes() == before
+        assert not list(host.glob(".hoa-proposal-*"))
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_personal_writes_accept_parent_components_in_dest(
+    tmp_path, monkeypatch, relative
+):
+    source = _source(tmp_path, "alpha-cap", "beta-cap", hidden=("beta-cap",))
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    host = tmp_path / "host"
+    dest = (Path() if relative else cwd) / ".." / host.name
+    init = (
+        "--source",
+        source,
+        "--capability",
+        "alpha-cap",
+        "--trigger",
+        "ship release",
+    )
+    assert _personal_json(dest, "init", *init)["status"] == "committed"
+    initial = _tree_hash(host)
+    assert _personal_json(dest, "init", *init)["status"] == "unchanged"
+    assert _tree_hash(host) == initial
+    code, out, err = _run_cli(
+        "personal",
+        "discover",
+        "--source",
+        source,
+        "--dest",
+        dest,
+        "--enable",
+        "beta-cap",
+        "--json",
+    )
+    assert code == 0, (out, err)
+    assert json.loads(out)["status"] == "committed"
+    assert (host / "beta-cap" / "SKILL.md").is_file()
+    # Use the same noncanonical spelling for a separate, visible update source.
+    update_source = _source(tmp_path / "update", "alpha-cap", "gamma-cap")
+    assert (
+        _personal_json(
+            dest,
+            "update",
+            "--apply",
+            "--source",
+            update_source,
+            "--add-capability",
+            "gamma-cap",
+        )["status"]
+        == "committed"
+    )
+    assert _personal_json(dest, "rollback")["removed_siblings"] == ["gamma-cap"]
+    assert (
+        _personal_json(dest, "apply", "--file", FIXTURE, "--apply")["status"]
+        == "committed"
+    )
+    assert json.loads(_manifest(host).read_bytes())["active_proposals"]
+
+
+@pytest.mark.parametrize("extra", ["legacy-file", "legacy-directory", "unknown-file"])
+def test_rollback_accepts_only_the_legacy_precommit_file(tmp_path, extra):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    old_manifest = _manifest(host).read_bytes()
+    skill = host / "my-flow" / "SKILL.md"
+    initial = skill.read_bytes()
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    update = _personal_json(
+        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
+    )
+    snapshot = skill.parent / ".hoa-snapshots" / update["snapshot"]["id"]
+    extra_path = snapshot / (
+        "user-notes"
+        if extra == "unknown-file"
+        else f"{skillfile.MANIFEST_NAME}.precommit"
+    )
+    if extra == "legacy-directory":
+        extra_path.mkdir()
+        extra_path = extra_path / "user-file"
+    extra_path.write_bytes(old_manifest)
+    before = _tree_hash(host)
+
+    rc, out, err = _personal(host, "rollback", "--json")
+    result = json.loads(out)
+    if extra == "legacy-file":
+        assert rc == 0 and result["status"] == "committed", (out, err)
+        assert skill.read_bytes() == initial and not snapshot.exists()
+        assert result["removed_siblings"] == ["beta-cap"]
+    else:
+        assert rc == 2 and result["status"] == "not-committed", (out, err)
+        assert "snapshot contains unrecorded files or directories" in result["error"]
+        assert _tree_hash(host) == before
+
+
+def test_personal_update_blocks_the_same_third_party_defect_only_when_reachable(
+    tmp_path,
+):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    external = host / "external-helper"
+    external.mkdir()
+    (external / "SKILL.md").write_text(
+        '---\nname: external-helper\ndescription: "An independent helper."\n---\n\n'
+        "See ../missing-helper/SKILL.md for optional upstream context.\n",
+        encoding="utf-8",
+    )
+    beta = _write_skill(source / "skills", "engineering", "beta-cap") / "SKILL.md"
+    plain = beta.read_bytes()
+    opts = ("--apply", "--source", source, "--add-capability", "beta-cap")
+    # The source catalog is separate; introduce the installed edge after beta is in the host.
+    _personal_json(host, "update", *opts)
+    installed = host / "beta-cap" / "SKILL.md"
+    installed.write_bytes(plain + b"\nSee ../external-helper/SKILL.md.\n")
+    before = _tree_hash(host)
+    rc, out, _ = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    result = json.loads(out)
+    assert rc == 2 and result["status"] == "not-committed", result
+    assert (
+        "missing sibling dependency:" in result["error"]
+        and "missing-helper" in result["error"]
+    )
+    assert _tree_hash(host) == before
+    installed.write_bytes(plain)
+    assert (
+        _personal_json(host, "apply", "--file", FIXTURE, "--apply")["status"]
+        == "committed"
+    )
+
+
+def test_nested_projected_edit_applies_hoa_validation_to_its_skill(tmp_path):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    external = host / "external-helper"
+    external.mkdir()
+    (external / "SKILL.md").write_text(
+        '---\nname: external-helper\ndescription: "An independent helper."\n---\n',
+        encoding="utf-8",
+    )
+    assert P.check_skills_root(host) == []
+    findings = P.check_skills_root(
+        host,
+        overrides={
+            external / "agents" / "openai.yaml": "policy:\n  allow_implicit_invocation: false\n"
+        },
+    )
+    assert any(
+        "external-helper" in finding and "metadata must be a YAML mapping" in finding
+        for finding in findings
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["destination", "source", "backup-disappeared", "publish-interrupted"]
+)
+def test_discover_guards_package_replacement_placement(tmp_path, monkeypatch, fault):
+    source = _source(
+        tmp_path, "alpha-cap", "beta-cap", hidden=("alpha-cap", "beta-cap")
+    )
+    host = tmp_path / "host"
+    alpha = host / "alpha-cap"
+    beta = host / "beta-cap"
+    shutil.copytree(source / "skills" / "engineering" / alpha.name, alpha)
+    shutil.copytree(source / "skills" / "productivity" / beta.name, beta)
+    original_alpha = _tree_hash(alpha)
+    original_beta = _tree_hash(beta)
+    rename = Path.rename
+    if fault == "destination":
+        # A new target can appear after planning even though there was no old package.
+        shutil.rmtree(beta)
+
+    def race(path, target):
+        if target == alpha and path.parent.name.startswith(".hoa-discover-"):
+            if fault == "source":
+                (beta / "user-note").write_bytes(b"outside edit")
+            elif fault == "destination":
+                beta.mkdir()
+                (beta / "user-note").write_bytes(b"outside placement")
+            elif fault == "publish-interrupted":
+                rename(path, target)
+                raise KeyboardInterrupt("interrupted after publishing replacement")
+        if path == beta and fault == "backup-disappeared":
+            rename(path, tmp_path / "external-beta")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", race)
+    code, out, err = _run_cli(
+        "personal",
+        "discover",
+        "--dest",
+        host,
+        "--source",
+        source,
+        "--enable",
+        "alpha-cap,beta-cap",
+        "--json",
+    )
+    result = json.loads(out)
+    assert result["status"] == (
+        "needs-manual-recovery" if fault == "backup-disappeared" else "not-committed"
+    ), (out, err)
+    assert _tree_hash(alpha) == original_alpha
+    if fault == "destination":
+        assert code == 2 and "destination appeared concurrently" in result["error"]
+        assert (beta / "user-note").read_bytes() == b"outside placement"
+    elif fault == "source":
+        assert code == 2 and "changed since planning" in result["error"]
+        assert (beta / "user-note").read_bytes() == b"outside edit"
+    elif fault == "backup-disappeared":
+        assert code == 2 and not beta.exists()
+        assert _tree_hash(tmp_path / "external-beta") == original_beta
+        assert Path(result["recovery_path"]).is_dir()
+    else:
+        assert code == 130 and _tree_hash(beta) == original_beta
+    if fault != "backup-disappeared":
+        assert not list(host.glob(".hoa-discover-*"))
+
+
+@pytest.mark.parametrize("fault", ["locked", "changed", "recreated", "stat-denied"])
+def test_rollback_guards_sibling_move_and_preserves_external_data(
+    tmp_path, monkeypatch, fault
+):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(
+        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
+    )
+    beta = host / "beta-cap"
+    skill = host / "my-flow" / "SKILL.md"
+    original = _manifest(host).read_bytes()
+    previous = _tree_hash(beta)
+    identity = skill.stat().st_ino
+    rename, replace, lstat = Path.rename, Path.replace, Path.lstat
+
+    def race(path, target):
+        if path == beta:
+            if fault == "locked":
+                raise PermissionError("sibling locked")
+            (path / "user-note").write_bytes(b"external edit")
+        return rename(path, target)
+
+    def fail_manifest(path, target):
+        if target == _manifest(host):
+            beta.mkdir()
+            (beta / "user-note").write_bytes(b"external replacement")
+            raise OSError("manifest refused")
+        return replace(path, target)
+
+    def deny_stat(path, *args, **kwargs):
+        if path.name == beta.name and path.parent.name.startswith(".hoa-rollback-"):
+            raise PermissionError("backup lstat denied")
+        return lstat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if fault == "recreated":
+            patch.setattr(Path, "replace", fail_manifest)
+        elif fault == "stat-denied":
+            patch.setattr(Path, "lstat", deny_stat)
+        else:
+            patch.setattr(Path, "rename", race)
+        rc, out, err = _personal(host, "rollback", "--json")
+    result = json.loads(out)
+    assert rc == 2 and _manifest(host).read_bytes() == original, (out, err)
+    if fault == "recreated":
+        assert (
+            result["status"] == "needs-manual-recovery"
+            and result["error"] == "manifest refused"
+        )
+        backup = Path(result["recovery_path"]) / beta.name
+        assert _tree_hash(backup) == previous
+        assert (beta / "user-note").read_bytes() == b"external replacement"
+    else:
+        assert result["status"] == "not-committed"
+        assert skill.stat().st_ino == identity
+        assert not list(host.glob(".hoa-rollback-*"))
+        if fault == "changed":
+            assert "changed since planning" in result["error"]
+            assert (beta / "user-note").read_bytes() == b"external edit"
+        else:
+            assert (
+                "sibling locked" if fault == "locked" else "backup lstat denied"
+            ) in result["error"]
+            assert _tree_hash(beta) == previous
+
+
+@pytest.mark.parametrize("fault", ["live", "candidate"])
+def test_executor_rejects_replaced_tracked_file_even_with_identical_bytes(
+    tmp_path, monkeypatch, fault
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    previous = _tree_hash(host)
+    rename, replace = Path.rename, Path.replace
+    new_inode = None
+
+    def substitute(path, target):
+        nonlocal new_inode
+        if path.name == ".new-snapshot":
+            changed = (
+                skill if fault == "live" else path.with_name(".candidate") / skill.name
+            )
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(changed.read_bytes())
+            new_inode = replacement.stat().st_ino
+            replace(replacement, changed)
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", substitute)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    result = json.loads(out)
+    assert rc == 2 and result["status"] == "not-committed", (out, err)
+    assert ("ownership changed" if fault == "live" else "candidate changed") in result[
+        "error"
+    ]
+    assert _tree_hash(host) == previous
+    if fault == "live":
+        assert skill.stat().st_ino == new_inode
+
+
+def test_rollback_continues_tracked_file_recovery_after_first_restore_is_locked(
+    tmp_path, monkeypatch
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    skill = host / "my-flow" / "SKILL.md"
+    sidecar = skill.parent / "agents" / "openai.yaml"
+    original_skill = skill.read_bytes()
+    original_sidecar = sidecar.read_bytes()
+    edited_sidecar = original_sidecar + b"\n# Operator annotation.\n"
+    sidecar.write_bytes(edited_sidecar)
+    original_manifest = _manifest(host).read_bytes()
+    replace, write = Path.replace, mutation.atomic_write_bytes
+
+    def fail_manifest(path, target):
+        if target == _manifest(host):
+            replace(path, target)
+            raise OSError("interrupted after manifest replacement")
+        return replace(path, target)
+
+    def fail_restore(path, data, **kwargs):
+        if path == _manifest(host):
+            raise PermissionError("manifest locked on restore")
+        if path == sidecar:
+            raise PermissionError("sidecar locked on restore")
+        return write(path, data, **kwargs)
+
+    monkeypatch.setattr(Path, "replace", fail_manifest)
+    monkeypatch.setattr(mutation, "atomic_write_bytes", fail_restore)
+    rc, out, err = _personal(host, "rollback", "--json")
+    result = json.loads(out)
+    assert rc == 2 and result["status"] == "needs-manual-recovery", (out, err)
+    assert result["error"] == "interrupted after manifest replacement"
+    assert "manifest locked" in " ".join(result["recovery_errors"])
+    assert "sidecar locked" in " ".join(result["recovery_errors"])
+    backup = Path(result["recovery_path"]) / ".current"
+    assert (backup / skillfile.MANIFEST_NAME).read_bytes() == original_manifest
+    assert (backup / "agents" / sidecar.name).read_bytes() == edited_sidecar
+    assert (
+        skill.read_bytes() == original_skill
+        and sidecar.read_bytes() == original_sidecar
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["before-mkdir", "after-mkdir", "external-mkdir", "parent-cleanup"]
+)
+def test_snapshot_parent_recovery_removes_only_owned_directories(
+    tmp_path, monkeypatch, fault
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    parent = host / "my-flow" / ".hoa-snapshots"
+    before = _tree_hash(host)
+    mkdir, rmdir, replace = Path.mkdir, Path.rmdir, Path.replace
+
+    def race(path, *args, **kwargs):
+        if path == parent and fault != "parent-cleanup":
+            if fault != "before-mkdir":
+                mkdir(path, *args, **kwargs)
+            if fault == "external-mkdir":
+                (path / "user-data").write_bytes(b"external data")
+                raise PermissionError("external parent appeared")
+            raise KeyboardInterrupt("interrupted while creating parent")
+        return mkdir(path, *args, **kwargs)
+
+    def abort_apply(path, target):
+        if target == _manifest(host):
+            raise OSError("manifest refused")
+        return replace(path, target)
+
+    def interrupt_cleanup(path):
+        if path == parent:
+            raise KeyboardInterrupt("parent cleanup interrupted")
+        return rmdir(path)
+
+    monkeypatch.setattr(Path, "mkdir", race)
+    if fault == "parent-cleanup":
+        monkeypatch.setattr(Path, "replace", abort_apply)
+        monkeypatch.setattr(Path, "rmdir", interrupt_cleanup)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    result = json.loads(out)
+    assert rc == (130 if fault in {"before-mkdir", "after-mkdir"} else 2), (out, err)
+    if fault == "before-mkdir":
+        assert result["status"] == "not-committed" and not parent.exists()
+        assert _tree_hash(host) == before
+        assert not list(host.glob(".hoa-proposal-*"))
+    else:
+        assert result["status"] == "needs-manual-recovery"
+        staging = Path(result["recovery_path"])
+        assert (staging / ".current" / skillfile.MANIFEST_NAME).is_file()
+        expected = (
+            "parent cleanup interrupted"
+            if fault == "parent-cleanup"
+            else "directory ownership is uncertain"
+        )
+        assert any(
+            str(parent) in message and expected in message
+            for message in result["recovery_errors"]
+        )
+        if fault == "external-mkdir":
+            assert (parent / "user-data").read_bytes() == b"external data"
+        else:
+            assert not list(parent.iterdir())
+
+
+@pytest.mark.parametrize("command", ["update", "rollback"])
+def test_locked_first_tracked_file_can_be_retried_without_orphaning_a_snapshot(
+    tmp_path, monkeypatch, command
+):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    opts = ("--apply", "--source", source, "--add-capability", "beta-cap")
+    if command == "rollback":
+        _personal_json(host, "update", *opts)
+        opts = ()
+    skill = host / "my-flow" / "SKILL.md"
+    before = _tree_hash(host)
+    replace = Path.replace
+
+    def deny_replace(path, target):
+        if target == skill:
+            raise PermissionError("tracked file locked")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", deny_replace)
+        rc, out, err = _personal(host, command, *opts, "--json")
+    result = json.loads(out)
+    assert rc == 2 and result["status"] == "not-committed", (out, err)
+    assert "tracked file locked" in result["error"] and _tree_hash(host) == before
+    assert not list(host.glob(f".hoa-{command}-*"))
+    assert _personal_json(host, command, *opts)["status"] == "committed"
+
+
+@pytest.mark.parametrize(
+    "fault", ["interrupt", "noted-missing", "plain-missing", "permission"]
+)
+def test_failed_apply_keeps_original_error_and_reports_secondary_cleanup(
+    tmp_path, monkeypatch, fault
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    original = _tree_hash(host)
+    replace, cleanup = Path.replace, mutation.remove_tree_readonly_safe
+    staging = None
+
+    def abort(path, target):
+        if target == _manifest(host):
+            raise OSError("manifest refused")
+        return replace(path, target)
+
+    def dispose(path):
+        nonlocal staging
+        if not path.name.startswith(".hoa-proposal-"):
+            return cleanup(path)
+        staging = path
+        if fault == "plain-missing":
+            cleanup(path)
+            raise FileNotFoundError("staging already gone")
+        if fault == "interrupt":
+            raise KeyboardInterrupt("staging cleanup interrupted")
+        error = (
+            FileNotFoundError("staging missing")
+            if fault == "noted-missing"
+            else PermissionError("staging locked")
+        )
+        error.add_note("permissions could not be restored")
+        raise error
+
+    monkeypatch.setattr(Path, "replace", abort)
+    monkeypatch.setattr(mutation, "remove_tree_readonly_safe", dispose)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply", "--json")
+    result = json.loads(out)
+    assert (
+        rc == 2
+        and result["error"] == "manifest refused"
+        and result["status"] == "not-committed"
+    ), (out, err)
+    if fault == "plain-missing":
+        assert "cleanup_warnings" not in result and _tree_hash(host) == original
+    else:
+        assert Path(result["recovery_path"]) == staging and staging.is_dir()
+        (warning,) = result["cleanup_warnings"]
+        assert (
+            "staging cleanup interrupted"
+            if fault == "interrupt"
+            else "permissions could not be restored"
+        ) in warning
+        cleanup(staging)
+        assert _tree_hash(host) == original
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "exit-apply",
+        "backup-inspect",
+        "backup-denied",
+        "staging-cleanup",
+        "snapshot-cleanup",
+    ],
+)
+def test_post_commit_failures_keep_the_published_manifest(tmp_path, monkeypatch, fault):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    _personal_json(
+        host, "update", "--apply", "--source", source, "--add-capability", "beta-cap"
+    )
+    _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    snapshots = host / "my-flow" / ".hoa-snapshots"
+    first, second = sorted(snapshots.iterdir())
+    apply, open_file, rmtree = mutation.PersonalWrite._apply, Path.open, shutil.rmtree
+    retired_backups = set()
+
+    def interrupt_on_return(operation):
+        apply(operation)
+        raise KeyboardInterrupt("after successful apply")
+
+    def inspect(path, *args, **kwargs):
+        if path.parent in retired_backups:
+            if fault == "backup-denied":
+                raise PermissionError("backup inspection denied")
+            raise KeyboardInterrupt("backup inspection interrupted")
+        return open_file(path, *args, **kwargs)
+
+    def dispose(path, *args, **kwargs):
+        selected = (
+            Path(path) == first
+            if fault == "snapshot-cleanup"
+            else Path(path).name.startswith(".hoa-rollback-")
+        )
+        if selected:
+            raise KeyboardInterrupt("post-commit cleanup interrupted")
+        return rmtree(path, *args, **kwargs)
+
+    if fault == "exit-apply":
+        monkeypatch.setattr(mutation.PersonalWrite, "_apply", interrupt_on_return)
+    elif fault.startswith("backup-"):
+        replace = Path.replace
+
+        def watch_commit(path, target):
+            result = replace(path, target)
+            if target == _manifest(host):
+                retired_backups.add(path.parents[1] / "beta-cap")
+            return result
+
+        monkeypatch.setattr(Path, "replace", watch_commit)
+        monkeypatch.setattr(Path, "open", inspect)
+    else:
+        monkeypatch.setattr(shutil, "rmtree", dispose)
+
+    rc, out, err = _personal(host, "rollback", "--snapshot", first.name, "--json")
+    result = json.loads(out)
+    assert rc == (0 if fault == "backup-denied" else 130), (out, err)
+    assert result["status"] == (
+        "committed" if fault == "exit-apply" else "committed-with-cleanup-failure"
+    )
+    manifest = json.loads(_manifest(host).read_bytes())
+    assert (
+        manifest["snapshots"] == []
+        and manifest["rollbacks"][-1]["snapshot_id"] == first.name
+    )
+    assert not (host / "beta-cap").exists()
+    if fault == "backup-denied":
+        assert not second.exists() and "backup inspection denied" in " ".join(
+            result["cleanup_warnings"]
+        )
+    else:
+        assert first.exists() and second.exists()  # Ctrl-C must stop cleanup.
+    if fault != "snapshot-cleanup":
+        (staging,) = host.glob(".hoa-rollback-*")
+        assert (staging / "beta-cap" / "SKILL.md").is_file()
+
+
+def test_rollback_does_not_change_permissions_through_an_external_hardlink(tmp_path):
+    import stat
+
+    source, host = _init_host(tmp_path, "alpha-cap")
+    beta = _write_skill(source / "skills", "engineering", "beta-cap")
+    (beta / "asset.txt").write_bytes(b"outside data")
+    _personal_json(host, "update", "--apply", "--source", source, "--add-capability", "beta-cap")
+    installed = host / "beta-cap" / "asset.txt"
+    external = tmp_path / "outside-link"
+    os.link(installed, external)
+    external.chmod(stat.S_IREAD)
+    old_mode = stat.S_IMODE(external.stat().st_mode)
+    try:
+        result = _personal_json(host, "rollback")
+        assert not installed.exists()
+        assert external.read_bytes() == b"outside data"
+        assert stat.S_IMODE(external.stat().st_mode) == old_mode
+        if os.name == "nt":
+            assert result["status"] == "committed-with-cleanup-failure"
+            staged, = host.glob(".hoa-rollback-*")
+            assert (staged / "beta-cap" / "asset.txt").samefile(external)
+        else:
+            assert result["status"] == "committed"
+            assert external.stat().st_nlink == 1
+    finally:
+        external.chmod(stat.S_IWRITE | stat.S_IREAD)
+

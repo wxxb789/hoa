@@ -141,33 +141,21 @@ def rename_with_retry(
     src: Path,
     dst: Path,
     *,
+    replace: bool = False,
     retries: int = 5,
     retry_delay: float = 0.02,
 ) -> None:
     """Rename ``src`` to ``dst`` with bounded PermissionError retry for transient OS locks."""
+    move = src.replace if replace else src.rename
     attempts = max(1, retries)
     for attempt in range(attempts):
         try:
-            src.rename(dst)
+            move(dst)
             return
         except PermissionError:
             if attempt + 1 >= attempts:
                 raise
             time.sleep(retry_delay * (attempt + 1))
-
-
-def path_entry_exists(path: Path) -> bool:
-    """Return True if ``path`` exists as a directory entry (including dangling symlinks).
-
-    Unlike ``os.path.lexists``, non-``FileNotFoundError``/``NotADirectoryError``
-    ``OSError`` failures (e.g. ``PermissionError``) propagate so callers never
-    misclassify an inaccessible path as absent.
-    """
-    try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    return True
 
 
 def format_exception_with_notes(err: BaseException) -> str:

@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Sequence
-from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
 from .compose import (
@@ -16,7 +14,6 @@ from .compose import (
     _normalize_capabilities,
     _skill_config,
     _stage_packages,
-    _staging_parent,
     scan_catalog,
 )
 from .compose_render import (
@@ -41,11 +38,11 @@ from .proposal import (
 )
 from .rules import EMPTY_PREFERENCES, composition_lines
 from .skill_tree import _SkillsTree
+from .mutation import PersonalWrite, plan_skill_change, run_personal_write
 from .skillfile import (
     PersonalError,
     _tracked_bytes,
     adapt_newlines,
-    commit_skill_change,
     detect_newline,
     ensure_evolution_state,
     entry_path,
@@ -57,7 +54,6 @@ from .skillfile import (
     section_body,
     sha256_bytes,
     sha256_text,
-    skill_writer_lock,
     snapshot_id_for,
     split_frontmatter,
     validate_slug,
@@ -380,21 +376,32 @@ def evolve_proposal(
         raise PersonalError("pending_suggestions are advisory and cannot be adopted")
     if record["target_section"].casefold() == "conditional capabilities":
         raise PersonalError("use --merge to change Conditional Capabilities")
-    root = dest.absolute()
     name = target_name(record, name)
     triggers = composition_lines(composition.triggers, "Triggers", "--trigger")
     preferences = composition_lines(
         composition.preferences, "Preferences", "--preference"
     )
-    with skill_writer_lock(root, create=composition.create) if apply else nullcontext():
-        return _evolve_proposal(
-            record, root, name, composition, baseline, apply, triggers, preferences
-        )
+    return run_personal_write(
+        dest,
+        "evolve",
+        lambda operation: _evolve_proposal(
+            operation,
+            record,
+            name,
+            composition,
+            baseline,
+            apply,
+            triggers,
+            preferences,
+        ),
+        create=composition.create,
+        write=apply,
+    )
 
 
 def _evolve_proposal(
+    operation: PersonalWrite,
     record: dict[str, Any],
-    root: Path,
     name: str,
     composition: Composition,
     baseline: dict[str, Any] | None,
@@ -402,6 +409,7 @@ def _evolve_proposal(
     triggers: list[str],
     preferences: list[str],
 ) -> dict[str, Any]:
+    root = operation.root
     skill_dir = entry_path(root, name)
     path = skill_dir / "SKILL.md"
     action = record.get("action")
@@ -522,146 +530,143 @@ def _evolve_proposal(
         raise PersonalError(
             "baseline composition checks failed: " + "; ".join(before["findings"])
         )
-    temp_parent = _staging_parent(root) if apply else None
-    with TemporaryDirectory(prefix=".hoa-evolve-", dir=temp_parent) as temporary:
-        staging = Path(temporary)
-        staged = (
-            _stage_capabilities(root, name, selected, staging, composition.source)
-            if selected
-            else {}
+    staging = operation.staging
+    staged = (
+        _stage_capabilities(root, name, selected, staging, composition.source)
+        if selected
+        else {}
+    )
+    candidate = dict(original)
+    if composition.create:
+        updated, text = _create_entry(
+            skill_dir, staged, selected, triggers, preferences
         )
-        candidate = dict(original)
-        if composition.create:
-            updated, text = _create_entry(
-                skill_dir, staged, selected, triggers, preferences
-            )
-            manifest = initial if initial is not None else updated
-            newline = "\n"
-        else:
-            assert initial is not None and original["SKILL.md"] is not None
-            manifest = updated = initial
-            raw = original["SKILL.md"].decode("utf-8")
-            newline = detect_newline(raw)
-            text = normalize_newlines(raw)
-            if not retiring and adapt_newlines(text, newline) != raw:
-                raise PersonalError(
-                    f"{path}: mixed or unsupported line endings cannot be edited exactly"
-                )
-            if composition.merge:
-                updated, text = _merge_entry(skill_dir, updated, text, staged, selected)
-
-        if retiring:
-            _validate_retirement(
-                skill_dir, manifest, original["SKILL.md"], record["proposed_markdown"]
-            )
-            candidate["SKILL.md"] = None
-            placement = {"mode": "retire"}
-        else:
-            edited, blocks, placement = edit_markdown(record, text, path, updated)
-            updated = dict(updated, blocks={**updated["blocks"], **blocks})
-            if record["target_section"] == "Triggers" and edited != text:
-                edited, updated["triggers"] = _sync_trigger_description(
-                    edited, path, updated["base_refs"]
-                )
-            candidate["SKILL.md"] = adapt_newlines(edited, newline).encode("utf-8")
-            if composition.create:
-                description = _render_description(name, selected, updated["triggers"])
-                candidate["agents/openai.yaml"] = _render_sidecar(
-                    name, description
-                ).encode("utf-8")
-
-        projected = dict(staged)
-        if composition.create and not skill_dir.exists():
-            scratch = staging / name
-            scratch.mkdir()
-            (scratch / "SKILL.md").write_bytes(candidate["SKILL.md"])
-            projected[skill_dir] = scratch
-        restored = {skill_dir / relative: data for relative, data in candidate.items()}
-        tree = _SkillsTree(root, staged=projected, restored=restored)
-        # The projected creation is personal for HOA routing even before its real manifest exists.
-        if skill_dir in projected:
-            manifest_path(projected[skill_dir]).touch()
-        check = (
-            {
-                "label": record["proposed_markdown"],
-                "positive_examples": record["positive_examples"],
-                "hard_negatives": record["hard_negatives"],
-            }
-            if action == "promote_to_check"
-            else None
-        )
-        receipt = {
-            key: record[key]
-            for key in (
-                "proposal_id",
-                "title",
-                "target_section",
-                "data_origin",
-                "evidence_refs",
-                "weakens_gate",
-            )
-        }
-        receipt.update(
-            placement,
-            action=action,
-            lifecycle=lifecycle,
-            target_skill=name,
-            record_sha256=record_digest(record),
-            baseline=baseline,
-            snapshot_id=snapshot_id_for(manifest.get("next_snapshot", 1), skill_dir),
-            capabilities=selected,
-        )
-        if check is not None:
-            receipt["routing_check"] = check
-        updated = _record_adoption(manifest, updated, receipt)
-        after = inspect_root(
-            root,
-            staged=projected,
-            restored=restored,
-            manifest_overrides={skill_dir: updated},
-        )
-        if after["findings"]:
+        manifest = initial if initial is not None else updated
+        newline = "\n"
+    else:
+        assert initial is not None and original["SKILL.md"] is not None
+        manifest = updated = initial
+        raw = original["SKILL.md"].decode("utf-8")
+        newline = detect_newline(raw)
+        text = normalize_newlines(raw)
+        if not retiring and adapt_newlines(text, newline) != raw:
             raise PersonalError(
-                "candidate composition checks failed: " + "; ".join(after["findings"])
+                f"{path}: mixed or unsupported line endings cannot be edited exactly"
             )
-        if retiring:
-            expected = {skill["path"] for skill in before["skills"]} - {name}
-            if expected != {skill["path"] for skill in after["skills"]}:
-                raise PersonalError(
-                    "retirement would change discovery of another skill or alias"
-                )
-        receipt["replay"] = replay = paired_replay(
-            record, name, _SkillsTree(root), tree
+        if composition.merge:
+            updated, text = _merge_entry(skill_dir, updated, text, staged, selected)
+
+    if retiring:
+        _validate_retirement(
+            skill_dir, manifest, original["SKILL.md"], record["proposed_markdown"]
         )
-        diff, files = _preview_files(name, original, candidate, staged)
-        if not files and check is None:
-            raise PersonalError("evolution has no change to adopt")
-        result = {
-            "ok": True,
-            "proposal_id": record["proposal_id"],
-            "target_skill": name,
-            "target_section": record["target_section"],
-            "action": action,
-            "lifecycle": lifecycle,
-            "diff": diff,
-            "files": files,
-            "routing_check": check,
-            "replay": replay,
-            "baseline": baseline,
-            "changed": True,
-            "applied": apply,
-            "already_adopted": False,
-            "snapshot": None,
-        }
-        if apply:
-            result["snapshot"] = commit_skill_change(
-                skill_dir,
-                manifest,
-                updated,
-                f"evolve:{record['proposal_id']}",
-                staged=staged,
-                evolution_files=candidate,
-                expected_files=original,
+        candidate["SKILL.md"] = None
+        placement = {"mode": "retire"}
+    else:
+        edited, blocks, placement = edit_markdown(record, text, path, updated)
+        updated = dict(updated, blocks={**updated["blocks"], **blocks})
+        if record["target_section"] == "Triggers" and edited != text:
+            edited, updated["triggers"] = _sync_trigger_description(
+                edited, path, updated["base_refs"]
             )
-            result["adoption"] = receipt
-        return result
+        candidate["SKILL.md"] = adapt_newlines(edited, newline).encode("utf-8")
+        if composition.create:
+            description = _render_description(name, selected, updated["triggers"])
+            candidate["agents/openai.yaml"] = _render_sidecar(name, description).encode(
+                "utf-8"
+            )
+
+    projected = dict(staged)
+    if composition.create and not skill_dir.exists():
+        scratch = staging / name
+        scratch.mkdir()
+        (scratch / "SKILL.md").write_bytes(candidate["SKILL.md"])
+        projected[skill_dir] = scratch
+    restored = {skill_dir / relative: data for relative, data in candidate.items()}
+    tree = _SkillsTree(root, staged=projected, restored=restored)
+    # The projected creation is personal for HOA routing even before its real manifest exists.
+    if skill_dir in projected:
+        manifest_path(projected[skill_dir]).touch()
+    check = (
+        {
+            "label": record["proposed_markdown"],
+            "positive_examples": record["positive_examples"],
+            "hard_negatives": record["hard_negatives"],
+        }
+        if action == "promote_to_check"
+        else None
+    )
+    receipt = {
+        key: record[key]
+        for key in (
+            "proposal_id",
+            "title",
+            "target_section",
+            "data_origin",
+            "evidence_refs",
+            "weakens_gate",
+        )
+    }
+    receipt.update(
+        placement,
+        action=action,
+        lifecycle=lifecycle,
+        target_skill=name,
+        record_sha256=record_digest(record),
+        baseline=baseline,
+        snapshot_id=snapshot_id_for(manifest.get("next_snapshot", 1), skill_dir),
+        capabilities=selected,
+    )
+    if check is not None:
+        receipt["routing_check"] = check
+    updated = _record_adoption(manifest, updated, receipt)
+    after = inspect_root(
+        root,
+        staged=projected,
+        restored=restored,
+        manifest_overrides={skill_dir: updated},
+    )
+    if after["findings"]:
+        raise PersonalError(
+            "candidate composition checks failed: " + "; ".join(after["findings"])
+        )
+    if retiring:
+        expected = {skill["path"] for skill in before["skills"]} - {name}
+        if expected != {skill["path"] for skill in after["skills"]}:
+            raise PersonalError(
+                "retirement would change discovery of another skill or alias"
+            )
+    receipt["replay"] = replay = paired_replay(record, name, _SkillsTree(root), tree)
+    diff, files = _preview_files(name, original, candidate, staged)
+    if not files and check is None:
+        raise PersonalError("evolution has no change to adopt")
+    result = {
+        "ok": True,
+        "proposal_id": record["proposal_id"],
+        "target_skill": name,
+        "target_section": record["target_section"],
+        "action": action,
+        "lifecycle": lifecycle,
+        "diff": diff,
+        "files": files,
+        "routing_check": check,
+        "replay": replay,
+        "baseline": baseline,
+        "changed": True,
+        "applied": apply,
+        "already_adopted": False,
+        "snapshot": None,
+    }
+    if apply:
+        result["snapshot"] = plan_skill_change(
+            operation,
+            skill_dir,
+            manifest,
+            updated,
+            f"evolve:{record['proposal_id']}",
+            staged=staged,
+            evolution_files=candidate,
+            expected_files=original,
+        )
+        result["adoption"] = receipt
+    return result
