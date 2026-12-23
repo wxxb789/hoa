@@ -77,7 +77,6 @@ Clone `wxxb789/hoa` (for example to `~/.local/share/hoa`), then wire the adapter
    Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.pi/agent/extensions/dsv41f-enhance.ts` (or pass `--extension <hoa>/extensions/dsv41f-enhance/adapters/pi-family.ts`).
 3. **`omo` (Oh My OpenAgent — depends on host edition)**:
    - **OmO Native (standalone `omo` CLI on Senpi, Pi-compatible)**: Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.omo/agent/extensions/dsv41f-enhance.ts` (or `$OMO_CODING_AGENT_DIR/extensions/`).
-   - **OmO OpenCode V2 edition**: Runs inside OpenCode V2, so install `extensions/dsv41f-enhance/adapters/opencode.ts` via OpenCode V2's plugin directory (`~/.config/opencode/plugins/dsv41f-enhance.ts` or `opencode.json`).
 4. **`opencode` (OpenCode V2, `>= 2.x`)**:
    - **OpenCode V2 (`>= 2.x`, verified against `opencode v2.6.7`)**: Symlink or directly re-export `extensions/dsv41f-enhance/adapters/opencode.ts` under `~/.config/opencode/plugins/dsv41f-enhance.ts` (or register a plugin directory under `"plugins"` in `opencode.json`). The default export (`OpenCodeV2Plugin`) satisfies the pure OpenCode V2 native plugin module contract (`{ id: "hoa-dsv41f-enhance", setup(ctx) }`), registering `session.hook("context")`, `tool.hook("execute.before")`, `tool.hook("execute.after")`, and `event.subscribe(...)`.
 5. **`dsh` (DeepSeek Harness)**:

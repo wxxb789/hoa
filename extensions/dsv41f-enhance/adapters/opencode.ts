@@ -93,38 +93,26 @@ export interface OpenCodeV2ContextHookInput {
 
 export interface OpenCodeV2ToolBeforeInput {
   tool: string;
+  info?: unknown;
   sessionID?: string;
   agent?: string;
   messageID?: string;
   id?: string;
-  callID?: string;
   codemode?: boolean;
-  directory?: string;
-  worktree?: string;
-  cwd?: string;
-  model?: OpenCodeModelRef | string | null;
   input?: unknown;
-  args?: unknown;
 }
 
 export interface OpenCodeV2ToolAfterInput {
   tool: string;
+  info?: unknown;
   sessionID?: string;
   agent?: string;
   messageID?: string;
   id?: string;
-  callID?: string;
-  directory?: string;
-  worktree?: string;
-  cwd?: string;
-  model?: OpenCodeModelRef | string | null;
+  codemode?: boolean;
   input?: unknown;
-  args?: unknown;
-  output?: unknown;
   result?: unknown;
-  metadata?: unknown;
   error?: unknown;
-  isError?: boolean;
   status?: string;
 }
 
@@ -257,75 +245,51 @@ function extractLocationCwd(location: OpenCodeLocation | string | undefined): st
   return undefined;
 }
 
-function resolveToolCwd(
-  input: { cwd?: string; directory?: string; worktree?: string } | undefined,
-  fallbackCwd: string | undefined,
-): string | undefined {
-  const direct = input?.cwd ?? input?.directory ?? input?.worktree ?? fallbackCwd;
-  if (typeof direct === "string" && direct.trim().length > 0) {
-    return direct.trim();
-  }
-  return undefined;
-}
-
 /**
  * Detect structured tool execution errors in OpenCode V2 `tool.hook("execute.after")` payloads.
  *
- * Uses ONLY structured fields (`isError`, `error`, `status`, `metadata.error`, `metadata.isError`)
+ * Uses ONLY structured V2 fields (`status === "error"`, `error`, `result.error`, `result.isError`,
+ * `result.status === "error"`, `result.metadata.error`, `result.metadata.isError`)
  * — never scrapes free-form output text (which false-positives when a successful edit echoes diff
  * or LSP output containing `"error:"`).
  */
 function isOpenCodeToolOutcomeError(
   input:
     | {
-        isError?: boolean;
         error?: unknown;
         status?: string;
-        output?: unknown;
         result?: unknown;
-        metadata?: unknown;
       }
     | undefined,
 ): boolean {
-  if (input?.isError === true || Boolean(input?.error)) {
+  if (Boolean(input?.error)) {
     return true;
   }
   if (typeof input?.status === "string") {
-    const st = input.status.trim().toLowerCase();
-    if (st === "error" || st === "failed" || st === "failure") {
+    if (input.status.trim().toLowerCase() === "error") {
       return true;
     }
   }
-  const outRec =
-    input?.output && typeof input.output === "object"
-      ? (input.output as Record<string, unknown>)
-      : input?.result && typeof input.result === "object"
-        ? (input.result as Record<string, unknown>)
-        : undefined;
-  if (outRec) {
-    if (outRec.isError === true || Boolean(outRec.error)) {
+  const resultRec =
+    input?.result && typeof input.result === "object"
+      ? (input.result as Record<string, unknown>)
+      : undefined;
+  if (resultRec) {
+    if (resultRec.isError === true || Boolean(resultRec.error)) {
       return true;
     }
-    if (typeof outRec.status === "string") {
-      const st = outRec.status.trim().toLowerCase();
-      if (st === "error" || st === "failed" || st === "failure") {
+    if (typeof resultRec.status === "string") {
+      if (resultRec.status.trim().toLowerCase() === "error") {
         return true;
       }
     }
     const meta =
-      outRec.metadata && typeof outRec.metadata === "object"
-        ? (outRec.metadata as Record<string, unknown>)
+      resultRec.metadata && typeof resultRec.metadata === "object"
+        ? (resultRec.metadata as Record<string, unknown>)
         : undefined;
     if (meta && (meta.isError === true || Boolean(meta.error))) {
       return true;
     }
-  }
-  const directMeta =
-    input?.metadata && typeof input.metadata === "object"
-      ? (input.metadata as Record<string, unknown>)
-      : undefined;
-  if (directMeta && (directMeta.isError === true || Boolean(directMeta.error))) {
-    return true;
   }
   return false;
 }
@@ -426,10 +390,6 @@ function applyClonedMessagesInPlace(
   targetMessages: unknown[],
   nextMessages: readonly unknown[],
 ): void {
-  if (targetMessages.length !== nextMessages.length) {
-    targetMessages.splice(0, targetMessages.length, ...nextMessages);
-    return;
-  }
   for (let i = 0; i < nextMessages.length; i += 1) {
     if (targetMessages[i] !== nextMessages[i]) {
       targetMessages[i] = nextMessages[i];
@@ -804,10 +764,6 @@ export async function setupOpenCodeV2Plugin(
   async function resolveV2ToolModel(
     input: OpenCodeV2ToolBeforeInput | OpenCodeV2ToolAfterInput,
   ): Promise<ResolvedModel | undefined> {
-    const explicit = extractOpenCodeModel(input?.model);
-    if (explicit.modelId) {
-      return explicit;
-    }
     const stored = tracker.lookupAndTouch(input?.sessionID);
     if (stored?.modelId) {
       return stored;
@@ -832,17 +788,9 @@ export async function setupOpenCodeV2Plugin(
   }
 
   async function resolveV2ToolCwd(
-    input: OpenCodeV2ToolBeforeInput | OpenCodeV2ToolAfterInput,
     sessionKey: string,
     recordedCwd?: string,
   ): Promise<string | undefined> {
-    const direct = resolveToolCwd(input, undefined);
-    if (direct) {
-      if (sessionKey !== "__default__") {
-        rememberSessionCwd(sessionKey, direct);
-      }
-      return direct;
-    }
     if (recordedCwd) {
       return recordedCwd;
     }
@@ -922,11 +870,11 @@ export async function setupOpenCodeV2Plugin(
 
       const sessionKey = normalizeSessionKey(input?.sessionID);
       const toolName = input?.tool ?? "";
-      const toolArgs = input?.input ?? input?.args;
-      const toolCwd = await resolveV2ToolCwd(input, sessionKey);
+      const toolArgs = input?.input;
+      const toolCwd = await resolveV2ToolCwd(sessionKey);
       runOpenCodeToolGuards(loopBreaker, sessionKey, toolName, toolArgs, toolCwd);
 
-      const callKey = input?.callID ?? input?.id;
+      const callKey = input?.id;
       if (typeof callKey === "string" && callKey.length > 0) {
         inFlightCalls.record(sessionKey, callKey, {
           sessionKey,
@@ -946,7 +894,7 @@ export async function setupOpenCodeV2Plugin(
           typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
             ? input.sessionID.trim()
             : undefined;
-        const callKey = input?.callID ?? input?.id;
+        const callKey = input?.id;
         const recorded =
           typeof callKey === "string"
             ? inFlightCalls.consume(explicitSession, callKey)
@@ -964,11 +912,11 @@ export async function setupOpenCodeV2Plugin(
           return;
         }
         const failed = isOpenCodeToolOutcomeError(input);
-        const toolCwd = await resolveV2ToolCwd(input, sessionKey, recorded?.cwd);
+        const toolCwd = await resolveV2ToolCwd(sessionKey, recorded?.cwd);
         loopBreaker.recordOutcome(
           sessionKey,
           recorded?.tool ?? input?.tool ?? "",
-          recorded?.args ?? input?.input ?? input?.args,
+          recorded?.args ?? input?.input,
           failed,
           toolCwd,
         );

@@ -38,18 +38,32 @@ const L27_CMD = "echo hi > out.py";
 const L27_RE = /\[dsv41f-enhance:L27\]/;
 const USER_SUFFIX = getUserTurnSuffix();
 
-let savedSteerEnv: string | undefined;
+const ISOLATED_ENV_KEYS = [
+  "HOA_DSV41F_STEER",
+  "HOA_DSV41F_SYSTEM_PROMPT",
+  "HOA_DSV41F_DEBUG",
+  "HOA_DSV41F_ENHANCE_DISABLE",
+  "HOA_DSV41F_ENHANCE_EXTRA_MODELS",
+  "HOA_DSV41F_ENHANCE_SPEC_DIR",
+] as const;
+
+const savedEnv: Record<string, string | undefined> = {};
 
 beforeEach(() => {
-  savedSteerEnv = process.env.HOA_DSV41F_STEER;
-  delete process.env.HOA_DSV41F_STEER;
+  for (const key of ISOLATED_ENV_KEYS) {
+    savedEnv[key] = process.env[key];
+    delete process.env[key];
+  }
 });
 
 afterEach(() => {
-  if (savedSteerEnv === undefined) {
-    delete process.env.HOA_DSV41F_STEER;
-  } else {
-    process.env.HOA_DSV41F_STEER = savedSteerEnv;
+  for (const key of ISOLATED_ENV_KEYS) {
+    const prev = savedEnv[key];
+    if (prev === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = prev;
+    }
   }
 });
 
@@ -364,8 +378,13 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
 
   const runV2Write = (
     toolHook: (input: OpenCodeV2ToolBeforeInput) => void | Promise<void>,
-    sessionID: string,
-  ) => toolHook({ tool: "shell", sessionID, input: { command: L27_CMD } });
+    sessionID?: string,
+  ) =>
+    toolHook(
+      sessionID === undefined
+        ? { tool: "shell", input: { command: L27_CMD } }
+        : { tool: "shell", sessionID, input: { command: L27_CMD } },
+    );
 
   const registerV2Ds = (
     contextHook: (input: OpenCodeV2ContextHookInput) => void | Promise<void>,
@@ -431,6 +450,7 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         "session.busy",
         "message.created",
         "message.updated",
+        "message.part.updated",
       ]) {
         expect(subscribed).not.toContain(nonV2Event);
       }
@@ -476,6 +496,21 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         content: [{ type: "text", text: `Fix bug\n\n${USER_SUFFIX}` }],
       });
 
+      // HOA_DSV41F_STEER=off disables ephemeral suffix injection through V2 context hook.
+      await withEnvAsync({ HOA_DSV41F_STEER: "off" }, async () => {
+        const offMessages = [{ role: "user", content: [{ type: "text", text: "No steer" }] }];
+        await contextHook({
+          sessionID: "ses-ds",
+          model: { id: "deepseek-v4.1-flash-1214:high", providerID: "opendesign" },
+          system: dsSystem,
+          messages: offMessages,
+        });
+        expect(offMessages[0]).toEqual({
+          role: "user",
+          content: [{ type: "text", text: "No steer" }],
+        });
+      });
+
       // Opt-in system prompt via HOA_DSV41F_SYSTEM_PROMPT=on.
       await withEnvAsync({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, async () => {
         await contextHook({
@@ -498,6 +533,9 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       await expect(
         toolHook({ tool: "shell", sessionID: "ses-ds", input: { command: "pytest" } }),
       ).resolves.toBeUndefined();
+      // Untracked or missing sessionID must fail-safe without borrowing ses-ds's DeepSeek model.
+      await expect(runV2Write(toolHook, "ses-unknown")).resolves.toBeUndefined();
+      await expect(runV2Write(toolHook)).resolves.toBeUndefined();
       await host.pushEvent({ type: "session.deleted", data: { sessionID: "ses-ds" } });
       await expect(runV2Write(toolHook, "ses-ds")).resolves.toBeUndefined();
       await dispose();
@@ -535,33 +573,33 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         await contextHook({ sessionID: "ses-lp1", model: DS_HIGH_MODEL, messages: [] });
         // WT1 blocks relative path in linked worktree.
         await expect(
-          beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: "w1", input: { path: "rel.ts" } }),
+          beforeHook({ tool: "edit", sessionID: "ses-lp1", id: "w1", input: { path: "rel.ts" } }),
         ).rejects.toThrow(/\[dsv41f-enhance:WT1\]/);
 
         // 3 consecutive structured-error edits via execute.after trip LP1.
         const absFile = `${worktreeDir}/target.ts`;
         for (let i = 0; i < 3; i += 1) {
-          await beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: `e-${i}`, input: { path: absFile } });
+          await beforeHook({ tool: "edit", sessionID: "ses-lp1", id: `e-${i}`, input: { path: absFile } });
           await afterHook({
             tool: "edit",
             sessionID: "ses-lp1",
-            callID: `e-${i}`,
-            isError: true,
+            id: `e-${i}`,
+            status: "error",
             error: "oldString not found",
           });
         }
         await expect(
-          beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: "e-3", input: { path: absFile } }),
+          beforeHook({ tool: "edit", sessionID: "ses-lp1", id: "e-3", input: { path: absFile } }),
         ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
 
         // session.deleted clears LP1 state so a recreated session ID starts clean.
         await host.pushEvent({ type: "session.deleted", data: { sessionID: "ses-lp1" } });
         await contextHook({ sessionID: "ses-lp1", model: DS_HIGH_MODEL, messages: [] });
         await expect(
-          beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: "e-4", input: { path: absFile } }),
+          beforeHook({ tool: "edit", sessionID: "ses-lp1", id: "e-4", input: { path: absFile } }),
         ).resolves.toBeUndefined();
 
-        // Cross-session composite `(sessionID, callID)` isolation:
+        // Cross-session composite `(sessionID, id)` isolation:
         // Session A fails 3 times with identical `call_1` -> Session B using `call_1` is NOT blocked.
         await contextHook({ sessionID: "ses-a", model: DS_HIGH_MODEL, messages: [] });
         await contextHook({ sessionID: "ses-b", model: DS_HIGH_MODEL, messages: [] });
@@ -569,21 +607,21 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         await beforeHook({
           tool: "edit",
           sessionID: "ses-b",
-          callID: "call_1",
+          id: "call_1",
           input: { path: sharedTarget },
         });
         for (let i = 0; i < 3; i += 1) {
           await beforeHook({
             tool: "edit",
             sessionID: "ses-a",
-            callID: "call_1",
+            id: "call_1",
             input: { path: sharedTarget },
           });
           await afterHook({
             tool: "edit",
             sessionID: "ses-a",
-            callID: "call_1",
-            isError: true,
+            id: "call_1",
+            status: "error",
             error: "mismatch",
           });
         }
@@ -591,17 +629,17 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
           beforeHook({
             tool: "edit",
             sessionID: "ses-a",
-            callID: "call_1",
+            id: "call_1",
             input: { path: sharedTarget },
           }),
         ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
         // Session B's in-flight `call_1` completes cleanly and its next edit is NOT blocked.
-        await afterHook({ tool: "edit", sessionID: "ses-b", callID: "call_1" });
+        await afterHook({ tool: "edit", sessionID: "ses-b", id: "call_1", status: "completed" });
         await expect(
           beforeHook({
             tool: "edit",
             sessionID: "ses-b",
-            callID: "call_1",
+            id: "call_1",
             input: { path: sharedTarget },
           }),
         ).resolves.toBeUndefined();
@@ -609,6 +647,173 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         await dispose();
       }
     });
+  });
+
+  test("V2 execute.after gates on allowlisted model, ignores free-form 'error:' result text, detects native structured errors, and bounds inFlightCalls", async () => {
+    const host = createFakeV2Host({ directory: PKG_ROOT });
+    const dispose = await openCodeDefaultPlugin.setup(host.ctx);
+    const contextHook = host.sessionHooks.get("context")!;
+    const beforeHook = host.toolHooks.get("execute.before")!;
+    const afterHook = host.toolHooks.get("execute.after")!;
+
+    try {
+      // 1. Non-allowlisted session: execute.after must NOT accumulate LP1 strikes.
+      await contextHook({ sessionID: "ses-sota", model: OTHER_MODEL, messages: [] });
+      for (let i = 0; i < 4; i += 1) {
+        await afterHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `sota-${i}`,
+          input: { filePath: "/abs/x.ts" },
+          status: "error",
+          error: "edit failed",
+        });
+      }
+      // Switching that session to Flash starts clean (0 strikes leaked from SOTA turns).
+      await registerV2Ds(contextHook, "ses-sota");
+      await expect(
+        beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: "f-0",
+          input: { filePath: "/abs/x.ts" },
+        }),
+      ).resolves.toBeUndefined();
+
+      // 2. Completed edit whose diff/LSP result text contains "error:" / "Error:" MUST NOT
+      // false-positive as an error — and must reset prior LP1 strikes.
+      for (let i = 0; i < 2; i += 1) {
+        await beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `pre-err-${i}`,
+          input: { filePath: "/abs/diff.ts" },
+        });
+        await afterHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `pre-err-${i}`,
+          status: "error",
+          error: "mismatch",
+        });
+      }
+      for (let i = 0; i < 4; i += 1) {
+        await beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `ok-${i}`,
+          input: { filePath: "/abs/diff.ts" },
+        });
+        await afterHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `ok-${i}`,
+          status: "completed",
+          result: {
+            title: "edit",
+            output: "+ console.log('Error: expected validation message')\nLSP diagnostics: 0 error: ok",
+            metadata: {},
+          },
+        });
+      }
+      await expect(
+        beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: "ok-4",
+          input: { filePath: "/abs/diff.ts" },
+        }),
+      ).resolves.toBeUndefined();
+
+      // 3. Native V2 structured error shapes (`status: "error"`, `result.metadata.error`,
+      // and `error` field) trip LP1 after 3 consecutive strikes.
+      const structuredErrorPayloads: Array<Partial<OpenCodeV2ToolAfterInput>> = [
+        { status: "error" },
+        { status: "completed", result: { metadata: { error: "patch rejected" } } },
+        { status: "error", error: "oldString not found" },
+      ];
+      for (let i = 0; i < 3; i += 1) {
+        await beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `err-${i}`,
+          input: { filePath: "/abs/y.ts" },
+        });
+        await afterHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `err-${i}`,
+          ...structuredErrorPayloads[i],
+        });
+      }
+      await expect(
+        beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: "err-3",
+          input: { filePath: "/abs/y.ts" },
+        }),
+      ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
+
+      // 4. Bounded inFlightCalls cap (> MAX_IN_FLIGHT_CALLS = 512): oldest calls are evicted,
+      // and stale/evicted execute.after without sessionID or input fails safe cleanly.
+      const retainedTarget = "/abs/cap-599.ts";
+      for (let i = 0; i < 600; i += 1) {
+        await beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `leak-${i}`,
+          input: { filePath: `/abs/cap-${i}.ts` },
+        });
+      }
+      // leak-0 was evicted (>512 calls ago): 3 error afterHooks without input cannot recover its path,
+      // so /abs/cap-0.ts has 0 strikes.
+      for (let k = 0; k < 3; k += 1) {
+        await afterHook({ tool: "edit", sessionID: "ses-sota", id: "leak-0", status: "error" });
+      }
+      await expect(
+        beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: "leak-0-next",
+          input: { filePath: "/abs/cap-0.ts" },
+        }),
+      ).resolves.toBeUndefined();
+
+      // By contrast, recent call leak-599 is still retained in inFlightCalls: afterHook without
+      // input recovers /abs/cap-599.ts (strike 1), and 2 more failed edits on that path trip LP1.
+      await afterHook({ tool: "edit", sessionID: "ses-sota", id: "leak-599", status: "error" });
+      for (let k = 0; k < 2; k += 1) {
+        await beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `ret-${k}`,
+          input: { filePath: retainedTarget },
+        });
+        await afterHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `ret-${k}`,
+          status: "error",
+        });
+      }
+      await expect(
+        beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: "ret-2",
+          input: { filePath: retainedTarget },
+        }),
+      ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
+
+      // Idle clears remaining in-flight entries; stale execute.after without sessionID must not throw.
+      await host.pushEvent({ type: "session.idle", data: { sessionID: "ses-sota" } });
+      await expect(
+        afterHook({ tool: "shell", id: "leak-598", status: "completed", result: { output: "ok" } }),
+      ).resolves.toBeUndefined();
+    } finally {
+      await dispose();
+    }
   });
 
   test("V2 setup falls back to ctx.session.get on hot-reloaded sessions and degrades on non-server context", async () => {
@@ -743,7 +948,7 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
     try {
       // Register an active long-lived DSv4.1F session and start an in-flight tool call on it.
       await registerV2Ds(contextHook, "s-active");
-      await beforeHook({ tool: "shell", sessionID: "s-active", callID: "c-active", input: { command: "pytest" } });
+      await beforeHook({ tool: "shell", sessionID: "s-active", id: "c-active", input: { command: "pytest" } });
 
       // Churn 300 other sessions (transitioning to idle via session.execution.succeeded) to exceed MAX_IDLE_SESSIONS (256).
       await churnV2IdleSessions(contextHook, host.pushEvent, "s-churn", 300, "session.execution.succeeded");
@@ -755,7 +960,7 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       await expect(runV2Write(beforeHook, "s-churn-0")).resolves.toBeUndefined();
 
       // Finish the in-flight call and delete the active session via session.deleted -> cleaned up.
-      await afterHook({ tool: "shell", sessionID: "s-active", callID: "c-active" });
+      await afterHook({ tool: "shell", sessionID: "s-active", id: "c-active", status: "completed" });
       await host.pushEvent({ type: "session.deleted", data: { sessionID: "s-active" } });
       await expect(runV2Write(beforeHook, "s-active")).resolves.toBeUndefined();
     } finally {
@@ -772,11 +977,11 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
     try {
       await registerV2Ds(contextHook, "s-failed-tool-a");
       // Start a tool call that aborts/throws before execute.after runs.
-      await beforeHook({ tool: "shell", sessionID: "s-failed-tool-a", callID: "c-a", input: { command: "pytest" } });
+      await beforeHook({ tool: "shell", sessionID: "s-failed-tool-a", id: "c-a", input: { command: "pytest" } });
       await host.pushEvent({ type: "session.idle", data: { sessionID: "s-failed-tool-a" } });
 
       await registerV2Ds(contextHook, "s-failed-tool-b");
-      await beforeHook({ tool: "shell", sessionID: "s-failed-tool-b", callID: "c-b", input: { command: "pytest" } });
+      await beforeHook({ tool: "shell", sessionID: "s-failed-tool-b", id: "c-b", input: { command: "pytest" } });
       await host.pushEvent({
         type: "session.status",
         data: { sessionID: "s-failed-tool-b", status: { type: "idle" } },
@@ -793,20 +998,23 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
     }
   });
 
-  test("does not promote an idle session back to active on unknown metadata events", async () => {
+  test("does not promote an idle session back to active on non-activity subscribed events (session.model.selected)", async () => {
     const host = createFakeV2Host({ directory: PKG_ROOT });
     const dispose = await openCodeDefaultPlugin.setup(host.ctx);
     const contextHook = host.sessionHooks.get("context")!;
     const beforeHook = host.toolHooks.get("execute.before")!;
 
     try {
-      await registerV2Ds(contextHook, "s-renamed-idle");
-      await host.pushEvent({ type: "session.idle", data: { sessionID: "s-renamed-idle" } });
-      // Metadata edit (e.g. session rename) on an idle session must not mark it active.
-      await host.pushEvent({ type: "session.updated", data: { info: { id: "s-renamed-idle" } } });
+      await registerV2Ds(contextHook, "s-idle-model-switch");
+      await host.pushEvent({ type: "session.idle", data: { sessionID: "s-idle-model-switch" } });
+      // Changing the selected model on an idle session must preserve idle state so it remains evictable.
+      await host.pushEvent({
+        type: "session.model.selected",
+        data: { sessionID: "s-idle-model-switch", model: DS_HIGH_MODEL },
+      });
 
       await churnV2IdleSessions(contextHook, host.pushEvent, "s-idle-upd", 260);
-      await expect(runV2Write(beforeHook, "s-renamed-idle")).resolves.toBeUndefined();
+      await expect(runV2Write(beforeHook, "s-idle-model-switch")).resolves.toBeUndefined();
     } finally {
       await dispose();
     }
