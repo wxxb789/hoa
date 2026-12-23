@@ -480,17 +480,81 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertIsNone(outcome.returncode)
         self.assertIn("refusing Windows batch shim", outcome.stderr)
 
-    def test_eol_parser_flags_crlf_and_mixed_and_ignores_lf(self) -> None:
-        sample = (
-            "i/lf    w/lf    attr/text=auto eol=lf\tAGENTS.md\n"
-            "i/crlf  w/crlf  attr/\tbad/crlf.py\n"
-            "i/mixed w/mixed attr/\tbad/mixed.md\n"
-            "i/-text w/-text attr/\tassets/logo.png\n"
-        )
-        self.assertEqual(
-            check_runner._parse_non_lf_paths(sample),
-            [("bad/crlf.py", "i/crlf"), ("bad/mixed.md", "i/mixed")],
-        )
+    def test_eol_check_uses_git_index_not_worktree_or_path_spelling(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args: str) -> None:
+                subprocess.run(
+                    ["git", *args], cwd=root, check=True, capture_output=True
+                )
+
+            git("init", "--quiet")
+            (root / ".gitattributes").write_bytes(b"* -text\n")
+            (root / "mentions i-crlf.txt").write_bytes(b"i/crlf\ni/mixed\n")
+            (root / "binary.dat").write_bytes(b"\0\r\n")
+            (root / "empty.txt").touch()
+            git("add", "--", ".")
+            (root / "mentions i-crlf.txt").write_bytes(b"worktree only\r\n")
+            self.assertEqual(check_runner._check_eol(root).status, "PASS")
+
+            (root / "crlf.txt").write_bytes(b"index\r\n")
+            (root / "mixed.txt").write_bytes(b"index\r\nand\n")
+            git("add", "--", "crlf.txt", "mixed.txt")
+            (root / "crlf.txt").write_bytes(b"clean worktree\n")
+            result = check_runner._check_eol(root)
+            self.assertEqual(result.status, "FAIL")
+            self.assertEqual(
+                result.lines,
+                (
+                    "crlf.txt:1: tracked with i/crlf",
+                    "mixed.txt:1: tracked with i/mixed",
+                ),
+            )
+
+    def test_eol_check_fails_closed_on_malformed_index_records(self) -> None:
+        for output in (
+            "100644\0lf\0valid.txt\0partial",
+            "100644\0unknown\0file.txt\0",
+            "100644\0\0file.txt\0",
+            "100644\0lf\0\0",
+            "invalid-mode\0lf\0file.txt\0",
+            "120000\0lf\0symlink\0",
+        ):
+            with (
+                self.subTest(output=output),
+                mock.patch.object(
+                    check_runner,
+                    "_run_cmd",
+                    return_value=check_runner.CmdOutcome(0, output, ""),
+                ),
+            ):
+                result = check_runner._check_eol(REPO_ROOT)
+                self.assertEqual(result.status, "FAIL")
+                self.assertIn("evidence is invalid", result.detail)
+
+    def test_structured_stdout_is_verbatim_and_cannot_be_truncated_or_lossy(
+        self,
+    ) -> None:
+        command = [
+            sys.executable,
+            "-c",
+            r"import sys; sys.stdout.buffer.write(b'a\x00b\r\n')",
+        ]
+        result = harness_proc.run_cmd(command, REPO_ROOT, structured_stdout=True)
+        self.assertEqual((result.returncode, result.stdout), (0, "a\0b\r\n"))
+        with mock.patch.object(harness_proc, "MAX_CAPTURE_BYTES", 4):
+            result = harness_proc.run_cmd(command, REPO_ROOT, structured_stdout=True)
+        self.assertTrue(result.setup_error)
+        self.assertIn("structured stdout exceeds 4 bytes", result.stderr)
+        invalid = [
+            sys.executable,
+            "-c",
+            r"import sys; sys.stdout.buffer.write(b'\xff')",
+        ]
+        result = harness_proc.run_cmd(invalid, REPO_ROOT, structured_stdout=True)
+        self.assertTrue(result.setup_error)
+        self.assertIn("failed to read captured output", result.stderr)
 
     def test_eol_check_fails_closed_on_zero_tracked_files(self) -> None:
         empty_outcome = check_runner.CmdOutcome(0, "", "")
