@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -268,6 +269,141 @@ def test_loc_does_not_read_source_or_declarations_across_a_nested_git_boundary(
     _init_repo(tmp_path / "foreign")
     report = scan_repo_loc(tmp_path, threshold=2)
     assert [v.path for v in report.violations] == ["src/local.py"]
+
+
+def test_loc_does_not_activate_manifest_in_carried_directory(tmp_path: Path) -> None:
+    _loc_fixture(
+        tmp_path,
+        {
+            ".harness/upstream-manifest.toml": (
+                'schema_version = 1\n[layout]\ncarry_root = "."\nown_dir = "src"\n'
+                '[carried]\ndirectories = ["vendor/copied"]\n'
+            ),
+            "vendor/copied/.harness/upstream-manifest.txt": "Foreign legacy data.\n",
+            "vendor/copied/.harness/loc-exclusions.toml": "Invalid foreign declarations.\n",
+            "vendor/copied/carried.py": "x = 1\n" * 3,
+            "vendor/copied-neighbor/live.py": "x = 1\n" * 3,
+            "src/local.py": "x = 1\n" * 3,
+        },
+    )
+    report = scan_repo_loc(tmp_path, threshold=2)
+    assert report.scanned_files == 2
+    assert [v.path for v in report.violations] == [
+        "src/local.py",
+        "vendor/copied-neighbor/live.py",
+    ]
+
+
+def test_loc_uses_staged_declarations_and_does_not_exempt_from_worktree_edits(
+    tmp_path: Path,
+) -> None:
+    name = ".harness/loc-exclusions.toml"
+    valid = 'schema_version = 1\nfrozen_evaluation = ["historical"]\n'
+    _loc_fixture(
+        tmp_path,
+        {
+            name: valid,
+            "historical/archive.py": "x = 1\n" * 3,
+            "live/tool.py": "x = 1\n" * 3,
+        },
+    )
+    declaration = tmp_path / name
+    declaration.write_text(valid.replace('"historical"', '"live"'), encoding="utf-8")
+    result = scan_repo_loc(tmp_path, threshold=2)
+    assert [v.path for v in result.violations] == ["live/tool.py"]
+    declaration.write_text("malformed staged TOML\n", encoding="utf-8")
+    _git(tmp_path, "add", "--", name)
+    declaration.write_text(valid, encoding="utf-8")
+    rc, out, err = _run_cli(["harness", "loc-scan", str(tmp_path), "--json"])
+    assert (rc, out) == (2, "")
+    assert name in err
+
+
+def test_loc_does_not_ignore_linked_active_harness_directory(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    name = ".harness/loc-exclusions.toml"
+    _loc_fixture(repo, {name: "schema_version = 1\n", "live.py": "x = 1\n" * 3})
+    harness = repo / ".harness"
+    redirected = tmp_path / "outside"
+    harness.rename(redirected)
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd.exe", "/c", "mklink", "/J", str(harness), str(redirected)],
+            check=True,
+            capture_output=True,
+        )
+    else:
+        harness.symlink_to(redirected, target_is_directory=True)
+    try:
+        rc, out, err = _run_cli(["harness", "loc-scan", str(repo), "--json"])
+        assert (rc, out) == (2, "")
+        assert ".harness" in err
+    finally:
+        if os.name == "nt":
+            harness.rmdir()
+        else:
+            harness.unlink()
+
+
+def test_loc_reads_git_mode_when_checkout_materializes_symlink_as_plain_file(
+    tmp_path: Path,
+) -> None:
+    _loc_fixture(tmp_path, {"live.py": "x = 1\n" * 3})
+    relative = "index-link.py"
+    object_id = _git(tmp_path, "hash-object", "-w", "--stdin", input_text="live.py")
+    _git(
+        tmp_path,
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"120000,{object_id},{relative}",
+    )
+    _git(tmp_path, "-c", "core.symlinks=false", "checkout-index", "--", relative)
+    assert (tmp_path / relative).is_file(follow_symlinks=False)
+    report = scan_repo_loc(tmp_path, threshold=2)
+    assert report.scanned_files == 1
+    assert [v.path for v in report.violations] == ["live.py"]
+
+
+def test_loc_rejects_frozen_declaration_over_a_declared_first_party_root(
+    tmp_path: Path,
+) -> None:
+    _loc_fixture(
+        tmp_path,
+        {
+            ".harness/upstream-manifest.toml": (
+                'schema_version = 1\n[layout]\ncarry_root = "."\nown_dir = "src"\n[carried]\n'
+            ),
+            ".harness/loc-exclusions.toml": 'schema_version = 1\nfrozen_evaluation = ["src"]\n',
+            "src/live.py": "x = 1\n" * 3,
+        },
+    )
+    rc, out, err = _run_cli(["harness", "loc-scan", str(tmp_path), "--json"])
+    assert (rc, out) == (2, "")
+    assert "declared first-party directory" in err
+
+
+def test_loc_rejects_unmerged_git_index(tmp_path: Path) -> None:
+    _loc_fixture(tmp_path, {"live.py": "x = 1\n" * 3})
+    object_id = _git(tmp_path, "rev-parse", ":live.py")
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "update-index", "-z", "--index-info"],
+        input=f"0 {'0' * len(object_id)}\tlive.py\0"
+        f"100644 {object_id} 2\tlive.py\0".encode(),
+        check=True,
+        capture_output=True,
+    )
+    rc, out, err = _run_cli(["harness", "loc-scan", str(tmp_path), "--json"])
+    assert (rc, out) == (2, "")
+    assert "stage-zero Git index entry" in err
+
+
+def test_loc_cannot_silently_exempt_undecodable_source(tmp_path: Path) -> None:
+    _loc_fixture(tmp_path, {"live.py": "x = 1\n" * 3})
+    (tmp_path / "live.py").write_bytes(b"\xff\n")
+    rc, out, err = _run_cli(["harness", "loc-scan", str(tmp_path), "--json"])
+    assert (rc, out) == (2, "")
+    assert "unreadable source" in err
 
 
 def test_loc_refuses_untracked_git_info_attribute_override(tmp_path: Path) -> None:

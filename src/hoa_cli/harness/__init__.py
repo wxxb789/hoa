@@ -2,7 +2,6 @@
 
 from .loc_scan import (
     DEFAULT_THRESHOLD,
-    LOCKFILE_NAMES as LOC_LOCKFILE_NAMES,
     SOURCE_EXTENSIONS,
     UPSTREAM_MANIFEST,
     LocScanError,
@@ -25,7 +24,6 @@ from .lockfiles import (
 __all__ = [
     "DEFAULT_THRESHOLD",
     "DEPENDENCY_MANIFESTS",
-    "LOC_LOCKFILE_NAMES",
     "LOCKFILE_NAMES",
     "LockfileFinding",
     "LockfileScanError",

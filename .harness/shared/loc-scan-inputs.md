@@ -4,6 +4,9 @@
 report contains `ok`, `repo`, `path`, `threshold`, `scanned_files`, and `violations` (`path` and
 `loc` per entry). Exit `0` means no violations; `1` means the threshold was exceeded; `2` means
 the scanner could not establish the input or run. `scanned_files` does not depend on the threshold.
+The Git index supplies file modes and the exact declaration bytes. The scanner counts working-tree
+source bytes as UTF-8; undecodable source is an input error, not an exemption. Indexed symbolic
+links and submodules are not source files, even if the checkout presents them as ordinary paths.
 
 Declare generated files in staged `.gitattributes` using `linguist-generated` or
 `linguist-generated=true`. The scanner queries Git. Generated-looking source comments and folder
@@ -34,6 +37,8 @@ directories = ["third_party/imported"]
   the entire carry root by implication. Overlap with a declared first-party directory is an error.
 - Nested harnesses can declare their own manifests without a root harness. Scope stays within the
   declaring harness and Git checkout. A parent or sibling is not part of a nested declaration.
+  Copied declarations inside an explicit carried directory do not govern this checkout. Active
+  declaration files and their directories must not be symbolic links or junctions.
 - During a coordinated migration, generate the typed and legacy files from the same importer
   state and compare results before moving consumers. The typed scanner never reads legacy
   records. A tracked legacy manifest with no typed replacement is a migration error.
@@ -48,7 +53,8 @@ frozen_evaluation = ["eng/evaluation/studies/historical-snapshot"]
 fixture_roots = ["tests/data"]
 ```
 
-`frozen_evaluation` omits only the named historical directory trees. Keep live evaluation tasks,
-runner source, and unlisted neighbors in scope. `fixture_roots` suppresses discovery of copied
-harness declarations, not LOC checking of files there. Neither field is inferred from a directory
-name. Stage the declarations before scanning; a missing optional declaration grants no exclusion.
+`frozen_evaluation` omits only the named historical directory trees and cannot overlap a declared
+first-party directory. Keep live evaluation tasks, runner source, and unlisted neighbors in scope.
+`fixture_roots` suppresses discovery of copied harness declarations, not LOC checking of files
+there. Neither field is inferred from a directory name. Stage declaration changes before scanning;
+worktree edits do not apply. A missing optional declaration grants no exclusion.

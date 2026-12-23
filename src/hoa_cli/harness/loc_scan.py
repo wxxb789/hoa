@@ -6,6 +6,7 @@ import ntpath
 import os
 import subprocess
 import tomllib
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -71,31 +72,14 @@ SOURCE_EXTENSIONS = frozenset(
         ".astro",
     }
 )
-LOCKFILE_NAMES = frozenset(
-    {
-        "uv.lock",
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "bun.lock",
-        "bun.lockb",
-        "yarn.lock",
-        "packages.lock.json",
-        "Cargo.lock",
-        "poetry.lock",
-        "Pipfile.lock",
-        "composer.lock",
-        "Gemfile.lock",
-        "go.sum",
-        "flake.lock",
-        "deno.lock",
-    }
-)
 UPSTREAM_MANIFEST = Path(".harness") / "upstream-manifest.toml"
 _LEGACY_MANIFEST = "upstream-manifest.txt"
 _LOC_DECLARATIONS = "loc-exclusions.toml"
 _DECLARATION_FILENAMES = {UPSTREAM_MANIFEST.name, _LEGACY_MANIFEST, _LOC_DECLARATIONS}
 GIT_TIMEOUT_SECS = 120.0
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+_REGULAR_MODES = {"100644", "100755"}
+_INDEX_FORMAT = "%(objectmode)%x00%(objectname)%x00%(stage)%x00%(path)"
 
 
 class LocScanError(RuntimeError):
@@ -164,28 +148,30 @@ def list_tracked_files(
     repo_root: Path, *, pathspecs: tuple[str, ...] = ()
 ) -> list[str]:
     """Return NUL-delimited tracked relative paths under `repo_root` via `git ls-files -z`."""
-    cmd = ["git", "-C", str(repo_root), "ls-files", "--deduplicate", "-z"]
-    if pathspecs:
-        cmd.extend(["--", *pathspecs])
+    output = _git_read(repo_root, "ls-files", "--deduplicate", "-z", "--", *pathspecs)
+    return _nul_fields(output, "git ls-files")
+
+
+def _git_read(repo_root: Path, command: str, *args: str) -> bytes:
     try:
         proc = subprocess.run(
-            cmd,
+            ["git", "-C", str(repo_root), command, *args],
             capture_output=True,
             timeout=GIT_TIMEOUT_SECS,
             creationflags=_NO_WINDOW,
             check=False,
         )
     except OSError as exc:
-        raise LocScanError(f"git unusable while listing {repo_root}: {exc}") from exc
+        raise LocScanError(f"git {command} unusable under {repo_root}: {exc}") from exc
     except subprocess.TimeoutExpired as exc:
-        raise LocScanError(f"git ls-files timed out under {repo_root}: {exc}") from exc
+        raise LocScanError(f"git {command} timed out under {repo_root}: {exc}") from exc
 
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", "replace").strip()
         raise LocScanError(
-            f"git ls-files failed under {repo_root} (exit {proc.returncode}): {detail}"
+            f"git {command} failed under {repo_root} (exit {proc.returncode}): {detail}"
         )
-    return _nul_fields(proc.stdout, "git ls-files")
+    return proc.stdout
 
 
 def _nul_fields(data: bytes, operation: str) -> list[str]:
@@ -193,6 +179,29 @@ def _nul_fields(data: bytes, operation: str) -> list[str]:
     if fields.pop() or not all(fields):
         raise LocScanError(f"{operation}: malformed NUL-delimited output")
     return fields
+
+
+def _index_entries(root: Path) -> dict[PurePosixPath, tuple[str, str]]:
+    output = _git_read(root, "ls-files", "--cached", "-z", f"--format={_INDEX_FORMAT}")
+    records = _nul_fields(output, "git ls-files index")
+    if len(records) % 4:
+        raise LocScanError("git ls-files: incomplete index entry")
+    fields = iter(records)
+    entries: dict[PurePosixPath, tuple[str, str]] = {}
+    for mode, object_id, stage, name in zip(
+        fields, fields, fields, fields, strict=True
+    ):
+        if stage != "0":
+            raise LocScanError(
+                f"{name}: expected a stage-zero Git index entry, got stage {stage}"
+            )
+        if mode not in _REGULAR_MODES and mode not in {"120000", "160000"}:
+            raise LocScanError(f"{name}: unrecognized Git index mode {mode}")
+        path = PurePosixPath(name)
+        if path in entries:
+            raise LocScanError(f"{name}: duplicate Git index entry")
+        entries[path] = mode, object_id
+    return entries
 
 
 def _declared_path(
@@ -231,14 +240,20 @@ def _inside(path: PurePosixPath, directories: set[PurePosixPath]) -> bool:
     )
 
 
-def _physical_path(root: Path, relative: PurePosixPath) -> Path | None:
+def _physical_path(
+    root: Path, relative: PurePosixPath, *, declaration: bool = False
+) -> Path | None:
     native = Path(*relative.parts)
     if native.anchor or native.parts != relative.parts:
         raise LocScanError(
             f"{relative!s}: Git path is not representable in this checkout"
         )
     path = root / native
-    if path.resolve() != path:
+    if path.is_symlink() or path.is_junction() or path.resolve() != path:
+        if declaration:
+            raise LocScanError(
+                f"{relative}: declaration path crosses a filesystem link"
+            )
         return None
     for parent in path.parents:
         if parent == root:
@@ -248,17 +263,28 @@ def _physical_path(root: Path, relative: PurePosixPath) -> Path | None:
     return path
 
 
-def _read_declaration(root: Path, relative: PurePosixPath, keys: set[str]) -> dict:
-    path = _physical_path(root, relative)
-    if path is None or not path.is_file(follow_symlinks=False):
+def _read_declaration(
+    root: Path,
+    directory: Path,
+    relative: PurePosixPath,
+    entry: tuple[str, str],
+    keys: set[str],
+) -> dict:
+    mode, object_id = entry
+    if mode not in _REGULAR_MODES or not (directory / relative.name).is_file(
+        follow_symlinks=False
+    ):
         raise LocScanError(
-            f"{relative}: declaration must be a regular file in this checkout"
+            f"{relative}: declaration must be a staged regular file in this checkout"
         )
     try:
-        with path.open("rb") as handle:
-            data = tomllib.load(handle)
-    except (OSError, ValueError) as error:
-        raise LocScanError(f"{relative}: cannot read declaration: {error}") from error
+        data = tomllib.loads(
+            _git_read(root, "cat-file", "blob", object_id).decode("utf-8")
+        )
+    except (LocScanError, ValueError) as error:
+        raise LocScanError(
+            f"{relative}: cannot read staged declaration: {error}"
+        ) from error
     version = data.get("schema_version")
     if type(version) is not int or version != 1:
         raise LocScanError(f"{relative}: schema_version must be 1, got {version!r}")
@@ -268,7 +294,7 @@ def _read_declaration(root: Path, relative: PurePosixPath, keys: set[str]) -> di
 
 
 def _exclusions(
-    root: Path, tracked: list[PurePosixPath], scope: PurePosixPath
+    root: Path, tracked: dict[PurePosixPath, tuple[str, str]], scope: PurePosixPath
 ) -> tuple[set[PurePosixPath], set[PurePosixPath]]:
     by_harness: dict[PurePosixPath, set[str]] = {}
     for path in tracked:
@@ -284,15 +310,24 @@ def _exclusions(
     carried_files: set[PurePosixPath] = set()
     carried_dirs: set[PurePosixPath] = set()
     for harness, names in sorted(by_harness.items(), key=lambda row: len(row[0].parts)):
-        if _inside(harness, frozen) or _inside(harness, fixtures):
+        if (
+            _inside(harness, frozen)
+            or _inside(harness, fixtures)
+            or _inside(harness, carried_dirs)
+        ):
             continue
         manifest_dir = harness / ".harness"
-        if _physical_path(root, manifest_dir) is None:
+        checkout_dir = _physical_path(root, manifest_dir, declaration=True)
+        if checkout_dir is None:
             continue
         if _LOC_DECLARATIONS in names:
             config = manifest_dir / _LOC_DECLARATIONS
             data = _read_declaration(
-                root, config, {"frozen_evaluation", "fixture_roots"}
+                root,
+                checkout_dir,
+                config,
+                tracked[config],
+                {"frozen_evaluation", "fixture_roots"},
             )
             frozen.update(
                 harness / path
@@ -309,7 +344,9 @@ def _exclusions(
                 )
             continue
         manifest = harness / UPSTREAM_MANIFEST.as_posix()
-        data = _read_declaration(root, manifest, {"layout", "carried"})
+        data = _read_declaration(
+            root, checkout_dir, manifest, tracked[manifest], {"layout", "carried"}
+        )
         layout, carried = data.get("layout"), data.get("carried")
         if not isinstance(layout, dict) or layout.keys() - {"carry_root", "own_dir"}:
             raise LocScanError(
@@ -336,17 +373,21 @@ def _exclusions(
             for path in _path_array(carried, "directories", f"{manifest}.carried")
         )
 
-    for path in sorted(carried_files | carried_dirs):
+    excluded_dirs = carried_dirs | frozen
+    for path in sorted(carried_files | excluded_dirs):
         if _inside(path, owned) or (
-            path in carried_dirs and any(own.is_relative_to(path) for own in owned)
+            path in excluded_dirs and any(own.is_relative_to(path) for own in owned)
         ):
+            kind = "frozen evidence" if path in frozen else "carried"
             raise LocScanError(
-                f"carried exclusion {path} overlaps a declared first-party directory"
+                f"{kind} exclusion {path} overlaps a declared first-party directory"
             )
-    return carried_files, carried_dirs | frozen
+    return carried_files, excluded_dirs
 
 
-def _generated_paths(root: Path, candidates: list[PurePosixPath]) -> set[PurePosixPath]:
+def _generated_paths(
+    root: Path, candidates: Collection[PurePosixPath]
+) -> set[PurePosixPath]:
     if not candidates:
         return set()
     attr = "linguist-generated"
@@ -433,28 +474,30 @@ def scan_repo_loc(
     resolved = repo_path.resolve()
     git_root = resolve_git_root(resolved)
 
-    tracked = [PurePosixPath(path) for path in list_tracked_files(git_root)]
+    tracked = _index_entries(git_root)
     scope = PurePosixPath(resolved.relative_to(git_root).as_posix())
     excluded_files, excluded_dirs = _exclusions(git_root, tracked, scope)
-    candidates = [
-        path
-        for path in tracked
-        if path.is_relative_to(scope)
-        and path.suffix.lower() in SOURCE_EXTENSIONS
-        and path not in excluded_files
-        and not _inside(path, excluded_dirs)
-    ]
+    candidates: dict[PurePosixPath, Path] = {}
+    for candidate, (mode, _) in tracked.items():
+        if (
+            mode not in _REGULAR_MODES
+            or not candidate.is_relative_to(scope)
+            or candidate.suffix.lower() not in SOURCE_EXTENSIONS
+            or candidate in excluded_files
+            or _inside(candidate, excluded_dirs)
+        ):
+            continue
+        path = _physical_path(git_root, candidate)
+        if path is not None and path.is_file(follow_symlinks=False):
+            candidates[candidate] = path
     generated = _generated_paths(git_root, candidates)
     scanned = 0
     violations: list[LocViolation] = []
 
-    for candidate in candidates:
+    for candidate, path in candidates.items():
         if candidate in generated:
             continue
         try:
-            path = _physical_path(git_root, candidate)
-            if path is None or not path.is_file(follow_symlinks=False):
-                continue
             with path.open(encoding="utf-8-sig") as source:
                 loc = sum(1 for _ in source)
         except (OSError, UnicodeDecodeError) as error:
