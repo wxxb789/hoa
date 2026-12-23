@@ -7,7 +7,7 @@ description: >-
   concurrency probes. Not for browser timing (web-perf-audit) or pass/fail campaigns
   (bench-evidence).
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "normalize LLM workloads before comparing latency, separate prefill from decode, account for reasoning tokens, and attribute contention with a concurrency control"

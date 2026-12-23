@@ -6,7 +6,7 @@ description: >-
   for one-shot classification and hoa-mine for session/memory mining.
 disable-model-invocation: true
 metadata:
-  revision: "7"
+  revision: "8"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "refine rubrics with bounded training trials, a blind promotion gate, and human labeling"

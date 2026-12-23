@@ -6,7 +6,7 @@ description: >-
   Not for open-ended stress-testing (grilling), goal queues (define-goal), or post-increment
   checkpoints (reverse-align).
 metadata:
-  revision: "10"
+  revision: "11"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "converge an unclear request into a confirmed spec: one root concern per round, a capped number of questions per round, every question backed by the fact that makes it real, explicit shared-understanding confirmation before writing"
