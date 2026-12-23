@@ -11,9 +11,6 @@
     "falsyValues": ["0", "false", "no", "off"]
   },
   "model": {
-    "primaryPattern": "^(?:deepseek|ds)[ \\t._-]*v?4[ \\t._-]*1[ \\t._-]*(?:flash(?:[ \\t._-][a-z0-9._@-]+)?|f)$",
-    "providerScopedPattern": "^v?4[ \\t._-]*1[ \\t._-]*(?:flash(?:[ \\t._-][a-z0-9._@-]+)?|f)$",
-    "providerPattern": "(?:^|[^a-z0-9])deepseek(?:[^a-z0-9]|$)",
     "effortSuffixes": [
       "off",
       "none",
@@ -80,6 +77,13 @@
           "v41-f",
           "41-f"
         ],
+        "allowedVariantTokens": [
+          "fast",
+          "eco",
+          "lite",
+          "preview"
+        ],
+        "allowNumericDateVariants": true,
         "providerToken": "deepseek",
         "userTurnSuffixFile": "prompts/user-turn-suffix.md",
         "userTurnSuffixSentinel": "Thinking protocol: think concisely and decisively.",
@@ -232,13 +236,33 @@
       },
       "worktreePath": {
         "ruleId": "WT1",
-        "fileTools": ["edit", "apply_patch", "write", "write_file", "edit_file"],
+        "fileTools": [
+          "edit",
+          "apply_patch",
+          "patch",
+          "write",
+          "write_file",
+          "edit_file",
+          "multi_edit",
+          "multiedit",
+          "replace_file_content",
+          "multi_replace_file_content"
+        ],
         "pathArgKeys": ["path", "file_path", "filePath", "target_path", "targetPath", "filename"],
-        "patchArgKeys": ["input", "patch", "diff"]
+        "patchArgKeys": ["input", "patch", "patchText", "patch_text", "diff"]
       },
       "editLoop": {
         "ruleId": "LP1",
-        "editTools": ["edit", "apply_patch", "edit_file"],
+        "editTools": [
+          "edit",
+          "apply_patch",
+          "patch",
+          "edit_file",
+          "multi_edit",
+          "multiedit",
+          "replace_file_content",
+          "multi_replace_file_content"
+        ],
         "readTools": ["read", "read_file", "view_file", "cat"],
         "maxConsecutiveAttempts": 3,
         "message": "Stop retrying failed edits on the same file; re-read the exact current lines or report the concrete blocker with evidence."

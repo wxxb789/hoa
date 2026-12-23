@@ -16,8 +16,32 @@ from .model import DEFAULT_DISABLE_VAR, DEFAULT_TRUTHY_VALUES
 from .spec import load_rules
 
 DEFAULT_DEBUG_VAR = "HOA_DSV41F_DEBUG"
-_DEFAULT_FILE_TOOLS = frozenset({"edit", "apply_patch", "write", "write_file", "edit_file"})
-_DEFAULT_EDIT_TOOLS = frozenset({"edit", "apply_patch", "edit_file"})
+_DEFAULT_FILE_TOOLS = frozenset(
+    {
+        "edit",
+        "apply_patch",
+        "patch",
+        "write",
+        "write_file",
+        "edit_file",
+        "multi_edit",
+        "multiedit",
+        "replace_file_content",
+        "multi_replace_file_content",
+    }
+)
+_DEFAULT_EDIT_TOOLS = frozenset(
+    {
+        "edit",
+        "apply_patch",
+        "patch",
+        "edit_file",
+        "multi_edit",
+        "multiedit",
+        "replace_file_content",
+        "multi_replace_file_content",
+    }
+)
 _DEFAULT_READ_TOOLS = frozenset({"read", "read_file", "view_file", "cat"})
 _DEFAULT_PATH_ARG_KEYS = (
     "path",
@@ -27,13 +51,14 @@ _DEFAULT_PATH_ARG_KEYS = (
     "targetPath",
     "filename",
 )
-_DEFAULT_PATCH_ARG_KEYS = ("input", "patch", "diff")
+_DEFAULT_PATCH_ARG_KEYS = ("input", "patch", "patchText", "patch_text", "diff")
 _PATCH_FILE_PREFIXES = (
     "*** Update File:",
     "*** Add File:",
     "*** Delete File:",
     "*** Move to:",
 )
+_GITDIR_PREFIX = "gitdir:"
 _MAX_LOOP_TRACKED_SESSIONS = 256
 _ASCII_WHITESPACE = " \t\r\n"
 
@@ -84,8 +109,37 @@ def emit_debug_log(
     sys.stderr.write(f"{line}\n")
 
 
+def _is_git_file_linked_worktree(dot_git_file: Path, worktree_root: Path) -> bool:
+    """Verify `.git` file's `gitdir:` target contains a `commondir` file (real linked worktree)."""
+    try:
+        content = dot_git_file.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+    raw_gitdir = ""
+    for raw_line in content.split("\n"):
+        line = _strip_ascii(raw_line)
+        if not line:
+            continue
+        if line.lower().startswith(_GITDIR_PREFIX):
+            raw_gitdir = _strip_ascii(line[len(_GITDIR_PREFIX) :])
+        break
+    if not raw_gitdir:
+        return False
+
+    gitdir_path = (
+        Path(raw_gitdir)
+        if _is_cross_platform_absolute(raw_gitdir)
+        else (worktree_root / raw_gitdir).resolve()
+    )
+    try:
+        return (gitdir_path / "commondir").is_file()
+    except OSError:
+        return False
+
+
 def is_linked_git_worktree(cwd: str | Path | None) -> bool:
-    """Return True iff cwd lives inside a linked git worktree (.git is a regular file)."""
+    """Return True iff cwd lives inside a real linked git worktree (not main repo or submodule)."""
     if cwd is None or not _strip_ascii(str(cwd)):
         return False
     current = Path(_strip_ascii(str(cwd))).resolve()
@@ -93,7 +147,7 @@ def is_linked_git_worktree(cwd: str | Path | None) -> bool:
         dot_git = current / ".git"
         try:
             if dot_git.is_file():
-                return True
+                return _is_git_file_linked_worktree(dot_git, current)
             if dot_git.is_dir():
                 return False
         except OSError:
@@ -119,6 +173,50 @@ def _is_cross_platform_absolute(file_path: str) -> bool:
     ):
         return True
     return False
+
+
+def _is_read_selector_segment(segment: str) -> bool:
+    if not segment:
+        return False
+    lower = segment.lower()
+    if lower == "raw":
+        return True
+    for part in lower.split(","):
+        if not part:
+            return False
+        has_digit = False
+        for ch in part:
+            code = ord(ch)
+            if 0x30 <= code <= 0x39:
+                has_digit = True
+            elif ch not in ("-", "+"):
+                return False
+        if not has_digit:
+            return False
+    return True
+
+
+def strip_read_path_selector(raw_path: str) -> str:
+    """Strip trailing OMP/Pi read selectors (:raw, :50-100, :-5) while preserving drive letters."""
+    current = _strip_ascii(raw_path)
+    if not current:
+        return ""
+    min_colon_idx = (
+        2
+        if len(current) >= 2
+        and current[1] == ":"
+        and current[0].isascii()
+        and current[0].isalpha()
+        else 0
+    )
+    while len(current) > min_colon_idx:
+        colon_idx = current.rfind(":")
+        if colon_idx < min_colon_idx:
+            break
+        if not _is_read_selector_segment(current[colon_idx + 1 :]):
+            break
+        current = current[:colon_idx]
+    return current
 
 
 def extract_file_tool_paths(
@@ -235,7 +333,7 @@ class EditLoopBreaker:
     ) -> None:
         self._env = env
         self._spec_dir = spec_dir
-        self._sessions: dict[str, dict[str, int]] = {}
+        self._sessions: dict[str, dict[str, Any]] = {}
 
     def _load_cfg(self) -> dict[str, Any]:
         effective_env = os.environ if self._env is None else self._env
@@ -274,24 +372,34 @@ class EditLoopBreaker:
             "patchArgKeys": wt_spec.get("patchArgKeys"),
         }
 
-    def _canonicalize(self, raw_path: str, cwd: str | Path | None) -> str:
+    def _canonicalize(
+        self,
+        raw_path: str,
+        cwd: str | Path | None,
+        *,
+        strip_selector: bool = False,
+    ) -> str:
+        cleaned = strip_read_path_selector(raw_path) if strip_selector else _strip_ascii(raw_path)
         if (
             cwd is not None
             and _strip_ascii(str(cwd))
-            and not _is_cross_platform_absolute(raw_path)
+            and not _is_cross_platform_absolute(cleaned)
         ):
-            resolved = str((Path(_strip_ascii(str(cwd))) / raw_path).resolve())
+            resolved = str((Path(_strip_ascii(str(cwd))) / cleaned).resolve())
+        elif os.path.isabs(cleaned):
+            resolved = str(Path(cleaned).resolve())
         else:
-            resolved = raw_path
-        return resolved.replace("\\", "/").lower()
+            resolved = cleaned
+        normalized = resolved.replace("\\", "/")
+        return normalized.lower() if sys.platform == "win32" else normalized
 
-    def _session_map(self, session_key: str) -> dict[str, int]:
+    def _session_state(self, session_key: str) -> dict[str, Any]:
         existing = self._sessions.get(session_key)
         if existing is None:
             if len(self._sessions) >= _MAX_LOOP_TRACKED_SESSIONS:
                 oldest = next(iter(self._sessions))
                 self._sessions.pop(oldest, None)
-            existing = {}
+            existing = {"last_path": None, "count": 0}
             self._sessions[session_key] = existing
         return existing
 
@@ -308,26 +416,33 @@ class EditLoopBreaker:
             return {"action": "allow"}
 
         targets = extract_file_tool_paths(args, cfg)
-        smap = self._sessions.get(session_key)
+        state = self._sessions.get(session_key)
 
         if normalized in cfg["readTools"]:
-            if smap and targets:
+            if state and state["last_path"] is not None and targets:
                 for target in targets:
-                    smap.pop(self._canonicalize(target, cwd), None)
+                    if self._canonicalize(target, cwd, strip_selector=True) == state["last_path"]:
+                        state["last_path"] = None
+                        state["count"] = 0
+                        break
             return {"action": "allow"}
 
-        if normalized not in cfg["editTools"] or not targets or not smap:
+        if (
+            normalized not in cfg["editTools"]
+            or not targets
+            or not state
+            or state["last_path"] is None
+        ):
             return {"action": "allow"}
 
         for target in targets:
             key = self._canonicalize(target, cwd)
-            count = smap.get(key, 0)
-            if count >= cfg["maxConsecutiveAttempts"]:
+            if key == state["last_path"] and state["count"] >= cfg["maxConsecutiveAttempts"]:
                 return {
                     "action": "block",
                     "ruleId": cfg["ruleId"],
                     "reason": (
-                        f'[{count} consecutive failed/blocked {normalized} attempts on '
+                        f'[{state["count"]} consecutive failed/blocked {normalized} attempts on '
                         f'"{target}"] {cfg["message"]}'
                     ),
                 }
@@ -350,13 +465,18 @@ class EditLoopBreaker:
         if not targets:
             return
 
-        smap = self._session_map(session_key)
-        for target in targets:
-            key = self._canonicalize(target, cwd)
-            if failed:
-                smap[key] = smap.get(key, 0) + 1
-            else:
-                smap.pop(key, None)
+        state = self._session_state(session_key)
+        canonical_targets = [self._canonicalize(t, cwd) for t in targets]
+        if not failed:
+            state["last_path"] = None
+            state["count"] = 0
+            return
+        primary = canonical_targets[0]
+        if state["last_path"] is not None and state["last_path"] in canonical_targets:
+            state["count"] += 1
+        else:
+            state["last_path"] = primary
+            state["count"] = 1
 
     def clear_session(self, session_key: str) -> None:
         self._sessions.pop(session_key, None)

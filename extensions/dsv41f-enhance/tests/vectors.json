@@ -66,15 +66,21 @@
       "modelId": "custom-flash-v2",
       "env": {
         "HOA_DSV41F_ENHANCE_DISABLE": "true",
-        "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash"
+        "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash-v2"
       },
       "expected": false
     },
     {
-      "name": "extra models env enables substring match",
-      "modelId": "custom-flash-v2",
-      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "other, custom-flash" },
+      "name": "extra models env enables exact normalized match",
+      "modelId": "custom-flash-v2:high",
+      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "other, custom-flash-v2" },
       "expected": true
+    },
+    {
+      "name": "extra models env rejects partial substring match",
+      "modelId": "custom-flash-v2-other",
+      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
+      "expected": false
     },
     {
       "name": "extra models env matches provider/model pair",
@@ -87,6 +93,41 @@
       "name": "extra models env does not match unrelated model",
       "modelId": "example-model-c",
       "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
+      "expected": false
+    },
+    {
+      "name": "arbitrary flash prefix suffix rejected (pro)",
+      "modelId": "deepseek-v4.1-flash-pro",
+      "expected": false
+    },
+    {
+      "name": "arbitrary flash prefix suffix rejected (compound SOTA string)",
+      "modelId": "deepseek-v4.1-flash-opus",
+      "expected": false
+    },
+    {
+      "name": "arbitrary flash prefix suffix rejected (unknown word)",
+      "modelId": "deepseek-v4.1-flash-custom",
+      "expected": false
+    },
+    {
+      "name": "invalid upstream characters rejected",
+      "modelId": "aggregator/deepseek-v4.1-flash@bad upstream!:high",
+      "expected": false
+    },
+    {
+      "name": "multiple @ upstream tags rejected",
+      "modelId": "aggregator/deepseek-v4.1-flash@a@b:high",
+      "expected": false
+    },
+    {
+      "name": "empty @ upstream tag rejected",
+      "modelId": "aggregator/deepseek-v4.1-flash@:high",
+      "expected": false
+    },
+    {
+      "name": "unknown effort suffix rejected",
+      "modelId": "opendesign/deepseek-v4.1-flash:ultra",
       "expected": false
     },
     {

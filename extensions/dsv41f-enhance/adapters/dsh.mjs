@@ -2,13 +2,9 @@ import {
   buildPromptAddon,
   createEditLoopBreaker,
   emitDebugLog,
-  getUserTurnSuffix,
-  getUserTurnSuffixSentinel,
-  injectUserTurnSuffix,
   inspectToolCall,
   inspectWorktreeRelativePath,
   isSystemPromptEnabled,
-  isUserTurnSteerEnabled,
   resolveModelProfile,
 } from "../core/index.mjs";
 
@@ -93,6 +89,7 @@ function extractAssemblyModel(assembled, context, config) {
 function extractCwd(assembled, context, config) {
   return (
     context?.cwd ??
+    context?.agent?.session?.header?.cwd ??
     assembled?.variables?.cwd ??
     assembled?.variables?.workspace ??
     config?.cwd ??
@@ -101,37 +98,22 @@ function extractCwd(assembled, context, config) {
 }
 
 /**
- * Recursively freeze a cloned message object so DSH's immutable UserMessage invariant holds.
- *
- * @template T
- * @param {T} value
- * @returns {T}
- */
-function deepFreezeValue(value) {
-  if (value === null || typeof value !== "object" || Object.isFrozen(value)) {
-    return value;
-  }
-  Object.freeze(value);
-  for (const prop of Object.values(/** @type {Record<string, unknown>} */ (value))) {
-    deepFreezeValue(prop);
-  }
-  return value;
-}
-
-/**
  * Native Cordis plugin for DeepSeek Harness (`dsh`).
  *
  * Hooks:
- * - `system-prompt/assemble` (waterfall): tracks active model per scope/agent; appends opt-in
- *   `hoa:dsv41f-enhance` system-prompt section only when `HOA_DSV41F_SYSTEM_PROMPT=on`.
- * - `agent/pre-step` (waterfall): clones and appends bilingual user-turn steering suffix onto
- *   the latest real user message entering the step when an allowlisted model is active and
- *   `HOA_DSV41F_STEER` is not `off`. (DSH's `agent-loop/invariant` enforces that `llm/stream`
- *   matches `session.deriveMessages()`, so `agent/pre-step` is the sole invariant-safe boundary
- *   for message transforms without mutating frozen `llm/stream` options.)
- * - `agent/request` (waterfall): tracks mid-session model switches per scope/agent.
- * - `tools/pre-execute` (waterfall): enforces deterministic shell guard, returning
- *   `{ kind: "deny", reason }` on block.
+ * - `system-prompt/assemble` (waterfall): tracks effective step model per scope/agent; appends
+ *   opt-in `hoa:dsv41f-enhance` system-prompt section only when `HOA_DSV41F_SYSTEM_PROMPT=on`.
+ * - `agent/request` (waterfall): tracks mid-session model switches (including `installModelSelection`
+ *   overrides) per scope/agent so effective route always supersedes creation-time `agent.options`.
+ * - `tools/pre-execute` (waterfall) & `tools/result` (emit): enforces deterministic shell guard
+ *   (L27/L28/L34), linked-worktree relative path guard (WT1), and edit retry loop-breaker (LP1).
+ *
+ * Ephemeral user-turn suffix steering note:
+ * DSH's `agent/pre-step` appends returned messages durably into the session log (`user/message`),
+ * and DSH's `agent-loop/invariant` enforces that `llm/stream` options.messages equals
+ * `session.deriveMessages()`. Because DSH currently exposes no ephemeral request-projection
+ * message hook, this adapter intentionally does NOT mutate durable messages in `agent/pre-step`
+ * (preventing suffix leakage into persisted transcripts or after switching to SOTA models).
  *
  * @param {any} ctx
  * @param {Record<string, any>} [config]
@@ -141,6 +123,8 @@ export function apply(ctx, config = {}) {
   const objectModels = new WeakMap();
   const scopeCwds = new Map();
   const loopBreaker = createEditLoopBreaker();
+  /** @type {Set<string>} */
+  const preBlockedCallIds = new Set();
 
   emitDebugLog("dsh", "loaded");
 
@@ -193,6 +177,9 @@ export function apply(ctx, config = {}) {
 
   /**
    * Resolve the active model strictly for this execution/step's agent/scope/session identity.
+   * Prefers tracked effective route captured from `agent/request` / `system-prompt/assemble`
+   * over creation-time `agent.options` so mid-session switches (e.g. `installModelSelection`
+   * switching Flash -> SOTA or SOTA -> Flash) take effect immediately without stale leakage.
    * If no concrete identity matches, return undefined (fail-safe non-allowlisted no-op)
    * rather than borrowing another agent's model.
    *
@@ -204,11 +191,9 @@ export function apply(ctx, config = {}) {
       return direct;
     }
     if (holder?.agent && typeof holder.agent === "object") {
-      const fromAgentProp = extractModelRef(
-        holder.agent.model ?? holder.agent.selection ?? holder.agent.options,
-      );
-      if (fromAgentProp.modelId) {
-        return fromAgentProp;
+      const fromLiveAgent = extractModelRef(holder.agent.model ?? holder.agent.selection);
+      if (fromLiveAgent.modelId) {
+        return fromLiveAgent;
       }
       const fromAgentMap = objectModels.get(holder.agent);
       if (fromAgentMap) {
@@ -216,6 +201,10 @@ export function apply(ctx, config = {}) {
       }
       if (typeof holder.agent.id === "string" && scopeModels.has(holder.agent.id.trim())) {
         return scopeModels.get(holder.agent.id.trim());
+      }
+      const fromCreationOptions = extractModelRef(holder.agent.options);
+      if (fromCreationOptions.modelId) {
+        return fromCreationOptions;
       }
     } else if (typeof holder?.agent === "string" && scopeModels.has(holder.agent.trim())) {
       return scopeModels.get(holder.agent.trim());
@@ -258,12 +247,22 @@ export function apply(ctx, config = {}) {
 
   /** @param {any} holder */
   function resolveExecCwd(holder) {
-    const direct = holder?.cwd ?? holder?.agent?.options?.cwd ?? config?.cwd;
+    const direct =
+      holder?.cwd ??
+      holder?.agent?.session?.header?.cwd ??
+      holder?.agent?.options?.cwd ??
+      config?.cwd;
     if (typeof direct === "string" && direct.trim().length > 0) {
       return direct;
     }
     const key = resolveScopeKey(holder);
-    return scopeCwds.get(key);
+    const remembered = scopeCwds.get(key);
+    if (typeof remembered === "string" && remembered.trim().length > 0) {
+      return remembered;
+    }
+    return typeof process !== "undefined" && typeof process.cwd === "function"
+      ? process.cwd()
+      : undefined;
   }
 
   ctx.on("system-prompt/assemble", async (assembly, context, next) => {
@@ -307,50 +306,6 @@ export function apply(ctx, config = {}) {
     };
   });
 
-  ctx.on("agent/pre-step", async (payload, next) => {
-    const decision = typeof next === "function" ? await next() : payload;
-    if (!decision || decision.kind === "reject" || !Array.isArray(decision.messages)) {
-      return decision;
-    }
-
-    const model = resolveScopedModel(payload);
-    if (!model) {
-      return decision;
-    }
-
-    const profile = resolveModelProfile(model.modelId, model.providerId);
-    if (!profile || !isUserTurnSteerEnabled(profile)) {
-      return decision;
-    }
-
-    const suffix = getUserTurnSuffix(profile);
-    if (!suffix) {
-      return decision;
-    }
-
-    const result = injectUserTurnSuffix(decision.messages, suffix, {
-      sentinel: getUserTurnSuffixSentinel(profile),
-    });
-    if (!result.changed) {
-      return decision;
-    }
-
-    // Freeze any newly cloned message so DSH's frozen-message contract is preserved
-    // without mutating the original frozen messages in place.
-    const nextMessages = result.messages.map((msg, idx) =>
-      msg === decision.messages[idx] ? msg : deepFreezeValue(msg),
-    );
-    emitDebugLog("dsh", "user_suffix_injected", {
-      hook: "agent/pre-step",
-      profile: profile.id,
-      model: model.modelId,
-    });
-    return {
-      ...decision,
-      messages: nextMessages,
-    };
-  });
-
   ctx.on("agent/request", async (payload, next) => {
     const resolved = typeof next === "function" ? await next() : payload;
     const model = extractModelRef(resolved);
@@ -375,9 +330,28 @@ export function apply(ctx, config = {}) {
     const cwd = resolveExecCwd(exec);
     const toolName = exec?.name ?? "";
     const toolArgs = exec?.arguments;
+    const callKey =
+      typeof exec?.callId === "string"
+        ? exec.callId
+        : typeof exec?.id === "string"
+          ? exec.id
+          : typeof exec?.token === "string"
+            ? exec.token
+            : undefined;
+
+    function markPreBlocked() {
+      if (callKey) {
+        if (preBlockedCallIds.size >= MAX_TRACKED_SCOPES) {
+          const oldest = preBlockedCallIds.values().next().value;
+          if (oldest !== undefined) preBlockedCallIds.delete(oldest);
+        }
+        preBlockedCallIds.add(callKey);
+      }
+    }
 
     const loopVerdict = loopBreaker.beforeToolCall(sessionKey, toolName, toolArgs, cwd);
     if (loopVerdict.action === "block") {
+      markPreBlocked();
       emitDebugLog("dsh", "tool_blocked", {
         ruleId: loopVerdict.ruleId,
         tool: toolName,
@@ -388,6 +362,7 @@ export function apply(ctx, config = {}) {
     const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd);
     if (wtVerdict.action === "block") {
       loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
+      markPreBlocked();
       emitDebugLog("dsh", "tool_blocked", {
         ruleId: wtVerdict.ruleId,
         tool: toolName,
@@ -397,6 +372,7 @@ export function apply(ctx, config = {}) {
 
     const verdict = inspectToolCall(toolName, toolArgs);
     if (verdict.action === "block") {
+      markPreBlocked();
       emitDebugLog("dsh", "tool_blocked", {
         ruleId: verdict.ruleId,
         tool: toolName,
@@ -408,6 +384,18 @@ export function apply(ctx, config = {}) {
   });
 
   ctx.on("tools/result", (exec, result) => {
+    const callKey =
+      typeof exec?.callId === "string"
+        ? exec.callId
+        : typeof exec?.id === "string"
+          ? exec.id
+          : typeof exec?.token === "string"
+            ? exec.token
+            : undefined;
+    if (callKey && preBlockedCallIds.has(callKey)) {
+      preBlockedCallIds.delete(callKey);
+      return;
+    }
     const model = resolveScopedModel(exec);
     if (!model) return;
     const profile = resolveModelProfile(model.modelId, model.providerId);

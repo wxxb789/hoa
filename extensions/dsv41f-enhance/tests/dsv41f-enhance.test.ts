@@ -20,8 +20,14 @@ import {
   loadRules,
   parseShellQuotes,
   resolveModelProfile,
+  stripReadPathSelector,
 } from "../core/index.mjs";
-import { PKG_ROOT, TESTS_DIR, withTempWorkspace } from "./helpers.ts";
+import {
+  PKG_ROOT,
+  TESTS_DIR,
+  withRealGitWorktreeFixture,
+  withTempWorkspace,
+} from "./helpers.ts";
 
 const baseVectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors.json"), "utf8"));
 const l27Vectors = JSON.parse(readFileSync(join(TESTS_DIR, "vectors-l27.json"), "utf8"));
@@ -232,32 +238,52 @@ describe("injectUserTurnSuffix (ephemeral per-turn steering)", () => {
 });
 
 describe("runtime guards: linked-worktree path (WT1), edit loop-breaker (LP1), and HOA_DSV41F_DEBUG", () => {
-  test("WT1 blocks relative paths in linked git worktree and allows absolute paths or standard repos", () => {
-    withTempWorkspace([".git"], (wtDir) => {
-      expect(isLinkedGitWorktree(wtDir)).toBe(true);
+  test("WT1 distinguishes real git worktree from main repo and git submodule, and handles patchText", () => {
+    withRealGitWorktreeFixture(({ mainDir, worktreeDir, submoduleDir }) => {
+      expect(isLinkedGitWorktree(worktreeDir)).toBe(true);
+      expect(isLinkedGitWorktree(mainDir)).toBe(false);
+      expect(isLinkedGitWorktree(submoduleDir)).toBe(false);
+
       const blockedEdit = inspectWorktreeRelativePath(
         "edit",
         { path: "src/app.ts" },
-        wtDir,
+        worktreeDir,
         { env: {} },
       );
       expect(blockedEdit.action).toBe("block");
       if (blockedEdit.action === "block") {
         expect(blockedEdit.ruleId).toBe("WT1");
-        expect(blockedEdit.reason).toContain(join(wtDir, "src", "app.ts"));
+        expect(blockedEdit.reason).toContain(join(worktreeDir, "src", "app.ts"));
       }
 
       const blockedPatch = inspectWorktreeRelativePath(
         "apply_patch",
         { input: "*** Begin Patch\n*** Update File: src/app.ts\n*** End Patch\n" },
-        wtDir,
+        worktreeDir,
         { env: {} },
       );
       expect(blockedPatch.action).toBe("block");
 
-      const absTarget = join(wtDir, "src", "app.ts");
+      // OpenCode / native `patch` tool with `patchText` parameter.
+      const blockedNativePatch = inspectWorktreeRelativePath(
+        "patch",
+        { patchText: "*** Begin Patch\n*** Add File: src/new.ts\n+hi\n*** End Patch\n" },
+        worktreeDir,
+        { env: {} },
+      );
+      expect(blockedNativePatch.action).toBe("block");
+
+      const absTarget = join(worktreeDir, "src", "app.ts");
       expect(
-        inspectWorktreeRelativePath("write", { path: absTarget }, wtDir, { env: {} }),
+        inspectWorktreeRelativePath("write", { path: absTarget }, worktreeDir, { env: {} }),
+      ).toEqual({ action: "allow" });
+
+      // Main repo and git submodule allow relative paths (not linked worktrees).
+      expect(
+        inspectWorktreeRelativePath("edit", { path: "src/app.ts" }, mainDir, { env: {} }),
+      ).toEqual({ action: "allow" });
+      expect(
+        inspectWorktreeRelativePath("edit", { path: "src/app.ts" }, submoduleDir, { env: {} }),
       ).toEqual({ action: "allow" });
     });
 
@@ -270,16 +296,26 @@ describe("runtime guards: linked-worktree path (WT1), edit loop-breaker (LP1), a
     });
   });
 
-  test("LP1 blocks after 3 consecutive failed edits on same file and resets on read or success", () => {
-    const breaker = createEditLoopBreaker({ env: {} });
-    const args = { path: "src/foo.ts" };
-    expect(breaker.beforeToolCall("s1", "edit", args, PKG_ROOT)).toEqual({ action: "allow" });
-    breaker.recordOutcome("s1", "edit", args, true, PKG_ROOT);
-    breaker.recordOutcome("s1", "edit", args, true, PKG_ROOT);
-    expect(breaker.beforeToolCall("s1", "edit", args, PKG_ROOT)).toEqual({ action: "allow" });
-    breaker.recordOutcome("s1", "edit", args, true, PKG_ROOT);
+  test("LP1 blocks after 3 consecutive failed edits on same file and resets on OMP selector read, file switch, or success", () => {
+    expect(stripReadPathSelector("Q:/path/file.ts:50-100:raw")).toBe("Q:/path/file.ts");
+    expect(stripReadPathSelector("Q:/path/file.ts:raw:2-4")).toBe("Q:/path/file.ts");
+    expect(stripReadPathSelector("/repo/src/a.ts:5-16,960-973")).toBe("/repo/src/a.ts");
+    expect(stripReadPathSelector("C:\\repo\\src\\a.ts:-10")).toBe("C:\\repo\\src\\a.ts");
 
-    const blocked = breaker.beforeToolCall("s1", "edit", args, PKG_ROOT);
+    const breaker = createEditLoopBreaker({ env: {} });
+    const argsA = { path: "src/foo.ts" };
+    const argsB = { path: "src/bar.ts" };
+    expect(breaker.beforeToolCall("s1", "edit", argsA, PKG_ROOT)).toEqual({ action: "allow" });
+    breaker.recordOutcome("s1", "edit", argsA, true, PKG_ROOT);
+    breaker.recordOutcome("s1", "edit", argsA, true, PKG_ROOT);
+    // Switching to a different file resets File A's consecutive streak.
+    breaker.recordOutcome("s1", "edit", argsB, true, PKG_ROOT);
+    breaker.recordOutcome("s1", "edit", argsA, true, PKG_ROOT);
+    expect(breaker.beforeToolCall("s1", "edit", argsA, PKG_ROOT)).toEqual({ action: "allow" });
+    breaker.recordOutcome("s1", "edit", argsA, true, PKG_ROOT);
+    breaker.recordOutcome("s1", "edit", argsA, true, PKG_ROOT);
+
+    const blocked = breaker.beforeToolCall("s1", "edit", argsA, PKG_ROOT);
     expect(blocked.action).toBe("block");
     if (blocked.action === "block") {
       expect(blocked.ruleId).toBe("LP1");
@@ -287,13 +323,21 @@ describe("runtime guards: linked-worktree path (WT1), edit loop-breaker (LP1), a
     }
 
     // Different session unaffected.
-    expect(breaker.beforeToolCall("s2", "edit", args, PKG_ROOT)).toEqual({ action: "allow" });
+    expect(breaker.beforeToolCall("s2", "edit", argsA, PKG_ROOT)).toEqual({ action: "allow" });
 
-    // Reading the file clears the loop streak.
-    expect(breaker.beforeToolCall("s1", "read", { path: "src/foo.ts" }, PKG_ROOT)).toEqual({
+    // Reading the file with OMP :50-100:raw selector clears the loop streak.
+    const absFoo = join(PKG_ROOT, "src", "foo.ts");
+    expect(breaker.beforeToolCall("s1", "read", { path: `${absFoo}:50-100:raw` }, PKG_ROOT)).toEqual({
       action: "allow",
     });
-    expect(breaker.beforeToolCall("s1", "edit", args, PKG_ROOT)).toEqual({ action: "allow" });
+    expect(breaker.beforeToolCall("s1", "edit", argsA, PKG_ROOT)).toEqual({ action: "allow" });
+
+    // Successful edit resets streak.
+    breaker.recordOutcome("s1", "edit", argsA, true, PKG_ROOT);
+    breaker.recordOutcome("s1", "edit", argsA, true, PKG_ROOT);
+    breaker.recordOutcome("s1", "edit", argsA, false, PKG_ROOT);
+    breaker.recordOutcome("s1", "edit", argsA, true, PKG_ROOT);
+    expect(breaker.beforeToolCall("s1", "edit", argsA, PKG_ROOT)).toEqual({ action: "allow" });
   });
 
   test("HOA_DSV41F_DEBUG=1 emits structured telemetry and is silent when unset", () => {

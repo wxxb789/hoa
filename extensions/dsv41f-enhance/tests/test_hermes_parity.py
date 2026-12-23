@@ -177,8 +177,44 @@ def test_hermes_register_gating_and_hooks(
         is None
     )
 
-    # DSv4.1F session (default): system context is NOT injected; ephemeral user suffix IS injected.
+    # DSv4.1F session (default): ephemeral user-turn suffix injected via Hermes's real
+    # pre_llm_call {"context": ...} channel; pre_api_request is observer-only (returns None).
     expected_suffix = HERMES_PLUGIN.get_user_turn_suffix()
+    default_llm_res = ctx.hooks["pre_llm_call"](
+        session_id="s-ds",
+        model="opendesign/deepseek-v4.1-flash-1214:high",
+        cwd=str(tmp_path),
+    )
+    assert default_llm_res is not None
+    assert set(default_llm_res.keys()) == {"context"}
+    assert default_llm_res["context"] == expected_suffix
+
+    # Idempotent when context already contains the suffix.
+    assert (
+        ctx.hooks["pre_llm_call"](
+            session_id="s-ds",
+            model="opendesign/deepseek-v4.1-flash-1214:high",
+            context=default_llm_res["context"],
+            cwd=str(tmp_path),
+        )
+        is None
+    )
+
+    # pre_api_request is observer-only (never returns dead messages/request dicts).
+    assert (
+        ctx.hooks["pre_api_request"](
+            session_id="s-ds",
+            model="opendesign/deepseek-v4.1-flash-1214:high",
+            request={
+                "model": "opendesign/deepseek-v4.1-flash-1214:high",
+                "messages": [{"role": "user", "content": "Fix bug"}],
+            },
+        )
+        is None
+    )
+
+    # HOA_DSV41F_STEER=off suppresses suffix injection.
+    monkeypatch.setenv("HOA_DSV41F_STEER", "off")
     assert (
         ctx.hooks["pre_llm_call"](
             session_id="s-ds",
@@ -187,45 +223,9 @@ def test_hermes_register_gating_and_hooks(
         )
         is None
     )
-
-    orig_msgs = [
-        {"role": "user", "content": [{"type": "text", "text": "Fix bug"}]},
-        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1"}]},
-        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
-    ]
-    steer_res = ctx.hooks["pre_api_request"](
-        session_id="s-ds",
-        model="opendesign/deepseek-v4.1-flash-1214:high",
-        request={"model": "opendesign/deepseek-v4.1-flash-1214:high", "messages": orig_msgs},
-    )
-    assert steer_res is not None
-    patched_msgs = steer_res["request"]["messages"]
-    assert patched_msgs[0]["content"][0]["text"] == f"Fix bug\n\n{expected_suffix}"
-    # Original message list not mutated in place; tool-result-only user msg skipped.
-    assert orig_msgs[0]["content"][0]["text"] == "Fix bug"
-    assert patched_msgs[2] is orig_msgs[2]
-
-    # Idempotent on second pass.
-    assert (
-        ctx.hooks["pre_api_request"](
-            session_id="s-ds",
-            request={"model": "opendesign/deepseek-v4.1-flash-1214:high", "messages": patched_msgs},
-        )
-        is None
-    )
-
-    # HOA_DSV41F_STEER=off suppresses suffix injection.
-    monkeypatch.setenv("HOA_DSV41F_STEER", "off")
-    assert (
-        ctx.hooks["pre_api_request"](
-            session_id="s-ds",
-            request={"model": "opendesign/deepseek-v4.1-flash-1214:high", "messages": orig_msgs},
-        )
-        is None
-    )
     monkeypatch.delenv("HOA_DSV41F_STEER", raising=False)
 
-    # Opt-in legacy system context via HOA_DSV41F_SYSTEM_PROMPT=on.
+    # Opt-in legacy system context via HOA_DSV41F_SYSTEM_PROMPT=on combines addon + suffix.
     monkeypatch.setenv("HOA_DSV41F_SYSTEM_PROMPT", "on")
     expected_addon = HERMES_PLUGIN.build_prompt_addon(tmp_path)
     prompt_res = ctx.hooks["pre_llm_call"](
@@ -235,9 +235,9 @@ def test_hermes_register_gating_and_hooks(
     )
     assert prompt_res is not None
     assert set(prompt_res.keys()) == {"context"}
-    assert prompt_res["context"] == expected_addon
+    assert prompt_res["context"] == f"{expected_addon}\n\n{expected_suffix}"
 
-    # Idempotent when context already contains the addon.
+    # Idempotent when context already contains both addon and suffix.
     assert (
         ctx.hooks["pre_llm_call"](
             session_id="s-ds",
@@ -248,6 +248,30 @@ def test_hermes_register_gating_and_hooks(
         is None
     )
     monkeypatch.delenv("HOA_DSV41F_SYSTEM_PROMPT", raising=False)
+
+    # Bidirectional model switching: Flash -> SOTA disables steering & guards, SOTA -> Flash re-arms.
+    assert (
+        ctx.hooks["pre_llm_call"](
+            session_id="s-ds",
+            model="example-provider/example-model-b:high",
+            cwd=str(tmp_path),
+        )
+        is None
+    )
+    assert (
+        ctx.hooks["pre_tool_call"](
+            session_id="s-ds",
+            tool_name="terminal",
+            tool_args={"command": 'gh pr create --body "Fix `bug`"'},
+        )
+        is None
+    )
+    re_armed = ctx.hooks["pre_llm_call"](
+        session_id="s-ds",
+        model="opendesign/deepseek-v4.1-flash:high",
+        cwd=str(tmp_path),
+    )
+    assert re_armed == {"context": expected_suffix}
 
     block_res = ctx.hooks["pre_tool_call"](
         session_id="s-ds",
@@ -298,13 +322,37 @@ def test_hermes_pre_api_request_tracks_model_only_without_unsupported_fields() -
 
 
 def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) -> None:
-    (tmp_path / ".git").write_text("gitdir: /example/worktrees/wt1\n", encoding="utf-8")
-    assert HERMES_PLUGIN.is_linked_git_worktree(tmp_path) is True
+    import subprocess
+
+    main_dir = tmp_path / "main"
+    wt_dir = tmp_path / "linked-wt"
+    sub_dir = main_dir / "submod"
+    main_dir.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=main_dir, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=main_dir, check=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=main_dir, check=True)
+    (main_dir / "README.md").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=main_dir, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=main_dir, check=True)
+    subprocess.run(
+        ["git", "worktree", "add", "-q", "-b", "feat-wt", str(wt_dir)],
+        cwd=main_dir,
+        check=True,
+    )
+    mod_gitdir = main_dir / ".git" / "modules" / "submod"
+    mod_gitdir.mkdir(parents=True)
+    (mod_gitdir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    sub_dir.mkdir()
+    (sub_dir / ".git").write_text("gitdir: ../.git/modules/submod\n", encoding="utf-8")
+
+    assert HERMES_PLUGIN.is_linked_git_worktree(wt_dir) is True
+    assert HERMES_PLUGIN.is_linked_git_worktree(main_dir) is False
+    assert HERMES_PLUGIN.is_linked_git_worktree(sub_dir) is False
 
     ctx = FakeHermesContext()
     HERMES_PLUGIN.register(ctx)
     ctx.hooks["pre_api_request"](
-        {"session_id": "s-wt", "model": "opendesign/deepseek-v4.1-flash:high", "cwd": str(tmp_path)}
+        {"session_id": "s-wt", "model": "opendesign/deepseek-v4.1-flash:high", "cwd": str(wt_dir)}
     )
 
     wt_block = ctx.hooks["pre_tool_call"](
@@ -315,10 +363,16 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
     assert wt_block is not None
     assert wt_block["block"] is True
     assert wt_block["rule_id"] == "WT1"
-    assert str((tmp_path / "src/main.py").resolve()) in wt_block["reason"]
+    assert str((wt_dir / "src/main.py").resolve()) in wt_block["reason"]
 
-    abs_target = str((tmp_path / "src/other.py").resolve())
-    for _ in range(3):
+    abs_target = str((wt_dir / "src/other.py").resolve())
+    # Verify post_tool_call detects status="error", result={"success": False}, and is_error=True.
+    failure_payloads = [
+        {"status": "error"},
+        {"result": {"success": False}},
+        {"is_error": True},
+    ]
+    for payload in failure_payloads:
         assert (
             ctx.hooks["pre_tool_call"](
                 session_id="s-wt",
@@ -331,7 +385,7 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
             session_id="s-wt",
             tool_name="edit",
             tool_args={"path": abs_target},
-            is_error=True,
+            **payload,
         )
 
     loop_block = ctx.hooks["pre_tool_call"](
@@ -343,12 +397,12 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
     assert loop_block["block"] is True
     assert loop_block["rule_id"] == "LP1"
 
-    # Reading the file clears the streak.
+    # Reading the file with OMP :50-100:raw selector clears the streak.
     assert (
         ctx.hooks["pre_tool_call"](
             session_id="s-wt",
             tool_name="read",
-            tool_args={"path": abs_target},
+            tool_args={"path": f"{abs_target}:50-100:raw"},
         )
         is None
     )
@@ -357,6 +411,17 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
             session_id="s-wt",
             tool_name="edit",
             tool_args={"path": abs_target},
+        )
+        is None
+    )
+
+    # on_session_end cleans up tracked session state.
+    ctx.hooks["on_session_end"](session_id="s-wt")
+    assert (
+        ctx.hooks["pre_tool_call"](
+            session_id="s-wt",
+            tool_name="terminal",
+            tool_args={"command": "echo hi > a.py"},
         )
         is None
     )

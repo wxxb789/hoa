@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,5 +83,68 @@ export async function withTempWorkspaceAsync(
     await fn(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Create a real temporary Git repository, linked worktree (`git worktree add`), and
+ * simulated git submodule (`.git` file pointing to `.git/modules/sub` without `commondir`).
+ */
+export function withRealGitWorktreeFixture(
+  fn: (paths: { mainDir: string; worktreeDir: string; submoduleDir: string }) => void,
+): void {
+  const root = mkdtempSync(join(tmpdir(), "hoa-dsv41f-gitwt-"));
+  const mainDir = join(root, "main");
+  const worktreeDir = join(root, "linked-wt");
+  const submoduleDir = join(mainDir, "submod");
+  try {
+    mkdirSync(mainDir, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: mainDir });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: mainDir });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: mainDir });
+    writeFileSync(join(mainDir, "README.md"), "hello\n", "utf8");
+    execFileSync("git", ["add", "README.md"], { cwd: mainDir });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainDir });
+    execFileSync("git", ["worktree", "add", "-q", "-b", "feat-wt", worktreeDir], { cwd: mainDir });
+
+    // Create a git submodule layout: `.git` file pointing to `../.git/modules/submod` (no commondir).
+    const moduleGitDir = join(mainDir, ".git", "modules", "submod");
+    mkdirSync(moduleGitDir, { recursive: true });
+    writeFileSync(join(moduleGitDir, "HEAD"), "ref: refs/heads/main\n", "utf8");
+    mkdirSync(submoduleDir, { recursive: true });
+    writeFileSync(join(submoduleDir, ".git"), "gitdir: ../.git/modules/submod\n", "utf8");
+
+    fn({ mainDir, worktreeDir, submoduleDir });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+export async function withRealGitWorktreeFixtureAsync(
+  fn: (paths: { mainDir: string; worktreeDir: string; submoduleDir: string }) => Promise<void>,
+): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), "hoa-dsv41f-gitwt-"));
+  const mainDir = join(root, "main");
+  const worktreeDir = join(root, "linked-wt");
+  const submoduleDir = join(mainDir, "submod");
+  try {
+    mkdirSync(mainDir, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: mainDir });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: mainDir });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: mainDir });
+    writeFileSync(join(mainDir, "README.md"), "hello\n", "utf8");
+    execFileSync("git", ["add", "README.md"], { cwd: mainDir });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainDir });
+    execFileSync("git", ["worktree", "add", "-q", "-b", "feat-wt", worktreeDir], { cwd: mainDir });
+
+    const moduleGitDir = join(mainDir, ".git", "modules", "submod");
+    mkdirSync(moduleGitDir, { recursive: true });
+    writeFileSync(join(moduleGitDir, "HEAD"), "ref: refs/heads/main\n", "utf8");
+    mkdirSync(submoduleDir, { recursive: true });
+    writeFileSync(join(submoduleDir, ".git"), "gitdir: ../.git/modules/submod\n", "utf8");
+
+    await fn({ mainDir, worktreeDir, submoduleDir });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 }

@@ -17,6 +17,7 @@ import openCodeDefaultPlugin, {
   type OpenCodeLifecycleEvent,
   type OpenCodeV2ContextHookInput,
   type OpenCodeV2PluginContext,
+  type OpenCodeV2ToolAfterInput,
   type OpenCodeV2ToolBeforeInput,
 } from "../adapters/opencode.ts";
 import * as dshPlugin from "../adapters/dsh.mjs";
@@ -24,6 +25,8 @@ import {
   PKG_ROOT,
   withEnv,
   withEnvAsync,
+  withRealGitWorktreeFixture,
+  withRealGitWorktreeFixtureAsync,
   withTempWorkspace,
   withTempWorkspaceAsync,
 } from "./helpers.ts";
@@ -41,16 +44,24 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
     let onContext: ((e: PiContextEvent, c?: PiHookContext) => any) | undefined;
     let onTool: ((e: PiToolCallEvent, c?: PiHookContext) => any) | undefined;
     let onResult: ((e: PiToolResultEvent, c?: PiHookContext) => any) | undefined;
+    let onShutdown: ((e?: Record<string, unknown>, c?: PiHookContext) => any) | undefined;
     const api: PiExtensionAPI = {
       on(event: string, handler: any) {
         if (event === "before_agent_start") onStart = handler;
         if (event === "context") onContext = handler;
         if (event === "tool_call") onTool = handler;
         if (event === "tool_result") onResult = handler;
+        if (event === "session_shutdown") onShutdown = handler;
       },
     };
     piFamilyExtension(api);
-    return { onStart: onStart!, onContext: onContext!, onTool: onTool!, onResult: onResult! };
+    return {
+      onStart: onStart!,
+      onContext: onContext!,
+      onTool: onTool!,
+      onResult: onResult!,
+      onShutdown: onShutdown!,
+    };
   }
 
   test("non-DSv4.1F models receive 0 prompt modification, 0 message mutation, and 0 blocks", () => {
@@ -164,30 +175,66 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
     });
   });
 
-  test("DSv4.1F enforces WT1 worktree path guard and LP1 edit loop-breaker in pi-family", () => {
-    const { onTool, onResult } = setupPiHarness();
-    withTempWorkspace([".git"], (wtDir) => {
-      const ctxObj: PiHookContext = {
+  test("DSv4.1F enforces WT1 real worktree guard, LP1 with OMP sessionManager isolation/selector-read reset, and bidirectional model switch", () => {
+    const { onStart, onContext, onTool, onResult, onShutdown } = setupPiHarness();
+    withRealGitWorktreeFixture(({ mainDir, worktreeDir, submoduleDir }) => {
+      const ctxA: PiHookContext = {
         model: { id: "deepseek-v4.1-flash:high", provider: "opendesign" },
-        cwd: wtDir,
-        sessionId: "pi-wt",
+        cwd: worktreeDir,
+        sessionManager: { getSessionId: () => "omp-ses-a" },
       };
-      const wtBlocked = onTool({ toolName: "edit", input: { path: "a.ts" } }, ctxObj);
+      const ctxB: PiHookContext = {
+        model: { id: "deepseek-v4.1-flash:high", provider: "opendesign" },
+        cwd: worktreeDir,
+        sessionManager: { getSessionId: () => "omp-ses-b" },
+      };
+      const wtBlocked = onTool({ toolName: "edit", input: { path: "a.ts" } }, ctxA);
       expect(wtBlocked?.block).toBe(true);
       expect(wtBlocked?.reason).toContain("Linked git worktree");
 
-      // 3 consecutive failed absolute-path edits trigger LP1 loop-breaker; read resets it.
-      const absPath = `${wtDir}/b.ts`;
+      // Main repo & submodule allow relative paths.
+      expect(onTool({ toolName: "edit", input: { path: "a.ts" } }, { ...ctxA, cwd: mainDir })).toBeUndefined();
+      expect(onTool({ toolName: "edit", input: { path: "a.ts" } }, { ...ctxA, cwd: submoduleDir })).toBeUndefined();
+
+      // 3 consecutive failed absolute-path edits trigger LP1 on session A, not session B.
+      const absPath = `${worktreeDir}/b.ts`;
       for (let i = 0; i < 3; i += 1) {
-        expect(onTool({ toolName: "edit", input: { path: absPath } }, ctxObj)).toBeUndefined();
-        onResult({ toolName: "edit", input: { path: absPath }, isError: true }, ctxObj);
+        expect(onTool({ toolName: "edit", input: { path: absPath } }, ctxA)).toBeUndefined();
+        onResult({ toolName: "edit", input: { path: absPath }, isError: true }, ctxA);
       }
-      const loopBlocked = onTool({ toolName: "edit", input: { path: absPath } }, ctxObj);
+      const loopBlocked = onTool({ toolName: "edit", input: { path: absPath } }, ctxA);
       expect(loopBlocked?.block).toBe(true);
       expect(loopBlocked?.reason).toContain("3 consecutive");
+      // Session B isolated via sessionManager.getSessionId().
+      expect(onTool({ toolName: "edit", input: { path: absPath } }, ctxB)).toBeUndefined();
 
-      expect(onTool({ toolName: "read", input: { path: absPath } }, ctxObj)).toBeUndefined();
-      expect(onTool({ toolName: "edit", input: { path: absPath } }, ctxObj)).toBeUndefined();
+      // OMP read with `:50-100:raw` selector resets LP1 streak on session A.
+      expect(onTool({ toolName: "read", input: { path: `${absPath}:50-100:raw` } }, ctxA)).toBeUndefined();
+      expect(onTool({ toolName: "edit", input: { path: absPath } }, ctxA)).toBeUndefined();
+
+      // Bidirectional model switching: Flash -> SOTA disables steering & guards, SOTA -> Flash re-enables.
+      onStart({ systemPrompt: "Base" }, ctxA);
+      const sotaCtx: PiHookContext = {
+        model: { id: "example-model-b:high", provider: "example-provider" },
+        cwd: worktreeDir,
+        sessionManager: { getSessionId: () => "omp-ses-a" },
+      };
+      onStart({ systemPrompt: "Base" }, sotaCtx);
+      expect(onContext({ messages: [{ role: "user", content: "Hi" }] }, sotaCtx)).toBeUndefined();
+      expect(onTool({ toolName: "bash", input: { command: L27_CMD } }, sotaCtx)).toBeUndefined();
+
+      onStart({ systemPrompt: "Base" }, ctxA);
+      const reSteered = onContext({ messages: [{ role: "user", content: "Hi" }] }, ctxA);
+      expect(reSteered?.messages[0].content).toBe(`Hi\n\n${USER_SUFFIX}`);
+
+      // session_shutdown clears tracked session state.
+      onShutdown({}, ctxA);
+      expect(
+        onTool(
+          { toolName: "bash", input: { command: L27_CMD } },
+          { sessionManager: { getSessionId: () => "omp-ses-a" } },
+        ),
+      ).toBeUndefined();
     });
   });
 });
@@ -255,27 +302,49 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
       );
       expect(out.system).toEqual(["Base"]);
 
-      // Default: experimental.chat.messages.transform appends ephemeral suffix to last real user message.
+      // Default: experimental.chat.messages.transform mutates output.messages slot IN PLACE
+      // (matching OpenCode V1 prompt.ts which keeps the original `msgs` array reference)
+      // while leaving original message and part objects unmutated.
       const origPart = { type: "text", text: "Solve this" };
-      const msgOut = {
-        messages: [
-          {
-            info: { id: "m1", sessionID: "s-ds", role: "user", model: DS_HIGH_MODEL },
-            parts: [origPart],
-          },
-        ],
+      const origMsg = {
+        info: { id: "m1", sessionID: "s-ds", role: "user", model: DS_HIGH_MODEL },
+        parts: [origPart],
       };
+      const originalMsgsArray = [origMsg];
+      const msgOut = { messages: originalMsgsArray };
       await hooks["experimental.chat.messages.transform"]({}, msgOut);
-      expect(msgOut.messages[0]).toEqual({
+      // Same array reference received the steered clone.
+      expect(msgOut.messages).toBe(originalMsgsArray);
+      expect(originalMsgsArray[0]).not.toBe(origMsg);
+      expect(originalMsgsArray[0]).toEqual({
         info: { id: "m1", sessionID: "s-ds", role: "user", model: DS_HIGH_MODEL },
         parts: [{ type: "text", text: `Solve this\n\n${USER_SUFFIX}` }],
       });
       // Original part object not mutated in place.
       expect(origPart.text).toBe("Solve this");
       // Idempotent on second call.
-      const beforeSecond = msgOut.messages;
+      const steeredClone = originalMsgsArray[0];
       await hooks["experimental.chat.messages.transform"]({}, msgOut);
-      expect(msgOut.messages).toBe(beforeSecond);
+      expect(originalMsgsArray[0]).toBe(steeredClone);
+
+      // Bidirectional Flash -> SOTA switch via lastUser message info MUST NOT leak steering.
+      const sotaMsgs = [
+        {
+          info: { id: "m-sota", sessionID: "s-ds", role: "user", model: OTHER_MODEL },
+          parts: [{ type: "text", text: "SOTA turn" }],
+        },
+      ];
+      await hooks["experimental.chat.messages.transform"]({}, { messages: sotaMsgs });
+      expect(sotaMsgs[0].parts[0].text).toBe("SOTA turn");
+      // And SOTA -> Flash switch re-arms steering immediately.
+      const flashAgainMsgs = [
+        {
+          info: { id: "m-flash", sessionID: "s-ds", role: "user", model: DS_HIGH_MODEL },
+          parts: [{ type: "text", text: "Flash turn" }],
+        },
+      ];
+      await hooks["experimental.chat.messages.transform"]({}, { messages: flashAgainMsgs });
+      expect(flashAgainMsgs[0].parts[0].text).toBe(`Flash turn\n\n${USER_SUFFIX}`);
 
       // HOA_DSV41F_STEER=off suppresses suffix injection.
       await withEnvAsync({ HOA_DSV41F_STEER: "off" }, async () => {
@@ -322,6 +391,47 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
       });
       await expect(runV1Write(hooks, "s-ds")).resolves.toBeUndefined();
     });
+  });
+
+  test("V1 tool.execute.after gates on allowlisted model and detects OpenCode edit error strings for LP1", async () => {
+    const hooks = await openCodePlugin({ directory: PKG_ROOT });
+    // Non-allowlisted session: tool.execute.after must NOT accumulate LP1 strikes.
+    await hooks["experimental.chat.system.transform"](
+      { sessionID: "s-sota", model: OTHER_MODEL },
+      { system: ["Base"] },
+    );
+    for (let i = 0; i < 4; i += 1) {
+      await hooks["tool.execute.after"](
+        { tool: "edit", sessionID: "s-sota", callID: `sota-${i}`, args: { filePath: "/abs/x.ts" } },
+        { title: "edit", output: "Error: oldString not found in content", metadata: {} },
+      );
+    }
+    // Switching that session to Flash starts clean (0 strikes leaked from SOTA turns).
+    await registerV1Ds(hooks, "s-sota");
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "s-sota", callID: "f-0" },
+        { args: { filePath: "/abs/x.ts" } },
+      ),
+    ).resolves.toBeUndefined();
+
+    // Allowlisted session: 3 real OpenCode edit error outputs trip LP1; read clears it.
+    for (let i = 0; i < 3; i += 1) {
+      await hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "s-sota", callID: `c-${i}` },
+        { args: { filePath: "/abs/y.ts" } },
+      );
+      await hooks["tool.execute.after"](
+        { tool: "edit", sessionID: "s-sota", callID: `c-${i}` },
+        { title: "edit", output: "oldString not found in content", metadata: {} },
+      );
+    }
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "s-sota", callID: "c-3" },
+        { args: { filePath: "/abs/y.ts" } },
+      ),
+    ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
   });
 
   test("never evicts active or in-flight sessions when >256 other sessions pass through, and prunes idle ones", async () => {
@@ -449,7 +559,10 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
     sessionRecords?: Record<string, { id: string; model?: { id: string; providerID: string } }>;
   }) {
     const sessionHooks = new Map<string, (input: OpenCodeV2ContextHookInput) => void | Promise<void>>();
-    const toolHooks = new Map<string, (input: OpenCodeV2ToolBeforeInput) => void | Promise<void>>();
+    const toolHooks = new Map<
+      string,
+      (input: OpenCodeV2ToolBeforeInput & OpenCodeV2ToolAfterInput) => void | Promise<void>
+    >();
     const disposed: string[] = [];
     const queue: Array<{ evt: OpenCodeLifecycleEvent; consumed: () => void }> = [];
     let wakeReader: (() => void) | undefined;
@@ -654,7 +767,54 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       await host.pushEvent({ type: "session.deleted", data: { sessionID: "ses-ds" } });
       await expect(runV2Write(toolHook, "ses-ds")).resolves.toBeUndefined();
       await dispose();
-      expect(host.disposed).toEqual(["session:context", "tool:execute.before"]);
+      expect(host.disposed).toEqual([
+        "session:context",
+        "tool:execute.before",
+        "tool:execute.after",
+      ]);
+    });
+  });
+
+  test("V2 wires tool.hook(execute.after) for LP1, enforces WT1 with session cwd, and clears LP1 on session.deleted", async () => {
+    await withRealGitWorktreeFixtureAsync(async ({ worktreeDir }) => {
+      const host = createFakeV2Host({ directory: worktreeDir });
+      const dispose = await openCodeDefaultPlugin.setup(host.ctx);
+      const contextHook = host.sessionHooks.get("context")!;
+      const beforeHook = host.toolHooks.get("execute.before")!;
+      const afterHook = host.toolHooks.get("execute.after")!;
+      expect(afterHook).toBeDefined();
+
+      try {
+        await contextHook({ sessionID: "ses-lp1", model: DS_HIGH_MODEL, messages: [] });
+        // WT1 blocks relative path in linked worktree.
+        await expect(
+          beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: "w1", input: { path: "rel.ts" } }),
+        ).rejects.toThrow(/\[dsv41f-enhance:WT1\]/);
+
+        // 3 consecutive failed absolute-path edits via execute.after trip LP1.
+        const absFile = `${worktreeDir}/target.ts`;
+        for (let i = 0; i < 3; i += 1) {
+          await beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: `e-${i}`, input: { path: absFile } });
+          await afterHook({
+            tool: "edit",
+            sessionID: "ses-lp1",
+            callID: `e-${i}`,
+            output: "oldString not found",
+          });
+        }
+        await expect(
+          beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: "e-3", input: { path: absFile } }),
+        ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
+
+        // session.deleted clears LP1 state so a recreated session ID starts clean.
+        await host.pushEvent({ type: "session.deleted", data: { sessionID: "ses-lp1" } });
+        await contextHook({ sessionID: "ses-lp1", model: DS_HIGH_MODEL, messages: [] });
+        await expect(
+          beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: "e-4", input: { path: absFile } }),
+        ).resolves.toBeUndefined();
+      } finally {
+        await dispose();
+      }
     });
   });
 
@@ -800,8 +960,9 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
   test("non-DSv4.1F model passes through assembly and tools/pre-execute unchanged", async () => {
     const handlers = setupDshHarness();
     const assemble = handlers.get("system-prompt/assemble")!;
-    const preStep = handlers.get("agent/pre-step")!;
     const preExec = handlers.get("tools/pre-execute")!;
+    // DSH must NOT register agent/pre-step (which durably appends user messages to session log).
+    expect(handlers.has("agent/pre-step")).toBe(false);
 
     const baseAssembly = {
       sections: [{ name: "core", text: "Hello" }],
@@ -812,20 +973,6 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
     const res = await assemble(baseAssembly, { scope: "agent-1" }, async () => baseAssembly);
     expect(res.sections).toHaveLength(1);
 
-    const stepDecision = {
-      kind: "enter",
-      messages: [
-        Object.freeze({
-          id: "u1",
-          role: "user",
-          source: Object.freeze({ kind: "user" }),
-          content: Object.freeze([Object.freeze({ type: "text", text: "Hello" })]),
-        }),
-      ],
-    };
-    const stepRes = await preStep({ scope: "agent-1" }, async () => stepDecision);
-    expect(stepRes).toBe(stepDecision);
-
     const decision = await preExec(
       { name: "bash", arguments: { command: "echo x > foo.py" }, scope: "agent-1" },
       async () => ({ kind: "allow" }),
@@ -833,12 +980,13 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
     expect(decision).toEqual({ kind: "allow" });
   });
 
-  test("DSv4.1F model injects frozen user suffix in agent/pre-step, gates system-prompt/assemble behind opt-in, and isolates agents", async () => {
+  test("DSv4.1F gates system-prompt/assemble behind opt-in, prefers effective route over stale agent.options, uses session.header.cwd, and avoids LP1 double-counting", async () => {
     const handlers = setupDshHarness();
     const assemble = handlers.get("system-prompt/assemble")!;
-    const preStep = handlers.get("agent/pre-step")!;
+    const onRequest = handlers.get("agent/request")!;
     const preExec = handlers.get("tools/pre-execute")!;
-    const agentDs = { id: "agent-ds" };
+    const onResult = handlers.get("tools/result")!;
+    const agentDs = { id: "agent-ds", options: { provider: "deepseek", model: "deepseek-v4.1-flash" } };
     const agentOther = { id: "agent-other" };
     const agentUnknown = { id: "agent-untracked" };
 
@@ -859,46 +1007,6 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
       // Default: system-prompt/assemble tracks model but does NOT mutate sections.
       const defaultRes = await assemble(dsAssembly, { scope: agentDs }, async () => dsAssembly);
       expect(defaultRes.sections).toHaveLength(1);
-
-      // Default: agent/pre-step clones frozen real user message without mutating original.
-      const frozenUserMsg = Object.freeze({
-        id: "m-user",
-        role: "user",
-        source: Object.freeze({ kind: "user" }),
-        content: Object.freeze([Object.freeze({ type: "text", text: "Run cargo test" })]),
-      });
-      const frozenPluginMsg = Object.freeze({
-        id: "m-ctx",
-        role: "user",
-        source: Object.freeze({ kind: "plugin", plugin: "runtime-context" }),
-        content: Object.freeze([Object.freeze({ type: "text", text: "Runtime snapshot" })]),
-      });
-      const preStepDecision = {
-        kind: "enter",
-        messages: [frozenUserMsg, frozenPluginMsg],
-      };
-      const steered = await preStep({ agent: agentDs }, async () => preStepDecision);
-      expect(steered.messages).toHaveLength(2);
-      expect(steered.messages[0]).not.toBe(frozenUserMsg);
-      expect(Object.isFrozen(steered.messages[0])).toBe(true);
-      expect(Object.isFrozen(steered.messages[0].content)).toBe(true);
-      expect(steered.messages[0].content[0]).toEqual({
-        type: "text",
-        text: `Run cargo test\n\n${USER_SUFFIX}`,
-      });
-      // Plugin-sourced user-role message untouched; original frozen user message untouched.
-      expect(steered.messages[1]).toBe(frozenPluginMsg);
-      expect(frozenUserMsg.content[0].text).toBe("Run cargo test");
-
-      // Idempotent on retry.
-      const steeredAgain = await preStep({ agent: agentDs }, async () => steered);
-      expect(steeredAgain).toBe(steered);
-
-      // HOA_DSV41F_STEER=off disables agent/pre-step suffix injection.
-      await withEnvAsync({ HOA_DSV41F_STEER: "off" }, async () => {
-        const offRes = await preStep({ agent: agentDs }, async () => preStepDecision);
-        expect(offRes).toBe(preStepDecision);
-      });
 
       // Opt-in legacy system-prompt/assemble via HOA_DSV41F_SYSTEM_PROMPT=on.
       await withEnvAsync({ HOA_DSV41F_SYSTEM_PROMPT: "on" }, async () => {
@@ -975,6 +1083,60 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
         async () => ({ kind: "allow" }),
       );
       expect(allowed).toEqual({ kind: "allow" });
+
+      // Bidirectional route switch: creation-time agent.options is Flash, but effective route
+      // switches to SOTA via agent/request -> guards MUST deactivate immediately.
+      await onRequest(
+        { agent: agentDs },
+        async () => ({ provider: "example-provider", model: "example-model-b:high" }),
+      );
+      const afterSotaSwitch = await preExec(
+        { name: "bash", arguments: { command: "cat /tmp/secret.log" }, agent: agentDs },
+        async () => ({ kind: "allow" }),
+      );
+      expect(afterSotaSwitch).toEqual({ kind: "allow" });
+
+      // Switching back SOTA -> Flash re-arms guards immediately.
+      await onRequest(
+        { agent: agentDs },
+        async () => ({ provider: "opendesign", model: "deepseek-v4.1-flash-1214:high" }),
+      );
+      const afterFlashSwitch = await preExec(
+        { name: "bash", arguments: { command: "cat /tmp/secret.log" }, agent: agentDs },
+        async () => ({ kind: "allow" }),
+      );
+      expect(afterFlashSwitch.kind).toBe("deny");
+    });
+
+    // Real linked worktree resolved via agent.session.header.cwd + no LP1 double-counting on WT1 deny.
+    await withRealGitWorktreeFixtureAsync(async ({ worktreeDir }) => {
+      const agentWt = {
+        id: "agent-wt",
+        options: { provider: "deepseek", model: "deepseek-v4.1-flash:high" },
+        session: { header: { cwd: worktreeDir } },
+      };
+      for (let i = 0; i < 2; i += 1) {
+        const call = {
+          callId: `wt-call-${i}`,
+          name: "edit",
+          arguments: { path: "rel.ts" },
+          agent: agentWt,
+        };
+        const wtDenied = await preExec(call, async () => ({ kind: "allow" }));
+        expect(wtDenied.kind).toBe("deny");
+        expect(wtDenied.reason).toContain("Linked git worktree");
+        // Real DSH emits tools/result with isError: true even after pre-execute deny.
+        // Deduplication ensures this does NOT double-count to 4 strikes after only 2 calls!
+        onResult(call, { isError: true, error: { message: wtDenied.reason } });
+      }
+      // On attempt 3, LP1 must NOT have tripped yet (count is 2, not 4); WT1 handles relative path,
+      // while an absolute-path edit on the same resolved file is still allowed.
+      const absPath = `${worktreeDir}/rel.ts`;
+      const thirdAbs = await preExec(
+        { callId: "abs-call-3", name: "edit", arguments: { path: absPath }, agent: agentWt },
+        async () => ({ kind: "allow" }),
+      );
+      expect(thirdAbs).toEqual({ kind: "allow" });
     });
   });
 });

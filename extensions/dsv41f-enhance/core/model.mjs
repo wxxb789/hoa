@@ -50,19 +50,86 @@ function isLowerAsciiAlnum(code) {
 }
 
 /**
- * Return whether an ASCII character is valid inside a model variant suffix (`a-z`, `0-9`, `.`, `_`, `@`, `-`).
+ * Return whether an ASCII character is a digit (`0-9`).
  *
  * @param {number} code
  * @returns {boolean}
  */
-function isVariantSuffixChar(code) {
+function isAsciiDigit(code) {
+  return code >= 0x30 && code <= 0x39;
+}
+
+/**
+ * Return whether an ASCII character is safe inside an `@upstream` identifier (`a-z`, `0-9`, `.`, `_`, `-`).
+ *
+ * @param {number} code
+ * @returns {boolean}
+ */
+function isUpstreamIdChar(code) {
   return (
     isLowerAsciiAlnum(code) ||
     code === 0x2e || // .
     code === 0x5f || // _
-    code === 0x40 || // @
     code === 0x2d // -
   );
+}
+
+/**
+ * Check whether a string is a valid non-empty `@upstream` identifier (`[a-z0-9._-]+`).
+ *
+ * @param {string} upstream
+ * @returns {boolean}
+ */
+function isValidUpstreamToken(upstream) {
+  if (!upstream || upstream.length === 0) return false;
+  for (let i = 0; i < upstream.length; i += 1) {
+    if (!isUpstreamIdChar(upstream.charCodeAt(i))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Split an optional trailing `@upstream` aggregator tag from `candidate`.
+ * Rejects multiple `@` characters or invalid upstream tokens (`valid: false`).
+ *
+ * @param {string} candidate
+ * @returns {{ valid: boolean, base: string, upstream: string }}
+ */
+function splitUpstreamTag(candidate) {
+  const firstAt = candidate.indexOf("@");
+  if (firstAt === -1) {
+    return { valid: true, base: candidate, upstream: "" };
+  }
+  if (firstAt === 0 || candidate.indexOf("@", firstAt + 1) !== -1) {
+    return { valid: false, base: "", upstream: "" };
+  }
+  const base = candidate.slice(0, firstAt);
+  const upstream = candidate.slice(firstAt + 1);
+  if (!isValidUpstreamToken(upstream)) {
+    return { valid: false, base: "", upstream: "" };
+  }
+  return { valid: true, base, upstream };
+}
+
+/**
+ * Return whether a token is a valid numeric date/snapshot suffix (e.g. `1214`, `202604`, `20260401`).
+ * Accepts 4, 6, or 8 ASCII digits only.
+ *
+ * @param {string} token
+ * @returns {boolean}
+ */
+function isNumericDateToken(token) {
+  if (token.length !== 4 && token.length !== 6 && token.length !== 8) {
+    return false;
+  }
+  for (let i = 0; i < token.length; i += 1) {
+    if (!isAsciiDigit(token.charCodeAt(i))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -226,18 +293,38 @@ function tokenizeModelId(value) {
  * Check if `candidate` matches a canonical prefix list structurally:
  * - Tokenized candidate starts with the tokenized prefix (ignoring separator style `.` / `_` / `-` / space,
  *   and treating `4.1` == `4_1` == `4-1` == `4 1` while keeping `4.10` distinct because `"10" !== "1"`).
- * - If trailing tokens exist after the prefix, the remaining characters in `candidate` must all be
- *   valid variant suffix chars (`a-z0-9._@-`), and `exactOnly` forbids trailing tokens.
+ * - `exactOnly` forbids any trailing tokens.
+ * - For prefix matching, every trailing token MUST either be in `allowedVariantTokens`
+ *   (e.g. `fast`, `eco`, `lite`, `preview`) or (when `allowNumericDateVariants` is true)
+ *   be a 4/6/8-digit date snapshot token (`1214`, `202604`, `20260401`). Arbitrary suffixes
+ *   such as `deepseek-v4.1-flash-opus` or `deepseek-v4.1-flash-pro` are rejected.
  *
  * @param {string[]} candidateTokens
  * @param {string} rawCandidate
  * @param {string[]} targetList
  * @param {boolean} exactOnly
+ * @param {Set<string>} [allowedVariantTokens]
+ * @param {boolean} [allowNumericDateVariants]
  * @returns {boolean}
  */
-function matchesTokenTargets(candidateTokens, rawCandidate, targetList, exactOnly) {
+function matchesTokenTargets(
+  candidateTokens,
+  rawCandidate,
+  targetList,
+  exactOnly,
+  allowedVariantTokens = new Set(),
+  allowNumericDateVariants = false,
+) {
   if (!Array.isArray(targetList) || targetList.length === 0 || candidateTokens.length === 0) {
     return false;
+  }
+
+  // Reject non-ASCII or disallowed punctuation anywhere in the base candidate.
+  for (let i = 0; i < rawCandidate.length; i += 1) {
+    const code = rawCandidate.charCodeAt(i);
+    if (!isLowerAsciiAlnum(code) && !SEPARATOR_CHARS.has(rawCandidate[i])) {
+      return false;
+    }
   }
 
   for (const target of targetList) {
@@ -259,30 +346,20 @@ function matchesTokenTargets(candidateTokens, rawCandidate, targetList, exactOnl
     if (!prefixMatches) continue;
 
     if (exactOnly || candidateTokens.length === targetTokens.length) {
-      // Verify no illegal trailing characters in rawCandidate.
-      let allValid = true;
-      for (let i = 0; i < rawCandidate.length; i += 1) {
-        const code = rawCandidate.charCodeAt(i);
-        if (!isVariantSuffixChar(code) && !SEPARATOR_CHARS.has(rawCandidate[i])) {
-          allValid = false;
-          break;
-        }
-      }
-      if (allValid) return true;
-      continue;
+      return true;
     }
 
-    // For prefix + variant suffix, ensure every trailing token contains only valid variant chars.
+    // Strict trailing variant token check: only explicitly allowlisted variant tokens
+    // or 4/6/8-digit date snapshot tokens are accepted.
     let trailingValid = true;
     for (let i = targetTokens.length; i < candidateTokens.length; i += 1) {
       const tok = candidateTokens[i];
-      for (let j = 0; j < tok.length; j += 1) {
-        if (!isVariantSuffixChar(tok.charCodeAt(j))) {
-          trailingValid = false;
-          break;
-        }
+      const ok =
+        allowedVariantTokens.has(tok) || (allowNumericDateVariants && isNumericDateToken(tok));
+      if (!ok) {
+        trailingValid = false;
+        break;
       }
-      if (!trailingValid) break;
     }
     if (trailingValid) return true;
   }
@@ -402,52 +479,77 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
   const extraVar = rules.env?.extraModelsVar ?? "HOA_DSV41F_ENHANCE_EXTRA_MODELS";
   const extraRaw = env?.[extraVar];
   if (typeof extraRaw === "string" && trimAscii(extraRaw).length > 0) {
-    const combined = providerLower ? `${providerLower}/${rawLower}` : rawLower;
+    const splitCandidate = splitUpstreamTag(candidate);
+    const baseCandidate = splitCandidate.valid ? splitCandidate.base : candidate;
+    const effectiveProvider = providerLower || slashPrefix || colonPrefix;
+    const combinedBase = effectiveProvider ? `${effectiveProvider}/${baseCandidate}` : baseCandidate;
+    const combinedRaw = providerLower ? `${providerLower}/${rawLower}` : rawLower;
     const extras = extraRaw
       .split(",")
       .map((entry) => trimAscii(entry).toLowerCase())
       .filter((entry) => entry.length > 0);
     for (const pattern of extras) {
+      const parsedPattern = parseModelReference(
+        pattern,
+        tagSuffixes,
+        effortSuffixes,
+        effortDelimiters,
+      );
+      const patternSplit = splitUpstreamTag(parsedPattern.candidate);
+      const patternBase = patternSplit.valid ? patternSplit.base : parsedPattern.candidate;
+      const patternProvider = parsedPattern.slashPrefix || parsedPattern.colonPrefix;
       if (
-        rawLower.includes(pattern) ||
-        candidate.includes(pattern) ||
-        combined.includes(pattern)
+        pattern === rawLower ||
+        pattern === combinedRaw ||
+        pattern === candidate ||
+        pattern === baseCandidate ||
+        pattern === combinedBase ||
+        (patternProvider
+          ? effectiveProvider === patternProvider && baseCandidate === patternBase
+          : baseCandidate === patternBase)
       ) {
-        return defaultProfile ?? { id: "extra-allowlist", steerDefault: true, systemPromptDefault: false, shellGuard: true };
+        return (
+          defaultProfile ?? {
+            id: "extra-allowlist",
+            steerDefault: true,
+            systemPromptDefault: false,
+            shellGuard: true,
+          }
+        );
       }
     }
   }
 
   if (!candidate) return null;
 
-  // Strip optional `@upstream` aggregator tag only after checking raw candidate tokens,
-  // e.g. `deepseek-v4.1-flash@upstream:high` -> `deepseek-v4.1-flash`.
-  const atIdx = candidate.indexOf("@");
-  const candidateWithoutUpstream = atIdx > 0 ? candidate.slice(0, atIdx) : candidate;
-  const candidateTokens = tokenizeModelId(candidate);
-  const candidateNoUpstreamTokens =
-    atIdx > 0 ? tokenizeModelId(candidateWithoutUpstream) : candidateTokens;
+  // Strictly validate and split optional `@upstream` aggregator tag,
+  // e.g. `deepseek-v4.1-flash@upstream:high` -> base `deepseek-v4.1-flash`, upstream `upstream`.
+  const { valid: upstreamValid, base: baseCandidate } = splitUpstreamTag(candidate);
+  if (!upstreamValid || !baseCandidate) return null;
+
+  const baseTokens = tokenizeModelId(baseCandidate);
 
   for (const profileId of allowlist) {
     const profile = profiles[profileId];
     if (!profile || typeof profile !== "object") continue;
 
+    const allowedVariantTokens = new Set(
+      Array.isArray(profile.allowedVariantTokens)
+        ? profile.allowedVariantTokens.map((t) => String(t).toLowerCase())
+        : [],
+    );
+    const allowNumericDateVariants = profile.allowNumericDateVariants === true;
+
     if (
-      matchesTokenTargets(candidateTokens, candidate, profile.canonicalPrefixes, false) ||
-      matchesTokenTargets(candidateTokens, candidate, profile.exactAliases, true) ||
-      (atIdx > 0 &&
-        (matchesTokenTargets(
-          candidateNoUpstreamTokens,
-          candidateWithoutUpstream,
-          profile.canonicalPrefixes,
-          false,
-        ) ||
-          matchesTokenTargets(
-            candidateNoUpstreamTokens,
-            candidateWithoutUpstream,
-            profile.exactAliases,
-            true,
-          )))
+      matchesTokenTargets(
+        baseTokens,
+        baseCandidate,
+        profile.canonicalPrefixes,
+        false,
+        allowedVariantTokens,
+        allowNumericDateVariants,
+      ) ||
+      matchesTokenTargets(baseTokens, baseCandidate, profile.exactAliases, true)
     ) {
       return profile;
     }
@@ -462,26 +564,15 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
 
     if (
       hasScopedProvider &&
-      (matchesTokenTargets(candidateTokens, candidate, profile.providerScopedPrefixes, false) ||
-        matchesTokenTargets(
-          candidateTokens,
-          candidate,
-          profile.providerScopedExactAliases,
-          true,
-        ) ||
-        (atIdx > 0 &&
-          (matchesTokenTargets(
-            candidateNoUpstreamTokens,
-            candidateWithoutUpstream,
-            profile.providerScopedPrefixes,
-            false,
-          ) ||
-            matchesTokenTargets(
-              candidateNoUpstreamTokens,
-              candidateWithoutUpstream,
-              profile.providerScopedExactAliases,
-              true,
-            ))))
+      (matchesTokenTargets(
+        baseTokens,
+        baseCandidate,
+        profile.providerScopedPrefixes,
+        false,
+        allowedVariantTokens,
+        allowNumericDateVariants,
+      ) ||
+        matchesTokenTargets(baseTokens, baseCandidate, profile.providerScopedExactAliases, true))
     ) {
       return profile;
     }

@@ -21,9 +21,14 @@ export interface PiModelRef {
   providerID?: string;
 }
 
+export interface PiSessionManager {
+  getSessionId?: () => string | undefined;
+}
+
 export interface PiHookContext {
   cwd?: string;
   sessionId?: string;
+  sessionManager?: PiSessionManager | null;
   model?: PiModelRef | string | null;
   modelId?: string;
   provider?: string;
@@ -92,6 +97,10 @@ export interface PiExtensionAPI {
     event: "tool_result",
     handler: (event: PiToolResultEvent, ctx?: PiHookContext) => void,
   ): void;
+  on(
+    event: "session_shutdown",
+    handler: (event?: Record<string, unknown>, ctx?: PiHookContext) => void,
+  ): void;
 }
 
 interface ResolvedModel {
@@ -139,6 +148,21 @@ function extractPiModel(
   return { modelId: undefined, providerId: undefined };
 }
 
+function resolvePiSessionKey(ctx: PiHookContext | undefined): { key: string; hasExplicitId: boolean } {
+  try {
+    const fromManager = ctx?.sessionManager?.getSessionId?.();
+    if (typeof fromManager === "string" && fromManager.trim().length > 0) {
+      return { key: fromManager.trim(), hasExplicitId: true };
+    }
+  } catch {
+    // Fall through to ctx.sessionId or default key if sessionManager throws.
+  }
+  if (typeof ctx?.sessionId === "string" && ctx.sessionId.trim().length > 0) {
+    return { key: ctx.sessionId.trim(), hasExplicitId: true };
+  }
+  return { key: DEFAULT_SESSION_KEY, hasExplicitId: false };
+}
+
 /**
  * Pi-family extension adapter for `omp`, `pi`, and `omo` (native / Senpi edition).
  * Activates only for allowlisted models (default: DeepSeek V4.1 Flash):
@@ -151,6 +175,7 @@ function extractPiModel(
  */
 export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
   const sessionModels = new Map<string, ResolvedModel>();
+  const sessionCwds = new Map<string, string>();
   const loopBreaker = createEditLoopBreaker();
 
   emitDebugLog("pi-family", "loaded");
@@ -165,6 +190,17 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
     sessionModels.set(sessionKey, model);
   }
 
+  function rememberCwd(sessionKey: string, cwd: string | undefined): void {
+    if (typeof cwd !== "string" || cwd.trim().length === 0) return;
+    if (sessionCwds.size >= MAX_TRACKED_SESSIONS && !sessionCwds.has(sessionKey)) {
+      const oldest = sessionCwds.keys().next().value;
+      if (oldest !== undefined) {
+        sessionCwds.delete(oldest);
+      }
+    }
+    sessionCwds.set(sessionKey, cwd.trim());
+  }
+
   function resolveSessionModel(
     event: { model?: PiModelRef | string | null } | undefined,
     ctx: PiHookContext | undefined,
@@ -173,16 +209,18 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
     if (explicit.modelId) {
       return explicit;
     }
-    const hasSessionId = typeof ctx?.sessionId === "string" && ctx.sessionId.length > 0;
-    return hasSessionId
-      ? sessionModels.get(ctx.sessionId!)
+    const { key, hasExplicitId } = resolvePiSessionKey(ctx);
+    return hasExplicitId
+      ? sessionModels.get(key)
       : sessionModels.get(DEFAULT_SESSION_KEY);
   }
 
   pi.on("before_agent_start", (event, ctx) => {
-    const sessionKey = ctx?.sessionId ?? DEFAULT_SESSION_KEY;
+    const { key: sessionKey } = resolvePiSessionKey(ctx);
     const model = extractPiModel(event, ctx);
     rememberModel(sessionKey, model);
+    const cwd = ctx?.cwd ?? event?.cwd;
+    rememberCwd(sessionKey, cwd);
 
     const profile = resolveModelProfile(model.modelId, model.providerId);
     if (!profile) {
@@ -197,7 +235,6 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return undefined;
     }
 
-    const cwd = ctx?.cwd ?? event?.cwd;
     const addon = buildPromptAddon(cwd, { profile, cache: true });
     if (!addon) {
       return undefined;
@@ -224,9 +261,10 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
   });
 
   pi.on("context", (event, ctx) => {
+    const { key: sessionKey } = resolvePiSessionKey(ctx);
     const explicit = extractPiModel(event, ctx);
     if (explicit.modelId) {
-      rememberModel(ctx?.sessionId ?? DEFAULT_SESSION_KEY, explicit);
+      rememberModel(sessionKey, explicit);
     }
     const model = resolveSessionModel(event, ctx);
     if (!model) {
@@ -259,6 +297,11 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
   });
 
   pi.on("tool_call", (event, ctx) => {
+    const { key: sessionKey } = resolvePiSessionKey(ctx);
+    const explicit = extractPiModel(event, ctx);
+    if (explicit.modelId) {
+      rememberModel(sessionKey, explicit);
+    }
     const model = resolveSessionModel(event, ctx);
     if (!model) {
       return undefined;
@@ -269,8 +312,7 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return undefined;
     }
 
-    const sessionKey = ctx?.sessionId ?? DEFAULT_SESSION_KEY;
-    const cwd = ctx?.cwd ?? event?.cwd;
+    const cwd = ctx?.cwd ?? event?.cwd ?? sessionCwds.get(sessionKey);
     const toolName = event?.toolName ?? event?.name ?? event?.tool ?? "";
     const toolArgs = event?.input ?? event?.args ?? event?.arguments ?? event?.params;
 
@@ -305,6 +347,7 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
   });
 
   pi.on("tool_result", (event, ctx) => {
+    const { key: sessionKey } = resolvePiSessionKey(ctx);
     const model = resolveSessionModel(event, ctx);
     if (!model) {
       return;
@@ -313,11 +356,21 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
     if (!profile || profile.shellGuard === false) {
       return;
     }
-    const sessionKey = ctx?.sessionId ?? DEFAULT_SESSION_KEY;
-    const cwd = ctx?.cwd ?? event?.cwd;
+    const cwd = ctx?.cwd ?? event?.cwd ?? sessionCwds.get(sessionKey);
     const toolName = event?.toolName ?? event?.name ?? event?.tool ?? "";
     const toolArgs = event?.input ?? event?.args ?? event?.arguments ?? event?.params;
     const failed = event?.isError === true || Boolean(event?.error);
     loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, failed, cwd);
   });
+
+  try {
+    pi.on("session_shutdown", (_event, ctx) => {
+      const { key: sessionKey } = resolvePiSessionKey(ctx);
+      sessionModels.delete(sessionKey);
+      sessionCwds.delete(sessionKey);
+      loopBreaker.clearSession(sessionKey);
+    });
+  } catch {
+    // Hosts that reject unknown hook names must not fail extension registration.
+  }
 }

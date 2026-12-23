@@ -22,4 +22,5 @@ export {
   inspectWorktreeRelativePath,
   isDebugEnabled,
   isLinkedGitWorktree,
+  stripReadPathSelector,
 } from "./runtime-guards.mjs";

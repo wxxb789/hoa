@@ -33,19 +33,19 @@ extensions/dsv41f-enhance/
 
 ## What Activates on Allowlisted Models (Default: DeepSeek V4.1 Flash)
 
-1. **Explicit Allowlist + Per-Model Profile (`resolveModelProfile` / `isDsv41fModel`)**: Structured zero-regex matching after stripping provider prefixes, `@upstream` tags, route tags (`:free`, `:nitro`, ...), and trailing effort suffixes (`:high`, `:max`, `:low`, `:medium`, `:xhigh`, `:off`, `:none`, `#high`, `#max`). Matches `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1214:high`, `opencode-go/deepseek-v4.1-flash#high`, `deepseek-v4.1-flash-fast:high`, etc., while bypassing all unlisted models with zero overhead.
+1. **Explicit Allowlist + Per-Model Profile (`resolveModelProfile` / `isDsv41fModel`)**: Strict zero-regex structured matching after stripping provider prefixes, strictly validated `@upstream` tags (`[a-z0-9._-]+`), route tags (`:free`, `:nitro`, ...), and explicit effort suffixes (`:high`, `:max`, `:low`, `:medium`, `:xhigh`, `:off`, `:none`, `#high`, `#max`). Matches `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1214:high`, `opencode-go/deepseek-v4.1-flash#high`, `deepseek-v4.1-flash-fast:high`, etc. (only explicitly allowlisted variant tokens and 4/6/8-digit date snapshots), while rejecting arbitrary suffixes and bypassing all unlisted SOTA models with zero overhead.
 2. **Ephemeral Per-Turn Bilingual User-Message Suffix (`injectUserTurnSuffix`, default ON)**: Appends `spec/prompts/user-turn-suffix.md` ephemerally to the latest real `user` message right before outbound LLM dispatch without mutating persisted transcripts or touching the system prompt (keeping prefix cache hot). Handles both string content and content-part arrays, skips tool-result-only and plugin-sourced user-role messages, and checks an idempotency sentinel to prevent double-appending.
    - `adapters/pi-family.ts`: `context` hook (OMP / Pi / OmO Native).
-   - `adapters/opencode.ts`: V2 `session.hook("context")` and V1 `experimental.chat.messages.transform`.
-   - `adapters/dsh.mjs`: `agent/pre-step` waterfall (clones and deep-freezes the entering `UserMessage` so DSH's `llm/stream` log-reconstruction invariant stays intact).
-   - `adapters/hermes/`: `pre_api_request` / `pre_llm_call`.
+   - `adapters/opencode.ts`: V2 `session.hook("context")` and V1 `experimental.chat.messages.transform` (replaces modified message slots in-place with cloned objects so V1's direct `msgs` reference receives the steered clone without mutating original message/part objects).
+   - `adapters/hermes/`: `pre_llm_call` (`{"context": ...}`, Hermes's real host-consumed per-turn context channel; `pre_api_request` is observer-only).
+   - `adapters/dsh.mjs`: Intentionally no-op for user-turn suffix until DSH exposes an ephemeral request-projection seam — DSH `agent/pre-step` durably appends messages to the session log and `llm/stream` enforces log-reconstruction equality, so mutating durable messages would leak the suffix into transcripts and across Flash -> SOTA switches. Pre-tool guards (`L27`/`L28`/`L34`/`WT1`/`LP1`) and opt-in `system-prompt/assemble` remain active.
 3. **Opt-In Legacy System Prompt (`buildPromptAddon`, default OFF)**: System prompt stays untouched by default. Set `HOA_DSV41F_SYSTEM_PROMPT=on` to opt into appending slim `spec/prompts/core.md` plus cached workspace stack overlays (`spec/prompts/stacks/*.md`).
 4. **Deterministic Pre-Tool Runtime Guards**:
    - **`L27`**: Blocks shell heredoc/redirection/inline-script file writes (`cat <<`, `echo >`, `python -c` file writers); directs to structured `write`/`edit` tools.
    - **`L28`**: Blocks hardcoded `/tmp/` paths and exit-code-hiding `| tail`/`| head` pipes on build/test commands.
    - **`L34`**: Quote-aware shell lexer blocking unescaped backticks or `$(...)` inside double-quoted CLI arguments (`gh`, `git commit`, `orca`, `linear`, `glab`, `jira`).
-   - **`WT1` (Linked-Worktree Relative Path Guard)**: Detects linked git worktrees (`.git` file) via filesystem stat and blocks relative paths in `edit`/`apply_patch`/`write` with the resolved absolute path.
-   - **`LP1` (Edit/Patch Retry Loop-Breaker)**: Tracks consecutive failed/blocked `edit`/`apply_patch` calls on the same file per session; blocks at `>= 3` consecutive failures until an intervening `read` or successful edit clears the streak.
+   - **`WT1` (Linked-Worktree Relative Path Guard)**: Parses `.git` file `gitdir:` and verifies a `commondir` file exists (distinguishing real linked worktrees from main repos and git submodules) and blocks relative paths in `edit`/`apply_patch`/`patch`/`write`/`multi_edit` with the resolved absolute path.
+   - **`LP1` (Edit/Patch Retry Loop-Breaker)**: Tracks consecutive failed/blocked edit calls on the same file per session (isolated via `sessionManager.getSessionId()` on OMP/Pi, cleaned up on session close); blocks at `>= 3` consecutive failures until an intervening `read` (stripping `:line-range`/`:raw` selectors), successful edit, or switching to another file resets the streak.
 
 ## Configuration
 
@@ -55,7 +55,7 @@ extensions/dsv41f-enhance/
 | `HOA_DSV41F_SYSTEM_PROMPT` | Opt into legacy `core.md` + `stacks/*.md` system-prompt appending (`on` / `1` / `true` / `yes`) | `off` (prefix-cache safe) |
 | `HOA_DSV41F_DEBUG` | Set to `1` / `true` / `yes` / `on` to emit structured `[dsv41f-enhance:debug]` lines to stderr on load, suffix injection, and guard blocks | unset (silent) |
 | `HOA_DSV41F_ENHANCE_DISABLE` | Set to `1` / `true` / `yes` / `on` for an instant global kill-switch | unset (enabled for allowlisted models) |
-| `HOA_DSV41F_ENHANCE_EXTRA_MODELS` | Comma-separated extra case-insensitive model substrings/patterns to allowlist | unset |
+| `HOA_DSV41F_ENHANCE_EXTRA_MODELS` | Comma-separated extra exact normalized model IDs or `provider/model` entries to allowlist | unset |
 | `HOA_DSV41F_ENHANCE_SPEC_DIR` | Override path to the `spec/` directory (useful when copying a single adapter standalone) | bundled `../spec` |
 
 ## Install / Deployment (All 6 Harnesses)

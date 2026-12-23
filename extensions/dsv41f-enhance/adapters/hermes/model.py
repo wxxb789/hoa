@@ -42,8 +42,34 @@ def _is_lower_ascii_alnum(ch: str) -> bool:
     return (0x30 <= code <= 0x39) or (0x61 <= code <= 0x7A)
 
 
-def _is_variant_suffix_char(ch: str) -> bool:
-    return _is_lower_ascii_alnum(ch) or ch in {".", "_", "@", "-"}
+def _is_ascii_digit(ch: str) -> bool:
+    code = ord(ch)
+    return 0x30 <= code <= 0x39
+
+
+def _is_upstream_id_char(ch: str) -> bool:
+    return _is_lower_ascii_alnum(ch) or ch in {".", "_", "-"}
+
+
+def _is_valid_upstream_token(upstream: str) -> bool:
+    return bool(upstream) and all(_is_upstream_id_char(ch) for ch in upstream)
+
+
+def _split_upstream_tag(candidate: str) -> tuple[bool, str, str]:
+    first_at = candidate.find("@")
+    if first_at == -1:
+        return True, candidate, ""
+    if first_at == 0 or candidate.find("@", first_at + 1) != -1:
+        return False, "", ""
+    base = candidate[:first_at]
+    upstream = candidate[first_at + 1 :]
+    if not _is_valid_upstream_token(upstream):
+        return False, "", ""
+    return True, base, upstream
+
+
+def _is_numeric_date_token(token: str) -> bool:
+    return len(token) in (4, 6, 8) and all(_is_ascii_digit(ch) for ch in token)
 
 
 def _contains_boundary_token(text: str, token: str) -> bool:
@@ -143,8 +169,13 @@ def _matches_token_targets(
     target_list: Any,
     *,
     exact_only: bool,
+    allowed_variant_tokens: frozenset[str] = frozenset(),
+    allow_numeric_date_variants: bool = False,
 ) -> bool:
     if not isinstance(target_list, list) or not target_list or not candidate_tokens:
+        return False
+
+    if not all(_is_lower_ascii_alnum(ch) or ch in _SEPARATOR_CHARS for ch in raw_candidate):
         return False
 
     for target in target_list:
@@ -163,12 +194,11 @@ def _matches_token_targets(
             continue
 
         if exact_only or len(candidate_tokens) == len(target_tokens):
-            if all(_is_variant_suffix_char(ch) or ch in _SEPARATOR_CHARS for ch in raw_candidate):
-                return True
-            continue
+            return True
 
         if all(
-            all(_is_variant_suffix_char(ch) for ch in tok)
+            (tok in allowed_variant_tokens)
+            or (allow_numeric_date_variants and _is_numeric_date_token(tok))
             for tok in candidate_tokens[len(target_tokens) :]
         ):
             return True
@@ -267,11 +297,32 @@ def resolve_model_profile(
     extra_var = rules.get("env", {}).get("extraModelsVar", "HOA_DSV41F_ENHANCE_EXTRA_MODELS")
     extra_raw = effective_env.get(extra_var, "")
     if isinstance(extra_raw, str) and _strip_ascii(extra_raw):
-        combined = f"{provider_lower}/{raw_lower}" if provider_lower else raw_lower
+        split_valid, split_base, _ = _split_upstream_tag(candidate)
+        base_candidate_extra = split_base if split_valid else candidate
+        effective_provider = provider_lower or slash_prefix or colon_prefix
+        combined_base = (
+            f"{effective_provider}/{base_candidate_extra}"
+            if effective_provider
+            else base_candidate_extra
+        )
+        combined_raw = f"{provider_lower}/{raw_lower}" if provider_lower else raw_lower
         for pattern in (
             _strip_ascii(p).lower() for p in extra_raw.split(",") if _strip_ascii(p)
         ):
-            if pattern in raw_lower or pattern in candidate or pattern in combined:
+            p_slash, p_colon, p_cand = _parse_model_reference(
+                pattern, tag_suffixes, effort_suffixes, effort_delimiters
+            )
+            p_valid, p_base_split, _ = _split_upstream_tag(p_cand)
+            p_base = p_base_split if p_valid else p_cand
+            p_provider = p_slash or p_colon
+            if (
+                pattern in (raw_lower, combined_raw, candidate, base_candidate_extra, combined_base)
+                or (
+                    p_provider == effective_provider and base_candidate_extra == p_base
+                    if p_provider
+                    else base_candidate_extra == p_base
+                )
+            ):
                 if isinstance(default_profile, dict):
                     return default_profile
                 return {
@@ -284,41 +335,36 @@ def resolve_model_profile(
     if not candidate:
         return None
 
-    at_idx = candidate.find("@")
-    candidate_no_upstream = candidate[:at_idx] if at_idx > 0 else candidate
-    candidate_tokens = _tokenize_model_id(candidate)
-    candidate_no_upstream_tokens = (
-        _tokenize_model_id(candidate_no_upstream) if at_idx > 0 else candidate_tokens
-    )
+    upstream_valid, base_candidate, _ = _split_upstream_tag(candidate)
+    if not upstream_valid or not base_candidate:
+        return None
+
+    base_tokens = _tokenize_model_id(base_candidate)
 
     for profile_id in allowlist:
         profile = profiles.get(profile_id)
         if not isinstance(profile, dict):
             continue
 
+        raw_variants = profile.get("allowedVariantTokens")
+        allowed_variants = (
+            frozenset(str(t).lower() for t in raw_variants)
+            if isinstance(raw_variants, list)
+            else frozenset()
+        )
+        allow_date_variants = profile.get("allowNumericDateVariants") is True
+
         if (
             _matches_token_targets(
-                candidate_tokens, candidate, profile.get("canonicalPrefixes"), exact_only=False
+                base_tokens,
+                base_candidate,
+                profile.get("canonicalPrefixes"),
+                exact_only=False,
+                allowed_variant_tokens=allowed_variants,
+                allow_numeric_date_variants=allow_date_variants,
             )
             or _matches_token_targets(
-                candidate_tokens, candidate, profile.get("exactAliases"), exact_only=True
-            )
-            or (
-                at_idx > 0
-                and (
-                    _matches_token_targets(
-                        candidate_no_upstream_tokens,
-                        candidate_no_upstream,
-                        profile.get("canonicalPrefixes"),
-                        exact_only=False,
-                    )
-                    or _matches_token_targets(
-                        candidate_no_upstream_tokens,
-                        candidate_no_upstream,
-                        profile.get("exactAliases"),
-                        exact_only=True,
-                    )
-                )
+                base_tokens, base_candidate, profile.get("exactAliases"), exact_only=True
             )
         ):
             return profile
@@ -333,33 +379,18 @@ def resolve_model_profile(
 
         if has_scoped_provider and (
             _matches_token_targets(
-                candidate_tokens,
-                candidate,
+                base_tokens,
+                base_candidate,
                 profile.get("providerScopedPrefixes"),
                 exact_only=False,
+                allowed_variant_tokens=allowed_variants,
+                allow_numeric_date_variants=allow_date_variants,
             )
             or _matches_token_targets(
-                candidate_tokens,
-                candidate,
+                base_tokens,
+                base_candidate,
                 profile.get("providerScopedExactAliases"),
                 exact_only=True,
-            )
-            or (
-                at_idx > 0
-                and (
-                    _matches_token_targets(
-                        candidate_no_upstream_tokens,
-                        candidate_no_upstream,
-                        profile.get("providerScopedPrefixes"),
-                        exact_only=False,
-                    )
-                    or _matches_token_targets(
-                        candidate_no_upstream_tokens,
-                        candidate_no_upstream,
-                        profile.get("providerScopedExactAliases"),
-                        exact_only=True,
-                    )
-                )
             )
         ):
             return profile

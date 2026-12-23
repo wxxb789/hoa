@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -84,20 +85,8 @@ describe("Node 20+ zero-dep ESM core parity", () => {
         async () => base,
       );
       assert.equal(assembled.sections.length, 0);
-
-      // Default: agent/pre-step appends suffix to frozen user message.
-      const frozenMsg = Object.freeze({
-        id: "m1",
-        role: "user",
-        source: Object.freeze({ kind: "user" }),
-        content: Object.freeze([Object.freeze({ type: "text", text: "Test" })]),
-      });
-      const preStepRes = await handlers.get("agent/pre-step")(
-        { scope: "s1" },
-        async () => ({ kind: "enter", messages: [frozenMsg] }),
-      );
-      assert.equal(preStepRes.messages[0].content[0].text, `Test\n\n${suffix}`);
-      assert.equal(Object.isFrozen(preStepRes.messages[0]), true);
+      // DSH intentionally does not register agent/pre-step (would durably append suffix to log).
+      assert.equal(handlers.has("agent/pre-step"), false);
 
       // Opt-in legacy system-prompt/assemble via HOA_DSV41F_SYSTEM_PROMPT=on.
       const prevSys = process.env.HOA_DSV41F_SYSTEM_PROMPT;
@@ -129,15 +118,28 @@ describe("Node 20+ zero-dep ESM core parity", () => {
       }
 
       // WT1 worktree guard + LP1 loop-breaker smoke under Node.
-      writeFileSync(join(dir, ".git"), "gitdir: /example/worktree\n", "utf8");
-      const wtDecision = inspectWorktreeRelativePath("edit", { path: "main.go" }, dir, { env: {} });
+      const mainRepo = join(dir, "main");
+      const wtRepo = join(dir, "wt");
+      mkdirSync(mainRepo, { recursive: true });
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: mainRepo });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: mainRepo });
+      execFileSync("git", ["config", "user.name", "Test User"], { cwd: mainRepo });
+      writeFileSync(join(mainRepo, "a.go"), "package main\n", "utf8");
+      execFileSync("git", ["add", "a.go"], { cwd: mainRepo });
+      execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainRepo });
+      execFileSync("git", ["worktree", "add", "-q", "-b", "wt", wtRepo], { cwd: mainRepo });
+      const wtDecision = inspectWorktreeRelativePath("edit", { path: "main.go" }, wtRepo, { env: {} });
       assert.equal(wtDecision.action, "block");
       assert.equal(wtDecision.ruleId, "WT1");
+      assert.equal(
+        inspectWorktreeRelativePath("edit", { path: "main.go" }, mainRepo, { env: {} }).action,
+        "allow",
+      );
       const breaker = createEditLoopBreaker({ env: {} });
       for (let i = 0; i < 3; i += 1) {
-        breaker.recordOutcome("s1", "edit", { path: "main.go" }, true, dir);
+        breaker.recordOutcome("s1", "edit", { path: "main.go" }, true, wtRepo);
       }
-      assert.equal(breaker.beforeToolCall("s1", "edit", { path: "main.go" }, dir).action, "block");
+      assert.equal(breaker.beforeToolCall("s1", "edit", { path: "main.go" }, wtRepo).action, "block");
 
       const denied = await handlers.get("tools/pre-execute")(
         { name: "bash", arguments: { command: "echo hi > file.go" }, scope: "s1" },

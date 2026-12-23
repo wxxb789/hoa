@@ -10,6 +10,8 @@ export interface ModelProfile {
   exactAliases?: string[];
   providerScopedPrefixes?: string[];
   providerScopedExactAliases?: string[];
+  allowedVariantTokens?: string[];
+  allowNumericDateVariants?: boolean;
   providerToken?: string;
   userTurnSuffixFile?: string;
   userTurnSuffixSentinel?: string;
@@ -164,6 +166,8 @@ export function emitDebugLog(
 ): void;
 
 export function isLinkedGitWorktree(cwd?: string | null): boolean;
+
+export function stripReadPathSelector(rawPath: string): string;
 
 export function extractFileToolPaths(
   args: unknown,

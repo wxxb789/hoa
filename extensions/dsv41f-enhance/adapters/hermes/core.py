@@ -25,6 +25,7 @@ from .runtime_guards import (
     inspect_worktree_relative_path,
     is_debug_enabled,
     is_linked_git_worktree,
+    strip_read_path_selector,
 )
 from .spec import load_rules, load_spec_text, resolve_spec_dir
 
@@ -42,6 +43,7 @@ __all__ = [
     "is_debug_enabled",
     "is_dsv41f_model",
     "is_linked_git_worktree",
+    "strip_read_path_selector",
     "is_system_prompt_enabled",
     "is_user_turn_steer_enabled",
     "load_rules",

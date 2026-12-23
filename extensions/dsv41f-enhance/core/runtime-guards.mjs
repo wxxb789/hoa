@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { loadRules } from "./spec.mjs";
 import { trimAscii } from "./model.mjs";
@@ -7,8 +7,28 @@ const DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE";
 const DEFAULT_DEBUG_VAR = "HOA_DSV41F_DEBUG";
 const DEFAULT_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
 
-const DEFAULT_FILE_TOOLS = new Set(["edit", "apply_patch", "write", "write_file", "edit_file"]);
-const DEFAULT_EDIT_TOOLS = new Set(["edit", "apply_patch", "edit_file"]);
+const DEFAULT_FILE_TOOLS = new Set([
+  "edit",
+  "apply_patch",
+  "patch",
+  "write",
+  "write_file",
+  "edit_file",
+  "multi_edit",
+  "multiedit",
+  "replace_file_content",
+  "multi_replace_file_content",
+]);
+const DEFAULT_EDIT_TOOLS = new Set([
+  "edit",
+  "apply_patch",
+  "patch",
+  "edit_file",
+  "multi_edit",
+  "multiedit",
+  "replace_file_content",
+  "multi_replace_file_content",
+]);
 const DEFAULT_READ_TOOLS = new Set(["read", "read_file", "view_file", "cat"]);
 const DEFAULT_PATH_ARG_KEYS = [
   "path",
@@ -18,13 +38,14 @@ const DEFAULT_PATH_ARG_KEYS = [
   "targetPath",
   "filename",
 ];
-const DEFAULT_PATCH_ARG_KEYS = ["input", "patch", "diff"];
+const DEFAULT_PATCH_ARG_KEYS = ["input", "patch", "patchText", "patch_text", "diff"];
 const PATCH_FILE_PREFIXES = [
   "*** Update File:",
   "*** Add File:",
   "*** Delete File:",
   "*** Move to:",
 ];
+const GITDIR_PREFIX = "gitdir:";
 const MAX_LOOP_TRACKED_SESSIONS = 256;
 
 /**
@@ -90,8 +111,56 @@ export function emitDebugLog(adapter, event, fields = {}, opts = {}) {
 }
 
 /**
- * Check whether `cwd` resides inside a linked git worktree (a `.git` *file* rather than a `.git`
- * directory when walking up ancestors). Zero regex; pure filesystem stat check.
+ * Parse a `.git` file's `gitdir:` pointer and verify it refers to a real Git linked worktree
+ * (a directory containing a `commondir` file per Git's worktree layout specification).
+ * Distinguishes linked worktrees from git submodules (whose gitdir lives under `.git/modules/...`
+ * and has no `commondir` file). Zero regex; pure prefix parsing + filesystem stat.
+ *
+ * @param {string} dotGitFile
+ * @param {string} worktreeRoot
+ * @returns {boolean}
+ */
+function isGitFileLinkedWorktree(dotGitFile, worktreeRoot) {
+  let content;
+  try {
+    content = readFileSync(dotGitFile, "utf8");
+  } catch {
+    return false;
+  }
+
+  let rawGitDir = "";
+  for (const rawLine of content.split("\n")) {
+    const line = trimAscii(rawLine);
+    if (line.length === 0) continue;
+    if (line.toLowerCase().startsWith(GITDIR_PREFIX)) {
+      rawGitDir = trimAscii(line.slice(GITDIR_PREFIX.length));
+    }
+    break;
+  }
+  if (!rawGitDir) {
+    return false;
+  }
+
+  const resolvedGitDir = isCrossPlatformAbsolute(rawGitDir)
+    ? rawGitDir
+    : resolve(worktreeRoot, rawGitDir);
+
+  try {
+    const commonDirStat = statSync(join(resolvedGitDir, "commondir"));
+    if (commonDirStat.isFile()) {
+      return true;
+    }
+  } catch {
+    // Not a linked worktree (e.g. git submodule or dangling gitdir pointer).
+  }
+  return false;
+}
+
+/**
+ * Check whether `cwd` resides inside a linked git worktree (a `.git` file whose `gitdir:`
+ * points to a directory with a `commondir` file). Standard repos (`.git` directory) and
+ * git submodules (`.git` file pointing to `.git/modules/...` without `commondir`) return `false`.
+ * Zero regex; pure prefix check + filesystem stat.
  *
  * @param {string | null | undefined} cwd
  * @returns {boolean}
@@ -105,7 +174,9 @@ export function isLinkedGitWorktree(cwd) {
     const dotGit = join(current, ".git");
     try {
       const st = statSync(dotGit);
-      if (st.isFile()) return true;
+      if (st.isFile()) {
+        return isGitFileLinkedWorktree(dotGit, current);
+      }
       if (st.isDirectory()) return false;
     } catch {
       // Not present at this level; walk up.
@@ -200,6 +271,64 @@ function isCrossPlatformAbsolute(filePath) {
 }
 
 /**
+ * Check whether a single colon-delimited selector token is a valid OMP/Pi read path selector
+ * (`raw`, `50`, `50-`, `50-200`, `50+150`, `-60`, or comma-joined combinations like `5-16,960-973`).
+ * Uses pure ASCII char-code checks (zero regex).
+ *
+ * @param {string} segment
+ * @returns {boolean}
+ */
+function isReadSelectorSegment(segment) {
+  if (!segment) return false;
+  const lower = segment.toLowerCase();
+  if (lower === "raw") return true;
+  const parts = lower.split(",");
+  for (const part of parts) {
+    if (!part) return false;
+    let hasDigit = false;
+    for (let i = 0; i < part.length; i += 1) {
+      const code = part.charCodeAt(i);
+      if (code >= 0x30 && code <= 0x39) {
+        hasDigit = true;
+      } else if (code !== 0x2d && code !== 0x2b) {
+        // Only `-` and `+` allowed beside digits in line range selectors.
+        return false;
+      }
+    }
+    if (!hasDigit) return false;
+  }
+  return true;
+}
+
+/**
+ * Strip trailing OMP/Pi `read` path selectors (`:raw`, `:50-100`, `:50-100:raw`, `:raw:2-4`, `:-5`)
+ * while preserving Windows drive letters (`C:\...`, `Q:/...`). Zero regex.
+ *
+ * @param {string} rawPath
+ * @returns {string}
+ */
+export function stripReadPathSelector(rawPath) {
+  let current = trimAscii(rawPath);
+  if (!current) return "";
+  const minColonIndex =
+    current.length >= 2 &&
+    current[1] === ":" &&
+    ((current.charCodeAt(0) >= 0x41 && current.charCodeAt(0) <= 0x5a) ||
+      (current.charCodeAt(0) >= 0x61 && current.charCodeAt(0) <= 0x7a))
+      ? 2
+      : 0;
+
+  while (current.length > minColonIndex) {
+    const colonIdx = current.lastIndexOf(":");
+    if (colonIdx < minColonIndex) break;
+    const suffix = current.slice(colonIdx + 1);
+    if (!isReadSelectorSegment(suffix)) break;
+    current = current.slice(0, colonIdx);
+  }
+  return current;
+}
+
+/**
  * Inspect `edit` / `apply_patch` / `write` calls for relative file paths inside a linked git worktree.
  * Blocks with a single actionable sentence naming the resolved absolute path.
  *
@@ -267,8 +396,8 @@ export function inspectWorktreeRelativePath(toolName, args, cwd, opts = {}) {
  * @param {{ env?: Record<string, string | undefined>, specDir?: string }} [opts]
  */
 export function createEditLoopBreaker(opts = {}) {
-  /** @type {Map<string, Map<string, number>>} */
-  const sessionFailures = new Map();
+  /** @type {Map<string, { lastPath: string | null, count: number }>} */
+  const sessionStates = new Map();
 
   function loadLoopConfig() {
     const env = opts.env ?? process.env;
@@ -299,27 +428,32 @@ export function createEditLoopBreaker(opts = {}) {
   /**
    * @param {string} rawPath
    * @param {string | null | undefined} cwd
+   * @param {boolean} [stripSelector]
    */
-  function canonicalizePath(rawPath, cwd) {
+  function canonicalizePath(rawPath, cwd, stripSelector = false) {
+    const cleaned = stripSelector ? stripReadPathSelector(rawPath) : trimAscii(rawPath);
     const resolved =
-      typeof cwd === "string" && trimAscii(cwd).length > 0 && !isCrossPlatformAbsolute(rawPath)
-        ? resolve(trimAscii(cwd), rawPath)
-        : rawPath;
-    return resolved.replaceAll("\\", "/").toLowerCase();
+      typeof cwd === "string" && trimAscii(cwd).length > 0 && !isCrossPlatformAbsolute(cleaned)
+        ? resolve(trimAscii(cwd), cleaned)
+        : isAbsolute(cleaned)
+          ? resolve(cleaned)
+          : cleaned;
+    const normalized = resolved.replaceAll("\\", "/");
+    return process.platform === "win32" ? normalized.toLowerCase() : normalized;
   }
 
   /** @param {string} sessionKey */
-  function getSessionMap(sessionKey) {
-    let map = sessionFailures.get(sessionKey);
-    if (!map) {
-      if (sessionFailures.size >= MAX_LOOP_TRACKED_SESSIONS) {
-        const oldest = sessionFailures.keys().next().value;
-        if (oldest !== undefined) sessionFailures.delete(oldest);
+  function getSessionState(sessionKey) {
+    let state = sessionStates.get(sessionKey);
+    if (!state) {
+      if (sessionStates.size >= MAX_LOOP_TRACKED_SESSIONS) {
+        const oldest = sessionStates.keys().next().value;
+        if (oldest !== undefined) sessionStates.delete(oldest);
       }
-      map = new Map();
-      sessionFailures.set(sessionKey, map);
+      state = { lastPath: null, count: 0 };
+      sessionStates.set(sessionKey, state);
     }
-    return map;
+    return state;
   }
 
   return {
@@ -338,29 +472,32 @@ export function createEditLoopBreaker(opts = {}) {
       if (!normalized) return { action: "allow" };
 
       const targets = extractFileToolPaths(args, cfg);
-      const map = sessionFailures.get(sessionKey);
+      const state = sessionStates.get(sessionKey);
 
       if (cfg.readTools.has(normalized)) {
-        if (map && targets.length > 0) {
+        if (state && state.lastPath !== null && targets.length > 0) {
           for (const t of targets) {
-            map.delete(canonicalizePath(t, cwd));
+            if (canonicalizePath(t, cwd, true) === state.lastPath) {
+              state.lastPath = null;
+              state.count = 0;
+              break;
+            }
           }
         }
         return { action: "allow" };
       }
 
-      if (!cfg.editTools.has(normalized) || targets.length === 0 || !map) {
+      if (!cfg.editTools.has(normalized) || targets.length === 0 || !state || state.lastPath === null) {
         return { action: "allow" };
       }
 
       for (const t of targets) {
         const key = canonicalizePath(t, cwd);
-        const count = map.get(key) ?? 0;
-        if (count >= cfg.maxConsecutiveAttempts) {
+        if (key === state.lastPath && state.count >= cfg.maxConsecutiveAttempts) {
           return {
             action: "block",
             ruleId: cfg.ruleId,
-            reason: `[${count} consecutive failed/blocked ${normalized} attempts on "${t}"] ${cfg.message}`,
+            reason: `[${state.count} consecutive failed/blocked ${normalized} attempts on "${t}"] ${cfg.message}`,
           };
         }
       }
@@ -370,7 +507,7 @@ export function createEditLoopBreaker(opts = {}) {
 
     /**
      * Record the outcome of an `edit`/`apply_patch` call (`failed: true` increments per-file streak;
-     * `failed: false` resets the streak on progress).
+     * `failed: false` resets the streak on progress; editing a different file resets the prior streak).
      *
      * @param {string} sessionKey
      * @param {string} toolName
@@ -385,20 +522,25 @@ export function createEditLoopBreaker(opts = {}) {
       const targets = extractFileToolPaths(args, cfg);
       if (targets.length === 0) return;
 
-      const map = getSessionMap(sessionKey);
-      for (const t of targets) {
-        const key = canonicalizePath(t, cwd);
-        if (failed) {
-          map.set(key, (map.get(key) ?? 0) + 1);
-        } else {
-          map.delete(key);
-        }
+      const state = getSessionState(sessionKey);
+      const canonicalTargets = targets.map((t) => canonicalizePath(t, cwd));
+      if (!failed) {
+        state.lastPath = null;
+        state.count = 0;
+        return;
+      }
+      const primary = canonicalTargets[0];
+      if (state.lastPath !== null && canonicalTargets.includes(state.lastPath)) {
+        state.count += 1;
+      } else {
+        state.lastPath = primary;
+        state.count = 1;
       }
     },
 
     /** @param {string} sessionKey */
     clearSession(sessionKey) {
-      sessionFailures.delete(sessionKey);
+      sessionStates.delete(sessionKey);
     },
   };
 }

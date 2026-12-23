@@ -71,6 +71,9 @@ export interface OpenCodeToolBeforeInput {
   sessionID?: string;
   callID?: string;
   id?: string;
+  directory?: string;
+  worktree?: string;
+  cwd?: string;
   model?: OpenCodeModelRef | string | null;
   args?: unknown;
   input?: unknown;
@@ -119,6 +122,11 @@ export interface OpenCodeToolAfterInput {
   tool: string;
   sessionID?: string;
   callID?: string;
+  id?: string;
+  directory?: string;
+  worktree?: string;
+  cwd?: string;
+  model?: OpenCodeModelRef | string | null;
   args?: unknown;
   input?: unknown;
   error?: unknown;
@@ -168,9 +176,33 @@ export interface OpenCodeV2ToolBeforeInput {
   id?: string;
   callID?: string;
   codemode?: boolean;
+  directory?: string;
+  worktree?: string;
+  cwd?: string;
   model?: OpenCodeModelRef | string | null;
   input?: unknown;
   args?: unknown;
+}
+
+export interface OpenCodeV2ToolAfterInput {
+  tool: string;
+  sessionID?: string;
+  agent?: string;
+  messageID?: string;
+  id?: string;
+  callID?: string;
+  directory?: string;
+  worktree?: string;
+  cwd?: string;
+  model?: OpenCodeModelRef | string | null;
+  input?: unknown;
+  args?: unknown;
+  output?: unknown;
+  result?: unknown;
+  metadata?: unknown;
+  error?: unknown;
+  isError?: boolean;
+  status?: string;
 }
 
 export interface OpenCodeV2SessionRecord {
@@ -196,7 +228,7 @@ export interface OpenCodeV2PluginContext {
   tool?: {
     hook?: (
       name: string,
-      handler: (input: OpenCodeV2ToolBeforeInput) => void | Promise<void>,
+      handler: (input: OpenCodeV2ToolBeforeInput & OpenCodeV2ToolAfterInput) => void | Promise<void>,
     ) => OpenCodeV2Disposable | Promise<OpenCodeV2Disposable>;
   };
   event?: {
@@ -297,13 +329,132 @@ function extractLocationCwd(location: OpenCodeLocation | string | undefined): st
   }
   if (location && typeof location === "object") {
     return (
-      location.worktree ??
       location.directory ??
-      location.project?.worktree ??
-      location.project?.directory
+      location.worktree ??
+      location.project?.directory ??
+      location.project?.worktree
     );
   }
   return undefined;
+}
+
+function resolveToolCwd(
+  input: { cwd?: string; directory?: string; worktree?: string } | undefined,
+  fallbackCwd: string | undefined,
+): string | undefined {
+  const direct = input?.cwd ?? input?.directory ?? input?.worktree ?? fallbackCwd;
+  if (typeof direct === "string" && direct.trim().length > 0) {
+    return direct.trim();
+  }
+  return undefined;
+}
+
+const OPENCODE_EDIT_ERROR_MARKERS = [
+  "oldstring not found",
+  "oldstring found multiple times",
+  "oldstring and newstring must be different",
+  "patch failed",
+  "failed to apply patch",
+  "enoent",
+  "error:",
+];
+
+function isOpenCodeToolOutcomeError(
+  input:
+    | {
+        isError?: boolean;
+        error?: unknown;
+        status?: string;
+        output?: unknown;
+        result?: unknown;
+        metadata?: unknown;
+      }
+    | undefined,
+  output?: unknown,
+): boolean {
+  if (input?.isError === true || Boolean(input?.error)) {
+    return true;
+  }
+  if (typeof input?.status === "string") {
+    const st = input.status.trim().toLowerCase();
+    if (st === "error" || st === "failed" || st === "failure") {
+      return true;
+    }
+  }
+  const outRec =
+    output && typeof output === "object"
+      ? (output as Record<string, unknown>)
+      : input?.output && typeof input.output === "object"
+        ? (input.output as Record<string, unknown>)
+        : input?.result && typeof input.result === "object"
+          ? (input.result as Record<string, unknown>)
+          : undefined;
+  if (outRec) {
+    if (outRec.isError === true || Boolean(outRec.error)) {
+      return true;
+    }
+    if (typeof outRec.status === "string") {
+      const st = outRec.status.trim().toLowerCase();
+      if (st === "error" || st === "failed" || st === "failure") {
+        return true;
+      }
+    }
+    const meta =
+      outRec.metadata && typeof outRec.metadata === "object"
+        ? (outRec.metadata as Record<string, unknown>)
+        : undefined;
+    if (meta && (meta.isError === true || Boolean(meta.error))) {
+      return true;
+    }
+    if (typeof outRec.output === "string") {
+      const lower = outRec.output.trimStart().toLowerCase();
+      if (OPENCODE_EDIT_ERROR_MARKERS.some((marker) => lower.includes(marker))) {
+        return true;
+      }
+    }
+  }
+  const directMeta =
+    input?.metadata && typeof input.metadata === "object"
+      ? (input.metadata as Record<string, unknown>)
+      : undefined;
+  if (directMeta && (directMeta.isError === true || Boolean(directMeta.error))) {
+    return true;
+  }
+  const rawOutText =
+    typeof output === "string"
+      ? output
+      : typeof input?.output === "string"
+        ? input.output
+        : typeof input?.result === "string"
+          ? input.result
+          : undefined;
+  if (typeof rawOutText === "string") {
+    const lower = rawOutText.trimStart().toLowerCase();
+    if (OPENCODE_EDIT_ERROR_MARKERS.some((marker) => lower.includes(marker))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Replace only the modified element(s) in-place inside `targetMessages` so hosts that retain
+ * a direct reference to the original array (e.g. OpenCode V1 `prompt.ts` passing `{ messages: msgs }`)
+ * observe the cloned message while the original message/part objects stay unmutated.
+ */
+function applyClonedMessagesInPlace(
+  targetMessages: unknown[],
+  nextMessages: readonly unknown[],
+): void {
+  if (targetMessages.length !== nextMessages.length) {
+    targetMessages.splice(0, targetMessages.length, ...nextMessages);
+    return;
+  }
+  for (let i = 0; i < nextMessages.length; i += 1) {
+    if (targetMessages[i] !== nextMessages[i]) {
+      targetMessages[i] = nextMessages[i];
+    }
+  }
 }
 
 function isTextSystemPart(entry: unknown): entry is OpenCodeSystemPart {
@@ -431,7 +582,9 @@ interface SessionModelTracker {
   clear: () => void;
 }
 
-function createSessionModelTracker(): SessionModelTracker {
+function createSessionModelTracker(
+  onSessionCleanup?: (sessionID: string) => void,
+): SessionModelTracker {
   const sessionStates = new Map<string, SessionModelState>();
   const idleSessions = new Set<string>();
 
@@ -581,6 +734,7 @@ function createSessionModelTracker(): SessionModelTracker {
     if (SESSION_CLEANUP_EVENTS[evt.type]) {
       sessionStates.delete(sid);
       idleSessions.delete(sid);
+      onSessionCleanup?.(sid);
       return;
     }
     if (SESSION_SELECTED_MODEL_EVENTS[evt.type]) {
@@ -667,10 +821,15 @@ function createSessionModelTracker(): SessionModelTracker {
 export const Dsv41fEnhancePlugin = async (
   pluginInput: OpenCodePluginInput = {},
 ): Promise<OpenCodeHooks> => {
-  const cwd = pluginInput.worktree ?? pluginInput.directory;
-  const tracker = createSessionModelTracker();
+  const baseCwd = pluginInput.directory ?? pluginInput.worktree;
   const loopBreaker = createEditLoopBreaker();
-  const inFlightCalls = new Map<string, { sessionKey: string; tool: string; args: unknown }>();
+  const tracker = createSessionModelTracker((sid) => {
+    loopBreaker.clearSession(sid);
+  });
+  const inFlightCalls = new Map<
+    string,
+    { sessionKey: string; tool: string; args: unknown; cwd?: string }
+  >();
 
   emitDebugLog("opencode-v1", "loaded");
 
@@ -684,7 +843,7 @@ export const Dsv41fEnhancePlugin = async (
         return;
       }
 
-      const addon = buildPromptAddon(cwd, { profile, cache: true });
+      const addon = buildPromptAddon(baseCwd, { profile, cache: true });
       if (!addon) {
         return;
       }
@@ -702,10 +861,16 @@ export const Dsv41fEnhancePlugin = async (
       const sessionID = input?.sessionID ?? extractSessionIdFromMessages(output?.messages);
       const fromMessages = explicit.modelId ? explicit : extractModelFromMessages(output?.messages);
       const stored = tracker.lookupAndTouch(sessionID);
-      const model = explicit.modelId ? explicit : stored?.modelId ? stored : fromMessages;
+      // Prefer the current request's model (explicit input or latest user message info) over
+      // the previously tracked session model so Flash -> SOTA switches never leak steering.
+      const model = explicit.modelId
+        ? explicit
+        : fromMessages.modelId
+          ? fromMessages
+          : stored;
 
-      if (explicit.modelId && sessionID) {
-        tracker.rememberActiveRequestModel(sessionID, explicit);
+      if (model?.modelId && sessionID && (explicit.modelId || fromMessages.modelId)) {
+        tracker.rememberActiveRequestModel(sessionID, model);
       }
       if (!model || !model.modelId) {
         return;
@@ -730,7 +895,9 @@ export const Dsv41fEnhancePlugin = async (
           profile: profile.id,
           model: model.modelId,
         });
-        output.messages = result.messages;
+        // Mutate the existing array slot in place (with cloned message/part objects) because
+        // OpenCode V1 passes `{ messages: msgs }` and reads the original `msgs` array reference.
+        applyClonedMessagesInPlace(output.messages, result.messages);
       }
     },
 
@@ -753,19 +920,30 @@ export const Dsv41fEnhancePlugin = async (
           : "__default__";
       const toolName = input?.tool ?? "";
       const toolArgs = output?.args ?? input?.args ?? input?.input;
-      runOpenCodeToolGuards("opencode-v1", loopBreaker, sessionKey, toolName, toolArgs, cwd);
+      const toolCwd = resolveToolCwd(input, baseCwd);
+      runOpenCodeToolGuards("opencode-v1", loopBreaker, sessionKey, toolName, toolArgs, toolCwd);
 
       const callKey = input?.callID ?? input?.id;
       if (typeof callKey === "string" && callKey.length > 0) {
-        inFlightCalls.set(callKey, { sessionKey, tool: toolName, args: toolArgs });
+        inFlightCalls.set(callKey, { sessionKey, tool: toolName, args: toolArgs, cwd: toolCwd });
       }
     },
 
     "tool.execute.after": async (input, output) => {
-      const callKey = input?.callID;
+      const callKey = input?.callID ?? input?.id;
       const recorded = typeof callKey === "string" ? inFlightCalls.get(callKey) : undefined;
       if (typeof callKey === "string") {
         inFlightCalls.delete(callKey);
+      }
+      const explicit = extractOpenCodeModel(input?.model);
+      const stored = tracker.lookupAndTouch(input?.sessionID ?? recorded?.sessionKey);
+      const model = explicit.modelId ? explicit : stored;
+      if (!model) {
+        return;
+      }
+      const profile = resolveModelProfile(model.modelId, model.providerId);
+      if (!profile || profile.shellGuard === false) {
+        return;
       }
       const sessionKey =
         recorded?.sessionKey ??
@@ -775,32 +953,18 @@ export const Dsv41fEnhancePlugin = async (
       if (!sessionKey) {
         return;
       }
-      const outRec =
-        output && typeof output === "object" ? (output as Record<string, unknown>) : undefined;
-      const failed =
-        input?.isError === true ||
-        Boolean(input?.error) ||
-        outRec?.isError === true ||
-        Boolean(outRec?.error);
+      const failed = isOpenCodeToolOutcomeError(input, output);
+      const toolCwd = resolveToolCwd(input, recorded?.cwd ?? baseCwd);
       loopBreaker.recordOutcome(
         sessionKey,
         recorded?.tool ?? input?.tool ?? "",
         recorded?.args ?? input?.args ?? input?.input,
         failed,
-        cwd,
+        toolCwd,
       );
     },
 
     event: async (input) => {
-      const evt = input?.event;
-      if (evt && typeof evt.type === "string" && SESSION_CLEANUP_EVENTS[evt.type]) {
-        const payload = evt.properties ?? evt.data;
-        const sid =
-          payload?.sessionID ?? payload?.info?.sessionID ?? payload?.info?.id ?? payload?.id;
-        if (typeof sid === "string" && sid.trim().length > 0) {
-          loopBreaker.clearSession(sid.trim());
-        }
-      }
       tracker.handleLifecycleEvent(input?.event);
     },
   };
@@ -823,15 +987,23 @@ export async function setupOpenCodeV2Plugin(
     return noop;
   }
 
-  const baseCwd = ctx.worktree ?? ctx.directory ?? extractLocationCwd(ctx.location);
-  const tracker = createSessionModelTracker();
+  const baseCwd = ctx.directory ?? ctx.worktree ?? extractLocationCwd(ctx.location);
   const loopBreaker = createEditLoopBreaker();
+  const sessionCwds = new Map<string, string>();
+  const inFlightCalls = new Map<
+    string,
+    { sessionKey: string; tool: string; args: unknown; cwd?: string }
+  >();
+  const tracker = createSessionModelTracker((sid) => {
+    loopBreaker.clearSession(sid);
+    sessionCwds.delete(sid);
+  });
   const disposables: OpenCodeV2Disposable[] = [];
 
   emitDebugLog("opencode-v2", "loaded");
 
   async function resolveV2ToolModel(
-    input: OpenCodeV2ToolBeforeInput,
+    input: OpenCodeV2ToolBeforeInput | OpenCodeV2ToolAfterInput,
   ): Promise<ResolvedModel | undefined> {
     const explicit = extractOpenCodeModel(input?.model);
     if (explicit.modelId) {
@@ -854,6 +1026,10 @@ export async function setupOpenCodeV2Plugin(
             : raw && typeof raw === "object" && "model" in raw
               ? raw
               : undefined;
+        const locCwd = extractLocationCwd(record?.location);
+        if (locCwd) {
+          sessionCwds.set(sid, locCwd);
+        }
         const fetched = extractOpenCodeModel(record?.model);
         if (fetched.modelId) {
           tracker.rememberSelectedModel(sid, fetched);
@@ -888,7 +1064,7 @@ export async function setupOpenCodeV2Plugin(
               profile: profile.id,
               model: model.modelId,
             });
-            input.messages.splice(0, input.messages.length, ...result.messages);
+            applyClonedMessagesInPlace(input.messages, result.messages);
           }
         }
       }
@@ -920,10 +1096,59 @@ export async function setupOpenCodeV2Plugin(
           : "__default__";
       const toolName = input?.tool ?? "";
       const toolArgs = input?.input ?? input?.args;
-      runOpenCodeToolGuards("opencode-v2", loopBreaker, sessionKey, toolName, toolArgs, baseCwd);
+      const toolCwd = resolveToolCwd(input, sessionCwds.get(sessionKey) ?? baseCwd);
+      runOpenCodeToolGuards("opencode-v2", loopBreaker, sessionKey, toolName, toolArgs, toolCwd);
+
+      const callKey = input?.callID ?? input?.id;
+      if (typeof callKey === "string" && callKey.length > 0) {
+        inFlightCalls.set(callKey, { sessionKey, tool: toolName, args: toolArgs, cwd: toolCwd });
+      }
     });
     if (toolHook && typeof toolHook.dispose === "function") {
       disposables.push(toolHook);
+    }
+
+    try {
+      const toolAfterHook = await ctx.tool.hook("execute.after", async (input) => {
+        const callKey = input?.callID ?? input?.id;
+        const recorded = typeof callKey === "string" ? inFlightCalls.get(callKey) : undefined;
+        if (typeof callKey === "string") {
+          inFlightCalls.delete(callKey);
+        }
+        const model = await resolveV2ToolModel(input);
+        if (!model) {
+          return;
+        }
+        const profile = resolveModelProfile(model.modelId, model.providerId);
+        if (!profile || profile.shellGuard === false) {
+          return;
+        }
+        const sessionKey =
+          recorded?.sessionKey ??
+          (typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
+            ? input.sessionID.trim()
+            : undefined);
+        if (!sessionKey) {
+          return;
+        }
+        const failed = isOpenCodeToolOutcomeError(input);
+        const toolCwd = resolveToolCwd(
+          input,
+          recorded?.cwd ?? sessionCwds.get(sessionKey) ?? baseCwd,
+        );
+        loopBreaker.recordOutcome(
+          sessionKey,
+          recorded?.tool ?? input?.tool ?? "",
+          recorded?.args ?? input?.input ?? input?.args,
+          failed,
+          toolCwd,
+        );
+      });
+      if (toolAfterHook && typeof toolAfterHook.dispose === "function") {
+        disposables.push(toolAfterHook);
+      }
+    } catch {
+      // Older V2 hosts without `execute.after` must not fail plugin setup.
     }
   } catch (err) {
     for (const handle of disposables.splice(0)) {
@@ -975,6 +1200,8 @@ export async function setupOpenCodeV2Plugin(
       }
     }
     tracker.clear();
+    inFlightCalls.clear();
+    sessionCwds.clear();
   };
 }
 
