@@ -72,9 +72,8 @@ Linked worktrees share caps and cycle timing. If there is no canonical run plan,
 
 ## Before you dispatch, and before you believe a run
 
-Read [native validation evidence](references/native-validation.md) before choosing a gate's
-decision input or attributing a failed run. Read
-[`references/cross-platform-increments.md`](references/cross-platform-increments.md) before writing a
+Read [native validation evidence](references/native-validation.md) before choosing gate inputs or attributing a failed run.
+Read [`references/cross-platform-increments.md`](references/cross-platform-increments.md) before writing a
 verification plan for a repo that ships on more than one OS — a green local run is not evidence there.
 Read [`references/run-failure-modes.md`](references/run-failure-modes.md) before adding a selftest case or
 believing a run's report of itself: a test can kill the process under test, a stubbed test can pass for
