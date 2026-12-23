@@ -18,6 +18,7 @@ for _p in (HARNESS_DIR, TESTS_DIR):
 
 import check as check_runner  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 from ci_parity_helpers import (  # noqa: E402
+    EXPECTED_PEP723_SETUP,
     EXPECTED_WORKFLOW_FILES,
     SHA_PIN_RE,
     _validate_ci_workflow,
@@ -36,6 +37,30 @@ class CiParityTests(unittest.TestCase):
     def test_real_ci_workflow_matches_contract(self) -> None:
         real_wf, groups = self._load_real_ci()
         self.assertEqual(_validate_ci_workflow(real_wf, groups), [])
+
+    def test_native_parser_must_build_offline_before_the_harness(self) -> None:
+        real_wf, groups = self._load_real_ci()
+        fetch, build = (" ".join(command) for command in EXPECTED_PEP723_SETUP)
+        for job in ("test", "windows-cli"):
+            with self.subTest(job=job, case="no-fetch"):
+                wf = copy.deepcopy(real_wf)
+                steps = wf["jobs"][job]["steps"]
+                steps[:] = [step for step in steps if step.get("run") != fetch]
+                self.assertIn(
+                    "PEP 723 parser offline",
+                    " ".join(_validate_ci_workflow(wf, groups)),
+                )
+            with self.subTest(job=job, case="late-build"):
+                wf = copy.deepcopy(real_wf)
+                steps = wf["jobs"][job]["steps"]
+                idx = next(
+                    i for i, step in enumerate(steps) if step.get("run") == build
+                )
+                steps.append(steps.pop(idx))
+                self.assertIn(
+                    "PEP 723 parser offline",
+                    " ".join(_validate_ci_workflow(wf, groups)),
+                )
 
     def test_workflow_inventory_and_hygiene(self) -> None:
         workflows_dir = REPO_ROOT / ".github" / "workflows"

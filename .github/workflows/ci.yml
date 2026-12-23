@@ -34,11 +34,16 @@ jobs:
           fetch-depth: 0  # check-revisions needs the merge base with origin/main
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.14.0"
           python-version: "3.13"
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install gitleaks (pinned)
         run: uv run --locked python .harness/lib/install_gitleaks.py
+      - name: Fetch locked PEP 723 parser dependencies
+        run: cargo fetch --locked --manifest-path .harness/pep723-native/Cargo.toml
+      - name: Build PEP 723 parser offline
+        run: cargo build --frozen --manifest-path .harness/pep723-native/Cargo.toml
       - name: Harness gate (core + evals)
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
@@ -56,9 +61,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.14.0"
           python-version: "3.13"
           enable-cache: true
           cache-dependency-glob: uv.lock
+      - name: Fetch locked PEP 723 parser dependencies
+        run: cargo fetch --locked --manifest-path .harness/pep723-native/Cargo.toml
+      - name: Build PEP 723 parser offline
+        run: cargo build --frozen --manifest-path .harness/pep723-native/Cargo.toml
       - name: Harness gate (cli-harness on Windows)
         run: uv run --locked python .harness/check.py --group cli-harness
 

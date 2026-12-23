@@ -14,7 +14,6 @@ hoa = "hoa_cli.cli:main"
 
 [dependency-groups]
 dev = [
-    "packaging>=24.2",
     "pytest>=9.2,<10",
     "pytest-timeout>=2.5,<3",
     "pytest-xdist>=3.8,<4",

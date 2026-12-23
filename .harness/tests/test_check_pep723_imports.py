@@ -23,11 +23,11 @@ END = "# ///\n"
 EMPTY = START + "# dependencies = []\n" + END
 
 
-def _gate(root: Path, files: dict[str, str]):
+def _gate(root: Path, files: dict[str, str | bytes]):
     for filename, source in files.items():
         path = root / filename
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source, encoding="utf-8")
+        path.write_bytes(source.encode("utf-8") if isinstance(source, str) else source)
     for args in (("init", "--quiet"), ("add", "--", *files)):
         subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
     return check_pep723_imports.run(CheckContext(root))
@@ -61,32 +61,47 @@ def test_header_after_a_long_docstring_uses_toml_and_pep508(tmp_path):
     ("text", "reason"),
     [
         ("", "missing required PEP 723 script block"),
-        ('example = """\n' + EMPTY + '"""\n', "missing required PEP 723 script block"),
-        ("value = (\n" + EMPTY + "None\n)\n", "missing required PEP 723 script block"),
+        ('example = """\n' + EMPTY + '"""\n', "outside a top-level Python comment"),
+        ("value = (\n" + EMPTY + "None\n)\n", "outside a top-level Python comment"),
         (
             "@decorate(\n" + EMPTY + "None\n)\ndef sample():\n    pass\n",
-            "missing required PEP 723 script block",
+            "outside a top-level Python comment",
         ),
         (
             "@(\n" + EMPTY + "decorate\n)\ndef sample():\n    pass\n",
-            "missing required PEP 723 script block",
+            "outside a top-level Python comment",
         ),
         ("\ufeff" + EMPTY, "missing required PEP 723 script block"),
-        (START + "# dependencies = []\n", "unclosed PEP 723 script block"),
-        (START + "# dependencies = []\n# /// \n", "unclosed PEP 723 script block"),
+        (START + "# dependencies = []\n", "uv rejected PEP 723 metadata"),
+        (START + "# dependencies = []\n# /// \n", "uv rejected PEP 723 metadata"),
         (EMPTY + "\n" + EMPTY, "duplicate PEP 723 script block"),
-        (START + "# dependencies = [\n" + END, "invalid PEP 723 TOML"),
-        (START + "# dependencies = 6\n" + END, "array of requirement strings"),
+        (START + "# dependencies = [\n" + END, "uv rejected PEP 723 metadata"),
+        (START + "# dependencies = 6\n" + END, "uv rejected PEP 723 metadata"),
         (
             START + '# dependencies = ["yaml=>6"]\n' + END,
-            "invalid PEP 723 dependency requirement",
+            "uv rejected PEP 723 metadata",
         ),
         (
             START + '# requires-python = "3.x"\n' + END,
-            "invalid PEP 723 requires-python",
+            "uv rejected PEP 723 metadata",
         ),
-        (START + "# requires-python = 3\n" + END, "requires-python must be a string"),
-        (START + "# tool = 3\n" + END, "tool must be a table"),
+        (START + "# requires-python = 3\n" + END, "uv rejected PEP 723 metadata"),
+        (START + "# tool = 3\n" + END, "uv rejected PEP 723 metadata"),
+        ('example = """\n' + EMPTY + '"""\n\n' + EMPTY, "uv rejected PEP 723 metadata"),
+        ("value = (\n" + EMPTY + "None\n)\n\n" + EMPTY, "uv rejected PEP 723 metadata"),
+        (
+            'example = """ # /// script\n"""\n\n' + EMPTY,
+            "uv did not select the authored",
+        ),
+        (
+            'example = """\n' + EMPTY + '"""\n\n# /// example\n' + EMPTY,
+            "uv selected a different PEP 723 opener",
+        ),
+        (
+            START + "# [tool.uv]\n# offlinee = true\n" + END,
+            "uv rejected PEP 723 metadata",
+        ),
+        (EMPTY.replace("\n", "\r"), "uv did not select the authored"),
     ],
 )
 def test_invalid_or_missing_required_metadata_fails(tmp_path, text, reason):
@@ -120,3 +135,43 @@ def test_helpers_and_repository_only_scripts_can_omit_inline_metadata(tmp_path):
         },
     )
     assert result.status == "PASS"
+
+
+def test_native_parser_only_reads_metadata_not_scripts_or_requirement_urls(tmp_path):
+    source = (
+        '"""prélude"""\n\n'
+        + START
+        + '# dependencies = ["PyYAML @ https://example.invalid/never.whl"]\n'
+        + END
+        + 'raise RuntimeError("never execute the inspected script")\n'
+        + "import yaml\n"
+        + ENTRYPOINT
+    ).replace("\n", "\r\n")
+    assert _gate(tmp_path, {SCRIPT: source.encode("utf-8")}).status == "PASS"
+
+
+def test_missing_native_parser_fails_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(check_pep723_imports, "NATIVE_BIN", tmp_path / "absent-parser")
+    result = _gate(tmp_path, {SCRIPT: EMPTY + ENTRYPOINT})
+    assert result.status == "FAIL" and result.setup_error
+    assert "missing native parser" in result.detail
+
+
+def test_native_results_stay_with_their_own_scripts(tmp_path):
+    good = "scripts/declared.py"
+    wrong_tool = "scripts/invalid.py"
+    missing_dep = "scripts/undeclared.py"
+    result = _gate(
+        tmp_path,
+        {
+            good: START + '# dependencies = ["PyYAML"]\n' + END + "import yaml\n",
+            wrong_tool: START + "# [tool.uv]\n# offlinee = true\n" + END,
+            missing_dep: EMPTY + "import yaml\n",
+        },
+    )
+    assert result.status == "FAIL"
+    assert len(result.lines) == 2
+    assert result.lines[0].startswith(f"{wrong_tool}: uv rejected PEP 723 metadata:")
+    assert result.lines[1] == (
+        f"{missing_dep}: imports yaml not declared in PEP 723 dependencies"
+    )

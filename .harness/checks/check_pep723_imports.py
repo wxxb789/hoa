@@ -1,9 +1,8 @@
 """Verify portable script metadata and declared third-party imports.
 
-Statically parses each PEP 723 script's AST imports and `# /// script`
-`dependencies` block (recursively following sibling local-module imports).
-Curated skill Python entrypoints require the block; repository-only scripts
-with a block opt into the same validation. Python strings cannot declare it.
+Python tokens locate the authored header; uv's native parser validates which
+header the launcher selects and returns its dependency names. AST import
+checking follows sibling local modules without importing or running them.
 
 Usage:
     uv run python .harness/checks/check_pep723_imports.py
@@ -15,16 +14,12 @@ from __future__ import annotations
 
 import ast
 import io
+import json
+import subprocess
 import sys
 import tokenize
-import tomllib
 from collections.abc import Iterator
-from itertools import chain
 from pathlib import Path, PurePosixPath
-
-from packaging.requirements import InvalidRequirement, Requirement
-from packaging.specifiers import InvalidSpecifier, SpecifierSet
-from packaging.utils import canonicalize_name
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
@@ -37,9 +32,15 @@ ROOT = HARNESS_DIR.parent
 SCRIPT_ROOTS = {"skills", "scripts", "evals"}
 TEST_FILES = ("test_*.py", "test-*.py")
 SCRIPT_START = "# /// script"
-BLOCK_END = "# ///"
 OPEN_DELIMITERS = {tokenize.LPAR, tokenize.LSQB, tokenize.LBRACE}
 CLOSE_DELIMITERS = {tokenize.RPAR, tokenize.RSQB, tokenize.RBRACE}
+NATIVE_DIR = HARNESS_DIR / "pep723-native"
+NATIVE_BIN = (
+    NATIVE_DIR
+    / "target"
+    / "debug"
+    / ("hoa-pep723-native.exe" if sys.platform == "win32" else "hoa-pep723-native")
+)
 
 # Map normalized PyPI distribution names -> top-level import package names when they differ.
 DIST_TO_MODULES: dict[str, set[str]] = {
@@ -111,69 +112,49 @@ def _top_level_comments(text: str, tree: ast.Module) -> Iterator[tokenize.TokenI
             yield token
 
 
-def _script_block(text: str, tree: ast.Module) -> str | None:
-    result = None
-    body: list[str] = []
-    start = previous = end = None
-    for token in chain(_top_level_comments(text, tree), (None,)):
-        row = token.start[0] if token is not None else None
-        comment = token.string if token is not None else ""
-        # The lexer has already proved these are real comments. PEP 723 uses
-        # adjacent comment tokens and a one-space payload prefix for framing.
-        payload = comment[1:2] == " "
-        if start is not None and (
-            row != previous + 1 or not (payload or comment == "#")
-        ):
-            if end is None:
-                raise ValueError(f"unclosed PEP 723 script block at line {start}")
-            result = "".join(body[:end])
-            body.clear()
-            start = end = None
-        if comment == SCRIPT_START:
-            if start is not None or result is not None:
-                raise ValueError(f"duplicate PEP 723 script block at line {row}")
-            start = row
-        elif start is not None:
-            if comment == BLOCK_END:
-                # A later closing delimiter can leave this line in a TOML string.
-                end = len(body)
-            body.append(f"{comment[2:] if payload else ''}\n")
-        previous = row
-    return result
+def _authored_start(text: str, tree: ast.Module) -> int | None:
+    row = None
+    for token in _top_level_comments(text, tree):
+        if token.string == SCRIPT_START:
+            if row is not None:
+                raise ValueError(
+                    f"duplicate PEP 723 script block at line {token.start[0]}"
+                )
+            row = token.start[0]
+    if row is None:
+        return None
+    # Token rows use universal line endings, but uv must receive the original bytes.
+    stream = io.StringIO(text, newline="")
+    for _ in range(row - 1):
+        stream.readline()
+    return len(text[: stream.tell()].encode("utf-8"))
 
 
-def _declared_modules(block: str) -> set[str]:
-    try:
-        meta = tomllib.loads(block)
-    except tomllib.TOMLDecodeError as error:
-        raise ValueError(f"invalid PEP 723 TOML: {error}") from error
-    if "requires-python" in meta:
-        specifier = meta["requires-python"]
-        if not isinstance(specifier, str):
-            raise ValueError("PEP 723 requires-python must be a string")
-        try:
-            SpecifierSet(specifier)
-        except InvalidSpecifier as error:
-            raise ValueError(
-                f"invalid PEP 723 requires-python: {specifier!r}"
-            ) from error
-    if "tool" in meta and not isinstance(meta["tool"], dict):
-        raise ValueError("PEP 723 tool must be a table")
-    dependencies = meta.get("dependencies", [])
-    if not isinstance(dependencies, list) or any(
-        not isinstance(dep, str) for dep in dependencies
-    ):
-        raise ValueError("PEP 723 dependencies must be an array of requirement strings")
+def _native_metadata(requests: list[tuple[int | None, str]]) -> list[object]:
+    outcome = subprocess.run(
+        [NATIVE_BIN],
+        input=json.dumps(requests, ensure_ascii=False).encode("utf-8"),
+        capture_output=True,
+        timeout=30,
+    )
+    if outcome.returncode:
+        detail = outcome.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"native PEP 723 parser exited {outcome.returncode}: {detail}")
+    results = json.loads(outcome.stdout)
+    if not isinstance(results, list) or len(results) != len(requests):
+        raise ValueError("native PEP 723 parser returned the wrong number of results")
+    return results
+
+
+def _declared_modules(names: object) -> set[str]:
+    if isinstance(names, dict) and isinstance(names.get("error"), str):
+        raise ValueError(f"uv rejected PEP 723 metadata: {names['error']}")
+    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+        raise ValueError("native PEP 723 parser returned invalid dependency names")
     modules: set[str] = set()
-    for dep in dependencies:
-        try:
-            norm = canonicalize_name(Requirement(dep).name)
-        except InvalidRequirement as error:
-            raise ValueError(
-                f"invalid PEP 723 dependency requirement: {dep!r}"
-            ) from error
-        modules.add(norm.replace("-", "_"))
-        modules.update(DIST_TO_MODULES.get(norm, set()))
+    for name in names:
+        modules.add(name.replace("-", "_"))
+        modules.update(DIST_TO_MODULES.get(name, set()))
     return modules
 
 
@@ -253,7 +234,15 @@ def run(ctx: CheckContext) -> CheckResult:
         candidates = list(_python_files(ctx))
     except (RuntimeError, OSError) as exc:
         return CheckResult("FAIL", f"check_pep723_imports: {exc}")
-    checked = 0
+    if candidates and not NATIVE_BIN.is_file():
+        return CheckResult(
+            "FAIL",
+            f"check_pep723_imports: missing native parser {NATIVE_BIN}; "
+            "build with cargo build --frozen --manifest-path .harness/pep723-native/Cargo.toml",
+            setup_error=True,
+        )
+    requests: list[tuple[int | None, str]] = []
+    parsed: list[tuple[PurePosixPath, ast.Module]] = []
     for rel in candidates:
         path = ctx.root.joinpath(*rel.parts)
         try:
@@ -261,16 +250,34 @@ def run(ctx: CheckContext) -> CheckResult:
             tree = ast.parse(source, filename=str(rel))
             # Python accepts a BOM as an encoding marker; uv does not treat a
             # PEP 723 opening delimiter preceded by that BOM as a header.
-            block = _script_block(source.decode("utf-8"), tree)
-            if block is None:
+            text = source.decode("utf-8")
+            requests.append((_authored_start(text, tree), text))
+            parsed.append((rel, tree))
+        except (OSError, ValueError, SyntaxError, tokenize.TokenError) as error:
+            errors.append(f"{rel}: {error}")
+
+    try:
+        results = _native_metadata(requests) if requests else []
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return CheckResult(
+            "FAIL", f"check_pep723_imports: {error}", tuple(errors), setup_error=True
+        )
+
+    checked = len(errors)
+    for (rel, tree), (start, _), names in zip(parsed, requests, results, strict=True):
+        path = ctx.root.joinpath(*rel.parts)
+        try:
+            if names is None:
+                if start is not None:
+                    raise ValueError("uv did not select the authored PEP 723 header")
                 if rel.parts[0] == "skills" and _main_guard(tree):
                     raise ValueError("missing required PEP 723 script block")
                 continue
-            declared = _declared_modules(block)
+            declared = _declared_modules(names)
             needed = _third_party_imports(
                 path, tree, root=ctx.root, eval_script=rel.parts[0] == "evals"
             )
-        except (OSError, ValueError, SyntaxError, tokenize.TokenError) as error:
+        except (OSError, ValueError, SyntaxError) as error:
             checked += 1
             errors.append(f"{rel}: {error}")
             continue
