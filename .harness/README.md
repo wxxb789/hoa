@@ -24,6 +24,8 @@ All Python runtime and harness dependencies live in one place: root `pyproject.t
 
 The index EOL check requires Git 2.38 or later for `git ls-files --format`. It checks staged contents, not working-tree line endings, and fails on unmerged entries or index evidence exceeding the harness's 4 MB capture limit.
 
+See [LOC scanner declarations](shared/loc-scan-inputs.md) for carried inputs, historical evidence, and Git attributes.
+
 ## Layout
 
 - `.harness/check.py` — data-driven Tier B runner (in-process static checks + shared `CheckContext`)
