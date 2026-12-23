@@ -175,7 +175,7 @@ def _keyed_oracle_path(state, root, filename):
 
 
 def _oracle_path(repo, goal, *, common=None):
-    state = Path(os.path.abspath(Path(state_file()).expanduser())).parent
+    state = Path(state_file()).expanduser().resolve().parent
     return _keyed_oracle_path(state, common if common is not None else repo_common_root(repo), f"{_segment(goal)}.json")
 
 
@@ -200,10 +200,11 @@ def _safe_state(path, roots, *, directory):
 
 
 def _safe_state_parent(path, roots):
-    for parent in reversed(path.parents):
-        if not _safe_state(parent, (), directory=True):
-            break
-    _safe_state(path, roots, directory=True)
+    state, key, oracles = reversed(path.parents[:3])
+    if any(state.is_relative_to(root) for root in roots):
+        raise ValueError(f"oracle state must be outside the repository and worktrees: {state}")
+    _safe_state(key, roots, directory=True)
+    _safe_state(oracles, roots, directory=True)
 
 
 @dataclass(frozen=True)
@@ -224,7 +225,6 @@ class _OracleLocation:
     def find(self, *, locked=False):
         state = self.path.parents[2]
         roots = self.roots
-        _safe_state_parent(state, roots)
         found = {}
         seen = set()
         for root in roots:
@@ -232,8 +232,7 @@ class _OracleLocation:
             if path in seen:
                 continue
             seen.add(path)
-            _safe_state(path.parent.parent, roots, directory=True)
-            _safe_state(path.parent, roots, directory=True)
+            _safe_state_parent(path, roots)
             if path == self.path and not locked and _stat(self.lock) is not None:
                 raise ValueError(f"oracle state update in progress: {self.lock}")
             if any(_stat(entry) is not None for entry in _oracle_payloads(path)):
@@ -252,7 +251,7 @@ class _OracleLocation:
 
     @contextmanager
     def transaction(self):
-        _safe_state_parent(self.path.parent, self.roots)
+        _safe_state_parent(self.path, self.roots)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             self.lock.mkdir()
@@ -317,14 +316,18 @@ def _argv_values(argv):
     for token in argv:
         yield token
         option, equals, value = token.partition("=")
-        short = ("-C", "-I", "-f")
-        if equals and (option in short or option.startswith("--") and "/" not in option and "\\" not in option):
+        if equals and value and option.startswith("-") and "/" not in option and "\\" not in option:
             yield value
-        elif len(token) > 2 and token[:2] in short:
+        if len(token) > 2 and token[0] == "-" and token[1].isascii() and token[1].isalpha():
             yield token[2:]
 
 
 def _checkout_paths(repo, value):
+    if os.name == "nt":
+        windows = PureWindowsPath(value)
+        if windows.drive and not windows.root and windows.drive.lower() == repo.drive.lower():
+            # Bind drive-relative paths to the verifier's cwd, not the caller's.
+            value = value[len(windows.drive):]
     path = repo / value
     yield path
     if os.name == "nt" and path.drive.startswith(("\\\\?\\", "\\\\.\\")):
@@ -408,7 +411,7 @@ class Oracle:
     def attempts(self):
         path = self.path.with_suffix(".runs")
         roots = (self.common, *self.checkouts)
-        _safe_state_parent(path.parent, roots)
+        _safe_state_parent(path, roots)
         _safe_state(path, roots, directory=True)
         return path
 
@@ -446,7 +449,7 @@ def _migration_record(oracle):
     }
 
 
-def _read_oracle(location, goal, found):
+def _read_oracle(location, goal, found, *, check_commands=True):
     if found is None:
         raise ValueError(f"oracle freeze required before authoring: run oracle-freeze for {goal} ({location.path})")
     path, keyed_root = found
@@ -498,8 +501,9 @@ def _read_oracle(location, goal, found):
             raise ValueError(f"invalid oracle migration sidecar: {sidecar}")
     elif not legacy and not has_common and origin != location.common:
         raise ValueError(f"oracle migration sidecar required: {sidecar}")
-    for _, argv in commands:
-        _check_command(oracle.repo, argv, checkouts)
+    if check_commands:
+        for _, argv in commands:
+            _check_command(oracle.repo, argv, checkouts)
     return oracle
 
 
@@ -554,13 +558,19 @@ def _load_oracle(location, goal, found):
         return oracle
 
 
+def _active_worktree_runs(repo):
+    return any(active_runs(str(worktree)) for worktree in repo_worktree_paths(repo))
+
+
 def freeze_oracle(repo, goal, verifier, targets, *, manifest=None, scope=(), out_of_scope=()):
     location = _oracle_location(repo, _segment(goal))
     repo, path = location.repo, location.path
-    if any(active_runs(str(worktree)) for worktree in location.worktrees):
+    if _active_worktree_runs(repo):
         raise ValueError(f"cannot freeze an oracle while a writer is active in {repo}")
     found = location.find()
-    existing = _load_oracle(location, goal, found) if found is not None else None
+    existing = _read_oracle(location, goal, found, check_commands=False) if found is not None else None
+    if existing is not None and existing.origin != repo:
+        raise ValueError(f"immutable record already exists: {path}")
     known = {}
     if existing is None and any(
         stage == "implement" and (name := dispatch_run_name(note))
@@ -607,17 +617,19 @@ def freeze_oracle(repo, goal, verifier, targets, *, manifest=None, scope=(), out
     frozen_commands = (("oracle", tuple(data["verifier"])),) + tuple(
         ("invariant", tuple(argv)) for argv in data["invariant_commands"]
     )
+    if existing is not None and (
+        existing.base != head or existing.commands != frozen_commands
+        or existing.targets != target_hashes or existing.invariants != invariant_hashes
+        or existing.scope != data["scope"] or existing.out_of_scope != data["out_of_scope"]
+    ):
+        raise ValueError(f"immutable record already exists: {path}")
+    for _, argv in frozen_commands:
+        _check_command(repo, argv, location.worktrees)
     if existing is not None:
-        if (
-            existing.origin != repo or existing.base != head or existing.commands != frozen_commands
-            or existing.targets != target_hashes or existing.invariants != invariant_hashes
-            or existing.scope != data["scope"] or existing.out_of_scope != data["out_of_scope"]
-        ):
-            raise ValueError(f"immutable record already exists: {path}")
+        if found[0] != path:
+            existing = _load_oracle(location, goal, found)
         digest = existing.digest
     else:
-        for _, argv in frozen_commands:
-            _check_command(repo, argv, location.worktrees)
         with location.transaction():
             if location.find(locked=True) is not None:
                 raise ValueError(f"oracle state changed during freeze: {path}")
@@ -1236,9 +1248,10 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
 
 
 def run_reopen_cli(args):
-    oracle = load_oracle(repo_root(args.repo), args.goal)
-    if active_runs(str(oracle.repo)):
-        raise ValueError(f"cannot reopen the premise while a writer is active in {oracle.repo}")
+    repo = repo_root(args.repo)
+    if _active_worktree_runs(repo):
+        raise ValueError(f"cannot reopen the premise while a writer is active in {repo}")
+    oracle = load_oracle(repo, args.goal)
     reason = args.reason.strip()
     if not reason:
         raise ValueError("oracle-reopen requires a reason describing the revised premise")
@@ -1327,9 +1340,10 @@ def run_freeze_cli(args):
 
 
 def run_verify_cli(args):
-    oracle = load_oracle(repo_root(args.repo), args.goal)
-    if active_runs(str(oracle.repo)):
-        raise ValueError(f"cannot verify while a writer is active in {oracle.repo}")
+    repo = repo_root(args.repo)
+    if _active_worktree_runs(repo):
+        raise ValueError(f"cannot verify while a writer is active in {repo}")
+    oracle = load_oracle(repo, args.goal)
     verification, reasons, comparison = reconcile(
         oracle, normalize_repo(str(oracle.repo)), "fix", args.challenge_receipt, explicit=True,
     )

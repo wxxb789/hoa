@@ -1,4 +1,5 @@
 import csv
+import errno
 import hashlib
 import importlib
 import json
@@ -228,6 +229,56 @@ def test_freeze_is_immutable_and_scoped_to_the_checkout(workflow, tmp_path):
     assert Path(outputs(second.stdout)[0]["path"]) != path
 
 
+def _symlink(target, link):
+    try:
+        os.symlink(target, link, target_is_directory=target.is_dir())
+    except OSError as error:
+        if error.errno in (errno.EACCES, errno.EPERM, errno.ENOSYS, errno.ENOTSUP) or getattr(error, "winerror", None) == 1314:
+            pytest.skip(f"symlinks are not permitted: {error}")
+        raise
+
+
+def test_freeze_resolves_symlink_above_state(workflow, tmp_path, monkeypatch):
+    repo, _, _ = workflow
+    real = tmp_path / "real"
+    real.mkdir()
+    alias = tmp_path / "alias"
+    _symlink(real, alias)
+    monkeypatch.setenv("XDG_STATE_HOME", str(alias / "state"))
+
+    frozen = freeze(repo, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    path = Path(outputs(frozen.stdout)[0]["path"])
+    assert path.is_relative_to(real.resolve() / "state") and path.is_file()
+    verified = invoke(repo, "oracle-verify")
+    assert verified.returncode == 0, verified.stdout + verified.stderr
+
+
+@pytest.mark.parametrize("component", ["key", "oracles", "payload"])
+def test_freeze_rejects_symlink_below_state(workflow, tmp_path, component):
+    repo, _, _ = workflow
+    frozen = freeze(repo, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    path = Path(outputs(frozen.stdout)[0]["path"])
+    link = {"key": path.parents[1], "oracles": path.parent, "payload": path}[component]
+    target = link.rename(tmp_path / "moved")
+    _symlink(target, link)
+
+    refused = freeze(repo, "before")
+    assert refused.returncode != 0
+    assert f"without symlinks: {link}" in refused.stderr
+
+
+def test_freeze_rejects_state_inside_worktree(linked_worktrees, monkeypatch):
+    _, wt_a, wt_b = linked_worktrees
+    state_home = wt_a / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state_home))
+    refused = freeze(wt_b, "before")
+    assert refused.returncode != 0
+    assert "oracle state must be outside the repository and worktrees" in refused.stderr
+    assert not state_home.exists()
+
+
 def test_stage_hard_gate_cannot_be_forced_or_budgeted(workflow, launcher):
     repo, _, runs = workflow
     refused = stage(repo, "implement", launcher, "--force", "--over-budget", "--failover-from", "prior")
@@ -304,6 +355,34 @@ def test_linked_worktree_relative_verifier_uses_current_checkout(linked_worktree
     )
 
 
+def test_active_writer_in_sibling_worktree_blocks_oracle_commands(linked_worktrees, workflow_paths):
+    _, wt_a, wt_b = linked_worktrees
+    frozen = freeze(wt_a, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    oracle = Path(outputs(frozen.stdout)[0]["path"])
+    _, runs = workflow_paths
+    run_dir = runs / "2026-01-01" / "active-writer"
+    run_dir.mkdir(parents=True)
+    state = run_dir / "state.json"
+    state.write_text(json.dumps({
+        "name": run_dir.name, "cwd": str(wt_a.resolve()), "state": "running", "execution_owner": "external",
+    }), encoding="utf-8")
+
+    refused_freeze = freeze(wt_b, "before")
+    refused_reopen = invoke(
+        wt_b, "oracle-reopen", "--stop-receipt", str(runs / "stop.json"), "--reason", "Revised premise.",
+    )
+    refused_verify = invoke(wt_b, "oracle-verify")
+    for refused in (refused_freeze, refused_reopen, refused_verify):
+        assert refused.returncode != 0
+        assert "while a writer is active" in refused.stderr
+    assert not oracle.with_suffix(".runs").exists()
+
+    state.unlink()
+    verified = invoke(wt_b, "oracle-verify")
+    assert verified.returncode == 0, verified.stdout + verified.stderr
+
+
 def test_linked_worktree_round_cap_includes_legacy_dispatch(linked_worktrees, workflow_paths, launcher, monkeypatch):
     _, wt_a, wt_b = linked_worktrees
     ledger, runs = workflow_paths
@@ -357,8 +436,9 @@ def test_optional_oracle_blocks_ambiguous_worktree_state(linked_worktrees, workf
 
 @pytest.mark.parametrize("form", [
     "raw", "equals", "compact-absolute", "split-parent", "compact-parent", "invariant", "windows-flavor",
+    "compact-pytest-config", "single-dash-equals", "windows-drive-relative",
 ])
-def test_freeze_rejects_verifier_bound_to_other_worktree(linked_worktrees, tmp_path, form):
+def test_freeze_rejects_verifier_bound_to_other_worktree(linked_worktrees, tmp_path, monkeypatch, form):
     _, wt_a, wt_b = linked_worktrees
     sibling_script = str(wt_a.resolve() / "oracle.py")
     paths = {
@@ -367,6 +447,8 @@ def test_freeze_rejects_verifier_bound_to_other_worktree(linked_worktrees, tmp_p
         "compact-absolute": ["git", f"-C{wt_a.resolve()}", "rev-parse", "HEAD"],
         "split-parent": ["git", "-C", "../wt-a", "rev-parse", "HEAD"],
         "compact-parent": ["git", "-C../wt-a", "rev-parse", "HEAD"],
+        "compact-pytest-config": ["pytest", "-c../wt-a/pyproject.toml", "tests/test_app.py"],
+        "single-dash-equals": ["tool", "-dir=../wt-a/oracle.py"],
     }
     if form == "invariant":
         manifest = tmp_path / "invariants.json"
@@ -377,11 +459,40 @@ def test_freeze_rejects_verifier_bound_to_other_worktree(linked_worktrees, tmp_p
             if os.name != "nt":
                 pytest.skip("alternate Windows spelling needs a real Windows worktree")
             paths[form] = [sys.executable, (wt_a.resolve() / "oracle.py").as_posix().upper()]
+        elif form == "windows-drive-relative":
+            if os.name != "nt":
+                pytest.skip("drive-relative paths need a real Windows worktree")
+            monkeypatch.chdir(tmp_path)
+            paths[form] = [sys.executable, f"{wt_b.drive.lower()}../wt-a/oracle.py"]
         rejected = invoke(
             wt_b, "oracle-freeze", "--target", "oracle.py", "--verifier", shlex.join(paths[form]),
         )
     assert rejected.returncode != 0
     assert "another worktree" in rejected.stderr
+
+
+@pytest.mark.parametrize("replay", ["other-worktree", "different-data", "identical"])
+def test_freeze_migrates_legacy_oracle_only_on_identical_replay(linked_worktrees, replay):
+    _, wt_a, wt_b = linked_worktrees
+    frozen = freeze(wt_a, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    canonical = Path(outputs(frozen.stdout)[0]["path"])
+    legacy, old_raw = _legacy_freeze(canonical, wt_a)
+    canonical.unlink()
+    sidecar = canonical.with_suffix(".migration")
+
+    result = freeze(wt_b if replay == "other-worktree" else wt_a, "after" if replay == "different-data" else "before")
+    if replay == "identical":
+        assert result.returncode == 0, result.stderr
+        receipt, = outputs(result.stdout)
+        assert Path(receipt["path"]) == canonical
+        assert canonical.read_bytes() == old_raw
+        assert not legacy.exists() and sidecar.is_file()
+    else:
+        assert result.returncode != 0
+        assert "immutable record already exists" in result.stderr
+        assert legacy.read_bytes() == old_raw
+        assert not canonical.exists() and not sidecar.exists()
 
 
 def test_legacy_oracle_and_ordered_history_survive_source_worktree_removal(
