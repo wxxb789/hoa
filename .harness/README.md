@@ -20,7 +20,16 @@ CWD-independent: resolves the repository root from `__file__` (works from repo r
 
 ## Dependencies
 
-All Python runtime and harness dependencies live in one place: root `pyproject.toml` (explicit public PyPI `[[tool.uv.index]]`) + committed `uv.lock` (`dev` group provides `pytest`, `pytest-timeout`, `pytest-xdist`, `ruff`). Curated skills still carry self-contained PEP 723 `# /// script` headers because `npx skills` installs each skill folder standalone.
+Python dependencies live in root `pyproject.toml` and `uv.lock`. Curated skill Python entrypoints require inline metadata in real top-level Python comments. For both required and opt-in metadata, the harness checks that uv selects the authored header and that its dependency names cover all non-local imports. It does not execute scripts, resolve their dependencies, or install anything at check time.
+
+Before running `core`, the default gate, or the `cli-harness` tests, build the harness-only parser with Rust 1.98 or newer:
+
+```sh
+cargo fetch --locked --manifest-path .harness/pep723-native/Cargo.toml  # build dependencies only
+cargo build --frozen --manifest-path .harness/pep723-native/Cargo.toml # no network or lock updates
+```
+
+The parser uses `uv-scripts` 0.0.110 from the `uv 0.14.0` launcher (`5fa93ac02c84eea0a6dd6eb672562b94d79a75a6`). The crate SHA-256 is `5bfaa2e3d1fbec9265e7ad05ffee13396c82a45ec30d2d2555e82ae2676755c0`; the adapter lock uses the registry versions and checksums from the crate's published `Cargo.lock`. Cargo verifies registry checksums at build provisioning. The Python check requires the binary under `.harness/pep723-native/target/debug`, with no fallback if absent. The adapter is not part of any skill or wheel.
 
 The index EOL check requires Git 2.38 or later for `git ls-files --format`. It checks staged contents, not working-tree line endings, and fails on unmerged entries or index evidence exceeding the harness's 4 MB capture limit.
 

@@ -15,6 +15,11 @@ EXPECTED_GITLEAKS_INSTALL_CMD = [
     "python",
     ".harness/lib/install_gitleaks.py",
 ]
+NATIVE_PEP723_MANIFEST = ["--manifest-path", ".harness/pep723-native/Cargo.toml"]
+EXPECTED_PEP723_SETUP = [
+    ["cargo", "fetch", "--locked", *NATIVE_PEP723_MANIFEST],
+    ["cargo", "build", "--frozen", *NATIVE_PEP723_MANIFEST],
+]
 EXPECTED_MATRIX_OSES = ["ubuntu-latest", "windows-latest"]
 EXPECTED_OBSERVER_INSTALL_CMD = ["pnpm", "install", "--frozen-lockfile"]
 EXPECTED_OBSERVER_GATE_CMD = [*EXPECTED_GATE_PREFIX, "--group", "gdd-observer"]
@@ -256,6 +261,7 @@ def _validate_test_job(
     covered_groups: set[str] = set()
     seen_invocations: list[tuple[str, ...]] = []
     gitleaks_install_steps = 0
+    pep723_setup: list[list[str]] = []
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
             continue
@@ -279,6 +285,9 @@ def _validate_test_job(
         tokens = shlex.split(cleaned)
         if tokens == EXPECTED_GITLEAKS_INSTALL_CMD:
             gitleaks_install_steps += 1
+            continue
+        if tokens in EXPECTED_PEP723_SETUP and not seen_invocations:
+            pep723_setup.append(tokens)
             continue
         if tokens[: len(EXPECTED_GATE_PREFIX)] != EXPECTED_GATE_PREFIX:
             problems.append(f"test.steps[{idx}] runs non-gate command: {cleaned!r}")
@@ -325,6 +334,10 @@ def _validate_test_job(
     if gitleaks_install_steps != 1:
         problems.append(
             f"test job must have exactly 1 pinned gitleaks install step, got {gitleaks_install_steps}"
+        )
+    if pep723_setup != EXPECTED_PEP723_SETUP:
+        problems.append(
+            "test must fetch locked and build the PEP 723 parser offline before the gate"
         )
     return problems
 
@@ -573,6 +586,8 @@ def _validate_single_group_job(
             f"{job_name} runs-on must be {expected_runs_on!r}, got {job.get('runs-on')!r}"
         )
     gate_runs = 0
+    pep723_setup: list[list[str]] = []
+    needs_pep723 = expected_group == "cli-harness"
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
             continue
@@ -595,6 +610,9 @@ def _validate_single_group_job(
         if _is_continue_on_error_enabled(step.get("continue-on-error")):
             continue
         tokens = shlex.split(run_cmd.strip())
+        if needs_pep723 and tokens in EXPECTED_PEP723_SETUP and not gate_runs:
+            pep723_setup.append(tokens)
+            continue
         if not _is_group_gate_tokens(tokens, expected_group):
             problems.append(
                 f"{job_name}.steps[{idx}] runs unexpected command: {run_cmd.strip()!r}"
@@ -604,6 +622,10 @@ def _validate_single_group_job(
     if gate_runs != 1:
         problems.append(
             f"{job_name} must have exactly 1 active harness gate step, got {gate_runs}"
+        )
+    if needs_pep723 and pep723_setup != EXPECTED_PEP723_SETUP:
+        problems.append(
+            f"{job_name} must fetch locked and build the PEP 723 parser offline before the gate"
         )
     return problems
 

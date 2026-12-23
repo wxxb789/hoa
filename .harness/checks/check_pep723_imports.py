@@ -1,23 +1,26 @@
-"""Verify that every PEP 723 non-test script declares all third-party imports it uses.
+"""Verify portable script metadata and declared third-party imports.
 
-Statically parses each PEP 723 script's AST imports and `# /// script`
-`dependencies` block (recursively following sibling local-module imports in the
-same script directory), ensuring no third-party module is imported without
-being declared in `# /// script`. Runs in milliseconds with zero subprocesses.
+Python tokens locate the authored header; uv's native parser validates which
+header the launcher selects and returns its dependency names. AST import
+checking follows sibling local modules without importing or running them.
 
 Usage:
     uv run python .harness/checks/check_pep723_imports.py
 
-Exit codes: 0 all scripts pass, 1 at least one script has undeclared imports.
+Exit codes: 0 all scripts pass, 1 invalid metadata or undeclared imports.
 """
+
 from __future__ import annotations
 
 import ast
-import re
+import codecs
+import io
+import json
 import subprocess
 import sys
-import tomllib
-from pathlib import Path
+import tokenize
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
@@ -28,12 +31,18 @@ from lib.proc import NO_WINDOW  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ROOT = HARNESS_DIR.parent
-TEST_PREFIXES = ("test_", "test-")
-
-PEP723_BLOCK_RE = re.compile(
-    r"(?m)^# /// script\s*\r?\n((?:#(?: .*)?\r?\n)+?)# ///\s*$"
+SCRIPT_ROOTS = {"skills", "scripts", "evals"}
+TEST_FILES = ("test_*.py", "test-*.py")
+SCRIPT_START = "# /// script"
+OPEN_DELIMITERS = {tokenize.LPAR, tokenize.LSQB, tokenize.LBRACE}
+CLOSE_DELIMITERS = {tokenize.RPAR, tokenize.RSQB, tokenize.RBRACE}
+NATIVE_DIR = HARNESS_DIR / "pep723-native"
+NATIVE_BIN = (
+    NATIVE_DIR
+    / "target"
+    / "debug"
+    / ("hoa-pep723-native.exe" if sys.platform == "win32" else "hoa-pep723-native")
 )
-DIST_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+")
 
 # Map normalized PyPI distribution names -> top-level import package names when they differ.
 DIST_TO_MODULES: dict[str, set[str]] = {
@@ -48,61 +57,111 @@ DIST_TO_MODULES: dict[str, set[str]] = {
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
 
-def discover_scripts(
-    root: Path, *, tracked_files: tuple[str, ...] | None = None
-) -> list[Path]:
-    roots = ["skills"]
-    if (root / "scripts").is_dir():
-        roots.append("scripts")
-    if (root / "evals").is_dir():
-        roots.append("evals")
-    prefixes = tuple(f"{r}/" for r in roots)
-    if tracked_files is None:
-        out = subprocess.check_output(
-            ["git", "-C", str(root), "ls-files", "-z", *roots],
-            creationflags=NO_WINDOW,
+def _python_files(ctx: CheckContext) -> Iterator[PurePosixPath]:
+    for filename in ctx.tracked_files():
+        rel = PurePosixPath(filename)
+        if rel.parts[0] not in SCRIPT_ROOTS or rel.suffix != ".py":
+            continue
+        if "tests" in rel.parts or any(rel.match(pattern) for pattern in TEST_FILES):
+            continue
+        if ctx.root.joinpath(*rel.parts).is_file():
+            yield rel
+
+
+def _main_guard(tree: ast.Module) -> bool:
+    for statement in tree.body:
+        if not isinstance(statement, ast.If):
+            continue
+        match statement.test:
+            case ast.Compare(left=left, ops=[ast.Eq()], comparators=[right]):
+                for name, value in ((left, right), (right, left)):
+                    if (
+                        isinstance(name, ast.Name)
+                        and name.id == "__name__"
+                        and isinstance(value, ast.Constant)
+                        and value.value == "__main__"
+                    ):
+                        return True
+    return False
+
+
+def _top_level_comments(text: str, tree: ast.Module) -> Iterator[tokenize.TokenInfo]:
+    spans = (
+        (
+            statement.decorator_list[0].lineno
+            if isinstance(
+                statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            )
+            and statement.decorator_list
+            else statement.lineno,
+            statement.end_lineno,
         )
-        rels = [raw.decode("utf-8", "surrogateescape") for raw in out.split(b"\0") if raw]
-    else:
-        rels = [rel for rel in tracked_files if rel.startswith(prefixes)]
-    found: list[Path] = []
-    for rel in rels:
-        if not rel.endswith(".py"):
-            continue
-        p = root / rel
-        if not p.is_file():
-            continue
-        parts = Path(rel).parts
-        if "tests" in parts or p.name.startswith(TEST_PREFIXES):
-            continue
-        head = p.read_text(encoding="utf-8", errors="replace")[:600]
-        if "# /// script" in head:
-            found.append(p)
-    return sorted(found)
-
-
-def parse_declared_modules(text: str) -> set[str]:
-    match = PEP723_BLOCK_RE.search(text)
-    if not match:
-        return set()
-    body = "\n".join(
-        line[2:] if line.startswith("# ") else line[1:]
-        for line in match.group(1).splitlines()
+        for statement in tree.body
     )
-    meta = tomllib.loads(body)
-    modules: set[str] = set()
-    for dep in meta.get("dependencies") or []:
-        m = DIST_NAME_RE.match(str(dep).strip())
-        if not m:
+    span = next(spans, None)
+    depth = 0
+    for token in tokenize.generate_tokens(io.StringIO(text, newline=None).readline):
+        if token.type == tokenize.OP:
+            depth += (token.exact_type in OPEN_DELIMITERS) - (
+                token.exact_type in CLOSE_DELIMITERS
+            )
+        if depth or token.type != tokenize.COMMENT or token.start[1] != 0:
             continue
-        norm = m.group(0).lower().replace("_", "-")
-        modules.add(norm.replace("-", "_"))
-        modules.update(DIST_TO_MODULES.get(norm, set()))
+        row = token.start[0]
+        while span is not None and span[1] < row:
+            span = next(spans, None)
+        if span is None or row < span[0]:
+            yield token
+
+
+def _authored_start(text: str, tree: ast.Module) -> int | None:
+    row = None
+    for token in _top_level_comments(text, tree):
+        if token.string == SCRIPT_START:
+            if row is not None:
+                raise ValueError(
+                    f"duplicate PEP 723 script block at line {token.start[0]}"
+                )
+            row = token.start[0]
+    if row is None:
+        return None
+    # Token rows use universal line endings, but uv must receive the original bytes.
+    stream = io.StringIO(text, newline="")
+    for _ in range(row - 1):
+        stream.readline()
+    return len(text[: stream.tell()].encode("utf-8"))
+
+
+def _native_metadata(requests: list[tuple[int | None, str]]) -> list[object]:
+    outcome = subprocess.run(
+        [NATIVE_BIN],
+        input=json.dumps(requests, ensure_ascii=False).encode("utf-8"),
+        capture_output=True,
+        creationflags=NO_WINDOW,
+        timeout=30,
+    )
+    if outcome.returncode:
+        detail = outcome.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"native PEP 723 parser exited {outcome.returncode}: {detail}")
+    results = json.loads(outcome.stdout)
+    if not isinstance(results, list) or len(results) != len(requests):
+        raise ValueError("native PEP 723 parser returned the wrong number of results")
+    return results
+
+
+def _declared_modules(names: object) -> set[str]:
+    if isinstance(names, dict) and isinstance(names.get("error"), str):
+        raise ValueError(f"uv rejected PEP 723 metadata: {names['error']}")
+    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+        raise ValueError("native PEP 723 parser returned invalid dependency names")
+    modules: set[str] = set()
+    for name in names:
+        modules.add(name.replace("-", "_"))
+        modules.update(DIST_TO_MODULES.get(name, set()))
     return modules
 
 
-def _direct_imports(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+def _direct_imports(tree: ast.Module) -> set[str]:
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -136,31 +195,30 @@ def _is_local_namespace_pkg(name: str, extra_dirs: tuple[Path, ...]) -> bool:
     return False
 
 
-def collect_third_party_imports(path: Path, *, root: Path | None = None) -> set[str]:
+def _third_party_imports(
+    path: Path, tree: ast.Module, *, root: Path, eval_script: bool
+) -> set[str]:
     """Return all non-stdlib, non-local top-level imports reachable via sibling local modules."""
     extra_dirs: tuple[Path, ...] = ()
-    if root is not None:
-        try:
-            rel = path.resolve().relative_to(root.resolve()).as_posix()
-        except ValueError:
-            rel = ""
-        if rel.startswith("evals/"):
-            extra_dirs = (
-                root,
-                root / ".harness",
-                root / ".harness" / "lib",
-                root / ".harness" / "checks",
-                root / "src",
-            )
+    if eval_script:
+        extra_dirs = (
+            root,
+            root / ".harness",
+            root / ".harness" / "lib",
+            root / ".harness" / "checks",
+            root / "src",
+        )
+    path = path.resolve()
     visited: set[Path] = set()
-    queue = [path.resolve()]
+    queue = [path]
     third_party: set[str] = set()
     while queue:
         cur = queue.pop()
         if cur in visited:
             continue
         visited.add(cur)
-        for mod in _direct_imports(cur):
+        syntax = tree if cur == path else ast.parse(cur.read_bytes(), filename=str(cur))
+        for mod in _direct_imports(syntax):
             if mod in STDLIB:
                 continue
             local = _resolve_local_module(cur.parent, mod, extra_dirs=extra_dirs)
@@ -173,48 +231,84 @@ def collect_third_party_imports(path: Path, *, root: Path | None = None) -> set[
     return third_party
 
 
-def check_repo(
-    root: Path, *, scripts: list[Path] | None = None
-) -> list[str]:
+def run(ctx: CheckContext) -> CheckResult:
     errors: list[str] = []
-    for path in (discover_scripts(root) if scripts is None else scripts):
-        text = path.read_text(encoding="utf-8")
-        declared = parse_declared_modules(text)
-        needed = collect_third_party_imports(path, root=root)
-        rel = path.relative_to(root).as_posix()
+    try:
+        candidates = list(_python_files(ctx))
+    except (RuntimeError, OSError) as exc:
+        return CheckResult("FAIL", f"check_pep723_imports: {exc}")
+    if candidates and not NATIVE_BIN.is_file():
+        return CheckResult(
+            "FAIL",
+            f"check_pep723_imports: missing native parser {NATIVE_BIN}; "
+            "build with cargo build --frozen --manifest-path .harness/pep723-native/Cargo.toml",
+            setup_error=True,
+        )
+    requests: list[tuple[int | None, str]] = []
+    parsed: list[tuple[PurePosixPath, ast.Module]] = []
+    for rel in candidates:
+        path = ctx.root.joinpath(*rel.parts)
+        try:
+            source = path.read_bytes()
+            tree = ast.parse(source, filename=str(rel))
+            text = source.decode("utf-8")
+            encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
+            bom = encoding == "utf-8-sig"
+            # Python consumes the BOM before lexing. uv receives it unchanged.
+            start = _authored_start(text[1:] if bom else text, tree)
+            if bom and start is not None:
+                start += len(codecs.BOM_UTF8)
+            requests.append((start, text))
+            parsed.append((rel, tree))
+        except (OSError, ValueError, SyntaxError, tokenize.TokenError) as error:
+            errors.append(f"{rel}: {error}")
+
+    try:
+        results = _native_metadata(requests) if requests else []
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return CheckResult(
+            "FAIL", f"check_pep723_imports: {error}", tuple(errors), setup_error=True
+        )
+
+    checked = len(errors)
+    for (rel, tree), (start, _), names in zip(parsed, requests, results, strict=True):
+        path = ctx.root.joinpath(*rel.parts)
+        try:
+            if names is None:
+                if start is not None:
+                    raise ValueError("uv did not select the authored PEP 723 header")
+                if rel.parts[0] == "skills" and _main_guard(tree):
+                    raise ValueError("missing required PEP 723 script block")
+                continue
+            declared = _declared_modules(names)
+            needed = _third_party_imports(
+                path, tree, root=ctx.root, eval_script=rel.parts[0] == "evals"
+            )
+        except (OSError, ValueError, SyntaxError) as error:
+            checked += 1
+            errors.append(f"{rel}: {error}")
+            continue
+        checked += 1
         missing = sorted(needed - declared)
         if missing:
             errors.append(
                 f"{rel}: imports {', '.join(missing)} not declared in PEP 723 dependencies"
             )
-    return errors
-
-
-def run(ctx: CheckContext) -> CheckResult:
-    try:
-        scripts = discover_scripts(ctx.root, tracked_files=ctx.tracked_files())
-    except (RuntimeError, OSError) as exc:
-        return CheckResult("FAIL", f"check_pep723_imports: {exc}")
-    errors = check_repo(ctx.root, scripts=scripts)
     if errors:
         return CheckResult(
             "FAIL",
-            f"check_pep723_imports: {len(errors)}/{len(scripts)} script(s) failed",
+            f"check_pep723_imports: {len(errors)}/{checked} script(s) failed",
             tuple(errors),
         )
-    return CheckResult("PASS", f"check_pep723_imports: {len(scripts)} script(s) OK")
+    return CheckResult("PASS", f"check_pep723_imports: {checked} script(s) OK")
 
 
 def main() -> int:
-    scripts = discover_scripts(ROOT)
-    errors = check_repo(ROOT)
-    for err in errors:
+    result = run(CheckContext(ROOT))
+    for err in result.lines:
         print(err)
-    if errors:
-        print(f"check_pep723_imports: {len(errors)}/{len(scripts)} script(s) failed", file=sys.stderr)
-        return 1
-    print(f"check_pep723_imports: {len(scripts)} script(s) OK")
-    return 0
+    print(result.detail, file=sys.stderr if result.status == "FAIL" else sys.stdout)
+    return int(result.status == "FAIL")
 
 
 if __name__ == "__main__":
