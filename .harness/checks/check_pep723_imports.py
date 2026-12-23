@@ -38,6 +38,8 @@ SCRIPT_ROOTS = {"skills", "scripts", "evals"}
 TEST_FILES = ("test_*.py", "test-*.py")
 SCRIPT_START = "# /// script"
 BLOCK_END = "# ///"
+OPEN_DELIMITERS = {tokenize.LPAR, tokenize.LSQB, tokenize.LBRACE}
+CLOSE_DELIMITERS = {tokenize.RPAR, tokenize.RSQB, tokenize.RBRACE}
 
 # Map normalized PyPI distribution names -> top-level import package names when they differ.
 DIST_TO_MODULES: dict[str, set[str]] = {
@@ -81,15 +83,31 @@ def _main_guard(tree: ast.Module) -> bool:
 
 
 def _top_level_comments(text: str, tree: ast.Module) -> Iterator[tokenize.TokenInfo]:
-    statements = iter(tree.body)
-    statement = next(statements, None)
-    for token in tokenize.generate_tokens(io.StringIO(text).readline):
-        if token.type != tokenize.COMMENT or token.start[1] != 0:
+    spans = (
+        (
+            statement.decorator_list[0].lineno
+            if isinstance(
+                statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            )
+            and statement.decorator_list
+            else statement.lineno,
+            statement.end_lineno,
+        )
+        for statement in tree.body
+    )
+    span = next(spans, None)
+    depth = 0
+    for token in tokenize.generate_tokens(io.StringIO(text, newline=None).readline):
+        if token.type == tokenize.OP:
+            depth += (token.exact_type in OPEN_DELIMITERS) - (
+                token.exact_type in CLOSE_DELIMITERS
+            )
+        if depth or token.type != tokenize.COMMENT or token.start[1] != 0:
             continue
         row = token.start[0]
-        while statement is not None and statement.end_lineno < row:
-            statement = next(statements, None)
-        if statement is None or row < statement.lineno:
+        while span is not None and span[1] < row:
+            span = next(spans, None)
+        if span is None or row < span[0]:
             yield token
 
 
@@ -239,9 +257,11 @@ def run(ctx: CheckContext) -> CheckResult:
     for rel in candidates:
         path = ctx.root.joinpath(*rel.parts)
         try:
-            text = path.read_text(encoding="utf-8-sig")
-            tree = ast.parse(text, filename=str(rel))
-            block = _script_block(text, tree)
+            source = path.read_bytes()
+            tree = ast.parse(source, filename=str(rel))
+            # Python accepts a BOM as an encoding marker; uv does not treat a
+            # PEP 723 opening delimiter preceded by that BOM as a header.
+            block = _script_block(source.decode("utf-8"), tree)
             if block is None:
                 if rel.parts[0] == "skills" and _main_guard(tree):
                     raise ValueError("missing required PEP 723 script block")

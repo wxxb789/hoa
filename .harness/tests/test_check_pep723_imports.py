@@ -63,6 +63,15 @@ def test_header_after_a_long_docstring_uses_toml_and_pep508(tmp_path):
         ("", "missing required PEP 723 script block"),
         ('example = """\n' + EMPTY + '"""\n', "missing required PEP 723 script block"),
         ("value = (\n" + EMPTY + "None\n)\n", "missing required PEP 723 script block"),
+        (
+            "@decorate(\n" + EMPTY + "None\n)\ndef sample():\n    pass\n",
+            "missing required PEP 723 script block",
+        ),
+        (
+            "@(\n" + EMPTY + "decorate\n)\ndef sample():\n    pass\n",
+            "missing required PEP 723 script block",
+        ),
+        ("\ufeff" + EMPTY, "missing required PEP 723 script block"),
         (START + "# dependencies = []\n", "unclosed PEP 723 script block"),
         (START + "# dependencies = []\n# /// \n", "unclosed PEP 723 script block"),
         (EMPTY + "\n" + EMPTY, "duplicate PEP 723 script block"),
