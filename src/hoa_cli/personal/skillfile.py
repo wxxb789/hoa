@@ -35,6 +35,7 @@ AUXILIARY_DIR_NAMES = frozenset({"scripts", "assets", "references", "tests", "ag
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 MUST_HOLD_HEADING = "must-hold rules"
+ABSORBED_GATE_HEADINGS = frozenset({MUST_HOLD_HEADING, "verification gate"})
 PROTECTED_HEADING_RE = re.compile(
     r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
     r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
@@ -240,19 +241,12 @@ def section_body(text: str, heading: str) -> str | None:
 
 def editable_structure(text: str, source: Path) -> list[Marker]:
     def reject_protected_heading(title: str, block: str) -> None:
-        # A closed HTML example can contain source comments like '# run tests'.
-        # Only the canonical instruction heading is ambiguous even there.
-        protected = (
-            " ".join(title.split()).casefold() == MUST_HOLD_HEADING
-            if block == "literal_html"
-            else PROTECTED_HEADING_RE.search(title)
-        )
-        if protected:
+        # A non-heading token may contain arbitrary text. Only these named gate
+        # sections are ambiguous there; actual headings still use full gate policy.
+        if " ".join(title.casefold().split()) in ABSORBED_GATE_HEADINGS:
             context = {
-                "literal_html": "an HTML block",
-                "opaque_html": "an HTML block",
+                "html_block": "an HTML block",
                 "paragraph_open": "a paragraph",
-                "fence": "a fenced code block",
                 "code_block": "an indented code block",
             }[block]
             raise PersonalError(

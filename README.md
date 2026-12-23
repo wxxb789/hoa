@@ -182,11 +182,13 @@ and are tracked in `.hoa-skill-manifest.json`. Updates preserve user-owned text 
 removes unchanged sibling packages installed by the reverted update.
 
 Personal Markdown section targets recognize top-level ATX and Setext headings, including closing
-ATX hashes. Headings inside fenced examples, block quotes, lists, and raw HTML are not section
-targets. Edits are refused when a protected heading is absorbed by another block. Move the
-heading outside the block and separate it with a blank line. Closed HTML scripts, comments and
-preformatted examples may contain ordinary code comments such as `# run tests`; the canonical
-`Must-hold rules` heading is still protected there.
+ATX hashes. Headings inside block quotes, lists, and raw HTML are not section targets. Fenced code
+is opaque: its text never counts as a heading or triggers the absorbed-heading check. Outside fences,
+an absorbed heading blocks edits only if its name is exactly `Must-hold rules` or `Verification gate`
+(ignoring case and runs of whitespace). This also applies inside HTML `<pre>` and comments: `## Safety`
+is allowed there because it is not one of those names. To use a protected title as a real heading,
+move it outside the absorbing block and separate it with a blank line. Actual headings retain the
+normal gate protections.
 
 Personal writes coordinate through a skills-root lock; editors that do not use that lock are not
 serialized. A write failure reports `not-committed` or `needs-manual-recovery`; in the latter case,

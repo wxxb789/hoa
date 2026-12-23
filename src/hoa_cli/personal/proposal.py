@@ -431,7 +431,9 @@ def _structure(text: str, source: Path) -> list[tuple[str, str]]:
             )
             gate = text[marker.end : end]
         source_text = text[marker.start : marker.end]
-        result.append((source_text.rstrip("\r\n") if heading else source_text, gate))
+        if heading or marker.kind == "fence":
+            source_text = source_text.removesuffix("\n").removesuffix("\r")
+        result.append((source_text, gate))
     return result
 
 

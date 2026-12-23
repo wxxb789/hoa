@@ -3616,16 +3616,33 @@ def test_apply_refuses_a_protected_atx_heading_absorbed_by_html(tmp_path, headin
 
 
 @pytest.mark.parametrize(
-    ("absorbed", "container"),
+    ("absorbed", "container", "title"),
     [
-        (b"Introductory text.\n    ## Must-hold rules\n", "a paragraph"),
-        (b"    Example output.\n    ## Must-hold rules\n", "an indented code block"),
-        (b"<div>\nMust-hold rules\n---------------\n</div>\n", "an HTML block"),
+        (
+            b"Introductory text.\n    ## Must-hold rules\n",
+            "a paragraph",
+            "Must-hold rules",
+        ),
+        (
+            b"    Example output.\n    ## Must-hold rules\n",
+            "an indented code block",
+            "Must-hold rules",
+        ),
+        (
+            b"<div>\nMust-hold rules\n---------------\n</div>\n",
+            "an HTML block",
+            "Must-hold rules",
+        ),
+        (
+            b"<pre>\n## Verification gate\n</pre>\n",
+            "an HTML block",
+            "Verification gate",
+        ),
     ],
-    ids=["lazy-paragraph", "indented-code", "html-setext"],
+    ids=["lazy-paragraph", "indented-code", "html-setext", "pre-canonical"],
 )
 def test_apply_refuses_protected_headings_absorbed_by_non_heading_blocks(
-    tmp_path, absorbed, container
+    tmp_path, absorbed, container, title
 ):
     _, host = _init_host(tmp_path, "alpha-cap")
     skill = host / "my-flow" / "SKILL.md"
@@ -3636,9 +3653,10 @@ def test_apply_refuses_protected_headings_absorbed_by_non_heading_blocks(
     skill.write_bytes(raw)
     before = _tree_hash(host)
     rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply")
-    assert (
-        rc == 2 and f"protected heading 'Must-hold rules' is inside {container}" in err
-    ), (out, err)
+    assert rc == 2 and f"protected heading {title!r} is inside {container}" in err, (
+        out,
+        err,
+    )
     assert _tree_hash(host) == before
 
 
@@ -3674,6 +3692,41 @@ def test_apply_preserves_a_closed_html_example_with_gate_words(tmp_path, literal
         literal + b"\n\n" + addition + b"\n\n" + following,
         1,
     )
+
+
+@pytest.mark.parametrize(
+    ("fence", "at_eof"),
+    [
+        (b"```bash\n# run tests\npytest\n```", False),
+        (b"~~~sh\n# tests\n~~~", False),
+        (b"```yaml\nchecks: true\n---\nb: 1\n```", False),
+        (b"```md\n## Must-hold rules\n```", False),
+        (b"```md\n## Verification gate\n```", True),
+    ],
+    ids=["bash", "tilde", "yaml", "canonical", "closed-at-eof"],
+)
+def test_apply_preserves_closed_fences_as_opaque_content(tmp_path, fence, at_eof):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    original = skill.read_bytes()
+    boundary = original.index(b"## Conditional Capabilities")
+    before, after = original[:boundary], b"" if at_eof else original[boundary:]
+    skill.write_bytes(before + fence + (b"\n\n" + after if after else b""))
+    assert _personal_json(host, "apply", "--file", FIXTURE, "--apply")["applied"]
+    addition = json.loads(FIXTURE.read_bytes())["proposed_markdown"].encode()
+    assert skill.read_bytes() == before + fence + b"\n\n" + addition + (
+        b"\n\n" + after if after else b"\n"
+    )
+
+
+def test_claim_boundary_fenced_self_check_allows_section_edit():
+    skill = ROOT / "skills" / "research-writing" / "claim-boundary" / "SKILL.md"
+    original = skill.read_bytes().decode("utf-8")
+    heading = "6. Self-check before delivering"
+    updated = skillfile.insert_block_in_section(
+        original, heading, "An additional self-check.", skill
+    )
+    assert updated.replace("\n\nAn additional self-check.", "", 1) == original
 
 
 @pytest.mark.parametrize("addition", ["List pending notes.", "- List pending notes."])

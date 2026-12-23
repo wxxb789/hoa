@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
-from html.parser import HTMLParser
 from io import StringIO
 
 
@@ -22,28 +21,6 @@ def _parser():
     from markdown_it import MarkdownIt
 
     return MarkdownIt("commonmark")
-
-
-class _LiteralHTML(HTMLParser):
-    """Recognize explicitly closed raw-text, preformatted, and comment examples."""
-
-    def __init__(self):
-        super().__init__(convert_charrefs=False)
-        self.tag = None
-        self.closed = False
-
-    def handle_starttag(self, tag, attrs):
-        if self.tag is None:
-            self.tag = tag
-
-    def handle_endtag(self, tag):
-        if tag == self.tag and tag in {"script", "style", "textarea", "pre"}:
-            self.closed = True
-
-    def handle_comment(self, data):
-        if self.tag is None:
-            self.tag = "comment"
-            self.closed = True
 
 
 def _absorbed_headings(parser, content: str):
@@ -93,7 +70,6 @@ def structure(
         if on_absorbed_heading is not None and token.type in (
             "html_block",
             "paragraph_open",
-            "fence",
             "code_block",
         ):
             # Reparse heading candidates out of their absorbing block, but
@@ -103,18 +79,8 @@ def structure(
                 if token.type == "paragraph_open"
                 else token.content
             )
-            block = token.type
             for title in _absorbed_headings(parser, content):
-                if block == "html_block":
-                    literal = _LiteralHTML()
-                    try:
-                        literal.feed(content)
-                    except AssertionError:
-                        # HTMLParser rejects unknown marked sections even in raw HTML.
-                        block = "opaque_html"
-                    else:
-                        block = "literal_html" if literal.closed else "opaque_html"
-                on_absorbed_heading(title, block)
+                on_absorbed_heading(title, token.type)
     return markers
 
 
