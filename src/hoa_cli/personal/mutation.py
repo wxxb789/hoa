@@ -431,10 +431,7 @@ def run_personal_write(
     create: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
-    root = Path(root)
-    operation = PersonalWrite(
-        root.resolve() if write else root.absolute(), verb, write=write
-    )
+    operation = PersonalWrite(Path(root).resolve(), verb, write=write)
     status = None
     try:
         with (
@@ -479,11 +476,15 @@ def run_personal_write(
     except BaseException as error:
         if write and not hasattr(error, "personal_write_status"):
             if operation._committed:
-                error.personal_write_status = status or WriteStatus(
-                    "committed", operation._staging
-                )
-                if status is None and operation._staging is not None:
-                    error.add_note(f"staging retained at {operation._staging}")
+                if status is None:
+                    warning = "post-commit cleanup did not report completion"
+                    status = WriteStatus(
+                        "committed-with-cleanup-failure", operation._staging, (warning,)
+                    )
+                    error.add_note(
+                        f"{warning}; inspect {operation._staging} before retrying"
+                    )
+                error.personal_write_status = status
             else:
                 error.personal_write_status = WriteStatus("not-committed")
         raise

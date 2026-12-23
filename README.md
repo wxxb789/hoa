@@ -188,6 +188,12 @@ in the JSON `status` field. An interrupt during post-commit cleanup exits with c
 reports the committed cleanup failure. This recovery covers errors and interrupts while the CLI
 is running, not abrupt process termination or power loss.
 
+`hoa personal check --json` reports each skill's `provenance`: `personal-manifest`, `catalog`,
+`legacy-metadata`, or `unknown`. A curated name alone does not establish provenance. Mutation
+targets and capabilities declared in Personal manifests must still pass HOA metadata checks.
+Other packages reachable from them must pass dependency checks without being treated as HOA-owned.
+Personal write commands and their previews report the same resolved path when `--dest` is a link.
+
 From a checkout, `hoa personal discover --source skills --dest "$skills_root" --enable ghc-search`
 opts in to that skill's discovery on an isolated copy. The seven strictly explicit-only workflows
 cannot be enabled.

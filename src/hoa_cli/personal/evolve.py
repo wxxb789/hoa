@@ -623,6 +623,7 @@ def _evolve_proposal(
     after = inspect_root(
         root,
         staged=projected,
+        catalog_packages=staged,
         restored=restored,
         manifest_overrides={skill_dir: updated},
     )

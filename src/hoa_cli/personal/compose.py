@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import difflib
 import os
 import shutil
@@ -455,12 +454,13 @@ def _init_skill(
         preferences=preference_list,
         blocks=_block_map(blocks),
     )
+    catalog_packages = tuple(staged)
+    save_manifest(payload, manifest)
     staged[skill_dir] = payload
     expected_digests[skill_dir] = None
-    findings = check_skills_root(dest, staged=staged, personal={name})
+    findings = check_skills_root(dest, staged=staged, catalog_packages=catalog_packages)
     if findings:
         raise PersonalError("init validation failed: " + "; ".join(findings))
-    save_manifest(payload, manifest)
     operation.publish(staged, expected_digests)
 
     def report() -> dict[str, Any]:
@@ -630,20 +630,6 @@ def _update_skill(
         data["metadata"]["summary"] = summary
         data["metadata"]["summary_zh"] = summary
         new_text = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n{body}"
-    findings = check_skills_root(dest, overrides={skill_md: new_text}, staged=staged)
-    if findings:
-        raise PersonalError("update validation failed: " + "; ".join(findings))
-    relative = f"{name}/SKILL.md"
-    diff_lines = list(
-        difflib.unified_diff(
-            old_text.splitlines(),
-            new_text.splitlines(),
-            fromfile=f"a/{relative}",
-            tofile=f"b/{relative}",
-            lineterm="",
-        )
-    )
-    diff_text = "\n".join(diff_lines) + ("\n" if diff_lines else "")
     new_blocks = parse_blocks(new_text, skill_md)
     new_block_map = recorded_blocks | {
         block_id: {
@@ -653,6 +639,30 @@ def _update_skill(
         for block_id, block in new_blocks.items()
         if block_id in updates or block_id == "capabilities"
     }
+    updated_manifest = manifest | {
+        "base_refs": capabilities,
+        "triggers": triggers,
+        "blocks": new_block_map,
+    }
+    projected_manifest = updated_manifest
+    if removals:
+        # Removed capabilities stay in scope through the new rollback snapshot.
+        snapshots = manifest.get("snapshots")
+        projected_manifest = updated_manifest | {
+            "snapshots": [
+                *(snapshots if isinstance(snapshots, list) else ()),
+                {"state": manifest},
+            ]
+        }
+    findings = check_skills_root(
+        dest,
+        overrides={skill_md: new_text},
+        staged=staged,
+        catalog_packages=staged,
+        manifest_overrides={skill_dir: projected_manifest},
+    )
+    if findings:
+        raise PersonalError("update validation failed: " + "; ".join(findings))
     config_unchanged = (
         not changed_config
         and list(manifest.get("base_refs", [])) == capabilities
@@ -668,6 +678,17 @@ def _update_skill(
             "diff": "",
             "skills_dir": str(dest),
         }
+    relative = f"{name}/SKILL.md"
+    diff_lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"a/{relative}",
+            tofile=f"b/{relative}",
+            lineterm="",
+        )
+    )
+    diff_text = "\n".join(diff_lines) + ("\n" if diff_lines else "")
     result: dict[str, Any] = {
         "ok": True,
         "name": name,
@@ -678,10 +699,6 @@ def _update_skill(
     }
     if not apply:
         return result
-    updated_manifest = copy.deepcopy(manifest)
-    updated_manifest["base_refs"] = capabilities
-    updated_manifest["triggers"] = triggers
-    updated_manifest["blocks"] = new_block_map
     result["snapshot"] = plan_skill_change(
         operation,
         skill_dir,
@@ -798,7 +815,7 @@ def discover_skills(
     source_footprint = visible_footprint(source_root)
     source_hosts = footprints(source_root, catalog_layout=True)
     if dest is not None:
-        dest = Path(dest).absolute()
+        dest = Path(dest)
     enabled_closure = []
 
     def report(dest: Path | None, changed_paths: list[str]) -> dict[str, Any]:
@@ -832,8 +849,10 @@ def discover_skills(
         return report
 
     if not enable:
-        if dest is not None and not dest.is_dir():
-            raise PersonalError(f"{dest}: skills root does not exist")
+        if dest is not None:
+            dest = dest.resolve()
+            if not dest.is_dir():
+                raise PersonalError(f"{dest}: skills root does not exist")
         return report(dest, [])
 
     assert dest is not None  # Required for --enable above.
@@ -868,7 +887,7 @@ def discover_skills(
             enable=set(enable),
             expected_digests=expected_digests,
         )
-        findings = check_skills_root(dest, staged=staged)
+        findings = check_skills_root(dest, staged=staged, catalog_packages=staged)
         if findings:
             raise PersonalError("discover validation failed: " + "; ".join(findings))
         changed_paths = list(
