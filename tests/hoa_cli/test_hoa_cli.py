@@ -181,7 +181,7 @@ class HoaCliTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ConfigError, "operator-only") as error:
             resolve_endpoint("custom", env={}, root=user_root, repo_root=repo_root)
-        for fragment in (str(repo_config), "[custom]", "'model'", "user hoa/skills.*"):
+        for fragment in (str(repo_config.resolve()), "[custom]", "'model'", "user hoa/skills.*"):
             self.assertIn(fragment, str(error.exception))
 
         # Auto-discovery from cwd and explicit nested subdir also detect & reject repo config
@@ -250,7 +250,7 @@ class HoaCliTests(unittest.TestCase):
         untrusted.write_text('[gdd.tiers]\nfast = "fixture"\n', encoding="utf-8")
         with self.assertRaises(ConfigError) as error:
             resolve_endpoint("rubric-judge", env=env, repo_root=repo)
-        self.assertIn(str(untrusted), str(error.exception))
+        self.assertIn(str(untrusted.resolve()), str(error.exception))
         self.assertIn("gdd.tiers", str(error.exception))
 
     def test_endpoint_config_errors_name_section_key_and_bad_line_or_encoding(self):
