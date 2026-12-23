@@ -240,34 +240,68 @@ def _inside(path: PurePosixPath, directories: set[PurePosixPath]) -> bool:
     )
 
 
-def _reject_redirected_index_scope(requested: Path) -> None:
-    for link in (requested, *requested.parents):
-        if not (link.is_symlink() or link.is_junction()):
+def _resolve_scope(path: Path) -> Path:
+    try:
+        return path.resolve(strict=True)
+    except OSError as error:
+        raise LocScanError(
+            f"Cannot resolve requested LOC scope {path}: {error}"
+        ) from error
+
+
+def _reject_indexed_link(link: Path, parent: Path, identity: os.stat_result) -> None:
+    ancestors = (parent, *parent.parents)
+    if not any(os.path.lexists(p / ".git") for p in ancestors):
+        return  # An alias can enter a checkout from outside any worktree.
+    root = resolve_git_root(parent)
+    # Native readlink targets may use an extended Windows namespace that Git omits.
+    for depth, ancestor in enumerate(ancestors, 1):
+        if ancestor.samefile(root):
+            break
+    else:
+        raise LocScanError(f"{link}: cannot establish its Git index scope under {root}")
+    prefixes = {
+        path.parts[:depth]
+        for path, (mode, _) in _index_entries(root).items()
+        if mode in _REGULAR_MODES and len(path.parts) >= depth
+    }
+    for prefix in sorted(prefixes):
+        native = Path(*prefix)
+        if native.anchor or native.parts != prefix:
             continue
-        parent = link.parent.resolve()
-        if not any(os.path.lexists(p / ".git") for p in (parent, *parent.parents)):
-            continue  # An alias can enter a checkout from outside any worktree.
-        root = resolve_git_root(parent)
-        depth = len(parent.relative_to(root).parts) + 1
-        prefixes = {
-            path.parts[:depth]
-            for path, (mode, _) in _index_entries(root).items()
-            if mode in _REGULAR_MODES and len(path.parts) >= depth
-        }
-        identity = link.lstat()
-        for prefix in sorted(prefixes):
-            native = Path(*prefix)
-            if native.anchor or native.parts != prefix:
+        try:
+            # Compare the link itself, not the directory it points to.
+            indexed = (root / native).lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if os.path.samestat(identity, indexed):
+            raise LocScanError(
+                f"{PurePosixPath(*prefix)}: requested scope crosses a filesystem link at {link}"
+            )
+
+
+def _reject_redirected_index_scope(requested: Path) -> None:
+    pending = [requested]
+    seen: set[tuple[int, int, int, int]] = set()
+    while pending:
+        scope = pending.pop()
+        for link in (scope, *scope.parents):
+            if not (link.is_symlink() or link.is_junction()):
                 continue
-            try:
-                # Compare the link itself, not the directory it points to.
-                indexed = (root / native).lstat()
-            except (FileNotFoundError, NotADirectoryError):
+            parent = _resolve_scope(link.parent)
+            identity = link.lstat()
+            directory = parent.stat()
+            # Include the parent because hard-linked symlinks can have relative targets.
+            key = directory.st_dev, directory.st_ino, identity.st_dev, identity.st_ino
+            if key in seen:
                 continue
-            if os.path.samestat(identity, indexed):
-                raise LocScanError(
-                    f"{PurePosixPath(*prefix)}: requested scope crosses a filesystem link at {link}"
-                )
+            seen.add(key)
+            _reject_indexed_link(link, parent, identity)
+            target = parent / link.readlink()
+            _resolve_scope(
+                target
+            )  # Validate the target but retain its unresolved hops.
+            pending.append(target)
 
 
 def _physical_path(root: Path, relative: PurePosixPath) -> Path:
@@ -495,7 +529,7 @@ def scan_repo_loc(
     if threshold <= 0:
         raise ValueError("threshold must be a positive integer")
     requested = repo_path.absolute()
-    resolved = requested.resolve()
+    resolved = _resolve_scope(requested)
     if requested.parts != resolved.parts:
         _reject_redirected_index_scope(requested)
     git_root = resolve_git_root(resolved)

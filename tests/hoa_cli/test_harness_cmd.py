@@ -401,12 +401,32 @@ def test_loc_rejects_redirected_indexed_scope(tmp_path: Path) -> None:
     assert json.loads(out)["violations"] == [{"path": "pkg/live.py", "loc": 3}]
 
     indexed.rename(tmp_path / "original")
+    (replacement / "x").mkdir()
+    (repo / "ordinary").mkdir()
+
+    def assert_rejected(scope: Path) -> None:
+        rc, out, err = scan(scope)
+        assert (rc, out) == (2, ""), (scope, out, err)
+        assert "crosses a filesystem link" in err
+        assert "indexed-source" in err
+
     with _directory_alias(indexed, replacement):
-        for scope in (repo, indexed, indexed / "pkg"):
-            rc, out, err = scan(scope)
-            assert (rc, out) == (2, ""), (scope, out, err)
-            assert "crosses a filesystem link" in err
-            assert "indexed-source" in err
+        for scope in (
+            repo,
+            indexed,
+            indexed / "pkg",
+            indexed / "x" / ".." / "pkg",
+            indexed / "..",
+            repo / "ordinary" / ".." / "indexed-source" / "pkg",
+        ):
+            assert_rejected(scope)
+        outside = tmp_path / "outside-alias"
+        with _directory_alias(outside, indexed):
+            assert_rejected(outside)
+            assert_rejected(outside / "pkg")
+            hidden = tmp_path / "another-alias"
+            with _directory_alias(hidden, outside / "pkg"):
+                assert_rejected(hidden)
 
 
 def test_loc_accepts_nested_checkouts_and_nonredirecting_aliases(
@@ -433,9 +453,26 @@ def test_loc_accepts_nested_checkouts_and_nonredirecting_aliases(
 
     checkout_alias = tmp_path / "checkout-alias"
     with _directory_alias(checkout_alias, repo):
-        scope = report(checkout_alias / "pkg", 1)
-        assert scope["path"] == (repo / "pkg").resolve().as_posix()
-        assert scope["violations"] == [{"path": "local.py", "loc": 3}]
+        second_alias = tmp_path / "second-checkout-alias"
+        with _directory_alias(second_alias, checkout_alias):
+            scope = report(second_alias / "pkg", 1)
+            assert scope["path"] == (repo / "pkg").resolve().as_posix()
+            assert scope["violations"] == [{"path": "local.py", "loc": 3}]
+
+
+def test_loc_rejects_dangling_and_cyclic_checkout_aliases(tmp_path: Path) -> None:
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+
+    def assert_unresolvable() -> None:
+        rc, out, err = _run_cli(["harness", "loc-scan", str(first), "--json"])
+        assert (rc, out) == (2, ""), err
+        assert first.name in err
+
+    with _directory_alias(first, second):
+        assert_unresolvable()
+        with _directory_alias(second, first):
+            assert_unresolvable()
 
 
 @pytest.mark.parametrize("relative", [".harness/loc-exclusions.toml", "src/live.py"])

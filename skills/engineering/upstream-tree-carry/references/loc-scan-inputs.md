@@ -11,9 +11,10 @@ symbolic links and submodules are not source files, even if presented as ordinar
 If a foreign Git root shadows an active indexed source or declaration, the scanner reports
 the indexed path and stops without reading the foreign contents. A native indexed gitlink is
 not scanned. Explicit carry and frozen scopes prune archives before their contents are inspected.
-A requested subdirectory cannot redirect indexed paths through a symlink or junction, even if
-the target is in the same checkout. Explicit nested checkouts and aliases that do not redirect
-an indexed scope can be scanned directly.
+A requested subdirectory cannot redirect indexed paths through a symlink or junction, even via
+another alias or when the target is in the same checkout. Dangling and cyclic links are input
+errors. Explicit nested checkouts and aliases that do not redirect an indexed scope can be
+scanned directly.
 
 Declare generated files in staged `.gitattributes` using `linguist-generated` or
 `linguist-generated=true`. The scanner queries Git. Generated-looking source comments and folder
