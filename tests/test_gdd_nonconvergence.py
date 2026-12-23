@@ -836,7 +836,7 @@ def test_explicit_verification_runs_once_and_invalidates_prior_success_at_exact_
     assert not receipt_path.exists()
 
 
-def test_silent_nonzero_verifier_is_repeated_failure(workflow, launcher, monkeypatch):
+def test_silent_nonzero_verifier_stays_failed_without_identifying_a_defect(workflow, launcher, monkeypatch):
     repo, _, _ = workflow
     monkeypatch.setenv("GDD_FIXTURE_MODE", "passive")
     (repo / "oracle.py").write_bytes(b"raise SystemExit(7)\n")
@@ -862,31 +862,32 @@ def test_silent_nonzero_verifier_is_repeated_failure(workflow, launcher, monkeyp
     assert outputs(first.stdout)[0]["commands"][0]["output"] == ""
     second = stage(repo, "implement", launcher, "--wait", "--over-budget")
     assert second.returncode == 3, second.stdout + second.stderr
-    signal = premise_record(second, oracle)
-    assert signal["status"] == "NONCONVERGENT"
-    reason, = signal["reasons"]
-    assert reason == {"code": "repeated_failure", "signatures": [[
-        shlex.join([sys.executable, "oracle.py", "after", "argument with spaces"]), "",
-        f"nonzero_exit:7:{hashlib.sha256(b'').hexdigest()}",
-    ]]}
+    failed, = outputs(second.stdout)
+    assert failed["status"] == "FAILED" and failed["commands"][0]["exit_code"] == 7
+    recorded = [json.loads(path.read_bytes())["observation"] for path in attempt_record.parent.glob("run-*.json")]
+    assert len(recorded) == 2
+    for observation in recorded:
+        gate, = observation["verification"]["gate_evidence"]["failures"]
+        assert gate["coverage"] == "unavailable" and gate["failure_ids"] is None
 
 
-def test_gate_evidence_stops_repeat_even_with_dispatch_overrides(workflow, launcher, monkeypatch):
+def test_worker_gate_sidecar_remains_legacy_unattributed(workflow, launcher, monkeypatch):
     repo, _, runs = workflow
     monkeypatch.setenv("GDD_FIXTURE_MODE", "repeat")
     frozen = freeze(repo, "before")
     assert frozen.returncode == 0, frozen.stderr
     oracle, = outputs(frozen.stdout)
-    first = stage(repo, "implement", launcher, "--wait")
-    assert first.returncode == 0, first.stdout + first.stderr
-    second = stage(repo, "implement", launcher, "--wait", "--force", "--over-budget")
-    assert second.returncode == 3, second.stdout + second.stderr
-    refusal = premise_record(second, oracle)
-    assert refusal["status"] == "NONCONVERGENT"
-    assert refusal["reasons"] == [{"code": "repeated_failure", "signatures": [["contract", "app.txt", "wrong-reader"]]}]
-    third = stage(repo, "implement", launcher, "--force", "--over-budget")
-    assert third.returncode == 3
-    assert len(list(runs.glob("*/*/state.json"))) == 2
+    for _ in range(2):
+        attempted = stage(repo, "implement", launcher, "--wait", "--force", "--over-budget")
+        assert attempted.returncode == 0, attempted.stdout + attempted.stderr
+    states = sorted(runs.glob("*/*/state.json"))
+    assert len(states) == 2
+    for state in states:
+        record = Path(oracle["path"]).with_suffix(".runs") / f"run-{state.parent.name}.json"
+        observed = json.loads(record.read_bytes())["observation"]
+        assert observed["legacy_sidecar"] is True
+        assert observed["failures"] == []  # no review findings; the raw legacy sidecar is not evidence
+        assert "gate_evidence" not in observed["verification"]
 
 
 def finding(ident, location, claim, severity="P1"):
@@ -954,8 +955,8 @@ def test_shrinking_review_evidence_allows_next_fix(workflow, launcher, convergen
     assert (first["net_loc"], second["net_loc"]) == (4, 1)
     assert second["failures"] == [
         ["result:finding", "app.txt", "reader cap 23 failed in <time>"],
-        ["result:gate", "pytest tests", "1", "1 failed, 12 passed in <time>"],
     ]
+    assert second["legacy_gates"] == [gate("1 failed, 12 passed in 0.70s")]
     receipt_path, = attempts.glob(f"verify-{head}-*.json")
     receipt = json.loads(receipt_path.read_bytes())
     assert (receipt["status"], receipt["head_sha"], receipt["oracle_sha256"]) == (
@@ -1005,7 +1006,6 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     repeated = [
         ["result:finding", "app.txt", "reader cap 17 failed in <time>"],
         ["result:finding", "details.txt", "wrong defaults"],
-        ["result:gate", "pytest tests", "1", "2 failed, 12 passed in <time>"],
     ]
     assert len(signal.pop("candidate_sha256")) == 64
     assert signal == {
@@ -1027,7 +1027,7 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
             {"attempt": implemented.name, "stage": "implement", "failures": [],
              "open_before": None, "open_after": None, "net_loc": 4},
             {"attempt": reviewed.name, "stage": "review", "failures": repeated,
-             "open_before": None, "open_after": 2, "net_loc": 4},
+             "open_before": None, "open_after": 2, "net_loc": 4, "gate_coverage": "legacy/unattributed"},
             {"attempt": fixed.name, "stage": "fix", "failures": [],
              "open_before": 2, "open_after": None, "net_loc": 1},
             {"attempt": reinspected.name, "stage": "review", "failures": [
@@ -1186,13 +1186,17 @@ def test_out_of_scope_detects_untracked_files(workflow, launcher, monkeypatch):
 
 def test_dirty_fix_stop_cannot_be_reopened_by_committing_its_candidate(workflow, launcher, monkeypatch):
     repo, _, _ = workflow
+    (repo / "oracle.py").write_text(
+        'import json\nprint(json.dumps({"schema": "gdd-gate-diagnostics:v1", "failure_ids": ["wrong-reader"]}))\nraise SystemExit(7)\n',
+        encoding="utf-8",
+    )
     (repo / "app.txt").write_bytes(b"after\n")
     stopped_head = commit(repo, "candidate before fix")
     frozen = freeze(repo, "after", "--scope", "app.txt", "--scope", "details.txt")
     assert frozen.returncode == 0, frozen.stderr
     oracle, = outputs(frozen.stdout)
     monkeypatch.setenv("GDD_FIXTURE_MODE", "repeat_dirty_fix")
-    assert stage(repo, "implement", launcher, "--wait").returncode == 0
+    assert stage(repo, "implement", launcher, "--wait").returncode == 3
     findings = repo / "docs" / "goals" / f"{GOAL}-fixture.md"
     fix = stage(repo, "fix", launcher, "--findings", str(findings), "--wait")
     assert fix.returncode == 3, fix.stdout + fix.stderr

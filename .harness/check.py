@@ -119,6 +119,7 @@ GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "skills/gdd/gdd/scripts/tests/test_opencode_route.py",
     "skills/gdd/gdd/scripts/tests/test_pi_route.py",
     "skills/gdd/gdd-consolidate/scripts/tests/test_batch_audit.py",
+    "tests/test_gdd_gate_evidence.py",
 )
 GDD_OBSERVER_DIR = "paseo-plugins/gdd-observer"
 DSV41F_ENHANCE_DIR = "extensions/dsv41f-enhance"
