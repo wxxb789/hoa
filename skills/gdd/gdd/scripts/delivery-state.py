@@ -61,10 +61,22 @@ MAX_ACTIVE_CYCLE_SECONDS = 24 * 3600.0
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
-def _cycle_timing_enabled(flag=False):
+def _cycle_timing_enabled(flag=False, *, repo_root=None):
     if flag:
         return True
-    return os.environ.get("GDD_CYCLE_TIMING", "").strip().lower() in _TRUTHY
+    # Only inspect repo-level config when the caller explicitly targeted a repository;
+    # passing False prevents `show --goal ...` without `--repo` from inheriting an unrelated cwd repo.
+    resolved = skill_config.resolve(
+        "gdd",
+        "GDD_CYCLE_TIMING",
+        flag=None,
+        default="",
+        repo_root=repo_root if repo_root else False,
+        allow_repo=False,
+    )
+    if isinstance(resolved, bool):
+        return resolved
+    return str(resolved or "").strip().lower() in _TRUTHY
 
 
 def _parse_iso(ts):
@@ -96,15 +108,30 @@ def summarize_cycle_timing(rows, *, now=None):
     timestamp; for ongoing goals, advances to `now` so long in-flight runs surface `OVER_24H_REPLAN`.
     """
     delivery_rows = [row for row in rows if row.get("stage") != "setup"]
-    moments = [m for row in delivery_rows if (m := _parse_iso(row.get("ts", ""))) is not None]
+    actionable = [row for row in delivery_rows if row.get("stage") not in RECORD_STAGES]
+    finished = bool(actionable) and actionable[-1].get("stage") in TERMINAL_CYCLE_STAGES
+    if finished:
+        last_done_idx = max(
+            idx
+            for idx, row in enumerate(delivery_rows)
+            if row.get("stage") in TERMINAL_CYCLE_STAGES
+        )
+        timing_rows = delivery_rows[: last_done_idx + 1]
+    else:
+        timing_rows = delivery_rows
+    moments = [m for row in timing_rows if (m := _parse_iso(row.get("ts", ""))) is not None]
     if not moments:
         return 0.0, 0.0, 0.0
     start = min(moments)
     latest_recorded = max(moments)
-    actionable = [row for row in delivery_rows if row.get("stage") not in RECORD_STAGES]
-    finished = bool(actionable) and actionable[-1].get("stage") in TERMINAL_CYCLE_STAGES
     if finished:
-        end = latest_recorded
+        done_moments = [
+            m
+            for row in timing_rows
+            if row.get("stage") in TERMINAL_CYCLE_STAGES
+            and (m := _parse_iso(row.get("ts", ""))) is not None
+        ]
+        end = max(done_moments) if done_moments else latest_recorded
     else:
         current = now if now is not None else datetime.now(start.tzinfo)
         if current.tzinfo is None:
@@ -112,7 +139,7 @@ def summarize_cycle_timing(rows, *, now=None):
         end = max(latest_recorded, current)
     wall_seconds = max(0.0, (end - start).total_seconds())
     external_wait = 0.0
-    for row in delivery_rows:
+    for row in timing_rows:
         note = row.get("note", "")
         for match in _EXTERNAL_WAIT_RE.finditer(note):
             value = float(match.group(1))
@@ -513,7 +540,8 @@ def cmd_show(args):
 
     lines.append("")
     lines.append("LIVE")
-    if _cycle_timing_enabled(getattr(args, "cycle_timing", False)) and repo:
+    resolved_repo_dir = resolve_repo_path(args.repo)[0] if args.repo else None
+    if _cycle_timing_enabled(getattr(args, "cycle_timing", False), repo_root=resolved_repo_dir) and repo:
         repo_rows = [row for row in matching if row["repo"] == repo]
         if repo_rows:
             wall_s, ext_s, active_s = summarize_cycle_timing(repo_rows)

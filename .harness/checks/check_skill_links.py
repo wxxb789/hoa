@@ -18,6 +18,7 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
@@ -100,7 +101,13 @@ def skill_files(skill_dir: Path) -> list[Path]:
     files = [skill_dir / "SKILL.md"] if (skill_dir / "SKILL.md").is_file() else []
     references_dir = skill_dir / "references"
     if references_dir.is_dir():
-        files.extend(sorted(path for path in references_dir.rglob("*.md") if path.is_file()))
+        files.extend(
+            sorted(
+                path
+                for path in references_dir.rglob("*")
+                if path.is_file() and path.suffix.lower() == ".md"
+            )
+        )
     return files
 
 
@@ -289,7 +296,7 @@ def shebang_errors(skill_dir: Path, skills_root: Path) -> list[str]:
 
 
 def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
-    """Errors for broken `references/*.md` paths cited inside non-test skill scripts."""
+    """Errors for broken `references/*.md` links in non-test scripts and Markdown links."""
     errors = []
     for path in _skill_scripts(skill_dir):
         where = path.relative_to(skills_root.parent).as_posix()
@@ -307,6 +314,45 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
                         f"{where}:{number}: script references missing {ref_rel} in "
                         f"{skill_dir.relative_to(skills_root.parent).as_posix()}/"
                     )
+
+    def _walk_links(children: list, base_line: int, raw: str, out: list[tuple[int, str]]) -> None:
+        for child in children:
+            if child.type == "link_open":
+                href = str(child.attrGet("href") or "").strip()
+                pos = child.meta.get("src_pos")
+                line_no = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
+                out.append((line_no, href))
+            if child.children:
+                pos = child.meta.get("src_pos")
+                nested = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
+                _walk_links(child.children, nested, child.content or "", out)
+
+    for path in skill_files(skill_dir):
+        where = path.relative_to(skills_root.parent).as_posix()
+        text = path.read_text(encoding="utf-8")
+        links: list[tuple[int, str]] = []
+        for tok in _MD.parse(text):
+            if tok.type == "inline" and tok.children:
+                base_line = (tok.map[0] + 1) if tok.map else 1
+                _walk_links(tok.children, base_line, tok.content or "", links)
+        for number, href in links:
+            target_str = unquote(href.split("#", 1)[0].split("?", 1)[0].strip())
+            if (
+                not target_str
+                or "://" in target_str
+                or target_str.startswith(("mailto:", "/"))
+                or not target_str.lower().endswith(".md")
+                or PLACEHOLDER.search(target_str)
+            ):
+                continue
+            resolved = Path(os.path.normpath(path.parent / target_str))
+            if not resolved.is_relative_to(skill_dir):
+                continue
+            if not resolved.is_file():
+                errors.append(
+                    f"{where}:{number}: link references missing {target_str} in "
+                    f"{skill_dir.relative_to(skills_root.parent).as_posix()}/"
+                )
     return errors
 
 

@@ -43,12 +43,17 @@ def _clean_env(tmp_dir: Path) -> dict[str, str]:
     return env
 
 
-def test_isolated_install_smoke_flat_layout_and_cycle_guards() -> None:
+def test_isolated_install_smoke_flat_layout_and_cycle_guards(monkeypatch) -> None:
     from hoa_cli.cli import main as hoa_main
 
     with tempfile.TemporaryDirectory(prefix="hoa-isolated-smoke-") as td:
         td_path = Path(td)
         clean_env = _clean_env(td_path)
+        for key in list(os.environ):
+            if key.startswith(("GDD_", "GIT_", "XDG_", "HOA_")):
+                monkeypatch.delenv(key, raising=False)
+        for key, value in clean_env.items():
+            monkeypatch.setenv(key, value)
         skills_root = td_path / "installed-skills"
 
         init_buf = io.StringIO()
@@ -178,6 +183,7 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards() -> None:
                 "implement",
                 "--dry-run",
             ],
+            cwd=str(sample_repo),
             env=clean_env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -186,7 +192,7 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards() -> None:
             timeout=30,
         )
         assert refused.returncode == 3
-        assert "exceeds 24h max" in refused.stderr
+        assert "36h" in refused.stderr
 
         # Positive control: <=24h ready goal passes dispatch preflight cleanly inside isolated state.
         accepted = subprocess.run(
@@ -202,6 +208,7 @@ def test_isolated_install_smoke_flat_layout_and_cycle_guards() -> None:
                 "implement",
                 "--dry-run",
             ],
+            cwd=str(sample_repo),
             env=clean_env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
