@@ -144,6 +144,9 @@ class CheckDocHygieneTests(unittest.TestCase):
                         "Broken [plain](missing.md).",
                         "Broken [anchored](no-such-doc.md#section-2).",
                         "Escaping [outside](../../outside-repo.md).",
+                        "Valid [local](/docs/guide.md?view=full#section) and [bare](#section).",
+                        "External [remote](//example.com/docs/missing.md) and [mailto](mailto:team@example.com).",
+                        "Invalid [encoding](%FF.md) and [drive](%43%3A/elsewhere.md).",
                         "",
                     ]
                 ),
@@ -154,7 +157,9 @@ class CheckDocHygieneTests(unittest.TestCase):
             data = json.loads(proc.stdout)
             self.assertFalse(data["ok"])
             targets = {f["target"] for f in data["findings"]}
-            self.assertEqual(targets, {"missing.md", "no-such-doc.md#section-2", "../../outside-repo.md"})
+            self.assertEqual(targets, {
+                "missing.md", "no-such-doc.md#section-2", "../../outside-repo.md", "%FF.md", "%43%3A/elsewhere.md",
+            })
             lines = {f["target"]: f["line"] for f in data["findings"]}
             self.assertEqual(lines["missing.md"], 3)
             self.assertEqual(lines["no-such-doc.md#section-2"], 4)
@@ -316,13 +321,17 @@ class CheckDocHygieneTests(unittest.TestCase):
                         "<span",
                         '  data-k="v">hi</span> [after-html](missing-after-html.md)',
                         "",
-                        "Encoded literal [star](docs/%2A.md) and template [ph](docs/<topic>.md).",
+                        "Encoded literal [star](docs/%2A.md) and broken [ph](docs/<topic>.md).",
                         "",
                         "[used][r1]",
                         "",
                         "[r1]: guide.md",
                         "[r2]: unused-missing.md",
                         "[r1]: dup-missing.md",
+                        "",
+                        "```markdown",
+                        "A template [example](docs/<child>.md).",
+                        "```",
                         "",
                     ]
                 ),
@@ -338,6 +347,7 @@ class CheckDocHygieneTests(unittest.TestCase):
                     ("missing-after-img.md", 5),
                     ("missing-after-html.md", 8),
                     ("docs/%2A.md", 10),
+                    ("docs/<topic>.md", 10),
                     ("unused-missing.md", 15),
                     ("dup-missing.md", 16),
                 },
