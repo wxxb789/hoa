@@ -475,6 +475,80 @@ describe("adapter contract: opencode (V1 server hooks)", () => {
     ).resolves.toBeUndefined();
   });
 
+  test("V1 accounts native thrown edit failures via message.part.updated without double-counting and isolates composite (sessionID, callID)", async () => {
+    const hooks = await openCodePlugin({ directory: PKG_ROOT });
+    await registerV1Ds(hooks, "ses-v1-a");
+    await registerV1Ds(hooks, "ses-v1-b");
+
+    // Native OpenCode V1 thrown edit errors skip tool.execute.after and emit message.part.updated
+    // with part.type === "tool" and part.state.status === "error".
+    for (let i = 0; i < 3; i += 1) {
+      const callID = `call_${i}`;
+      await hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "ses-v1-a", callID },
+        { args: { filePath: "/abs/thrown.ts" } },
+      );
+      await hooks.event({
+        event: {
+          type: "message.part.updated",
+          properties: {
+            part: {
+              type: "tool",
+              sessionID: "ses-v1-a",
+              callID,
+              tool: "edit",
+              state: { status: "error", error: "oldString not found" },
+            },
+          },
+        },
+      });
+    }
+    // 4th edit to /abs/thrown.ts on ses-v1-a is blocked by LP1.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "ses-v1-a", callID: "call_3" },
+        { args: { filePath: "/abs/thrown.ts" } },
+      ),
+    ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
+
+    // Concurrent session B reusing the exact same callIDs (`call_0`, `call_1`, ...) is untouched.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "ses-v1-b", callID: "call_0" },
+        { args: { filePath: "/abs/thrown.ts" } },
+      ),
+    ).resolves.toBeUndefined();
+
+    // Duplicate error part update for an already-consumed callID MUST NOT double-count strikes.
+    await hooks["tool.execute.before"](
+      { tool: "edit", sessionID: "ses-v1-b", callID: "call_dup" },
+      { args: { filePath: "/abs/dup.ts" } },
+    );
+    for (let k = 0; k < 3; k += 1) {
+      await hooks.event({
+        event: {
+          type: "message.part.updated",
+          properties: {
+            part: {
+              type: "tool",
+              sessionID: "ses-v1-b",
+              callID: "call_dup",
+              tool: "edit",
+              state: { status: "error", error: "patch failed" },
+            },
+          },
+        },
+      });
+    }
+    // Only 1 strike recorded (not 3) -> next edit to /abs/dup.ts is still allowed.
+    await expect(
+      hooks["tool.execute.before"](
+        { tool: "edit", sessionID: "ses-v1-b", callID: "call_dup_2" },
+        { args: { filePath: "/abs/dup.ts" } },
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   test("never evicts active or in-flight sessions when >256 other sessions pass through, and prunes idle ones", async () => {
     const hooks = await openCodePlugin({ directory: PKG_ROOT });
 
@@ -876,6 +950,51 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         await expect(
           beforeHook({ tool: "edit", sessionID: "ses-lp1", callID: "e-4", input: { path: absFile } }),
         ).resolves.toBeUndefined();
+
+        // Cross-session composite `(sessionID, callID)` isolation:
+        // Session A fails 3 times with identical `call_1` -> Session B using `call_1` is NOT blocked.
+        await contextHook({ sessionID: "ses-a", model: DS_HIGH_MODEL, messages: [] });
+        await contextHook({ sessionID: "ses-b", model: DS_HIGH_MODEL, messages: [] });
+        const sharedTarget = `${worktreeDir}/cross-session.ts`;
+        await beforeHook({
+          tool: "edit",
+          sessionID: "ses-b",
+          callID: "call_1",
+          input: { path: sharedTarget },
+        });
+        for (let i = 0; i < 3; i += 1) {
+          await beforeHook({
+            tool: "edit",
+            sessionID: "ses-a",
+            callID: "call_1",
+            input: { path: sharedTarget },
+          });
+          await afterHook({
+            tool: "edit",
+            sessionID: "ses-a",
+            callID: "call_1",
+            isError: true,
+            error: "mismatch",
+          });
+        }
+        await expect(
+          beforeHook({
+            tool: "edit",
+            sessionID: "ses-a",
+            callID: "call_1",
+            input: { path: sharedTarget },
+          }),
+        ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
+        // Session B's in-flight `call_1` completes cleanly and its next edit is NOT blocked.
+        await afterHook({ tool: "edit", sessionID: "ses-b", callID: "call_1" });
+        await expect(
+          beforeHook({
+            tool: "edit",
+            sessionID: "ses-b",
+            callID: "call_1",
+            input: { path: sharedTarget },
+          }),
+        ).resolves.toBeUndefined();
       } finally {
         await dispose();
       }
@@ -1240,6 +1359,56 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
       );
       expect(lp1B.kind).toBe("deny");
       expect(lp1B.reason).toContain("3 consecutive");
+
+      // Same-agent simultaneous calls reusing identical provider `callId` ("call_same"):
+      // execCtxA is blocked by WT1 (strike 1 on same-agent.ts), while execCtxB is allowed and
+      // fails at runtime on the same file (strike 2). A's post-deny tools/result is deduplicated
+      // (still 2, NOT 3!). Then one more real failure reaches 3 and trips LP1 — proving:
+      // 1. A's pre-block marker did NOT swallow B's real failure (otherwise count would be 2, not 3), AND
+      // 2. A's own tools/result did NOT double-count WT1 (otherwise count would already be 3 after pair 1).
+      const agentSame = {
+        id: "agent-same-concurrent",
+        options: { provider: "deepseek", model: "deepseek-v4.1-flash:high" },
+        session: { header: { cwd: worktreeDir } },
+      };
+      const absSame = `${worktreeDir}/same-agent.ts`;
+      const execCtxA = {
+        callId: "call_same",
+        name: "edit",
+        arguments: { path: "same-agent.ts" },
+        agent: agentSame,
+      };
+      const execCtxB = {
+        callId: "call_same",
+        name: "edit",
+        arguments: { path: absSame },
+        agent: agentSame,
+      };
+      const deniedA = await preExec(execCtxA, async () => ({ kind: "allow" }));
+      expect(deniedA.kind).toBe("deny");
+      expect(deniedA.reason).toContain("Linked git worktree");
+      expect(await preExec(execCtxB, async () => ({ kind: "allow" }))).toEqual({ kind: "allow" });
+      // B's real failure arrives BEFORE A's blocked tools/result callback:
+      // strike 1 (WT1 on A) + strike 2 (real error on B) + 0 (deduped A tools/result) = 2 strikes.
+      onResult(execCtxB, { isError: true, error: { message: "real edit error" } });
+      onResult(execCtxA, { isError: true, error: { message: deniedA.reason } });
+
+      // Count is 2 (< 3), so attempt 3 is allowed; when it fails, count hits 3 -> attempt 4 trips LP1.
+      const execCtxC = {
+        callId: "call_same_3",
+        name: "edit",
+        arguments: { path: absSame },
+        agent: agentSame,
+      };
+      expect(await preExec(execCtxC, async () => ({ kind: "allow" }))).toEqual({ kind: "allow" });
+      onResult(execCtxC, { isError: true, error: { message: "second real edit error" } });
+
+      const lp1Same = await preExec(
+        { callId: "call_same_4", name: "edit", arguments: { path: absSame }, agent: agentSame },
+        async () => ({ kind: "allow" }),
+      );
+      expect(lp1Same.kind).toBe("deny");
+      expect(lp1Same.reason).toContain("3 consecutive");
     });
   });
 });

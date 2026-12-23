@@ -1,15 +1,16 @@
 """Hermes plugin adapter for dsv41f-enhance.
 
-Registers allowlist-gated deterministic pre-tool runtime guards (L27/L28/L34/WT1/LP1) and
-opt-in host-level context enhancement (HOA_DSV41F_SYSTEM_PROMPT=on) while adding zero prompt
-tokens or tool overhead to unlisted models.
+Registers allowlist-gated ephemeral per-turn user-message steering via native Hermes
+`PluginContext.register_middleware("llm_request", ...)` (default ON) and deterministic pre-tool
+runtime guards (L27/L28/L34/WT1/LP1), while adding zero prompt tokens, zero message mutations,
+and zero tool overhead to unlisted models.
 
-Ephemeral user-turn steering note:
-Native Hermes persists `pre_llm_call` `{"context": ...}` return values as replay sidecars /
-multimodal parts across subsequent turns and SOTA fallbacks, and treats `pre_api_request` as
-an observer-only hook. Until Hermes exposes a truly ephemeral non-persisted per-turn message
-projection hook, default per-turn steering is intentionally disabled (no-op) here so Flash
-steering never leaks into durable transcripts or SOTA fallback turns.
+Ephemeral projection guarantee:
+Native Hermes `llm_request` middleware (`hermes_cli/middleware.py:apply_llm_request_middleware`
+called from `agent/turn_api_request.py`) operates on a copied per-attempt provider request payload
+right before dispatch. Rewriting cloned outbound messages/system inside `llm_request` never
+mutates persisted session history, never writes durable `pre_llm_call` replay sidecars, never
+leaks onto SOTA fallback turns, and honors `HOA_DSV41F_STEER=off` immediately.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from .core import (
     parse_shell_quotes,
     resolve_model_profile,
 )
+from .prompt import apply_ephemeral_system_prompt
 
 logger = logging.getLogger("hermes.plugins.dsv41f_enhance")
 
@@ -49,6 +51,8 @@ _CANDIDATE_PROMPT_HOOKS = ("pre_llm_call",)
 _CANDIDATE_API_REQUEST_HOOKS = ("pre_api_request",)
 _CANDIDATE_TOOL_HOOKS = ("pre_tool_call",)
 _CANDIDATE_POST_TOOL_HOOKS = ("post_tool_call",)
+_CANDIDATE_SESSION_CLEANUP_HOOKS = ("on_session_finalize", "on_session_delete")
+_LLM_REQUEST_MIDDLEWARE = "llm_request"
 _ERROR_STATUS_VALUES = frozenset({"error", "failed", "failure", "denied"})
 
 
@@ -94,6 +98,37 @@ def _extract_cwd(fields: Mapping[str, Any]) -> str | None:
         if isinstance(val, str) and val.strip():
             return val.strip()
     return None
+
+
+def _read_context_cwd(ctx: Any) -> str | None:
+    """Resolve native Hermes session CWD via `ctx.session_cwd()` / `ctx.get_cwd()` when exposed."""
+    for attr in ("session_cwd", "get_cwd"):
+        member = getattr(ctx, attr, None)
+        if member is None:
+            continue
+        try:
+            val = member() if callable(member) else member
+        except Exception:
+            continue
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _register_middleware_if_supported(
+    ctx: Any,
+    kind: str,
+    callback: Any,
+) -> bool:
+    register_mw = getattr(ctx, "register_middleware", None)
+    if not callable(register_mw):
+        return False
+    try:
+        register_mw(kind, callback)
+        return True
+    except (KeyError, ValueError, TypeError):
+        logger.debug("dsv41f-enhance: middleware %s unavailable on this Hermes build", kind)
+        return False
 
 
 def _extract_call_key(session_key: str, fields: Mapping[str, Any]) -> str | None:
@@ -230,44 +265,119 @@ def register(ctx: Any) -> None:
             return session_models.get(session_key, (None, None))
         return session_models.get(_DEFAULT_SESSION_KEY, (None, None))
 
-    def _on_pre_llm_call(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
-        """Track active model/cwd and inject opt-in host-level context only when requested.
+    def _resolve_effective_cwd(session_key: str, fields: Mapping[str, Any]) -> str | None:
+        """Resolve CWD: explicit hook/tool arg -> native `ctx.session_cwd()` -> tracked session."""
+        direct = _extract_cwd(fields)
+        if direct is not None:
+            _remember_cwd(session_key, direct)
+            return direct
+        ctx_cwd = _read_context_cwd(ctx)
+        if ctx_cwd is not None:
+            _remember_cwd(session_key, ctx_cwd)
+            return ctx_cwd
+        return session_cwds.get(session_key)
 
-        Default ephemeral per-turn steering is intentionally NOT emitted through `pre_llm_call`
-        `{"context": ...}` because native Hermes persists returned `context` as a replay sidecar
-        or multimodal part across later turns and SOTA fallbacks. Only the explicit opt-in
-        `HOA_DSV41F_SYSTEM_PROMPT=on` guidance uses `{"context": ...}`.
+    def _cleanup_session(session_key: str) -> None:
+        session_models.pop(session_key, None)
+        session_cwds.pop(session_key, None)
+        loop_breaker.clear_session(session_key)
+        prefix = f"{session_key}:"
+        for call_key in [k for k in pre_blocked_calls if k.startswith(prefix)]:
+            pre_blocked_calls.pop(call_key, None)
+
+    def _on_llm_request_middleware(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        """Ephemerally steer allowlisted outbound requests via native Hermes `llm_request`.
+
+        Supports both native Hermes envelope invocation (`request={...}, model=..., session_id=...`,
+        returning `{"request": next_request, "source": "dsv41f-enhance"}`) and direct provider-kwargs
+        invocation (`handler(api_kwargs)`, returning cloned `next_request`). Never mutates caller
+        request dicts, message lists, or message/part dicts in place.
         """
         fields = _hook_fields(args, kwargs)
+        envelope_mode = isinstance(fields.get("request"), Mapping)
+        raw_request = fields["request"] if envelope_mode else fields
+        if not isinstance(raw_request, Mapping):
+            return None
+
         session_key, _ = _session_key_from(fields)
-        cwd = _extract_cwd(fields)
-        _remember_cwd(session_key, cwd)
-        model_id, provider_id = _resolve_active_model(fields, remember=True)
+        # Prefer the outbound request payload's model over context/tracked session model so
+        # primary -> SOTA fallback attempts never inherit Flash steering.
+        req_model_id, req_provider_id = _extract_model(raw_request)
+        if req_model_id is not None:
+            model_id, provider_id = req_model_id, req_provider_id or _extract_model(fields)[1]
+            _remember(session_key, (model_id, provider_id))
+        else:
+            model_id, provider_id = _resolve_active_model(fields, remember=True)
 
         profile = resolve_model_profile(model_id, provider_id)
         if profile is None:
-            return None
+            return None if envelope_mode else dict(raw_request)
 
-        if not is_system_prompt_enabled(profile):
-            return None
+        next_request = dict(raw_request)
+        changed = False
 
-        existing_context = fields.get("context")
-        existing_prompt = fields.get("system_prompt")
-        addon = build_prompt_addon(cwd, profile=profile, cache=True)
-        if not addon:
-            return None
-        already_present = (
-            isinstance(existing_context, str) and addon in existing_context
-        ) or (isinstance(existing_prompt, str) and addon in existing_prompt)
-        if already_present:
-            return None
-        return {"context": addon}
+        if is_user_turn_steer_enabled(profile):
+            suffix = get_user_turn_suffix(profile)
+            sentinel = get_user_turn_suffix_sentinel(profile)
+            if suffix:
+                for msg_key in ("messages", "input"):
+                    raw_messages = next_request.get(msg_key)
+                    if isinstance(raw_messages, list):
+                        did_inject, next_messages = inject_user_turn_suffix(
+                            raw_messages,
+                            suffix,
+                            sentinel=sentinel,
+                        )
+                        if did_inject:
+                            next_request[msg_key] = next_messages
+                            changed = True
+                            emit_debug_log(
+                                "hermes",
+                                "user_suffix_injected",
+                                {
+                                    "hook": "llm_request",
+                                    "profile": profile.get("id"),
+                                    "model": model_id,
+                                },
+                            )
+                        break
+
+        if is_system_prompt_enabled(profile):
+            cwd = _resolve_effective_cwd(session_key, fields)
+            addon = build_prompt_addon(cwd, profile=profile, cache=True)
+            if addon:
+                sys_changed, next_request = apply_ephemeral_system_prompt(next_request, addon)
+                if sys_changed:
+                    changed = True
+
+        if not changed:
+            return None if envelope_mode else dict(raw_request)
+        if envelope_mode:
+            return {
+                "request": next_request,
+                "source": "dsv41f-enhance",
+            }
+        return next_request
+
+    def _on_pre_llm_call(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        """Observer-only model/cwd tracker.
+
+        Never returns `{"context": ...}` because native Hermes persists `pre_llm_call` context as
+        a replay sidecar / multimodal part across later turns and SOTA fallbacks. Both ephemeral
+        user-turn steering and opt-in `HOA_DSV41F_SYSTEM_PROMPT=on` run ephemerally in
+        `llm_request` middleware instead.
+        """
+        fields = _hook_fields(args, kwargs)
+        session_key, _ = _session_key_from(fields)
+        _resolve_effective_cwd(session_key, fields)
+        _resolve_active_model(fields, remember=True)
+        return None
 
     def _on_pre_api_request(*args: Any, **kwargs: Any) -> None:
         """Observer-only hook tracking active model and cwd per session."""
         fields = _hook_fields(args, kwargs)
         session_key, _ = _session_key_from(fields)
-        _remember_cwd(session_key, _extract_cwd(fields))
+        _resolve_effective_cwd(session_key, fields)
         _resolve_active_model(fields, remember=True)
         return None
 
@@ -292,7 +402,7 @@ def register(ctx: Any) -> None:
             if "arguments" in fields
             else fields.get("input")
         )
-        cwd = _extract_cwd(fields) or session_cwds.get(session_key)
+        cwd = _resolve_effective_cwd(session_key, fields)
         call_key = _extract_call_key(session_key, fields)
 
         loop_verdict = loop_breaker.before_tool_call(session_key, tool_name, tool_args, cwd)
@@ -357,12 +467,22 @@ def register(ctx: Any) -> None:
             if "arguments" in fields
             else fields.get("input")
         )
-        cwd = _extract_cwd(fields) or session_cwds.get(session_key)
+        cwd = _resolve_effective_cwd(session_key, fields)
         failed = _is_tool_call_error(fields)
         loop_breaker.record_outcome(session_key, tool_name, tool_args, failed=failed, cwd=cwd)
         return None
 
+    def _on_session_cleanup(*args: Any, **kwargs: Any) -> None:
+        """Clear per-session LP1/model/cwd state on true session finalize/delete boundaries."""
+        fields = _hook_fields(args, kwargs)
+        session_key, has_explicit_sid = _session_key_from(fields)
+        if has_explicit_sid:
+            _cleanup_session(session_key)
+        return None
+
     registered: list[str] = []
+    if _register_middleware_if_supported(ctx, _LLM_REQUEST_MIDDLEWARE, _on_llm_request_middleware):
+        registered.append(f"middleware:{_LLM_REQUEST_MIDDLEWARE}")
     for hook in _CANDIDATE_PROMPT_HOOKS:
         if _register_if_supported(ctx, hook, _on_pre_llm_call, supported_hooks):
             registered.append(hook)
@@ -374,6 +494,9 @@ def register(ctx: Any) -> None:
             registered.append(hook)
     for hook in _CANDIDATE_POST_TOOL_HOOKS:
         if _register_if_supported(ctx, hook, _on_post_tool_call, supported_hooks):
+            registered.append(hook)
+    for hook in _CANDIDATE_SESSION_CLEANUP_HOOKS:
+        if _register_if_supported(ctx, hook, _on_session_cleanup, supported_hooks):
             registered.append(hook)
 
     logger.info("dsv41f-enhance v%s armed (%s)", __version__, ", ".join(registered))

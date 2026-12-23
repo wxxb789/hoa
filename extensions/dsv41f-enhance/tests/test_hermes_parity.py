@@ -44,14 +44,31 @@ HERMES_PLUGIN = _load_hermes_plugin()
 
 
 class FakeHermesContext:
-    def __init__(self, supported_hooks: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        supported_hooks: set[str] | None = None,
+        *,
+        cwd: str | None = None,
+        support_middleware: bool = True,
+    ) -> None:
         self.supported_hooks = supported_hooks
         self.hooks: dict[str, Any] = {}
+        self.middleware: dict[str, Any] = {}
+        self._cwd = cwd
+        self._support_middleware = support_middleware
 
     def register_hook(self, name: str, callback: Any) -> None:
         if self.supported_hooks is not None and name not in self.supported_hooks:
             raise ValueError(f"unsupported hook: {name}")
         self.hooks[name] = callback
+
+    def register_middleware(self, kind: str, callback: Any) -> None:
+        if not self._support_middleware:
+            raise ValueError(f"unsupported middleware: {kind}")
+        self.middleware[kind] = callback
+
+    def session_cwd(self) -> str:
+        return self._cwd or ""
 
 
 def test_hermes_plugin_yaml_manifest_valid() -> None:
@@ -60,6 +77,9 @@ def test_hermes_plugin_yaml_manifest_valid() -> None:
     assert manifest["kind"] == "standalone"
     assert "pre_tool_call" in manifest["provides_hooks"]
     assert "pre_llm_call" in manifest["provides_hooks"]
+    assert "on_session_finalize" in manifest["provides_hooks"]
+    assert "on_session_delete" in manifest["provides_hooks"]
+    assert "llm_request" in manifest["provides_middleware"]
 
 
 def test_spec_prompt_byte_budgets() -> None:
@@ -148,12 +168,15 @@ def test_hermes_register_gating_and_hooks(
     monkeypatch.delenv("HOA_DSV41F_STEER", raising=False)
     monkeypatch.delenv("HOA_DSV41F_SYSTEM_PROMPT", raising=False)
     (tmp_path / "go.mod").write_text("", encoding="utf-8")
-    ctx = FakeHermesContext()
+    ctx = FakeHermesContext(cwd=str(tmp_path))
     HERMES_PLUGIN.register(ctx)
+    assert "llm_request" in ctx.middleware
     assert "pre_llm_call" in ctx.hooks
     assert "pre_api_request" in ctx.hooks
     assert "pre_tool_call" in ctx.hooks
     assert "post_tool_call" in ctx.hooks
+    assert "on_session_finalize" in ctx.hooks
+    assert "on_session_delete" in ctx.hooks
     # Do NOT register on_session_end (which fires per-turn in Hermes, not per-session end).
     assert "on_session_end" not in ctx.hooks
 
@@ -202,28 +225,102 @@ def test_hermes_register_gating_and_hooks(
         is None
     )
 
-    # Opt-in host-level context via HOA_DSV41F_SYSTEM_PROMPT=on returns only the system addon.
+    # Ephemeral steering via native Hermes `llm_request` middleware:
+    # 1. Flash request gets bilingual suffix on a cloned messages list (caller history untouched).
+    suffix = HERMES_PLUGIN.get_user_turn_suffix()
+    orig_part = {"type": "text", "text": "Fix the test"}
+    orig_msg = {"role": "user", "content": [orig_part]}
+    orig_messages = [{"role": "system", "content": "Base system"}, orig_msg]
+    orig_req = {
+        "model": "opendesign/deepseek-v4.1-flash-1214:high",
+        "messages": orig_messages,
+    }
+    mw_res = ctx.middleware["llm_request"](
+        request=orig_req,
+        original_request=orig_req,
+        session_id="s-ds",
+        model="opendesign/deepseek-v4.1-flash-1214:high",
+        provider="opendesign",
+    )
+    assert mw_res is not None
+    assert mw_res["source"] == "dsv41f-enhance"
+    out_req = mw_res["request"]
+    assert out_req is not orig_req
+    assert out_req["messages"] is not orig_messages
+    assert out_req["messages"][1]["content"][0]["text"] == f"Fix the test\n\n{suffix}"
+    # Default system message stays untouched (prefix-cache safe).
+    assert out_req["messages"][0]["content"] == "Base system"
+    # Original caller history list, message dict, and part dict are strictly unmutated.
+    assert orig_part["text"] == "Fix the test"
+    assert orig_msg["content"] == [orig_part]
+    assert orig_req["messages"] is orig_messages
+
+    # Idempotent when applied again to the steered request.
+    assert (
+        ctx.middleware["llm_request"](
+            request=out_req,
+            original_request=out_req,
+            session_id="s-ds",
+            model="opendesign/deepseek-v4.1-flash-1214:high",
+        )
+        is None
+    )
+
+    # 2. SOTA fallback attempt receives untouched request (0 tokens, 0 mutations).
+    sota_msgs = [{"role": "user", "content": "Continue"}]
+    sota_req = {"model": "example-provider/example-model-b:high", "messages": sota_msgs}
+    assert (
+        ctx.middleware["llm_request"](
+            request=sota_req,
+            original_request=sota_req,
+            session_id="s-ds",
+            model="example-provider/example-model-b:high",
+        )
+        is None
+    )
+    assert sota_msgs == [{"role": "user", "content": "Continue"}]
+
+    # 3. HOA_DSV41F_STEER=off disables llm_request user-turn suffix immediately.
+    monkeypatch.setenv("HOA_DSV41F_STEER", "off")
+    assert (
+        ctx.middleware["llm_request"](
+            request=orig_req,
+            original_request=orig_req,
+            session_id="s-ds",
+            model="opendesign/deepseek-v4.1-flash-1214:high",
+        )
+        is None
+    )
+    monkeypatch.delenv("HOA_DSV41F_STEER", raising=False)
+
+    # 4. Opt-in HOA_DSV41F_SYSTEM_PROMPT=on is also applied ephemerally inside llm_request
+    # (pre_llm_call NEVER returns persisted {"context": ...} replay sidecars).
     monkeypatch.setenv("HOA_DSV41F_SYSTEM_PROMPT", "on")
     expected_addon = HERMES_PLUGIN.build_prompt_addon(tmp_path)
-    prompt_res = ctx.hooks["pre_llm_call"](
-        session_id="s-ds",
-        model="deepseek/deepseek-v4.1-flash-preview",
-        cwd=str(tmp_path),
-    )
-    assert prompt_res is not None
-    assert set(prompt_res.keys()) == {"context"}
-    assert prompt_res["context"] == expected_addon
-
-    # Idempotent when context already contains the addon.
     assert (
         ctx.hooks["pre_llm_call"](
             session_id="s-ds",
             model="deepseek/deepseek-v4.1-flash-preview",
-            context=prompt_res["context"],
             cwd=str(tmp_path),
         )
         is None
     )
+    sys_mw_res = ctx.middleware["llm_request"](
+        request=orig_req,
+        original_request=orig_req,
+        session_id="s-ds",
+        model="deepseek/deepseek-v4.1-flash-preview",
+    )
+    assert sys_mw_res is not None
+    assert sys_mw_res["request"]["messages"][0]["content"] == f"Base system\n\n{expected_addon}"
+    assert orig_messages[0]["content"] == "Base system"
+    # Direct provider-kwargs invocation style (handler(api_kwargs)) also returns cloned kwargs.
+    direct_res = ctx.middleware["llm_request"](
+        {"model": "deepseek/deepseek-v4.1-flash-preview", "system": "Anthropic sys", "messages": [{"role": "user", "content": "Hi"}]}
+    )
+    assert direct_res is not None
+    assert direct_res["system"] == f"Anthropic sys\n\n{expected_addon}"
+    assert direct_res["messages"][0]["content"] == f"Hi\n\n{suffix}"
     monkeypatch.delenv("HOA_DSV41F_SYSTEM_PROMPT", raising=False)
 
     # Bidirectional model switching: Flash -> SOTA disables guards, SOTA -> Flash re-arms guards.
@@ -430,6 +527,74 @@ def test_hermes_worktree_guard_loop_breaker_and_debug_telemetry(tmp_path: Path) 
             session_id="s-wt",
             tool_name="edit",
             tool_args={"path": abs_target},
+        )
+        is None
+    )
+
+    # Native Hermes CWD-less pre_tool_call resolves linked-worktree CWD via ctx.session_cwd(),
+    # vetoes relative edit with native {"message": ...}, and on_session_finalize / on_session_delete
+    # clean up per-session LP1/model state.
+    native_ctx = FakeHermesContext(cwd=str(wt_dir))
+    HERMES_PLUGIN.register(native_ctx)
+    native_ctx.hooks["pre_llm_call"](
+        session_id="s-native-cwd",
+        model="opendesign/deepseek-v4.1-flash:high",
+    )
+    native_wt_block = native_ctx.hooks["pre_tool_call"](
+        session_id="s-native-cwd",
+        tool_name="edit",
+        args={"path": "src/native.py"},
+    )
+    assert native_wt_block is not None
+    assert native_wt_block["action"] == "block"
+    assert native_wt_block["rule_id"] == "WT1"
+    assert str((wt_dir / "src/native.py").resolve()) in native_wt_block["message"]
+
+    # Trip LP1 on s-native-cwd, then verify on_session_finalize clears LP1 & model state.
+    native_abs = str((wt_dir / "src/native_lp1.py").resolve())
+    for _ in range(3):
+        assert (
+            native_ctx.hooks["pre_tool_call"](
+                session_id="s-native-cwd",
+                tool_name="edit",
+                args={"path": native_abs},
+            )
+            is None
+        )
+        native_ctx.hooks["post_tool_call"](
+            session_id="s-native-cwd",
+            tool_name="edit",
+            args={"path": native_abs},
+            status="error",
+        )
+    lp1_res = native_ctx.hooks["pre_tool_call"](
+        session_id="s-native-cwd",
+        tool_name="edit",
+        args={"path": native_abs},
+    )
+    assert lp1_res is not None and lp1_res["rule_id"] == "LP1"
+
+    native_ctx.hooks["on_session_finalize"](session_id="s-native-cwd")
+    # Model state cleared too -> re-arm session and verify LP1 streak starts fresh.
+    native_ctx.hooks["pre_llm_call"](
+        session_id="s-native-cwd",
+        model="opendesign/deepseek-v4.1-flash:high",
+    )
+    assert (
+        native_ctx.hooks["pre_tool_call"](
+            session_id="s-native-cwd",
+            tool_name="edit",
+            args={"path": native_abs},
+        )
+        is None
+    )
+    # Verify on_session_delete clears tracked session state as well.
+    native_ctx.hooks["on_session_delete"](session_id="s-native-cwd")
+    assert (
+        native_ctx.hooks["pre_tool_call"](
+            session_id="s-native-cwd",
+            tool_name="bash",
+            args={"command": "echo hi > out.py"},
         )
         is None
     )

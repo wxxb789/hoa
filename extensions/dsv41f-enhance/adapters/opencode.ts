@@ -92,6 +92,20 @@ export interface OpenCodeEventPayload {
   status?: {
     type?: string;
   } | string;
+  part?: {
+    id?: string;
+    type?: string;
+    sessionID?: string;
+    callID?: string;
+    tool?: string;
+    state?: {
+      status?: string;
+      input?: unknown;
+      error?: unknown;
+      output?: unknown;
+      metadata?: unknown;
+    };
+  };
   info?: {
     id?: string;
     sessionID?: string;
@@ -435,14 +449,37 @@ interface TrackedInFlightCall {
   cwd?: string;
 }
 
+function normalizeSessionKey(sessionID: unknown): string {
+  return typeof sessionID === "string" && sessionID.trim().length > 0
+    ? sessionID.trim()
+    : "__default__";
+}
+
+function makeCompositeCallKey(
+  sessionID: unknown,
+  callID: unknown,
+): string | undefined {
+  if (typeof callID !== "string" || callID.length === 0) {
+    return undefined;
+  }
+  return `${normalizeSessionKey(sessionID)}::${callID}`;
+}
+
 /**
  * Bounded LRU tracker for in-flight tool calls with per-session eviction so thrown V1 tool calls
  * (which skip `tool.execute.after` in OpenCode V1) never leak memory indefinitely.
+ *
+ * Always keyed by composite `${sessionId}::${callId}` so concurrent sessions reusing provider
+ * call IDs (e.g. `call_1`) can never cross-contaminate LP1 strike counts.
  */
 function createInFlightCallStore() {
   const calls = new Map<string, TrackedInFlightCall>();
 
-  function record(callKey: string, entry: TrackedInFlightCall): void {
+  function record(sessionID: unknown, callID: unknown, entry: TrackedInFlightCall): void {
+    const callKey = makeCompositeCallKey(sessionID, callID);
+    if (!callKey) {
+      return;
+    }
     if (calls.has(callKey)) {
       calls.delete(callKey);
     } else if (calls.size >= MAX_IN_FLIGHT_CALLS) {
@@ -454,7 +491,11 @@ function createInFlightCallStore() {
     calls.set(callKey, entry);
   }
 
-  function consume(callKey: string): TrackedInFlightCall | undefined {
+  function consume(sessionID: unknown, callID: unknown): TrackedInFlightCall | undefined {
+    const callKey = makeCompositeCallKey(sessionID, callID);
+    if (!callKey) {
+      return undefined;
+    }
     const existing = calls.get(callKey);
     if (existing !== undefined) {
       calls.delete(callKey);
@@ -753,6 +794,7 @@ function createSessionModelTracker(
   function extractEventSessionId(payload: OpenCodeEventPayload | undefined): string | undefined {
     const raw =
       payload?.sessionID ??
+      payload?.part?.sessionID ??
       payload?.info?.sessionID ??
       payload?.info?.id ??
       payload?.id;
@@ -975,10 +1017,7 @@ export const Dsv41fEnhancePlugin = async (
         return;
       }
 
-      const sessionKey =
-        typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
-          ? input.sessionID.trim()
-          : "__default__";
+      const sessionKey = normalizeSessionKey(input?.sessionID);
       const toolName = input?.tool ?? "";
       const toolArgs = output?.args ?? input?.args ?? input?.input;
       const toolCwd = resolveToolCwd(input, baseCwd);
@@ -986,15 +1025,27 @@ export const Dsv41fEnhancePlugin = async (
 
       const callKey = input?.callID ?? input?.id;
       if (typeof callKey === "string" && callKey.length > 0) {
-        inFlightCalls.record(callKey, { sessionKey, tool: toolName, args: toolArgs, cwd: toolCwd });
+        inFlightCalls.record(sessionKey, callKey, {
+          sessionKey,
+          tool: toolName,
+          args: toolArgs,
+          cwd: toolCwd,
+        });
       }
     },
 
     "tool.execute.after": async (input, output) => {
+      const explicitSession =
+        typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
+          ? input.sessionID.trim()
+          : undefined;
       const callKey = input?.callID ?? input?.id;
-      const recorded = typeof callKey === "string" ? inFlightCalls.consume(callKey) : undefined;
+      const recorded =
+        typeof callKey === "string"
+          ? inFlightCalls.consume(explicitSession, callKey)
+          : undefined;
       const explicit = extractOpenCodeModel(input?.model);
-      const stored = tracker.lookupAndTouch(input?.sessionID ?? recorded?.sessionKey);
+      const stored = tracker.lookupAndTouch(explicitSession ?? recorded?.sessionKey);
       const model = explicit.modelId ? explicit : stored;
       if (!model) {
         return;
@@ -1003,11 +1054,7 @@ export const Dsv41fEnhancePlugin = async (
       if (!profile || profile.shellGuard === false) {
         return;
       }
-      const sessionKey =
-        recorded?.sessionKey ??
-        (typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
-          ? input.sessionID.trim()
-          : undefined);
+      const sessionKey = recorded?.sessionKey ?? explicitSession;
       if (!sessionKey) {
         return;
       }
@@ -1023,7 +1070,50 @@ export const Dsv41fEnhancePlugin = async (
     },
 
     event: async (input) => {
-      tracker.handleLifecycleEvent(input?.event);
+      const evt = input?.event;
+      tracker.handleLifecycleEvent(evt);
+      // In native OpenCode V1, thrown edit/apply_patch errors skip `tool.execute.after` and
+      // emit `message.part.updated` with `part.type === "tool"` and `part.state.status === "error"`.
+      if (evt?.type === "message.part.updated") {
+        const payload = evt.properties ?? evt.data;
+        const part = payload?.part;
+        const partStatus =
+          typeof part?.state?.status === "string" ? part.state.status.trim().toLowerCase() : "";
+        if (part?.type === "tool" && (partStatus === "error" || partStatus === "completed")) {
+          const sid =
+            typeof part.sessionID === "string" && part.sessionID.trim().length > 0
+              ? part.sessionID.trim()
+              : typeof payload?.sessionID === "string" && payload.sessionID.trim().length > 0
+                ? payload.sessionID.trim()
+                : undefined;
+          if (!sid) {
+            return;
+          }
+          const callID = part.callID ?? part.id;
+          const recorded =
+            typeof callID === "string" ? inFlightCalls.consume(sid, callID) : undefined;
+          if (!recorded) {
+            // Already consumed by `tool.execute.after` (or non-allowlisted / untracked call).
+            return;
+          }
+          const model = tracker.lookupAndTouch(sid);
+          if (!model) {
+            return;
+          }
+          const profile = resolveModelProfile(model.modelId, model.providerId);
+          if (!profile || profile.shellGuard === false) {
+            return;
+          }
+          const failed = partStatus === "error";
+          loopBreaker.recordOutcome(
+            sid,
+            recorded.tool || part.tool || "",
+            recorded.args ?? part.state?.input,
+            failed,
+            recorded.cwd ?? baseCwd,
+          );
+        }
+      }
     },
   };
 };
@@ -1232,10 +1322,7 @@ export async function setupOpenCodeV2Plugin(
         return;
       }
 
-      const sessionKey =
-        typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
-          ? input.sessionID.trim()
-          : "__default__";
+      const sessionKey = normalizeSessionKey(input?.sessionID);
       const toolName = input?.tool ?? "";
       const toolArgs = input?.input ?? input?.args;
       const toolCwd = await resolveV2ToolCwd(input, sessionKey);
@@ -1243,7 +1330,12 @@ export async function setupOpenCodeV2Plugin(
 
       const callKey = input?.callID ?? input?.id;
       if (typeof callKey === "string" && callKey.length > 0) {
-        inFlightCalls.record(callKey, { sessionKey, tool: toolName, args: toolArgs, cwd: toolCwd });
+        inFlightCalls.record(sessionKey, callKey, {
+          sessionKey,
+          tool: toolName,
+          args: toolArgs,
+          cwd: toolCwd,
+        });
       }
     });
     if (toolHook && typeof toolHook.dispose === "function") {
@@ -1252,8 +1344,15 @@ export async function setupOpenCodeV2Plugin(
 
     try {
       const toolAfterHook = await ctx.tool.hook("execute.after", async (input) => {
+        const explicitSession =
+          typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
+            ? input.sessionID.trim()
+            : undefined;
         const callKey = input?.callID ?? input?.id;
-        const recorded = typeof callKey === "string" ? inFlightCalls.consume(callKey) : undefined;
+        const recorded =
+          typeof callKey === "string"
+            ? inFlightCalls.consume(explicitSession, callKey)
+            : undefined;
         const model = await resolveV2ToolModel(input);
         if (!model) {
           return;
@@ -1262,11 +1361,7 @@ export async function setupOpenCodeV2Plugin(
         if (!profile || profile.shellGuard === false) {
           return;
         }
-        const sessionKey =
-          recorded?.sessionKey ??
-          (typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
-            ? input.sessionID.trim()
-            : undefined);
+        const sessionKey = recorded?.sessionKey ?? explicitSession;
         if (!sessionKey) {
           return;
         }

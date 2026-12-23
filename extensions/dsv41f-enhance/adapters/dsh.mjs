@@ -124,13 +124,20 @@ export function apply(ctx, config = {}) {
   const scopeCwds = new Map();
   const loopBreaker = createEditLoopBreaker();
   /**
-   * Per-execution and per-agent scoped dedup for `tools/pre-execute` deny -> `tools/result`
-   * callbacks so concurrent DSH agents sharing identical provider `callId`s never collide.
+   * Per-execution dedup for `tools/pre-execute` deny -> `tools/result` callbacks.
+   *
+   * Every object execution context is tracked strictly by identity (`preBlockedExecs` for denied
+   * calls, `allowedExecs` for calls that passed `tools/pre-execute`). That guarantees two
+   * simultaneous calls on the SAME agent reusing a provider `callId` (one denied by WT1, one
+   * allowed and failing at runtime) NEVER cross-consume each other's dedup marker.
+   *
+   * Fallback per-agent/per-scope `callId` buckets are used ONLY when a host passes a fresh/cloned
+   * object or non-object payload into `tools/result` that was never observed as an allowed exec.
    */
   /** @type {WeakSet<object>} */
   const preBlockedExecs = new WeakSet();
-  /** @type {WeakMap<object, Set<string>>} */
-  const preBlockedAgentCalls = new WeakMap();
+  /** @type {WeakSet<object>} */
+  const allowedExecs = new WeakSet();
   /** @type {Map<string, Set<string>>} */
   const preBlockedScopeCalls = new Map();
 
@@ -288,7 +295,8 @@ export function apply(ctx, config = {}) {
 
   /**
    * Record that `exec` was denied in `tools/pre-execute`, scoped strictly to this execution
-   * object and agent/scope identity so concurrent DSH agents cannot collide on `callId`.
+   * object (and fallback `(scope, callId)` ONLY when `exec` is absent/non-object) so concurrent
+   * DSH calls — even on the SAME agent reusing a provider `callId` — never collide.
    *
    * @param {any} exec
    * @param {string} sessionKey
@@ -296,22 +304,10 @@ export function apply(ctx, config = {}) {
   function markPreBlocked(exec, sessionKey) {
     if (exec && typeof exec === "object") {
       preBlockedExecs.add(exec);
+      return;
     }
     const callId = extractCallId(exec);
     if (!callId) return;
-    if (exec?.agent && typeof exec.agent === "object") {
-      let set = preBlockedAgentCalls.get(exec.agent);
-      if (!set) {
-        set = new Set();
-        preBlockedAgentCalls.set(exec.agent, set);
-      }
-      if (set.size >= MAX_TRACKED_SCOPES) {
-        const oldest = set.values().next().value;
-        if (oldest !== undefined) set.delete(oldest);
-      }
-      set.add(callId);
-      return;
-    }
     let set = preBlockedScopeCalls.get(sessionKey);
     if (!set) {
       if (preBlockedScopeCalls.size >= MAX_TRACKED_SCOPES) {
@@ -330,34 +326,35 @@ export function apply(ctx, config = {}) {
 
   /**
    * Consume the pre-blocked marker for `exec` if and only if this exact execution or this
-   * agent/scope's `callId` was previously denied in `tools/pre-execute`.
+   * scope's `callId` (only when `exec` is absent/non-object) was denied in `tools/pre-execute`.
    *
    * @param {any} exec
    * @param {string} sessionKey
    * @returns {boolean}
    */
   function consumePreBlocked(exec, sessionKey) {
-    let matched = false;
-    if (exec && typeof exec === "object" && preBlockedExecs.has(exec)) {
-      preBlockedExecs.delete(exec);
-      matched = true;
+    if (exec && typeof exec === "object") {
+      if (preBlockedExecs.has(exec)) {
+        preBlockedExecs.delete(exec);
+        return true;
+      }
+      // An execution object explicitly observed and allowed in `tools/pre-execute` MUST NEVER
+      // match any other execution's entry.
+      if (allowedExecs.has(exec)) {
+        allowedExecs.delete(exec);
+        return false;
+      }
+      return false;
     }
     const callId = extractCallId(exec);
     if (callId) {
-      if (exec?.agent && typeof exec.agent === "object") {
-        const set = preBlockedAgentCalls.get(exec.agent);
-        if (set && set.delete(callId)) {
-          matched = true;
-        }
-      } else {
-        const set = preBlockedScopeCalls.get(sessionKey);
-        if (set && set.delete(callId)) {
-          if (set.size === 0) preBlockedScopeCalls.delete(sessionKey);
-          matched = true;
-        }
+      const set = preBlockedScopeCalls.get(sessionKey);
+      if (set && set.delete(callId)) {
+        if (set.size === 0) preBlockedScopeCalls.delete(sessionKey);
+        return true;
       }
     }
-    return matched;
+    return false;
   }
 
   ctx.on("system-prompt/assemble", async (assembly, context, next) => {
@@ -457,6 +454,9 @@ export function apply(ctx, config = {}) {
       return { kind: "deny", reason: verdict.reason };
     }
 
+    if (exec && typeof exec === "object") {
+      allowedExecs.add(exec);
+    }
     return typeof next === "function" ? next() : { kind: "allow" };
   });
 

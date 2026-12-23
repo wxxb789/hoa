@@ -274,3 +274,92 @@ def inject_user_turn_suffix(
         return True, next_messages
 
     return False, list(messages)
+
+
+def _append_addon_to_text(text: str, addon: str) -> tuple[bool, str]:
+    if addon in text:
+        return False, text
+    if not text:
+        return True, addon
+    if text.endswith("\n\n"):
+        sep = ""
+    elif text.endswith("\n"):
+        sep = "\n"
+    else:
+        sep = "\n\n"
+    return True, f"{text}{sep}{addon}"
+
+
+def _append_addon_to_system_field(system_val: Any, addon: str) -> tuple[bool, Any]:
+    """Ephemerally append opt-in system addon to Anthropic `system` / Responses `instructions`."""
+    if isinstance(system_val, str):
+        return _append_addon_to_text(system_val, addon)
+    if isinstance(system_val, list):
+        for part in system_val:
+            if isinstance(part, str) and addon in part:
+                return False, system_val
+            if (
+                isinstance(part, Mapping)
+                and isinstance(part.get("text"), str)
+                and addon in part["text"]
+            ):
+                return False, system_val
+        cloned = list(system_val)
+        if any(isinstance(part, Mapping) for part in system_val):
+            cloned.append({"type": "text", "text": addon})
+        else:
+            cloned.append(addon)
+        return True, cloned
+    return False, system_val
+
+
+def _append_addon_to_system_messages(
+    messages: list[Any],
+    addon: str,
+) -> tuple[bool, list[Any]]:
+    """Ephemerally append opt-in system addon to outbound OpenAI-style messages list."""
+    for idx, msg in enumerate(messages):
+        if not isinstance(msg, Mapping) or msg.get("role") not in ("system", "developer"):
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            changed, new_text = _append_addon_to_text(content, addon)
+            if not changed:
+                return False, messages
+            next_msgs = list(messages)
+            next_msgs[idx] = {**dict(msg), "content": new_text}
+            return True, next_msgs
+        if isinstance(content, list):
+            changed, new_parts = _append_addon_to_system_field(content, addon)
+            if not changed:
+                return False, messages
+            next_msgs = list(messages)
+            next_msgs[idx] = {**dict(msg), "content": new_parts}
+            return True, next_msgs
+    return True, [{"role": "system", "content": addon}, *messages]
+
+
+def apply_ephemeral_system_prompt(
+    payload: dict[str, Any],
+    addon: str,
+) -> tuple[bool, dict[str, Any]]:
+    """Attach opt-in system addon ephemerally onto a cloned outbound provider request dict."""
+    if "system" in payload and payload.get("system") is not None:
+        changed, next_sys = _append_addon_to_system_field(payload["system"], addon)
+        if not changed:
+            return False, payload
+        return True, {**payload, "system": next_sys}
+    if "instructions" in payload and isinstance(payload.get("instructions"), str):
+        changed, next_inst = _append_addon_to_text(payload["instructions"], addon)
+        if not changed:
+            return False, payload
+        return True, {**payload, "instructions": next_inst}
+    msgs = payload.get("messages")
+    if isinstance(msgs, list):
+        changed, next_msgs = _append_addon_to_system_messages(msgs, addon)
+        if not changed:
+            return False, payload
+        return True, {**payload, "messages": next_msgs}
+    if "input" in payload and isinstance(payload.get("input"), list):
+        return True, {**payload, "instructions": addon}
+    return False, payload
