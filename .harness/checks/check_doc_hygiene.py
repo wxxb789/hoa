@@ -24,6 +24,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
+import mdurl
 from markdown_it import MarkdownIt
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -355,6 +356,26 @@ def _git_check_ignore(repo: Path, rel_paths: list[str]) -> set[str]:
     return {entry for entry in decoded.split("\0") if entry}
 
 
+def _link_path(target: str) -> PurePosixPath | None:
+    uri = urlsplit(target)
+    if uri.scheme or uri.netloc:
+        return None
+    path = PurePosixPath(uri.path)
+    # urllib drops an explicitly empty authority. Markdown-it's URI parser preserves it.
+    if (not uri.path or path.is_absolute()) and mdurl.parse(target, slashes_denote_host=True).slashes:
+        raise ValueError("a network-path reference needs a non-empty authority")
+    if not uri.path:
+        return None
+    relative = path.relative_to(path.anchor) if path.is_absolute() else path
+    parts = []
+    for segment in relative.parts:
+        decoded = unquote(segment, errors="strict")
+        if decoded != "." and PurePosixPath(decoded).parts != (decoded,):
+            raise ValueError(f"not a single path component after URI decoding: {decoded!r}")
+        parts.append(decoded)
+    return PurePosixPath(path.anchor, *parts)
+
+
 def _resolve_relative_target(
     repo_resolved: Path,
     source_file: Path,
@@ -394,10 +415,9 @@ def _check_doc_citations(
         links, code_spans = _iter_markdown_citations(text)
         for lineno, target in links:
             try:
-                uri = urlsplit(target)
-                if uri.scheme or uri.netloc or not uri.path:
+                destination = _link_path(target)
+                if destination is None:
                     continue
-                destination = PurePosixPath(unquote(uri.path, errors="strict"))
                 candidate, target_rel = _resolve_relative_target(repo_resolved, path, destination)
                 exists = target_rel is not None and candidate.exists()
             except (OSError, ValueError) as error:

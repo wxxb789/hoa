@@ -186,6 +186,28 @@ class CheckDocHygieneTests(unittest.TestCase):
             self.assertEqual(data["findings"][0]["kind"], "broken-code-citation")
             self.assertEqual(data["findings"][0]["target"], "scripts/ghost.py")
 
+    def test_uri_path_segments_and_explicit_authorities_do_not_change_target_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "guide #v2.md").write_text("# Guide v2\n", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[encoded name](docs/guide%20%23v2.md?x=y#topic)\n"
+                "[encoded slash](docs%2Fguide.md) and [encoded backslash](docs%5Cguide.md)\n"
+                "[empty authority](///docs/guide.md) and [bare authority](//)\n"
+                "[remote](//example.com/docs/guide.md) and [here](#topic)\n",
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
+            found = json.loads(proc.stdout)["findings"]
+            self.assertEqual({(item["kind"], item["target"]) for item in found}, {
+                ("broken-link", "docs%2Fguide.md"),
+                ("broken-link", "docs%5Cguide.md"),
+                ("broken-link", "///docs/guide.md"),
+                ("broken-link", "//"),
+            })
+
     def test_code_citation_preserves_leading_dot_and_rejects_escaping_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
