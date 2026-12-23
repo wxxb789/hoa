@@ -5,7 +5,7 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "68"
+  revision: "70"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -45,6 +45,7 @@ contract → implement → verify → [simplify-report → apply] → code-revie
 
 A dispatched two-phase step must close; simplify/apply is the one conditional pass (phase 3), review always
 runs. Caps: `implement` 2 recovery attempts, `simplify` 2 rounds, `review→fix` 2 rounds. Never reset caps via handoffs; on cap or stricter nonconvergence stop, classify root cause/family and pick redesign, reslice, clarify, justified retry, or abandon.
+Linked worktrees share caps and cycle timing. If there is no canonical run plan, a sole legacy worktree plan is used; conflicting legacy plans stop the flow.
 
 ## Roles — authoring vs inspection
 
@@ -71,8 +72,8 @@ runs. Caps: `implement` 2 recovery attempts, `simplify` 2 rounds, `review→fix`
 
 ## Before you dispatch, and before you believe a run
 
-Two references decide most failures. Read
-[`references/cross-platform-increments.md`](references/cross-platform-increments.md) before writing a
+Read [native validation evidence](references/native-validation.md) before choosing gate inputs or attributing a failed run.
+Read [`references/cross-platform-increments.md`](references/cross-platform-increments.md) before writing a
 verification plan for a repo that ships on more than one OS — a green local run is not evidence there.
 Read [`references/run-failure-modes.md`](references/run-failure-modes.md) before adding a selftest case or
 believing a run's report of itself: a test can kill the process under test, a stubbed test can pass for

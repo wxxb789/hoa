@@ -52,6 +52,7 @@ import agent_run
 import gdd_process
 import skill_config
 from repo_identity import normalize_repo as _normalize_repo
+from repo_identity import repo_legacy_names
 
 _EXTERNAL_WAIT_RE = re.compile(
     r"(?i)\bexternal_wait=(\d+(?:\.\d+)?)([smhd]?)\b"
@@ -465,29 +466,36 @@ def live_facts(path, reason, goal, run_root, base_branch, ledger_runs):
 
 def cmd_show(args):
     rows = read_rows(args.state_file)
-    repo_filter = normalize_repo(args.repo) if args.repo else None
+    repo = path = reason = None
+    repo_keys = None
+    if args.repo:
+        repo_names = repo_legacy_names(args.repo, default_root=DEFAULT_REPO_ROOT)
+        repo = repo_names[0]
+        repo_keys = set(repo_names)
+        path, reason = resolve_repo_path(args.repo)
 
-    matching = []
-    for row in rows:
-        if row["goal"] != args.goal:
-            continue
-        if repo_filter and row["repo"] != repo_filter:
-            continue
-        matching.append(row)
-
-    latest = matching[-1] if matching else None
+    matching = [
+        row for row in rows
+        if row["goal"] == args.goal and (repo_keys is None or row["repo"] in repo_keys)
+    ]
     # A setup or commit row is a record, not work: an earlier actionable row keeps LATEST so the
     # operator still sees the stage and next action to resume.
-    actionable = [row for row in matching if row["stage"] not in RECORD_STAGES]
-    if actionable:
-        latest = actionable[-1]
+    latest = next(
+        (row for row in reversed(matching) if row["stage"] not in RECORD_STAGES),
+        matching[-1] if matching else None,
+    )
 
     # LIVE and the state snapshot path follow the row LATEST came from, so a later record
     # for another repo cannot mix a different repo's context into this view.
-    if repo_filter:
-        repo = repo_filter
-    else:
-        repo = latest["repo"] if latest else None
+    repo_rows = matching
+    if not args.repo and latest:
+        repo = latest["repo"]
+        if repo:
+            path, reason = resolve_repo_path(repo)
+            repo_keys = {repo}
+            if path:
+                repo_keys.update(repo_legacy_names(path))
+            repo_rows = [row for row in matching if row["repo"] in repo_keys]
 
     lines = ["LATEST"]
     if latest:
@@ -507,23 +515,20 @@ def cmd_show(args):
 
     lines.append("")
     lines.append("LIVE")
-    path, reason = resolve_repo_path(args.repo or repo) if repo else (None, None)
     timing_val = True if args.cycle_timing else skill_config.resolve(
         "gdd", "GDD_CYCLE_TIMING", default="", repo_root=path or False, allow_repo=False
     )
     cycle_timing = (
         timing_val if isinstance(timing_val, bool) else str(timing_val or "").strip().lower() in _TRUTHY
     )
-    if cycle_timing and repo:
-        repo_rows = [row for row in matching if row["repo"] == repo]
-        if repo_rows:
-            wall_s, ext_s, active_s = summarize_cycle_timing(repo_rows)
-            over_day = " OVER_24H_REPLAN" if active_s >= MAX_ACTIVE_CYCLE_SECONDS else ""
-            lines.append(
-                f"cycle_timing: active={_format_duration(active_s)} "
-                f"external_wait={_format_duration(ext_s)} "
-                f"wall={_format_duration(wall_s)}{over_day}"
-            )
+    if cycle_timing and repo and repo_rows:
+        wall_s, ext_s, active_s = summarize_cycle_timing(repo_rows)
+        over_day = " OVER_24H_REPLAN" if active_s >= MAX_ACTIVE_CYCLE_SECONDS else ""
+        lines.append(
+            f"cycle_timing: active={_format_duration(active_s)} "
+            f"external_wait={_format_duration(ext_s)} "
+            f"wall={_format_duration(wall_s)}{over_day}"
+        )
     if repo:
         lines.extend(
             live_facts(
@@ -532,7 +537,7 @@ def cmd_show(args):
                 args.goal,
                 args.run_root,
                 args.base_branch,
-                ledger_run_names(matching),
+                ledger_run_names(repo_rows),
             )
         )
     else:

@@ -144,6 +144,9 @@ class CheckDocHygieneTests(unittest.TestCase):
                         "Broken [plain](missing.md).",
                         "Broken [anchored](no-such-doc.md#section-2).",
                         "Escaping [outside](../../outside-repo.md).",
+                        "Valid [local](/docs/guide.md?view=full#section) and [bare](#section).",
+                        "External [remote](//example.com/docs/missing.md) and [mailto](mailto:team@example.com).",
+                        "Invalid [encoding](%FF.md) and [drive](%43%3A/elsewhere.md).",
                         "",
                     ]
                 ),
@@ -154,7 +157,9 @@ class CheckDocHygieneTests(unittest.TestCase):
             data = json.loads(proc.stdout)
             self.assertFalse(data["ok"])
             targets = {f["target"] for f in data["findings"]}
-            self.assertEqual(targets, {"missing.md", "no-such-doc.md#section-2", "../../outside-repo.md"})
+            self.assertEqual(targets, {
+                "missing.md", "no-such-doc.md#section-2", "../../outside-repo.md", "%FF.md", "%43%3A/elsewhere.md",
+            })
             lines = {f["target"]: f["line"] for f in data["findings"]}
             self.assertEqual(lines["missing.md"], 3)
             self.assertEqual(lines["no-such-doc.md#section-2"], 4)
@@ -180,6 +185,56 @@ class CheckDocHygieneTests(unittest.TestCase):
             self.assertEqual(len(data["findings"]), 1)
             self.assertEqual(data["findings"][0]["kind"], "broken-code-citation")
             self.assertEqual(data["findings"][0]["target"], "scripts/ghost.py")
+
+    def test_uri_path_segments_and_explicit_authorities_do_not_change_target_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "guide #v2.md").write_text("# Guide v2\n", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[encoded name](docs/guide%20%23v2.md?x=y#topic)\n"
+                "[encoded slash](docs%2Fguide.md) and [encoded backslash](docs%5Cguide.md)\n"
+                "[encoded root](docs/%2F/README.md) and [double root](missing/%2F%2F/README.md)\n"
+                "[empty authority](///docs/guide.md) and [bare authority](//)\n"
+                "[remote](//example.com/docs/guide.md) and [here](#topic)\n",
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
+            found = json.loads(proc.stdout)["findings"]
+            self.assertEqual({(item["kind"], item["target"]) for item in found}, {
+                ("broken-link", "docs%2Fguide.md"),
+                ("broken-link", "docs%5Cguide.md"),
+                ("broken-link", "docs/%2F/README.md"),
+                ("broken-link", "missing/%2F%2F/README.md"),
+                ("broken-link", "///docs/guide.md"),
+                ("broken-link", "//"),
+            })
+
+    def test_literal_tabs_cannot_change_markdown_uri_classification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "has space.md").touch()
+            (root / "docs" / "literal%2F.md").touch()
+            (root / "README.md").write_text(
+                "[nonexistent path](</\t/NOT-HERE.md>)\n"
+                "[not the root README](</\t//README.md>)\n"
+                "[root](/README.md) and [space](<docs/has space.md>)\n"
+                "[existing escapes](docs/has%20space.md) and [literal percent](docs/literal%252F.md)\n"
+                "[external scheme](https://example.com/missing.md) and [external host](//example.com/missing.md)\n",
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
+            found = json.loads(proc.stdout)["findings"]
+            self.assertEqual(
+                [(item["kind"], item["line"], item["target"]) for item in found],
+                [
+                    ("broken-link", 1, "/\t/NOT-HERE.md"),
+                    ("broken-link", 2, "/\t//README.md"),
+                ],
+            )
 
     def test_code_citation_preserves_leading_dot_and_rejects_escaping_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -316,13 +371,17 @@ class CheckDocHygieneTests(unittest.TestCase):
                         "<span",
                         '  data-k="v">hi</span> [after-html](missing-after-html.md)',
                         "",
-                        "Encoded literal [star](docs/%2A.md) and template [ph](docs/<topic>.md).",
+                        "Encoded literal [star](docs/%2A.md) and broken [ph](docs/<topic>.md).",
                         "",
                         "[used][r1]",
                         "",
                         "[r1]: guide.md",
                         "[r2]: unused-missing.md",
                         "[r1]: dup-missing.md",
+                        "",
+                        "```markdown",
+                        "A template [example](docs/<child>.md).",
+                        "```",
                         "",
                     ]
                 ),
@@ -338,6 +397,7 @@ class CheckDocHygieneTests(unittest.TestCase):
                     ("missing-after-img.md", 5),
                     ("missing-after-html.md", 8),
                     ("docs/%2A.md", 10),
+                    ("docs/<topic>.md", 10),
                     ("unused-missing.md", 15),
                     ("dup-missing.md", 16),
                 },
