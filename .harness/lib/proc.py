@@ -129,7 +129,9 @@ def run_cmd(
     cwd: Path,
     *,
     timeout: float = DEFAULT_CMD_TIMEOUT_SECS,
+    structured_stdout: bool = False,
 ) -> CmdOutcome:
+    """Capture diagnostics, or complete stdout with reversible protocol decoding."""
     executable = resolve_executable(argv[0])
     if executable is None:
         return CmdOutcome(None, "", f"executable not found on PATH: {argv[0]}")
@@ -188,7 +190,16 @@ def run_cmd(
                 None, "", f"failed to launch {argv[0]}: {exc}", setup_error=True
             )
         try:
-            stdout = _read_temp_output(out_path)
+            if structured_stdout and rc == 0:
+                with out_path.open("rb") as capture:
+                    payload = capture.read(MAX_CAPTURE_BYTES + 1)
+                if len(payload) > MAX_CAPTURE_BYTES:
+                    raise OSError(
+                        f"structured stdout exceeds {MAX_CAPTURE_BYTES} bytes"
+                    )
+                stdout = payload.decode("utf-8", errors="surrogateescape")
+            else:
+                stdout = _read_temp_output(out_path)
             stderr = _read_temp_output(err_path)
         except OSError as exc:
             detail = f"failed to read captured output for {argv[0]}: {exc}"

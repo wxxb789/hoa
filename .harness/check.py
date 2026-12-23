@@ -7,6 +7,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Sequence
+from enum import StrEnum
 from pathlib import Path
 
 HARNESS_DIR = Path(os.path.realpath(__file__)).parent
@@ -54,7 +55,6 @@ from lib.result import (  # noqa: E402
 SCHEMA_VERSION = 1
 MAX_TOTAL_FAILURE_LINES = 120
 PYTEST_CMD_TIMEOUT_SECS = 1200.0
-NON_LF_INDEX_MODES = frozenset({"i/crlf", "i/mixed"})
 
 RUFF_TARGETS: tuple[str, ...] = (
     ".harness",
@@ -139,7 +139,6 @@ __all__ = [
     "HARNESS_DIR",
     "MAX_LINES_PER_CHECK",
     "MAX_TOTAL_FAILURE_LINES",
-    "NON_LF_INDEX_MODES",
     "PYTEST_CMD_TIMEOUT_SECS",
     "REPO_ROOT",
     "RUFF_FORMAT_TARGETS",
@@ -265,24 +264,63 @@ def _check_pytest_core(ctx: CheckContext) -> CheckResult:
     return _outcome_to_result(outcome, ok_fallback="pytest core passed", tail=True)
 
 
-def _parse_non_lf_paths(stdout: str) -> list[tuple[str, str]]:
-    offenders: list[tuple[str, str]] = []
-    for raw in stdout.replace("\r\n", "\n").split("\n"):
-        if not raw:
-            continue
-        meta, sep, path = raw.partition("\t")
-        if not sep:
-            continue
-        for token in meta.split():
-            if token in NON_LF_INDEX_MODES:
-                offenders.append((path, token))
-                break
-    return offenders
+class _IndexEol(StrEnum):
+    NO_DATA = ""
+    BINARY = "-text"
+    NO_LINE_ENDING = "none"
+    LF = "lf"
+    CRLF = "crlf"
+    MIXED = "mixed"
+
+
+def _parse_index_eol(stdout: str) -> tuple[int, list[tuple[str, _IndexEol]]]:
+    # Git -z terminates each record; %x00 separates the fields.
+    fields = stdout.split("\0")
+    if fields.pop() or len(fields) % 4:
+        raise ValueError("incomplete NUL-delimited index record")
+    offenders: list[tuple[str, _IndexEol]] = []
+    entries = iter(fields)
+    for object_mode, stage, raw_eol, path in zip(entries, entries, entries, entries):
+        if not path:
+            raise ValueError("index record has an empty path")
+        if stage in {"1", "2", "3"}:
+            raise ValueError(f"{path!r}: unmerged Git index entry (stage {stage})")
+        if stage != "0":
+            raise ValueError(f"{path!r}: unknown Git index stage {stage!r}")
+        if object_mode in {"100644", "100755"}:
+            is_regular = True
+        elif object_mode in {"120000", "160000"}:
+            is_regular = False
+        else:
+            raise ValueError(f"{path!r}: unknown Git index mode {object_mode!r}")
+        try:
+            eol = _IndexEol(raw_eol)
+        except ValueError:
+            raise ValueError(f"{path!r}: unknown index EOL value {raw_eol!r}") from None
+        if is_regular and eol is _IndexEol.NO_DATA:
+            raise ValueError(f"{path!r}: missing EOL evidence for a regular file")
+        if not is_regular and eol is not _IndexEol.NO_DATA:
+            raise ValueError(
+                f"{path!r}: unexpected EOL evidence for a non-regular file"
+            )
+        if eol in {_IndexEol.CRLF, _IndexEol.MIXED}:
+            offenders.append((path, eol))
+    return len(fields) // 4, offenders
 
 
 def _check_eol(ctx: CheckContext | Path) -> CheckResult:
     root = ctx.root if isinstance(ctx, CheckContext) else ctx
-    outcome = _run_cmd(["git", "ls-files", "--eol"], cwd=root)
+    outcome = _run_cmd(
+        [
+            "git",
+            "ls-files",
+            "--cached",
+            "-z",
+            "--format=%(objectmode)%x00%(stage)%x00%(eolinfo:index)%x00%(path)",
+        ],
+        cwd=root,
+        structured_stdout=True,
+    )
     if outcome.setup_error:
         return CheckResult("FAIL", outcome.stderr, setup_error=True)
     if outcome.returncode is None:
@@ -291,22 +329,27 @@ def _check_eol(ctx: CheckContext | Path) -> CheckResult:
         detail = (
             outcome.timeout_detail
             if outcome.timed_out
-            else f"git ls-files --eol failed (exit {outcome.returncode})"
+            else f"git ls-files index EOL query failed (exit {outcome.returncode}; requires Git 2.38+)"
         )
         return CheckResult("FAIL", detail, _failure_lines(outcome))
-    tracked = sum(1 for line in outcome.stdout.splitlines() if "\t" in line)
+    try:
+        tracked, offenders = _parse_index_eol(outcome.stdout)
+    except ValueError as error:
+        return CheckResult(
+            "FAIL", f"git ls-files index EOL evidence is invalid: {error}"
+        )
     if tracked == 0:
         return CheckResult(
-            "FAIL", "git ls-files --eol returned 0 tracked files (empty instrument)"
+            "FAIL",
+            "git ls-files index EOL query returned 0 tracked files (empty instrument)",
         )
-    offenders = _parse_non_lf_paths(outcome.stdout)
     if not offenders:
         return CheckResult("PASS", f"{tracked} tracked files LF-clean")
     return CheckResult(
         "FAIL",
         f"{len(offenders)} tracked file(s) with non-LF index EOL",
         tuple(
-            f"{path}:1: tracked with {mode}"
+            f"{path if path.isprintable() else repr(path)}:1: tracked with i/{mode}"
             for path, mode in offenders[:MAX_LINES_PER_CHECK]
         ),
     )

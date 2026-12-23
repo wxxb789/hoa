@@ -143,16 +143,13 @@ class ExactRepoMatchTests(RunPlanCase):
         run("commit", "-q", "-m", "init")
         return other
 
-    def test_plan_governed_accounting_matches_the_repo_key_exactly(self):
+    def test_accounting_excludes_an_unrelated_repo_with_a_similar_name(self):
         other = self.other_repo()
         self.append_row("implement", repo=other)
         self.append_row("implement", repo=other)
-        # Without a plan, round counting keeps the legacy substring match.
-        refused = self.stage("implement", "--dry-run")
-        self.assertEqual(refused.returncode, 3, refused.stdout)
-        self.assertIn("has already run 2x", refused.stderr)
+        allowed = self.stage("implement", "--dry-run")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
-        # With a plan, this repo's key is counted exactly: another repo's rows spend nothing.
         self.setup({"budgets": {"rounds": {"implement": 10}, "token_cap": 50}})
         self.craft_usage_run("other-workrepo-0001-implement", usage={"total_tokens": 100})
         self.append_dispatch("implement", "other-workrepo-0001-implement", repo=other)

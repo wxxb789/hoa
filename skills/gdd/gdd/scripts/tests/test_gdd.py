@@ -147,7 +147,11 @@ class LedgerAndRenderTests(GddCase):
                             "--state-file", ledger)
         self.assertEqual(bad.returncode, 2)
         self.assertEqual(self.stage("bogus").returncode, 2)
-        self.assertEqual(self.stage("gates").returncode, 2)  # mechanical stage
+
+    def test_mechanical_stage_rejected_without_git_repo_by_default(self):
+        result = self.run_tool(GDD, "stage", "--repo", self.tmp, "--goal", "0001", "--stage", "gates")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("mechanical", result.stderr)
 
     def test_dry_run_uses_xdg_defaults_and_findings_are_required(self):
         dry = self.stage("implement", "--dry-run")
@@ -976,43 +980,297 @@ class LastRunAttributionTests(GddCase):
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertIn(line, status.stdout.splitlines())
 
-    def test_cycle_budget_parser_and_over_day_dispatch_refusal(self):
-        self.assertEqual(gdd_stage.parse_cycle_budget_hours("2-4h (max 24h full cycle)"), 4.0)
-        self.assertEqual(gdd_stage.parse_cycle_budget_hours("8-16h (justified: seam)"), 16.0)
-        self.assertEqual(gdd_stage.parse_cycle_budget_hours("1.5d"), 36.0)
-        self.assertEqual(gdd_stage.parse_cycle_budget_hours("1d 8h"), 32.0)
-        self.assertEqual(gdd_stage.parse_cycle_budget_hours("24h 30m"), 24.5)
-        self.assertEqual(gdd_stage.parse_cycle_budget_hours("12h - 1d 4h"), 28.0)
-        self.assertEqual(gdd_stage.parse_cycle_budget_hours("90m"), 1.5)
-        self.assertIsNone(gdd_stage.parse_cycle_budget_hours("unbounded"))
 
-        oversized = os.path.join(self.repo, "docs", "goals", "0099-oversized.md")
-        write(oversized, "# Goal 0099\nStatus: ready\nCycle Budget: 36h\n")
-        commit(self.repo, self.env, "add oversized goal")
-        res = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0099", "--stage", "implement", "--dry-run")
-        self.assertEqual(res.returncode, 3)
-        self.assertIn("predicts 36h full cycle", res.stderr)
-        self.assertIn("exceeds 24h max", res.stderr)
+class CycleBudgetTests(GddCase):
+    def cycle_budget_problems(self, raw=None, *, force=False, stage="implement", active_seconds=None):
+        return gdd_stage.dispatch_problems(
+            stage, "docs/goals/0001-first.md", "ready", [], self.base, self.head, False,
+            force=force, cycle_budget_raw=raw, cycle_budget=gdd_stage.parse_cycle_budget(raw),
+            active_cycle_seconds=active_seconds,
+        )
 
-        compound = os.path.join(self.repo, "docs", "goals", "0096-compound.md")
-        write(compound, "# Goal 0096\nStatus: ready\nCycle Budget: 24h 30m\n")
-        commit(self.repo, self.env, "add compound oversized goal")
-        res_c = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0096", "--stage", "implement", "--dry-run")
-        self.assertEqual(res_c.returncode, 3)
-        self.assertIn("predicts 24.5h full cycle", res_c.stderr)
+    def assert_hard_dispatch_refusal(self, result):
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("dispatch refused", result.stderr)
+        self.assertIn("cannot be bypassed with --force", result.stderr)
+        self.assertNotIn("use --force to override", result.stderr)
 
-        provisional = os.path.join(self.repo, "docs", "goals", "0098-prov.md")
-        write(provisional, "# Goal 0098\nStatus: provisional — revalidate before activation\nCycle Budget: 2-4h\n")
-        commit(self.repo, self.env, "add provisional goal")
-        res_p = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0098", "--stage", "implement", "--dry-run")
-        self.assertEqual(res_p.returncode, 3)
-        self.assertIn("provisional", res_p.stderr)
+    def test_cycle_budget_duration_and_rationale_grammar(self):
+        for raw, hours, rationale in (
+            ("2-4h (max 24h full cycle)", 4, None),
+            ("8-16h (justified: atomic migration)", 16, "atomic migration"),
+            ("16h (justified: 跨模块原子迁移; max 24h full cycle)", 16, "跨模块原子迁移"),
+            ("16h (justified: atomic schema migration, cannot split)", 16, "atomic schema migration, cannot split"),
+            ("1d", 24, None),
+            ("1d 8h", 32, None),
+            ("1d8h", 32, None),
+            ("24h 30m", 24.5, None),
+            ("24h30m", 24.5, None),
+            ("12h - 1d 4h", 28, None),
+            ("90m", 1.5, None),
+            ("1.5d", 36, None),
+            (" 25 TO 30H ", 30, None),
+        ):
+            with self.subTest(raw=raw):
+                budget = gdd_stage.parse_cycle_budget(raw)
+                self.assertIsNotNone(budget)
+                self.assertEqual(budget.hours, hours)
+                self.assertEqual(budget.justification, rationale)
+                self.assertEqual(gdd_stage.parse_cycle_budget_hours(raw), hours)
 
-        ready_ok = os.path.join(self.repo, "docs", "goals", "0097-ok.md")
-        write(ready_ok, "# Goal 0097\nStatus: ready\nCycle Budget: 2-4h (max 24h full cycle)\n")
-        commit(self.repo, self.env, "add ready goal")
-        res_ok = self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", "0097", "--stage", "implement", "--dry-run")
-        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+    def test_cycle_budget_malformed_values_are_hard_refusals(self):
+        for raw in (
+            "", "unbounded", "(36h)", "4h + 24h", "4h + (24h review/CI budget)",
+            "4h + (18h–22h review/CI budget) (justified: atomic migration)",
+            "6h + (20h because integration)", "10-4h", "0h", "2h 2h", "30m 2h", "4h (20h extra)",
+            "4h trailing junk", "4h * 2", "4h / 2", "4h (max 24h full cycle",
+            "16h (justified: atomic migration (schema))", "1h 1d", "1d 1d",
+            "4h (max 25h full cycle)", "16h (justified: atomic migration, max 25h full cycle)",
+            "16h (unjustified)",
+        ):
+            with self.subTest(raw=raw):
+                self.assertIsNone(gdd_stage.parse_cycle_budget(raw))
+                self.assertIsNone(gdd_stage.parse_cycle_budget_hours(raw))
+                for force in (False, True):
+                    with self.subTest(force=force):
+                        problems = self.cycle_budget_problems(raw, force=force)
+                        self.assertEqual(len(problems), 1, problems)
+                        self.assertIsInstance(problems[0], gdd_stage.HardDispatchProblem)
+
+    def test_cycle_budget_header_aliases_and_line_limit(self):
+        path = os.path.join(self.tmp, "goal.md")
+        prefix = "# Goal 0001\n" + "\n" * 13
+        for header, raw, hours in (
+            ("*Cycle Budget*: 36h", "36h", 36.0),
+            ("***Cycle Budget***: 36h", "36h", 36.0),
+            ("*Cycle Budget:* 36h", "36h", 36.0),
+            ("***Cycle Budget:*** 36h", "36h", 36.0),
+            ("*Cycle Budget: 36h*", "36h", 36.0),
+            ("***Cycle Budget: 36h***", "36h", 36.0),
+            ("**Cycle Budget:** 2h", "2h", 2),
+            ("**Cycle Budget: ** 4h", "4h", 4.0),
+            ("**Cycle Budget: ** **4h**", "4h", 4.0),
+            ("**Cycle Budget:** **2h**", "2h", 2),
+            ("**Cycle Budget: 2h**", "2h", 2),
+            ("**Cycle Budget: **2h**", "2h", 2),
+            ("- **Cycle Budget**: **2h**", "2h", 2),
+            ("* Cycle Budget: *2h*", "2h", 2),
+            ("*Cycle Budget:* ***2h***", "2h", 2),
+            ("Cycle Budget: 2h*", "2h*", None),
+            ("Cycle Budget: *2h**", "*2h**", None),
+            ("Cycle Budget: ****2h****", "****2h****", None),
+            ("## Estimated_Cycle: 3h", "3h", 3),
+            ("Full-Cycle: 4h", "4h", 4),
+            ("Cycle Budget: \n2h", "", None),
+            ("\nCycle Budget: 2h", None, None),
+        ):
+            with self.subTest(header=header):
+                write(path, prefix + header + "\n")
+                actual_raw, budget = gdd_stage.goal_cycle_budget_spec(path)
+                self.assertEqual(actual_raw, raw)
+                self.assertEqual(None if budget is None else budget.hours, hours)
+                self.assertEqual(gdd_stage.goal_cycle_budget_hours(path), hours)
+                if hours == 36.0:
+                    problems = gdd_stage.dispatch_problems(
+                        "implement", path, "ready", [], self.base, self.head, False,
+                        force=True, cycle_budget_raw=actual_raw, cycle_budget=budget,
+                    )
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIsInstance(problems[0], gdd_stage.HardDispatchProblem)
+
+    def test_cycle_budget_legacy_hours_keeps_hard_cap_without_justification_advisory(self):
+        args = ("implement", "docs/goals/0001.md", "ready", [], "a", "b", False)
+        self.assertEqual(gdd_stage.dispatch_problems(*args, cycle_budget_hours=12.0), [])
+
+        hard = gdd_stage.dispatch_problems(*args, cycle_budget_hours=25.0, force=True)
+        self.assertEqual(len(hard), 1, hard)
+        self.assertIsInstance(hard[0], gdd_stage.HardDispatchProblem)
+        self.assertIn("exceeds 24h max", hard[0])
+
+        advisory = gdd_stage.dispatch_problems(*args, cycle_budget=gdd_stage.parse_cycle_budget("12h"))
+        self.assertEqual(len(advisory), 1, advisory)
+        self.assertNotIsInstance(advisory[0], gdd_stage.HardDispatchProblem)
+        self.assertIn("justification", advisory[0])
+
+    def test_cycle_budget_rationale_advisory_and_inclusive_limits(self):
+        for raw in (
+            "8h", "24h", "16h", "16h (max 24h full cycle)", "16h (reason: none)",
+            "16h (reason: none, max 24h full cycle)", "16h (justified: <tbd>)",
+        ):
+            with self.subTest(raw=raw):
+                problems = self.cycle_budget_problems(raw)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertNotIsInstance(problems[0], gdd_stage.HardDispatchProblem)
+                self.assertEqual(self.cycle_budget_problems(raw, force=True), [])
+
+        for raw in (
+            None, "7.99h", "8h (justified: atomic migration)", "24h (justified: atomic schema migration)",
+            "16h (justified: atomic schema migration)",
+            "16h (justified: 跨模块原子迁移; max 24h full cycle)",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.cycle_budget_problems(raw), [])
+
+    def test_cycle_budget_cli_hard_refusals_and_ready_dispatch(self):
+        oversized = {"0091": ("36h", 36), "0092": ("1d8h", 32), "0093": ("24h30m", 24.5)}
+        malformed = {"0094": "\n2h", "0095": "4h + (24h review/CI budget)"}
+        contracts = {goal: ("ready", raw) for goal, (raw, _) in oversized.items()}
+        contracts.update({goal: ("ready", raw) for goal, raw in malformed.items()})
+        contracts.update({
+            "0096": ("provisional — revalidate before activation", "2-4h"),
+            "0097": ("ready", "2-4h (max 24h full cycle)"),
+        })
+        for goal, (status, raw) in contracts.items():
+            path = os.path.join(self.repo, "docs", "goals", f"{goal}-budget.md")
+            write(path, f"# Goal {goal}\nStatus: {status}\nCycle Budget: {raw}\n")
+        self.commit("add cycle budget contracts")
+
+        def dispatch(goal, *args):
+            return self.run_tool(GDD, "stage", "--repo", self.repo, "--goal", goal, "--stage", "implement",
+                                 "--dry-run", *args)
+
+        for goal in (*oversized, *malformed):
+            for flags in ((), ("--force",)):
+                with self.subTest(goal=goal, flags=flags):
+                    refused = dispatch(goal, *flags)
+                    self.assert_hard_dispatch_refusal(refused)
+                    if goal in oversized:
+                        _, hours = oversized[goal]
+                        self.assertIn(f"predicts {hours:g}h full cycle", refused.stderr)
+                        self.assertIn("exceeds 24h max", refused.stderr)
+                    else:
+                        self.assertIn("unparseable Cycle Budget", refused.stderr)
+                        self.assertNotIn("24h cap", refused.stderr)
+
+        refused = dispatch("0096")
+        self.assertEqual(refused.returncode, 3, refused.stderr)
+        self.assertIn("provisional", refused.stderr)
+        ready_goal = dispatch("0097")
+        self.assertEqual(ready_goal.returncode, 0, ready_goal.stderr)
+
+    def test_cycle_budget_active_elapsed_limit_applies_at_24h_for_all_delivery_stages(self):
+        limit = 24 * 3600
+        for stage in ("implement", "verify", "simplify", "apply", "review", "fix"):
+            for force in (False, True):
+                with self.subTest(stage=stage, force=force):
+                    self.assertEqual(self.cycle_budget_problems(stage=stage, force=force, active_seconds=limit - 1), [])
+                    problems = self.cycle_budget_problems(stage=stage, force=force, active_seconds=limit)
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIsInstance(problems[0], gdd_stage.HardDispatchProblem)
+
+    def test_dispatch_separates_active_elapsed_from_external_wait(self):
+        ledger = os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv")
+        now = datetime.now(timezone.utc)
+        repo_key = os.path.basename(self.repo)
+
+        def started_row(repo, goal, age, note):
+            ts = (now - timedelta(hours=age)).isoformat()
+            return (f"{ts}\t{repo}\t{goal}\timplement\t{self.base}\t{self.head}"
+                    f"\t-\t-\t-\t-\t-\timplement\t{note}\n")
+
+        header = "ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\tnext_action\tnote\n"
+        unrelated = started_row("other-repo", "0001", 50, "other repo") + started_row(repo_key, "0002", 50, "other goal")
+        write(ledger, header + unrelated + started_row(repo_key, "0001", 26, "started"))
+        default = self.stage("implement", "--dry-run")
+        self.assertEqual(default.returncode, 0, default.stderr)
+
+        timing = {"GDD_CYCLE_TIMING": "1"}
+        for stage, flags in (("implement", ()), ("implement", ("--force",)), ("verify", ("--force",))):
+            with self.subTest(stage=stage, flags=flags):
+                refused = self.stage(stage, "--dry-run", *flags, env=timing)
+                self.assert_hard_dispatch_refusal(refused)
+                self.assertIn("OVER_24H_REPLAN", refused.stderr)
+
+        cfg_file = os.path.join(self.env["XDG_CONFIG_HOME"], "hoa", "skills.toml")
+        write(cfg_file, "[gdd]\ncycle_timing = true\n")
+        self.assert_hard_dispatch_refusal(self.stage("implement", "--dry-run"))
+        opted_out = self.stage("implement", "--dry-run", env={"GDD_CYCLE_TIMING": "off"})
+        self.assertEqual(opted_out.returncode, 0, opted_out.stderr)
+
+        write(ledger, header + unrelated + started_row(repo_key, "0001", 26, "started external_wait=4h"))
+        corrected = self.stage("implement", "--dry-run", env=timing)
+        self.assertEqual(corrected.returncode, 0, corrected.stderr)
+        mechanical = self.stage("verify", "--dry-run", env=timing)
+        self.assertEqual(mechanical.returncode, 2, mechanical.stderr)
+        self.assertIn("mechanical", mechanical.stderr)
+
+    def test_worktree_upgrade_preserves_active_time_rounds_tokens_and_run_plan(self):
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(home)
+        self.env.update(HOME=home, USERPROFILE=home)
+        goal = "0099"
+        write(os.path.join(self.repo, "docs", "goals", f"{goal}-handoff.md"),
+              f"# Goal {goal}\nStatus: ready\nCycle Budget: 4h\n")
+        self.commit("add handoff goal")
+        worktree = os.path.join(self.tmp, "handoff-wt")
+        git(self.repo, self.env, "worktree", "add", "--detach", worktree)
+
+        state = os.path.join(self.state_home, "hoa", "gdd")
+        plan_path = os.path.join(state, "tasks", f"handoff-wt-{goal}", "run-plan.json")
+        write(plan_path, json.dumps({"budgets": {"rounds": {"implement": 1}, "token_cap": 44}}))
+        now = datetime.now(timezone.utc)
+        rows = ["ts\trepo\tgoal\tstage\tbase_sha\thead_sha\tpr\tgates\trounds_simplify\trounds_review\tfindings\tnext_action\tnote"]
+        rows.append(f"{(now - timedelta(hours=50)).isoformat()}\tother-repo\t{goal}\timplement"
+                    "\t-\t-\t-\t-\t-\t-\t-\treview\texternal_wait=50h")
+        for attempt, age, tokens in ((1, 26, 18), (2, 1, 26)):
+            name = f"handoff-wt-{goal}-implement-a{attempt}"
+            self.craft_run(name, state="done", exit=0, cwd=worktree, usage={"total_tokens": tokens})
+            rows.append(f"{(now - timedelta(hours=age)).isoformat()}\thandoff-wt\t{goal}\timplement"
+                        f"\t-\t-\t-\t-\t-\t-\t-\treview\trun={name}")
+        write(os.path.join(state, "ledger.tsv"), "\n".join(rows) + "\n")
+
+        def gdd(command, *flags, **settings):
+            return self.run_tool(GDD, command, "--repo", worktree, "--goal", goal, *flags, env=settings)
+
+        timed = gdd("stage", "--stage", "implement", "--dry-run", "--force", GDD_CYCLE_TIMING="1")
+        self.assert_hard_dispatch_refusal(timed)
+        self.assertIn("OVER_24H_REPLAN", timed.stderr)
+
+        shown = gdd("status", "--cycle-timing")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        for expected in ("OVER_24H_REPLAN", f"plan: {os.path.realpath(plan_path)}",
+                         "implement: rounds=2/1 tokens=44 unknown=0"):
+            self.assertIn(expected, shown.stdout)
+        self.assertNotIn("external_wait=50h", shown.stdout)
+
+        capped = gdd("stage", "--stage", "implement", "--dry-run")
+        self.assertEqual(capped.returncode, 3, capped.stderr)
+        self.assertIn("already run 2x for this goal (cap 1)", capped.stderr)
+        token_capped = gdd("stage", "--stage", "review", "--dry-run")
+        self.assertEqual(token_capped.returncode, 3, token_capped.stderr)
+        self.assertIn("token cap 44 reached (44 used, 0 unknown)", token_capped.stderr)
+
+        rows.append(f"{now.isoformat()}\tworkrepo\t{goal}\tcommit"
+                    "\t-\t-\t-\t-\t-\t-\t-\t-\texternal_wait=1h")
+        write(os.path.join(state, "ledger.tsv"), "\n".join(rows) + "\n")
+        inferred = self.run_tool(DELIVERY, "show", "--goal", goal, "--cycle-timing",
+                                 env={"GDD_REPO_ROOT": self.tmp})
+        self.assertEqual(inferred.returncode, 0, inferred.stderr)
+        timing = next(line for line in inferred.stdout.splitlines() if line.startswith("cycle_timing:"))
+        self.assertIn("external_wait=1.00h", timing)
+        self.assertIn("OVER_24H_REPLAN", timing)
+
+    def test_worktree_run_plan_refuses_ambiguous_legacy_only_lookup(self):
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(home)
+        self.env.update(HOME=home, USERPROFILE=home)
+        task_root = os.path.join(self.state_home, "hoa", "gdd", "tasks")
+        for name, cap in (("handoff-a", 2), ("handoff-b", 3)):
+            worktree = os.path.join(self.tmp, name)
+            git(self.repo, self.env, "worktree", "add", "--detach", worktree)
+            write(os.path.join(task_root, f"{name}-0001", "run-plan.json"),
+                  json.dumps({"budgets": {"rounds": {"implement": cap}}}))
+
+        refused = self.stage("implement", "--dry-run")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("ambiguous legacy run plans", refused.stderr)
+
+        canonical = os.path.join(task_root, "workrepo-0001", "run-plan.json")
+        write(canonical, json.dumps({"budgets": {"rounds": {"implement": 4}}}))
+        shown = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0001")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn(f"plan: {os.path.realpath(canonical)}", shown.stdout)
+        self.assertIn("implement: rounds=0/4", shown.stdout)
 
     def test_delivery_state_separates_active_elapsed_from_external_wait(self):
         ledger = os.path.join(self.state_home, "hoa", "gdd", "ledger.tsv")

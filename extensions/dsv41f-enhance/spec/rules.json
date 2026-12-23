@@ -1,15 +1,29 @@
 {
-  "version": 1,
+  "version": 2,
   "env": {
     "disableVar": "HOA_DSV41F_ENHANCE_DISABLE",
+    "steerVar": "HOA_DSV41F_STEER",
+    "systemPromptVar": "HOA_DSV41F_SYSTEM_PROMPT",
+    "debugVar": "HOA_DSV41F_DEBUG",
     "extraModelsVar": "HOA_DSV41F_ENHANCE_EXTRA_MODELS",
     "specDirVar": "HOA_DSV41F_ENHANCE_SPEC_DIR",
-    "truthyValues": ["1", "true", "yes", "on"]
+    "truthyValues": ["1", "true", "yes", "on"],
+    "falsyValues": ["0", "false", "no", "off"]
   },
   "model": {
-    "primaryPattern": "^(?:deepseek|ds)[ \\t._-]*v?4[ \\t._-]*1[ \\t._-]*(?:flash(?:[ \\t._-][a-z0-9._@-]+)?|f)$",
-    "providerScopedPattern": "^v?4[ \\t._-]*1[ \\t._-]*(?:flash(?:[ \\t._-][a-z0-9._@-]+)?|f)$",
-    "providerPattern": "(?:^|[^a-z0-9])deepseek(?:[^a-z0-9]|$)",
+    "effortSuffixes": [
+      "off",
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "med",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+    ],
+    "effortDelimiters": [":", "#"],
     "tagSuffixes": [
       "free",
       "latest",
@@ -23,11 +37,69 @@
       "fast",
       "eco",
       "lite"
-    ]
+    ],
+    "allowlist": [
+      "deepseek-v4.1-flash"
+    ],
+    "profiles": {
+      "deepseek-v4.1-flash": {
+        "id": "deepseek-v4.1-flash",
+        "label": "DeepSeek V4.1 Flash",
+        "canonicalPrefixes": [
+          "deepseek-v4.1-flash",
+          "deepseek-4.1-flash",
+          "deepseek-v41-flash",
+          "deepseek-41-flash",
+          "dsv4.1-flash",
+          "ds4.1-flash",
+          "dsv41-flash",
+          "ds41-flash"
+        ],
+        "exactAliases": [
+          "dsv41f",
+          "ds41f",
+          "deepseek-v4.1-f",
+          "deepseek-4.1-f",
+          "deepseek-v41-f",
+          "deepseek-41-f",
+          "dsv4.1-f",
+          "ds4.1-f"
+        ],
+        "providerScopedPrefixes": [
+          "v4.1-flash",
+          "4.1-flash",
+          "v41-flash",
+          "41-flash"
+        ],
+        "providerScopedExactAliases": [
+          "v4.1-f",
+          "4.1-f",
+          "v41-f",
+          "41-f"
+        ],
+        "allowedVariantTokens": [
+          "fast",
+          "eco",
+          "lite",
+          "preview"
+        ],
+        "allowNumericDateVariants": true,
+        "providerToken": "deepseek",
+        "userTurnSuffixFile": "prompts/user-turn-suffix.md",
+        "userTurnSuffixSentinel": "Thinking protocol: think concisely and decisively.",
+        "systemPromptCoreFile": "prompts/core.md",
+        "systemPromptDefault": false,
+        "steerDefault": true,
+        "shellGuard": true
+      }
+    }
   },
   "prompt": {
     "coreFile": "prompts/core.md",
+    "userTurnSuffixFile": "prompts/user-turn-suffix.md",
+    "userTurnSuffixSentinel": "Thinking protocol: think concisely and decisively.",
     "maxCoreBytes": 1536,
+    "maxUserTurnSuffixBytes": 640,
     "maxStackBytes": 500,
     "stacks": [
       {
@@ -161,6 +233,39 @@
           "git": ["commit", "tag", "notes", "merge"]
         },
         "message": "Avoid unescaped backticks or $(...) inside double-quoted CLI arguments; use single quotes or --body-file/--text-file."
+      },
+      "worktreePath": {
+        "ruleId": "WT1",
+        "fileTools": [
+          "edit",
+          "apply_patch",
+          "patch",
+          "write",
+          "write_file",
+          "edit_file",
+          "multi_edit",
+          "multiedit",
+          "replace_file_content",
+          "multi_replace_file_content"
+        ],
+        "pathArgKeys": ["path", "file_path", "filePath", "target_path", "targetPath", "filename"],
+        "patchArgKeys": ["input", "patch", "patchText", "patch_text", "diff"]
+      },
+      "editLoop": {
+        "ruleId": "LP1",
+        "editTools": [
+          "edit",
+          "apply_patch",
+          "patch",
+          "edit_file",
+          "multi_edit",
+          "multiedit",
+          "replace_file_content",
+          "multi_replace_file_content"
+        ],
+        "readTools": ["read", "read_file", "view_file", "cat"],
+        "maxConsecutiveAttempts": 3,
+        "message": "Stop retrying failed edits on the same file; re-read the exact current lines or report the concrete blocker with evidence."
       }
     }
   }
