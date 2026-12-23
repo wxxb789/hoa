@@ -5,10 +5,15 @@ edition = "2024"
 rust-version = "1.98"
 publish = false
 resolver = "2"
+exclude = [".gitignore"]
 
 [dependencies]
 serde_json = "=1.0.154"
+sha2 = "=0.10.9"
 uv-scripts = "=0.0.110"
+
+[build-dependencies]
+sha2 = "=0.10.9"
 
 [profile.dev]
 debug = false

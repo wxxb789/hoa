@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import os
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,22 @@ class CiParityTests(unittest.TestCase):
     def test_real_ci_workflow_matches_contract(self) -> None:
         real_wf, groups = self._load_real_ci()
         self.assertEqual(_validate_ci_workflow(real_wf, groups), [])
+
+    def test_native_parser_pin_matches_the_ci_launcher(self) -> None:
+        real_wf, _ = self._load_real_ci()
+        manifest_path = HARNESS_DIR / "pep723-native" / "Cargo.toml"
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        crate_pin = manifest["dependencies"]["uv-scripts"]
+        for job in ("test", "windows-cli"):
+            with self.subTest(job=job):
+                [setup] = [
+                    step
+                    for step in real_wf["jobs"][job]["steps"]
+                    if step.get("uses", "").startswith("astral-sh/setup-uv@")
+                ]
+                self.assertEqual(
+                    (setup["with"]["version"], crate_pin), ("0.14.0", "=0.0.110")
+                )
 
     def test_workflow_inventory_and_hygiene(self) -> None:
         workflows_dir = REPO_ROOT / ".github" / "workflows"

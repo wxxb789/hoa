@@ -16,6 +16,7 @@ import ast
 import codecs
 import io
 import json
+import os
 import subprocess
 import sys
 import tokenize
@@ -37,12 +38,6 @@ SCRIPT_START = "# /// script"
 OPEN_DELIMITERS = {tokenize.LPAR, tokenize.LSQB, tokenize.LBRACE}
 CLOSE_DELIMITERS = {tokenize.RPAR, tokenize.RSQB, tokenize.RBRACE}
 NATIVE_DIR = HARNESS_DIR / "pep723-native"
-NATIVE_BIN = (
-    NATIVE_DIR
-    / "target"
-    / "debug"
-    / ("hoa-pep723-native.exe" if sys.platform == "win32" else "hoa-pep723-native")
-)
 
 # Map normalized PyPI distribution names -> top-level import package names when they differ.
 DIST_TO_MODULES: dict[str, set[str]] = {
@@ -132,9 +127,45 @@ def _authored_start(text: str, tree: ast.Module) -> int | None:
     return len(text[: stream.tell()].encode("utf-8"))
 
 
+def _native_binary() -> Path:
+    try:
+        outcome = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps", "--frozen"],
+            cwd=NATIVE_DIR,
+            env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"},
+            capture_output=True,
+            creationflags=NO_WINDOW,
+            timeout=30,
+        )
+    except FileNotFoundError as error:
+        raise ValueError(
+            f"cargo is required to locate the native parser in {NATIVE_DIR}"
+        ) from error
+    if outcome.returncode:
+        detail = outcome.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(
+            f"cargo metadata for {NATIVE_DIR} exited {outcome.returncode}: {detail}"
+        )
+    metadata = json.loads(outcome.stdout)
+    target = metadata.get("target_directory") if isinstance(metadata, dict) else None
+    if not isinstance(target, str) or not Path(target).is_absolute():
+        raise ValueError(
+            f"cargo metadata for {NATIVE_DIR} returned no absolute target_directory"
+        )
+    name = "hoa-pep723-native.exe" if sys.platform == "win32" else "hoa-pep723-native"
+    binary = Path(target) / "debug" / name
+    if not binary.is_file():
+        raise ValueError(
+            f"missing native parser {binary}; run cargo build --frozen in {NATIVE_DIR}"
+        )
+    return binary
+
+
 def _native_metadata(requests: list[tuple[int | None, str]]) -> list[object]:
+    binary = _native_binary()
     outcome = subprocess.run(
-        [NATIVE_BIN],
+        [binary],
+        cwd=NATIVE_DIR,
         input=json.dumps(requests, ensure_ascii=False).encode("utf-8"),
         capture_output=True,
         creationflags=NO_WINDOW,
@@ -142,8 +173,19 @@ def _native_metadata(requests: list[tuple[int | None, str]]) -> list[object]:
     )
     if outcome.returncode:
         detail = outcome.stderr.decode("utf-8", errors="replace").strip()
-        raise ValueError(f"native PEP 723 parser exited {outcome.returncode}: {detail}")
-    results = json.loads(outcome.stdout)
+        raise ValueError(
+            f"native PEP 723 parser {binary} exited {outcome.returncode}: {detail}"
+        )
+    response = json.loads(outcome.stdout)
+    if (
+        not isinstance(response, list)
+        or len(response) != 2
+        or response[0] != "hoa-pep723-native:v2"
+    ):
+        raise ValueError(
+            f"incompatible native parser {binary}; run cargo build --frozen in {NATIVE_DIR}"
+        )
+    results = response[1]
     if not isinstance(results, list) or len(results) != len(requests):
         raise ValueError("native PEP 723 parser returned the wrong number of results")
     return results
@@ -237,13 +279,6 @@ def run(ctx: CheckContext) -> CheckResult:
         candidates = list(_python_files(ctx))
     except (RuntimeError, OSError) as exc:
         return CheckResult("FAIL", f"check_pep723_imports: {exc}")
-    if candidates and not NATIVE_BIN.is_file():
-        return CheckResult(
-            "FAIL",
-            f"check_pep723_imports: missing native parser {NATIVE_BIN}; "
-            "build with cargo build --frozen --manifest-path .harness/pep723-native/Cargo.toml",
-            setup_error=True,
-        )
     requests: list[tuple[int | None, str]] = []
     parsed: list[tuple[PurePosixPath, ast.Module]] = []
     for rel in candidates:
