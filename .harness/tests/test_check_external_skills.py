@@ -377,34 +377,90 @@ sources:
                 self.assertEqual(url.hostname, "api.github.com")
                 self.assertEqual(unquote(PurePosixPath(url.path).name), "release/one")
 
-    def test_clone_upstream_selects_literal_directory_not_gitignore_pattern(self) -> None:
+    def test_clone_upstream_selects_literal_directory_not_gitignore_pattern(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source"
-            _make_skill(source, ".", "skills[a]", "keep-one")
-            _make_skill(source, ".", "skillsa", "false-match")
+            contents = {
+                "skills[a]": b"literal bracket root",
+                "skillsa": b"pattern decoy",
+                " leading": b"leading-space root",
+                "leading": b"plain sibling",
+            }
+            for name, body in contents.items():
+                skill = source / name / "keep-one" / "SKILL.md"
+                skill.parent.mkdir(parents=True)
+                skill.write_bytes(body)
+
+            commit = (
+                "-c",
+                "user.name=Example",
+                "-c",
+                "user.email=dev@example.com",
+                "commit",
+                "--quiet",
+                "-m",
+                "Fixture",
+            )
             for git_args in (
                 ("init", "--quiet", "--initial-branch=main"),
                 ("add", "--", "."),
-                ("-c", "user.name=Example", "-c", "user.email=dev@example.com", "commit", "--quiet", "-m", "Fixture"),
+                commit,
             ):
-                subprocess.run(["git", *git_args], cwd=source, check=True, capture_output=True)
-            manifest = _write_manifest(root, VALID_MANIFEST.replace("skill_root: skills", "skill_root: 'skills[a]'"))
-            dest = root / "upstream"
-            with mock.patch.dict(os.environ, {
-                "GIT_CONFIG_COUNT": "1",
-                "GIT_CONFIG_KEY_0": f"url.{source.as_uri()}.insteadOf",
-                "GIT_CONFIG_VALUE_0": "https://github.com/example/alpha.git",
-            }):
-                result = self.run_cli("clone-upstream", "--manifest", str(manifest), "--dest", str(dest))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            checkout = dest / ".repos" / "alpha"
-            self.assertTrue((checkout / "skills[a]" / "keep-one" / "SKILL.md").is_file())
-            self.assertFalse((checkout / "skillsa" / "false-match" / "SKILL.md").exists())
-            shallow = subprocess.check_output(
-                ["git", "rev-parse", "--is-shallow-repository"], cwd=checkout
-            )
-            self.assertIs(json.loads(shallow), True)
+                subprocess.run(
+                    ["git", *git_args], cwd=source, check=True, capture_output=True
+                )
+
+            def clone(name: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+                dest = Path(tempfile.mkdtemp(dir=root))
+                manifest = _write_manifest(
+                    root,
+                    VALID_MANIFEST.replace(
+                        "skill_root: skills", f"skill_root: {json.dumps(name)}"
+                    ),
+                )
+                result = self.run_cli(
+                    "clone-upstream", "--manifest", str(manifest), "--dest", str(dest)
+                )
+                return result, dest / ".repos" / "alpha"
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": f"url.{source.as_uri()}.insteadOf",
+                    "GIT_CONFIG_VALUE_0": "https://github.com/example/alpha.git",
+                },
+            ):
+                for name in ("skills[a]", " leading", "leading"):
+                    with self.subTest(root=name):
+                        result, checkout = clone(name)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        found = {
+                            skill_root: path.read_bytes()
+                            for skill_root in contents
+                            if (
+                                path := checkout / skill_root / "keep-one" / "SKILL.md"
+                            ).is_file()
+                        }
+                        self.assertEqual(found, {name: contents[name]})
+                        shallow = subprocess.check_output(
+                            ["git", "rev-parse", "--is-shallow-repository"],
+                            cwd=checkout,
+                        )
+                        self.assertIs(json.loads(shallow), True)
+
+                for git_args in (("rm", "-r", "--", " leading"), commit):
+                    subprocess.run(
+                        ["git", *git_args], cwd=source, check=True, capture_output=True
+                    )
+                with self.subTest(root=" leading", state="absent"):
+                    result, checkout = clone(" leading")
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("configured skill root", result.stderr)
+                    self.assertFalse((checkout / "leading").exists())
 
     def test_uninitialized_awesome_skills_source_skips_unless_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

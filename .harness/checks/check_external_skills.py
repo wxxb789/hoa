@@ -599,7 +599,9 @@ def clone_upstream_sources(
         )
         subprocess.run(
             ["git", "-C", str(target), "sparse-checkout", "set", "--cone", "--stdin"],
-            input=f"{skill_root}\n".encode(),
+            # Git trims outer whitespace before normalizing cone directories.
+            # Relative-directory syntax keeps the exact root inside that trim boundary.
+            input=f"./{skill_root}/\n".encode(),
             check=True,
             env=env,
             creationflags=NO_WINDOW,
