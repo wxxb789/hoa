@@ -175,8 +175,9 @@ def _run_gates(repo, gates, report):
         start = time.monotonic()
         argv = None
         try:
-            argv = shlex.split(command, posix=True) or None
-            if not argv:
+            argv = shlex.split(command, posix=True)
+            if not argv or not argv[0].strip():
+                argv = None
                 raise ValueError("empty command")
             name = os.path.expanduser(argv[0])
             binary = (

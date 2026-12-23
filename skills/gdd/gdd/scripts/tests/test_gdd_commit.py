@@ -205,8 +205,10 @@ class CommitTests(unittest.TestCase):
                              "--gate", self.gate,
                              code=4, error="GATE_FAILED")
         self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in failed["gates"]], [(argv, 7)])
-        malformed = self.commit("--gate", f"{self.gate} 'unterminated", code=4, error="GATE_FAILED")
-        self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in malformed["gates"]], [(None, 2)])
+        for command in (f"{self.gate} 'unterminated", "'   ' foo"):
+            with self.subTest(command=command):
+                malformed = self.commit("--gate", command, code=4, error="GATE_FAILED")
+                self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in malformed["gates"]], [(None, 2)])
         self.assertNotEqual(self.remote_topic().returncode, 0)
         config = Path(self.env["XDG_CONFIG_HOME"]) / "hoa" / "skills.toml"
         config.parent.mkdir(parents=True)

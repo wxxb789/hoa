@@ -713,10 +713,13 @@ def _gate_evidence(run_dir, name):
         )):
             raise ValueError(f"each gate failure needs gate, path, and signature: {path}")
         if "argv" in entry:
-            argv = entry["argv"]
-            if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv) or not argv[0]:
-                raise ValueError(f"argv must be a list of strings with a nonempty executable: {path}")
+            try:
+                _argv(entry["argv"])
+            except ValueError as exc:
+                raise ValueError(f"{exc}: {path}") from exc
         if "gate_index" in entry:
+            if "argv" not in entry:
+                raise ValueError(f"gate_index requires argv: {path}")
             index = entry["gate_index"]
             if type(index) is not int or index < 0:
                 raise ValueError(f"gate_index must be a nonnegative integer: {path}")
@@ -731,19 +734,20 @@ def _normalize_diagnostic(text):
 
 def _legacy_gate_argv(command):
     try:
-        return tuple(shlex.split(command, posix=True)) or None
+        return tuple(_argv(shlex.split(command, posix=True)))
     except ValueError:
         return None
 
 
 def _strip_line_col(location):
     drive, location = ntpath.splitdrive(location.strip().replace("\\", "/"))
+    remaining = location.rstrip(":")
     for _ in range(2):
-        path, _, number = location.rpartition(":")
+        path, _, number = remaining.rpartition(":")
         if not path or not number.isdecimal():
             break
-        location = path
-    return drive + location
+        location = remaining = path
+    return drive + (str(PurePosixPath(location)) if location else "")
 
 
 def _finding_family(row):
@@ -773,15 +777,7 @@ def _observed_failures(result, evidence, verification, *, terminal_ok):
     for index, row in enumerate(result.get("gates", ())):
         if row["exit_code"] == 0:
             continue
-        if "argv" in row:
-            args = row["argv"]
-            argv = None
-            if (isinstance(args, list) and args and isinstance(args[0], str) and bool(args[0])
-                    and all(isinstance(arg, str) for arg in args)):
-                argv = tuple(args)
-        else:
-            argv = _legacy_gate_argv(row["command"])
-        gates.append((index, row, argv))
+        gates.append((index, row, _legacy_gate_argv(row["command"])))
 
     unindexed = Counter(argv for _, _, argv in gates if argv is not None and (argv, None) in covered)
     for index, row, argv in gates:
@@ -856,7 +852,10 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
         run_dir = last["run_dir"]
         state, observed = _attempt_state(run_dir)
         if not old and observed not in ("done", "failed", "killed", "stale"):
-            return None, [{"code": "previous_attempt_not_terminal", "run_dir": run_dir}], None
+            return None, [
+                {"code": "previous_attempt_not_terminal", "run_dir": run_dir},
+                *_frozen_drift_reasons(oracle),
+            ], None
         terminal_ok = observed == "done" and type(state.get("exit")) is int and state["exit"] == 0
         if old:
             history.append(old)
