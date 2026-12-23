@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +82,111 @@ class SkillRecord:
 
 def _is_hidden(frontmatter: dict[str, Any]) -> bool:
     return frontmatter.get(HIDDEN_KEY) is True
+
+
+def _is_hoa_managed(
+    record: SkillRecord,
+    tree: _SkillsTree,
+    *,
+    personal: set[str] | None = None,
+    referenced_by_personal: set[str] | None = None,
+    known_catalog: frozenset[str] = frozenset(),
+    targeted_dirs: set[Path] | None = None,
+    manifest_overrides: dict[Path, dict[str, Any]] | None = None,
+) -> bool:
+    """Return True when a skill belongs to HOA or is actively targeted by a mutation."""
+    if personal and record.dir.name in personal:
+        return True
+    if referenced_by_personal and record.dir.name in referenced_by_personal:
+        return True
+    if known_catalog and record.dir.name in known_catalog:
+        return True
+    if tree.is_file(record.dir / MANIFEST_NAME):
+        return True
+    abs_dir = _absolute(record.dir)
+    if manifest_overrides and abs_dir in manifest_overrides:
+        return True
+    if targeted_dirs and abs_dir in targeted_dirs:
+        return True
+    metadata = record.frontmatter.get("metadata")
+    return _has_hoa_metadata_signature(metadata)
+
+
+CATALOG_CATEGORIES = frozenset(
+    {"engineering", "gdd", "productivity", "research-writing", "skill-authoring"}
+)
+
+
+@lru_cache(maxsize=1)
+def _installed_hoa_catalog_names() -> frozenset[str]:
+    """Return canonical HOA skill names from exact catalog directory layouts only."""
+    names: set[str] = set()
+    repo_skills = Path(__file__).resolve().parents[3] / "skills"
+    if repo_skills.is_dir():
+        # Repo catalog layout: skills/<category>/<skill>/SKILL.md (exact known categories).
+        for category in sorted(repo_skills.iterdir()):
+            if (
+                category.name not in CATALOG_CATEGORIES
+                or not category.is_dir()
+                or category.is_symlink()
+                or category.is_junction()
+            ):
+                continue
+            for skill_dir in sorted(category.iterdir()):
+                if (
+                    skill_dir.is_dir()
+                    and not skill_dir.is_symlink()
+                    and not skill_dir.is_junction()
+                    and (skill_dir / "SKILL.md").is_file()
+                ):
+                    names.add(skill_dir.name)
+    packaged_skills = Path(__file__).resolve().parents[1] / "data" / "personal_skills"
+    if packaged_skills.is_dir():
+        # Packaged starter layout: data/personal_skills/<skill>/SKILL.md (exact depth 1).
+        for skill_dir in sorted(packaged_skills.iterdir()):
+            if (
+                skill_dir.is_dir()
+                and not skill_dir.is_symlink()
+                and not skill_dir.is_junction()
+                and (skill_dir / "SKILL.md").is_file()
+            ):
+                names.add(skill_dir.name)
+    return frozenset(names)
+
+
+def _vocab_subset(value: object, vocab: frozenset[str]) -> bool:
+    """Return True iff ``value`` is a non-empty comma list whose tokens all belong to ``vocab``."""
+    if not isinstance(value, str):
+        return False
+    parts = [part.strip() for part in value.split(",")]
+    return bool(parts) and all(part in vocab for part in parts)
+
+
+def _has_hoa_metadata_signature(metadata: object) -> bool:
+    """Return True when metadata carries HOA's own multi-field schema signature.
+
+    Requires at least two independent HOA-vocabulary matches across ``areas``,
+    ``targets``, and ``kind`` (or ``summary_zh`` plus one vocabulary match) so:
+    - generic third-party skills sharing common key names or a single generic
+      token (e.g. ``targets: runtime-agnostic`` with ``areas: docs,ops`` and
+      ``kind: guide``) are not misclassified as HOA;
+    - standalone HOA skills with any single field deleted or corrupted (e.g.
+      missing ``revision`` or invalid ``areas``) still match on the remaining
+      two HOA vocabulary fields and fail closed under full HOA validation.
+    """
+    if not isinstance(metadata, dict):
+        return False
+    matches = 0
+    if _vocab_subset(metadata.get("areas"), AREAS):
+        matches += 1
+    if _vocab_subset(metadata.get("targets"), TARGETS):
+        matches += 1
+    kind = metadata.get("kind")
+    if isinstance(kind, str) and kind.strip() in KINDS:
+        matches += 1
+    if isinstance(metadata.get("summary_zh"), str) and metadata["summary_zh"].strip():
+        matches += 1
+    return matches >= 2
 
 
 def discover_skill_dirs(root: Path) -> list[Path]:
@@ -203,7 +311,9 @@ def _visibility_findings(record: SkillRecord) -> list[str]:
     return findings
 
 
-def _frontmatter_findings(record: SkillRecord) -> list[str]:
+def _frontmatter_findings(
+    record: SkillRecord, *, hoa_managed: bool = True
+) -> list[str]:
     skill_md, frontmatter = record.skill_md, record.frontmatter
     findings: list[str] = []
     name = frontmatter.get("name")
@@ -229,7 +339,7 @@ def _frontmatter_findings(record: SkillRecord) -> list[str]:
     description = frontmatter.get("description")
     if not isinstance(description, str) or not description.strip():
         findings.append(f"{skill_md}: description must be a non-empty string")
-    else:
+    elif hoa_managed:
         cap = (
             HIDDEN_DESCRIPTION_MAX
             if frontmatter.get(HIDDEN_KEY) is True
@@ -241,7 +351,8 @@ def _frontmatter_findings(record: SkillRecord) -> list[str]:
                 f"{skill_md}: description is {len(description)} characters; "
                 f"cap for a {kind} skill is {cap}"
             )
-    findings.extend(_metadata_findings(skill_md, frontmatter))
+    if hoa_managed:
+        findings.extend(_metadata_findings(skill_md, frontmatter))
     findings.extend(_visibility_findings(record))
     return findings
 
@@ -495,43 +606,117 @@ def _one_level_findings(edges: list[ReferenceEdge], entries: set[Path]) -> list[
 def _cycle_findings(
     edges_by_skill: dict[str, list[ReferenceEdge]],
     skill_md_by_name: dict[str, Path],
+    *,
+    managed_names: set[str] | None = None,
+    reachable_names: set[str] | None = None,
 ) -> list[str]:
     adjacency: dict[str, set[str]] = {name: set() for name in skill_md_by_name}
     for skill, edges in edges_by_skill.items():
         for edge in edges:
             if edge.target_name in adjacency:
                 adjacency[skill].add(edge.target_name)
-    cycles: dict[tuple[str, ...], str] = {}
-    visiting: list[str] = []
-    visited_global: set[str] = set()
-
-    def dfs(node: str, visited_here: set[str]) -> None:
-        visiting.append(node)
-        visited_here.add(node)
-        for nxt in sorted(adjacency.get(node, ())):
-            if nxt in visited_here:
-                start = visiting.index(nxt)
-                core = visiting[start:]
-                rotations = [tuple(core[i:] + core[:i]) for i in range(len(core))]
-                canonical = min(rotations)
-                if canonical not in cycles:
-                    cycle = list(canonical) + [canonical[0]]
-                    locations = "; ".join(
-                        f"{name}: {skill_md_by_name[name].as_posix()}"
-                        for name in canonical
-                    )
-                    cycles[canonical] = (
-                        "reference cycle: " + " -> ".join(cycle) + f" ({locations})"
-                    )
-            elif nxt not in visited_global:
-                dfs(nxt, visited_here)
-        visiting.pop()
-        visited_here.remove(node)
-        visited_global.add(node)
+    # Iterative Tarjan SCCs ensure shared third-party nodes cannot prune away a
+    # mixed cycle that passes through an HOA-managed node, while remaining safe
+    # on deep third-party chains that exceed Python's recursion limit.
+    index_counter = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    sccs: list[list[str]] = []
 
     for name in sorted(adjacency):
-        if name not in visited_global:
-            dfs(name, set())
+        if name in indices:
+            continue
+        call_stack: list[tuple[str, list[str], int]] = []
+        indices[name] = index_counter
+        lowlink[name] = index_counter
+        index_counter += 1
+        stack.append(name)
+        on_stack.add(name)
+        call_stack.append((name, sorted(adjacency.get(name, ())), 0))
+        while call_stack:
+            node, neighbors, pos = call_stack[-1]
+            if pos < len(neighbors):
+                nxt = neighbors[pos]
+                call_stack[-1] = (node, neighbors, pos + 1)
+                if nxt not in indices:
+                    indices[nxt] = index_counter
+                    lowlink[nxt] = index_counter
+                    index_counter += 1
+                    stack.append(nxt)
+                    on_stack.add(nxt)
+                    call_stack.append((nxt, sorted(adjacency.get(nxt, ())), 0))
+                elif nxt in on_stack:
+                    lowlink[node] = min(lowlink[node], indices[nxt])
+            else:
+                if lowlink[node] == indices[node]:
+                    component: list[str] = []
+                    while True:
+                        member = stack.pop()
+                        on_stack.remove(member)
+                        component.append(member)
+                        if member == node:
+                            break
+                    sccs.append(component)
+                call_stack.pop()
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    lowlink[parent] = min(lowlink[parent], lowlink[node])
+
+    cycles: dict[tuple[str, ...], str] = {}
+    for component in sccs:
+        members = set(component)
+        if len(members) == 1:
+            only = component[0]
+            if only not in adjacency.get(only, ()):
+                continue
+        scope = reachable_names if reachable_names is not None else managed_names
+        if scope is not None and not (members & scope):
+            continue
+        # Extract a concrete shortest simple cycle rooted at the lexicographically
+        # first managed node in the SCC when present, else first reachable/SCC node.
+        if managed_names is not None and (members & managed_names):
+            seeds = sorted(members & managed_names)
+        elif scope is not None:
+            seeds = sorted(members & scope)
+        else:
+            seeds = sorted(members)
+        start = seeds[0]
+        queue: deque[str] = deque([start])
+        predecessor: dict[str, str] = {}
+        found: list[str] | None = None
+        while queue and found is None:
+            node = queue.popleft()
+            for nxt in sorted(adjacency.get(node, ())):
+                if nxt not in members:
+                    continue
+                if nxt == start:
+                    path = [node]
+                    cur = node
+                    while cur != start:
+                        cur = predecessor[cur]
+                        path.append(cur)
+                    path.reverse()
+                    found = path
+                    break
+                if nxt not in predecessor:
+                    predecessor[nxt] = node
+                    queue.append(nxt)
+        if found is None:
+            continue
+        # Simple cycle nodes are distinct, so the lexicographically smallest
+        # rotation starts at the unique minimum node name in O(len(found)).
+        min_idx = min(range(len(found)), key=found.__getitem__)
+        canonical = tuple(found[min_idx:] + found[:min_idx])
+        if canonical not in cycles:
+            cycle = list(canonical) + [canonical[0]]
+            locations = "; ".join(
+                f"{name}: {skill_md_by_name[name].as_posix()}" for name in canonical
+            )
+            cycles[canonical] = (
+                "reference cycle: " + " -> ".join(cycle) + f" ({locations})"
+            )
     return [cycles[key] for key in sorted(cycles)]
 
 
@@ -589,8 +774,70 @@ def inspect_root(
     manifests = {
         _absolute(path): data for path, data in (manifest_overrides or {}).items()
     }
+    referenced_by_personal: set[str] = set()
+    known_hoa_catalog_names = _installed_hoa_catalog_names()
     for record in records:
-        findings.extend(_frontmatter_findings(record))
+        abs_dir = _absolute(record.dir)
+        manifest_data = manifests.get(abs_dir)
+        if manifest_data is None and tree.is_file(record.dir / MANIFEST_NAME):
+            try:
+                manifest_data = json.loads(tree.read_text(record.dir / MANIFEST_NAME))
+            except (PersonalError, ValueError):
+                manifest_data = None
+        if isinstance(manifest_data, dict):
+            base_refs = manifest_data.get("base_refs")
+            if isinstance(base_refs, list):
+                referenced_by_personal.update(
+                    item for item in base_refs if isinstance(item, str)
+                )
+            snapshots = manifest_data.get("snapshots")
+            if isinstance(snapshots, list):
+                for snap in snapshots:
+                    if not isinstance(snap, dict):
+                        continue
+                    siblings = snap.get("siblings")
+                    if isinstance(siblings, dict):
+                        referenced_by_personal.update(
+                            k for k in siblings if isinstance(k, str)
+                        )
+                    state = snap.get("state")
+                    if isinstance(state, dict) and isinstance(
+                        state.get("base_refs"), list
+                    ):
+                        referenced_by_personal.update(
+                            item for item in state["base_refs"] if isinstance(item, str)
+                        )
+    abs_root = _absolute(root)
+    targeted_dirs: set[Path] = set()
+    if staged:
+        targeted_dirs.update(_absolute(path) for path in staged)
+    for mapping in (overrides, restored):
+        if not mapping:
+            continue
+        for path in mapping:
+            abs_path = _absolute(path)
+            if abs_path.is_relative_to(abs_root):
+                rel_parts = abs_path.relative_to(abs_root).parts
+                if rel_parts:
+                    targeted_dirs.add(abs_root / rel_parts[0])
+    managed_dirs = {
+        _absolute(record.dir)
+        for record in records
+        if _is_hoa_managed(
+            record,
+            tree,
+            personal=personal,
+            referenced_by_personal=referenced_by_personal,
+            targeted_dirs=targeted_dirs,
+            manifest_overrides=manifests,
+            known_catalog=known_hoa_catalog_names,
+        )
+    }
+    scan_errors: list[str] = []
+    deferred_by_skill: dict[str, list[str]] = {}
+    for record in records:
+        hoa_managed = _absolute(record.dir) in managed_dirs
+        findings.extend(_frontmatter_findings(record, hoa_managed=hoa_managed))
         if (personal and record.dir.name in personal) or tree.is_file(
             record.dir / MANIFEST_NAME
         ):
@@ -603,14 +850,51 @@ def inspect_root(
         try:
             skill_edges, edge_findings = _reference_edges(record, tree)
         except PersonalError as error:
-            findings.append(str(error))
+            scan_errors.append(str(error))
+            deferred_by_skill.setdefault(record.name, []).append(str(error))
+            if hoa_managed:
+                findings.append(str(error))
             continue
         edges.extend(skill_edges)
         edges_by_skill.setdefault(record.name, []).extend(skill_edges)
-        findings.extend(edge_findings)
+        if hoa_managed:
+            findings.extend(edge_findings)
+        else:
+            non_missing = [
+                f
+                for f in edge_findings
+                if not f.startswith("missing sibling dependency:")
+            ]
+            scan_errors.extend(non_missing)
+            if edge_findings:
+                deferred_by_skill.setdefault(record.name, []).extend(edge_findings)
     if entries:
         findings.extend(_one_level_findings(edges, entries))
-    findings.extend(_cycle_findings(edges_by_skill, skill_md_by_name))
+    managed_names = {
+        record.name for record in records if _absolute(record.dir) in managed_dirs
+    }
+    # Compute full HOA-reachable closure once so both deferred third-party edge
+    # checks and SCC cycle detection enforce fail-closed checks on any third-party
+    # skill reachable from an HOA-managed skill while ignoring unrelated third-party graphs.
+    reachable: set[str] = set(managed_names)
+    frontier = list(managed_names)
+    while frontier:
+        current_name = frontier.pop()
+        for edge in edges_by_skill.get(current_name, ()):
+            if edge.target_name not in reachable:
+                reachable.add(edge.target_name)
+                frontier.append(edge.target_name)
+    if deferred_by_skill:
+        for name in sorted(reachable & deferred_by_skill.keys()):
+            findings.extend(deferred_by_skill[name])
+    findings.extend(
+        _cycle_findings(
+            edges_by_skill,
+            skill_md_by_name,
+            managed_names=managed_names,
+            reachable_names=reachable,
+        )
+    )
     unique_findings = list(dict.fromkeys(findings))
     return {
         "root": str(root),
@@ -637,6 +921,7 @@ def inspect_root(
             for edge in edges
         ],
         "findings": unique_findings,
+        "scan_errors": scan_errors,
     }
 
 

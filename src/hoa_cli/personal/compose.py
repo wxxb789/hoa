@@ -14,6 +14,13 @@ from typing import Any, Sequence
 
 import yaml
 
+from ..io import (
+    format_exception_with_notes,
+    is_benign_cleanup_absence,
+    path_entry_exists,
+    remove_tree_readonly_safe,
+    rename_with_retry,
+)
 from .compose_render import (
     CONDITION_RE,
     _block_map,
@@ -70,6 +77,7 @@ from .skillfile import (
     sha256_text,
     skill_writer_lock,
     split_frontmatter,
+    validate_pycache_dir,
     validate_slug,
     write_text_file,
 )
@@ -223,6 +231,9 @@ def _copy_skill_dir(source: Path, destination: Path) -> None:
                     raise PersonalError(
                         f"{path}: cannot copy a linked skill file or directory"
                     )
+                if name == "__pycache__" and path.is_dir():
+                    validate_pycache_dir(path)
+                    skipped.add(name)
         return skipped
 
     shutil.copytree(source, destination, ignore=ignore)
@@ -245,6 +256,7 @@ def _stage_packages(
     staging: Path,
     *,
     enable: set[str] | frozenset[str] = frozenset(),
+    expected_digests: dict[Path, str | None] | None = None,
 ) -> dict[Path, Path]:
     staged: dict[Path, Path] = {}
     for name in names:
@@ -253,14 +265,19 @@ def _stage_packages(
         _disjoint_target(target, source_root, source.path)
         visible_files = _visible_files(source.path) if name in enable else {}
         payload = staging / name
+        target_digest: str | None = None
         if target.exists():
-            digest = package_digest(target)
-            if digest == package_digest(source.path, ignored=SKIP_COPY):
+            digest = package_digest(target, ignore_pycache=True)
+            target_digest = digest
+            if digest == package_digest(
+                source.path, ignored=SKIP_COPY, ignore_pycache=True
+            ):
                 if not visible_files:
                     continue
             elif name not in EXPLICIT_ONLY and digest == package_digest(
                 source.path,
                 ignored=SKIP_COPY,
+                ignore_pycache=True,
                 replacements=visible_files or _visible_files(source.path),
             ):
                 continue
@@ -272,6 +289,8 @@ def _stage_packages(
         for relative, data in visible_files.items():
             (payload / relative).write_bytes(data)
         staged[target] = payload
+        if expected_digests is not None:
+            expected_digests[target] = target_digest
     return staged
 
 
@@ -282,14 +301,24 @@ def _staging_parent(dest: Path) -> Path:
     return parent
 
 
-def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> None:
+def _promote_packages(
+    dest: Path,
+    staged: dict[Path, Path],
+    staging: Path,
+    *,
+    expected_digests: dict[Path, str | None] | None = None,
+    recovery_state: dict[str, bool] | None = None,
+) -> list[str]:
     if not staged:
-        return
+        return []
     backup = staging / ".previous"
     backup.mkdir()
+    quarantine = staging / ".quarantine"
+    payload_digests = {
+        target: package_digest(payload, ignore_pycache=True)
+        for target, payload in staged.items()
+    }
     created_parents: list[Path] = []
-    moved: list[Path] = []
-    published: list[Path] = []
     parent = dest
     while not parent.exists():
         created_parents.append(parent)
@@ -298,20 +327,108 @@ def _promote_packages(dest: Path, staged: dict[Path, Path], staging: Path) -> No
         for directory in reversed(created_parents):
             directory.mkdir()
         for target, payload in staged.items():
-            if target.exists():
-                target.rename(backup / target.name)
-                moved.append(target)
-            payload.rename(target)
-            published.append(target)
-    except Exception:
-        for target in reversed(published):
-            target.rename(staged[target])
-        for target in reversed(moved):
-            (backup / target.name).rename(target)
+            expected = (
+                None if expected_digests is None else expected_digests.get(target)
+            )
+            if expected_digests is not None and expected is not None:
+                backup_path = backup / target.name
+                try:
+                    rename_with_retry(target, backup_path)
+                except FileNotFoundError as err:
+                    raise PersonalError(
+                        f"{target}: destination disappeared concurrently before promotion"
+                    ) from err
+                if package_digest(backup_path, ignore_pycache=True) != expected:
+                    raise PersonalError(
+                        f"{target}: destination changed concurrently before promotion"
+                    )
+            elif expected_digests is not None:
+                if path_entry_exists(target):
+                    raise PersonalError(
+                        f"{target}: destination appeared concurrently before promotion"
+                    )
+            elif path_entry_exists(target):
+                rename_with_retry(target, backup / target.name)
+            rename_with_retry(payload, target)
+    except BaseException as exc:
+        restore_errors: list[str] = []
+        for target, payload in reversed(list(staged.items())):
+            try:
+                if path_entry_exists(target) and not path_entry_exists(payload):
+                    quarantine.mkdir(exist_ok=True)
+                    reverted = quarantine / target.name
+                    rename_with_retry(target, reverted)
+                    if (
+                        package_digest(reverted, ignore_pycache=True)
+                        != payload_digests[target]
+                    ):
+                        restore_errors.append(
+                            f"revert {target.name}: modified concurrently during promotion; preserved at {reverted}"
+                        )
+                    else:
+                        rename_with_retry(reverted, payload)
+            except BaseException as err:
+                restore_errors.append(f"revert {target.name}: {err}")
+            backup_path = backup / target.name
+            try:
+                if not path_entry_exists(backup_path):
+                    continue
+                if path_entry_exists(target):
+                    restore_errors.append(
+                        f"restore {target.name}: target path already exists"
+                    )
+                    continue
+                rename_with_retry(backup_path, target)
+            except BaseException as err:
+                restore_errors.append(f"restore {target.name}: {err}")
         for directory in created_parents:
-            if directory.is_dir():
+            try:
                 directory.rmdir()
+            except OSError:
+                pass
+            except BaseException as err:
+                exc.add_note(
+                    f"promotion recovery interrupted while removing empty parent directory "
+                    f"{directory}: {err}"
+                )
+        if restore_errors:
+            if recovery_state is not None:
+                recovery_state["incomplete"] = True
+            exc.add_note(
+                f"promotion recovery incomplete; preserved staging at {staging} "
+                f"({'; '.join(restore_errors)})"
+            )
         raise
+    if recovery_state is not None:
+        recovery_state["committed"] = True
+    cleanup_warnings: list[str] = []
+    if expected_digests is not None:
+        try:
+            for target in staged:
+                expected = expected_digests.get(target)
+                if expected is None:
+                    continue
+                backup_path = backup / target.name
+                try:
+                    if (
+                        path_entry_exists(backup_path)
+                        and package_digest(backup_path, ignore_pycache=True) != expected
+                    ):
+                        cleanup_warnings.append(
+                            f"{backup_path}: modified after promotion backup; preserved staging at {staging}"
+                        )
+                except (PersonalError, OSError) as err:
+                    cleanup_warnings.append(
+                        f"{backup_path}: unable to verify promotion backup before cleanup ({err}); "
+                        f"preserved staging at {staging}"
+                    )
+        except BaseException as exc:
+            exc.add_note(
+                f"promotion committed to {dest}, but post-promotion backup verification was "
+                f"interrupted; preserved staging at {staging}"
+            )
+            raise
+    return cleanup_warnings
 
 
 def _skill_config(manifest: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
@@ -440,11 +557,19 @@ def _init_skill(
         raise PersonalError(
             f"name collision: {skill_dir} already exists without a personal skill manifest"
         )
-    with tempfile.TemporaryDirectory(
-        prefix=".hoa-init-", dir=_staging_parent(dest)
-    ) as temporary:
-        staging = Path(temporary)
-        staged = _stage_packages(catalog, source_root, dest, closure, staging)
+    staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
+    recovery_state = {"incomplete": False}
+    cleanup_warnings: list[str] = []
+    try:
+        expected_digests: dict[Path, str | None] = {}
+        staged = _stage_packages(
+            catalog,
+            source_root,
+            dest,
+            closure,
+            staging,
+            expected_digests=expected_digests,
+        )
         blocks = _render_blocks(
             name,
             selected,
@@ -473,14 +598,65 @@ def _init_skill(
             blocks=_block_map(blocks),
         )
         staged[skill_dir] = payload
+        expected_digests[skill_dir] = None
         findings = check_skills_root(dest, staged=staged, personal={name})
         if findings:
             raise PersonalError("init validation failed: " + "; ".join(findings))
         save_manifest(payload, manifest)
-        _promote_packages(dest, staged, staging)
+        cleanup_warnings = _promote_packages(
+            dest,
+            staged,
+            staging,
+            expected_digests=expected_digests,
+            recovery_state=recovery_state,
+        )
+    except BaseException as exc:
+        if recovery_state.get("committed") or recovery_state["incomplete"]:
+            safe_to_cleanup = False
+        else:
+            try:
+                backup = staging / ".previous"
+                quarantine = staging / ".quarantine"
+                backup_nonempty = path_entry_exists(backup) and any(backup.iterdir())
+                quarantine_nonempty = path_entry_exists(quarantine) and any(
+                    quarantine.iterdir()
+                )
+                safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
+            except BaseException as err:
+                safe_to_cleanup = False
+                exc.add_note(
+                    f"operation aborted, unable to inspect temporary staging "
+                    f"at {staging} before cleanup: {err}; preserved staging"
+                )
+        if safe_to_cleanup:
+            try:
+                remove_tree_readonly_safe(staging)
+            except BaseException as err:
+                if not is_benign_cleanup_absence(err):
+                    exc.add_note(
+                        f"operation aborted cleanly, but failed to remove temporary staging "
+                        f"at {staging}: {format_exception_with_notes(err)}"
+                    )
+        raise
+    if not cleanup_warnings:
+        try:
+            remove_tree_readonly_safe(staging)
+        except OSError as err:
+            if not is_benign_cleanup_absence(err):
+                cleanup_warnings.append(
+                    f"{staging}: {format_exception_with_notes(err)}"
+                )
+        except BaseException as exc:
+            exc.add_note(
+                f"promotion committed to {dest}, but post-promotion staging cleanup "
+                f"at {staging} was interrupted"
+            )
+            raise
     report = _report(name, dest, created=True)
     report["source"] = str(source_root)
     report["capabilities_closure"] = closure
+    if cleanup_warnings:
+        report["cleanup_warnings"] = cleanup_warnings
     return report
 
 
@@ -716,7 +892,7 @@ def rollback_skill(
             raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
         manifest = load_manifest(skill_dir)
         outcome = rollback_snapshot(skill_dir, manifest, snapshot_id)
-    return {
+    report: dict[str, Any] = {
         "ok": True,
         "name": name,
         "skill_dir": str(skill_dir),
@@ -725,6 +901,9 @@ def rollback_skill(
         "snapshot_id": outcome["snapshot"]["id"],
         "reason": outcome["snapshot"].get("reason", ""),
     }
+    if outcome.get("cleanup_warnings"):
+        report["cleanup_warnings"] = outcome["cleanup_warnings"]
+    return report
 
 
 def _visible_files(skill_dir: Path) -> dict[str, bytes]:
@@ -810,6 +989,7 @@ def discover_skills(
     enabled_closure: list[str] = []
     if dest is not None:
         dest = Path(dest).absolute()
+        cleanup_warnings: list[str] = []
         if enable:
             _disjoint_target(
                 dest, source_root, *(skill.path for skill in catalog.values())
@@ -831,32 +1011,87 @@ def discover_skills(
                         f"cap for a model-visible skill is {VISIBLE_DESCRIPTION_MAX}"
                     )
             enabled_closure = _closure_names(catalog, enable)
-            with (
-                skill_writer_lock(dest, create=True),
-                tempfile.TemporaryDirectory(
-                    prefix=".hoa-discover-", dir=_staging_parent(dest)
-                ) as temporary,
-            ):
-                staging = Path(temporary)
-                staged = _stage_packages(
-                    catalog,
-                    source_root,
-                    dest,
-                    enabled_closure,
-                    staging,
-                    enable=set(enable),
+            with skill_writer_lock(dest, create=True):
+                staging = Path(
+                    tempfile.mkdtemp(prefix=".hoa-discover-", dir=_staging_parent(dest))
                 )
-                findings = check_skills_root(dest, staged=staged)
-                if findings:
-                    raise PersonalError(
-                        "discover validation failed: " + "; ".join(findings)
+                recovery_state = {"incomplete": False}
+                try:
+                    expected_digests: dict[Path, str | None] = {}
+                    staged = _stage_packages(
+                        catalog,
+                        source_root,
+                        dest,
+                        enabled_closure,
+                        staging,
+                        enable=set(enable),
+                        expected_digests=expected_digests,
                     )
-                _promote_packages(dest, staged, staging)
-                changed_paths = list(
-                    dict.fromkeys(name for name in enable if dest / name in staged)
-                )
+                    findings = check_skills_root(dest, staged=staged)
+                    if findings:
+                        raise PersonalError(
+                            "discover validation failed: " + "; ".join(findings)
+                        )
+                    changed_paths = list(
+                        dict.fromkeys(name for name in enable if dest / name in staged)
+                    )
+                    cleanup_warnings = _promote_packages(
+                        dest,
+                        staged,
+                        staging,
+                        expected_digests=expected_digests,
+                        recovery_state=recovery_state,
+                    )
+                except BaseException as exc:
+                    if recovery_state.get("committed") or recovery_state["incomplete"]:
+                        safe_to_cleanup = False
+                    else:
+                        try:
+                            backup = staging / ".previous"
+                            quarantine = staging / ".quarantine"
+                            backup_nonempty = path_entry_exists(backup) and any(
+                                backup.iterdir()
+                            )
+                            quarantine_nonempty = path_entry_exists(quarantine) and any(
+                                quarantine.iterdir()
+                            )
+                            safe_to_cleanup = not (
+                                backup_nonempty or quarantine_nonempty
+                            )
+                        except BaseException as err:
+                            safe_to_cleanup = False
+                            exc.add_note(
+                                f"operation aborted, unable to inspect temporary staging "
+                                f"at {staging} before cleanup: {err}; preserved staging"
+                            )
+                    if safe_to_cleanup:
+                        try:
+                            remove_tree_readonly_safe(staging)
+                        except BaseException as err:
+                            if not is_benign_cleanup_absence(err):
+                                exc.add_note(
+                                    f"operation aborted cleanly, but failed to remove temporary staging "
+                                    f"at {staging}: {format_exception_with_notes(err)}"
+                                )
+                    raise
+                if not cleanup_warnings:
+                    try:
+                        remove_tree_readonly_safe(staging)
+                    except OSError as err:
+                        if not is_benign_cleanup_absence(err):
+                            cleanup_warnings.append(
+                                f"{staging}: {format_exception_with_notes(err)}"
+                            )
+                    except BaseException as exc:
+                        exc.add_note(
+                            f"promotion committed to {dest}, but post-promotion staging cleanup "
+                            f"at {staging} was interrupted"
+                        )
+                        raise
         elif not dest.is_dir():
             raise PersonalError(f"{dest}: skills root does not exist")
+    else:
+        cleanup_warnings = []
 
     destination_report = (
         {
@@ -868,7 +1103,7 @@ def discover_skills(
         if dest is not None
         else None
     )
-    return {
+    report: dict[str, Any] = {
         "ok": True,
         "source": str(source_root),
         "available": [
@@ -885,6 +1120,9 @@ def discover_skills(
         "source_footprint": source_footprint,
         "source_hosts": source_hosts,
     }
+    if cleanup_warnings:
+        report["cleanup_warnings"] = cleanup_warnings
+    return report
 
 
 def route_skills(*, dest: Path, prompt: str, host: str = "claude") -> dict[str, Any]:
