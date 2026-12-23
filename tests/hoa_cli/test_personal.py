@@ -1795,16 +1795,30 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
     assert code == 1
     assert any("metadata.revision" in f for f in json.loads(out)["findings"])
 
-    # 4) Stripping the entire metadata block from a personal-referenced HOA capability still fails closed.
+    # 4) A Personal manifest requires valid metadata from its declared capability,
+    # even if the package's current provenance can no longer be established.
     stripped = re.sub(r"metadata:\n(?:  .*\n)+", "", alpha_orig)
     alpha_md.write_text(stripped, encoding="utf-8")
     code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
     assert code == 1
-    assert any("metadata must be a YAML mapping" in f for f in json.loads(out)["findings"])
+    stripped_report = json.loads(out)
+    assert any(
+        "metadata must be a YAML mapping" in f for f in stripped_report["findings"]
+    )
+    assert (
+        next(
+            item["provenance"]
+            for item in stripped_report["skills"]
+            if item["name"] == "alpha-cap"
+        )
+        == "unknown"
+    )
     alpha_md.write_text(alpha_orig, encoding="utf-8")
 
     # 5) Rollback fails closed when an unreadable file prevents scanning sibling references.
-    _personal_json(host, "update", "--apply", "--add-capability", "beta-cap", "--source", source)
+    _personal_json(
+        host, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+    )
     bad_ref = third_party / "references" / "bad.md"
     bad_ref.parent.mkdir(parents=True)
     bad_ref.write_bytes(b"\xff\xfe")
@@ -1814,7 +1828,9 @@ def test_personal_operations_coexist_with_third_party_skills(tmp_path: Path) -> 
     assert _personal_json(host, "rollback")["ok"] is True
 
 
-def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Path) -> None:
+def test_third_party_metadata_cycles_and_non_missing_edge_findings(
+    tmp_path: Path,
+) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
     _write_skill(source / "skills", "engineering", "beta-cap")
 
@@ -1840,18 +1856,51 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Pat
     assert code == 0, (out, err)
     assert json.loads(out)["findings"] == []
 
-    # 2) Corrupted HOA-managed skills MUST still fail closed (never silently downgraded to third-party):
-    # 2a) Known HOA catalog skill (`define-goal`) with stripped metadata still fails closed.
-    corrupt_catalog = host / "define-goal"
-    corrupt_catalog.mkdir(parents=True)
-    (corrupt_catalog / "SKILL.md").write_text(
-        '---\nname: define-goal\ndescription: "Corrupted catalog skill."\n---\n\n# define-goal\n',
+    # 2a) A third-party occupant of a catalog name is not owned by HOA. Graph
+    # reachability can make its dependencies mandatory without changing that.
+    namesake = host / "define-goal"
+    namesake.mkdir(parents=True)
+    (namesake / "SKILL.md").write_text(
+        '---\nname: define-goal\ndescription: "A third-party namesake."\n---\n\n'
+        "See ../missing-helper/SKILL.md for optional upstream context.\n",
         encoding="utf-8",
     )
+    code, out, err = _run_cli("personal", "check", "--dest", host, "--json")
+    report = json.loads(out)
+    assert code == 0 and not report["findings"], (out, err)
+    assert (
+        next(
+            item["provenance"]
+            for item in report["skills"]
+            if item["name"] == "define-goal"
+        )
+        == "unknown"
+    )
+
+    catalog_anchor = _write_skill(
+        host, "", "owned-anchor", body_extra="Read ../define-goal/SKILL.md"
+    )
     code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
-    assert code == 1
-    assert any("metadata must be a YAML mapping" in f for f in json.loads(out)["findings"])
-    shutil.rmtree(corrupt_catalog)
+    report = json.loads(out)
+    assert code == 1, out
+    assert any(
+        "missing sibling dependency:" in f and "missing-helper" in f
+        for f in report["findings"]
+    )
+    assert not any(
+        ": metadata " in finding or ": missing metadata." in finding
+        for finding in report["findings"]
+    ), report["findings"]
+    assert (
+        next(
+            item["provenance"]
+            for item in report["skills"]
+            if item["name"] == "define-goal"
+        )
+        == "unknown"
+    )
+    shutil.rmtree(catalog_anchor)
+    shutil.rmtree(namesake)
 
     # 2b) Standalone HOA-signature skill with corrupted revision still fails closed.
     bad_rev = host / "hoa-standalone"
@@ -1870,7 +1919,16 @@ def test_third_party_metadata_cycles_and_non_missing_edge_findings(tmp_path: Pat
     )
     code, out, _ = _run_cli("personal", "check", "--dest", host, "--json")
     assert code == 1
-    assert any("metadata.revision" in f for f in json.loads(out)["findings"])
+    report = json.loads(out)
+    assert any("metadata.revision" in f for f in report["findings"])
+    assert (
+        next(
+            item["provenance"]
+            for item in report["skills"]
+            if item["name"] == "hoa-standalone"
+        )
+        == "legacy-metadata"
+    )
     # Deleting revision entirely from a standalone HOA skill must still fail closed.
     (bad_rev / "SKILL.md").write_text(
         "---\n"
@@ -2843,16 +2901,106 @@ def test_nested_projected_edit_applies_hoa_validation_to_its_skill(tmp_path):
         encoding="utf-8",
     )
     assert P.check_skills_root(host) == []
-    findings = P.check_skills_root(
+    inspection = P.inspect_root(
         host,
         overrides={
-            external / "agents" / "openai.yaml": "policy:\n  allow_implicit_invocation: false\n"
+            external
+            / "agents"
+            / "openai.yaml": "policy:\n  allow_implicit_invocation: false\n"
         },
     )
     assert any(
         "external-helper" in finding and "metadata must be a YAML mapping" in finding
-        for finding in findings
+        for finding in inspection["findings"]
     )
+    assert (
+        next(
+            item["provenance"]
+            for item in inspection["skills"]
+            if item["name"] == external.name
+        )
+        == "unknown"
+    )
+
+
+def test_catalog_provenance_requires_a_catalog_selection_or_canonical_source(tmp_path):
+    catalog = P.inspect_root(ROOT / "skills" / "gdd")
+    assert (
+        next(
+            item["provenance"]
+            for item in catalog["skills"]
+            if item["name"] == "define-goal"
+        )
+        == "catalog"
+    )
+    source, host = _init_host(tmp_path, "alpha-cap")
+    beta = _write_skill(source / "skills", "engineering", "beta-cap")
+    target = host / "beta-cap"
+    staged = {target: beta}
+    for selected, expected in (((), "legacy-metadata"), (staged, "catalog")):
+        candidate = P.inspect_root(host, staged=staged, catalog_packages=selected)
+        assert candidate["findings"] == []
+        assert (
+            next(
+                item["provenance"]
+                for item in candidate["skills"]
+                if item["name"] == target.name
+            )
+            == expected
+        )
+
+
+def test_invalid_manifest_is_reported_but_does_not_attest_a_skill_or_its_dependencies(
+    tmp_path,
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    for name in ("invalid-entry", "external-helper"):
+        directory = host / name
+        directory.mkdir()
+        (directory / "SKILL.md").write_text(
+            f'---\nname: {name}\ndescription: "An independent package."\n---\n',
+            encoding="utf-8",
+        )
+    manifest = host / "invalid-entry" / skillfile.MANIFEST_NAME
+    manifest.write_text(
+        json.dumps({"schema_version": "unknown", "base_refs": ["external-helper"]}),
+        encoding="utf-8",
+    )
+    rc, out, err = _run_cli("personal", "check", "--dest", host, "--json")
+    report = json.loads(out)
+    assert rc == 1 and len(report["findings"]) == 1, (out, err)
+    assert (
+        str(manifest) in report["findings"][0]
+        and "schema_version" in report["findings"][0]
+    )
+    provenance = {item["name"]: item["provenance"] for item in report["skills"]}
+    assert provenance["my-flow"] == "personal-manifest"
+    assert provenance["invalid-entry"] == provenance["external-helper"] == "unknown"
+
+
+def test_linked_destination_is_reported_consistently_by_preview_and_write(tmp_path):
+    source, host = _init_host(tmp_path, "alpha-cap")
+    _write_skill(source / "skills", "engineering", "beta-cap")
+    alias = tmp_path / "linked-root"
+    if not _make_dir_link(host, alias):
+        pytest.skip("directory links are unavailable on this host")
+    try:
+        update = ("--source", source, "--add-capability", "beta-cap")
+        before = _tree_hash(host)
+        preview = _personal_json(alias, "update", "--preview", *update)
+        assert _tree_hash(host) == before
+        applied = _personal_json(alias, "update", "--apply", *update)
+        assert preview["skills_dir"] == applied["skills_dir"] == str(host.resolve())
+        assert applied["status"] == "committed"
+        proposal = P.plan_proposal(
+            json.loads(FIXTURE.read_bytes()), dest=alias, name="my-flow"
+        )
+        assert proposal["skill_dir"] == host.resolve() / "my-flow"
+        assert P.discover_skills(dest=alias, source=source)["dest"]["path"] == str(
+            host.resolve()
+        )
+    finally:
+        _remove_dir_link(alias)
 
 
 @pytest.mark.parametrize(
@@ -3275,9 +3423,7 @@ def test_post_commit_failures_keep_the_published_manifest(tmp_path, monkeypatch,
     rc, out, err = _personal(host, "rollback", "--snapshot", first.name, "--json")
     result = json.loads(out)
     assert rc == (0 if fault == "backup-denied" else 130), (out, err)
-    assert result["status"] == (
-        "committed" if fault == "exit-apply" else "committed-with-cleanup-failure"
-    )
+    assert result["status"] == "committed-with-cleanup-failure"
     manifest = json.loads(_manifest(host).read_bytes())
     assert (
         manifest["snapshots"] == []
@@ -3293,6 +3439,9 @@ def test_post_commit_failures_keep_the_published_manifest(tmp_path, monkeypatch,
     if fault != "snapshot-cleanup":
         (staging,) = host.glob(".hoa-rollback-*")
         assert (staging / "beta-cap" / "SKILL.md").is_file()
+        if fault == "exit-apply":
+            assert Path(result["recovery_path"]) == staging
+            assert "cleanup" in " ".join(result["cleanup_warnings"])
 
 
 def test_rollback_does_not_change_permissions_through_an_external_hardlink(tmp_path):

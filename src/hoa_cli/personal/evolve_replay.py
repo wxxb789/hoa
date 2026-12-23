@@ -19,7 +19,6 @@ from .skill_tree import _SkillsTree
 from .skillfile import (
     MANIFEST_NAME,
     PersonalError,
-    load_manifest,
     section_body,
     split_frontmatter,
 )
@@ -142,19 +141,12 @@ def paired_replay(
 
 
 def routing_check_findings(
-    tree: _SkillsTree, record: SkillRecord, manifest: dict[str, Any] | None
+    tree: _SkillsTree, record: SkillRecord, manifest: dict[str, Any]
 ) -> list[str]:
     """Enforce promoted replay cases during normal personal composition checks."""
     from .proposal import _validate_examples
 
     path = tree.payload(record.dir / MANIFEST_NAME)
-    if manifest is None:
-        if not path.is_file():
-            return []
-        try:
-            manifest = load_manifest(path.parent)
-        except PersonalError as error:
-            return [str(error)]
     active = manifest.get("active_proposals", [])
     receipts = manifest.get("proposal_adoptions", [])
     if not isinstance(receipts, list) or not isinstance(active, list):

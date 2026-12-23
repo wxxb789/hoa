@@ -563,7 +563,7 @@ def plan_proposal(
     adopt_user_blocks: bool = False,
 ) -> dict[str, Any]:
     plan, _ = _plan_proposal(
-        validate_proposal_record(record), dest, name, adopt_user_blocks
+        validate_proposal_record(record), Path(dest).resolve(), name, adopt_user_blocks
     )
     return plan
 

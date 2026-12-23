@@ -455,12 +455,13 @@ def _init_skill(
         preferences=preference_list,
         blocks=_block_map(blocks),
     )
+    catalog_packages = tuple(staged)
+    save_manifest(payload, manifest)
     staged[skill_dir] = payload
     expected_digests[skill_dir] = None
-    findings = check_skills_root(dest, staged=staged, personal={name})
+    findings = check_skills_root(dest, staged=staged, catalog_packages=catalog_packages)
     if findings:
         raise PersonalError("init validation failed: " + "; ".join(findings))
-    save_manifest(payload, manifest)
     operation.publish(staged, expected_digests)
 
     def report() -> dict[str, Any]:
@@ -630,7 +631,9 @@ def _update_skill(
         data["metadata"]["summary"] = summary
         data["metadata"]["summary_zh"] = summary
         new_text = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n{body}"
-    findings = check_skills_root(dest, overrides={skill_md: new_text}, staged=staged)
+    findings = check_skills_root(
+        dest, overrides={skill_md: new_text}, staged=staged, catalog_packages=staged
+    )
     if findings:
         raise PersonalError("update validation failed: " + "; ".join(findings))
     relative = f"{name}/SKILL.md"
@@ -798,7 +801,7 @@ def discover_skills(
     source_footprint = visible_footprint(source_root)
     source_hosts = footprints(source_root, catalog_layout=True)
     if dest is not None:
-        dest = Path(dest).absolute()
+        dest = Path(dest)
     enabled_closure = []
 
     def report(dest: Path | None, changed_paths: list[str]) -> dict[str, Any]:
@@ -832,8 +835,10 @@ def discover_skills(
         return report
 
     if not enable:
-        if dest is not None and not dest.is_dir():
-            raise PersonalError(f"{dest}: skills root does not exist")
+        if dest is not None:
+            dest = dest.resolve()
+            if not dest.is_dir():
+                raise PersonalError(f"{dest}: skills root does not exist")
         return report(dest, [])
 
     assert dest is not None  # Required for --enable above.
@@ -868,7 +873,7 @@ def discover_skills(
             enable=set(enable),
             expected_digests=expected_digests,
         )
-        findings = check_skills_root(dest, staged=staged)
+        findings = check_skills_root(dest, staged=staged, catalog_packages=staged)
         if findings:
             raise PersonalError("discover validation failed: " + "; ".join(findings))
         changed_paths = list(

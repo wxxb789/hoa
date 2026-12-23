@@ -380,8 +380,17 @@ def load_manifest(skill_dir: Path) -> dict[str, Any]:
     if not path.is_file():
         raise PersonalError(f"{path}: missing personal skill manifest")
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise PersonalError(f"{path}: unreadable manifest ({error})") from error
+    return parse_manifest(raw, skill_dir)
+
+
+def parse_manifest(raw: str, skill_dir: Path) -> dict[str, Any]:
+    path = manifest_path(skill_dir)
+    try:
+        manifest = json.loads(raw)
+    except json.JSONDecodeError as error:
         raise PersonalError(f"{path}: unreadable manifest ({error})") from error
     if not isinstance(manifest, dict):
         raise PersonalError(f"{path}: manifest must be a JSON object")

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +20,7 @@ from .skillfile import (
     PersonalError,
     is_snapshot_path,
     normalize_newlines,
+    parse_manifest,
     read_openai_policy,
     read_text_file,
     section_body,
@@ -84,74 +84,22 @@ def _is_hidden(frontmatter: dict[str, Any]) -> bool:
     return frontmatter.get(HIDDEN_KEY) is True
 
 
-def _is_hoa_managed(
-    record: SkillRecord,
-    tree: _SkillsTree,
-    *,
-    personal: set[str] | None = None,
-    referenced_by_personal: set[str] | None = None,
-    known_catalog: frozenset[str] = frozenset(),
-    targeted_dirs: set[Path] | None = None,
-    manifest_overrides: dict[Path, dict[str, Any]] | None = None,
-) -> bool:
-    """Return True when a skill belongs to HOA or is actively targeted by a mutation."""
-    if personal and record.dir.name in personal:
-        return True
-    if referenced_by_personal and record.dir.name in referenced_by_personal:
-        return True
-    if known_catalog and record.dir.name in known_catalog:
-        return True
-    if tree.is_file(record.dir / MANIFEST_NAME):
-        return True
-    abs_dir = _absolute(record.dir)
-    if manifest_overrides and abs_dir in manifest_overrides:
-        return True
-    if targeted_dirs and abs_dir in targeted_dirs:
-        return True
-    metadata = record.frontmatter.get("metadata")
-    return _has_hoa_metadata_signature(metadata)
-
-
 CATALOG_CATEGORIES = frozenset(
     {"engineering", "gdd", "productivity", "research-writing", "skill-authoring"}
 )
 
 
 @lru_cache(maxsize=1)
-def _installed_hoa_catalog_names() -> frozenset[str]:
-    """Return canonical HOA skill names from exact catalog directory layouts only."""
-    names: set[str] = set()
-    repo_skills = Path(__file__).resolve().parents[3] / "skills"
-    if repo_skills.is_dir():
-        # Repo catalog layout: skills/<category>/<skill>/SKILL.md (exact known categories).
-        for category in sorted(repo_skills.iterdir()):
-            if (
-                category.name not in CATALOG_CATEGORIES
-                or not category.is_dir()
-                or category.is_symlink()
-                or category.is_junction()
-            ):
-                continue
-            for skill_dir in sorted(category.iterdir()):
-                if (
-                    skill_dir.is_dir()
-                    and not skill_dir.is_symlink()
-                    and not skill_dir.is_junction()
-                    and (skill_dir / "SKILL.md").is_file()
-                ):
-                    names.add(skill_dir.name)
-    packaged_skills = Path(__file__).resolve().parents[1] / "data" / "personal_skills"
-    if packaged_skills.is_dir():
-        # Packaged starter layout: data/personal_skills/<skill>/SKILL.md (exact depth 1).
-        for skill_dir in sorted(packaged_skills.iterdir()):
-            if (
-                skill_dir.is_dir()
-                and not skill_dir.is_symlink()
-                and not skill_dir.is_junction()
-                and (skill_dir / "SKILL.md").is_file()
-            ):
-                names.add(skill_dir.name)
-    return frozenset(names)
+def _catalog_roots() -> tuple[Path, Path]:
+    module = Path(__file__).resolve()
+    return module.parents[3] / "skills", module.parents[1] / "data" / "personal-skills"
+
+
+def _is_catalog_source(directory: Path) -> bool:
+    repo, packaged = _catalog_roots()
+    if directory.parent.parent == repo and directory.parent.name in CATALOG_CATEGORIES:
+        return directory.resolve() == directory
+    return directory.parent == packaged and directory.resolve() == directory
 
 
 def _vocab_subset(value: object, vocab: frozenset[str]) -> bool:
@@ -311,9 +259,7 @@ def _visibility_findings(record: SkillRecord) -> list[str]:
     return findings
 
 
-def _frontmatter_findings(
-    record: SkillRecord, *, hoa_managed: bool = True
-) -> list[str]:
+def _frontmatter_findings(record: SkillRecord, *, strict_metadata: bool) -> list[str]:
     skill_md, frontmatter = record.skill_md, record.frontmatter
     findings: list[str] = []
     name = frontmatter.get("name")
@@ -339,7 +285,7 @@ def _frontmatter_findings(
     description = frontmatter.get("description")
     if not isinstance(description, str) or not description.strip():
         findings.append(f"{skill_md}: description must be a non-empty string")
-    elif hoa_managed:
+    elif strict_metadata:
         cap = (
             HIDDEN_DESCRIPTION_MAX
             if frontmatter.get(HIDDEN_KEY) is True
@@ -351,7 +297,7 @@ def _frontmatter_findings(
                 f"{skill_md}: description is {len(description)} characters; "
                 f"cap for a {kind} skill is {cap}"
             )
-    if hoa_managed:
+    if strict_metadata:
         findings.extend(_metadata_findings(skill_md, frontmatter))
     findings.extend(_visibility_findings(record))
     return findings
@@ -725,12 +671,12 @@ def inspect_root(
     *,
     overrides: dict[Path, str] | None = None,
     staged: dict[Path, Path] | None = None,
-    personal: set[str] | None = None,
+    catalog_packages: Collection[Path] = (),
     restored: dict[Path, bytes | None] | None = None,
     removed: set[Path] | None = None,
     manifest_overrides: dict[Path, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Inspect the live tree or project rollback bytes and package removals in memory."""
+    """Inspect live or projected packages; catalog_packages attests catalog selections."""
     root = Path(root)
     tree = _SkillsTree(
         root, staged=staged, overrides=overrides, restored=restored, removed=removed
@@ -774,90 +720,67 @@ def inspect_root(
     manifests = {
         _absolute(path): data for path, data in (manifest_overrides or {}).items()
     }
-    referenced_by_personal: set[str] = set()
-    known_hoa_catalog_names = _installed_hoa_catalog_names()
+    declared_capabilities: set[str] = set()
+    catalog_dirs = {_absolute(path) for path in catalog_packages}
+    provenance: dict[Path, str] = {}
     for record in records:
         abs_dir = _absolute(record.dir)
         manifest_data = manifests.get(abs_dir)
-        if manifest_data is None and tree.is_file(record.dir / MANIFEST_NAME):
+        manifest_path = record.dir / MANIFEST_NAME
+        if manifest_data is None and tree.is_file(manifest_path):
             try:
-                manifest_data = json.loads(tree.read_text(record.dir / MANIFEST_NAME))
-            except (PersonalError, ValueError):
-                manifest_data = None
-        if isinstance(manifest_data, dict):
-            base_refs = manifest_data.get("base_refs")
-            if isinstance(base_refs, list):
-                referenced_by_personal.update(
-                    item for item in base_refs if isinstance(item, str)
+                manifest_data = parse_manifest(
+                    tree.read_text(manifest_path), record.dir
                 )
-            snapshots = manifest_data.get("snapshots")
-            if isinstance(snapshots, list):
-                for snap in snapshots:
-                    if not isinstance(snap, dict):
-                        continue
-                    siblings = snap.get("siblings")
-                    if isinstance(siblings, dict):
-                        referenced_by_personal.update(
-                            k for k in siblings if isinstance(k, str)
-                        )
-                    state = snap.get("state")
-                    if isinstance(state, dict) and isinstance(
-                        state.get("base_refs"), list
-                    ):
-                        referenced_by_personal.update(
-                            item for item in state["base_refs"] if isinstance(item, str)
-                        )
-    abs_root = _absolute(root)
-    targeted_dirs: set[Path] = set()
-    if staged:
-        targeted_dirs.update(_absolute(path) for path in staged)
+            except PersonalError as error:
+                findings.append(str(error))
+        if manifest_data is not None:
+            provenance[record.dir] = "personal-manifest"
+            entries.add(abs_dir)
+            declared_capabilities.update(_declared_capabilities(manifest_data))
+            findings.extend(routing_check_findings(tree, record, manifest_data))
+        elif abs_dir in catalog_dirs or _is_catalog_source(abs_dir):
+            provenance[record.dir] = "catalog"
+        elif _has_hoa_metadata_signature(record.frontmatter.get("metadata")):
+            provenance[record.dir] = "legacy-metadata"
+        else:
+            provenance[record.dir] = "unknown"
+
+    # Validation scope does not confer ownership: even an unknown package must
+    # satisfy the contract when targeted or named by a Personal receipt.
+    abs_root = tree.absolute_root
+    targeted_dirs = set(tree.staged) | manifests.keys()
     for mapping in (overrides, restored):
         if not mapping:
             continue
         for path in mapping:
             abs_path = _absolute(path)
-            if abs_path.is_relative_to(abs_root):
-                rel_parts = abs_path.relative_to(abs_root).parts
-                if rel_parts:
-                    targeted_dirs.add(abs_root / rel_parts[0])
-    managed_dirs = {
-        _absolute(record.dir)
-        for record in records
-        if _is_hoa_managed(
-            record,
-            tree,
-            personal=personal,
-            referenced_by_personal=referenced_by_personal,
-            targeted_dirs=targeted_dirs,
-            manifest_overrides=manifests,
-            known_catalog=known_hoa_catalog_names,
-        )
-    }
+            if abs_path.is_relative_to(abs_root) and abs_path != abs_root:
+                targeted_dirs.add(abs_root / abs_path.relative_to(abs_root).parts[0])
+
+    graph_roots: set[str] = set()
     scan_errors: list[str] = []
     deferred_by_skill: dict[str, list[str]] = {}
     for record in records:
-        hoa_managed = _absolute(record.dir) in managed_dirs
-        findings.extend(_frontmatter_findings(record, hoa_managed=hoa_managed))
-        if (personal and record.dir.name in personal) or tree.is_file(
-            record.dir / MANIFEST_NAME
-        ):
-            entries.add(_absolute(record.dir))
-            findings.extend(
-                routing_check_findings(
-                    tree, record, manifests.get(_absolute(record.dir))
-                )
-            )
+        strict_metadata = (
+            provenance[record.dir] != "unknown"
+            or _absolute(record.dir) in targeted_dirs
+            or record.dir.name in declared_capabilities
+        )
+        findings.extend(_frontmatter_findings(record, strict_metadata=strict_metadata))
+        if strict_metadata:
+            graph_roots.add(record.name)
         try:
             skill_edges, edge_findings = _reference_edges(record, tree)
         except PersonalError as error:
             scan_errors.append(str(error))
             deferred_by_skill.setdefault(record.name, []).append(str(error))
-            if hoa_managed:
+            if strict_metadata:
                 findings.append(str(error))
             continue
         edges.extend(skill_edges)
         edges_by_skill.setdefault(record.name, []).extend(skill_edges)
-        if hoa_managed:
+        if strict_metadata:
             findings.extend(edge_findings)
         else:
             non_missing = [
@@ -870,14 +793,9 @@ def inspect_root(
                 deferred_by_skill.setdefault(record.name, []).extend(edge_findings)
     if entries:
         findings.extend(_one_level_findings(edges, entries))
-    managed_names = {
-        record.name for record in records if _absolute(record.dir) in managed_dirs
-    }
-    # Compute full HOA-reachable closure once so both deferred third-party edge
-    # checks and SCC cycle detection enforce fail-closed checks on any third-party
-    # skill reachable from an HOA-managed skill while ignoring unrelated third-party graphs.
-    reachable: set[str] = set(managed_names)
-    frontier = list(managed_names)
+    # Reachability applies graph checks, not HOA metadata or provenance, to dependencies.
+    reachable = set(graph_roots)
+    frontier = list(graph_roots)
     while frontier:
         current_name = frontier.pop()
         for edge in edges_by_skill.get(current_name, ()):
@@ -891,7 +809,7 @@ def inspect_root(
         _cycle_findings(
             edges_by_skill,
             skill_md_by_name,
-            managed_names=managed_names,
+            managed_names=graph_roots,
             reachable_names=reachable,
         )
     )
@@ -905,6 +823,7 @@ def inspect_root(
                 "hidden": record.hidden,
                 "codex_allow_implicit": record.codex_allow_implicit,
                 "description_chars": len(record.description),
+                "provenance": provenance[record.dir],
             }
             for record in records
         ],
@@ -925,12 +844,31 @@ def inspect_root(
     }
 
 
+def _declared_capabilities(manifest: dict[str, Any]) -> Iterator[str]:
+    base_refs = manifest.get("base_refs")
+    if isinstance(base_refs, list):
+        yield from (name for name in base_refs if isinstance(name, str))
+    snapshots = manifest.get("snapshots")
+    if isinstance(snapshots, list):
+        for snapshot in snapshots:
+            if not isinstance(snapshot, dict):
+                continue
+            siblings = snapshot.get("siblings")
+            if isinstance(siblings, dict):
+                yield from (name for name in siblings if isinstance(name, str))
+            state = snapshot.get("state")
+            if isinstance(state, dict) and isinstance(state.get("base_refs"), list):
+                yield from (
+                    name for name in state["base_refs"] if isinstance(name, str)
+                )
+
+
 def check_skills_root(
     root: Path,
     *,
     overrides: dict[Path, str] | None = None,
     staged: dict[Path, Path] | None = None,
-    personal: set[str] | None = None,
+    catalog_packages: Collection[Path] = (),
     restored: dict[Path, bytes | None] | None = None,
     removed: set[Path] | None = None,
     manifest_overrides: dict[Path, dict[str, Any]] | None = None,
@@ -940,7 +878,7 @@ def check_skills_root(
             root,
             overrides=overrides,
             staged=staged,
-            personal=personal,
+            catalog_packages=catalog_packages,
             restored=restored,
             removed=removed,
             manifest_overrides=manifest_overrides,
