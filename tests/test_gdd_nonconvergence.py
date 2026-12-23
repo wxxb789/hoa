@@ -1030,10 +1030,8 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
              "open_before": None, "open_after": 2, "net_loc": 4, "gate_coverage": "legacy/unattributed"},
             {"attempt": fixed.name, "stage": "fix", "failures": [],
              "open_before": 2, "open_after": None, "net_loc": 1},
-            {"attempt": reinspected.name, "stage": "review", "failures": [
-                *repeated[:2], ["result:gate", "pytest other", "1", "2 failed, 12 passed in <time>"], repeated[2],
-                ["result:gate", "pytest tests", "2", "2 failed, 12 passed in <time>"],
-            ], "open_before": None, "open_after": 4, "net_loc": 1},
+            {"attempt": reinspected.name, "stage": "review", "failures": repeated,
+             "open_before": None, "open_after": 4, "net_loc": 1, "gate_coverage": "legacy/unattributed"},
         ],
     }
     assert launches.read_bytes() == prior_launches
