@@ -106,6 +106,7 @@ def test_check_skill_links_rejects_broken_intra_skill_markdown_links(tmp_path: P
         "- [good encoded](references/valid%20doc.md#section)\n"
         "- [broken](references/does-not-exist.md)\n"
         "- [broken upper](references/missing.MD)\n"
+        "- [Document identifier](urn:example:manual.md)\n"
         "- `[code-example](references/ignored-in-code.md)`\n",
         encoding="utf-8",
     )
@@ -117,3 +118,5 @@ def test_check_skill_links_rejects_broken_intra_skill_markdown_links(tmp_path: P
     assert "missing-upper.MD" in joined
     assert "valid" not in joined
     assert "ignored-in-code.md" not in joined
+    assert "urn:example" not in joined
+    assert "manual.md" not in joined

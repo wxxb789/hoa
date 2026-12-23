@@ -336,12 +336,12 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
                 base_line = (tok.map[0] + 1) if tok.map else 1
                 _walk_links(tok.children, base_line, tok.content or "", links)
         for number, href in links:
-            target_str = unquote(href.split("#", 1)[0].split("?", 1)[0].strip())
+            raw_target = href.split("#", 1)[0].split("?", 1)[0].strip()
+            if raw_target.startswith("/") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw_target):
+                continue
+            target_str = unquote(raw_target)
             if (
-                not target_str
-                or "://" in target_str
-                or target_str.startswith(("mailto:", "/"))
-                or not target_str.lower().endswith(".md")
+                not target_str.lower().endswith(".md")
                 or PLACEHOLDER.search(target_str)
             ):
                 continue

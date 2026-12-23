@@ -61,22 +61,23 @@ MAX_ACTIVE_CYCLE_SECONDS = 24 * 3600.0
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
-def _cycle_timing_enabled(flag=False, *, repo_root=None):
-    if flag:
-        return True
-    # Only inspect repo-level config when the caller explicitly targeted a repository;
-    # passing False prevents `show --goal ...` without `--repo` from inheriting an unrelated cwd repo.
-    resolved = skill_config.resolve(
-        "gdd",
-        "GDD_CYCLE_TIMING",
-        flag=None,
-        default="",
-        repo_root=repo_root if repo_root else False,
-        allow_repo=False,
-    )
-    if isinstance(resolved, bool):
-        return resolved
-    return str(resolved or "").strip().lower() in _TRUTHY
+def _show_settings(args, path):
+    # Both settings are operator-only. Validate repo config only for an explicit target.
+    if args.repo and path and (repo_cfg := skill_config.repo_skills_config_path(path)):
+        section = skill_config.read_skills_config(repo_cfg).get("gdd", {})
+        skill_config._validate_repo_section(section, "gdd", repo_cfg)
+
+    timing = args.cycle_timing or os.environ.get("GDD_CYCLE_TIMING")
+    branch = (args.base_branch or os.environ.get("GDD_BASE_BRANCH")) if path else None
+    if (not timing or (path and not branch)) and (
+        user_cfg := skill_config.find_stem_file(skill_config.hoa_config_dir(), skill_config.SKILLS_STEM)
+    ):
+        section = skill_config.read_skills_config(user_cfg, allow_structured_tables=True).get("gdd", {})
+        if not timing:
+            _, timing = skill_config.lookup_section_key(section, "gdd", "GDD_CYCLE_TIMING", path=user_cfg)
+        if path and not branch:
+            _, branch = skill_config.lookup_section_key(section, "gdd", "GDD_BASE_BRANCH", path=user_cfg)
+    return timing is True or (timing or "").strip().lower() in _TRUTHY, branch
 
 
 def _parse_iso(ts):
@@ -123,20 +124,13 @@ def summarize_cycle_timing(rows, *, now=None):
     if not moments:
         return 0.0, 0.0, 0.0
     start = min(moments)
-    latest_recorded = max(moments)
     if finished:
-        done_moments = [
-            m
-            for row in timing_rows
-            if row.get("stage") in TERMINAL_CYCLE_STAGES
-            and (m := _parse_iso(row.get("ts", ""))) is not None
-        ]
-        end = max(done_moments) if done_moments else latest_recorded
+        end = _parse_iso(delivery_rows[last_done_idx].get("ts", "")) or max(moments)
     else:
         current = now if now is not None else datetime.now(start.tzinfo)
         if current.tzinfo is None:
             current = current.astimezone()
-        end = max(latest_recorded, current)
+        end = max(max(moments), current)
     wall_seconds = max(0.0, (end - start).total_seconds())
     external_wait = 0.0
     for row in timing_rows:
@@ -334,11 +328,8 @@ def attributable_lineage(run_dir, goal):
     return lineage.get("goal") == goal and lineage.get("stage") in AGENT_STAGES
 
 
-def resolve_base_ref(path, explicit=None):
-    """Resolve remote base ref: explicit flag -> GDD_BASE_BRANCH -> config -> origin/HEAD -> origin/main."""
-    branch = skill_config.resolve(
-        "gdd", "GDD_BASE_BRANCH", flag=explicit, default=None, repo_root=path, allow_repo=False
-    )
+def resolve_base_ref(path, branch):
+    """Use the configured branch, else fall back to origin/HEAD or origin/main."""
     if branch:
         return f"origin/{branch.strip()}"
     ok, out, _ = run(["git", "-C", path, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
@@ -361,16 +352,8 @@ def ledger_run_names(rows):
     return names
 
 
-def live_facts(repo, goal, run_root, path_hint=None, base_branch=None, ledger_runs=None):
+def live_facts(path, reason, goal, run_root, base_branch, ledger_runs):
     facts = []
-    path = None
-    reason = None
-    if path_hint:
-        candidate = os.path.expanduser(path_hint)
-        if os.path.isdir(candidate):
-            path = os.path.realpath(candidate)
-    if path is None:
-        path, reason = resolve_repo_path(repo)
     if path is None:
         for key in (
             "branch",
@@ -470,7 +453,7 @@ def live_facts(repo, goal, run_root, path_hint=None, base_branch=None, ledger_ru
                 continue
             if resolved_path(state.get("cwd")) != path:
                 continue
-            if not attributable_lineage(run_dir, goal) and name not in (ledger_runs or set()):
+            if not attributable_lineage(run_dir, goal) and name not in ledger_runs:
                 continue
             started = aware_start(state.get("started"))
             if started is None:
@@ -540,8 +523,9 @@ def cmd_show(args):
 
     lines.append("")
     lines.append("LIVE")
-    resolved_repo_dir = resolve_repo_path(args.repo)[0] if args.repo else None
-    if _cycle_timing_enabled(getattr(args, "cycle_timing", False), repo_root=resolved_repo_dir) and repo:
+    path, reason = resolve_repo_path(args.repo or repo) if repo else (None, None)
+    cycle_timing, base_branch = _show_settings(args, path)
+    if cycle_timing and repo:
         repo_rows = [row for row in matching if row["repo"] == repo]
         if repo_rows:
             wall_s, ext_s, active_s = summarize_cycle_timing(repo_rows)
@@ -554,12 +538,12 @@ def cmd_show(args):
     if repo:
         lines.extend(
             live_facts(
-                repo,
+                path,
+                reason,
                 args.goal,
                 args.run_root,
-                args.repo,
-                getattr(args, "base_branch", None),
-                ledger_runs=ledger_run_names(matching),
+                base_branch,
+                ledger_run_names(matching),
             )
         )
     else:

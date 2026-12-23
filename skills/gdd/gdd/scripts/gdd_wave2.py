@@ -524,7 +524,9 @@ def apply_stage_role_overrides(
     return effective, False
 
 
-def print_status_plan(plan: dict, plan_path: str, state_path: str, repo_name: str, goal: str, stages: list[str]) -> None:
+def print_status_plan(
+    plan: dict, plan_path: str, state_path: str, repo_name: str, goal: str, stages: list[str], *, runs_dir: str
+) -> None:
     """Render the RUN PLAN section of `gdd.py status`."""
     from gdd_plan import AGENT_STAGES, STAGE_BUDGETS, accounted_usage
 
@@ -535,7 +537,7 @@ def print_status_plan(plan: dict, plan_path: str, state_path: str, repo_name: st
     budgets = plan.get("budgets") or {}
     token_cap = budgets.get("token_cap")
     if token_cap is not None:
-        total, unknown = accounted_usage(state_path, repo_name, goal, exact=True)
+        total, unknown = accounted_usage(state_path, repo_name, goal, exact=True, runs_dir=runs_dir)
         print(f"tokens: {total} used, {unknown} unknown (cap {token_cap})")
     for stage in [name for name in stages if name in AGENT_STAGES]:
         role = (plan.get("roles") or {}).get(stage)
@@ -545,7 +547,7 @@ def print_status_plan(plan: dict, plan_path: str, state_path: str, repo_name: st
         used = ledger_rounds(state_path, repo_name, goal, stage, exact=True)
         if role is None and cap is None and not used:
             continue
-        total, unknown = accounted_usage(state_path, repo_name, goal, stage, exact=True)
+        total, unknown = accounted_usage(state_path, repo_name, goal, stage, exact=True, runs_dir=runs_dir)
         print(
             f"{stage}: rounds={used}/{cap if cap is not None else '-'} "
             f"tokens={total} unknown={unknown}"

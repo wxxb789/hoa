@@ -83,29 +83,32 @@ def configured_gates(repo=None):
     return gates
 
 
-def state_file():
+def state_file(repo=None):
     return config(
         "GDD_STATE_FILE",
         default=os.path.join(xdg_state_home(), "hoa", "gdd", "ledger.tsv"),
+        repo=repo,
         allow_repo=False,
     )
 
 
-def task_root():
+def task_root(repo=None):
     return os.path.expanduser(
         config(
             "GDD_TASK_ROOT",
             default=os.path.join(xdg_state_home(), "hoa", "gdd", "tasks"),
+            repo=repo,
             allow_repo=False,
         )
     )
 
 
-def run_root():
+def run_root(repo=None):
     return os.path.expanduser(
         config(
             "GDD_RUN_ROOT",
             default=os.path.join(xdg_state_home(), "hoa", "gdd", "runs"),
+            repo=repo,
             allow_repo=False,
         )
     )
@@ -194,12 +197,12 @@ def duration_seconds(value):
     return seconds if math.isfinite(seconds) and seconds > 0 else None
 
 
-def plan_path_problem(repo_name, goal):
+def plan_path_problem(repo_name, goal, *, tasks_dir=None):
     """Why this repo+goal cannot name a plan path, or None when it can."""
     for value, label in ((repo_name, "repo"), (goal, "goal")):
         if problem := path_segment_problem(value):
             return f"run plan: {label} {value!r} {problem}"
-    root = os.path.realpath(task_root())
+    root = os.path.realpath(task_root() if tasks_dir is None else tasks_dir)
     directory = os.path.join(root, f"{repo_name}-{goal}")
     resolved = os.path.realpath(directory)
     if resolved != directory and not resolved.startswith(root + os.sep):
@@ -207,12 +210,13 @@ def plan_path_problem(repo_name, goal):
     return None
 
 
-def run_plan_path(repo_name, goal):
+def run_plan_path(repo_name, goal, *, tasks_dir=None):
     """The goal's plan file under the resolved task root; refuse a segment or link escape."""
-    if problem := plan_path_problem(repo_name, goal):
+    if problem := plan_path_problem(repo_name, goal, tasks_dir=tasks_dir):
         raise ValueError(problem)
     return os.path.join(
-        os.path.realpath(task_root()), f"{repo_name}-{goal}", "run-plan.json"
+        os.path.realpath(task_root() if tasks_dir is None else tasks_dir),
+        f"{repo_name}-{goal}", "run-plan.json",
     )
 
 
@@ -412,16 +416,16 @@ def read_plan_source(path, label):
     return plan
 
 
-def read_run_plan(repo_name, goal):
+def read_run_plan(repo_name, goal, *, tasks_dir=None):
     """The validated plan for one repo+goal; None when setup has not run or the selector is legacy.
 
     A selector that cannot name a plan path (or whose directory redirects outside the task root)
     is treated as "no plan": plan lookup must not change the failure text, exit status or bytes
     of a command origin/main accepted. `setup` still refuses such a selector before writing.
     """
-    if plan_path_problem(repo_name, goal):
+    if plan_path_problem(repo_name, goal, tasks_dir=tasks_dir):
         return None
-    path = run_plan_path(repo_name, goal)
+    path = run_plan_path(repo_name, goal, tasks_dir=tasks_dir)
     if not os.path.exists(path):
         return None
     return read_plan_source(path, "run plan")
@@ -550,7 +554,7 @@ def dispatch_run_name(note):
     return match.group(1) if match else None
 
 
-def run_state_for(run_name):
+def run_state_for(run_name, *, runs_dir=None):
     """(state, run_dir) for one recorded run name; ({}, None) when it is missing or ambiguous.
 
     A plan-governed dispatch names its run `<repo>-<goal>-<stage>-a<n>`, so the name
@@ -561,7 +565,7 @@ def run_state_for(run_name):
         return {}, None
     try:
         matches = glob.glob(
-            os.path.join(run_root(), "*", glob.escape(run_name), "state.json")
+            os.path.join(run_root() if runs_dir is None else runs_dir, "*", glob.escape(run_name), "state.json")
         )
     except (OSError, ValueError):
         return {}, None
@@ -571,7 +575,7 @@ def run_state_for(run_name):
     return agent_run.read_state(run_dir), run_dir
 
 
-def accounted_usage(state_path, repo_name, goal, stage=None, *, exact=True):
+def accounted_usage(state_path, repo_name, goal, stage=None, *, exact=True, runs_dir=None):
     """(tokens known from launcher state, unknown attempts) over agent dispatch rows.
 
     Reading is best effort: a running, missing or malformed run state is unknown and is
@@ -585,7 +589,7 @@ def accounted_usage(state_path, repo_name, goal, stage=None, *, exact=True):
             continue
         value = None
         try:
-            state, run_dir = run_state_for(dispatch_run_name(note))
+            state, run_dir = run_state_for(dispatch_run_name(note), runs_dir=runs_dir)
             if (
                 state
                 and agent_run.observed_state(run_dir, state) in TERMINAL_RUN_STATES

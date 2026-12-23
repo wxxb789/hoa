@@ -714,6 +714,15 @@ def cmd_close(args):
 
 
 def cmd_status(args):
+    target_repo = os.path.expanduser(args.repo)
+    if not os.path.isdir(target_repo):
+        root = os.environ.get("GDD_REPO_ROOT")
+        candidate = os.path.join(os.path.expanduser(root), args.repo) if root else ""
+        target_repo = candidate if candidate and os.path.isdir(candidate) else False
+
+    state_path = os.path.expanduser(state_file(repo=target_repo))
+    tasks_dir = task_root(repo=target_repo)
+    runs_dir = run_root(repo=target_repo)
     cmd = [
         agent_run.interpreter(),
         DELIVERY_STATE,
@@ -723,11 +732,11 @@ def cmd_status(args):
         "--goal",
         args.goal,
         "--state-file",
-        os.path.expanduser(state_file()),
+        state_path,
         "--task-root",
-        task_root(),
+        tasks_dir,
         "--run-root",
-        run_root(),
+        runs_dir,
         *(
             ["--base-branch", args.base_branch]
             if getattr(args, "base_branch", None)
@@ -751,16 +760,17 @@ def cmd_status(args):
         return result.returncode
 
     repo_name = repo_key(args.repo)
-    plan = read_run_plan(repo_name, args.goal)
+    plan = read_run_plan(repo_name, args.goal, tasks_dir=tasks_dir)
     if plan is None:
         return 0  # no plan file: exactly the legacy show output
     gdd_wave2.print_status_plan(
         plan,
-        run_plan_path(repo_name, args.goal),
-        os.path.expanduser(state_file()),
+        run_plan_path(repo_name, args.goal, tasks_dir=tasks_dir),
+        state_path,
         repo_name,
         args.goal,
         STAGES,
+        runs_dir=runs_dir,
     )
     return 0
 
