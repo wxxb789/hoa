@@ -979,6 +979,56 @@ def test_add_capability_validates_projected_graph(tmp_path: Path, defect: str) -
         assert not (host / "beta-cap").exists()
 
 
+@pytest.mark.parametrize("mode", ["init", "--preview", "--apply"])
+def test_manifest_declaration_checks_identical_unstaged_capability(
+    tmp_path: Path, mode: str
+) -> None:
+    if mode == "init":
+        source = _source(tmp_path)
+        host = tmp_path / "host"
+        command = ("init", "--trigger", "Ship release", "--capability")
+    else:
+        source, host = _init_host(tmp_path, "alpha-cap")
+        command = ("update", mode, "--add-capability")
+    package = source / "skills" / "engineering" / "plain-cap"
+    package.mkdir(parents=True)
+    (package / "SKILL.md").write_text(
+        "---\nname: plain-cap\ndescription: A third-party capability.\n---\n\n# Plain\n",
+        encoding="utf-8",
+    )
+    shutil.copytree(package, host / "plain-cap")
+    assert _run_cli("personal", "check", "--dest", host)[0] == 0
+    before = _tree_hash(host)
+
+    code, _, err = _personal(host, *command, "plain-cap", "--source", source)
+
+    assert code == 2, err
+    assert str(host / "plain-cap" / "SKILL.md") in err
+    assert "metadata must be a YAML mapping" in err
+    if mode == "init":
+        assert not (host / "my-flow").exists()
+        assert _tree_hash(host / "plain-cap") == _tree_hash(package)
+    else:
+        assert _tree_hash(host) == before
+
+
+def test_removed_capability_still_validates_for_rollback(tmp_path: Path) -> None:
+    _, host = _init_host(tmp_path, "alpha-cap", "beta-cap")
+    removed = host / "beta-cap" / "SKILL.md"
+    removed.write_text(
+        "---\nname: beta-cap\ndescription: A third-party capability.\n---\n\n# Beta\n",
+        encoding="utf-8",
+    )
+    before = _tree_hash(host)
+
+    code, _, err = _personal(host, "update", "--apply", "--remove-capability", "beta-cap")
+
+    assert code == 2, err
+    assert str(removed) in err
+    assert "metadata must be a YAML mapping" in err
+    assert _tree_hash(host) == before
+
+
 def test_directory_link_requires_matching_lexical_and_physical_closure(tmp_path: Path) -> None:
     host = tmp_path / "host"
     _write_skill(host, "", "dep")

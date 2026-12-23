@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import difflib
 import os
 import shutil
@@ -631,22 +630,6 @@ def _update_skill(
         data["metadata"]["summary"] = summary
         data["metadata"]["summary_zh"] = summary
         new_text = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n{body}"
-    findings = check_skills_root(
-        dest, overrides={skill_md: new_text}, staged=staged, catalog_packages=staged
-    )
-    if findings:
-        raise PersonalError("update validation failed: " + "; ".join(findings))
-    relative = f"{name}/SKILL.md"
-    diff_lines = list(
-        difflib.unified_diff(
-            old_text.splitlines(),
-            new_text.splitlines(),
-            fromfile=f"a/{relative}",
-            tofile=f"b/{relative}",
-            lineterm="",
-        )
-    )
-    diff_text = "\n".join(diff_lines) + ("\n" if diff_lines else "")
     new_blocks = parse_blocks(new_text, skill_md)
     new_block_map = recorded_blocks | {
         block_id: {
@@ -656,6 +639,30 @@ def _update_skill(
         for block_id, block in new_blocks.items()
         if block_id in updates or block_id == "capabilities"
     }
+    updated_manifest = manifest | {
+        "base_refs": capabilities,
+        "triggers": triggers,
+        "blocks": new_block_map,
+    }
+    projected_manifest = updated_manifest
+    if removals:
+        # Removed capabilities stay in scope through the new rollback snapshot.
+        snapshots = manifest.get("snapshots")
+        projected_manifest = updated_manifest | {
+            "snapshots": [
+                *(snapshots if isinstance(snapshots, list) else ()),
+                {"state": manifest},
+            ]
+        }
+    findings = check_skills_root(
+        dest,
+        overrides={skill_md: new_text},
+        staged=staged,
+        catalog_packages=staged,
+        manifest_overrides={skill_dir: projected_manifest},
+    )
+    if findings:
+        raise PersonalError("update validation failed: " + "; ".join(findings))
     config_unchanged = (
         not changed_config
         and list(manifest.get("base_refs", [])) == capabilities
@@ -671,6 +678,17 @@ def _update_skill(
             "diff": "",
             "skills_dir": str(dest),
         }
+    relative = f"{name}/SKILL.md"
+    diff_lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"a/{relative}",
+            tofile=f"b/{relative}",
+            lineterm="",
+        )
+    )
+    diff_text = "\n".join(diff_lines) + ("\n" if diff_lines else "")
     result: dict[str, Any] = {
         "ok": True,
         "name": name,
@@ -681,10 +699,6 @@ def _update_skill(
     }
     if not apply:
         return result
-    updated_manifest = copy.deepcopy(manifest)
-    updated_manifest["base_refs"] = capabilities
-    updated_manifest["triggers"] = triggers
-    updated_manifest["blocks"] = new_block_map
     result["snapshot"] = plan_skill_change(
         operation,
         skill_dir,
