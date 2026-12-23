@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,7 +17,15 @@ from typing import Any
 
 import yaml
 
-from ..io import advisory_file_lock, atomic_write_bytes
+from ..io import (
+    advisory_file_lock,
+    atomic_write_bytes,
+    format_exception_with_notes,
+    is_benign_cleanup_absence,
+    path_entry_exists,
+    remove_tree_readonly_safe,
+    rename_with_retry,
+)
 
 DEFAULT_CAPABILITIES = (
     "core-design",
@@ -433,6 +442,7 @@ def package_digest(
     *,
     replacements: dict[str, bytes] | None = None,
     ignored: tuple[str, ...] = (),
+    ignore_pycache: bool = False,
 ) -> str:
     """Hash exact package contents, without following any links in a removable tree."""
     if not directory.is_dir() or directory.is_symlink() or directory.is_junction():
@@ -445,8 +455,16 @@ def package_digest(
             continue
         if path.is_symlink() or path.is_junction():
             raise PersonalError(f"{path}: linked path in skill package")
+        if ignore_pycache and path.name == "__pycache__" and path.is_dir():
+            validate_pycache_dir(path)
+            continue
         relative = path.relative_to(directory).as_posix()
-        key = relative.encode("utf-8") + b"\0"
+        try:
+            key = relative.encode("utf-8") + b"\0"
+        except UnicodeEncodeError as err:
+            raise PersonalError(
+                f"{path}: non-UTF-8 path name in skill package"
+            ) from err
         if path.is_file():
             if replacements and relative in replacements:
                 file_digest = hashlib.sha256(replacements[relative])
@@ -462,18 +480,57 @@ def package_digest(
     return digest.hexdigest()
 
 
+def validate_pycache_dir(directory: Path) -> None:
+    """Ensure a skipped __pycache__ directory contains only regular .pyc/.pyo files."""
+    for entry in sorted(directory.iterdir()):
+        if entry.is_symlink() or entry.is_junction():
+            raise PersonalError(f"{entry}: linked path in skill package")
+        if not entry.is_file() or entry.suffix not in (".pyc", ".pyo"):
+            raise PersonalError(
+                f"{entry}: unexpected non-bytecode entry inside __pycache__"
+            )
+
+
+def _verify_sibling_digest(directory: Path, expected: str, *, label: Path) -> None:
+    matched = False
+    pycache_error: PersonalError | None = None
+    try:
+        matched = package_digest(directory, ignore_pycache=True) == expected
+    except PersonalError as err:
+        if "unexpected non-bytecode entry inside __pycache__" not in str(err):
+            raise
+        pycache_error = err
+    if not matched and package_digest(directory) != expected:
+        if pycache_error is not None:
+            raise pycache_error
+        raise PersonalError(
+            f"{label}: snapshot sibling digest mismatch or invalid record"
+        )
+
+
 def _tracked_bytes(
     skill_dir: Path, *, allow_inactive: bool = False
 ) -> dict[str, bytes | None]:
     result: dict[str, bytes | None] = {}
     for relative in TRACKED_FILES:
         source = skill_dir / relative
-        if source.is_file():
-            result[relative] = source.read_bytes()
-        elif (relative == "SKILL.md" and not allow_inactive) or source.exists():
-            raise PersonalError(f"{source}: expected a regular file")
-        else:
+        try:
+            st = source.stat()
+        except FileNotFoundError:
+            if relative == "SKILL.md" and not allow_inactive:
+                raise PersonalError(f"{source}: expected a regular file") from None
             result[relative] = None
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            raise PersonalError(f"{source}: expected a regular file")
+        try:
+            result[relative] = source.read_bytes()
+        except FileNotFoundError:
+            if relative == "SKILL.md" and not allow_inactive:
+                raise PersonalError(f"{source}: expected a regular file") from None
+            result[relative] = None
+        except (IsADirectoryError, NotADirectoryError) as err:
+            raise PersonalError(f"{source}: expected a regular file") from err
     return result
 
 
@@ -484,6 +541,29 @@ def _restore_files(skill_dir: Path, files: dict[str, bytes | None]) -> None:
             path.unlink(missing_ok=True)
         else:
             atomic_write_bytes(path, data)
+
+
+def _restore_files_if_changed(
+    skill_dir: Path, files: dict[str, bytes | None]
+) -> list[str]:
+    """Best-effort restore tracked files whose on-disk state differs; return per-file errors."""
+    errors: list[str] = []
+    for relative, expected in files.items():
+        path = skill_dir / relative
+        try:
+            if expected is None:
+                if path_entry_exists(path):
+                    path.unlink(missing_ok=True)
+                continue
+            try:
+                if path.read_bytes() == expected:
+                    continue
+            except FileNotFoundError:
+                pass
+            atomic_write_bytes(path, expected)
+        except BaseException as err:
+            errors.append(f"files ({relative}): {err}")
+    return errors
 
 
 SNAPSHOT_STATE_KEYS = (
@@ -688,7 +768,7 @@ def commit_skill_change(
         )
         if target != expected or target == skill_dir or target.exists():
             raise PersonalError(f"{target}: cannot install staged sibling")
-        siblings[target.name] = package_digest(payload)
+        siblings[target.name] = package_digest(payload, ignore_pycache=True)
     entry: dict[str, Any] = {
         "id": snapshot_id,
         "reason": reason,
@@ -716,41 +796,159 @@ def commit_skill_change(
     while not parent.exists():
         created.append(parent)
         parent = parent.parent
-    snapshot_dir.mkdir(parents=True)
-    installed: list[Path] = []
     changed = {rel: data for rel, data in candidate.items() if data != original[rel]}
+    m_path = manifest_path(skill_dir)
     try:
+        original_manifest_bytes: bytes | None = m_path.read_bytes()
+    except FileNotFoundError:
+        original_manifest_bytes = None
+    snapshot_owned = False
+    siblings_mutated = False
+    files_mutated = False
+    manifest_mutated = False
+    try:
+        try:
+            snapshot_dir.mkdir(parents=True)
+        except FileExistsError:
+            raise
+        else:
+            snapshot_owned = True
         for relative, data in original.items():
             if data is not None:
                 target = snapshot_dir / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
+        manifest_backup = snapshot_dir / f"{MANIFEST_NAME}.precommit"
+        if original_manifest_bytes is not None:
+            manifest_backup.write_bytes(original_manifest_bytes)
         if siblings:
             (snapshot_dir / "siblings.json").write_text(
                 json.dumps(siblings, sort_keys=True) + "\n",
                 encoding="utf-8",
                 newline="\n",
             )
+        siblings_mutated = True
         for target, payload in staged.items():
-            payload.rename(target)
-            installed.append(target)
+            rename_with_retry(payload, target)
+        files_mutated = True
         _restore_files(skill_dir, changed)
+        manifest_mutated = True
         save_manifest(skill_dir, updated_manifest)
-    except Exception:
-        _restore_files(
-            skill_dir, {relative: original[relative] for relative in changed}
+    except BaseException as exc:
+        restore_errors: list[str] = []
+        if manifest_mutated:
+            try:
+                if original_manifest_bytes is None:
+                    m_path.unlink(missing_ok=True)
+                else:
+                    try:
+                        unchanged = m_path.read_bytes() == original_manifest_bytes
+                    except FileNotFoundError:
+                        unchanged = False
+                    if not unchanged:
+                        atomic_write_bytes(m_path, original_manifest_bytes)
+            except BaseException as err:
+                restore_errors.append(f"manifest: {err}")
+        if files_mutated:
+            restore_errors.extend(
+                _restore_files_if_changed(
+                    skill_dir, {relative: original[relative] for relative in changed}
+                )
+            )
+        if siblings_mutated:
+            for target, payload in reversed(list(staged.items())):
+                try:
+                    if path_entry_exists(target) and not path_entry_exists(payload):
+                        quarantine = snapshot_dir / ".quarantine"
+                        quarantine.mkdir(exist_ok=True)
+                        reverted = quarantine / target.name
+                        rename_with_retry(target, reverted)
+                        if (
+                            package_digest(reverted, ignore_pycache=True)
+                            != siblings[target.name]
+                        ):
+                            restore_errors.append(
+                                f"sibling {target.name}: modified concurrently during commit; "
+                                f"preserved at {reverted}"
+                            )
+                        else:
+                            rename_with_retry(reverted, payload)
+                except BaseException as err:
+                    restore_errors.append(f"sibling {target.name}: {err}")
+        if restore_errors:
+            exc.add_note(
+                f"commit recovery incomplete; preserved snapshot at {snapshot_dir} "
+                f"({'; '.join(restore_errors)})"
+            )
+        else:
+            if snapshot_owned:
+                try:
+                    shutil.rmtree(snapshot_dir)
+                except FileNotFoundError:
+                    pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit rolled back cleanly, but failed to remove temporary snapshot "
+                        f"at {snapshot_dir}: {err}"
+                    )
+            elif not isinstance(exc, FileExistsError):
+                # Ownership is uncertain when mkdir was interrupted before returning:
+                # remove only if empty so an external process's data is never deleted.
+                try:
+                    snapshot_dir.rmdir()
+                except FileNotFoundError:
+                    pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit recovery could not remove snapshot directory "
+                        f"{snapshot_dir}: {err}"
+                    )
+            if not present:
+                try:
+                    snapshot_dir.parent.rmdir()
+                except OSError:
+                    pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit recovery interrupted while removing empty snapshot parent "
+                        f"{snapshot_dir.parent}: {err}"
+                    )
+            if (
+                files_mutated
+                and "agents/openai.yaml" in changed
+                and original["agents/openai.yaml"] is None
+                and skill_dir in created
+            ):
+                agents = skill_dir / "agents"
+                try:
+                    agents.rmdir()
+                except OSError:
+                    pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit recovery interrupted while removing empty agents directory "
+                        f"{agents}: {err}"
+                    )
+            for directory in created:
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+                except BaseException as err:
+                    exc.add_note(
+                        f"commit recovery interrupted while removing empty directory "
+                        f"{directory}: {err}"
+                    )
+        raise
+    try:
+        manifest_backup.unlink(missing_ok=True)
+    except OSError as err:
+        return {**entry, "cleanup_warnings": [f"{manifest_backup}: {err}"]}
+    except BaseException as exc:
+        exc.add_note(
+            f"commit already persisted to {skill_dir}, but post-commit cleanup of "
+            f"{manifest_backup} was interrupted"
         )
-        for target in reversed(installed):
-            target.rename(staged[target])
-        shutil.rmtree(snapshot_dir)
-        if not present:
-            snapshot_dir.parent.rmdir()
-        if "agents/openai.yaml" in changed and original["agents/openai.yaml"] is None:
-            agents = skill_dir / "agents"
-            if agents.is_dir() and not any(agents.iterdir()) and skill_dir in created:
-                agents.rmdir()
-        for directory in created:
-            directory.rmdir()
         raise
     return entry
 
@@ -873,6 +1071,7 @@ def rollback_snapshot(
     retired: list[Path] = []
     restored: dict[str, bytes | None] = {}
     siblings: list[Path] = []
+    sibling_digests: dict[Path, str] = {}
     for item in snapshots[selected_index:]:
         snapshot_dir, files = _snapshot_files(skill_dir, item)
         if not retired:
@@ -889,15 +1088,13 @@ def rollback_snapshot(
                 )
         for name, expected in records.items():
             target = protected_path(root, name)
-            if (
-                target == skill_dir
-                or target in siblings
-                or package_digest(target) != expected
-            ):
+            if target == skill_dir or target in siblings:
                 raise PersonalError(
                     f"{target}: snapshot sibling digest mismatch or invalid record"
                 )
+            _verify_sibling_digest(target, expected, label=target)
             siblings.append(target)
+            sibling_digests[target] = expected
     state = _snapshot_state(entry, retired[0])
     updated_manifest = dict(manifest)
     for key in SNAPSHOT_STATE_KEYS:
@@ -950,24 +1147,130 @@ def rollback_snapshot(
         else _tracked_bytes(skill_dir)
     )
     changed = {rel: data for rel, data in restored.items() if data != current[rel]}
-    moved: list[Path] = []
-    with tempfile.TemporaryDirectory(prefix=".hoa-rollback-", dir=root) as staging:
-        staging_root = Path(staging)
-        try:
-            for sibling in siblings:
-                sibling.rename(staging_root / sibling.name)
-                moved.append(sibling)
-            _restore_files(skill_dir, changed)
-            save_manifest(skill_dir, updated_manifest)
-        except Exception:
-            for sibling in reversed(moved):
-                (staging_root / sibling.name).rename(sibling)
-            _restore_files(skill_dir, {rel: current[rel] for rel in changed})
+    m_path = manifest_path(skill_dir)
+    original_manifest_bytes = m_path.read_bytes()
+    staging_root = Path(tempfile.mkdtemp(prefix=".hoa-rollback-", dir=root))
+    siblings_mutated = False
+    files_mutated = False
+    manifest_mutated = False
+    try:
+        current_backup_dir = staging_root / ".current"
+        current_backup_dir.mkdir()
+        (current_backup_dir / MANIFEST_NAME).write_bytes(original_manifest_bytes)
+        for rel, data in current.items():
+            if data is not None:
+                backup_file = current_backup_dir / rel
+                backup_file.parent.mkdir(parents=True, exist_ok=True)
+                backup_file.write_bytes(data)
+        siblings_mutated = True
+        for sibling in siblings:
+            staged_sibling = staging_root / sibling.name
+            rename_with_retry(sibling, staged_sibling)
+            _verify_sibling_digest(
+                staged_sibling, sibling_digests[sibling], label=sibling
+            )
+        files_mutated = True
+        _restore_files(skill_dir, changed)
+        manifest_mutated = True
+        save_manifest(skill_dir, updated_manifest)
+    except BaseException as exc:
+        if not siblings_mutated:
+            try:
+                remove_tree_readonly_safe(staging_root)
+            except BaseException as err:
+                if not is_benign_cleanup_absence(err):
+                    exc.add_note(
+                        f"rollback aborted before mutations, but failed to remove temporary staging "
+                        f"at {staging_root}: {format_exception_with_notes(err)}"
+                    )
             raise
-    for snapshot_dir in retired:
-        shutil.rmtree(snapshot_dir)
-    return {
+        restore_errors: list[str] = []
+        if manifest_mutated:
+            try:
+                try:
+                    unchanged = m_path.read_bytes() == original_manifest_bytes
+                except FileNotFoundError:
+                    unchanged = False
+                if not unchanged:
+                    atomic_write_bytes(m_path, original_manifest_bytes)
+            except BaseException as err:
+                restore_errors.append(f"manifest: {err}")
+        for sibling in reversed(siblings):
+            backup_path = staging_root / sibling.name
+            try:
+                if not path_entry_exists(backup_path):
+                    continue
+                if path_entry_exists(sibling):
+                    restore_errors.append(
+                        f"sibling {sibling.name}: target path already exists during restore"
+                    )
+                    continue
+                rename_with_retry(backup_path, sibling)
+            except BaseException as err:
+                restore_errors.append(f"sibling {sibling.name}: {err}")
+        if files_mutated:
+            restore_errors.extend(
+                _restore_files_if_changed(
+                    skill_dir, {rel: current[rel] for rel in changed}
+                )
+            )
+        if restore_errors:
+            exc.add_note(
+                f"rollback recovery incomplete; preserved staging backup at {staging_root} "
+                f"({'; '.join(restore_errors)})"
+            )
+        else:
+            try:
+                remove_tree_readonly_safe(staging_root)
+            except BaseException as err:
+                if not is_benign_cleanup_absence(err):
+                    exc.add_note(
+                        f"rollback recovered cleanly, but failed to remove temporary staging "
+                        f"at {staging_root}: {format_exception_with_notes(err)}"
+                    )
+        raise
+    cleanup_warnings: list[str] = []
+    preserve_staged_siblings = False
+    try:
+        for sibling in siblings:
+            staged_sibling = staging_root / sibling.name
+            try:
+                if path_entry_exists(staged_sibling):
+                    _verify_sibling_digest(
+                        staged_sibling, sibling_digests[sibling], label=sibling
+                    )
+            except (PersonalError, OSError) as err:
+                preserve_staged_siblings = True
+                cleanup_warnings.append(
+                    f"{staged_sibling}: unable to verify staged sibling before cleanup ({err}); "
+                    f"preserved staging at {staging_root}"
+                )
+        if not preserve_staged_siblings:
+            try:
+                remove_tree_readonly_safe(staging_root)
+            except OSError as err:
+                if not is_benign_cleanup_absence(err):
+                    cleanup_warnings.append(
+                        f"{staging_root}: {format_exception_with_notes(err)}"
+                    )
+        for snapshot_dir in retired:
+            try:
+                shutil.rmtree(snapshot_dir)
+            except OSError as err:
+                cleanup_warnings.append(
+                    f"{snapshot_dir}: {format_exception_with_notes(err)}"
+                )
+    except BaseException as exc:
+        exc.add_note(
+            f"rollback committed to {skill_dir}, but post-rollback cleanup was interrupted; "
+            f"staging path {staging_root} or retired snapshots may remain partially cleaned"
+        )
+        raise
+    result: dict[str, Any] = {
         "snapshot": entry,
         "restored": sorted(rel for rel, data in restored.items() if data is not None),
         "removed_siblings": [path.name for path in siblings],
     }
+    if cleanup_warnings:
+        result["cleanup_warnings"] = cleanup_warnings
+    return result

@@ -31,6 +31,11 @@ def check_rollback_sibling_references(
         return False
 
     inspection = inspect_root(root)
+    if inspection.get("scan_errors"):
+        raise PersonalError(
+            "cannot verify sibling dependencies before rollback: "
+            + "; ".join(inspection["scan_errors"])
+        )
     for reference in inspection["references"]:
         source = root / reference["source"]
         if source.relative_to(root).parts[0] in retiring:

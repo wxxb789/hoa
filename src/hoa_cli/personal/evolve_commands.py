@@ -121,6 +121,8 @@ def _rollback(args: argparse.Namespace) -> int:
         "removed_siblings": outcome["removed_siblings"],
         "rolled_back": True,
     }
+    if outcome.get("cleanup_warnings"):
+        result["cleanup_warnings"] = outcome["cleanup_warnings"]
     _emit(
         result,
         args,

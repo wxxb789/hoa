@@ -5,8 +5,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import stat
 import tempfile
 import time
+from typing import Any
 
 
 def unique_json_object(
@@ -132,6 +135,178 @@ def advisory_file_lock(
         except OSError as error:
             raise on_lock_error(error) from error
         yield
+
+
+def rename_with_retry(
+    src: Path,
+    dst: Path,
+    *,
+    retries: int = 5,
+    retry_delay: float = 0.02,
+) -> None:
+    """Rename ``src`` to ``dst`` with bounded PermissionError retry for transient OS locks."""
+    attempts = max(1, retries)
+    for attempt in range(attempts):
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(retry_delay * (attempt + 1))
+
+
+def path_entry_exists(path: Path) -> bool:
+    """Return True if ``path`` exists as a directory entry (including dangling symlinks).
+
+    Unlike ``os.path.lexists``, non-``FileNotFoundError``/``NotADirectoryError``
+    ``OSError`` failures (e.g. ``PermissionError``) propagate so callers never
+    misclassify an inaccessible path as absent.
+    """
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def format_exception_with_notes(err: BaseException) -> str:
+    """Format ``err`` with any attached ``__notes__`` so secondary diagnostics are not lost."""
+    text = str(err)
+    notes = [
+        str(note).strip()
+        for note in (getattr(err, "__notes__", None) or ())
+        if str(note).strip()
+    ]
+    if not notes:
+        return text
+    return "; ".join([text, *notes]) if text else "; ".join(notes)
+
+
+def is_benign_cleanup_absence(err: BaseException) -> bool:
+    """Return True only for a plain ``FileNotFoundError`` with no attached recovery notes."""
+    return isinstance(err, FileNotFoundError) and not any(
+        str(note).strip() for note in (getattr(err, "__notes__", None) or ())
+    )
+
+
+def remove_tree_readonly_safe(root: Path) -> None:
+    """Recursively remove a private transaction-owned directory, resetting read-only bits.
+
+    On POSIX, preserves native ``shutil.rmtree`` deletion semantics (including fd-based
+    Linux traversal) with zero custom permission mutation. On Windows, restricts recovery
+    strictly to read-only regular files proven exclusively owned inside ``root``
+    (``st_nlink == 1``, ``FILE_ATTRIBUTE_READONLY`` set, not a reparse point/symlink/
+    junction, every ancestor directory from ``root`` to the file is a real non-reparse
+    directory) and performs at most one direct ``os.unlink`` retry with no recursive
+    retries. If the retry fails, mode restoration is best-effort and any restoration
+    failure is attached as a note on the primary exception. Fails closed when unsafe and
+    lets all genuine errors propagate unchanged.
+    """
+    root_path = Path(root)
+    if os.name != "nt":
+        shutil.rmtree(root_path)
+        return
+
+    def _is_reparse_or_link(path: Path, st: os.stat_result) -> bool:
+        if stat.S_ISLNK(st.st_mode):
+            return True
+        if getattr(st, "st_file_attributes", 0) & getattr(
+            stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
+        ):
+            return True
+        return hasattr(os.path, "isjunction") and os.path.isjunction(path)
+
+    root_abs = Path(os.path.abspath(os.fspath(root_path)))
+    try:
+        root_st = os.lstat(root_abs)
+    except FileNotFoundError:
+        shutil.rmtree(root_path)
+        return
+    if not stat.S_ISDIR(root_st.st_mode) or _is_reparse_or_link(root_abs, root_st):
+        shutil.rmtree(root_path)
+        return
+    root_dev = root_st.st_dev
+    root_str = os.fspath(root_abs).rstrip("\\/")
+    root_prefix_norm = os.path.normcase(root_str + os.sep)
+    retried: set[str] = set()
+
+    def _exclusively_owned_readonly_file(entry: Path) -> os.stat_result | None:
+        entry_str = os.path.abspath(os.fspath(entry))
+        entry_prefix = entry_str[: len(root_str) + 1]
+        if (
+            len(entry_str) <= len(root_str) + 1
+            or os.path.normcase(entry_prefix) != root_prefix_norm
+        ):
+            return None
+        # Slice relative path from the original-case entry_str so Windows case-sensitive
+        # directories preserve exact ancestor casing during os.lstat() verification.
+        rel_parts = Path(entry_str[len(root_str) + 1 :]).parts
+        if not rel_parts:
+            return None
+        entry_abs = Path(entry_str)
+        try:
+            cursor = root_abs
+            for part in rel_parts[:-1]:
+                cursor = cursor / part
+                dir_st = os.lstat(cursor)
+                if (
+                    not stat.S_ISDIR(dir_st.st_mode)
+                    or _is_reparse_or_link(cursor, dir_st)
+                    or (root_dev and dir_st.st_dev != root_dev)
+                ):
+                    return None
+            st = os.lstat(entry_abs)
+        except OSError:
+            return None
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or _is_reparse_or_link(entry_abs, st)
+            or st.st_nlink != 1
+            or (root_dev and st.st_dev != root_dev)
+        ):
+            return None
+        ro_attr = getattr(stat, "FILE_ATTRIBUTE_READONLY", 0)
+        if not (getattr(st, "st_file_attributes", 0) & ro_attr):
+            return None
+        return st
+
+    def _onexc(
+        func: Callable[..., Any], failed_path: str | bytes, exc: BaseException
+    ) -> None:
+        if func is not os.unlink or not isinstance(exc, PermissionError):
+            raise exc
+        path_str = os.fsdecode(failed_path)
+        if not path_str:
+            raise exc
+        # Preserve exact case in retry key so case-distinct siblings inside Windows
+        # case-sensitive directories each receive independent retry accounting.
+        key = os.path.abspath(path_str)
+        if key in retried:
+            raise exc
+        retried.add(key)
+        entry = Path(path_str)
+        st = _exclusively_owned_readonly_file(entry)
+        if st is None:
+            raise exc
+        orig_mode = stat.S_IMODE(st.st_mode)
+        try:
+            os.chmod(entry, st.st_mode | stat.S_IWUSR | stat.S_IRUSR)
+        except OSError:
+            raise exc
+        try:
+            os.unlink(entry)
+        except BaseException as unlink_err:
+            try:
+                os.chmod(entry, orig_mode)
+            except BaseException as restore_err:
+                unlink_err.add_note(
+                    f"cleanup retry failed and could not restore read-only permissions on "
+                    f"{entry}: {restore_err}"
+                )
+            raise
+
+    shutil.rmtree(root_path, onexc=_onexc)
 
 
 def atomic_write_bytes(
