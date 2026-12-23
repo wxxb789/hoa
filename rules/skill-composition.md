@@ -52,7 +52,8 @@ Install and path mechanics live in [cross-platform-skills.md](cross-platform-ski
 2. **Exact link shape.** The parent writes:
 
    ```text
-   Read [the child skill](../<child>/SKILL.md) and follow it. Do not call the Skill tool for it.
+   Read `../<child>/SKILL.md` (relative to this skill's directory) and follow it. Do not call the
+   Skill tool for it.
    ```
 
    Never write "invoke skill X", `/x` or `$x` in a parent body. Claude Code and DeepSeek Harness
