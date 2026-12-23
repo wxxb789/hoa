@@ -612,10 +612,11 @@ def goal_cycle_budget_spec(goal_file) -> tuple[str | None, CycleBudget | None]:
                 key = key.removesuffix("**").replace("_", " ").replace("-", " ")
                 if " ".join(key.lower().split()) not in _BUDGET_HEADERS:
                     continue
-                raw = value.strip()
+                stripped = value.lstrip()
+                raw = stripped.rstrip()
                 if bold_open and not bold_closed:
-                    if value.startswith("**"):
-                        raw = raw[2:].lstrip()
+                    if stripped.startswith("**") and stripped[2:].count("**") % 2 == 0:
+                        raw = stripped[2:].strip()
                     elif not raw.startswith("**") and raw.endswith("**"):
                         raw = raw[:-2].rstrip()
                 if len(raw) >= 4 and raw.startswith("**") and raw.endswith("**"):
@@ -699,8 +700,10 @@ def dispatch_problems(
                 f"contract {goal_file} declares state {goal_state!r}; refine and activate it "
                 "in its own commit before implementing"
             )
-        if hours is not None and _JUSTIFIED_CYCLE_HOURS <= hours <= MAX_FULL_CYCLE_HOURS and not (
-            cycle_budget is not None and cycle_budget.justification
+        if (
+            cycle_budget is not None
+            and _JUSTIFIED_CYCLE_HOURS <= cycle_budget.hours <= MAX_FULL_CYCLE_HOURS
+            and not cycle_budget.justification
         ):
             problems.append(
                 f"contract {goal_file} predicts {hours:g}h full cycle without a meaningful "

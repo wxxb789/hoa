@@ -243,6 +243,18 @@ def cmd_stage(args):
     if getattr(args, "probe_report", None) is not None and args.stage != "review":
         fail(f"--probe-report is only consumed by the read-only review stage, not {args.stage}")
 
+    # Timing is operator-only; don't discover a repo just to reject a mechanical stage.
+    timing_setting = config("GDD_CYCLE_TIMING", default="", repo=False, allow_repo=False)
+    timing_enabled = timing_setting is True or str(timing_setting).strip().lower() in ("1", "true", "yes", "on")
+    mechanical_error = None
+    if args.stage not in AGENT_STAGES:
+        mechanical_error = (
+            f"stage {args.stage!r} is mechanical and belongs to the orchestrator, "
+            f"not the agent (agent stages: {', '.join(sorted(AGENT_STAGES))})"
+        )
+        if not timing_enabled:
+            fail(mechanical_error)
+
     if not os.path.isdir(args.repo):
         fail(f"--repo is not a directory: {args.repo}")
     repo = os.path.realpath(git(args.repo, "rev-parse", "--show-toplevel"))
@@ -300,8 +312,6 @@ def cmd_stage(args):
                 snapshot_tool = tool
 
     budget_raw, budget = goal_cycle_budget_spec(goal_file) if args.stage == "implement" else (None, None)
-    timing_setting = config("GDD_CYCLE_TIMING", default="", repo=repo, allow_repo=False)
-    timing_enabled = timing_setting is True or str(timing_setting).strip().lower() in ("1", "true", "yes", "on")
     active_seconds = None
     if timing_enabled:
         import importlib.util
@@ -333,16 +343,17 @@ def cmd_stage(args):
         for problem in problems:
             print(f"gdd: {problem}", file=sys.stderr)
         if any(isinstance(problem, HardDispatchProblem) for problem in problems):
-            print("gdd: dispatch refused (24h cap cannot be bypassed with --force; reslice or replan)", file=sys.stderr)
+            print(
+                "gdd: dispatch refused (hard cycle-budget stop cannot be bypassed with --force; "
+                "fix header, reslice, or replan)",
+                file=sys.stderr,
+            )
         else:
             print("gdd: dispatch refused (use --force to override)", file=sys.stderr)
         return 3
 
-    if args.stage not in AGENT_STAGES:
-        fail(
-            f"stage {args.stage!r} is mechanical and belongs to the orchestrator, "
-            f"not the agent (agent stages: {', '.join(sorted(AGENT_STAGES))})"
-        )
+    if mechanical_error is not None:
+        fail(mechanical_error)
     templates = os.path.expanduser(
         config("GDD_TEMPLATES", flag=args.templates, default=DEFAULT_TEMPLATES, allow_repo=False)
     )

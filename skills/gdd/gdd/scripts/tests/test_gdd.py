@@ -147,7 +147,11 @@ class LedgerAndRenderTests(GddCase):
                             "--state-file", ledger)
         self.assertEqual(bad.returncode, 2)
         self.assertEqual(self.stage("bogus").returncode, 2)
-        self.assertEqual(self.stage("gates").returncode, 2)  # mechanical stage
+
+    def test_mechanical_stage_rejected_without_git_repo_by_default(self):
+        result = self.run_tool(GDD, "stage", "--repo", self.tmp, "--goal", "0001", "--stage", "gates")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("mechanical", result.stderr)
 
     def test_dry_run_uses_xdg_defaults_and_findings_are_required(self):
         dry = self.stage("implement", "--dry-run")
@@ -1038,8 +1042,11 @@ class CycleBudgetTests(GddCase):
         prefix = "# Goal 0001\n" + "\n" * 13
         for header, raw, hours in (
             ("**Cycle Budget:** 2h", "2h", 2),
+            ("**Cycle Budget: ** 4h", "4h", 4.0),
+            ("**Cycle Budget: ** **4h**", "4h", 4.0),
             ("**Cycle Budget:** **2h**", "2h", 2),
             ("**Cycle Budget: 2h**", "2h", 2),
+            ("**Cycle Budget: **2h**", "2h", 2),
             ("- **Cycle Budget**: **2h**", "2h", 2),
             ("Cycle Budget: 2h*", "2h*", None),
             ("## Estimated_Cycle: 3h", "3h", 3),
@@ -1053,6 +1060,20 @@ class CycleBudgetTests(GddCase):
                 self.assertEqual(actual_raw, raw)
                 self.assertEqual(None if budget is None else budget.hours, hours)
                 self.assertEqual(gdd_stage.goal_cycle_budget_hours(path), hours)
+
+    def test_cycle_budget_legacy_hours_keeps_hard_cap_without_justification_advisory(self):
+        args = ("implement", "docs/goals/0001.md", "ready", [], "a", "b", False)
+        self.assertEqual(gdd_stage.dispatch_problems(*args, cycle_budget_hours=12.0), [])
+
+        hard = gdd_stage.dispatch_problems(*args, cycle_budget_hours=25.0, force=True)
+        self.assertEqual(len(hard), 1, hard)
+        self.assertIsInstance(hard[0], gdd_stage.HardDispatchProblem)
+        self.assertIn("exceeds 24h max", hard[0])
+
+        advisory = gdd_stage.dispatch_problems(*args, cycle_budget=gdd_stage.parse_cycle_budget("12h"))
+        self.assertEqual(len(advisory), 1, advisory)
+        self.assertNotIsInstance(advisory[0], gdd_stage.HardDispatchProblem)
+        self.assertIn("justification", advisory[0])
 
     def test_cycle_budget_rationale_advisory_and_inclusive_limits(self):
         for raw in (
@@ -1100,6 +1121,9 @@ class CycleBudgetTests(GddCase):
                         _, hours = oversized[goal]
                         self.assertIn(f"predicts {hours:g}h full cycle", refused.stderr)
                         self.assertIn("exceeds 24h max", refused.stderr)
+                    else:
+                        self.assertIn("unparseable Cycle Budget", refused.stderr)
+                        self.assertNotIn("24h cap", refused.stderr)
 
         refused = dispatch("0096")
         self.assertEqual(refused.returncode, 3, refused.stderr)
