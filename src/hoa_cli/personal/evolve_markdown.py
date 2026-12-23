@@ -7,13 +7,15 @@ from pathlib import Path
 from typing import Any
 
 from .markdown import structure
-from .proposal import PROTECTED_HEADING_RE, _proposed_text, _structure
+from .proposal import _proposed_text, _structure
 from .rules import validate_lines
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
+    PROTECTED_HEADING_RE,
     Block,
     PersonalError,
+    append_section_body,
     parse_blocks,
     section_body,
     sha256_text,
@@ -43,17 +45,11 @@ def _section_span(body: str, name: str, path: Path) -> tuple[int, int]:
             f"{path}: target section {name!r} must match exactly one heading"
         )
     index = hits[0]
-    return markers[index].end, markers[index + 1].start if index + 1 < len(
-        markers
-    ) else len(body)
-
-
-def _append(body: str, start: int, end: int, markdown: str) -> str:
-    insertion = start + len(body[start:end].rstrip("\n"))
-    prefix = "\n\n" if insertion > start or not body[:start].endswith("\n") else "\n"
-    tail = body[insertion:]
-    suffix = "\n" if not tail or not tail.startswith("\n") else ""
-    return body[:insertion] + prefix + markdown.strip("\n") + suffix + tail
+    end = next(
+        (marker.start for marker in markers[index + 1 :] if not marker.nesting),
+        len(body),
+    )
+    return markers[index].end, end
 
 
 def _replace_block_body(
@@ -130,6 +126,9 @@ def edit_markdown(
             raise PersonalError(f"{path}: invalid ownership for block {block.id!r}")
     action = record.get("action")
     section = record["target_section"]
+    if action == "promote_to_check":
+        return text, {}, {"mode": "check"}
+    original_structure = _structure(body, path)
     if action is None:
         updated, block_changes, placement = _proposed_text(
             record,
@@ -145,8 +144,6 @@ def edit_markdown(
                 raise PersonalError(
                     f"{path}: use action 'replace' with exact target_markdown for existing content"
                 )
-    elif action == "promote_to_check":
-        return text, {}, {"mode": "check"}
     else:
         if PROTECTED_HEADING_RE.search(section):
             raise PersonalError(
@@ -156,7 +153,7 @@ def edit_markdown(
         markdown = record["proposed_markdown"]
         if action == "add":
             updated, block_changes, placement = (
-                _append(body, start, end, markdown),
+                append_section_body(body, markdown, start, end),
                 {},
                 {"mode": "append"},
             )
@@ -167,9 +164,7 @@ def edit_markdown(
                 body, start, end, section, target, replacement, blocks, path
             )
             placement = {"mode": action}
-    if _structure(updated, protect_checks=True) != _structure(
-        body, protect_checks=True
-    ):
+    if _structure(updated, path) != original_structure:
         raise PersonalError(
             f"{path}: proposal changes headings or protected gate content"
         )

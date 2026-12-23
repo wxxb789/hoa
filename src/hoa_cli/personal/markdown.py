@@ -1,5 +1,6 @@
 """Map parsed CommonMark structure back to the original source."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 from io import StringIO
@@ -22,12 +23,15 @@ def _parser():
     return MarkdownIt("commonmark")
 
 
-def structure(text: str) -> list[Marker]:
+def structure(
+    text: str, *, on_html_heading: Callable[[str], None] | None = None
+) -> list[Marker]:
     """Use block token maps, not rendered Markdown or normalized string offsets."""
     offsets = [0]
     for line in StringIO(text, newline=""):
         offsets.append(offsets[-1] + len(line))
-    tokens = _parser().parse(text)
+    parser = _parser()
+    tokens = parser.parse(text)
     markers = []
     for index, token in enumerate(tokens):
         if token.map is None:
@@ -46,15 +50,27 @@ def structure(text: str) -> list[Marker]:
             )
         elif token.type in ("hr", "fence", "code_block"):
             markers.append(Marker(token.type, start, end, token.level))
+        elif token.type == "html_block" and on_html_heading is not None:
+            # HTML is opaque to CommonMark. Parse individual lines in isolation
+            # to recognize ATX candidates without making them section targets.
+            for line in StringIO(token.content):
+                if "#" not in line:
+                    continue
+                candidates = parser.parse(line.lstrip(" \t"))
+                for i, candidate in enumerate(candidates):
+                    if candidate.type == "heading_open":
+                        on_html_heading(candidates[i + 1].content)
     return markers
 
 
-def section_span(text: str, heading: str) -> tuple[int, int] | None:
+def section_span(
+    text: str, heading: str, *, markers: list[Marker] | None = None
+) -> tuple[int, int] | None:
     """Body offsets for the first top-level heading, up to a peer or ancestor heading."""
     title = heading.strip().lstrip("#").strip()
     start = None
     level = 0
-    for marker in structure(text):
+    for marker in structure(text) if markers is None else markers:
         if marker.kind != "heading" or marker.nesting:
             continue
         if start is None:

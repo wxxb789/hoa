@@ -17,7 +17,7 @@ from typing import Any
 import yaml
 
 from ..io import advisory_file_lock, atomic_write_bytes
-from .markdown import section_span
+from .markdown import Marker, section_span, structure
 
 DEFAULT_CAPABILITIES = (
     "core-design",
@@ -34,6 +34,13 @@ TRACKED_FILES = ("SKILL.md", "agents/openai.yaml")
 AUXILIARY_DIR_NAMES = frozenset({"scripts", "assets", "references", "tests", "agents"})
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
+PROTECTED_HEADING_RE = re.compile(
+    r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
+    r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
+    r"oracles?|approvals?|sign[- ]offs?|permission|authorization|preflight|constraints?|"
+    r"stop|never|destructive)\b",
+    re.IGNORECASE,
+)
 BLOCK_MARKER_RE = re.compile(r"<!--\s*hoa:block:(?:begin|end)\b")
 BLOCK_RE = re.compile(
     r"<!--\s*hoa:block:begin\s+(?P<id>[a-z0-9-]+)\s+owner=(?P<owner>user|managed)\s+"
@@ -230,6 +237,17 @@ def section_body(text: str, heading: str) -> str | None:
     return text[bounds[0] : bounds[1]] if bounds is not None else None
 
 
+def editable_structure(text: str, source: Path) -> list[Marker]:
+    def reject_protected_heading(title: str) -> None:
+        if PROTECTED_HEADING_RE.search(title):
+            raise PersonalError(
+                f"{source}: protected heading {title!r} is inside an HTML block; "
+                "separate the heading from the HTML with a blank line before editing"
+            )
+
+    return structure(text, on_html_heading=reject_protected_heading)
+
+
 def _section_newline(text: str, body_start: int) -> str:
     # The heading's last physical line determines the inserted material's EOL.
     if body_start and text[body_start - 1] == "\n":
@@ -262,10 +280,10 @@ def append_to_section(text: str, heading: str, addition: str, source: Path) -> s
     bounds = section_span(text, heading)
     if bounds is None:
         raise PersonalError(f"{source}: target section {heading!r} not found")
-    return _append_section(text, addition, *bounds)
+    return append_section_body(text, addition, *bounds)
 
 
-def _append_section(text: str, addition: str, start: int, end: int) -> str:
+def append_section_body(text: str, addition: str, start: int, end: int) -> str:
     newline = _section_newline(text, start)
     insertion = start + len(text[start:end].rstrip("\r\n"))
     prefix = (
@@ -273,10 +291,19 @@ def _append_section(text: str, addition: str, start: int, end: int) -> str:
         if insertion == start and text[:start].endswith(("\n", "\r"))
         else newline * 2
     )
-    tail = text[insertion:]
-    suffix = "" if tail.startswith(("\n", "\r")) else newline
+    # Keep any existing terminator intact, including a mixed or bare-CR one.
+    # A following block needs a blank line or it can merge into the addition.
+    eol = (
+        2
+        if text.startswith("\r\n", insertion)
+        else int(text.startswith(("\n", "\r"), insertion))
+    )
+    resume = insertion + eol
+    suffix = text[insertion:resume] or newline
+    if end < len(text) and not text.startswith(("\n", "\r"), resume):
+        suffix *= 2
     content = adapt_newlines(normalize_newlines(addition).strip("\n"), newline)
-    return text[:insertion] + prefix + content + suffix + tail
+    return text[:insertion] + prefix + content + suffix + text[resume:]
 
 
 def insert_block_in_section(
@@ -287,19 +314,20 @@ def insert_block_in_section(
 ) -> str:
     # This caller passes a whole SKILL.md, not just its CommonMark body.
     _, _, offset = _frontmatter_bounds(text, source)
-    bounds = section_span(text[offset:], heading)
+    body = text[offset:]
+    bounds = section_span(body, heading, markers=editable_structure(body, source))
     if bounds is None:
-        newline = detect_newline(text)
+        newline = _section_newline(text, len(text))
         return (
-            text
-            + (newline if text.endswith(("\r", "\n")) else newline * 2)
+            text.rstrip("\r\n")
+            + newline * 2
             + f"## {heading}"
             + newline * 2
             + adapt_newlines(block_text, newline)
             + newline
         )
     start, end = bounds
-    return _append_section(text, block_text, offset + start, offset + end)
+    return append_section_body(text, block_text, offset + start, offset + end)
 
 
 def read_openai_policy(

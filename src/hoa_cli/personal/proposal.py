@@ -23,11 +23,13 @@ from .mutation import PersonalWrite, plan_skill_change, run_personal_write
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
+    PROTECTED_HEADING_RE,
     SLUG_RE,
     Block,
     PersonalError,
     append_to_section,
     detect_newline,
+    editable_structure,
     entry_path,
     load_manifest,
     normalize_newlines,
@@ -67,13 +69,6 @@ OPTIONAL_KEYS = frozenset(
 )
 MUST_HOLD_HEADING = "must-hold rules"
 _CAPABILITY_REFERENCE = re.compile(r"Read \.\./[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md")
-PROTECTED_HEADING_RE = re.compile(
-    r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
-    r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
-    r"oracles?|approvals?|sign[- ]offs?|permission|authorization|preflight|constraints?|"
-    r"stop|never|destructive)\b",
-    re.IGNORECASE,
-)
 HTML_RE = re.compile(r"<(?:[!?]|/?[a-zA-Z][a-zA-Z0-9-]*(?=[\s/>]))")
 MARKER_RE = re.compile(r"<!--\s*hoa:block:")
 SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
@@ -92,7 +87,10 @@ def _plain_markdown(value: object, where: str) -> str:
         raise PersonalError(f"{where} must use plain Markdown line breaks")
     if MARKER_RE.search(markdown):
         raise PersonalError(f"{where} may not inject ownership block markers")
-    if structure(markdown) or HTML_RE.search(markdown):
+    markers = structure(markdown)
+    if any(marker.kind == "code_block" for marker in markers):
+        raise PersonalError(f"{where} may not inject indented code blocks")
+    if markers or HTML_RE.search(markdown):
         raise PersonalError(f"{where} may not inject headings, fences, or raw HTML")
     return markdown
 
@@ -413,16 +411,14 @@ def _validate_triggers(record: dict[str, Any], skill_text: str, skill_md: Path) 
             )
 
 
-def _structure(text: str, *, protect_checks: bool = False) -> list[tuple[str, str]]:
+def _structure(text: str, source: Path) -> list[tuple[str, str]]:
     """Capture headings and gate bodies; neither may change during a proposal."""
-    markers = structure(text)
+    markers = editable_structure(text, source)
     result = []
     for index, marker in enumerate(markers):
         gate = ""
-        if marker.kind == "heading" and (
-            _is_must_hold(marker.title)
-            or (protect_checks and PROTECTED_HEADING_RE.search(marker.title))
-        ):
+        heading = marker.kind == "heading"
+        if heading and PROTECTED_HEADING_RE.search(marker.title):
             end = next(
                 (
                     following.start
@@ -434,7 +430,8 @@ def _structure(text: str, *, protect_checks: bool = False) -> list[tuple[str, st
                 len(text),
             )
             gate = text[marker.end : end]
-        result.append((text[marker.start : marker.end], gate))
+        source_text = text[marker.start : marker.end]
+        result.append((source_text.rstrip("\r\n") if heading else source_text, gate))
     return result
 
 
@@ -608,6 +605,7 @@ def _plan_proposal(
     block_changes: dict[str, dict[str, str]] = {}
     placement: dict[str, str] = {}
     if not already_adopted:
+        original_structure = _structure(body, skill_md)
         new_body, block_changes, placement = _proposed_text(
             record,
             body,
@@ -617,9 +615,7 @@ def _plan_proposal(
             adopt_user_blocks=adopt_user_blocks,
         )
         if new_body != body:
-            if _structure(new_body, protect_checks=True) != _structure(
-                body, protect_checks=True
-            ):
+            if _structure(new_body, skill_md) != original_structure:
                 raise PersonalError(
                     f"{skill_md}: proposal changes headings, Must-hold rules, or protected checks"
                 )

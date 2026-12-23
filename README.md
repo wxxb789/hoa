@@ -182,7 +182,9 @@ and are tracked in `.hoa-skill-manifest.json`. Updates preserve user-owned text 
 removes unchanged sibling packages installed by the reverted update.
 
 Personal Markdown section targets recognize top-level ATX and Setext headings, including closing
-ATX hashes. Headings inside fenced examples, block quotes, and lists are not section targets.
+ATX hashes. Headings inside fenced examples, block quotes, lists, and raw HTML are not section
+targets. If an HTML block absorbs an ATX heading for a protected section, edits are refused;
+separate the heading from the HTML with a blank line before retrying.
 
 Personal writes coordinate through a skills-root lock; editors that do not use that lock are not
 serialized. A write failure reports `not-committed` or `needs-manual-recovery`; in the latter case,
@@ -214,6 +216,7 @@ These commands also accept JSONL; use `--proposal-id` to select a record from a 
 Validation without `--dest` only checks the schema. With `--dest`, positives and hard negatives
 use the same lexical matcher as `route`, not text in `Preferences`. Adoption cannot change the
 parent's **Must-hold rules** and requires `--adopt` to replace an edited ownership block.
+Proposed Markdown cannot include indented code blocks, including code nested inside a list.
 Details and gate evidence are in
 [`evals/results/2026-12-21-personal-skill-base.md`](evals/results/2026-12-21-personal-skill-base.md).
 
