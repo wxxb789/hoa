@@ -40,10 +40,21 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Install gitleaks (pinned)
         run: uv run --locked python .harness/lib/install_gitleaks.py
+      - name: Cache the native PEP 723 parser build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            .harness/pep723-native/target
+          key: pep723-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.harness/pep723-native/Cargo.lock', '.harness/pep723-native/rust-toolchain.toml') }}-${{ hashFiles('.harness/pep723-native/Cargo.toml', '.harness/pep723-native/build.rs', '.harness/pep723-native/src/**') }}
+          restore-keys: pep723-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.harness/pep723-native/Cargo.lock', '.harness/pep723-native/rust-toolchain.toml') }}-
       - name: Fetch locked PEP 723 parser dependencies
-        run: cargo fetch --locked --manifest-path .harness/pep723-native/Cargo.toml
+        working-directory: .harness/pep723-native
+        run: cargo fetch --locked
       - name: Build PEP 723 parser offline
-        run: cargo build --frozen --manifest-path .harness/pep723-native/Cargo.toml
+        working-directory: .harness/pep723-native
+        run: cargo build --frozen
       - name: Harness gate (core + evals)
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
@@ -65,10 +76,21 @@ jobs:
           python-version: "3.13"
           enable-cache: true
           cache-dependency-glob: uv.lock
+      - name: Cache the native PEP 723 parser build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            .harness/pep723-native/target
+          key: pep723-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.harness/pep723-native/Cargo.lock', '.harness/pep723-native/rust-toolchain.toml') }}-${{ hashFiles('.harness/pep723-native/Cargo.toml', '.harness/pep723-native/build.rs', '.harness/pep723-native/src/**') }}
+          restore-keys: pep723-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.harness/pep723-native/Cargo.lock', '.harness/pep723-native/rust-toolchain.toml') }}-
       - name: Fetch locked PEP 723 parser dependencies
-        run: cargo fetch --locked --manifest-path .harness/pep723-native/Cargo.toml
+        working-directory: .harness/pep723-native
+        run: cargo fetch --locked
       - name: Build PEP 723 parser offline
-        run: cargo build --frozen --manifest-path .harness/pep723-native/Cargo.toml
+        working-directory: .harness/pep723-native
+        run: cargo build --frozen
       - name: Harness gate (cli-harness on Windows)
         run: uv run --locked python .harness/check.py --group cli-harness
 

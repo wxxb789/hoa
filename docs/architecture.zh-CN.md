@@ -111,9 +111,10 @@ artifact 在 `<name>.md` 或 `<name>/README.md` 中使用 `<!-- index: ... -->` 
 可选的 `workflow_dispatch` 输入（`run_macos`、`run_windows_stress`）可按需运行 macOS `gdd-runner`
 验证与十轮 Windows 生命周期压测，均非必需检查。没有 release job。
 
-Python 3.13 与所有 harness 依赖统一锁定在根目录 `pyproject.toml` + `uv.lock`。
-本地运行完整门禁（与 CI `test` 一致）：
-`uv run --locked python .harness/check.py`（支持 `--group core` / `--group evals`，详见 [`.harness/README.md`](../.harness/README.md)）。
+Python 3.13 与 harness 的 Python 依赖锁定在根目录 `pyproject.toml` + `uv.lock`。
+先使用固定版本的 Rust 工具链和 Cargo [构建原生 PEP 723 解析器](../.harness/README.md#dependencies)，
+再在本地运行完整门禁（与 CI `test` 一致）：
+`uv run --locked python .harness/check.py`（也可选择 `--group core` 或 `--group evals`）。
 
 | Job | 命令 / 范围 | 检查内容 |
 |---|---|---|

@@ -15,10 +15,10 @@ EXPECTED_GITLEAKS_INSTALL_CMD = [
     "python",
     ".harness/lib/install_gitleaks.py",
 ]
-NATIVE_PEP723_MANIFEST = ["--manifest-path", ".harness/pep723-native/Cargo.toml"]
+NATIVE_PEP723_DIR = ".harness/pep723-native"
 EXPECTED_PEP723_SETUP = [
-    ["cargo", "fetch", "--locked", *NATIVE_PEP723_MANIFEST],
-    ["cargo", "build", "--frozen", *NATIVE_PEP723_MANIFEST],
+    ["cargo", "fetch", "--locked"],
+    ["cargo", "build", "--frozen"],
 ]
 EXPECTED_MATRIX_OSES = ["ubuntu-latest", "windows-latest"]
 EXPECTED_OBSERVER_INSTALL_CMD = ["pnpm", "install", "--frozen-lockfile"]
@@ -286,7 +286,11 @@ def _validate_test_job(
         if tokens == EXPECTED_GITLEAKS_INSTALL_CMD:
             gitleaks_install_steps += 1
             continue
-        if tokens in EXPECTED_PEP723_SETUP and not seen_invocations:
+        if (
+            tokens in EXPECTED_PEP723_SETUP
+            and not seen_invocations
+            and step.get("working-directory") == NATIVE_PEP723_DIR
+        ):
             pep723_setup.append(tokens)
             continue
         if tokens[: len(EXPECTED_GATE_PREFIX)] != EXPECTED_GATE_PREFIX:
@@ -610,7 +614,12 @@ def _validate_single_group_job(
         if _is_continue_on_error_enabled(step.get("continue-on-error")):
             continue
         tokens = shlex.split(run_cmd.strip())
-        if needs_pep723 and tokens in EXPECTED_PEP723_SETUP and not gate_runs:
+        if (
+            needs_pep723
+            and tokens in EXPECTED_PEP723_SETUP
+            and not gate_runs
+            and step.get("working-directory") == NATIVE_PEP723_DIR
+        ):
             pep723_setup.append(tokens)
             continue
         if not _is_group_gate_tokens(tokens, expected_group):

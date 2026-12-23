@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -163,10 +165,42 @@ def test_native_parser_only_reads_metadata_not_scripts_or_requirement_urls(tmp_p
 
 
 def test_missing_native_parser_fails_closed(tmp_path, monkeypatch):
-    monkeypatch.setattr(check_pep723_imports, "NATIVE_BIN", tmp_path / "absent-parser")
+    target = tmp_path / "redirected-target"
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(target))
     result = _gate(tmp_path, {SCRIPT: EMPTY + ENTRYPOINT})
     assert result.status == "FAIL" and result.setup_error
-    assert "missing native parser" in result.detail
+    assert str(target / "debug") in result.detail
+
+
+def test_redirected_native_parser_rejects_stale_build(tmp_path, monkeypatch):
+    binary = check_pep723_imports._native_binary()
+    crate = tmp_path / "native"
+    for path in check_pep723_imports.NATIVE_BUILD_INPUTS:
+        dest = crate / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(check_pep723_imports.NATIVE_DIR / path, dest)
+    config = crate / ".cargo" / "config.toml"
+    config.parent.mkdir()
+    target = json.dumps(binary.parent.parent.as_posix())
+    config.write_text(f"[build]\ntarget-dir = {target}\n", encoding="utf-8")
+    monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
+    monkeypatch.delenv("CARGO_BUILD_TARGET_DIR", raising=False)
+    monkeypatch.setattr(check_pep723_imports, "NATIVE_DIR", crate)
+    root = tmp_path / "scripts-root"
+    source = {SCRIPT: EMPTY + ENTRYPOINT}
+    assert _gate(root, source).status == "PASS"
+
+    for path, addition in (
+        ("src/main.rs", b"\n// Edited.\n"),
+        ("Cargo.lock", b"\n# Edited.\n"),
+    ):
+        build_input = crate / path
+        original = build_input.read_bytes()
+        build_input.write_bytes(original + addition)
+        result = _gate(root, source)
+        assert result.status == "FAIL" and result.setup_error, path
+        assert str(binary) in result.detail
+        build_input.write_bytes(original)
 
 
 def test_native_results_stay_with_their_own_scripts(tmp_path):

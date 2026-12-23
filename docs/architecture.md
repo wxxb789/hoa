@@ -122,9 +122,10 @@ Optional `workflow_dispatch` inputs (`run_macos` and `run_windows_stress`) run
 macOS `gdd-runner` verification and the ten-pass Windows lifecycle stress suite
 on demand and are not required. There is no release job.
 
-Python 3.13 and all harness dependencies are locked once in root `pyproject.toml` + `uv.lock`.
-Run the full local gate (matching CI `test`) with one command:
-`uv run --locked python .harness/check.py` (`--group core` or `--group evals`; see [`.harness/README.md`](../.harness/README.md)).
+Python 3.13 and the Python harness dependencies are locked in root `pyproject.toml` + `uv.lock`.
+Before running the local gate, [build the native PEP 723 parser](../.harness/README.md#dependencies)
+with the pinned Rust toolchain and Cargo. Then run the full gate (matching CI `test`):
+`uv run --locked python .harness/check.py` (or select `--group core` or `--group evals`).
 
 | Job | Command / Scope | Protects |
 |---|---|---|

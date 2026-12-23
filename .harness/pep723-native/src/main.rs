@@ -35,6 +35,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .unwrap_or_else(|error| json!({"error": error.to_string()}))
         })
         .collect();
-    serde_json::to_writer(io::stdout().lock(), &output)?;
+    serde_json::to_writer(
+        io::stdout().lock(),
+        &(env!("HOA_PEP723_BUILD_SHA256"), output),
+    )?;
     Ok(())
 }
