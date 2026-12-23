@@ -61,25 +61,6 @@ MAX_ACTIVE_CYCLE_SECONDS = 24 * 3600.0
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
-def _show_settings(args, path):
-    # Both settings are operator-only. Validate repo config only for an explicit target.
-    if args.repo and path and (repo_cfg := skill_config.repo_skills_config_path(path)):
-        section = skill_config.read_skills_config(repo_cfg).get("gdd", {})
-        skill_config._validate_repo_section(section, "gdd", repo_cfg)
-
-    timing = args.cycle_timing or os.environ.get("GDD_CYCLE_TIMING")
-    branch = (args.base_branch or os.environ.get("GDD_BASE_BRANCH")) if path else None
-    if (not timing or (path and not branch)) and (
-        user_cfg := skill_config.find_stem_file(skill_config.hoa_config_dir(), skill_config.SKILLS_STEM)
-    ):
-        section = skill_config.read_skills_config(user_cfg, allow_structured_tables=True).get("gdd", {})
-        if not timing:
-            _, timing = skill_config.lookup_section_key(section, "gdd", "GDD_CYCLE_TIMING", path=user_cfg)
-        if path and not branch:
-            _, branch = skill_config.lookup_section_key(section, "gdd", "GDD_BASE_BRANCH", path=user_cfg)
-    return timing is True or (timing or "").strip().lower() in _TRUTHY, branch
-
-
 def _parse_iso(ts):
     try:
         moment = datetime.fromisoformat(ts)
@@ -328,8 +309,11 @@ def attributable_lineage(run_dir, goal):
     return lineage.get("goal") == goal and lineage.get("stage") in AGENT_STAGES
 
 
-def resolve_base_ref(path, branch):
+def resolve_base_ref(path, explicit=None):
     """Use the configured branch, else fall back to origin/HEAD or origin/main."""
+    branch = skill_config.resolve(
+        "gdd", "GDD_BASE_BRANCH", flag=explicit, repo_root=path, allow_repo=False
+    )
     if branch:
         return f"origin/{branch.strip()}"
     ok, out, _ = run(["git", "-C", path, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
@@ -524,7 +508,12 @@ def cmd_show(args):
     lines.append("")
     lines.append("LIVE")
     path, reason = resolve_repo_path(args.repo or repo) if repo else (None, None)
-    cycle_timing, base_branch = _show_settings(args, path)
+    timing_val = True if args.cycle_timing else skill_config.resolve(
+        "gdd", "GDD_CYCLE_TIMING", default="", repo_root=path or False, allow_repo=False
+    )
+    cycle_timing = (
+        timing_val if isinstance(timing_val, bool) else str(timing_val or "").strip().lower() in _TRUTHY
+    )
     if cycle_timing and repo:
         repo_rows = [row for row in matching if row["repo"] == repo]
         if repo_rows:
@@ -542,7 +531,7 @@ def cmd_show(args):
                 reason,
                 args.goal,
                 args.run_root,
-                base_branch,
+                args.base_branch,
                 ledger_run_names(matching),
             )
         )

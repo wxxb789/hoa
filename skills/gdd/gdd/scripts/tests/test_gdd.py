@@ -1104,6 +1104,15 @@ class LastRunAttributionTests(GddCase):
             self.assertEqual(via_status.returncode, 0, via_status.stderr)
             self.assertIn("cycle_timing: active=25.00h external_wait=0s wall=25.00h OVER_24H_REPLAN", via_status.stdout)
             self.assertIn("ahead_of_origin_main: 0", via_status.stdout)
+
+            for setting, enabled in (("true", True), ("false", False)):
+                with self.subTest(cycle_timing=setting):
+                    write(cfg_file, f"[gdd]\ncycle_timing = {setting}\n")
+                    via_show = self.run_tool(
+                        DELIVERY, "show", "--repo", self.repo, "--goal", "0095", "--state-file", ledger,
+                    )
+                    self.assertEqual(via_show.returncode, 0, via_show.stderr)
+                    self.assertEqual("cycle_timing:" in via_show.stdout, enabled)
         finally:
             os.remove(cfg_file)
 
@@ -1117,19 +1126,29 @@ class LastRunAttributionTests(GddCase):
             self.assertNotEqual(status_rejected.returncode, 0)
             self.assertIn("key 'cycle_timing'", status_rejected.stderr)
 
-            # Without `--repo`, viewing another repo's goal from a cwd with forbidden repo config
-            # MUST NOT fail due to the unrelated cwd repository.
-            other_ok = self.run_tool(
-                DELIVERY, "show", "--goal", "0093", "--state-file", ledger,
-                cwd=self.repo, env={"GDD_REPO_ROOT": self.tmp},
-            )
-            self.assertEqual(other_ok.returncode, 0, other_ok.stderr)
-
-            # Bare `--repo other-repo` resolved via GDD_REPO_ROOT from an unrelated cwd repo with
-            # forbidden repo config MUST inspect other-repo (not cwd).
             other_root = os.path.join(self.tmp, "other-repos")
             other_repo = os.path.join(other_root, "other-repo")
             os.makedirs(other_repo, exist_ok=True)
+            with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+                handle.write("2026-12-10T01:00:00+00:00\tother-repo\t0097\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+
+            # Without `--repo`, viewing another repo's goal from a cwd with forbidden repo config
+            # MUST NOT fail due to the unrelated cwd repository.
+            other_ok = self.run_tool(
+                DELIVERY, "show", "--goal", "0097", "--state-file", ledger,
+                cwd=self.repo, env={"GDD_REPO_ROOT": other_root},
+            )
+            self.assertEqual(other_ok.returncode, 0, other_ok.stderr)
+
+            inferred_rejected = self.run_tool(
+                DELIVERY, "show", "--goal", "0095", "--state-file", ledger,
+                cwd=other_repo, env={"GDD_REPO_ROOT": self.tmp},
+            )
+            self.assertNotEqual(inferred_rejected.returncode, 0)
+            self.assertIn("key 'cycle_timing'", inferred_rejected.stderr)
+
+            # Bare `--repo other-repo` resolved via GDD_REPO_ROOT from an unrelated cwd repo with
+            # forbidden repo config MUST inspect other-repo (not cwd).
             bare_ok = self.run_tool(
                 DELIVERY, "show", "--repo", "other-repo", "--goal", "0093", "--state-file", ledger,
                 env={"GDD_REPO_ROOT": other_root}, cwd=self.repo,

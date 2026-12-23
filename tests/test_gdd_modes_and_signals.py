@@ -87,13 +87,11 @@ def test_repeated_finding_vs_distinct_defects_and_interrupt_levels(
     assert signal_combined_fix["defect_class"] == "missing_contract"
 
 
-def test_check_skill_links_rejects_broken_intra_skill_markdown_links(tmp_path: Path) -> None:
-    import sys
-
-    checks_dir = str(ROOT / ".harness" / "checks")
-    if checks_dir not in sys.path:
-        sys.path.insert(0, checks_dir)
-    import check_skill_links
+def test_check_skill_links_rejects_broken_intra_skill_markdown_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / ".harness" / "checks"))
+    check_skill_links = importlib.import_module("check_skill_links")
 
     skills_root = tmp_path / "skills"
     pkg = skills_root / "gdd" / "demo-skill"
