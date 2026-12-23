@@ -185,8 +185,10 @@ Personal Markdown section targets recognize top-level ATX and Setext headings, i
 ATX hashes. Headings inside block quotes, lists, and raw HTML are not section targets. Fenced code
 is opaque: its text never counts as a heading or triggers the absorbed-heading check. Outside fences,
 an absorbed heading blocks edits only if its name is exactly `Must-hold rules` or `Verification gate`
-(ignoring case and runs of whitespace). This also applies inside HTML `<pre>` and comments: `## Safety`
-is allowed there because it is not one of those names. To use a protected title as a real heading,
+(ignoring case and runs of whitespace). This also applies inside HTML `<pre>` and comments. An
+absorbed `## Security` or `## Safety` is ordinary block content, even if the same title would be
+protected as a Markdown heading. This avoids blocking edits because of literal examples, but an
+accidentally absorbed non-canonical gate no longer blocks edits either. To protect it as a heading,
 move it outside the absorbing block and separate it with a blank line. Actual headings retain the
 normal gate protections.
 

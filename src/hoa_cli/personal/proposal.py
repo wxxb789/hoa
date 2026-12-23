@@ -417,8 +417,7 @@ def _structure(text: str, source: Path) -> list[tuple[str, str]]:
     result = []
     for index, marker in enumerate(markers):
         gate = ""
-        heading = marker.kind == "heading"
-        if heading and PROTECTED_HEADING_RE.search(marker.title):
+        if marker.kind == "heading" and PROTECTED_HEADING_RE.search(marker.title):
             end = next(
                 (
                     following.start
@@ -430,9 +429,10 @@ def _structure(text: str, source: Path) -> list[tuple[str, str]]:
                 len(text),
             )
             gate = text[marker.end : end]
-        source_text = text[marker.start : marker.end]
-        if heading or marker.kind == "fence":
-            source_text = source_text.removesuffix("\n").removesuffix("\r")
+        # Appending at EOF may terminate the last marker's line without changing the block.
+        source_text = (
+            text[marker.start : marker.end].removesuffix("\n").removesuffix("\r")
+        )
         result.append((source_text, gate))
     return result
 

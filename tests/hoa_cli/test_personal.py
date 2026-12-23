@@ -3759,6 +3759,22 @@ def test_proposal_can_fill_a_heading_at_eof_without_terminator(tmp_path):
     assert skill.read_bytes() == raw + b"\n\n" + addition + b"\n"
 
 
+@pytest.mark.parametrize(
+    "marker", [b"***", b"    code"], ids=["thematic-break", "indented-code"]
+)
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_proposal_can_append_after_unterminated_eof_block(tmp_path, marker, eol):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    original = skill.read_text(encoding="utf-8")
+    before = original[: original.index("## Conditional Capabilities")]
+    raw = before.encode().replace(b"\n", eol) + marker
+    skill.write_bytes(raw)
+    addition = json.loads(FIXTURE.read_bytes())["proposed_markdown"].encode()
+    assert _personal_json(host, "apply", "--file", FIXTURE, "--apply")["applied"]
+    assert skill.read_bytes() == raw + eol * 2 + addition + eol
+
+
 @pytest.mark.parametrize("markdown", ["    code()", "- An item\n\n      nested_code()"])
 def test_proposal_rejects_indented_code_blocks(tmp_path, markdown):
     _, host = _init_host(tmp_path, "alpha-cap")
