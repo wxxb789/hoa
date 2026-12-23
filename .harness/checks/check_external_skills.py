@@ -34,8 +34,9 @@ import shutil
 import subprocess
 import sys
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import quote
 
 import yaml
 
@@ -304,12 +305,14 @@ def discover_local_skills(source_dir: Path, skill_root: str) -> list[str] | None
 
 def discover_github_skills(repo: str, branch: str, skill_root: str) -> list[str]:
     """Fetch live upstream skill list via `gh api` (falling back to GitHub REST API)."""
-    endpoint = f"repos/{repo}/git/trees/{branch}?recursive=1"
-    data: dict[str, Any] | None = None
+    base = PurePosixPath(skill_root)
+    if base.is_absolute() or ".." in base.parts:
+        raise ManifestError(f"invalid Git tree skill_root: {skill_root!r}")
+    endpoint = f"repos/{repo}/git/trees/{quote(branch, safe='')}?recursive=1"
     try:
         out = subprocess.check_output(
             ["gh", "api", endpoint],
-            text=True,
+            encoding="utf-8",
             stderr=subprocess.PIPE,
             creationflags=NO_WINDOW,
         )
@@ -327,14 +330,45 @@ def discover_github_skills(repo: str, branch: str, skill_root: str) -> list[str]
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read().decode("utf-8"))
 
-    prefix = skill_root.strip("/") + "/"
+    if not isinstance(data, dict) or not isinstance(data.get("truncated"), bool):
+        raise ManifestError("Git tree response must include a boolean truncated field")
+    if data["truncated"]:
+        raise ManifestError(
+            "GitHub returned a truncated tree; use a complete local checkout"
+        )
+    entries = data.get("tree")
+    if not isinstance(entries, list):
+        raise ManifestError("Git tree response must include a tree array")
+    kinds = {
+        "100644": "blob",
+        "100755": "blob",
+        "120000": "blob",
+        "040000": "tree",
+        "160000": "commit",
+    }
     found: list[str] = []
-    for entry in (data or {}).get("tree", []):
-        path = entry.get("path", "")
-        if path.startswith(prefix) and path.endswith("/SKILL.md"):
-            rel_dir = path[len(prefix) : -len("/SKILL.md")]
-            if rel_dir:
-                found.append(rel_dir)
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise ManifestError(f"Git tree entry {index} must include a path string")
+        path = PurePosixPath(entry["path"])
+        if not path.parts or path.is_absolute() or ".." in path.parts:
+            raise ManifestError(
+                f"Git tree entry {index} has an invalid relative path: {entry['path']!r}"
+            )
+        mode = entry.get("mode")
+        if (
+            not isinstance(mode, str)
+            or mode not in kinds
+            or entry.get("type") != kinds[mode]
+        ):
+            raise ManifestError(
+                f"Git tree entry {path.as_posix()!r} has an invalid mode/type pair"
+            )
+        if mode not in {"100644", "100755"} or path.name != "SKILL.md":
+            continue
+        if path.parent == base or not path.parent.is_relative_to(base):
+            continue
+        found.append(path.parent.relative_to(base).as_posix())
     return sorted(set(found))
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -227,24 +229,91 @@ sources:
             )
             self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
 
-    def test_check_upstream_defaults_to_github_when_no_local_dir(self) -> None:
+    def test_check_upstream_reads_complete_github_tree_entries(self) -> None:
         sys.path.insert(0, str(HARNESS_DIR))
         try:
             from checks import check_external_skills as mod
         finally:
             sys.path.pop(0)
 
+        tree = [
+            {"path": path, "mode": mode, "type": kind}
+            for path, mode, kind in (
+                ("skills/keep-one/SKILL.md", "100644", "blob"),
+                ("skills/drop-one/SKILL.md", "100755", "blob"),
+                ("skills/nested/über/SKILL.md", "100644", "blob"),
+                ("skills/symlink/SKILL.md", "120000", "blob"),
+                ("skills/directory/SKILL.md", "040000", "tree"),
+                ("skills/SKILL.md", "100644", "blob"),
+                ("skills-shadow/decoy/SKILL.md", "100644", "blob"),
+                ("skills/case-decoy/skill.md", "100644", "blob"),
+            )
+        ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             manifest = _write_manifest(root, VALID_MANIFEST)
-            with mock.patch.object(
-                mod,
-                "discover_github_skills",
-                return_value=["keep-one", "drop-one"],
-            ) as mocked:
-                rc = mod.main(["--manifest", str(manifest), "--check-upstream"])
-            self.assertEqual(rc, 0)
-            mocked.assert_called_once_with("example/alpha", "main", "skills")
+            args = ["--manifest", str(manifest), "--check-upstream", "--json"]
+            for entries, expected in ((tree[:2], 0), (tree, 1)):
+                with (
+                    self.subTest(expected=expected),
+                    mock.patch.object(
+                        mod.subprocess,
+                        "check_output",
+                        return_value=json.dumps({"tree": entries, "truncated": False}),
+                    ),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    rc = mod.main(args)
+                self.assertEqual(rc, expected)
+                result = json.loads(out.getvalue())
+                self.assertIs(result["ok"], expected == 0)
+                if expected:
+                    self.assertEqual(
+                        result["drift"]["alpha"], {"new": ["nested/über"], "stale": []}
+                    )
+
+    def test_check_upstream_fails_on_incomplete_or_malformed_github_evidence(
+        self,
+    ) -> None:
+        sys.path.insert(0, str(HARNESS_DIR))
+        try:
+            from checks import check_external_skills as mod
+        finally:
+            sys.path.pop(0)
+
+        complete = [
+            {"path": f"skills/{skill}/SKILL.md", "mode": "100644", "type": "blob"}
+            for skill in ("keep-one", "drop-one")
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = _write_manifest(Path(tmp), VALID_MANIFEST)
+            args = ["--manifest", str(manifest), "--check-upstream", "--json"]
+            for response, reason in (
+                ({"tree": complete, "truncated": True}, "truncated tree"),
+                ({"tree": complete, "truncated": "false"}, "boolean truncated field"),
+                ({"tree": complete}, "boolean truncated field"),
+                ({"truncated": False}, "tree array"),
+                ({"tree": {}, "truncated": False}, "tree array"),
+                ({"tree": [*complete, {}], "truncated": False}, "path string"),
+                (
+                    {"tree": [*complete, {"path": "skills/trap/SKILL.md"}], "truncated": False},
+                    "mode/type pair",
+                ),
+                (
+                    {"tree": [*complete, {"path": "skills/../trap/SKILL.md"}], "truncated": False},
+                    "invalid relative path",
+                ),
+            ):
+                with (
+                    self.subTest(reason=reason, response=response),
+                    mock.patch.object(
+                        mod.subprocess, "check_output", return_value=json.dumps(response)
+                    ),
+                    contextlib.redirect_stderr(io.StringIO()) as err,
+                ):
+                    rc = mod.main(args)
+                self.assertEqual(rc, 2)
+                self.assertIn(reason, err.getvalue())
 
     def test_uninitialized_awesome_skills_source_skips_unless_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
