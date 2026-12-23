@@ -132,9 +132,9 @@ GATE: PASS | GATE: PASS (partial: a, b) | GATE: FAIL
 ## 8. Size, Parser & Dependency-Hygiene Invariants
 
 - **Hand-written source cap (`<= 1,000` LOC)**: split along deep-module seams (`lib/`, `checks/`)
-  before crossing the cap. Generated code (`Code generated`, `DO NOT EDIT`, `@generated` headers or
-  `generated/` / `__generated__/` dirs) and upstream-ported files listed in
-  `.harness/upstream-manifest.txt` are exempt.
+  before crossing the cap. Declare generated paths with Git's `linguist-generated` attribute and
+  carried paths with the importer's typed `.harness/upstream-manifest.toml` inventory. Source
+  comments and directory names do not establish an exemption.
 - **Real parsers only**: use real AST/format parsers (`ast`, `ts.createSourceFile`, `go/parser`,
   `ast-grep`, `tomllib`, `json`, `PyYAML`, `Bun.YAML.parse`, `markdown-it-py`, `Xml`/`ElementTree`)
   for checks, doc link/path audits, and CI-parity proofs. Ban complex regexes over YAML, JSON,
