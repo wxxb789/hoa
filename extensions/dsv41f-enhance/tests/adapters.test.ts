@@ -36,7 +36,6 @@ const DS_HIGH_MODEL = { id: "deepseek-v4.1-flash-1214:high", providerID: "opende
 const OTHER_MODEL = { id: "example-model-b", providerID: "example-provider" };
 const L27_CMD = "echo hi > out.py";
 const L27_RE = /\[dsv41f-enhance:L27\]/;
-const USER_SUFFIX = getUserTurnSuffix();
 
 const ISOLATED_ENV_KEYS = [
   "HOA_DSV41F_STEER",
@@ -133,7 +132,7 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
       expect(ctxRes.messages).not.toBe(transcript);
       expect(ctxRes.messages[2]).toEqual({
         role: "user",
-        content: [{ type: "text", text: `Fix the test\n\n${USER_SUFFIX}` }],
+        content: [{ type: "text", text: `Fix the test\n\n${getUserTurnSuffix()}` }],
       });
       // Persisted transcript must remain untouched.
       expect(transcript[2]).toEqual({
@@ -254,7 +253,7 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
 
       onStart({ systemPrompt: "Base" }, ctxA);
       const reSteered = onContext({ messages: [{ role: "user", content: "Hi" }] }, ctxA);
-      expect(reSteered?.messages[0].content).toBe(`Hi\n\n${USER_SUFFIX}`);
+      expect(reSteered?.messages[0].content).toBe(`Hi\n\n${getUserTurnSuffix()}`);
 
       // session_shutdown clears tracked session state.
       onShutdown({}, ctxA);
@@ -480,7 +479,7 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       expect(dsMessages).toHaveLength(1);
       expect(dsMessages[0]).toEqual({
         role: "user",
-        content: [{ type: "text", text: `Fix bug\n\n${USER_SUFFIX}` }],
+        content: [{ type: "text", text: `Fix bug\n\n${getUserTurnSuffix()}` }],
       });
       expect(origUserMsg.content[0].text).toBe("Fix bug");
 
@@ -493,7 +492,7 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       });
       expect(dsMessages[0]).toEqual({
         role: "user",
-        content: [{ type: "text", text: `Fix bug\n\n${USER_SUFFIX}` }],
+        content: [{ type: "text", text: `Fix bug\n\n${getUserTurnSuffix()}` }],
       });
 
       // HOA_DSV41F_STEER=off disables ephemeral suffix injection through V2 context hook.
@@ -716,6 +715,21 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
           },
         });
       }
+      // Record 1 post-success failure: if the prior completed edit reset LP1 strikes, total is 1 (< 3)
+      // and the next edit is allowed; without a reset, total would hit 3 and throw LP1.
+      await beforeHook({
+        tool: "edit",
+        sessionID: "ses-sota",
+        id: "post-ok-err-0",
+        input: { filePath: "/abs/diff.ts" },
+      });
+      await afterHook({
+        tool: "edit",
+        sessionID: "ses-sota",
+        id: "post-ok-err-0",
+        status: "error",
+        error: "post-reset failure",
+      });
       await expect(
         beforeHook({
           tool: "edit",
@@ -758,6 +772,22 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
       // 4. Bounded inFlightCalls cap (> MAX_IN_FLIGHT_CALLS = 512): oldest calls are evicted,
       // and stale/evicted execute.after without sessionID or input fails safe cleanly.
       const retainedTarget = "/abs/cap-599.ts";
+      // Pre-seed 2 strikes on /abs/cap-0.ts before filling inFlightCalls so that an un-evicted
+      // error outcome for leak-0 (without input) pushes /abs/cap-0.ts to strike 3 and trips LP1.
+      for (let k = 0; k < 2; k += 1) {
+        await beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `seed-cap0-${k}`,
+          input: { filePath: "/abs/cap-0.ts" },
+        });
+        await afterHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `seed-cap0-${k}`,
+          status: "error",
+        });
+      }
       for (let i = 0; i < 600; i += 1) {
         await beforeHook({
           tool: "edit",
@@ -766,11 +796,9 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
           input: { filePath: `/abs/cap-${i}.ts` },
         });
       }
-      // leak-0 was evicted (>512 calls ago): 3 error afterHooks without input cannot recover its path,
-      // so /abs/cap-0.ts has 0 strikes.
-      for (let k = 0; k < 3; k += 1) {
-        await afterHook({ tool: "edit", sessionID: "ses-sota", id: "leak-0", status: "error" });
-      }
+      // leak-0 was evicted (>512 calls ago): an error afterHook without input cannot recover its path,
+      // so /abs/cap-0.ts stays at 2 strikes (allowed). Without eviction, this would add strike 3 -> LP1.
+      await afterHook({ tool: "edit", sessionID: "ses-sota", id: "leak-0", status: "error" });
       await expect(
         beforeHook({
           tool: "edit",
@@ -806,8 +834,40 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         }),
       ).rejects.toThrow(/\[dsv41f-enhance:LP1\]/);
 
-      // Idle clears remaining in-flight entries; stale execute.after without sessionID must not throw.
+      // Pre-seed 2 strikes on /abs/cap-598.ts while leak-598 is still retained (<512 calls ago),
+      // then fire session.idle: idle must clear ses-sota::leak-598 from inFlightCalls so a
+      // subsequent error afterHook with real sessionID (and no input) cannot add strike 3 -> LP1.
+      // Select DS_MODEL on ses-sota via session.model.selected so ses-sota remains allowlisted
+      // after session.idle clears activeRequestModel.
+      await host.pushEvent({
+        type: "session.model.selected",
+        data: { sessionID: "ses-sota", model: DS_MODEL },
+      });
+      for (let k = 0; k < 2; k += 1) {
+        await beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `seed-cap598-${k}`,
+          input: { filePath: "/abs/cap-598.ts" },
+        });
+        await afterHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: `seed-cap598-${k}`,
+          status: "error",
+        });
+      }
       await host.pushEvent({ type: "session.idle", data: { sessionID: "ses-sota" } });
+      await afterHook({ tool: "edit", sessionID: "ses-sota", id: "leak-598", status: "error" });
+      await expect(
+        beforeHook({
+          tool: "edit",
+          sessionID: "ses-sota",
+          id: "leak-598-next",
+          input: { filePath: "/abs/cap-598.ts" },
+        }),
+      ).resolves.toBeUndefined();
+      // Stale execute.after without sessionID still fails safe without throwing.
       await expect(
         afterHook({ tool: "shell", id: "leak-598", status: "completed", result: { output: "ok" } }),
       ).resolves.toBeUndefined();
@@ -892,7 +952,7 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         messages: nextDsMsgs,
       });
       expect(nextDsSystem).toHaveLength(1);
-      expect(nextDsMsgs[0]).toEqual({ role: "user", content: `Continue\n\n${USER_SUFFIX}` });
+      expect(nextDsMsgs[0]).toEqual({ role: "user", content: `Continue\n\n${getUserTurnSuffix()}` });
       await expect(runV2Write(toolHook, "ses-nonds-mid")).rejects.toThrow(L27_RE);
     } finally {
       await dispose();

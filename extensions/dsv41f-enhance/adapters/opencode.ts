@@ -80,11 +80,7 @@ export interface OpenCodeV2Disposable {
 export interface OpenCodeV2ContextHookInput {
   sessionID?: string;
   agent?: string;
-  directory?: string;
-  worktree?: string;
-  location?: OpenCodeLocation | string;
   model?: OpenCodeModelRef | string | null;
-  providerID?: string;
   system?: Array<string | OpenCodeSystemPart>;
   messages?: unknown[];
   tools?: Record<string, unknown>;
@@ -248,8 +244,8 @@ function extractLocationCwd(location: OpenCodeLocation | string | undefined): st
 /**
  * Detect structured tool execution errors in OpenCode V2 `tool.hook("execute.after")` payloads.
  *
- * Uses ONLY structured V2 fields (`status === "error"`, `error`, `result.error`, `result.isError`,
- * `result.status === "error"`, `result.metadata.error`, `result.metadata.isError`)
+ * Uses ONLY native structured V2 fields (`status === "error"`, `error`, `result.metadata.error`,
+ * `result.metadata.isError`)
  * — never scrapes free-form output text (which false-positives when a successful edit echoes diff
  * or LSP output containing `"error:"`).
  */
@@ -275,14 +271,6 @@ function isOpenCodeToolOutcomeError(
       ? (input.result as Record<string, unknown>)
       : undefined;
   if (resultRec) {
-    if (resultRec.isError === true || Boolean(resultRec.error)) {
-      return true;
-    }
-    if (typeof resultRec.status === "string") {
-      if (resultRec.status.trim().toLowerCase() === "error") {
-        return true;
-      }
-    }
     const meta =
       resultRec.metadata && typeof resultRec.metadata === "object"
         ? (resultRec.metadata as Record<string, unknown>)
@@ -811,13 +799,8 @@ export async function setupOpenCodeV2Plugin(
 
   try {
     const contextHook = await ctx.session.hook("context", async (input) => {
-      const model = extractOpenCodeModel(input?.model, input?.providerID);
+      const model = extractOpenCodeModel(input?.model);
       tracker.rememberActiveRequestModel(input?.sessionID, model);
-      const ctxCwd =
-        input?.directory ?? input?.worktree ?? extractLocationCwd(input?.location);
-      if (ctxCwd) {
-        rememberSessionCwd(input?.sessionID, ctxCwd);
-      }
 
       const profile = resolveModelProfile(model.modelId, model.providerId);
       if (!profile) {
@@ -847,7 +830,7 @@ export async function setupOpenCodeV2Plugin(
             ? input.sessionID.trim()
             : undefined;
         const effectiveCwd =
-          ctxCwd ?? (sid ? sessionCwds.get(sid) : undefined) ?? baseCwd;
+          (sid ? sessionCwds.get(sid) : undefined) ?? baseCwd;
         const addon = buildPromptAddon(effectiveCwd, { profile, cache: true });
         if (addon) {
           appendPromptAddonToSystem(input.system, addon);
