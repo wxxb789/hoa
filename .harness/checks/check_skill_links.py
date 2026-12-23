@@ -18,7 +18,7 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
@@ -318,7 +318,7 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
     def _walk_links(children: list, base_line: int, raw: str, out: list[tuple[int, str]]) -> None:
         for child in children:
             if child.type == "link_open":
-                href = str(child.attrGet("href") or "").strip()
+                href = str(child.attrGet("href") or "")
                 pos = child.meta.get("src_pos")
                 line_no = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
                 out.append((line_no, href))
@@ -336,13 +336,17 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
                 base_line = (tok.map[0] + 1) if tok.map else 1
                 _walk_links(tok.children, base_line, tok.content or "", links)
         for number, href in links:
-            raw_target = href.split("#", 1)[0].split("?", 1)[0].strip()
-            if raw_target.startswith("/") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw_target):
+            try:
+                parsed = urlsplit(href.strip())
+            except ValueError:
+                # An invalid URL authority cannot refer to a file in the skill.
                 continue
-            target_str = unquote(raw_target)
+            if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
+                continue
+            target_str = unquote(parsed.path)
             if (
-                not target_str.lower().endswith(".md")
-                or PLACEHOLDER.search(target_str)
+                PurePosixPath(target_str).suffix.lower() != ".md"
+                or any(marker in target_str for marker in ("<", ">", "*", "..."))
             ):
                 continue
             resolved = Path(os.path.normpath(path.parent / target_str))
