@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -321,6 +322,10 @@ sources:
                     {"tree": [*complete, {"path": "skills/trap/SKILL.md", "mode": "100644", "type": "tree"}], "truncated": False},
                     "mode/type pair",
                 ),
+                (
+                    {"tree": [{"path": "skills", "mode": "160000", "type": "commit"}], "truncated": False},
+                    "configured skill root 'skills' is not a directory tree",
+                ),
             ):
                 with (
                     self.subTest(reason=reason, response=response),
@@ -343,6 +348,8 @@ sources:
                 ("skill_root: skills", "skill_root: skills/"),
                 ("skill_root: skills", r"skill_root: 'skills\nested'"),
                 ("skill_root: skills", "skill_root: 'skills/aux'"),
+                ("skill_root: skills", "skill_root: 'C:/skills'"),
+                ("keep-one:", "'C:/keep-one':"),
             ):
                 with self.subTest(malformed=malformed):
                     manifest = _write_manifest(root, VALID_MANIFEST.replace(original, malformed))
@@ -355,18 +362,45 @@ sources:
         finally:
             sys.path.pop(0)
 
-        with (
-            mock.patch.object(mod.subprocess, "check_output", side_effect=FileNotFoundError),
-            mock.patch.object(mod.urllib.request, "urlopen") as request,
-        ):
-            request.return_value.__enter__.return_value.read.return_value = json.dumps({
-                "tree": [{"path": "skills/one/SKILL.md", "mode": "100644", "type": "blob"}],
-                "truncated": False,
-            }).encode()
-            self.assertEqual(mod.discover_github_skills("example/alpha", "release/one", "skills"), ["one"])
-        url = urlsplit(request.call_args.args[0].full_url)
-        self.assertEqual(url.hostname, "api.github.com")
-        self.assertEqual(unquote(PurePosixPath(url.path).name), "release/one")
+        for failure in (FileNotFoundError(), subprocess.TimeoutExpired("gh", 30)):
+            with (
+                self.subTest(failure=failure),
+                mock.patch.object(mod.subprocess, "check_output", side_effect=failure),
+                mock.patch.object(mod.urllib.request, "urlopen") as request,
+            ):
+                request.return_value.__enter__.return_value.read.return_value = json.dumps({
+                    "tree": [{"path": "skills/one/SKILL.md", "mode": "100644", "type": "blob"}],
+                    "truncated": False,
+                }).encode()
+                self.assertEqual(mod.discover_github_skills("example/alpha", "release/one", "skills"), ["one"])
+                url = urlsplit(request.call_args.args[0].full_url)
+                self.assertEqual(url.hostname, "api.github.com")
+                self.assertEqual(unquote(PurePosixPath(url.path).name), "release/one")
+
+    def test_clone_upstream_selects_literal_directory_not_gitignore_pattern(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            _make_skill(source, ".", "skills[a]", "keep-one")
+            _make_skill(source, ".", "skillsa", "false-match")
+            for git_args in (
+                ("init", "--quiet", "--initial-branch=main"),
+                ("add", "--", "."),
+                ("-c", "user.name=Example", "-c", "user.email=dev@example.com", "commit", "--quiet", "-m", "Fixture"),
+            ):
+                subprocess.run(["git", *git_args], cwd=source, check=True, capture_output=True)
+            manifest = _write_manifest(root, VALID_MANIFEST.replace("skill_root: skills", "skill_root: 'skills[a]'"))
+            dest = root / "upstream"
+            with mock.patch.dict(os.environ, {
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": f"url.{source.as_uri()}.insteadOf",
+                "GIT_CONFIG_VALUE_0": "https://github.com/example/alpha.git",
+            }):
+                result = self.run_cli("clone-upstream", "--manifest", str(manifest), "--dest", str(dest))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            checkout = dest / ".repos" / "alpha"
+            self.assertTrue((checkout / "skills[a]" / "keep-one" / "SKILL.md").is_file())
+            self.assertFalse((checkout / "skillsa" / "false-match" / "SKILL.md").exists())
 
     def test_uninitialized_awesome_skills_source_skips_unless_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
