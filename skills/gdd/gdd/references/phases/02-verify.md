@@ -3,8 +3,8 @@
 The agent's report is a claim, never evidence:
 
 - Settle the tree before gating: sample `git status --porcelain` and the newest mtime under changed
-  paths twice a few seconds apart, and run gates only when both samples match. A failure within seconds
-  of a `done` report is suspect by default — re-run once on the settled tree before calling it real.
+  paths twice a few seconds apart, and run gates only when both samples match. Invalidate a gate run
+  if the execution evidence shows it observed a different tree.
 - **Resolve local gate concurrency from the project profile, not from CI's default.** Take the worker
   count from the profile or a `GDD_*` key with a conservative documented default; on a host smaller than
   the CI runner, the default parallelism triggers an OOM kill that reads like a code regression. Record
@@ -14,13 +14,13 @@ The agent's report is a claim, never evidence:
 - Read model and provider metadata early before `events.ndjson` truncates (`events_truncated`); when the
   run record says `model: null`, cite the CLI config's default as config default, never as the run's fact.
 - Run the repo's gates yourself and read real exit codes.
-- **Exit 0 means the process ended, not that the phase finished.** Read the run's final assistant text
-  (`answer.md`): a report ending with "the gate is running, waiting for its result" ended mid-gate.
-  Reconcile the run's partial work first (phase 7) and run the remaining gates yourself — never
-  accept the exit code as completion; a further attempt is a new `gdd.py stage` dispatch that
-  spends a round.
-- **A non-zero gate that names a missing build output is a prerequisite failure, not a regression.**
-  Read the message before calling it a delta; produce the artifacts and re-run.
+- **Exit 0 means the process ended, not that the phase finished.** Require terminal gate results
+  for the observed tree; `answer.md` can explain a missing result but cannot supply it. Reconcile
+  partial work first (phase 7) and run the remaining gates yourself. A further `gdd.py stage`
+  dispatch spends a round.
+- **Verify prerequisites at the boundary that owns them.** For a missing build output, use a
+  native filesystem check on the required artifact or the producer's typed result; repair the
+  prerequisite and rerun without treating the diagnostic text as the failure classification.
 - Map every contract clause to a test name or evidence row; a clause with no test is unfinished work.
 - **Check proof order.** For each clause, the report must show the pre-change expected failure or
   characterization baseline that was observed and then the green command with its exit code; where
@@ -56,6 +56,17 @@ With a frozen oracle, an inspection stage needs a passing receipt for its exact 
 After a manual implementation with no prior dispatch, run `gdd.py oracle-verify --repo <repo>
 --goal <goal>` before review. An explicit `stage --head` must resolve to the worktree's `HEAD`.
 
+Linked worktrees share the same frozen oracle and attempt history. Use checkout-relative paths in
+the verifier and invariant commands so they run against the active worktree. GDD moves an
+unambiguous legacy oracle and its receipts before resuming; it refuses conflicting records.
+
+A run can supply `gate-evidence.json` alongside `result.json`, with the matching `run_name` and a
+`failures` array. Each entry supplies `gate`, `path`, and `signature`. Include the executed `argv`
+array (available in `gdd.py commit --json` gate reports) to replace a matching failed gate summary
+with the detailed evidence. If that same `argv` failed more than once, also supply `gate_index`, the
+zero-based position in `result.json`'s full `gates` array. Without an exact invocation match, GDD keeps
+the failed gate summary as separate evidence.
+
 When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
 assumption to change instead of dispatching the same fix again. Commit a genuinely different
 candidate, then record that decision with:
@@ -86,15 +97,11 @@ commit and disclose it — decide, don't silently absorb.
 
 ## Pitfalls this phase answers
 
-- **A non-zero gate exit does not say *why*.** Wrappers flatten "the tool is missing", "the machine
-  killed the process" and "the code regressed" into the same `exit 1` — observed in three repos, where
-  a missing `omp`/`bun`/pinned `gitleaks` and a SIGKILL both read as a red suite. Before dispatching a
-  `fix` round on `rc=1`, grep the gate output for prerequisite markers (`not found`, `command not found`,
-  `is required to run`, `requires Gitleaks`, `ENOENT`, a missing `bin/`/`dist/`), check for a signal or
-  an OOM kill (`exit 137`, `-9`, `status: null`, a `dmesg`/`Killed` line), and only then treat it as a
-  code failure. Export the project's toolchain `PATH` (mise shims, `DOTNET_ROOT`, `GITLEAKS_VERSION`) in
-  the **same subshell** as the gate command — a fix dispatched against a missing tool burns a round for
-  nothing.
+- **A non-zero gate exit does not say why.** Before dispatching a `fix` round, use
+  [native validation evidence](../native-validation.md): distinguish a launch error, a signal, and a
+  reported failed check using the runner's structured results or the underlying process API. If
+  the wrapper provides only a combined exit code and human output, the attribution is unproved;
+  keep the gate failed. Set the project's toolchain environment in the same process as the gate.
 - **A self-reported "done" with no gate output is unverified.** Ask for exit codes, then run them.
 - **Put the project's own toolchain first on `PATH` before running its gates.** An ambient interpreter
   below the project's floor fails in a way that reads like a code defect.

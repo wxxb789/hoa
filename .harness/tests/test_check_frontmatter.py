@@ -99,16 +99,22 @@ class CheckFrontmatterTests(unittest.TestCase):
         self.assertIn("finding(s)", err)
 
     def test_revision_must_be_a_positive_integer_and_version_is_retired(self):
-        for number, (old, new, message) in enumerate((
-            ('revision: "1"', 'revision: "0"', "metadata.revision must be a positive integer"),
-            ('revision: "1"', 'revision: "0.1.0"', "metadata.revision must be a positive integer"),
-            ('revision: "1"', 'version: "0.1.0"', "use metadata.revision"),
-        )):
-            with self.subTest(new=new):
-                path = self.skill(f"rev-{number}", valid_frontmatter(f"rev-{number}")
-                                  .replace(old, new))
-                self.assertTrue(any(message in finding
+        invalid = ("0", "-1", "+1", "01", "1.0", "1e1", "1 ", " 1", "true", "\uff10\uff11", "[" * 2000)
+        for number, value in enumerate(invalid):
+            with self.subTest(value=value):
+                name = f"rev-{number}"
+                path = self.skill(name, valid_frontmatter(name).replace(
+                    'revision: "1"', f'revision: "{value}"'))
+                self.assertTrue(any("metadata.revision must be a positive integer" in finding
                                     for finding in frontmatter.check_skill(path)))
+        path = self.skill("legacy", valid_frontmatter("legacy").replace(
+            'revision: "1"', 'version: "0.1.0"'))
+        self.assertTrue(any("use metadata.revision" in finding
+                            for finding in frontmatter.check_skill(path)))
+        path = self.skill("legacy-top", valid_frontmatter("legacy-top").replace(
+            'metadata:', 'version: "0.1.0"\nmetadata:'))
+        finding, = frontmatter.check_skill(path)
+        self.assertIn("use metadata.revision", finding)
 
     def test_missing_skill_md_fails_beside_a_valid_skill(self):
         self.skill("good")
@@ -203,9 +209,13 @@ class CheckFrontmatterTests(unittest.TestCase):
              "add disable-model-invocation: true"),
             ("quoted", "disable-model-invocation", '"true"', "false", "must be a YAML boolean"),
             ("camel", "disableModelInvocation", "true", None,
-             "'disableModelInvocation' is misspelled"),
+             "unsupported frontmatter key 'disableModelInvocation'"),
             ("snake", "disable_model_invocation", "true", None,
-             "'disable_model_invocation' is misspelled"),
+             "unsupported frontmatter key 'disable_model_invocation'"),
+            ("missing-letter", "disable-model-invokation", "true", None,
+             "unsupported frontmatter key 'disable-model-invokation'"),
+            ("menu-off", "user-invocable", "false", None,
+             "unsupported frontmatter key 'user-invocable'"),
         ):
             with self.subTest(name=name):
                 path = self.skill(name, valid_frontmatter(name).replace(
@@ -219,6 +229,25 @@ class CheckFrontmatterTests(unittest.TestCase):
                     self.assertEqual(findings, [])
                 else:
                     self.assertTrue(any(message in finding for finding in findings), findings)
+
+    def test_allowed_frontmatter_uses_yaml_fields_not_spelling_in_prose_or_comments(self):
+        self.skill("demo", """---
+name: demo
+description: >-
+  Explains the old disableModelInvocation setting.
+# disable_model_invocation: true
+'disable-model-invocation': false
+license: Apache-2.0
+compatibility: Requires Python
+allowed-tools: Read
+metadata:
+  revision: '42'
+  areas: software-development
+  targets: runtime-agnostic
+---
+""")
+        code, out, err = self.run_main()
+        self.assertEqual(code, 0, out + err)
 
     def test_description_caps_depend_on_visibility(self):
         for name, length, hidden in (("visible-at-cap", 350, False), ("visible-long", 351, False),

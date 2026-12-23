@@ -38,6 +38,23 @@ def _capture_main(
     return rc, stdout.getvalue(), stderr.getvalue()
 
 
+def _seed_index_blob(root: Path, path: bytes, contents: bytes, *, stage: int) -> None:
+    subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+    (object_id,) = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=root,
+        input=contents,
+        capture_output=True,
+        check=True,
+    ).stdout.splitlines()
+    subprocess.run(
+        ["git", "update-index", "-z", "--index-info"],
+        cwd=root,
+        input=b"100644 %s %d\t%s\0" % (object_id, stage, path),
+        check=True,
+    )
+
+
 class CheckRunnerTests(unittest.TestCase):
     def test_cwd_independence_from_temp_directory_runs_real_check(self) -> None:
         script = REPO_ROOT / ".harness" / "check.py"
@@ -480,17 +497,116 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertIsNone(outcome.returncode)
         self.assertIn("refusing Windows batch shim", outcome.stderr)
 
-    def test_eol_parser_flags_crlf_and_mixed_and_ignores_lf(self) -> None:
-        sample = (
-            "i/lf    w/lf    attr/text=auto eol=lf\tAGENTS.md\n"
-            "i/crlf  w/crlf  attr/\tbad/crlf.py\n"
-            "i/mixed w/mixed attr/\tbad/mixed.md\n"
-            "i/-text w/-text attr/\tassets/logo.png\n"
-        )
+    def test_eol_check_uses_git_index_not_worktree_or_path_spelling(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args: str) -> None:
+                subprocess.run(
+                    ["git", *args], cwd=root, check=True, capture_output=True
+                )
+
+            git("init", "--quiet")
+            (root / ".gitattributes").write_bytes(b"* -text\n")
+            (root / "mentions i-crlf.txt").write_bytes(b"i/crlf\ni/mixed\n")
+            (root / "binary.dat").write_bytes(b"\0\r\n")
+            (root / "empty.txt").touch()
+            git("add", "--", ".")
+            git("update-index", "--chmod=+x", "mentions i-crlf.txt")
+            (root / "mentions i-crlf.txt").write_bytes(b"worktree only\r\n")
+            self.assertEqual(check_runner._check_eol(root).status, "PASS")
+
+            (root / "crlf.txt").write_bytes(b"index\r\n")
+            (root / "mixed.txt").write_bytes(b"index\r\nand\n")
+            git("add", "--", "crlf.txt", "mixed.txt")
+            (root / "crlf.txt").write_bytes(b"clean worktree\n")
+            result = check_runner._check_eol(root)
+            self.assertEqual(result.status, "FAIL")
+            self.assertEqual(
+                result.lines,
+                (
+                    "crlf.txt:1: tracked with i/crlf",
+                    "mixed.txt:1: tracked with i/mixed",
+                ),
+            )
+
+    def test_eol_check_fails_closed_on_malformed_index_records(self) -> None:
+        for fields in (
+            ("100644", "0", "lf", "valid.txt", "partial"),
+            ("100644", "0", "unknown", "file.txt", ""),
+            ("100644", "0", "", "file.txt", ""),
+            ("100644", "0", "lf", "", ""),
+            ("invalid-mode", "0", "lf", "file.txt", ""),
+            ("120000", "0", "lf", "symlink", ""),
+            ("100644", "unknown-stage", "lf", "file.txt", ""),
+        ):
+            output = "\0".join(fields)
+            with (
+                self.subTest(output=output),
+                mock.patch.object(
+                    check_runner,
+                    "_run_cmd",
+                    return_value=check_runner.CmdOutcome(0, output, ""),
+                ),
+            ):
+                result = check_runner._check_eol(REPO_ROOT)
+                self.assertEqual(result.status, "FAIL")
+                self.assertIn("evidence is invalid", result.detail)
+
+    def test_eol_check_fails_when_git_cannot_produce_index_evidence(self) -> None:
+        for outcome in (
+            check_runner.CmdOutcome(129, "", "Git exited before emitting evidence"),
+            check_runner.CmdOutcome(None, "", "capture unavailable", setup_error=True),
+        ):
+            with (
+                self.subTest(outcome=outcome),
+                mock.patch.object(check_runner, "_run_cmd", return_value=outcome),
+            ):
+                result = check_runner._check_eol(REPO_ROOT)
+            self.assertEqual(result.status, "FAIL")
+            self.assertEqual(result.setup_error, outcome.setup_error)
+
+    def test_structured_stdout_is_reversible_and_cannot_be_truncated(
+        self,
+    ) -> None:
+        command = [
+            sys.executable,
+            "-c",
+            r"import sys; sys.stdout.buffer.write(b'a\x00b\r\n\xff')",
+        ]
+        result = harness_proc.run_cmd(command, REPO_ROOT, structured_stdout=True)
+        self.assertEqual(result.returncode, 0)
         self.assertEqual(
-            check_runner._parse_non_lf_paths(sample),
-            [("bad/crlf.py", "i/crlf"), ("bad/mixed.md", "i/mixed")],
+            result.stdout.encode("utf-8", "surrogateescape"), b"a\0b\r\n\xff"
         )
+        with mock.patch.object(harness_proc, "MAX_CAPTURE_BYTES", 4):
+            result = harness_proc.run_cmd(command, REPO_ROOT, structured_stdout=True)
+        self.assertTrue(result.setup_error)
+        self.assertIn("structured stdout exceeds 4 bytes", result.stderr)
+
+    def test_eol_check_rejects_unmerged_git_index_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _seed_index_blob(root, b"conflict.txt", b"unmerged\r\n", stage=3)
+            result = check_runner._check_eol(root)
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn(
+                "'conflict.txt': unmerged Git index entry (stage 3)", result.detail
+            )
+
+    @unittest.skipIf(
+        os.name == "nt", "Git on Windows does not use raw POSIX path bytes"
+    )
+    def test_eol_check_reports_index_path_with_non_utf8_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = b"bad-\xff\r.txt"
+            _seed_index_blob(root, path, b"index\r\n", stage=0)
+            result = check_runner._check_eol(root)
+            self.assertEqual(result.status, "FAIL")
+            self.assertEqual(
+                result.lines, (f"{os.fsdecode(path)!r}:1: tracked with i/crlf",)
+            )
 
     def test_eol_check_fails_closed_on_zero_tracked_files(self) -> None:
         empty_outcome = check_runner.CmdOutcome(0, "", "")

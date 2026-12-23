@@ -7,8 +7,8 @@ A programmatic guard or drift gate should prove two things in its public CLI tes
 2. **Must-pass proof**: a valid fixture exits zero with zero false positives, including edge
    cases (symlinks, fenced code blocks, allowlisted fixtures, external URLs).
 
-A gate that has only been run against a clean repository is unverified — a broken glob,
-regex typo, or silent early return passes forever while providing zero protection.
+A clean repository is not a must-fail control: a silent early return can pass it without
+exercising the decision.
 
 ## Scope & Restraint
 
@@ -32,73 +32,16 @@ standalone runner when the gate clears the irreversible-harm bar) should:
 - Registers at least one **must-fail fixture** per rule the gate enforces and at least one
   **must-pass fixture** covering realistic valid inputs.
 - Asserts both the **exit code** (`0` for must-pass, non-zero for must-fail) and the
-  **diagnostic contract** (exact rule/kind, offending path/line/key, or structured JSON field)
+  **diagnostic contract** (typed rule/kind and offending path, line, or key in the result)
   so a gate cannot pass a must-fail case by crashing with an unrelated `KeyError` or syntax
   error.
 - When a standalone matrix runner is warranted by the irreversible-harm bar, emits a
   deterministic summary: `PASS N cases (M must-fail, K must-pass)`.
 
-## Minimal Zero-Dependency Runner Pattern (Irreversible-Harm Gates)
-
-```python
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.13"
-# dependencies = []
-# ///
-"""Minimal self-test matrix for a CLI gate script."""
-from __future__ import annotations
-
-import subprocess
-import sys
-import tempfile
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Callable
-
-
-@dataclass(frozen=True)
-class GateCase:
-    name: str
-    expect_fail: bool
-    setup: Callable[[Path], None]
-    expect_token: str  # substring required in stdout/stderr when expect_fail is True
-
-
-def run_matrix(gate_script: Path, cases: list[GateCase]) -> int:
-    must_fail = sum(1 for c in cases if c.expect_fail)
-    must_pass = len(cases) - must_fail
-    failures: list[str] = []
-
-    for case in cases:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
-            case.setup(repo)
-            proc = subprocess.run(
-                [sys.executable, str(gate_script), "--repo", str(repo)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            combined = proc.stdout + proc.stderr
-            if case.expect_fail:
-                if proc.returncode == 0:
-                    failures.append(f"{case.name}: expected failure, got exit 0")
-                elif case.expect_token and case.expect_token not in combined:
-                    failures.append(
-                        f"{case.name}: exited {proc.returncode} but missing diagnostic {case.expect_token!r}"
-                    )
-            elif proc.returncode != 0:
-                failures.append(f"{case.name}: expected exit 0, got {proc.returncode}: {combined.strip()}")
-
-    if failures:
-        for line in failures:
-            print(f"FAIL: {line}", file=sys.stderr)
-        return 1
-
-    print(f"PASS {len(cases)} cases ({must_fail} must-fail, {must_pass} must-pass)")
-    return 0
-```
+For a dedicated runner, consume the gate's documented machine-readable result and assert its
+fields independently of the exit status. Follow [native validation evidence](native-validation.md)
+for malformed-output controls and exact failure attribution. Render diagnostics for humans after
+the verdict rather than feeding rendered output back into the decision.
 
 ## Concrete Examples in This Repository
 

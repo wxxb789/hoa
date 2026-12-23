@@ -58,13 +58,11 @@ Detailed discipline for §7–§15 of `mechanical-gate-design`.
 
 ## §12 Third-state external dependencies (`never-ran`)
 
-- Classify external checks into `passed`, `ran-and-failed`, and `never-ran` (zero steps executed,
-  sub-second duration, no runner assigned, quota/billing/availability annotation). Confirm scope
-  against a sibling target on the same account.
-- Keep `never-ran` blocking by default. Allow an override only in the caller (never baked into a
-  shared gate), bound to live re-read preconditions and exact error evidence, self-expiring once the
-  outage clears, disclosed in the machine-readable verdict, and paired with a head-bound substitute
-  check.
+- Classify external checks into `passed`, `ran-and-failed`, and `never-ran` from producer fields
+  recording launch, execution, and the terminal state. Duration or annotation prose cannot
+  establish why a check did not run.
+- Keep a required `never-ran` check blocking. Missing launch or execution evidence cannot
+  discharge that check. A separate check establishes only its own declared result.
 
 ## §13 Scoped silencers
 
@@ -77,16 +75,16 @@ Detailed discipline for §7–§15 of `mechanical-gate-design`.
 
 ## §14 Exit status vs parsed summary counts
 
-- Check process exit status independently of parsed output lines: a nonzero exit invalidates the
-  entire batch even if every printed test line says `PASS`.
-- Evaluate `FAIL` and `SKIP` markers before `PASS` markers when an item emits both.
+- Check process exit status independently of the producer's parsed verdict: a nonzero exit
+  invalidates the batch even if every item reports success.
+- Reject conflicting terminal states for the same item; a skip is not a passing execution.
 - Order outer runner deadlines strictly above inner component deadlines, enforce a total budget
   across N batches (not just per batch), and catch outer timeout to emit a named `FAIL` verdict.
 
 ## §15 Structural pins over documents
 
-- Parse workflows, manifests, and configs with a real parser or domain tokenizer instead of regex
-  grep; refuse unknown or folded constructs loudly.
+- Parse workflows, manifests, and configs under [native validation evidence](native-validation.md).
+  Accept equivalent formatting when the consumer does; reject unsupported semantics explicitly.
 - Model the consumer's actual semantics (e.g. `exclude` before `include`, ordered branch negation
   `[main, '!main']`, literal quotes inside plain YAML scalars) or explicitly refuse unmodeled
   features in the pin's docstring.

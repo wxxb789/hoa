@@ -5,7 +5,7 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "65"
+  revision: "70"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -45,6 +45,7 @@ contract → implement → verify → [simplify-report → apply] → code-revie
 
 A dispatched two-phase step must close; simplify/apply is the one conditional pass (phase 3), review always
 runs. Caps: `implement` 2 recovery attempts, `simplify` 2 rounds, `review→fix` 2 rounds. Never reset caps via handoffs; on cap or stricter nonconvergence stop, classify root cause/family and pick redesign, reslice, clarify, justified retry, or abandon.
+Linked worktrees share caps and cycle timing. If there is no canonical run plan, a sole legacy worktree plan is used; conflicting legacy plans stop the flow.
 
 ## Roles — authoring vs inspection
 
@@ -59,7 +60,7 @@ runs. Caps: `implement` 2 recovery attempts, `simplify` 2 rounds, `review→fix`
 
 | Phase | Produces | Rules that must not be missed | Detail |
 |---|---|---|---|
-| 0 contract | a dispatchable goal contract | all six clauses: observable pass condition, judging artifact, failure control, out of scope, evidence plan, mergeable alone; one goal ≈ one run ≈ one PR; fix the contract, never dispatch and hope | [`references/phases/00-contract.md`](references/phases/00-contract.md) |
+| 0 contract | a dispatchable goal contract | all six clauses: observable pass condition, judging artifact, failure control, out of scope, evidence plan, mergeable alone; one goal ≈ one run ≈ one PR; fix the contract, never dispatch and hope; reslice or replan at hard cycle stops | [`references/phases/00-contract.md`](references/phases/00-contract.md) |
 | 1 branch + dispatch | baseline snapshot and one implementation run | branch from `origin/main` and report the base SHA; report pre-existing dirty paths; settle the run plan once with `gdd.py setup` (ask the owner once, only for missing fields; never re-ask mid-run); `gdd.py stage` renders prompt, run name and ledger row from one template and refuses past a per-stage round cap or the plan's token cap, counting every dispatched run's launcher-reported usage (unknown when unreported) | [`references/phases/01-branch-dispatch.md`](references/phases/01-branch-dispatch.md) |
 | 2 verify | gate evidence and a clause→test map | exit 0 means the process ended, not the phase finished; re-run gates on the FINAL tree; a proof test must fail when the feature is deleted; a weak proof test is its own increment | [`references/phases/02-verify.md`](references/phases/02-verify.md) |
 | 3 simplify → apply | accepted fixes, or a recorded skip | conditional: skip a documentation-only, mechanical, or sub-threshold diff and record the reason in the ledger; report only, never silent apply; name rejected numbers in the apply prompt; a dead-code finding needs mechanical evidence; re-derive changed counts from the tree | [`references/phases/03-simplify-apply.md`](references/phases/03-simplify-apply.md) |
@@ -71,8 +72,8 @@ runs. Caps: `implement` 2 recovery attempts, `simplify` 2 rounds, `review→fix`
 
 ## Before you dispatch, and before you believe a run
 
-Two references decide most failures. Read
-[`references/cross-platform-increments.md`](references/cross-platform-increments.md) before writing a
+Read [native validation evidence](references/native-validation.md) before choosing gate inputs or attributing a failed run.
+Read [`references/cross-platform-increments.md`](references/cross-platform-increments.md) before writing a
 verification plan for a repo that ships on more than one OS — a green local run is not evidence there.
 Read [`references/run-failure-modes.md`](references/run-failure-modes.md) before adding a selftest case or
 believing a run's report of itself: a test can kill the process under test, a stubbed test can pass for
@@ -105,7 +106,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_TEMPLATES` | stage-template root | the bundled `references/stage-templates` |
 | `GDD_GOAL_GLOB` | goal-contract glob | `docs/goals/*<goal>*.md` |
 | `GDD_BASE_BRANCH` | default base branch name (`gdd.py stage/commit/close/status` and `delivery-state.py show`) | remote `HEAD` (`origin/HEAD`), else `main` |
-| `GDD_CYCLE_TIMING` | opt in to active-vs-`external_wait` cycle timing in `gdd.py status` / `delivery-state.py show` (`--cycle-timing` overrides per status call; operator-only, never repo-configurable) | unset / off (zero overhead) |
+| `GDD_CYCLE_TIMING` | opt in to the active-time dispatch cap and status timing (operator-only) | off |
 | `GDD_WORKER_GUIDANCE_FILE` | optional operator-maintained worker guidance file (`--guidance-file` on `gdd.py stage` overrides). When set, validated to exist and be readable (fails closed otherwise) and injected as a `Read first` pointer into authoring prompts (`implement`, `apply`, `fix`); ignored by read-only stages (`review`, `simplify`) | unset (prompts unchanged) |
 | `GDD_GATES` | JSON array of gate commands for `gdd.py commit`, overridden by repeated `--gate`. Use POSIX quoting and forward slashes on every OS. Commands run in the repo root without a shell except for Windows batch shims. Quote the array as a scalar in the config file; stage prompts still accept a legacy plain-text environment value. | none (push refused without gates) |
 | `GDD_RUN_PLAN_DEFAULTS`, `GDD_AUTO_STACK` | JSON run-plan defaults (named `tiers`, `fallback_roles`, `escalation_role`) merged by `gdd.py setup [--tier NAME]` ([phase 1](references/phases/01-branch-dispatch.md#run-plan)); `GDD_AUTO_STACK=1` attaches `hoa` stack overlays on authoring stages | none / off |

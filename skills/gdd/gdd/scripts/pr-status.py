@@ -22,7 +22,6 @@ import os
 import re
 import sys
 from collections.abc import Sequence
-from datetime import datetime
 from typing import Any
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -37,10 +36,6 @@ PR_SPEC_RE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$")
 REPO_RE = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$")
 # Matches a JSON state comment block emitted by structured review bots (`<!-- <prefix> {...} -->`).
 BOT_STATE_MARKER_RE = re.compile(r"<!--\s*[a-z0-9_-]+-review-state:v\d+\s+(\{.*?\})\s*-->", re.DOTALL)
-BOT_QUOTA_RE = re.compile(
-    r"(?:usage limits? for code reviews|quota exceeded|rate limit exceeded)",
-    re.IGNORECASE,
-)
 PASSING_CHECK_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 PASSING_STATUS_STATES = frozenset({"SUCCESS"})
 FAILING_STATUS_STATES = frozenset({"FAILURE", "ERROR"})
@@ -323,18 +318,6 @@ def _extract_bot_state_json(body: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _comment_timestamp(comment: dict[str, Any]) -> datetime | None:
-    for field in ("updatedAt", "createdAt"):
-        raw = comment.get(field)
-        if not isinstance(raw, str) or not raw.strip():
-            continue
-        try:
-            return datetime.fromisoformat(raw.strip())
-        except ValueError:
-            continue
-    return None
-
-
 def _comment_ts_str(comment: dict[str, Any]) -> str | None:
     for field in ("updatedAt", "createdAt"):
         raw = comment.get(field)
@@ -367,7 +350,6 @@ def _parse_bot_review(
 
     state_payload: dict[str, Any] | None = None
     state_comment: dict[str, Any] | None = None
-    quota_comment: dict[str, Any] | None = None
 
     for comment in bot_comments:
         body = comment.get("body")
@@ -377,38 +359,13 @@ def _parse_bot_review(
         if parsed_state is not None:
             state_payload = parsed_state
             state_comment = comment
-        if BOT_QUOTA_RE.search(body):
-            quota_comment = comment
 
-    quota_limited = False
     latest = state_comment or bot_comments[-1]
-    if quota_comment is not None:
-        if state_comment is None:
-            quota_limited = True
-            latest = quota_comment
-        else:
-            quota_ts = _comment_timestamp(quota_comment)
-            state_ts = _comment_timestamp(state_comment)
-            if quota_ts is not None and state_ts is not None:
-                if quota_ts >= state_ts:
-                    quota_limited = True
-                    latest = quota_comment
-                else:
-                    quota_limited = False
-                    latest = state_comment
-            else:
-                if bot_comments.index(quota_comment) >= bot_comments.index(state_comment):
-                    quota_limited = True
-                    latest = quota_comment
-                else:
-                    quota_limited = False
-                    latest = state_comment
 
     return (
         {
             "login": bot_login.strip(),
             "state": state_payload,
-            "quotaLimited": quota_limited,
             "commentUrl": latest.get("url"),
             "updatedAt": _comment_ts_str(latest),
         },
@@ -501,8 +458,6 @@ def format_table(summary: dict[str, Any]) -> str:
             parts = [f"login={bot.get('login')}", f"status={cr_status or 'unknown'}"]
             if cr_sha:
                 parts.append(f"sha={cr_sha}")
-            if bot["quotaLimited"]:
-                parts.append("quotaLimited=true")
             if bot.get("updatedAt"):
                 parts.append(f"updatedAt={bot['updatedAt']}")
             lines.append(f"BotReview: {', '.join(parts)}")

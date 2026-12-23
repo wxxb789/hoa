@@ -21,9 +21,10 @@ import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
-from pathlib import Path
-from urllib.parse import unquote
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from urllib.parse import unquote, urlsplit
 
+import mdurl
 from markdown_it import MarkdownIt
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -50,7 +51,6 @@ DEFAULT_SCAN_PATHS = (
 )
 CONFIG_FILENAME = ".doc-hygiene.json"
 
-SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 # Explicit repo-relative file citation inside inline code (only when --check-code-citations is enabled).
 CODE_PATH_RE = re.compile(
     r"^(?:\./|\.\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|ts|tsx|js|jsx|sh|ps1|yaml|yml|toml|json|rs|go|rb|txt)$"
@@ -61,8 +61,7 @@ PLACEHOLDER_RE = re.compile(r"[<>*{}]|\.\.\.")
 def _make_markdown_parser() -> MarkdownIt:
     """Build a CommonMark+table parser that preserves raw targets and exact inline source offsets."""
     md = MarkdownIt("commonmark").enable("table")
-    # Keep raw link destinations un-percent-encoded so template placeholders (`<topic>`, `{x}`)
-    # remain distinguishable from percent-encoded literal filenames (`%2A`).
+    # Keep original link destinations in diagnostics; URI decoding happens during resolution.
     md.normalizeLink = lambda url: url
 
     def _wrap_rule(rule_fn):
@@ -335,16 +334,6 @@ def _iter_markdown_citations(
     return links, code_spans
 
 
-def _is_external_or_anchor(target: str) -> bool:
-    if not target or target.startswith("#"):
-        return True
-    if target.startswith("//"):
-        return True
-    if SCHEME_RE.match(target):
-        return True
-    return False
-
-
 def _git_check_ignore(repo: Path, rel_paths: list[str]) -> set[str]:
     """Return the subset of repo-relative paths ignored by git (empty if not a git repo)."""
     if not rel_paths or not (repo / ".git").exists():
@@ -363,26 +352,48 @@ def _git_check_ignore(repo: Path, rel_paths: list[str]) -> set[str]:
         return set()
     if proc.returncode not in (0, 1):
         return set()
-    decoded = proc.stdout.decode("utf-8", errors="replace")
-    return {entry.replace("\\", "/") for entry in decoded.split("\0") if entry}
+    decoded = proc.stdout.decode("utf-8", errors="surrogateescape")
+    return {entry for entry in decoded.split("\0") if entry}
+
+
+def _link_path(target: str) -> PurePosixPath | None:
+    # Encode like Markdown-it before urllib can discard literal URI controls.
+    encoded_target = mdurl.encode(target)
+    uri = urlsplit(encoded_target)
+    if uri.scheme or uri.netloc:
+        return None
+    path = PurePosixPath(uri.path)
+    # urllib drops an explicitly empty authority. Markdown-it's URI parser preserves it.
+    if (not uri.path or path.is_absolute()) and mdurl.parse(
+        encoded_target, slashes_denote_host=True
+    ).slashes:
+        raise ValueError("a network-path reference needs a non-empty authority")
+    if not uri.path:
+        return None
+    relative = path.relative_to(path.anchor) if path.is_absolute() else path
+    parts = []
+    for segment in relative.parts:
+        decoded = unquote(segment, errors="strict")
+        component = PurePosixPath(decoded)
+        if component.anchor or (decoded != "." and component.parts != (decoded,)):
+            raise ValueError(f"not a single path component after URI decoding: {decoded!r}")
+        parts.append(decoded)
+    return PurePosixPath(path.anchor, *parts)
 
 
 def _resolve_relative_target(
     repo_resolved: Path,
     source_file: Path,
-    raw_path: str,
-) -> tuple[Path | None, str | None]:
-    """Resolve a Markdown relative path; return (resolved_path, repo_relative_posix_or_none)."""
-    # Strip fragment (#section) and query (?foo=bar), decode percent-escapes.
-    path_only = raw_path.split("#", 1)[0].split("?", 1)[0]
-    path_only = unquote(path_only).strip()
-    if not path_only:
-        return None, None
-    if path_only.startswith("/"):
-        # Root-relative path in Markdown docs (e.g. /docs/foo.md) resolves against repo root.
-        candidate = (repo_resolved / path_only.lstrip("/")).resolve()
-    else:
-        candidate = (source_file.parent / path_only).resolve()
+    path: PurePosixPath,
+) -> tuple[Path, str | None]:
+    """Resolve a URL's POSIX path against the document or repository root."""
+    root_relative = path.is_absolute()
+    parts = path.parts[1:] if root_relative else path.parts
+    windows = PureWindowsPath(*parts)
+    if windows.anchor or windows.parts != parts:
+        raise ValueError(f"not a portable repository path: {path}")
+    base = repo_resolved if root_relative else source_file.parent
+    candidate = base.joinpath(*parts).resolve()
     try:
         rel = candidate.relative_to(repo_resolved).as_posix()
     except ValueError:
@@ -401,24 +412,29 @@ def _check_doc_citations(
     # Collect missing candidates first so git check-ignore runs once in batch.
     missing: list[tuple[str, str, int, str, str | None]] = []
     # tuple: (kind, source_rel, lineno, raw_target, target_rel_or_none)
+    findings: list[DocFinding] = []
 
     for path in scan_files:
         source_rel = _rel_posix(path, repo)
         text = path.read_text(encoding="utf-8", errors="replace")
         links, code_spans = _iter_markdown_citations(text)
         for lineno, target in links:
-            if _is_external_or_anchor(target):
-                continue
-            # Inspect the raw Markdown destination before percent-decoding so percent-encoded
-            # literal filenames (e.g. `%2A`) are verified while template placeholders (`<x>`, `*`) skip.
-            if PLACEHOLDER_RE.search(target):
-                continue
-            candidate, target_rel = _resolve_relative_target(repo_resolved, path, target)
-            if candidate is None:
+            try:
+                destination = _link_path(target)
+                if destination is None:
+                    continue
+                candidate, target_rel = _resolve_relative_target(repo_resolved, path, destination)
+                exists = target_rel is not None and candidate.exists()
+            except (OSError, ValueError) as error:
+                findings.append(DocFinding(
+                    kind="broken-link", file=source_rel, line=lineno, target=target,
+                    message=f"{source_rel}:{lineno}: invalid citation {target!r}: {error}",
+                    fix="Use a valid Markdown URL or a portable repository path.",
+                ))
                 continue
             if target_rel is None:
                 missing.append(("broken-link", source_rel, lineno, target, None))
-            elif not candidate.exists():
+            elif not exists:
                 missing.append(("broken-link", source_rel, lineno, target, target_rel))
 
         if check_code_citations:
@@ -426,14 +442,13 @@ def _check_doc_citations(
                 token = raw_code.strip()
                 if not CODE_PATH_RE.match(token) or PLACEHOLDER_RE.search(token):
                     continue
-                candidate, target_rel = _resolve_relative_target(repo_resolved, path, token)
-                if candidate is None:
-                    continue
+                citation = PurePosixPath(token)
+                candidate, target_rel = _resolve_relative_target(repo_resolved, path, citation)
                 if target_rel is None:
                     missing.append(("broken-code-citation", source_rel, lineno, token, None))
                     continue
                 # Also accept repo-root-relative citations (e.g. `.harness/check.py` inside `docs/bar.md`).
-                root_candidate = (repo_resolved / token.removeprefix("./")).resolve()
+                root_candidate = repo_resolved.joinpath(*citation.parts).resolve()
                 root_inside = True
                 try:
                     root_candidate.relative_to(repo_resolved)
@@ -448,7 +463,6 @@ def _check_doc_citations(
         rels_to_check = sorted({rel for *_, rel in missing if rel is not None})
         ignored_rels = _git_check_ignore(repo_resolved, rels_to_check)
 
-    findings: list[DocFinding] = []
     notices: list[DocNotice] = []
 
     for kind, source_rel, lineno, raw_target, target_rel in missing:

@@ -19,11 +19,12 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 BS = chr(92)
 
 
-def _git(cwd: Path, *args: str) -> None:
+def _git(cwd: Path, *args: str, data: bytes = b"") -> bytes:
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
-    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True,
-                   env=env, creationflags=NO_WINDOW)
+    result = subprocess.run(["git", "-C", str(cwd), *args], input=data, check=True,
+                            capture_output=True, env=env, creationflags=NO_WINDOW)
+    return result.stdout.strip()
 
 
 def _run(root: Path, *extra: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -99,6 +100,54 @@ def test_scans_untracked_non_ignored_files_and_skips_ignored(tmp_path: Path) -> 
     res = _run(tmp_path)
     assert res.returncode == 1
     assert "untracked_draft.md:1: github-token" in res.stdout
+
+
+def test_native_fixture_scopes_preserve_live_paths_and_introduced_result_scan(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    token = "gh" + "p_" + "D" * 22
+    for path in (
+        "package/test/fixture.txt", "package/tests/fixture.txt", "docs/test_fixture.py",
+        "docs/sample.test.tsx", "evals/tasks/scenario/fixture.txt", "test_fixture.py", "sample.test.ts",
+    ):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"{token}\n{path}\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "fixture scopes")
+    base = _git(tmp_path, "rev-parse", "HEAD").decode("ascii")
+    result = tmp_path / "evals/results/run.md"
+    result.parent.mkdir(parents=True)
+    result.write_text(token + "\n", encoding="utf-8")
+    _git(tmp_path, "add", "evals/results/run.md")
+    _git(tmp_path, "commit", "-q", "-m", "historical result")
+    assert _run(tmp_path).returncode == 0
+    assert _run(tmp_path, "--base", base).returncode == 1
+
+    for path in ("test/live.txt", "tests/live.txt", "package/contests/live.txt", "docs/test_.py",
+                 "docs/sample.test.tsx.bak", "evals/results-extra/live.txt"):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(token + "\n", encoding="utf-8")
+        try:
+            assert _run(tmp_path).returncode == 1, path
+        finally:
+            target.unlink()
+
+
+def test_introduced_nonportable_git_names_do_not_get_fixture_exemptions(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
+
+    base = _git(tmp_path, "rev-parse", "HEAD").decode("ascii")
+    blob = _git(tmp_path, "hash-object", "-w", "--stdin", data=b"gh" + b"p_" + b"E" * 22)
+    for parent, name in ((b"package", b"not\\portable.txt"), (b"C:", b"source.txt")):
+        # Git objects can contain POSIX names that cannot be checked out on Windows.
+        tests = _git(tmp_path, "mktree", "-z", data=b"100644 blob " + blob + b"\t" + name + b"\0")
+        folder = _git(tmp_path, "mktree", "-z", data=b"040000 tree " + tests + b"\ttests\0")
+        tree = _git(tmp_path, "mktree", "-z", data=b"040000 tree " + folder + b"\t" + parent + b"\0")
+        commit = _git(tmp_path, "commit-tree", tree.decode("ascii"), "-p", base, "-m", "nonportable fixture")
+        findings = cpp.scan_introduced_blobs(tmp_path, base, commit.decode("ascii"))
+        assert len(findings) == 1, (parent, name, findings)
 
 
 def test_local_denylist_env_and_default_file(tmp_path: Path) -> None:
