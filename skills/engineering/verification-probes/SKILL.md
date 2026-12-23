@@ -40,9 +40,9 @@ probe will assert.
    both a valid and an invalid answer and require distinct outcomes. When a seam disables a guard for
    testing, add a shipped-default run asserting the guard still fires.
 2. **Respect the validity window.** Take two `git status --porcelain` reads before grading a tree so
-   you never grade a half-written directory. Treat zero-step CI runner failures as infrastructure, not
-   code regressions. Anything that writes the tree after a gate ran (including your own probe) voids
-   the earlier verdict.
+   you never grade a half-written directory. Use the runner's structured execution fields to
+   establish whether a check ran. Anything that writes the tree after a gate ran (including your own
+   probe) voids the earlier verdict.
 3. **Separate launch failure from subject failure.** Require a typed launch result, process status,
    or a producer event before assigning failure to preflight or the subject. Time alone proves
    neither. Check liveness from the process and its events (`references/dispatched-run-liveness.md`)
@@ -71,6 +71,7 @@ probe will assert.
 
 | Reference | When to read |
 |---|---|
+| [`references/native-validation.md`](references/native-validation.md) | Selecting the authoritative evidence and control for a probe assertion |
 | [`references/probe-patterns-and-pitfalls.md`](references/probe-patterns-and-pitfalls.md) | Detailed rules for negative proofs, output equivalence, destructive windows, config round trips, deployed-origin checks, and consumer surfaces |
 | [`references/dispatched-run-liveness.md`](references/dispatched-run-liveness.md) | Checking whether a background/dispatched run is alive or hung from event streams, stats, and sockets |
 | [`references/process-ownership-and-teardown.md`](references/process-ownership-and-teardown.md) | Proving process ownership (`pidfd_open`, `waitid`/`WNOWAIT`, `/proc`), safe teardown, and non-contradictory reporting |
