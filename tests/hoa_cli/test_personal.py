@@ -3588,11 +3588,14 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
             )
             real_unlink = os.unlink
             real_chmod = os.chmod
+            e2e_unlink_calls = 0
             e2e_chmod_calls = 0
 
             def e2e_deny_unlink(path: object, *a: object, **kw: object) -> None:
+                nonlocal e2e_unlink_calls
                 p_str = os.fsdecode(path)
                 if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
+                    e2e_unlink_calls += 1
                     raise PermissionError(errno.EACCES, "e2e staged unlink locked")
                 real_unlink(path, *a, **kw)
 
@@ -3601,7 +3604,12 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
             ) -> None:
                 nonlocal e2e_chmod_calls
                 p_str = os.fsdecode(path)
-                if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
+                # Staging copies can call chmod via copystat before cleanup starts.
+                if (
+                    e2e_unlink_calls > 0
+                    and p_str.endswith("ro-gamma-cap.txt")
+                    and ".hoa-discover-" in p_str
+                ):
                     e2e_chmod_calls += 1
                     if e2e_chmod_calls == 2:
                         raise PermissionError(errno.EACCES, "e2e restore chmod denied")
@@ -3614,6 +3622,7 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
                     dest=host_e2e_warn, source=source, enable=["gamma-cap"]
                 )
             assert e2e_disc["ok"] is True
+            assert e2e_unlink_calls == 2
             assert e2e_chmod_calls == 2
             e2e_warnings = e2e_disc.get("cleanup_warnings") or []
             assert len(e2e_warnings) == 1
@@ -3623,11 +3632,14 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
 
             # End-to-end recovery path via real remove_tree_readonly_safe() in init_skill:
             host_e2e_rec = tmp_path / "host-e2e-rec"
+            rec_unlink_calls = 0
             rec_chmod_calls = 0
 
             def e2e_rec_deny_unlink(path: object, *a: object, **kw: object) -> None:
+                nonlocal rec_unlink_calls
                 p_str = os.fsdecode(path)
                 if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
+                    rec_unlink_calls += 1
                     raise PermissionError(errno.EACCES, "e2e rec unlink locked")
                 real_unlink(path, *a, **kw)
 
@@ -3636,7 +3648,11 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
             ) -> None:
                 nonlocal rec_chmod_calls
                 p_str = os.fsdecode(path)
-                if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
+                if (
+                    rec_unlink_calls > 0
+                    and p_str.endswith("ro-alpha-cap.txt")
+                    and ".hoa-init-" in p_str
+                ):
                     rec_chmod_calls += 1
                     if rec_chmod_calls == 2:
                         raise PermissionError(errno.EACCES, "e2e rec restore chmod denied")
@@ -3662,6 +3678,7 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
                         triggers=["ship release"],
                         source=source,
                     )
+            assert rec_unlink_calls == 2
             assert rec_chmod_calls == 2
             e2e_rec_notes = "\n".join(getattr(exc_e2e_rec.value, "__notes__", []))
             assert "e2e rec unlink locked" in e2e_rec_notes
@@ -3690,11 +3707,14 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
                 host_e2e_rb_warn / "beta-cap" / "assets" / "ro-beta-cap.txt",
                 stat.S_IREAD,
             )
+            rb_warn_unlink_calls = 0
             rb_warn_chmod = 0
 
             def e2e_rb_warn_unlink(path: object, *a: object, **kw: object) -> None:
+                nonlocal rb_warn_unlink_calls
                 p_str = os.fsdecode(path)
                 if p_str.endswith("ro-beta-cap.txt") and ".hoa-rollback-" in p_str:
+                    rb_warn_unlink_calls += 1
                     raise PermissionError(errno.EACCES, "e2e rb warn unlink locked")
                 real_unlink(path, *a, **kw)
 
@@ -3703,7 +3723,11 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
             ) -> None:
                 nonlocal rb_warn_chmod
                 p_str = os.fsdecode(path)
-                if p_str.endswith("ro-beta-cap.txt") and ".hoa-rollback-" in p_str:
+                if (
+                    rb_warn_unlink_calls > 0
+                    and p_str.endswith("ro-beta-cap.txt")
+                    and ".hoa-rollback-" in p_str
+                ):
                     rb_warn_chmod += 1
                     if rb_warn_chmod == 2:
                         raise PermissionError(errno.EACCES, "e2e rb warn restore denied")
@@ -3713,6 +3737,7 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
                 mp.setattr(os, "unlink", e2e_rb_warn_unlink)
                 mp.setattr(os, "chmod", e2e_rb_warn_chmod)
                 e2e_rb = P.rollback_skill(name="my-flow", dest=host_e2e_rb_warn)
+            assert rb_warn_unlink_calls == 2
             assert rb_warn_chmod == 2
             rb_warnings = e2e_rb.get("cleanup_warnings") or []
             assert len(rb_warnings) == 1
@@ -3967,7 +3992,11 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
             def e2e_fnf_chmod(path: object, mode: int, *a: object, **kw: object) -> None:
                 nonlocal fnf_c_calls
                 p_str = os.fsdecode(path)
-                if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
+                if (
+                    fnf_u_calls > 0
+                    and p_str.endswith("ro-gamma-cap.txt")
+                    and ".hoa-discover-" in p_str
+                ):
                     fnf_c_calls += 1
                     if fnf_c_calls == 2:
                         raise PermissionError(errno.EACCES, "e2e fnf restore blocked")
@@ -4004,7 +4033,11 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
             def e2e_fnf_rec_chmod(path: object, mode: int, *a: object, **kw: object) -> None:
                 nonlocal fnf_rec_c
                 p_str = os.fsdecode(path)
-                if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
+                if (
+                    fnf_rec_u > 0
+                    and p_str.endswith("ro-alpha-cap.txt")
+                    and ".hoa-init-" in p_str
+                ):
                     fnf_rec_c += 1
                     if fnf_rec_c == 2:
                         raise PermissionError(errno.EACCES, "e2e rec fnf restore blocked")
