@@ -65,8 +65,9 @@ frozen verifier or invariant command has a stable slot ID within the oracle and 
 exit and execution worktree. A failed gate may write a JSON object to stdout with
 `"schema": "gdd-gate-diagnostics:v1"` and a nonempty `"failure_ids"` array of unique, stable
 strings. Use stderr for human diagnostics. Changed argv or another slot does not inherit a gate's
-identity. The executor binds the observation to the run, oracle and unchanged candidate. Its
-recorded execution checkout remains valid even after that worktree is removed.
+identity. The executor binds the observation to the run, oracle and unchanged candidate. Failure
+evidence must come from the worktree recorded at dispatch. The recorded path remains usable
+after that worktree is removed.
 
 A failed gate without matching typed diagnostics is still failed, but its defect is unavailable.
 That slot cannot establish improvement or churn; independent typed slots and reviewer findings

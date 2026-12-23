@@ -989,7 +989,7 @@ def verify_tree(oracle, head, dirty, candidate, *, run_name=None):
         "commands": commands,
         "changed_paths": drift or post_drift,
         "tree_stable": stable,
-        **({"execution_cwd": str(oracle.repo), "gate_evidence": {
+        **({"gate_evidence": {
             "schema": GATE_EVIDENCE_SCHEMA, "run_name": run_name,
             "oracle_sha256": oracle.digest, "candidate_sha256": candidate,
             "cwd": str(oracle.repo), "failures": failures,
@@ -1045,6 +1045,7 @@ def record_dispatch(oracle, name, run_dir, root, stage, findings):
     record = {
         "oracle_sha256": oracle.digest,
         "run_dir": str(run_dir),
+        "worktree": str(oracle.repo),
         "stage": stage,
         "open_before": count_open_json_findings(findings),
     }
@@ -1076,7 +1077,7 @@ def _canonicalize_failure_entry(entry):
     return tuple(entry)
 
 
-def _produced_gate_failures(oracle, name, candidate, verification):
+def _produced_gate_failures(oracle, name, candidate, verification, worktree):
     """Return attributed defects and the slots whose outcome is known."""
     if (not isinstance(verification, dict) or not verification.get("tree_stable")
         or candidate is None or verification.get("candidate_sha256") != candidate
@@ -1085,11 +1086,10 @@ def _produced_gate_failures(oracle, name, candidate, verification):
     if verification.get("status") in ("VERIFIED", "PENDING_COMMIT"):
         return set(), frozenset(f"{kind}:{i}" for i, (kind, _) in enumerate(oracle.commands))
     evidence = verification.get("gate_evidence")
-    cwd = verification.get("execution_cwd")
-    if (not isinstance(evidence, dict) or not isinstance(cwd, str) or not Path(cwd).is_absolute()
+    if (not isinstance(evidence, dict) or not isinstance(worktree, str) or not Path(worktree).is_absolute()
         or any(evidence.get(key) != expected for key, expected in (
             ("schema", GATE_EVIDENCE_SCHEMA), ("run_name", name), ("candidate_sha256", candidate),
-            ("oracle_sha256", oracle.digest), ("cwd", cwd),
+            ("oracle_sha256", oracle.digest), ("cwd", worktree),
         ))):
         return set(), frozenset()
     rows = evidence.get("failures")
@@ -1130,7 +1130,7 @@ def _observed_failures(result, *, terminal_ok):
     return sorted(findings) if findings or terminal_ok and result.get("verdict") in ("DONE", "APPROVE") else None
 
 
-def _observation_view(oracle, name, row):
+def _observation_view(oracle, name, row, worktree):
     raw = row.get("failures")
     findings = {_canonicalize_failure_entry(entry) for entry in raw or () if entry and entry[0] == "result:finding"}
     # Schema presence is a controller-owned migration fact. Worker artifacts
@@ -1140,7 +1140,7 @@ def _observation_view(oracle, name, row):
         gates, known = set(), frozenset()
     else:
         current = row["schema"] == OBSERVATION_SCHEMA
-        gates, known = _produced_gate_failures(oracle, name, row.get("candidate_sha256"), row.get("verification")) if current else (set(), frozenset())
+        gates, known = _produced_gate_failures(oracle, name, row.get("candidate_sha256"), row.get("verification"), worktree) if current else (set(), frozenset())
         coverage = "complete" if current and len(known) == len(oracle.commands) else "unavailable"
     failures = findings | gates
     return {**row, "gate_coverage": coverage, "known_gate_slots": known,
@@ -1200,7 +1200,7 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
     for attempt_name, path, record in attempts[:-1]:
         if "observation" not in record:
             raise ValueError(f"unreconciled earlier oracle attempt: {path}")
-        history.append(_observation_view(oracle, attempt_name, record["observation"]))
+        history.append(_observation_view(oracle, attempt_name, record["observation"], record.get("worktree")))
 
     dirty = git_inventory(oracle.repo)
     candidate = _candidate_digest(oracle.repo)
@@ -1213,6 +1213,7 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
         name, path, last = attempts[-1]
         old = last.get("observation")
         run_dir = last["run_dir"]
+        worktree = last.get("worktree")
         state, observed = _attempt_state(run_dir)
         if not old and observed not in ("done", "failed", "killed", "stale"):
             return None, [
@@ -1221,7 +1222,7 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
             ], None
         terminal_ok = observed == "done" and type(state.get("exit")) is int and state["exit"] == 0
         if old:
-            history.append(_observation_view(oracle, name, old))
+            history.append(_observation_view(oracle, name, old, worktree))
         else:
             result = _read_object(Path(run_dir) / "result.json") if state.get("result") == "valid" else {}
             open_after = None
@@ -1243,7 +1244,7 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
                 observation["legacy_gates"] = legacy
             if os.path.lexists(Path(run_dir) / "gate-evidence.json"):
                 observation["legacy_sidecar"] = True
-            history.append(_observation_view(oracle, name, observation))
+            history.append(_observation_view(oracle, name, observation, worktree))
 
     stage_for_diff = history[-1]["stage"] if history and stage not in AUTHORING_STAGES else stage
     prior_attempts = all_attempts[:-1] if completing or stage_for_diff != stage else all_attempts
@@ -1285,7 +1286,7 @@ def reconcile(oracle, repo_name, stage, challenge=None, *, target_head=None, com
                 observation["verification"] = verification
                 if observation["failures"] is None and verification["status"] in ("VERIFIED", "PENDING_COMMIT"):
                     observation["failures"] = []
-            history[-1] = _observation_view(oracle, name, observation)
+            history[-1] = _observation_view(oracle, name, observation, worktree)
             if not reasons:
                 _write_record(path, {**last, "observation": observation}, immutable=False)
         if not verification and not explicit and dirty and old and (prior := old.get("verification")):
