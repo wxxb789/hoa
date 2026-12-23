@@ -2,6 +2,8 @@ import argparse
 import re
 import sqlite3
 import sys
+from itertools import takewhile
+from typing import NoReturn
 
 from . import __version__
 from .decisions import commands as decisions
@@ -16,8 +18,15 @@ from .rubrics import mining_commands as mining
 from .spec import commands as spec
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+class _PersonalJSONParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise argparse.ArgumentError(None, message)
+
+
+def build_parser(
+    *, parser_class: type[argparse.ArgumentParser] = argparse.ArgumentParser
+) -> argparse.ArgumentParser:
+    parser = parser_class(
         prog="hoa",
         description="Decision rubrics, history mining, and rubric evaluation",
     )
@@ -42,7 +51,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    personal_json = (
+        bool(argv)
+        and argv[0] == "personal"
+        and "--json" in takewhile(lambda arg: arg != "--", argv)
+    )
+    parser = build_parser(
+        parser_class=_PersonalJSONParser if personal_json else argparse.ArgumentParser
+    )
+    try:
+        args = parser.parse_args(argv)
+    except argparse.ArgumentError as exc:
+        if not personal_json:
+            raise
+        personal.emit_json_error(str(exc))
+        return 2
     try:
         return args.func(args)
     except (
@@ -59,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
             part for part in (args.group, getattr(args, "command", None)) if part
         )
         if args.group == "personal":
-            rc = personal.emit_write_failure(args, label, exc)
+            rc = personal.emit_failure(args, label, exc)
             if rc is not None:
                 return rc
         if isinstance(exc, KeyboardInterrupt):
