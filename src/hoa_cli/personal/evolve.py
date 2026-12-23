@@ -28,6 +28,7 @@ from .compose_render import (
 from .evolve_markdown import _eligible_removal, _replace_block_body, edit_markdown
 from .evolve_replay import paired_replay
 from .graph import inspect_root
+from .markdown import structure
 from .proposal import (
     PROTECTED_HEADING_RE,
     _is_must_hold,
@@ -224,9 +225,11 @@ def _validate_retirement(
         raise PersonalError(
             f"{path}: retirement cannot deactivate nonstandard Must-hold rules"
         )
-    for marker, _ in _structure(body, protect_checks=True):
-        if PROTECTED_HEADING_RE.search(marker) and not _is_must_hold(
-            marker.lstrip("# ")
+    for marker in structure(body):
+        if (
+            marker.kind == "heading"
+            and PROTECTED_HEADING_RE.search(marker.title)
+            and not _is_must_hold(marker.title)
         ):
             raise PersonalError(
                 f"{path}: retirement cannot deactivate protected gate sections"

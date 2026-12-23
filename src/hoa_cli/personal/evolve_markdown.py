@@ -6,12 +6,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .proposal import PROTECTED_HEADING_RE, STRUCTURE_RE, _proposed_text, _structure
+from .markdown import structure
+from .proposal import PROTECTED_HEADING_RE, _proposed_text, _structure
 from .rules import validate_lines
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
-    HEADING_RE,
     Block,
     PersonalError,
     parse_blocks,
@@ -32,24 +32,20 @@ def _eligible_removal(text: str, section: str, path: Path) -> None:
 
 
 def _section_span(body: str, name: str, path: Path) -> tuple[int, int]:
-    markers = list(STRUCTURE_RE.finditer(body))
-    hits = [m for m in markers if m["atx"] and m["title"].strip() == name]
+    markers = structure(body)
+    hits = [
+        index
+        for index, marker in enumerate(markers)
+        if marker.kind == "heading" and not marker.nesting and marker.title == name
+    ]
     if len(hits) != 1:
         raise PersonalError(
             f"{path}: target section {name!r} must match exactly one heading"
         )
-    heading = hits[0]
-    heading_start = body.rfind("\n", 0, heading.start()) + 1
-    if HEADING_RE.fullmatch(body[heading_start : heading.end()]) is None:
-        raise PersonalError(
-            f"{path}: target heading {name!r} must be an ordinary Markdown heading"
-        )
-    start = heading.end() + (body[heading.end() : heading.end() + 1] == "\n")
-    end = next(
-        (m.start() for m in markers if m.start() >= start and m is not heading),
-        len(body),
-    )
-    return start, end
+    index = hits[0]
+    return markers[index].end, markers[index + 1].start if index + 1 < len(
+        markers
+    ) else len(body)
 
 
 def _append(body: str, start: int, end: int, markdown: str) -> str:

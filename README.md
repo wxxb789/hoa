@@ -180,6 +180,10 @@ User and managed blocks live between `<!-- hoa:block:begin <id> owner=... sha256
 and are tracked in `.hoa-skill-manifest.json`. Updates preserve user-owned text and require
 `--adopt` to overwrite edited managed content. Rollback restores tracked files byte-for-byte and
 removes unchanged sibling packages installed by the reverted update.
+
+Personal Markdown section targets recognize top-level ATX and Setext headings, including closing
+ATX hashes. Headings inside fenced examples, block quotes, and lists are not section targets.
+
 Personal writes coordinate through a skills-root lock; editors that do not use that lock are not
 serialized. A write failure reports `not-committed` or `needs-manual-recovery`; in the latter case,
 keep the reported recovery directory and inspect it before retrying. `committed-with-cleanup-failure`

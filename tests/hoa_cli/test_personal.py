@@ -3521,3 +3521,37 @@ def test_rollback_does_not_change_permissions_through_an_external_hardlink(tmp_p
     finally:
         external.chmod(stat.S_IWRITE | stat.S_IREAD)
 
+
+@pytest.mark.parametrize("heading", ["## Preferences ##\r\n", "Preferences\r\n-----------\r\n"])
+def test_section_ranges_ignore_fences_and_preserve_original_source(heading, tmp_path):
+    path = tmp_path / "SKILL.md"
+    prefix = "```md\r\n## Preferences\r\nFenced example\r\n```\r\n\r\n" + heading
+    original_body = "\r\nOld note\r\n\r\n"
+    suffix = "## Conditional Capabilities\n\nRead `../child/SKILL.md` unchanged.\r\n"
+    original = prefix + original_body + suffix
+    assert skillfile.section_body(original, "Preferences") == original_body
+    assert skillfile.replace_section_body(original, "Preferences", "New note", path) == (
+        prefix + "\r\nNew note\r\n\r\n" + suffix
+    )
+    assert skillfile.append_to_section(original, "Preferences", "New note", path) == (
+        prefix + "\r\nOld note\r\n\r\nNew note\r\n\r\n" + suffix
+    )
+
+
+@pytest.mark.parametrize("heading", ["## Preferences ##", "Preferences\n-----------"])
+def test_proposal_targets_real_heading_after_fenced_example(tmp_path, heading):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    path = host / "my-flow" / "SKILL.md"
+    fake = "```md\n## Preferences\nDo not change the fenced example.\n```\n\n"
+    before = path.read_text(encoding="utf-8").replace("## Preferences\n", fake + heading + "\n")
+    path.write_bytes(before.replace("\n", "\r\n").encode())
+    result = _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    assert result["applied"]
+    content = path.read_bytes()
+    fake_bytes = fake.replace("\n", "\r\n").encode()
+    assert fake_bytes in content
+    assert content.count(b"\n") == content.count(b"\r\n")
+    start = content.index(heading.replace("\n", "\r\n").encode(), content.index(fake_bytes) + len(fake_bytes))
+    end = content.index(b"## Conditional Capabilities", start)
+    proposal = json.loads(FIXTURE.read_bytes())
+    assert proposal["proposed_markdown"].strip().encode() in content[start:end]
