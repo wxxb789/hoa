@@ -379,6 +379,65 @@ def _directory_alias(path: Path, target: Path):
             path.unlink()
 
 
+def test_loc_rejects_redirected_indexed_scope(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    indexed = repo / "indexed-source"
+    replacement = repo / "replacement"
+    _loc_fixture(
+        repo,
+        {
+            "indexed-source/pkg/live.py": "x = 1\n" * 3,
+            "replacement/pkg/live.py": "x = 1\n",
+        },
+    )
+
+    def scan(scope: Path) -> tuple[int, str, str]:
+        return _run_cli(
+            ["harness", "loc-scan", str(scope), "--threshold", "2", "--json"]
+        )
+
+    rc, out, err = scan(indexed)
+    assert rc == 1, err
+    assert json.loads(out)["violations"] == [{"path": "pkg/live.py", "loc": 3}]
+
+    indexed.rename(tmp_path / "original")
+    with _directory_alias(indexed, replacement):
+        for scope in (repo, indexed, indexed / "pkg"):
+            rc, out, err = scan(scope)
+            assert (rc, out) == (2, ""), (scope, out, err)
+            assert "crosses a filesystem link" in err
+            assert "indexed-source" in err
+
+
+def test_loc_accepts_nested_checkouts_and_nonredirecting_aliases(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    _loc_fixture(repo, {"pkg/local.py": "x = 1\n" * 3})
+    nested = repo / "nested"
+    _loc_fixture(nested, {"inner.py": "x = 1\n"})
+
+    def report(scope: Path, expected_exit: int) -> dict:
+        rc, out, err = _run_cli(
+            ["harness", "loc-scan", str(scope), "--threshold", "2", "--json"]
+        )
+        assert rc == expected_exit, err
+        return json.loads(out)
+
+    expected_nested = report(nested, 0)
+    assert expected_nested["path"] == nested.resolve().as_posix()
+    assert expected_nested["scanned_files"] == 1
+    inside_alias = repo / "nested-alias"
+    with _directory_alias(inside_alias, nested):
+        assert report(inside_alias, 0) == expected_nested
+
+    checkout_alias = tmp_path / "checkout-alias"
+    with _directory_alias(checkout_alias, repo):
+        scope = report(checkout_alias / "pkg", 1)
+        assert scope["path"] == (repo / "pkg").resolve().as_posix()
+        assert scope["violations"] == [{"path": "local.py", "loc": 3}]
+
+
 @pytest.mark.parametrize("relative", [".harness/loc-exclusions.toml", "src/live.py"])
 def test_loc_does_not_ignore_indexed_path_behind_checkout_link(
     tmp_path: Path, relative: str

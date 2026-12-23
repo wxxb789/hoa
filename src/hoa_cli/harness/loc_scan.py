@@ -240,6 +240,36 @@ def _inside(path: PurePosixPath, directories: set[PurePosixPath]) -> bool:
     )
 
 
+def _reject_redirected_index_scope(requested: Path) -> None:
+    for link in (requested, *requested.parents):
+        if not (link.is_symlink() or link.is_junction()):
+            continue
+        parent = link.parent.resolve()
+        if not any(os.path.lexists(p / ".git") for p in (parent, *parent.parents)):
+            continue  # An alias can enter a checkout from outside any worktree.
+        root = resolve_git_root(parent)
+        depth = len(parent.relative_to(root).parts) + 1
+        prefixes = {
+            path.parts[:depth]
+            for path, (mode, _) in _index_entries(root).items()
+            if mode in _REGULAR_MODES and len(path.parts) >= depth
+        }
+        identity = link.lstat()
+        for prefix in sorted(prefixes):
+            native = Path(*prefix)
+            if native.anchor or native.parts != prefix:
+                continue
+            try:
+                # Compare the link itself, not the directory it points to.
+                indexed = (root / native).lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if os.path.samestat(identity, indexed):
+                raise LocScanError(
+                    f"{PurePosixPath(*prefix)}: requested scope crosses a filesystem link at {link}"
+                )
+
+
 def _physical_path(root: Path, relative: PurePosixPath) -> Path:
     native = Path(*relative.parts)
     if native.anchor or native.parts != relative.parts:
@@ -464,7 +494,10 @@ def scan_repo_loc(
     """Scan tracked source/test files in one Git repository against `threshold`."""
     if threshold <= 0:
         raise ValueError("threshold must be a positive integer")
-    resolved = repo_path.resolve()
+    requested = repo_path.absolute()
+    resolved = requested.resolve()
+    if requested.parts != resolved.parts:
+        _reject_redirected_index_scope(requested)
     git_root = resolve_git_root(resolved)
 
     tracked = _index_entries(git_root)
