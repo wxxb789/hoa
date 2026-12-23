@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import ast
 import codecs
-import hashlib
 import io
 import json
 import os
@@ -39,13 +38,6 @@ SCRIPT_START = "# /// script"
 OPEN_DELIMITERS = {tokenize.LPAR, tokenize.LSQB, tokenize.LBRACE}
 CLOSE_DELIMITERS = {tokenize.RPAR, tokenize.RSQB, tokenize.RBRACE}
 NATIVE_DIR = HARNESS_DIR / "pep723-native"
-NATIVE_BUILD_INPUTS = (
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "build.rs",
-    "src/main.rs",
-)
 
 # Map normalized PyPI distribution names -> top-level import package names when they differ.
 DIST_TO_MODULES: dict[str, set[str]] = {
@@ -173,6 +165,7 @@ def _native_metadata(requests: list[tuple[int | None, str]]) -> list[object]:
     binary = _native_binary()
     outcome = subprocess.run(
         [binary],
+        cwd=NATIVE_DIR,
         input=json.dumps(requests, ensure_ascii=False).encode("utf-8"),
         capture_output=True,
         creationflags=NO_WINDOW,
@@ -180,20 +173,17 @@ def _native_metadata(requests: list[tuple[int | None, str]]) -> list[object]:
     )
     if outcome.returncode:
         detail = outcome.stderr.decode("utf-8", errors="replace").strip()
-        raise ValueError(f"native PEP 723 parser exited {outcome.returncode}: {detail}")
+        raise ValueError(
+            f"native PEP 723 parser {binary} exited {outcome.returncode}: {detail}"
+        )
     response = json.loads(outcome.stdout)
-    digest = hashlib.sha256()
-    for path in NATIVE_BUILD_INPUTS:
-        digest.update((NATIVE_DIR / path).read_bytes())
-        digest.update(b"\0")
     if (
         not isinstance(response, list)
         or len(response) != 2
-        or response[0] != digest.hexdigest()
+        or response[0] != "hoa-pep723-native:v2"
     ):
         raise ValueError(
-            f"stale native parser {binary}; run cargo clean -p hoa-pep723-native, "
-            f"then cargo build --frozen in {NATIVE_DIR}"
+            f"incompatible native parser {binary}; run cargo build --frozen in {NATIVE_DIR}"
         )
     results = response[1]
     if not isinstance(results, list) or len(results) != len(requests):

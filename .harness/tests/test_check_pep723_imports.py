@@ -175,32 +175,41 @@ def test_missing_native_parser_fails_closed(tmp_path, monkeypatch):
 def test_redirected_native_parser_rejects_stale_build(tmp_path, monkeypatch):
     binary = check_pep723_imports._native_binary()
     crate = tmp_path / "native"
-    for path in check_pep723_imports.NATIVE_BUILD_INPUTS:
-        dest = crate / path
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(check_pep723_imports.NATIVE_DIR / path, dest)
-    config = crate / ".cargo" / "config.toml"
-    config.parent.mkdir()
-    target = json.dumps(binary.parent.parent.as_posix())
-    config.write_text(f"[build]\ntarget-dir = {target}\n", encoding="utf-8")
-    monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
-    monkeypatch.delenv("CARGO_BUILD_TARGET_DIR", raising=False)
+    shutil.copytree(
+        check_pep723_imports.NATIVE_DIR, crate, ignore=shutil.ignore_patterns("target")
+    )
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(binary.parent.parent))
     monkeypatch.setattr(check_pep723_imports, "NATIVE_DIR", crate)
     root = tmp_path / "scripts-root"
     source = {SCRIPT: EMPTY + ENTRYPOINT}
-    assert _gate(root, source).status == "PASS"
+    baseline = _gate(root, source)
+    assert baseline.status == "PASS", baseline.detail
 
     for path, addition in (
         ("src/main.rs", b"\n// Edited.\n"),
         ("Cargo.lock", b"\n# Edited.\n"),
+        ("src/new_module.rs", b"pub const NEW: bool = true;\n"),
     ):
         build_input = crate / path
-        original = build_input.read_bytes()
-        build_input.write_bytes(original + addition)
+        original = build_input.read_bytes() if build_input.exists() else None
+        build_input.write_bytes((original or b"") + addition)
         result = _gate(root, source)
         assert result.status == "FAIL" and result.setup_error, path
         assert str(binary) in result.detail
-        build_input.write_bytes(original)
+        if original is None:
+            build_input.unlink()
+        else:
+            build_input.write_bytes(original)
+
+    config = crate / ".cargo" / "config.toml"
+    config.parent.mkdir(exist_ok=True)
+    target = json.dumps(binary.parent.parent.as_posix())
+    config.write_text(f"[build]\ntarget-dir = {target}\n", encoding="utf-8")
+    monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
+    monkeypatch.delenv("CARGO_BUILD_TARGET_DIR", raising=False)
+    result = _gate(root, source)
+    assert result.status == "FAIL" and result.setup_error
+    assert str(binary) in result.detail
 
 
 def test_native_results_stay_with_their_own_scripts(tmp_path):

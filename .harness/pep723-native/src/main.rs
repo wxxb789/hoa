@@ -4,6 +4,8 @@ use std::io;
 use serde_json::{Value, json};
 use uv_scripts::Pep723Metadata;
 
+mod build_fingerprint;
+
 fn dependencies(source: &[u8], start: Option<usize>) -> Result<Value, Box<dyn Error>> {
     let Some(metadata) = Pep723Metadata::parse(source)? else {
         return Ok(Value::Null);
@@ -27,6 +29,9 @@ fn dependencies(source: &[u8], start: Option<usize>) -> Result<Value, Box<dyn Er
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if build_fingerprint::fingerprint("cargo", |_| {})? != env!("HOA_PEP723_BUILD_SHA256") {
+        return Err("stale native parser; run cargo clean -p hoa-pep723-native, then cargo build --frozen in the parser directory".into());
+    }
     let input: Vec<(Option<usize>, String)> = serde_json::from_reader(io::stdin().lock())?;
     let output: Vec<Value> = input
         .into_iter()
@@ -35,9 +40,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .unwrap_or_else(|error| json!({"error": error.to_string()}))
         })
         .collect();
-    serde_json::to_writer(
-        io::stdout().lock(),
-        &(env!("HOA_PEP723_BUILD_SHA256"), output),
-    )?;
+    serde_json::to_writer(io::stdout().lock(), &("hoa-pep723-native:v2", output))?;
     Ok(())
 }

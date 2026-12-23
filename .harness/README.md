@@ -32,8 +32,10 @@ pins the Rust toolchain used by CI and local builds. From the repository root:
 
 The parser uses `uv-scripts` 0.0.110 from the `uv 0.14.0` launcher (`5fa93ac02c84eea0a6dd6eb672562b94d79a75a6`). The crate SHA-256 is `5bfaa2e3d1fbec9265e7ad05ffee13396c82a45ec30d2d2555e82ae2676755c0`; the adapter lock uses the registry versions and checksums from the crate's published `Cargo.lock`. Cargo verifies registry checksums at build provisioning.
 
-The gate looks for the host debug binary in Cargo's configured target directory, so use the same
-Cargo configuration for building and checking. If Cargo reused an outdated build, run
+The gate looks for the host debug binary in Cargo's configured target directory. The binary checks
+its fingerprint against Cargo's current package file list, the Rust toolchain file, and any
+crate-local Cargo config. Use the same crate and configuration for building and checking. If Cargo
+reused an outdated build, run
 `cargo clean -p hoa-pep723-native` in the parser directory before rebuilding. The gate does not build
 the parser, download a toolchain, or fall back to another parser. The adapter is not part of any
 skill or wheel.

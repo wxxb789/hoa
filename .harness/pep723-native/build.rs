@@ -1,24 +1,14 @@
-use std::{fs, io};
+use std::error::Error;
 
-use sha2::{Digest, Sha256};
+#[path = "src/build_fingerprint.rs"]
+mod build_fingerprint;
 
-fn main() -> io::Result<()> {
-    // Keep these byte inputs in sync with check_pep723_imports.py.
-    let mut digest = Sha256::new();
-    for path in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "rust-toolchain.toml",
-        "build.rs",
-        "src/main.rs",
-    ] {
-        println!("cargo::rerun-if-changed={path}");
-        digest.update(fs::read(path)?);
-        digest.update(b"\0");
-    }
-    println!(
-        "cargo::rustc-env=HOA_PEP723_BUILD_SHA256={:x}",
-        digest.finalize()
-    );
+fn main() -> Result<(), Box<dyn Error>> {
+    println!("cargo::rerun-if-changed=src");
+    let cargo = std::env::var_os("CARGO").ok_or("Cargo did not provide its executable path")?;
+    let digest = build_fingerprint::fingerprint(cargo, |path| {
+        println!("cargo::rerun-if-changed={}", path.display());
+    })?;
+    println!("cargo::rustc-env=HOA_PEP723_BUILD_SHA256={digest}");
     Ok(())
 }
