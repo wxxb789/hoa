@@ -183,8 +183,10 @@ removes unchanged sibling packages installed by the reverted update.
 
 Personal Markdown section targets recognize top-level ATX and Setext headings, including closing
 ATX hashes. Headings inside fenced examples, block quotes, lists, and raw HTML are not section
-targets. If an HTML block absorbs an ATX heading for a protected section, edits are refused;
-separate the heading from the HTML with a blank line before retrying.
+targets. Edits are refused when a protected heading is absorbed by another block. Move the
+heading outside the block and separate it with a blank line. Closed HTML scripts, comments and
+preformatted examples may contain ordinary code comments such as `# run tests`; the canonical
+`Must-hold rules` heading is still protected there.
 
 Personal writes coordinate through a skills-root lock; editors that do not use that lock are not
 serialized. A write failure reports `not-committed` or `needs-manual-recovery`; in the latter case,

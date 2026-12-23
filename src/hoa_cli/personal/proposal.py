@@ -23,6 +23,7 @@ from .mutation import PersonalWrite, plan_skill_change, run_personal_write
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
+    MUST_HOLD_HEADING,
     PROTECTED_HEADING_RE,
     SLUG_RE,
     Block,
@@ -67,7 +68,6 @@ SIGNAL_KEYS = ("signal_id", "signal_kind")
 OPTIONAL_KEYS = frozenset(
     {"action", "target_markdown", "pending_suggestions", *SIGNAL_KEYS}
 )
-MUST_HOLD_HEADING = "must-hold rules"
 _CAPABILITY_REFERENCE = re.compile(r"Read \.\./[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md")
 HTML_RE = re.compile(r"<(?:[!?]|/?[a-zA-Z][a-zA-Z0-9-]*(?=[\s/>]))")
 MARKER_RE = re.compile(r"<!--\s*hoa:block:")

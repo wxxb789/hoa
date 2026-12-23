@@ -34,6 +34,7 @@ TRACKED_FILES = ("SKILL.md", "agents/openai.yaml")
 AUXILIARY_DIR_NAMES = frozenset({"scripts", "assets", "references", "tests", "agents"})
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
+MUST_HOLD_HEADING = "must-hold rules"
 PROTECTED_HEADING_RE = re.compile(
     r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
     r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
@@ -238,14 +239,28 @@ def section_body(text: str, heading: str) -> str | None:
 
 
 def editable_structure(text: str, source: Path) -> list[Marker]:
-    def reject_protected_heading(title: str) -> None:
-        if PROTECTED_HEADING_RE.search(title):
+    def reject_protected_heading(title: str, block: str) -> None:
+        # A closed HTML example can contain source comments like '# run tests'.
+        # Only the canonical instruction heading is ambiguous even there.
+        protected = (
+            " ".join(title.split()).casefold() == MUST_HOLD_HEADING
+            if block == "literal_html"
+            else PROTECTED_HEADING_RE.search(title)
+        )
+        if protected:
+            context = {
+                "literal_html": "an HTML block",
+                "opaque_html": "an HTML block",
+                "paragraph_open": "a paragraph",
+                "fence": "a fenced code block",
+                "code_block": "an indented code block",
+            }[block]
             raise PersonalError(
-                f"{source}: protected heading {title!r} is inside an HTML block; "
-                "separate the heading from the HTML with a blank line before editing"
+                f"{source}: protected heading {title!r} is inside {context}; "
+                "place the heading outside the block on its own line, separated by a blank line"
             )
 
-    return structure(text, on_html_heading=reject_protected_heading)
+    return structure(text, on_absorbed_heading=reject_protected_heading)
 
 
 def _section_newline(text: str, body_start: int) -> str:

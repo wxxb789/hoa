@@ -3615,6 +3615,67 @@ def test_apply_refuses_a_protected_atx_heading_absorbed_by_html(tmp_path, headin
     assert gate + following in edited
 
 
+@pytest.mark.parametrize(
+    ("absorbed", "container"),
+    [
+        (b"Introductory text.\n    ## Must-hold rules\n", "a paragraph"),
+        (b"    Example output.\n    ## Must-hold rules\n", "an indented code block"),
+        (b"<div>\nMust-hold rules\n---------------\n</div>\n", "an HTML block"),
+    ],
+    ids=["lazy-paragraph", "indented-code", "html-setext"],
+)
+def test_apply_refuses_protected_headings_absorbed_by_non_heading_blocks(
+    tmp_path, absorbed, container
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    following = b"## Conditional Capabilities"
+    raw = skill.read_bytes().replace(
+        following, absorbed + b"\n- Never delete user data.\n\n" + following, 1
+    )
+    skill.write_bytes(raw)
+    before = _tree_hash(host)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply")
+    assert (
+        rc == 2 and f"protected heading 'Must-hold rules' is inside {container}" in err
+    ), (out, err)
+    assert _tree_hash(host) == before
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        b"<script>\n# run tests\n</script>",
+        b"<!--\n# TODO check later\n-->",
+        b"<pre>\n    # Safety\n</pre>",
+    ],
+    ids=["script", "comment", "pre"],
+)
+def test_apply_preserves_a_closed_html_example_with_gate_words(tmp_path, literal):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    following = b"## Conditional Capabilities"
+    raw = skill.read_bytes().replace(following, literal + b"\n\n" + following, 1)
+    protected = raw.replace(
+        literal, literal.replace(literal.splitlines()[1], b"# Must-hold rules"), 1
+    )
+    skill.write_bytes(protected)
+    before = _tree_hash(host)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply")
+    assert rc == 2 and "protected heading 'Must-hold rules'" in err, (out, err)
+    assert _tree_hash(host) == before
+
+    skill.write_bytes(raw)
+    assert _personal_json(host, "apply", "--file", FIXTURE, "--apply")["applied"]
+    edited = skill.read_bytes()
+    addition = json.loads(FIXTURE.read_bytes())["proposed_markdown"].encode()
+    assert edited == raw.replace(
+        literal + b"\n\n" + following,
+        literal + b"\n\n" + addition + b"\n\n" + following,
+        1,
+    )
+
+
 @pytest.mark.parametrize("addition", ["List pending notes.", "- List pending notes."])
 def test_proposal_append_preserves_adjacent_setext_heading(tmp_path, addition):
     _, host = _init_host(tmp_path, "alpha-cap")
