@@ -131,7 +131,7 @@ builds at once on a host sized for one. Launcher contract, artifacts, recovery a
 - `references/phase-prompts.md` — the variable table for those templates (no prompt bodies).
 - `references/transport.md` — launcher contract, artifacts, recovery, liveness.
 - `references/bot-review-loop.md` — model-pinned machine-review invocation, full report/hash
-  evidence, comment readback, finding dispositions, thread ids, infra vs real CI failure.
+  evidence, comment readback, finding dispositions, thread IDs, retry authority.
 - `references/pr-body.md` — the PR body shape for a goal increment (evidence table, non-adoptions,
   clause→evidence mapping).
 - `references/evidence-fairness.md` — making a "cheaper/faster" claim survive review.
