@@ -9,7 +9,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
 from unittest import mock
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -219,6 +220,10 @@ sources:
             awesome = root / "awesome-skills"
             _make_skill(awesome, ".repos/alpha", "skills", "keep-one")
             _make_skill(awesome, ".repos/alpha", "skills", "drop-one")
+            (awesome / ".repos/alpha/skills/dir-decoy/SKILL.md").mkdir(parents=True)
+            wrong_case = awesome / ".repos/alpha/skills/case-decoy/skill.md"
+            wrong_case.parent.mkdir(parents=True)
+            wrong_case.touch()
 
             proc = self.run_cli(
                 "--manifest",
@@ -289,6 +294,7 @@ sources:
             manifest = _write_manifest(Path(tmp), VALID_MANIFEST)
             args = ["--manifest", str(manifest), "--check-upstream", "--json"]
             for response, reason in (
+                ([], "boolean truncated field"),
                 ({"tree": complete, "truncated": True}, "truncated tree"),
                 ({"tree": complete, "truncated": "false"}, "boolean truncated field"),
                 ({"tree": complete}, "boolean truncated field"),
@@ -301,7 +307,19 @@ sources:
                 ),
                 (
                     {"tree": [*complete, {"path": "skills/../trap/SKILL.md"}], "truncated": False},
-                    "invalid relative path",
+                    "invalid relative Git path",
+                ),
+                (
+                    {"tree": [*complete, {"path": "skills//extra/SKILL.md"}], "truncated": False},
+                    "invalid relative Git path",
+                ),
+                (
+                    {"tree": [*complete, {"path": "skills/./extra/SKILL.md"}], "truncated": False},
+                    "invalid relative Git path",
+                ),
+                (
+                    {"tree": [*complete, {"path": "skills/trap/SKILL.md", "mode": "100644", "type": "tree"}], "truncated": False},
+                    "mode/type pair",
                 ),
             ):
                 with (
@@ -314,6 +332,41 @@ sources:
                     rc = mod.main(args)
                 self.assertEqual(rc, 2)
                 self.assertIn(reason, err.getvalue())
+
+    def test_invalid_git_tree_coordinates_fail_manifest_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for original, malformed in (
+                ("repo: example/alpha", "repo: 'example/alpha?not-a-repo'"),
+                ("skill_root: skills", "skill_root: /skills"),
+                ("skill_root: skills", "skill_root: skills/../outside"),
+                ("skill_root: skills", "skill_root: skills/"),
+                ("skill_root: skills", r"skill_root: 'skills\nested'"),
+                ("skill_root: skills", "skill_root: 'skills/aux'"),
+            ):
+                with self.subTest(malformed=malformed):
+                    manifest = _write_manifest(root, VALID_MANIFEST.replace(original, malformed))
+                    self.assertEqual(self.run_cli("--manifest", str(manifest)).returncode, 1)
+
+    def test_github_rest_fallback_uses_branch_as_one_url_component(self) -> None:
+        sys.path.insert(0, str(HARNESS_DIR))
+        try:
+            from checks import check_external_skills as mod
+        finally:
+            sys.path.pop(0)
+
+        with (
+            mock.patch.object(mod.subprocess, "check_output", side_effect=FileNotFoundError),
+            mock.patch.object(mod.urllib.request, "urlopen") as request,
+        ):
+            request.return_value.__enter__.return_value.read.return_value = json.dumps({
+                "tree": [{"path": "skills/one/SKILL.md", "mode": "100644", "type": "blob"}],
+                "truncated": False,
+            }).encode()
+            self.assertEqual(mod.discover_github_skills("example/alpha", "release/one", "skills"), ["one"])
+        url = urlsplit(request.call_args.args[0].full_url)
+        self.assertEqual(url.hostname, "api.github.com")
+        self.assertEqual(unquote(PurePosixPath(url.path).name), "release/one")
 
     def test_uninitialized_awesome_skills_source_skips_unless_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

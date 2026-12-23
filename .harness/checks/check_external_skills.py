@@ -28,15 +28,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import ntpath
 import os
 import re
 import shutil
 import subprocess
 import sys
 import urllib.request
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import yaml
 
@@ -76,6 +77,31 @@ def _clean_ref_tail(token: str) -> str:
 
 class ManifestError(ValueError):
     """Raised when catalog/external-skills.yaml violates schema invariants."""
+
+
+def _git_path(value: str) -> PurePosixPath:
+    path = PurePosixPath(value)
+    # Git emits canonical relative paths, not path expressions to normalize.
+    if (
+        not path.parts or path.is_absolute() or ".." in path.parts or path.as_posix() != value
+    ):
+        raise ManifestError(f"invalid relative Git path: {value!r}")
+    return path
+
+
+def _skill_root(value: str) -> PurePosixPath:
+    path = _git_path(value)
+    if PureWindowsPath(*path.parts).parts != path.parts or ntpath.isreserved(value):
+        raise ManifestError(f"skill root must be a portable relative path: {value!r}")
+    return path
+
+
+def _github_repo(value: str) -> PurePosixPath:
+    url = urlsplit(value)
+    path = _git_path(url.path)
+    if len(path.parts) != 2 or url.path != value:
+        raise ManifestError(f"GitHub repository must be owner/name: {value!r}")
+    return path
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -233,6 +259,14 @@ def validate_manifest(data: dict[str, Any]) -> list[str]:
                 errors.append(
                     f"sources.{source_name}.{req} must be a non-empty string"
                 )
+                continue
+            try:
+                if req == "repo":
+                    _github_repo(val)
+                elif req == "skill_root":
+                    _skill_root(val)
+            except ValueError as error:
+                errors.append(f"sources.{source_name}.{req}: {error}")
         for opt_str in ("group", "role"):
             if opt_str in spec and spec[opt_str] is not None:
                 val = spec[opt_str]
@@ -292,29 +326,30 @@ def discover_local_skills(source_dir: Path, skill_root: str) -> list[str] | None
         return None
     if not any(source_dir.iterdir()):
         return None
-    base = source_dir / skill_root
+    base = source_dir.joinpath(*_skill_root(skill_root).parts)
     if not base.is_dir():
         return []
     found: list[str] = []
-    for skill_md in base.rglob("SKILL.md"):
-        rel_dir = skill_md.parent.relative_to(base).as_posix()
-        if rel_dir and rel_dir != ".":
-            found.append(rel_dir)
+    for skill_md in base.rglob("SKILL.md", case_sensitive=True):
+        if not skill_md.is_file(follow_symlinks=False):
+            continue
+        if skill_md.parent != base:
+            found.append(skill_md.parent.relative_to(base).as_posix())
     return sorted(set(found))
 
 
 def discover_github_skills(repo: str, branch: str, skill_root: str) -> list[str]:
     """Fetch live upstream skill list via `gh api` (falling back to GitHub REST API)."""
-    base = PurePosixPath(skill_root)
-    if base.is_absolute() or ".." in base.parts:
-        raise ManifestError(f"invalid Git tree skill_root: {skill_root!r}")
-    endpoint = f"repos/{repo}/git/trees/{quote(branch, safe='')}?recursive=1"
+    base = _skill_root(skill_root)
+    repo_path = quote(_github_repo(repo).as_posix(), safe="/")
+    endpoint = f"repos/{repo_path}/git/trees/{quote(branch, safe='')}?recursive=1"
     try:
         out = subprocess.check_output(
             ["gh", "api", endpoint],
             encoding="utf-8",
             stderr=subprocess.PIPE,
             creationflags=NO_WINDOW,
+            timeout=30,
         )
         data = json.loads(out)
     except (FileNotFoundError, subprocess.CalledProcessError):
@@ -350,19 +385,19 @@ def discover_github_skills(repo: str, branch: str, skill_root: str) -> list[str]
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             raise ManifestError(f"Git tree entry {index} must include a path string")
-        path = PurePosixPath(entry["path"])
-        if not path.parts or path.is_absolute() or ".." in path.parts:
-            raise ManifestError(
-                f"Git tree entry {index} has an invalid relative path: {entry['path']!r}"
-            )
-        mode = entry.get("mode")
+        try:
+            path = _git_path(entry["path"])
+        except ManifestError as error:
+            raise ManifestError(f"Git tree entry {index}: {error}") from error
+        mode, kind = entry.get("mode"), entry.get("type")
         if (
             not isinstance(mode, str)
             or mode not in kinds
-            or entry.get("type") != kinds[mode]
+            or kind != kinds[mode]
         ):
             raise ManifestError(
-                f"Git tree entry {path.as_posix()!r} has an invalid mode/type pair"
+                f"Git tree entry {path.as_posix()!r} has an invalid mode/type pair: "
+                f"{mode!r}/{kind!r}"
             )
         if mode not in {"100644", "100755"} or path.name != "SKILL.md":
             continue
@@ -530,7 +565,7 @@ def clone_upstream_sources(
         spec = sources[source_name]
         repo = spec["repo"]
         branch = spec["branch"]
-        skill_root = spec["skill_root"].strip("/")
+        skill_root = spec["skill_root"]
         target = repos_root / source_name
         if target.exists():
             shutil.rmtree(target)
