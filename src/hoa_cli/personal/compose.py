@@ -16,6 +16,7 @@ import yaml
 
 from ..io import (
     format_exception_with_notes,
+    is_benign_cleanup_absence,
     path_entry_exists,
     remove_tree_readonly_safe,
     rename_with_retry,
@@ -630,21 +631,21 @@ def _init_skill(
         if safe_to_cleanup:
             try:
                 remove_tree_readonly_safe(staging)
-            except FileNotFoundError:
-                pass
             except BaseException as err:
-                exc.add_note(
-                    f"operation aborted cleanly, but failed to remove temporary staging "
-                    f"at {staging}: {format_exception_with_notes(err)}"
-                )
+                if not is_benign_cleanup_absence(err):
+                    exc.add_note(
+                        f"operation aborted cleanly, but failed to remove temporary staging "
+                        f"at {staging}: {format_exception_with_notes(err)}"
+                    )
         raise
     if not cleanup_warnings:
         try:
             remove_tree_readonly_safe(staging)
-        except FileNotFoundError:
-            pass
         except OSError as err:
-            cleanup_warnings.append(f"{staging}: {format_exception_with_notes(err)}")
+            if not is_benign_cleanup_absence(err):
+                cleanup_warnings.append(
+                    f"{staging}: {format_exception_with_notes(err)}"
+                )
         except BaseException as exc:
             exc.add_note(
                 f"promotion committed to {dest}, but post-promotion staging cleanup "
@@ -1066,23 +1067,21 @@ def discover_skills(
                     if safe_to_cleanup:
                         try:
                             remove_tree_readonly_safe(staging)
-                        except FileNotFoundError:
-                            pass
                         except BaseException as err:
-                            exc.add_note(
-                                f"operation aborted cleanly, but failed to remove temporary staging "
-                                f"at {staging}: {format_exception_with_notes(err)}"
-                            )
+                            if not is_benign_cleanup_absence(err):
+                                exc.add_note(
+                                    f"operation aborted cleanly, but failed to remove temporary staging "
+                                    f"at {staging}: {format_exception_with_notes(err)}"
+                                )
                     raise
                 if not cleanup_warnings:
                     try:
                         remove_tree_readonly_safe(staging)
-                    except FileNotFoundError:
-                        pass
                     except OSError as err:
-                        cleanup_warnings.append(
-                            f"{staging}: {format_exception_with_notes(err)}"
-                        )
+                        if not is_benign_cleanup_absence(err):
+                            cleanup_warnings.append(
+                                f"{staging}: {format_exception_with_notes(err)}"
+                            )
                     except BaseException as exc:
                         exc.add_note(
                             f"promotion committed to {dest}, but post-promotion staging cleanup "

@@ -21,6 +21,7 @@ from ..io import (
     advisory_file_lock,
     atomic_write_bytes,
     format_exception_with_notes,
+    is_benign_cleanup_absence,
     path_entry_exists,
     remove_tree_readonly_safe,
     rename_with_retry,
@@ -1176,13 +1177,12 @@ def rollback_snapshot(
         if not siblings_mutated:
             try:
                 remove_tree_readonly_safe(staging_root)
-            except FileNotFoundError:
-                pass
             except BaseException as err:
-                exc.add_note(
-                    f"rollback aborted before mutations, but failed to remove temporary staging "
-                    f"at {staging_root}: {format_exception_with_notes(err)}"
-                )
+                if not is_benign_cleanup_absence(err):
+                    exc.add_note(
+                        f"rollback aborted before mutations, but failed to remove temporary staging "
+                        f"at {staging_root}: {format_exception_with_notes(err)}"
+                    )
             raise
         restore_errors: list[str] = []
         if manifest_mutated:
@@ -1222,13 +1222,12 @@ def rollback_snapshot(
         else:
             try:
                 remove_tree_readonly_safe(staging_root)
-            except FileNotFoundError:
-                pass
             except BaseException as err:
-                exc.add_note(
-                    f"rollback recovered cleanly, but failed to remove temporary staging "
-                    f"at {staging_root}: {format_exception_with_notes(err)}"
-                )
+                if not is_benign_cleanup_absence(err):
+                    exc.add_note(
+                        f"rollback recovered cleanly, but failed to remove temporary staging "
+                        f"at {staging_root}: {format_exception_with_notes(err)}"
+                    )
         raise
     cleanup_warnings: list[str] = []
     preserve_staged_siblings = False
@@ -1249,12 +1248,11 @@ def rollback_snapshot(
         if not preserve_staged_siblings:
             try:
                 remove_tree_readonly_safe(staging_root)
-            except FileNotFoundError:
-                pass
             except OSError as err:
-                cleanup_warnings.append(
-                    f"{staging_root}: {format_exception_with_notes(err)}"
-                )
+                if not is_benign_cleanup_absence(err):
+                    cleanup_warnings.append(
+                        f"{staging_root}: {format_exception_with_notes(err)}"
+                    )
         for snapshot_dir in retired:
             try:
                 shutil.rmtree(snapshot_dir)

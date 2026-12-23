@@ -3328,11 +3328,20 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
     import stat
     import hoa_cli.personal.compose as compose
     import hoa_cli.personal.skillfile as skillfile
-    from hoa_cli.io import format_exception_with_notes
+    from hoa_cli.io import format_exception_with_notes, is_benign_cleanup_absence
 
     # 1) Direct formatting behavior: ordinary error without notes stays clean; notes join verbatim.
     plain_err = PermissionError(errno.EACCES, "plain unlink denied")
     assert format_exception_with_notes(plain_err) == str(plain_err)
+    assert is_benign_cleanup_absence(plain_err) is False
+    plain_missing = FileNotFoundError(errno.ENOENT, "staging already gone")
+    assert is_benign_cleanup_absence(plain_missing) is True
+    blank_note_missing = FileNotFoundError(errno.ENOENT, "staging already gone")
+    blank_note_missing.add_note("   ")
+    assert is_benign_cleanup_absence(blank_note_missing) is True
+    noted_missing = FileNotFoundError(errno.ENOENT, "vanished on retry")
+    noted_missing.add_note("cleanup retry failed and could not restore read-only permissions on staged.txt: restore denied")
+    assert is_benign_cleanup_absence(noted_missing) is False
     noted_err = PermissionError(errno.EACCES, "retry unlink denied")
     noted_err.add_note("cleanup retry failed and could not restore read-only permissions on staged.txt: restore denied")
     formatted = format_exception_with_notes(noted_err)
@@ -3354,6 +3363,15 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
 
     def _make_noted_cleanup_error(staging: Path, *, with_note: bool) -> PermissionError:
         err = PermissionError(errno.EACCES, "unlink retry denied")
+        if with_note:
+            err.add_note(
+                f"cleanup retry failed and could not restore read-only permissions on "
+                f"{staging / 'held.txt'}: restore chmod blocked"
+            )
+        return err
+
+    def _make_absence_error(staging: Path, *, with_note: bool) -> FileNotFoundError:
+        err = FileNotFoundError(errno.ENOENT, "vanished on retry")
         if with_note:
             err.add_note(
                 f"cleanup retry failed and could not restore read-only permissions on "
@@ -3701,6 +3719,322 @@ def test_cleanup_exception_notes_preserved_at_transaction_boundaries(
             assert "e2e rb warn unlink locked" in rb_warnings[0]
             assert "could not restore read-only permissions" in rb_warnings[0]
             assert "e2e rb warn restore denied" in rb_warnings[0]
+
+        # 5) Cleanup absence classification across all 7 staging cleanup boundaries
+        #    (init, discover, rollback on both post-commit warning and abort-recovery paths):
+        #    - plain FileNotFoundError (no notes): benign, suppressed (no warning / no recovery note)
+        #    - noted FileNotFoundError (attached recovery failure): NEVER swallowed; surfaces both
+        #      the FileNotFoundError and the attached note without masking primary exceptions.
+        for with_note in (False, True):
+            tag = "noted-fnf" if with_note else "plain-fnf"
+
+            # 5a) init_skill post-commit staging cleanup
+            host_i = tmp_path / f"host-init-{tag}"
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    compose,
+                    "remove_tree_readonly_safe",
+                    lambda p, _wn=with_note: (_ for _ in ()).throw(
+                        _make_absence_error(p, with_note=_wn)
+                    ),
+                )
+                rep_i = P.init_skill(
+                    name="my-flow",
+                    dest=host_i,
+                    capabilities=["alpha-cap"],
+                    triggers=["ship release"],
+                    source=source,
+                )
+            if with_note:
+                w = rep_i.get("cleanup_warnings") or []
+                assert len(w) == 1
+                assert "vanished on retry" in w[0] and "restore chmod blocked" in w[0]
+            else:
+                assert not rep_i.get("cleanup_warnings")
+
+            # 5b) init_skill abort recovery
+            host_ia = tmp_path / f"host-init-abort-{tag}"
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    compose,
+                    "check_skills_root",
+                    lambda *a, **kw: (_ for _ in ()).throw(
+                        RuntimeError("primary init fnf abort")
+                    ),
+                )
+                mp.setattr(
+                    compose,
+                    "remove_tree_readonly_safe",
+                    lambda p, _wn=with_note: (_ for _ in ()).throw(
+                        _make_absence_error(p, with_note=_wn)
+                    ),
+                )
+                with pytest.raises(
+                    RuntimeError, match="primary init fnf abort"
+                ) as exc_ia:
+                    P.init_skill(
+                        name="my-flow",
+                        dest=host_ia,
+                        capabilities=["alpha-cap"],
+                        triggers=["ship release"],
+                        source=source,
+                    )
+            ia_notes = "\n".join(getattr(exc_ia.value, "__notes__", []))
+            if with_note:
+                assert "vanished on retry" in ia_notes and "restore chmod blocked" in ia_notes
+            else:
+                assert ia_notes == ""
+
+            # 5c) discover_skills post-commit staging cleanup
+            host_d = tmp_path / f"host-disc-{tag}"
+            host_d.mkdir()
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    compose,
+                    "remove_tree_readonly_safe",
+                    lambda p, _wn=with_note: (_ for _ in ()).throw(
+                        _make_absence_error(p, with_note=_wn)
+                    ),
+                )
+                rep_d = P.discover_skills(
+                    dest=host_d, source=source, enable=["gamma-cap"]
+                )
+            if with_note:
+                w = rep_d.get("cleanup_warnings") or []
+                assert len(w) == 1
+                assert "vanished on retry" in w[0] and "restore chmod blocked" in w[0]
+            else:
+                assert not rep_d.get("cleanup_warnings")
+
+            # 5d) discover_skills abort recovery
+            host_da = tmp_path / f"host-disc-abort-{tag}"
+            host_da.mkdir()
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    compose,
+                    "check_skills_root",
+                    lambda *a, **kw: (_ for _ in ()).throw(
+                        RuntimeError("primary disc fnf abort")
+                    ),
+                )
+                mp.setattr(
+                    compose,
+                    "remove_tree_readonly_safe",
+                    lambda p, _wn=with_note: (_ for _ in ()).throw(
+                        _make_absence_error(p, with_note=_wn)
+                    ),
+                )
+                with pytest.raises(
+                    RuntimeError, match="primary disc fnf abort"
+                ) as exc_da:
+                    P.discover_skills(
+                        dest=host_da, source=source, enable=["gamma-cap"]
+                    )
+            da_notes = "\n".join(getattr(exc_da.value, "__notes__", []))
+            if with_note:
+                assert "vanished on retry" in da_notes and "restore chmod blocked" in da_notes
+            else:
+                assert da_notes == ""
+
+            # 5e) rollback_skill post-commit staging cleanup
+            host_r = tmp_path / f"host-rb-{tag}"
+            P.init_skill(
+                name="my-flow",
+                dest=host_r,
+                capabilities=["alpha-cap"],
+                triggers=["ship release"],
+                source=source,
+            )
+            _personal_json(
+                host_r, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+            )
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    skillfile,
+                    "remove_tree_readonly_safe",
+                    lambda p, _wn=with_note: (_ for _ in ()).throw(
+                        _make_absence_error(p, with_note=_wn)
+                    ),
+                )
+                rep_r = P.rollback_skill(name="my-flow", dest=host_r)
+            if with_note:
+                w = rep_r.get("cleanup_warnings") or []
+                assert len(w) == 1
+                assert "vanished on retry" in w[0] and "restore chmod blocked" in w[0]
+            else:
+                assert not rep_r.get("cleanup_warnings")
+
+            # 5f) rollback_skill pre-mutation abort recovery
+            host_rpre = tmp_path / f"host-rb-pre-{tag}"
+            P.init_skill(
+                name="my-flow",
+                dest=host_rpre,
+                capabilities=["alpha-cap"],
+                triggers=["ship release"],
+                source=source,
+            )
+            _personal_json(
+                host_rpre, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+            )
+            with monkeypatch.context() as mp:
+                real_mkdir_fnf = Path.mkdir
+
+                def fail_pre_mkdir(self: Path, *a: object, **kw: object) -> None:
+                    if self.name == ".current" and self.parent.name.startswith(".hoa-rollback-"):
+                        raise OSError("primary rb pre fnf abort")
+                    real_mkdir_fnf(self, *a, **kw)
+
+                mp.setattr(Path, "mkdir", fail_pre_mkdir)
+                mp.setattr(
+                    skillfile,
+                    "remove_tree_readonly_safe",
+                    lambda p, _wn=with_note: (_ for _ in ()).throw(
+                        _make_absence_error(p, with_note=_wn)
+                    ),
+                )
+                with pytest.raises(
+                    OSError, match="primary rb pre fnf abort"
+                ) as exc_rpre:
+                    P.rollback_skill(name="my-flow", dest=host_rpre)
+            rpre_notes = "\n".join(getattr(exc_rpre.value, "__notes__", []))
+            if with_note:
+                assert "vanished on retry" in rpre_notes and "restore chmod blocked" in rpre_notes
+            else:
+                assert rpre_notes == ""
+
+            # 5g) rollback_skill post-mutation recovery
+            host_rpost = tmp_path / f"host-rb-post-{tag}"
+            P.init_skill(
+                name="my-flow",
+                dest=host_rpost,
+                capabilities=["alpha-cap"],
+                triggers=["ship release"],
+                source=source,
+            )
+            _personal_json(
+                host_rpost, "update", "--apply", "--add-capability", "beta-cap", "--source", source
+            )
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    skillfile,
+                    "save_manifest",
+                    lambda *a, **kw: (_ for _ in ()).throw(
+                        OSError("primary rb post fnf abort")
+                    ),
+                )
+                mp.setattr(
+                    skillfile,
+                    "remove_tree_readonly_safe",
+                    lambda p, _wn=with_note: (_ for _ in ()).throw(
+                        _make_absence_error(p, with_note=_wn)
+                    ),
+                )
+                with pytest.raises(
+                    OSError, match="primary rb post fnf abort"
+                ) as exc_rpost:
+                    P.rollback_skill(name="my-flow", dest=host_rpost)
+            rpost_notes = "\n".join(getattr(exc_rpost.value, "__notes__", []))
+            if with_note:
+                assert "vanished on retry" in rpost_notes and "restore chmod blocked" in rpost_notes
+            else:
+                assert rpost_notes == ""
+
+        # 6) End-to-end Windows counterexample regression through real remove_tree_readonly_safe():
+        #    unlink retry raises FileNotFoundError + restore chmod fails -> NEVER swallowed.
+        if os.name == "nt":
+            host_e2e_fnf = tmp_path / "host-e2e-noted-fnf"
+            host_e2e_fnf.mkdir()
+            shutil.copytree(cap_dirs["gamma-cap"], host_e2e_fnf / "gamma-cap")
+            os.chmod(
+                host_e2e_fnf / "gamma-cap" / "assets" / "ro-gamma-cap.txt",
+                stat.S_IREAD,
+            )
+            real_unlink_fnf = os.unlink
+            real_chmod_fnf = os.chmod
+            fnf_u_calls = 0
+            fnf_c_calls = 0
+
+            def e2e_fnf_unlink(path: object, *a: object, **kw: object) -> None:
+                nonlocal fnf_u_calls
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
+                    fnf_u_calls += 1
+                    if fnf_u_calls == 1:
+                        raise PermissionError(errno.EACCES, "initial readonly unlink denied")
+                    raise FileNotFoundError(errno.ENOENT, "e2e retry vanished")
+                real_unlink_fnf(path, *a, **kw)
+
+            def e2e_fnf_chmod(path: object, mode: int, *a: object, **kw: object) -> None:
+                nonlocal fnf_c_calls
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-gamma-cap.txt") and ".hoa-discover-" in p_str:
+                    fnf_c_calls += 1
+                    if fnf_c_calls == 2:
+                        raise PermissionError(errno.EACCES, "e2e fnf restore blocked")
+                real_chmod_fnf(path, mode, *a, **kw)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(os, "unlink", e2e_fnf_unlink)
+                mp.setattr(os, "chmod", e2e_fnf_chmod)
+                rep_e2e_fnf = P.discover_skills(
+                    dest=host_e2e_fnf, source=source, enable=["gamma-cap"]
+                )
+            assert fnf_u_calls == 2 and fnf_c_calls == 2
+            fnf_warnings = rep_e2e_fnf.get("cleanup_warnings") or []
+            assert len(fnf_warnings) == 1
+            assert "e2e retry vanished" in fnf_warnings[0]
+            assert "could not restore read-only permissions" in fnf_warnings[0]
+            assert "e2e fnf restore blocked" in fnf_warnings[0]
+
+            # End-to-end Windows counterexample on abort-recovery path (init_skill):
+            host_e2e_fnf_rec = tmp_path / "host-e2e-noted-fnf-rec"
+            fnf_rec_u = 0
+            fnf_rec_c = 0
+
+            def e2e_fnf_rec_unlink(path: object, *a: object, **kw: object) -> None:
+                nonlocal fnf_rec_u
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
+                    fnf_rec_u += 1
+                    if fnf_rec_u == 1:
+                        raise PermissionError(errno.EACCES, "initial readonly unlink denied")
+                    raise FileNotFoundError(errno.ENOENT, "e2e rec retry vanished")
+                real_unlink_fnf(path, *a, **kw)
+
+            def e2e_fnf_rec_chmod(path: object, mode: int, *a: object, **kw: object) -> None:
+                nonlocal fnf_rec_c
+                p_str = os.fsdecode(path)
+                if p_str.endswith("ro-alpha-cap.txt") and ".hoa-init-" in p_str:
+                    fnf_rec_c += 1
+                    if fnf_rec_c == 2:
+                        raise PermissionError(errno.EACCES, "e2e rec fnf restore blocked")
+                real_chmod_fnf(path, mode, *a, **kw)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    compose,
+                    "check_skills_root",
+                    lambda *a, **kw: (_ for _ in ()).throw(
+                        RuntimeError("forced e2e fnf init abort")
+                    ),
+                )
+                mp.setattr(os, "unlink", e2e_fnf_rec_unlink)
+                mp.setattr(os, "chmod", e2e_fnf_rec_chmod)
+                with pytest.raises(
+                    RuntimeError, match="forced e2e fnf init abort"
+                ) as exc_e2e_fnf_rec:
+                    P.init_skill(
+                        name="my-flow",
+                        dest=host_e2e_fnf_rec,
+                        capabilities=["alpha-cap"],
+                        triggers=["ship release"],
+                        source=source,
+                    )
+            assert fnf_rec_u == 2 and fnf_rec_c == 2
+            fnf_rec_notes = "\n".join(getattr(exc_e2e_fnf_rec.value, "__notes__", []))
+            assert "e2e rec retry vanished" in fnf_rec_notes
+            assert "could not restore read-only permissions" in fnf_rec_notes
+            assert "e2e rec fnf restore blocked" in fnf_rec_notes
     finally:
         for p in tmp_path.rglob("*"):
             if p.is_file():

@@ -183,6 +183,13 @@ def format_exception_with_notes(err: BaseException) -> str:
     return "; ".join([text, *notes]) if text else "; ".join(notes)
 
 
+def is_benign_cleanup_absence(err: BaseException) -> bool:
+    """Return True only for a plain ``FileNotFoundError`` with no attached recovery notes."""
+    return isinstance(err, FileNotFoundError) and not any(
+        str(note).strip() for note in (getattr(err, "__notes__", None) or ())
+    )
+
+
 def remove_tree_readonly_safe(root: Path) -> None:
     """Recursively remove a private transaction-owned directory, resetting read-only bits.
 
