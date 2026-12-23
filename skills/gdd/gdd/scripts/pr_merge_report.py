@@ -67,11 +67,8 @@ def print_human(facts, reasons):
         )
     elif facts.get("checks_source") == "github":
         print(f"checks: enforced by GitHub on {facts['base']}")
-    billing_override = facts.get("billing_blocked_override")
-    if isinstance(billing_override, dict):
-        status = "verified" if billing_override.get("verified") else "rejected"
-        detail = billing_override.get("detail") or "-"
-        print(f"billing_override: {status} ({detail})")
+    for check in facts.get("non_passing_checks", ()):
+        print(f"  {check['name'] or '(unnamed)'}: {check['state'] or 'UNKNOWN'} — {check['link'] or '(no link)'}")
     review = facts.get("review")
     if review:
         marker = facts.get("marker") or DEFAULT_MARKER

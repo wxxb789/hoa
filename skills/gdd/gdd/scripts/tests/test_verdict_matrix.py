@@ -527,7 +527,7 @@ BOUNDARY_CELLS = [
     BoundaryCell("boundary-repo-gh-cwd", "gh"),
     BoundaryCell("boundary-repo-git-flag", "git"),
 ]
-STRUCTURED_CHECKS_ARGV = ("gh", "pr", "checks", REQUESTED_PR, "--json", "name,state,bucket")
+STRUCTURED_CHECKS_ARGV = ("gh", "pr", "checks", REQUESTED_PR, "--json", "name,state,bucket,link")
 
 
 # --- the captured vocabulary ------------------------------------------------
@@ -869,7 +869,7 @@ GOLDEN_CALLS = frozenset({
     (("gh", "api", "repos/fixture-owner/fixture-repo/collaborators/fixture-maintainer/permission"),
      REPO_TOKEN, False),
     # The structured check read: the requested PR, the bucket field list, in the named repository.
-    (("gh", "pr", "checks", "7", "--json", "name,state,bucket"), REPO_TOKEN, False),
+    (("gh", "pr", "checks", "7", "--json", "name,state,bucket,link"), REPO_TOKEN, False),
     # The PR state/head/base read: the requested PR and the seven fields it needs.
     (("gh", "pr", "view", "7", "--json",
       "headRefOid,headRefName,state,isDraft,baseRefName,mergeable,mergeStateStatus"),
