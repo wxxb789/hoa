@@ -606,21 +606,31 @@ def goal_cycle_budget_spec(goal_file) -> tuple[str | None, CycleBudget | None]:
                 start = 0
                 while start < len(key) and (key[start].isspace() or key[start] in "#-*"):
                     start += 1
-                bold_open = key[:start].rstrip().endswith("**")
+                prefix = key[:start]
+                opening = start - len(prefix.rstrip("*"))
+                if not 1 <= opening <= 3:
+                    opening = 0
                 key = key[start:].rstrip()
-                bold_closed = key.endswith("**")
-                key = key.removesuffix("**").replace("_", " ").replace("-", " ")
+                if opening and len(key) - len(key.rstrip("*")) == opening:
+                    key = key[:-opening]
+                    opening = 0
+                key = key.replace("_", " ").replace("-", " ")
                 if " ".join(key.lower().split()) not in _BUDGET_HEADERS:
                     continue
-                stripped = value.lstrip()
-                raw = stripped.rstrip()
-                if bold_open and not bold_closed:
-                    if stripped.startswith("**") and stripped[2:].count("**") % 2 == 0:
-                        raw = stripped[2:].strip()
-                    elif not raw.startswith("**") and raw.endswith("**"):
-                        raw = raw[:-2].rstrip()
-                if len(raw) >= 4 and raw.startswith("**") and raw.endswith("**"):
-                    raw = raw[2:-2].strip()
+                raw = value.strip()
+                leading = len(raw) - len(raw.lstrip("*"))
+                trailing = len(raw) - len(raw.rstrip("*"))
+                if opening and leading == opening:
+                    # Adjacent matching runs can wrap the value; a separated run closes the key.
+                    after = raw[leading:]
+                    if not after or after[0].isspace() or trailing != opening:
+                        raw = after.lstrip()
+                        leading = len(raw) - len(raw.lstrip("*"))
+                elif opening and not leading and trailing == opening:
+                    raw = raw[:-opening].rstrip()
+                    trailing = 0
+                if 1 <= leading <= 3 and leading == trailing and len(raw) >= 2 * leading:
+                    raw = raw[leading:-trailing].strip()
                 return raw, parse_cycle_budget(raw)
     except OSError:
         pass

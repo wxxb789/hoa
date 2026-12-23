@@ -1041,6 +1041,12 @@ class CycleBudgetTests(GddCase):
         path = os.path.join(self.tmp, "goal.md")
         prefix = "# Goal 0001\n" + "\n" * 13
         for header, raw, hours in (
+            ("*Cycle Budget*: 36h", "36h", 36.0),
+            ("***Cycle Budget***: 36h", "36h", 36.0),
+            ("*Cycle Budget:* 36h", "36h", 36.0),
+            ("***Cycle Budget:*** 36h", "36h", 36.0),
+            ("*Cycle Budget: 36h*", "36h", 36.0),
+            ("***Cycle Budget: 36h***", "36h", 36.0),
             ("**Cycle Budget:** 2h", "2h", 2),
             ("**Cycle Budget: ** 4h", "4h", 4.0),
             ("**Cycle Budget: ** **4h**", "4h", 4.0),
@@ -1048,7 +1054,11 @@ class CycleBudgetTests(GddCase):
             ("**Cycle Budget: 2h**", "2h", 2),
             ("**Cycle Budget: **2h**", "2h", 2),
             ("- **Cycle Budget**: **2h**", "2h", 2),
+            ("* Cycle Budget: *2h*", "2h", 2),
+            ("*Cycle Budget:* ***2h***", "2h", 2),
             ("Cycle Budget: 2h*", "2h*", None),
+            ("Cycle Budget: *2h**", "*2h**", None),
+            ("Cycle Budget: ****2h****", "****2h****", None),
             ("## Estimated_Cycle: 3h", "3h", 3),
             ("Full-Cycle: 4h", "4h", 4),
             ("Cycle Budget: \n2h", "", None),
@@ -1060,6 +1070,13 @@ class CycleBudgetTests(GddCase):
                 self.assertEqual(actual_raw, raw)
                 self.assertEqual(None if budget is None else budget.hours, hours)
                 self.assertEqual(gdd_stage.goal_cycle_budget_hours(path), hours)
+                if hours == 36.0:
+                    problems = gdd_stage.dispatch_problems(
+                        "implement", path, "ready", [], self.base, self.head, False,
+                        force=True, cycle_budget_raw=actual_raw, cycle_budget=budget,
+                    )
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIsInstance(problems[0], gdd_stage.HardDispatchProblem)
 
     def test_cycle_budget_legacy_hours_keeps_hard_cap_without_justification_advisory(self):
         args = ("implement", "docs/goals/0001.md", "ready", [], "a", "b", False)
