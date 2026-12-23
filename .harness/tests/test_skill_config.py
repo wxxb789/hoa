@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -559,6 +560,38 @@ class SkillConfigTests(unittest.TestCase):
             self.assertEqual(sc.main(["--skill", "demo", "--key", "absent",
                                       "--root", str(self.tmp)]), 0)
         self.assertEqual(out.getvalue(), "absent=(unset) (from default)\n")
+
+    def test_vendored_config_runs_without_checkout_or_cli_packages(self):
+        vendor = HARNESS_DIR.parent / "skills" / "gdd" / "gdd" / "scripts" / "skill_config.py"
+        isolated = self.tmp / "skill_config.py"
+        shutil.copyfile(vendor, isolated)
+        xdg = self.tmp / "xdg"
+        write_skills_file(xdg, "skills.yaml", "demo:\n  some_key: 'yes' # no implicit boolean\n")
+        env = dict(os.environ, XDG_CONFIG_HOME=str(xdg))
+        env.pop("DEMO_SOME_KEY", None)
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(isolated), "--skill", "demo", "--key", "some_key"],
+            env=env, cwd=self.workdir, capture_output=True, text=True, check=True,
+        )
+        self.assertIn("some_key=yes", result.stdout)
+
+    def test_repo_config_directory_cannot_escape_through_link(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "skills.toml").write_text('[gdd]\ngoal_glob = "outside/**"\n', encoding="utf-8")
+        repo = self.tmp / "repo"
+        repo.mkdir()
+        link = repo / ".hoa"
+        if os.name == "nt":
+            subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(link), str(outside)],
+                           capture_output=True, check=True)
+            self.addCleanup(link.rmdir)
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(sc.ConfigError) as error:
+            sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
+        self.assertIn(str(link), str(error.exception))
+        self.assertIn("resolves outside", str(error.exception))
 
     def test_cli_malformed_config_exits_one(self):
         path = write_skills_file(self.tmp, "skills.yaml", "demo:\n  nested:\n")

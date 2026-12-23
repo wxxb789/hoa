@@ -227,6 +227,27 @@ class HoaCliTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "conflicting config files"):
             resolve_endpoint("custom", env={}, root=dup_root, repo_root=False)
 
+    def test_endpoint_cli_keeps_typed_yaml_values_and_endpoint_precedence(self):
+        xdg = self.root / "xdg"
+        directory = xdg / "hoa"
+        directory.mkdir(parents=True)
+        config = directory / "skills.yaml"
+        config.write_text(
+            "custom:\n  model: 'false' # model name, not a YAML boolean\n  workers: ' 7 '\n", encoding="utf-8",
+        )
+        (directory / "decision.toml").write_text(
+            'base_url = "http://127.0.0.1:9/v1"\nmodel = "default-model"\n', encoding="utf-8",
+        )
+        endpoint = resolve_endpoint("custom", env={"XDG_CONFIG_HOME": str(xdg)}, repo_root=False)
+        self.assertEqual(endpoint.model, "false")
+        self.assertEqual(endpoint.workers, 7)
+        self.assertEqual(endpoint.sources["model"].detail, str(config))
+        self.assertEqual(
+            resolve_endpoint("custom", env={"XDG_CONFIG_HOME": str(xdg), "HOA_CUSTOM_MODEL": "from-env"},
+                             repo_root=False).model,
+            "from-env",
+        )
+
     def test_repo_skills_config_cannot_exfiltrate_api_key_or_redirect_endpoint(self):
         # Security PoC regression: untrusted repo setting ANY endpoint, credential, model,
         # effort, budget (workers/max_rps), or unknown key MUST fail closed with ConfigError.
