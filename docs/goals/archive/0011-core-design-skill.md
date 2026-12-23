@@ -54,12 +54,12 @@ hypotheses, opportunities, open questions, and shipped reality.
    valid contract graph, regenerated manifests/indexes, trigger cases (positive + near-miss
    distractors), and passing wheel packaging + personal composer tests.
 2. **Judging artifacts:**
-   - `.venv/Scripts/python.exe .harness/check.py` exits `0` across all `core` and `evals` checks
+   - `uv run --locked python .harness/check.py` exits `0` across all `core` and `evals` checks
      (including `public-privacy`, `frontmatter`, `contract-graph`, `skill-links`, `skill-hygiene`,
      `doc-hygiene`, `catalog-index`, `manifests`, `ruff-lint`, `ruff-format`, `eol`, `trigger-evals`,
      `pytest-core`, `pytest-evals`).
-   - `.venv/Scripts/python.exe .harness/version.py check-revisions` exits `0`.
-   - `.venv/Scripts/python.exe -m pytest .harness/tests/test_wheel_packaging.py tests/hoa_cli/test_personal.py evals/test_judge_trigger_evals.py` exits `0`.
+   - `uv run --locked python .harness/version.py check-revisions` exits `0`.
+   - `uv run --locked python -m pytest .harness/tests/test_wheel_packaging.py tests/hoa_cli/test_personal.py evals/test_judge_trigger_evals.py` exits `0`.
 3. **Must-fail controls:**
    - Removing `core-design` from `evals/trigger-cases.json` causes `evals/run_trigger_evals.py` to
      fail (proving default-visible coverage gate catches missing trigger cases).

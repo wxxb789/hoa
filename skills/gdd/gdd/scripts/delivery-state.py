@@ -61,12 +61,6 @@ MAX_ACTIVE_CYCLE_SECONDS = 24 * 3600.0
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
-def _cycle_timing_enabled(flag=False):
-    if flag:
-        return True
-    return os.environ.get("GDD_CYCLE_TIMING", "").strip().lower() in _TRUTHY
-
-
 def _parse_iso(ts):
     try:
         moment = datetime.fromisoformat(ts)
@@ -96,23 +90,31 @@ def summarize_cycle_timing(rows, *, now=None):
     timestamp; for ongoing goals, advances to `now` so long in-flight runs surface `OVER_24H_REPLAN`.
     """
     delivery_rows = [row for row in rows if row.get("stage") != "setup"]
-    moments = [m for row in delivery_rows if (m := _parse_iso(row.get("ts", ""))) is not None]
-    if not moments:
-        return 0.0, 0.0, 0.0
-    start = min(moments)
-    latest_recorded = max(moments)
     actionable = [row for row in delivery_rows if row.get("stage") not in RECORD_STAGES]
     finished = bool(actionable) and actionable[-1].get("stage") in TERMINAL_CYCLE_STAGES
     if finished:
-        end = latest_recorded
+        last_done_idx = max(
+            idx
+            for idx, row in enumerate(delivery_rows)
+            if row.get("stage") in TERMINAL_CYCLE_STAGES
+        )
+        timing_rows = delivery_rows[: last_done_idx + 1]
+    else:
+        timing_rows = delivery_rows
+    moments = [m for row in timing_rows if (m := _parse_iso(row.get("ts", ""))) is not None]
+    if not moments:
+        return 0.0, 0.0, 0.0
+    start = min(moments)
+    if finished:
+        end = _parse_iso(delivery_rows[last_done_idx].get("ts", "")) or max(moments)
     else:
         current = now if now is not None else datetime.now(start.tzinfo)
         if current.tzinfo is None:
             current = current.astimezone()
-        end = max(latest_recorded, current)
+        end = max(max(moments), current)
     wall_seconds = max(0.0, (end - start).total_seconds())
     external_wait = 0.0
-    for row in delivery_rows:
+    for row in timing_rows:
         note = row.get("note", "")
         for match in _EXTERNAL_WAIT_RE.finditer(note):
             value = float(match.group(1))
@@ -308,9 +310,9 @@ def attributable_lineage(run_dir, goal):
 
 
 def resolve_base_ref(path, explicit=None):
-    """Resolve remote base ref: explicit flag -> GDD_BASE_BRANCH -> config -> origin/HEAD -> origin/main."""
+    """Use the configured branch, else fall back to origin/HEAD or origin/main."""
     branch = skill_config.resolve(
-        "gdd", "GDD_BASE_BRANCH", flag=explicit, default=None, repo_root=path, allow_repo=False
+        "gdd", "GDD_BASE_BRANCH", flag=explicit, repo_root=path, allow_repo=False
     )
     if branch:
         return f"origin/{branch.strip()}"
@@ -334,16 +336,8 @@ def ledger_run_names(rows):
     return names
 
 
-def live_facts(repo, goal, run_root, path_hint=None, base_branch=None, ledger_runs=None):
+def live_facts(path, reason, goal, run_root, base_branch, ledger_runs):
     facts = []
-    path = None
-    reason = None
-    if path_hint:
-        candidate = os.path.expanduser(path_hint)
-        if os.path.isdir(candidate):
-            path = os.path.realpath(candidate)
-    if path is None:
-        path, reason = resolve_repo_path(repo)
     if path is None:
         for key in (
             "branch",
@@ -443,7 +437,7 @@ def live_facts(repo, goal, run_root, path_hint=None, base_branch=None, ledger_ru
                 continue
             if resolved_path(state.get("cwd")) != path:
                 continue
-            if not attributable_lineage(run_dir, goal) and name not in (ledger_runs or set()):
+            if not attributable_lineage(run_dir, goal) and name not in ledger_runs:
                 continue
             started = aware_start(state.get("started"))
             if started is None:
@@ -513,7 +507,14 @@ def cmd_show(args):
 
     lines.append("")
     lines.append("LIVE")
-    if _cycle_timing_enabled(getattr(args, "cycle_timing", False)) and repo:
+    path, reason = resolve_repo_path(args.repo or repo) if repo else (None, None)
+    timing_val = True if args.cycle_timing else skill_config.resolve(
+        "gdd", "GDD_CYCLE_TIMING", default="", repo_root=path or False, allow_repo=False
+    )
+    cycle_timing = (
+        timing_val if isinstance(timing_val, bool) else str(timing_val or "").strip().lower() in _TRUTHY
+    )
+    if cycle_timing and repo:
         repo_rows = [row for row in matching if row["repo"] == repo]
         if repo_rows:
             wall_s, ext_s, active_s = summarize_cycle_timing(repo_rows)
@@ -526,12 +527,12 @@ def cmd_show(args):
     if repo:
         lines.extend(
             live_facts(
-                repo,
+                path,
+                reason,
                 args.goal,
                 args.run_root,
-                args.repo,
-                getattr(args, "base_branch", None),
-                ledger_runs=ledger_run_names(matching),
+                args.base_branch,
+                ledger_run_names(matching),
             )
         )
     else:

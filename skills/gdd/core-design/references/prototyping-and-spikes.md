@@ -22,8 +22,10 @@ Every prototype or spike obeys five rules:
    what result would change the design.
 2. **Isolate outside tracked production code:** place user-facing HTML/UI prototypes, mockups, and
    backing assets in a self-contained bundle subfolder under the configured `artifacts_dir`
-   (task-lifetime storage, e.g. resolved via `workspace_paths.py`, outside the git working tree) so
-   users and subsequent turns can inspect them. Reserve OS temp directories strictly for
+   (outside the git working tree — resolved via the operator's `artifacts_dir` config or default
+   `${XDG_CACHE_HOME:-~/.cache}/hoa/scratch/<repo>/<slug>/artifacts`, or the target repository's
+   configured scratch/artifacts directory when installed standalone) so users and subsequent turns
+   can inspect them. Reserve OS temp directories strictly for
    process-local technical spikes destroyed on exit — never use OS temp for user-facing HTML
    prototypes, and never drop `.tmp/`, `.scratch/`, or throwaway prototype files into tracked source
    directories.

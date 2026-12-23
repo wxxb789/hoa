@@ -20,9 +20,9 @@ Rewrite `skills/gdd/define-goal/` for verification-first rolling-wave decomposit
   planning aids (not success criteria), refuse predicted >24h work as `ready`, forecast trouble
   early, stop and replan (or report external wait) at 24h instead of adding retries or lowering
   gates, and report elapsed active time vs external wait separately.
-- Ship sanitized calibration guidance referencing aggregate historical patterns (HOA, Symmetry,
-  ghcp review tails) that clearly distinguishes observed data from assumptions and contains zero
-  private material.
+- Ship sanitized calibration guidance referencing aggregate historical patterns (HOA and
+  anonymized multi-tier & CLI cohorts) that clearly distinguishes observed data from assumptions
+  and contains zero private material.
 - Wire real mechanical dispatch/budget guards in `skills/gdd/gdd/scripts/` (`gdd_stage.py`,
   `gdd_plan.py`, `gdd.py`, `delivery-state.py`) so predicted >24h goals fail closed as not ready and
   cycle elapsed vs external wait is tracked/surfaced cleanly using real parsers.
@@ -48,7 +48,7 @@ Rewrite `skills/gdd/define-goal/` for verification-first rolling-wave decomposit
    - All static harness checks, `version.py check-revisions`, `ruff`, `trigger-evals`, and GDD
      script tests pass.
 3. **Must-fail controls:**
-   - A goal file declaring `Status: completed (PR #279, c30b437)` and `Cycle Budget: 36h` (or `2d`, `1.5 days`, `25-30h`)
+   - A goal file declaring `Status: ready` and `Cycle Budget: 36h` (or `2d`, `1.5 days`, `25-30h`)
      is refused fail-closed by `dispatch_problems` / `gdd.py stage --stage implement`.
    - A goal file declaring `Status: provisional` is refused fail-closed.
    - External wait entries (`external_wait=...`) do not inflate reported active elapsed time.

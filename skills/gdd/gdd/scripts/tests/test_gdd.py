@@ -104,9 +104,9 @@ class GddCase(unittest.TestCase):
     def commit(self, message):
         return commit(self.repo, self.env, message)
 
-    def run_tool(self, script, *args, env=None):
+    def run_tool(self, script, *args, env=None, cwd=None):
         return gdd_process.run([sys.executable, "-B", script, *args], capture_output=True, text=True,
-                              env={**self.env, **(env or {})}, timeout=120)
+                              env={**self.env, **(env or {})}, cwd=cwd, timeout=120)
 
     def stage(self, stage, *args, env=None):
         self.record = os.path.join(self.tmp, f"record-{uuid.uuid4().hex}.json")
@@ -1043,7 +1043,7 @@ class LastRunAttributionTests(GddCase):
 
         # Without --repo, cycle timing scopes strictly to the resolved repo (never mixes another repo's timestamps).
         with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
-            handle.write("2026-12-10T00:00:00+00:00\tother-repo\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write("2026-12-10T00:00:00+00:00\tother-repo\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\trun=other-repo-0093-implement-a1\n")
             handle.write("2026-12-10T01:00:00+00:00\tother-repo\t0093\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
             handle.write(f"2026-12-09T00:00:00+00:00\t{repo_key}\t0093\tsetup\t-\t-\t-\t-\t-\t-\t-\t-\tplan=pre-created\n")
             handle.write(f"2026-12-12T00:00:00+00:00\t{repo_key}\t0093\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
@@ -1060,6 +1060,116 @@ class LastRunAttributionTests(GddCase):
         self.assertEqual(setup_only.returncode, 0, setup_only.stderr)
         self.assertIn("cycle_timing: active=0s external_wait=0s wall=0s", setup_only.stdout)
         self.assertNotIn("OVER_24H_REPLAN", setup_only.stdout)
+
+        # Post-done bookkeeping (`commit` recorded after `done` — even same-second with
+        # `external_wait=...`, later timestamp, or clock-skewed earlier timestamp) MUST NOT
+        # alter completed cycle start, end, or active duration.
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"2026-12-20T12:00:00+00:00\t{repo_key}\t0095\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write(f"2026-12-21T13:00:00+00:00\t{repo_key}\t0095\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+            handle.write(f"2026-12-21T13:00:00+00:00\t{repo_key}\t0095\tcommit\t-\t-\t-\t-\t-\t-\t-\t-\tsame-sec external_wait=2h\n")
+            handle.write(f"2026-12-20T10:00:00+00:00\t{repo_key}\t0095\tcommit\t-\t-\t-\t-\t-\t-\t-\t-\tearlier-skew-record\n")
+            handle.write(f"2026-12-22T10:00:00+00:00\t{repo_key}\t0095\tcommit\t-\t-\t-\t-\t-\t-\t-\t-\tlate-record external_wait=3h\n")
+        late_book = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0095", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(late_book.returncode, 0, late_book.stderr)
+        self.assertIn("cycle_timing: active=25.00h external_wait=0s wall=25.00h OVER_24H_REPLAN", late_book.stdout)
+
+        # A corrected terminal row sets LATEST and the end, even with an earlier timestamp.
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"2026-12-20T00:00:00+00:00\t{repo_key}\t0096\timplement\t-\t-\t-\t-\t-\t-\t-\treview\tstart\n")
+            handle.write(f"2026-12-21T01:00:00+00:00\t{repo_key}\t0096\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+            handle.write(f"2026-12-20T23:00:00+00:00\t{repo_key}\t0096\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tcorrected\n")
+        corrected = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0096", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(corrected.returncode, 0, corrected.stderr)
+        self.assertIn("cycle_timing: active=23.00h external_wait=0s wall=23.00h", corrected.stdout)
+        self.assertNotIn("OVER_24H_REPLAN", corrected.stdout)
+
+        # If the last completion has no valid clock reading, use the latest valid delivery timestamp.
+        with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"2026-12-21T02:00:00+00:00\t{repo_key}\t0096\tverify\t-\t-\t-\t-\t-\t-\t-\treview\tverified\n")
+            handle.write(f"-\t{repo_key}\t0096\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+        fallback = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0096", "--state-file", ledger, "--cycle-timing")
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertIn("cycle_timing: active=26.00h external_wait=0s wall=26.00h OVER_24H_REPLAN", fallback.stdout)
+
+        # Operator config (`${XDG_CONFIG_HOME}/hoa/skills.toml`) enables cycle timing through gdd.py status,
+        # while repo-level `.hoa/skills.toml` MUST fail closed on operator-only `cycle_timing`.
+        cfg_dir = os.path.join(self.env["XDG_CONFIG_HOME"], "hoa")
+        os.makedirs(cfg_dir, exist_ok=True)
+        cfg_file = os.path.join(cfg_dir, "skills.toml")
+        git(self.repo, self.env, "update-ref", "refs/remotes/origin/comparison", self.head)
+        write(cfg_file, '[gdd]\ncycle_timing = true\nbase_branch = "comparison"\n')
+        try:
+            via_status = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0095")
+            self.assertEqual(via_status.returncode, 0, via_status.stderr)
+            self.assertIn("cycle_timing: active=25.00h external_wait=0s wall=25.00h OVER_24H_REPLAN", via_status.stdout)
+            self.assertIn("ahead_of_origin_main: 0", via_status.stdout)
+
+            for setting, enabled in (("true", True), ("false", False)):
+                with self.subTest(cycle_timing=setting):
+                    write(cfg_file, f"[gdd]\ncycle_timing = {setting}\n")
+                    via_show = self.run_tool(
+                        DELIVERY, "show", "--repo", self.repo, "--goal", "0095", "--state-file", ledger,
+                    )
+                    self.assertEqual(via_show.returncode, 0, via_show.stderr)
+                    self.assertEqual("cycle_timing:" in via_show.stdout, enabled)
+        finally:
+            os.remove(cfg_file)
+
+        repo_hoa_cfg = os.path.join(self.repo, ".hoa", "skills.toml")
+        write(repo_hoa_cfg, "[gdd]\ncycle_timing = true\n")
+        try:
+            repo_rejected = self.run_tool(DELIVERY, "show", "--repo", self.repo, "--goal", "0095", "--state-file", ledger)
+            self.assertNotEqual(repo_rejected.returncode, 0)
+            self.assertIn("key 'cycle_timing'", repo_rejected.stderr)
+            status_rejected = self.run_tool(GDD, "status", "--repo", self.repo, "--goal", "0095")
+            self.assertNotEqual(status_rejected.returncode, 0)
+            self.assertIn("key 'cycle_timing'", status_rejected.stderr)
+
+            other_root = os.path.join(self.tmp, "other-repos")
+            other_repo = os.path.join(other_root, "other-repo")
+            os.makedirs(other_repo, exist_ok=True)
+            with open(ledger, "a", encoding="utf-8", newline="\n") as handle:
+                handle.write("2026-12-10T01:00:00+00:00\tother-repo\t0097\tdone\t-\t-\t-\t-\t-\t-\t-\tdone\tfinished\n")
+
+            # Without `--repo`, viewing another repo's goal from a cwd with forbidden repo config
+            # MUST NOT fail due to the unrelated cwd repository.
+            other_ok = self.run_tool(
+                DELIVERY, "show", "--goal", "0097", "--state-file", ledger,
+                cwd=self.repo, env={"GDD_REPO_ROOT": other_root},
+            )
+            self.assertEqual(other_ok.returncode, 0, other_ok.stderr)
+
+            inferred_rejected = self.run_tool(
+                DELIVERY, "show", "--goal", "0095", "--state-file", ledger,
+                cwd=other_repo, env={"GDD_REPO_ROOT": self.tmp},
+            )
+            self.assertNotEqual(inferred_rejected.returncode, 0)
+            self.assertIn("key 'cycle_timing'", inferred_rejected.stderr)
+
+            # Bare `--repo other-repo` resolved via GDD_REPO_ROOT from an unrelated cwd repo with
+            # forbidden repo config MUST inspect other-repo (not cwd).
+            bare_ok = self.run_tool(
+                DELIVERY, "show", "--repo", "other-repo", "--goal", "0093", "--state-file", ledger,
+                env={"GDD_REPO_ROOT": other_root}, cwd=self.repo,
+            )
+            self.assertEqual(bare_ok.returncode, 0, bare_ok.stderr)
+
+            # Status must keep the same scope when it loads the plan and accounts for its runs.
+            write(os.path.join(self.state_home, "hoa", "gdd", "tasks", "other-repo-0093", "run-plan.json"),
+                  '{"budgets": {"token_cap": 1000}}\n')
+            self.craft_run("other-repo-0093-implement-a1", cwd=other_repo, state="done", exit=0,
+                           usage={"total_tokens": 42})
+            for selector in (other_repo, "other-repo"):
+                with self.subTest(repo=selector):
+                    status_ok = self.run_tool(
+                        GDD, "status", "--repo", selector, "--goal", "0093",
+                        cwd=self.repo, env={"GDD_REPO_ROOT": other_root},
+                    )
+                    self.assertEqual(status_ok.returncode, 0, status_ok.stderr)
+                    self.assertIn("tokens: 42 used, 0 unknown (cap 1000)", status_ok.stdout)
+        finally:
+            os.remove(repo_hoa_cfg)
 
 
 if __name__ == "__main__":
