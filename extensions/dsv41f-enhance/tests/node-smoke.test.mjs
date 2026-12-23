@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -7,10 +8,15 @@ import { fileURLToPath } from "node:url";
 
 import {
   buildPromptAddon,
+  createEditLoopBreaker,
   detectWorkspaceStacks,
+  getUserTurnSuffix,
+  injectUserTurnSuffix,
   inspectToolCall,
+  inspectWorktreeRelativePath,
   isDsv41fModel,
   parseShellQuotes,
+  resolveModelProfile,
 } from "../core/index.mjs";
 import * as dshPlugin from "../adapters/dsh.mjs";
 
@@ -58,45 +64,82 @@ describe("Node 20+ zero-dep ESM core parity", () => {
       const expectedGo = readFileSync(join(TESTS_DIR, "../spec/prompts/stacks/go.md"), "utf8").trim();
       assert.equal(buildPromptAddon(dir), `${expectedCore}\n\n${expectedGo}`);
 
+      assert.equal(resolveModelProfile("opendesign/deepseek-v4.1-flash-1214:high")?.id, "deepseek-v4.1-flash");
+      const suffix = getUserTurnSuffix();
+      const injected = injectUserTurnSuffix([{ role: "user", content: "Ping" }], suffix);
+      assert.equal(injected.changed, true);
+      assert.equal(injected.messages[0].content, `Ping\n\n${suffix}`);
+
       const handlers = new Map();
       dshPlugin.apply({ on: (evt, fn) => handlers.set(evt, fn) });
       const base = {
         sections: [],
         contexts: [],
         tools: [],
-        variables: { provider: "deepseek", model: "deepseek-v4.1-flash", cwd: dir },
+        variables: { provider: "deepseek", model: "deepseek-v4.1-flash:high", cwd: dir },
       };
+      // Default: system-prompt/assemble does not mutate sections.
       const assembled = await handlers.get("system-prompt/assemble")(
         base,
         { scope: "s1" },
         async () => base,
       );
-      assert.equal(assembled.sections.length, 1);
-      assert.equal(assembled.sections[0].name, "hoa:dsv41f-enhance");
-      assert.equal(typeof assembled.sections[0].order, "number");
-      assert.equal(Number.isFinite(assembled.sections[0].order), true);
+      assert.equal(assembled.sections.length, 0);
+      // DSH intentionally does not register agent/pre-step (would durably append suffix to log).
+      assert.equal(handlers.has("agent/pre-step"), false);
 
-      // When prior sections already carry numeric orders, appended section stays finite and ordered after them.
-      const orderedBase = {
-        sections: [
-          { name: "harness:identity", order: -1000, text: "Identity" },
-          { name: "tool:bash", order: 1000, text: "Bash" },
-        ],
-        contexts: [],
-        tools: [],
-        variables: { provider: "deepseek", model: "deepseek-v4.1-flash", cwd: dir },
-      };
-      const orderedAssembled = await handlers.get("system-prompt/assemble")(
-        orderedBase,
-        { scope: "s2" },
-        async () => orderedBase,
-      );
-      assert.equal(orderedAssembled.sections.length, 3);
-      for (const sec of orderedAssembled.sections) {
-        assert.equal(typeof sec.order, "number");
-        assert.equal(Number.isFinite(sec.order), true);
+      // Opt-in legacy system-prompt/assemble via HOA_DSV41F_SYSTEM_PROMPT=on.
+      const prevSys = process.env.HOA_DSV41F_SYSTEM_PROMPT;
+      process.env.HOA_DSV41F_SYSTEM_PROMPT = "on";
+      try {
+        const orderedBase = {
+          sections: [
+            { name: "harness:identity", order: -1000, text: "Identity" },
+            { name: "tool:bash", order: 1000, text: "Bash" },
+          ],
+          contexts: [],
+          tools: [],
+          variables: { provider: "deepseek", model: "deepseek-v4.1-flash", cwd: dir },
+        };
+        const orderedAssembled = await handlers.get("system-prompt/assemble")(
+          orderedBase,
+          { scope: "s2" },
+          async () => orderedBase,
+        );
+        assert.equal(orderedAssembled.sections.length, 3);
+        for (const sec of orderedAssembled.sections) {
+          assert.equal(typeof sec.order, "number");
+          assert.equal(Number.isFinite(sec.order), true);
+        }
+        assert.ok(orderedAssembled.sections[2].order > orderedAssembled.sections[1].order);
+      } finally {
+        if (prevSys === undefined) delete process.env.HOA_DSV41F_SYSTEM_PROMPT;
+        else process.env.HOA_DSV41F_SYSTEM_PROMPT = prevSys;
       }
-      assert.ok(orderedAssembled.sections[2].order > orderedAssembled.sections[1].order);
+
+      // WT1 worktree guard + LP1 loop-breaker smoke under Node.
+      const mainRepo = join(dir, "main");
+      const wtRepo = join(dir, "wt");
+      mkdirSync(mainRepo, { recursive: true });
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: mainRepo });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: mainRepo });
+      execFileSync("git", ["config", "user.name", "Test User"], { cwd: mainRepo });
+      writeFileSync(join(mainRepo, "a.go"), "package main\n", "utf8");
+      execFileSync("git", ["add", "a.go"], { cwd: mainRepo });
+      execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainRepo });
+      execFileSync("git", ["worktree", "add", "-q", "-b", "wt", wtRepo], { cwd: mainRepo });
+      const wtDecision = inspectWorktreeRelativePath("edit", { path: "main.go" }, wtRepo, { env: {} });
+      assert.equal(wtDecision.action, "block");
+      assert.equal(wtDecision.ruleId, "WT1");
+      assert.equal(
+        inspectWorktreeRelativePath("edit", { path: "main.go" }, mainRepo, { env: {} }).action,
+        "allow",
+      );
+      const breaker = createEditLoopBreaker({ env: {} });
+      for (let i = 0; i < 3; i += 1) {
+        breaker.recordOutcome("s1", "edit", { path: "main.go" }, true, wtRepo);
+      }
+      assert.equal(breaker.beforeToolCall("s1", "edit", { path: "main.go" }, wtRepo).action, "block");
 
       const denied = await handlers.get("tools/pre-execute")(
         { name: "bash", arguments: { command: "echo hi > file.go" }, scope: "s1" },

@@ -56,6 +56,10 @@ With a frozen oracle, an inspection stage needs a passing receipt for its exact 
 After a manual implementation with no prior dispatch, run `gdd.py oracle-verify --repo <repo>
 --goal <goal>` before review. An explicit `stage --head` must resolve to the worktree's `HEAD`.
 
+Linked worktrees share the same frozen oracle and attempt history. Use checkout-relative paths in
+the verifier and invariant commands so they run against the active worktree. GDD moves an
+unambiguous legacy oracle and its receipts before resuming; it refuses conflicting records.
+
 A run can supply `gate-evidence.json` alongside `result.json`, with the matching `run_name` and a
 `failures` array. Each entry supplies `gate`, `path`, and `signature`. Include the executed `argv`
 array (available in `gdd.py commit --json` gate reports) to replace a matching failed gate summary
