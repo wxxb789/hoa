@@ -116,6 +116,9 @@ class WatchTests(unittest.TestCase):
         )
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         self.assert_read_only(calls, 4)
+        self.assertIn("no checks registered yet", process.stdout)
+        self.assertIn("checks pending", process.stdout)
+        self.assertIn("checks passed; PR mergeable=MERGEABLE state=BEHIND", process.stdout)
 
     def test_short_failure_startup_failure_and_other_failures_are_never_retried(self):
         for row in (
@@ -130,6 +133,15 @@ class WatchTests(unittest.TestCase):
                 process, calls = self.watch(self.snapshot(row), self.snapshot(check()))
                 self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
                 self.assert_read_only(calls, 1)
+
+    def test_failure_links_are_reported_with_safe_import_path_and_ascii_stdout(self):
+        process, calls = self.watch(
+            self.snapshot(check("STARTUP_FAILURE", name="b\u00e9sic")),
+            PYTHONSAFEPATH="1", PYTHONIOENCODING="ascii",
+        )
+        self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+        self.assert_read_only(calls, 1)
+        self.assertIn(f"STARTUP_FAILURE - {LINK}; cause not established", process.stdout)
 
     def test_unreadable_evidence_and_moved_or_abbreviated_head_block(self):
         for response in (

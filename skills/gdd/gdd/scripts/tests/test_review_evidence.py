@@ -832,6 +832,16 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
                                  [{"name": "build", "state": state, "link": link}])
                 self.assertFalse(any(cmd[:3] == ["gh", "pr", "merge"] for cmd in calls))
 
+    def test_human_blocked_verdict_reports_observed_check_state_and_link(self):
+        link = "https://example.invalid/ci/build"
+        checks = [{"name": "build", "bucket": "fail", "state": "STARTUP_FAILURE", "link": link}]
+        code, out, err, _ = self.run_boundary(
+            json_result=(0, json.dumps(checks), ""), comments=[comment(clean_evidence())],
+            extra=("--verified-head", HEAD, "--gates-rc", "0"),
+        )
+        self.assertEqual((code, err), (1, ""))
+        self.assertIn(f"  build: STARTUP_FAILURE - {link}", out.splitlines())
+
     def test_auto_still_requires_gdd_evidence(self):
         capability = {self.REPO_API: (0, "true", ""),
                       self.RULES_API: (0, json.dumps([[self.REQUIRED_RULE, self.THREAD_RULE]]), "")}

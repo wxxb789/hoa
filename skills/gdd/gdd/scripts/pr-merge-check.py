@@ -824,8 +824,10 @@ def main():
     facts["verdict"] = verdict
     facts["reasons"] = reasons
     if args.json:
-        print(json.dumps(facts, indent=2, ensure_ascii=False))
+        print(json.dumps(facts, indent=2))
     else:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="backslashreplace")
         print_human(facts, reasons)
     return 0 if not reasons else 1
 

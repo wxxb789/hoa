@@ -37,7 +37,7 @@ on any other basis:
 4. unresolved review threads = 0;
 5. local gate re-run recorded for this tree (no `--gates-rc` ⇒ `UNKNOWN` ⇒ blocked).
 
-The manual gate requires structured output from `gh pr checks --json name,state,bucket`.
+The manual gate requires structured output from `gh pr checks --json name,state,bucket,link`.
 Upgrade gh if it cannot export these fields; the human table is never used as merge evidence.
 Malformed JSON, a missing response, or a command error exits 2. A successful empty list or gh's
 explicit zero-check result blocks as `no checks`; the CLI's `--allow-no-checks` is only for
@@ -143,7 +143,7 @@ not Chat Completions. Do not change runtime configuration or substitute a model 
 After every push/rebase, rerun review, generate full report evidence, and match the exact NEW head;
 an old review can look finished while no longer applying. A running marker never passes, even if its
 SHA matches. Recheck the head after review, after posting/readback, and immediately before merge.
-Invocation/evidence/readback commands, finding dispositions, thread ids, and infra-flake handling:
+Invocation/evidence/readback commands, finding dispositions, thread ids, and retry authority:
 [`references/bot-review-loop.md`](../bot-review-loop.md).
 
 ## Serial landing queue (`scripts/land-queue.py`)

@@ -21,7 +21,12 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+sys.dont_write_bytecode = True
 import agent_run
 import gdd_process
 
@@ -94,6 +99,8 @@ def main(argv=None) -> int:
     except SystemExit as exc:
         return 0 if exc.code == 0 else 3
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     poll_seconds = env_seconds("WATCH_POLL_SECONDS", 30)
     gh = shutil.which(os.environ.get("GH_BIN") or "gh")
     if not gh:
@@ -154,18 +161,25 @@ def main(argv=None) -> int:
             log(f"  unreadable PR evidence: {exc}")
             return 2
 
-        failed = False
+        failed = pending = False
         for bucket, state, name, link in checks:
             if bucket == "fail":
                 failed = True
                 url = link or pr.get("url") or "(no link)"
-                log(f"  {name or '(unnamed)'}: {state} — {url}; cause not established")
+                log(f"  {name or '(unnamed)'}: {state} - {url}; cause not established")
+            elif bucket == "pending":
+                pending = True
         if failed:
             return 1
-        if (checks and all(bucket == "pass" for bucket, *_ in checks)
-                and pr["mergeable"] == "MERGEABLE" and pr["mergeStateStatus"] == "CLEAN"):
+        if not checks:
+            log("  no checks registered yet")
+        elif pending:
+            log("  checks pending")
+        elif pr["mergeable"] == "MERGEABLE" and pr["mergeStateStatus"] == "CLEAN":
             log("CI green")
             return 0
+        else:
+            log(f"  checks passed; PR mergeable={pr['mergeable']} state={pr['mergeStateStatus']}")
         if poll < args.max_polls:
             time.sleep(poll_seconds)
 
