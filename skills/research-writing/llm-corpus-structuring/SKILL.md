@@ -7,7 +7,7 @@ description: >-
   contracts, anchor verbatim evidence quotes, and validate against the importer. Not for cleanly
   parseable short docs.
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "turn scanned/OCR corpora into verified structured JSON: structure pass first, one call per unit, anchored verbatim evidence, mechanical importer validation"

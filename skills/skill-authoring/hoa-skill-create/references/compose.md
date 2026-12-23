@@ -63,6 +63,18 @@ OpenCode's skill tool are not portable; the Read path is the only cross-host
 mechanism. No host enforces it — it is model compliance, so verify it in a
 transcript (see [evaluate.md](evaluate.md)).
 
+For packages using HOA's closure checks, also record the dependency in the parent's
+`skill-dependencies.toml`. Use exact sibling and package-relative file names:
+
+```toml
+[[dependencies]]
+skill = "child"
+path = "SKILL.md"
+```
+
+Every leaf uses `dependencies = []`. The declaration drives installation and audit; the Read
+instruction drives runtime behavior. A citation alone does not declare a dependency.
+
 ## Hiding a child
 
 A hidden skill is not advertised to the model but stays user-invocable.

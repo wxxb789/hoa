@@ -6,7 +6,7 @@ description: >-
   literals to config, desensitize personal data, verify destination gates, and separate live swap
   from publication. Not for creating new skills (hoa-skill-create).
 metadata:
-  revision: "12"
+  revision: "13"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "make a shared repo canonical for a private skill: externalize environment values, verify destination gates, and separate live swap from publication"

@@ -7,7 +7,7 @@ description: >-
   missing structured evidence) never read green. Not for runtime fault probes (verification-probes) or
   script consolidation (harness-engineering).
 metadata:
-  revision: "4"
+  revision: "5"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "design fail-closed gates that reject degenerate inputs: empty sets, pagination, resolved refs, bound verdicts, pure guards, structural pins"

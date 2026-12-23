@@ -98,10 +98,10 @@ enforces the graph via `uv run --locked python .harness/check.py`.
 `disable-model-invocation: true` and ships `agents/openai.yaml` with
 `allow_implicit_invocation: false` for Codex; hiding is a per-skill choice, never implied by `kind`,
 and never an authorization gate. A hidden skill must not appear in `must_pick`. A parent chains to
-a sibling child in its own category only with `Read ../<child>/SKILL.md`, one level deep, and keeps
-must-hold rules itself; installing it installs its whole `../` closure (installed packages are flat
-siblings). CI enforces the flag/sidecar pair
-(`check_frontmatter.py`), hidden-not-`must_pick` (`R10`), and sibling links
+a sibling child in its own category by a Read link, one level deep, and keeps must-hold rules itself.
+Every curated package declares `skill-dependencies.toml`, including explicit empty leaves.
+Installation preserves the declared closure (packages are flat siblings). CI enforces the
+flag/sidecar pair (`check_frontmatter.py`), hidden-not-`must_pick` (`R10`), and dependencies
 (`check_skill_links.py`). `npx skills` has no dependency concept, so closure is delivered by the
 generated `npx skills add` commands in `index.md` and retired names by its generated
 `npx skills remove` line (`generate_index.py --check` keeps both current); hoa-skill-audit

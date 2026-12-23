@@ -61,6 +61,17 @@ Install and path mechanics live in [cross-platform-skills.md](cross-platform-ski
    skill's workflow by other means") can make the model refuse the Read afterwards. The Read path is
    the only cross-host mechanism (OMP `skill://<name>/` and OpenCode's skill tool are host-specific),
    and the host does not enforce it — model compliance does.
+   Declare the sibling and the file it must supply in `skill-dependencies.toml`:
+
+   ```toml
+   [[dependencies]]
+   skill = "child"
+   path = "SKILL.md"
+   ```
+
+   Keep that declaration with the package; a leaf declares `dependencies = []`. A citation is
+   not an install dependency. Catalog and installed-closure checks read the declaration, not
+   Markdown prose or examples.
 3. **One level.** Parent → child only. A child never chains to another skill; its own references
    stay inside it, one level deep.
 4. **1–3 children per task path.** Loading 1 skill gained +18pp, 2–3 gained +19pp, 4+ gained +10pp
@@ -87,16 +98,16 @@ CI (`.github/workflows/ci.yml`) fails on:
 |---|---|---|
 | A model-visible description over 350 characters; a hidden one over 1024 (agentskills spec, Codex) | `.harness/checks/check_frontmatter.py` | listing budget; hosts truncate long descriptions |
 | Top-level key outside the [Agent Skills frontmatter schema](https://agentskills.io/specification#frontmatter) and `disable-model-invocation`; a non-boolean flag; or a mismatch with `agents/openai.yaml` `policy.allow_implicit_invocation` | `.harness/checks/check_frontmatter.py` | Visibility 1–2 |
-| A `../<sibling>/` reference in `SKILL.md` or `references/**/*.md` that names no sibling skill, no existing path, a sibling in another category, or a checkout-only path that climbs above the category | `.harness/checks/check_skill_links.py` | Chaining 1–2 |
+| Missing or malformed `skill-dependencies.toml`, a missing target, a cross-category dependency, or a cycle | `.harness/checks/check_skill_links.py` | Chaining 1–2 |
 | A hidden skill in `must_pick` (`R10`) | `.harness/checks/check_contract_graph.py` | Visibility 5 |
 | A visible mechanism that no other skill names or links in its `SKILL.md` or `references/**/*.md` (`R11`) | `.harness/checks/check_contract_graph.py` | visible mechanisms have a caller |
-| A generated `npx skills add` row that does not name a skill's whole `../` closure, or an `npx skills remove` line that does not match `.harness/retired_skills.toml` (a registry entry that is a current skill or lacks `replacement`/`reason` fails too) | `.harness/generate_index.py --check` | install-closure invariant ([cross-platform-skills.md](cross-platform-skills.md)); stale names after a rename or split |
+| A generated `npx skills add` row that does not name a skill's whole declared dependency closure, or an `npx skills remove` line that does not match `.harness/retired_skills.toml` (a registry entry that is a current skill or lacks `replacement`/`reason` fails too) | `.harness/generate_index.py --check` | install-closure invariant ([cross-platform-skills.md](cross-platform-skills.md)); stale names after a rename or split |
 
-On a machine, the user-run hoa-skill-audit diagnoses an installed set: a parent's `../` closure
+On a machine, the user-run hoa-skill-audit diagnoses an installed set: a parent's declared closure
 missing from the host root, or its lexical and physical siblings disagreeing, and duplicate names.
 
-Not machine-checked, so review owns them: the exact link wording, one level, 1–3 children per
-path, must-hold placement, gates first, and hidden-is-not-authorization.
+Review owns the exact link wording, whether instructions match declared dependencies, one level,
+1–3 children per path, must-hold placement, gates first, and hidden-is-not-authorization.
 
 ## Provenance
 

@@ -6,7 +6,7 @@ description: >-
   touching the working tree: keep vN immutable and deliver revised files, a new patch, and exact
   anchors. Not for PR comment threads (ce-resolve-pr-feedback) or hoa-skill-review.
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "work-management"
   targets: "runtime-agnostic"
   summary: "run a rejected candidate's revision round: the numbered list is the whole change set"

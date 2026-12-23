@@ -46,7 +46,7 @@ blind against the rubric. A skill that adds no verified value is a cut or merge 
 | Near-duplicate names/descriptions | `overlap`, `duplicates.by_hash` | merge or retire the weaker |
 | Same name, different content | `duplicates.by_name` with `same_content: false`; `offered-twice`; [host precedence](hosts.md#roots-and-same-name-resolution) says which copy wins | remove or re-sync the losing copy; pin the source |
 | Visibility mistakes | `offered.hidden_but_offered`; `codex-policy-missing`; `hidden-codex-only`; a chained child absent from every root, or removed by a host deny/exclude setting | fix the frontmatter/openai.yaml pair; install the child; never deny a chained child |
-| Broken `../` closure | `closure-*` findings: lexical and physical sibling must both exist and match | install the parent's whole `../` closure into the same root |
+| Broken declared closure | `closure-*` findings: both targets must exist and match; reachable packages need `skill-dependencies.toml`, including explicit empty leaves | install the parent's whole declared closure into the same root; report unknown rather than interpreting prose |
 | Wrong discovery depth | `beyond-host-depth` | move the skill to the host's discovered level |
 | Budget and truncation | `offered.without_description`, `totals.visible_description_chars` vs the host budget | shorten descriptions, hide rarely chosen skills |
 | Horizontal knowledge in a skill | a skill every task needs, or one never selected while its content is always relevant | move it to an always-on index (AGENTS.md / rules) |

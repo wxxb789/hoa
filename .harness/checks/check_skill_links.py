@@ -1,9 +1,7 @@
-"""Check every `../<name>/` reference that leaves a skill directory.
+"""Check declared sibling dependencies and skill-local script and Markdown links.
 
-A parent chains to a sibling skill with a path relative to its own file, e.g.
-`Read ../<child>/SKILL.md`, and the sibling must sit in the parent's own
-category. Also validates how skill Markdown and launchers invoke skill scripts
-via `uv run` and checks `references/*.md` citations inside skill scripts.
+Sibling dependencies are package declarations, not references inferred from prose.
+The standalone repo check requires a declaration for every curated package.
 
 Usage:
     uv run python .harness/checks/check_skill_links.py
@@ -16,7 +14,7 @@ import os
 import re
 import sys
 from collections.abc import Iterable
-from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
@@ -29,6 +27,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
 
 import skill_paths  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
+from shared.skill_dependencies import DECLARATION, is_dependency_file, read_dependencies  # noqa: E402
 from shell_tokens import (  # noqa: E402
     POWERSHELL_DIALECTS,
     PYTHON_NAMES,
@@ -42,10 +41,6 @@ from shell_tokens import (  # noqa: E402
 ROOT = HARNESS_DIR.parent
 SKILLS = ROOT / "skills"
 
-# `../` runs that start a path token (not `x/../`, not the tail of `...`), then a
-# name segment and its trailing slash. The rest stops at Markdown/quote delimiters.
-REFERENCE = re.compile(
-    r"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*)/([^\s)\]`'\"#]*)")
 PLACEHOLDER = re.compile(r"[<>*]|\.\.\.")
 TEST_FILE = re.compile(r"test[_-]")
 # Allow PowerShell backtick-escaped `` `} `` inside `${...}` (e.g. `${my`}/dir}/scripts/run.py`).
@@ -84,18 +79,6 @@ def _make_markdown_parser() -> MarkdownIt:
 _MD = _make_markdown_parser()
 
 
-@dataclass(frozen=True)
-class Reference:
-    source: Path   # file holding the reference
-    line: int
-    text: str      # the reference as written
-    scope: str     # "sibling", "skill-relative" or "category-traversal"
-    name: str      # sibling skill name
-    rest: str      # path inside the sibling, anchor stripped
-    ups: int = 0   # number of `../` climbs in the reference
-    target: Path | None = None  # the lexically normalized target
-
-
 def skill_files(skill_dir: Path) -> list[Path]:
     """The files whose `../` references count: SKILL.md and references/**/*.md."""
     files = [skill_dir / "SKILL.md"] if (skill_dir / "SKILL.md").is_file() else []
@@ -111,50 +94,49 @@ def skill_files(skill_dir: Path) -> list[Path]:
     return files
 
 
-def _clean(token: str) -> str:
-    """Strip trailing Markdown punctuation, keeping a whole `..` path segment."""
-    if token.endswith("..."):
-        return token[:-3]
-    while token and token[-1] in ".,;:":
-        if token.endswith("..") and (len(token) == 2 or token[-3] == "/"):
-            break
-        token = token[:-1]
-    return token
-
-
-def references(skill_dir: Path, skills_root: Path | None = None) -> list[Reference]:
-    """Every `../` reference that leaves `skill_dir`, resolved lexically."""
-    roots = skill_paths.curated_roots(skills_root) if skills_root is not None else (skill_dir.parent.parent,)
-    found = []
-    for path in skill_files(skill_dir):
-        depth = len(path.relative_to(skill_dir).parts) - 1
-        text = path.read_text(encoding="utf-8")
-        for number, line in enumerate(text.splitlines(), start=1):
-            for match in REFERENCE.finditer(line):
-                ups = match.group(1).count("../")
-                name = match.group(2)
-                token = _clean(match.group(0))
-                rest = _clean(match.group(3))
-                target = Path(os.path.normpath(path.parent / token))
-                if target.is_relative_to(skill_dir):
-                    if (not target.exists()
-                            and (skill_dir.parent / name / "SKILL.md").is_file()):
-                        found.append(Reference(path, number, token, "skill-relative", name,
-                                               rest, ups))
-                    continue
-                if not any(target.is_relative_to(curated) for curated in roots):
-                    continue
-                if ups == depth + 1:
-                    found.append(Reference(path, number, token, "sibling", name, rest, ups))
-                    continue
-                found.append(Reference(path, number, token, "category-traversal", name, rest,
-                                       ups, target))
-    return found
-
-
-def siblings(skill_dir: Path) -> set[str]:
-    """Names of the sibling skills `skill_dir` references through `../`."""
-    return {ref.name for ref in references(skill_dir) if ref.scope == "sibling"}
+def dependency_graph(
+    packages: Iterable[Path], *, require_declarations: bool
+) -> tuple[dict[Path, set[Path]], list[str]]:
+    """Resolve the declared graph without inferring edges from consumer Markdown."""
+    packages = list(packages)
+    by_category = {(pkg.parent, pkg.name): pkg for pkg in packages}
+    declared_names = {pkg.name for pkg in packages}
+    graph: dict[Path, set[Path]] = {pkg: set() for pkg in packages}
+    unavailable: set[Path] = set()
+    required = set(packages) if require_declarations else set()
+    errors: list[str] = []
+    for package in packages:
+        source = package / DECLARATION
+        try:
+            dependencies = read_dependencies(package)
+        except ValueError as error:
+            errors.append(str(error))
+            continue
+        if dependencies is None:
+            unavailable.add(package)
+            continue
+        for dependency in dependencies:
+            sibling = by_category.get((package.parent, dependency.skill))
+            if sibling is None:
+                reason = ("belongs to a different category" if dependency.skill in declared_names
+                          else "is missing")
+                errors.append(f"{source}: sibling skill {dependency.skill!r} {reason}")
+                continue
+            required.add(sibling)
+            target = sibling.joinpath(*dependency.path.parts)
+            if not is_dependency_file(target, sibling):
+                errors.append(f"{source}: sibling target {dependency.skill}/{dependency.path} "
+                              "must be an existing file inside the sibling skill")
+                continue
+            graph[package].add(sibling)
+    for package in sorted(required & unavailable):
+        errors.append(f"{package / DECLARATION}: missing dependency declaration (use dependencies = [] for a leaf)")
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as error:
+        cycle = " -> ".join(package.name for package in reversed(error.args[1]))
+        errors.append(f"skill dependency cycle: {cycle}")
+    return graph, errors
 
 
 def _code_spans_with_dialect(path: Path) -> list[tuple[int, str, str]]:
@@ -360,59 +342,18 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
     return errors
 
 
-def check(skills_root: Path, *, packages: Iterable[Path] | None = None) -> list[str]:
-    """Return the errors for every skill under skills_root."""
-    errors = []
-    all_packages = list(skill_paths.skill_dirs(skills_root)) if packages is None else list(packages)
-    valid_by_name: dict[str, list[Path]] = {}
-    for pkg in all_packages:
-        if (pkg / "SKILL.md").is_file():
-            valid_by_name.setdefault(pkg.name, []).append(pkg)
-
-    for skill_dir in all_packages:
-        if not (skill_dir / "SKILL.md").is_file():
-            continue
+def check(
+    skills_root: Path, *, packages: Iterable[Path] | None = None,
+    require_declarations: bool = False,
+) -> list[str]:
+    """Return diagnostics; repo checks require explicit evidence for every package."""
+    dirs = skill_paths.skill_dirs(skills_root) if packages is None else packages
+    valid = [pkg for pkg in dirs if (pkg / "SKILL.md").is_file()]
+    _, errors = dependency_graph(valid, require_declarations=require_declarations)
+    for skill_dir in valid:
         errors.extend(script_errors(skill_dir, skills_root))
         errors.extend(shebang_errors(skill_dir, skills_root))
         errors.extend(script_reference_errors(skill_dir, skills_root))
-        category = skill_dir.parent
-        for ref in references(skill_dir, skills_root):
-            where = f"{ref.source.relative_to(skills_root.parent).as_posix()}:{ref.line}"
-            if ref.scope == "skill-relative":
-                errors.append(f"{where}: {ref.text} resolves inside the skill; paths are relative "
-                              f"to the file holding them, so the sibling is "
-                              f"{'../' * (len(ref.source.relative_to(skill_dir).parts))}{ref.name}/")
-                continue
-            if ref.scope == "category-traversal":
-                target = ref.target.relative_to(skills_root.parent).as_posix()
-                errors.append(f"{where}: {ref.text} climbs above {category.name}/ and resolves "
-                              f"to {target}; "
-                              f"chained skills must be named from the same category")
-                continue
-            sibling = category / ref.name
-            if not (sibling / "SKILL.md").is_file():
-                elsewhere = valid_by_name.get(ref.name, [])
-                if elsewhere:
-                    target = elsewhere[0].relative_to(skills_root.parent).as_posix()
-                    errors.append(f"{where}: {ref.text} is a cross-category reference to "
-                                  f"{target}/SKILL.md; keep chained skills in the same category")
-                else:
-                    errors.append(f"{where}: {ref.text} names no sibling skill "
-                                  f"(expected {sibling.relative_to(skills_root.parent).as_posix()}/"
-                                  f"SKILL.md)")
-                continue
-            if ref.rest:
-                if ".." in PurePosixPath(ref.rest).parts:
-                    errors.append(f"{where}: {ref.text} escapes "
-                                  f"{sibling.relative_to(skills_root.parent).as_posix()}/ through "
-                                  f"{ref.rest!r}")
-                    continue
-                if not PLACEHOLDER.search(ref.rest):
-                    target = sibling.joinpath(*PurePosixPath(ref.rest).parts)
-                    if not target.exists():
-                        errors.append(f"{where}: {ref.text} does not exist in "
-                                      f"{sibling.relative_to(skills_root.parent).as_posix()}/ "
-                                      f"(got {ref.rest!r})")
     return errors
 
 
@@ -420,23 +361,23 @@ def run(ctx: CheckContext) -> CheckResult:
     skills_root = ctx.root / "skills"
     if not skills_root.is_dir():
         return CheckResult("FAIL", f"no skills directory at {skills_root}")
-    errors = check(skills_root, packages=ctx.skill_dirs())
+    errors = check(skills_root, packages=ctx.skill_dirs(), require_declarations=True)
     if errors:
         return CheckResult("FAIL", f"{len(errors)} error(s)", tuple(errors))
-    return CheckResult("PASS", "sibling references OK; script commands OK")
+    return CheckResult("PASS", "declared sibling dependencies OK; script commands OK")
 
 
 def main(argv=None) -> int:
     if not SKILLS.is_dir():
         print(f"check_skill_links: no skills directory at {SKILLS}", file=sys.stderr)
         return 1
-    errors = check(SKILLS)
+    errors = check(SKILLS, require_declarations=True)
     for error in errors:
         print(error)
     if errors:
         print(f"check_skill_links: {len(errors)} error(s)", file=sys.stderr)
         return 1
-    print("check_skill_links: sibling references OK; script commands OK")
+    print("check_skill_links: declared sibling dependencies OK; script commands OK")
     return 0
 
 

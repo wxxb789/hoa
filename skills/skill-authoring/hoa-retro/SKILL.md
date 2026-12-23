@@ -5,7 +5,7 @@ description: >-
   only.
 disable-model-invocation: true
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "self-management,work-management"
   targets: "runtime-agnostic"
   summary: "periodic retro on the owner's own engineering practice across repos, sessions and memory: habits to stop, decisions never executed, unknown unknowns, each with two independent origins"
@@ -38,8 +38,8 @@ never evidence of absence.
    you may reduce transcript-reading cost for `treadmills`, `delegation`, `boundary`,
    `recurrence`, and unknown unknowns by pre-filtering as an **auxiliary candidate-retrieval
    branch** (never replacing the full Retrieval Bundle for deterministic facets, `decided-not-done`,
-   or independent-origin counting): Read `../hoa-mine/SKILL.md` (relative to this
-   skill's directory) and follow its authorization and redaction gates. Do not call the Skill tool for it.
+   or independent-origin counting): Read `../hoa-mine/SKILL.md` (relative to this skill's directory)
+   and follow its authorization and redaction gates. Do not call the Skill tool for it.
 2. **Memory store** with search, if present: the owner's dated decisions.
 3. **Cross-repo activity** in the window: PRs authored (for example
    `gh search prs --author @me --created ">=SINCE"`) and `git log` across the workspace roots listed

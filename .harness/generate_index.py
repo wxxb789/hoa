@@ -10,8 +10,8 @@ falls back to the first sentence of the frontmatter description, and a
 missing Chinese summary falls back to the English one. Missing or invalid
 catalog metadata is a hard error.
 
-Each skill's transitive `../` sibling closure (as `check_skill_links.py` finds
-it) becomes one `npx skills add` command, and `.harness/retired_skills.toml`
+Each declared transitive sibling closure becomes one `npx skills add`
+command, and `.harness/retired_skills.toml`
 becomes one `npx skills remove` command: `npx skills` neither follows the
 links nor removes renamed skills, and `--check` keeps both commands current.
 
@@ -206,15 +206,16 @@ def _skill_visibility(skill_md: Path, parsed=None) -> str:
     return "hidden" if hidden else "visible"
 
 
-def closure(skill_dir: Path) -> list[str]:
-    """Sorted transitive `../` sibling closure of one skill, the skill itself excluded."""
-    found, pending = set(), [skill_dir.name]
+def closure(graph: dict[Path, set[Path]], package: Path) -> list[str]:
+    """Sorted transitive dependencies of one validated curated package."""
+    found: set[Path] = set()
+    pending = list(graph[package])
     while pending:
-        for name in links.siblings(skill_dir.parent / pending.pop()):
-            if name != skill_dir.name and name not in found:
-                found.add(name)
-                pending.append(name)
-    return sorted(found)
+        sibling = pending.pop()
+        if sibling not in found:
+            found.add(sibling)
+            pending.extend(graph[sibling])
+    return sorted(sibling.name for sibling in found)
 
 
 def retired_names(path: Path, current: set[str]) -> list[str]:
@@ -250,7 +251,12 @@ def collect(
         else skills_root
     )
     rows = []
-    dirs = ctx.skill_dirs() if ctx is not None else skill_paths.skill_dirs(resolved_skills)
+    dirs = list(ctx.skill_dirs() if ctx is not None else skill_paths.skill_dirs(resolved_skills))
+    graph, errors = links.dependency_graph(
+        (pkg for pkg in dirs if (pkg / "SKILL.md").is_file()), require_declarations=True
+    )
+    if errors:
+        raise ValueError("\n".join(errors))
     for skill_dir in dirs:
         skill_md = skill_dir / "SKILL.md"
         if not skill_md.is_file():
@@ -265,7 +271,7 @@ def collect(
             meta.pop(key, None)
         path = skill_dir.relative_to(resolved_skills.parent).as_posix() + "/"
         rows.append({"name": name, "type": "skill", "path": path,
-                     "note_en": note_en, "note_zh": note_zh, "closure": closure(skill_dir),
+                     "note_en": note_en, "note_zh": note_zh, "closure": closure(graph, skill_dir),
                      "visibility": _skill_visibility(skill_md, parsed),
                      **meta})
     rows.extend(_collect_library(resolved_root))
@@ -360,12 +366,12 @@ targets:  runtime-agnostic | repo-only |
 INSTALL_EN = """
 ## Install
 
-`npx skills` installs only the skills you name and does not follow the `../` links between them.
+`npx skills` installs only the skills you name and does not resolve dependencies.
 Install all skills (`skills/`) with `npx skills add wxxb789/hoa -g -s '*' -y`, or install one skill with its row's
 command below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g -s <skill> -y`.
 `gdd` ships all eight CLI routes (`omp`, `dsh`, `codex`, `claude`, `pi`, `opencode`, `omo`, `copilot`) built in; installing `gdd` alone works out of the box.
 
-| Skill | Needs (transitive `../` closure) | Install command |
+| Skill | Needs (declared transitive dependencies) | Install command |
 |---|---|---|
 """
 
@@ -419,12 +425,12 @@ targets:  runtime-agnostic | repo-only |
 INSTALL_ZH = """
 ## 安装
 
-`npx skills` 只安装你点名的 skill，不跟随它们之间的 `../` 链接。
+`npx skills` 只安装你点名的 skill，不解析依赖。
 安装全部 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`；单装某个 skill 用下表该行的命令。
 表中没有的 skill 没有依赖：`npx skills add wxxb789/hoa -g -s <skill> -y`。
 `gdd` 已内置全部 8 个 CLI 路由（`omp`、`dsh`、`codex`、`claude`、`pi`、`opencode`、`omo`、`copilot`），单独安装 `gdd` 即可开箱使用。
 
-| Skill | 依赖（`../` 传递闭包） | 安装命令 |
+| Skill | 依赖（声明的传递依赖） | 安装命令 |
 |---|---|---|
 """
 

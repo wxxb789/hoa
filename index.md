@@ -47,7 +47,7 @@ targets:  runtime-agnostic | repo-only |
 | hoa-mine | skill | self-management,software-development | runtime-agnostic | hidden | `skills/skill-authoring/hoa-mine/` | mine local session history and memory stores for reusable guardrails and unknown unknowns using a decision model |
 | hoa-reckon | skill | software-development,work-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-reckon/` | explicit shortcut for a read-only repository review: what should stop and what the owner needs to know |
 | hoa-retro | skill | self-management,work-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-retro/` | periodic retro on the owner's own engineering practice across repos, sessions and memory: habits to stop, decisions never executed, unknown unknowns, each with two independent origins |
-| hoa-skill-audit | skill | software-development,self-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-skill-audit/` | audit the whole offered skill set: per-skill quality, overlap, shadowing, contradictions, same-name drift, visibility, ../ closure, listing budget; report-only |
+| hoa-skill-audit | skill | software-development,self-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-skill-audit/` | audit the whole offered skill set: per-skill quality, overlap, shadowing, contradictions, same-name drift, visibility, declared dependency closure, listing budget; report-only |
 | hoa-skill-create | skill | software-development,work-management,self-management | runtime-agnostic | visible | `skills/skill-authoring/hoa-skill-create/` | directly create, evolve or compose a defined skill with focused, risk-scaled validation |
 | hoa-skill-curate | skill | software-development,self-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-skill-curate/` | trace installer provenance, separate content drift from upstream activity, and execute only owner-confirmed library changes |
 | hoa-skill-port | skill | software-development,work-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-skill-port/` | make a shared repo canonical for a private skill: externalize environment values, verify destination gates, and separate live swap from publication |
@@ -81,7 +81,7 @@ targets:  runtime-agnostic | repo-only |
 | cross-agent-history-retrieval | prompt | self-management,software-development | repo-only | - | `prompts/cross-agent-history-retrieval.md` | one-shot search/export of local agent histories with per-source coverage, dedup, and redaction |
 | fresh-context-grader | prompt | software-development,work-management | repo-only | - | `prompts/fresh-context-grader.md` | one-shot judge prompt: grade a response against a rubric written before it existed |
 | parallel-agent-worktrees | prompt | software-development,work-management | repo-only | - | `prompts/parallel-agent-worktrees.md` | one-shot setup of one git worktree per agent CLI: layout, env/port isolation, fail-closed setup, safe cleanup |
-| cross-platform-skills | rule | software-development | repo-only | - | `rules/cross-platform-skills.md` | a skill runs unchanged on Windows, Linux and macOS: install the whole ../ closure, forward-slash relative paths, stdlib Python with explicit UTF-8, skill scripts run with uv run and a PEP 723 block |
+| cross-platform-skills | rule | software-development | repo-only | - | `rules/cross-platform-skills.md` | a skill runs unchanged on Windows, Linux and macOS: install the whole declared dependency closure, forward-slash relative paths, stdlib Python with explicit UTF-8, skill scripts run with uv run and a PEP 723 block |
 | generalization-rubric | rule | software-development,work-management | repo-only | - | `rules/generalization-rubric.md` | a skill enters the public catalog only if a stranger on a fresh machine can run it: six gates, hard fails, apply-back invariants |
 | generated-means-generated | rule | software-development,work-management,self-management | repo-only | - | `rules/generated-means-generated.md` | generated files are never hand-edited; regeneration rides the same commit and drift fails CI |
 | native-validation | rule | software-development | repo-only | - | `rules/native-validation.md` | require authoritative structured evidence for gates, verification and lint, with fail-closed controls |
@@ -91,12 +91,12 @@ targets:  runtime-agnostic | repo-only |
 
 ## Install
 
-`npx skills` installs only the skills you name and does not follow the `../` links between them.
+`npx skills` installs only the skills you name and does not resolve dependencies.
 Install all skills (`skills/`) with `npx skills add wxxb789/hoa -g -s '*' -y`, or install one skill with its row's
 command below. A skill without a row has no dependencies: `npx skills add wxxb789/hoa -g -s <skill> -y`.
 `gdd` ships all eight CLI routes (`omp`, `dsh`, `codex`, `claude`, `pi`, `opencode`, `omo`, `copilot`) built in; installing `gdd` alone works out of the box.
 
-| Skill | Needs (transitive `../` closure) | Install command |
+| Skill | Needs (declared transitive dependencies) | Install command |
 |---|---|---|
 | hoa-retro | hoa-mine | `npx skills add wxxb789/hoa -g -s hoa-retro -s hoa-mine -y` |
 | hoa-skill-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-audit -s hoa-skill-create -y` |

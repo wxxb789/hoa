@@ -5,7 +5,7 @@ description: >-
   overlooked facts that would change the work. Not for a diff, PR, or skill catalog audit.
 disable-model-invocation: true
 metadata:
-  revision: "1"
+  revision: "2"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "explicit shortcut for a read-only repository review: what should stop and what the owner needs to know"

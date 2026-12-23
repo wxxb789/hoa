@@ -6,7 +6,7 @@ description: >-
   port exposure using journalctl/sshd logs, authorized_keys fingerprint correlation, IP attribution,
   and netfilter rules. Read-only triage first; not for sshd hardening or application auth audits.
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "software-development"
   targets: "runtime-agnostic"
   summary: "triage Linux SSH access anomalies, source IPs, key fingerprints, and port exposure read-only"

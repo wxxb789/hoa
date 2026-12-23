@@ -1,4 +1,4 @@
-<!-- index: areas=software-development; targets=repo-only; summary="a skill runs unchanged on Windows, Linux and macOS: install the whole ../ closure, forward-slash relative paths, stdlib Python with explicit UTF-8, skill scripts run with uv run and a PEP 723 block"; summary_zh="技能在 Windows、Linux、macOS 上原样可跑：安装完整 ../ 依赖闭包、正斜杠相对路径、标准库 Python 显式 UTF-8、技能脚本用 uv run 且带 PEP 723 块" -->
+<!-- index: areas=software-development; targets=repo-only; summary="a skill runs unchanged on Windows, Linux and macOS: install the whole declared dependency closure, forward-slash relative paths, stdlib Python with explicit UTF-8, skill scripts run with uv run and a PEP 723 block"; summary_zh="技能在 Windows、Linux、macOS 上原样可跑：安装完整的声明依赖闭包、正斜杠相对路径、标准库 Python 显式 UTF-8、技能脚本用 uv run 且带 PEP 723 块" -->
 
 # Cross-platform skills
 
@@ -27,10 +27,10 @@ they show the model (link path or realpath; OMP dedups by realpath).
 
 ## Install-closure invariant
 
-For every `../<sibling>/` reference in an installed skill, **both** the lexical sibling
+For every dependency in an installed skill's `skill-dependencies.toml`, **both** the lexical sibling
 `<host-root>/<sibling>` and the physical sibling `realpath(<host-root>/<parent>)/../<sibling>` exist
 and are the same skill (same realpath, or byte-identical). Installing a parent means installing its
-whole `../` dependency closure into the same host root. On a categorized host (`<root>/<category>/<name>`)
+whole declared dependency closure into the same host root. On a categorized host (`<root>/<category>/<name>`)
 the host root is the parent's category directory, so the closure shares the parent's category.
 
 - `npx skills` has no dependency concept and installs only the names it is given. The closure is
@@ -55,12 +55,11 @@ the host root is the parent's category directory, so the closure shares the pare
 
 Paths in SKILL.md and `references/` use forward slashes and resolve relative to the file that holds
 them, as Markdown links do; in SKILL.md that is the skill directory. A sibling link is therefore
-`../<sibling>/` from SKILL.md and `../../<sibling>/` from `references/x.md`; the composition shape
-"Read `../<child>/SKILL.md` (relative to this skill's directory)" belongs in SKILL.md only, where
-both bases agree. In the hoa checkout the physical sibling is
+`../<sibling>/` from SKILL.md and `../../<sibling>/` from `references/x.md`. In the hoa checkout the physical sibling is
 `<repo>/skills/<category>/<sibling>/`, so a chained sibling must live in the same category as its
-parent; the installed lexical sibling is `<host-root>/<sibling>/`. `.harness/checks/check_skill_links.py` and
-hoa-skill-audit's `inventory.py` both resolve this way. No drive letters, no backslashes, no `~` or
+parent; the installed lexical sibling is `<host-root>/<sibling>/`. The package declaration names
+the sibling and the target relative to the sibling's own directory, independent of where the
+instruction appears. No drive letters, no backslashes, no `~` or
 `$HOME` expansion assumptions. `../` appears only in a sibling-skill link.
 
 ## Scripts

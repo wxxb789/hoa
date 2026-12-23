@@ -45,7 +45,7 @@ targets:  runtime-agnostic | repo-only |
 | hoa-mine | skill | self-management,software-development | runtime-agnostic | hidden | `skills/skill-authoring/hoa-mine/` | 用 Decision Model 低成本挖掘本地会话与记忆中的可复用护栏和未知盲区 |
 | hoa-reckon | skill | software-development,work-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-reckon/` | 仅显式调用的只读仓库审查提示词：哪些事该停止，哪些未知会改变工作 |
 | hoa-retro | skill | self-management,work-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-retro/` | 定期复盘负责人跨仓库、会话与记忆的工程实践：应停止的习惯、未执行的决定、未知的未知，每条都有两个独立来源 |
-| hoa-skill-audit | skill | software-development,self-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-skill-audit/` | 审计会话实际提供的整套技能：单项质量、重叠、遮蔽、指令冲突、同名漂移、可见性、../ 闭包、清单预算；只出报告 |
+| hoa-skill-audit | skill | software-development,self-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-skill-audit/` | 审计会话实际提供的整套技能：单项质量、重叠、遮蔽、指令冲突、同名漂移、可见性、声明的依赖闭包、清单预算；只出报告 |
 | hoa-skill-create | skill | software-development,work-management,self-management | runtime-agnostic | visible | `skills/skill-authoring/hoa-skill-create/` | 直接创建、演进或组合已定义的 skill，并按风险聚焦验证 |
 | hoa-skill-curate | skill | software-development,self-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-skill-curate/` | 追溯安装来源，区分内容漂移与上游活动，仅执行所有者确认的技能库变更 |
 | hoa-skill-port | skill | software-development,work-management | runtime-agnostic | hidden | `skills/skill-authoring/hoa-skill-port/` | 将私有技能移入共享仓库作为权威副本：外置环境参数、通过目标仓库门禁，并区分运行时切换与发布 |
@@ -79,7 +79,7 @@ targets:  runtime-agnostic | repo-only |
 | cross-agent-history-retrieval | prompt | self-management,software-development | repo-only | - | `prompts/cross-agent-history-retrieval.md` | 一次性检索/导出本机各 agent 历史，按来源报告覆盖、去重并打码 |
 | fresh-context-grader | prompt | software-development,work-management | repo-only | - | `prompts/fresh-context-grader.md` | 一次性评审 prompt：用先于回答写好的 rubric 在全新上下文里评分 |
 | parallel-agent-worktrees | prompt | software-development,work-management | repo-only | - | `prompts/parallel-agent-worktrees.md` | 一次性为每个 agent CLI 建独立 git worktree：布局、env/端口隔离、fail-closed 初始化、安全清理 |
-| cross-platform-skills | rule | software-development | repo-only | - | `rules/cross-platform-skills.md` | 技能在 Windows、Linux、macOS 上原样可跑：安装完整 ../ 依赖闭包、正斜杠相对路径、标准库 Python 显式 UTF-8、技能脚本用 uv run 且带 PEP 723 块 |
+| cross-platform-skills | rule | software-development | repo-only | - | `rules/cross-platform-skills.md` | 技能在 Windows、Linux、macOS 上原样可跑：安装完整的声明依赖闭包、正斜杠相对路径、标准库 Python 显式 UTF-8、技能脚本用 uv run 且带 PEP 723 块 |
 | generalization-rubric | rule | software-development,work-management | repo-only | - | `rules/generalization-rubric.md` | 技能进入公开目录的唯一标准：陌生人在全新机器上能跑通——六道门槛、硬性失败项、回灌不变量 |
 | generated-means-generated | rule | software-development,work-management,self-management | repo-only | - | `rules/generated-means-generated.md` | 生成文件绝不手改；再生成随同一提交，漂移即 CI 失败 |
 | native-validation | rule | software-development | repo-only | - | `rules/native-validation.md` | 要求门禁、验证和 lint 使用权威结构化证据，并测试失败分支 |
@@ -89,12 +89,12 @@ targets:  runtime-agnostic | repo-only |
 
 ## 安装
 
-`npx skills` 只安装你点名的 skill，不跟随它们之间的 `../` 链接。
+`npx skills` 只安装你点名的 skill，不解析依赖。
 安装全部 skill（`skills/`）用 `npx skills add wxxb789/hoa -g -s '*' -y`；单装某个 skill 用下表该行的命令。
 表中没有的 skill 没有依赖：`npx skills add wxxb789/hoa -g -s <skill> -y`。
 `gdd` 已内置全部 8 个 CLI 路由（`omp`、`dsh`、`codex`、`claude`、`pi`、`opencode`、`omo`、`copilot`），单独安装 `gdd` 即可开箱使用。
 
-| Skill | 依赖（`../` 传递闭包） | 安装命令 |
+| Skill | 依赖（声明的传递依赖） | 安装命令 |
 |---|---|---|
 | hoa-retro | hoa-mine | `npx skills add wxxb789/hoa -g -s hoa-retro -s hoa-mine -y` |
 | hoa-skill-audit | hoa-skill-create | `npx skills add wxxb789/hoa -g -s hoa-skill-audit -s hoa-skill-create -y` |

@@ -6,7 +6,7 @@ description: >-
   citation rules: freeze the admissible packet, combine drafts, and verify with the brief's
   counting rule. Not for report-claim-audit or open-ended posts (writing).
 metadata:
-  revision: "2"
+  revision: "3"
   areas: "work-management,software-development"
   targets: "runtime-agnostic"
   summary: "meet a measurable brief: freeze the evidence packet, draft in parallel, assemble to the number, verify with the contract's own metric"
