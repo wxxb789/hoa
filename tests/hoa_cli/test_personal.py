@@ -3521,3 +3521,279 @@ def test_rollback_does_not_change_permissions_through_an_external_hardlink(tmp_p
     finally:
         external.chmod(stat.S_IWRITE | stat.S_IREAD)
 
+
+@pytest.mark.parametrize(
+    "heading", ["## Preferences ##\r\n", "Preferences\r\n-----------\r\n"]
+)
+def test_section_ranges_ignore_fences_and_preserve_original_source(heading, tmp_path):
+    path = tmp_path / "SKILL.md"
+    prefix = "```md\r\n## Preferences\r\nFenced example\r\n```\r\n\r\n" + heading
+    original_body = "\r\nOld note\r\n\r\n"
+    suffix = "## Conditional Capabilities\n\nRead `../child/SKILL.md` unchanged.\r\n"
+    original = prefix + original_body + suffix
+    assert skillfile.section_body(original, "Preferences") == original_body
+    assert skillfile.replace_section_body(
+        original, "Preferences", "New note", path
+    ) == (prefix + "\r\nNew note\r\n\r\n" + suffix)
+    assert skillfile.append_to_section(original, "Preferences", "New note", path) == (
+        prefix + "\r\nOld note\r\n\r\nNew note\r\n\r\n" + suffix
+    )
+
+
+@pytest.mark.parametrize(
+    ("heading", "bom"),
+    [("## Preferences ##", ""), ("Preferences\n-----------", "\ufeff")],
+)
+def test_proposal_targets_real_heading_after_fenced_example(tmp_path, heading, bom):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    path = host / "my-flow" / "SKILL.md"
+    fake = "```md\n## Preferences\nDo not change the fenced example.\n```\n\n"
+    before = path.read_text(encoding="utf-8").replace(
+        "## Preferences\n", fake + heading + "\n"
+    )
+    path.write_bytes((bom + before.replace("\n", "\r\n")).encode())
+    result = _personal_json(host, "apply", "--file", FIXTURE, "--apply")
+    assert result["applied"]
+    content = path.read_bytes()
+    assert content.startswith((bom + "---\r\n").encode())
+    fake_bytes = fake.replace("\n", "\r\n").encode()
+    assert fake_bytes in content
+    assert content.count(b"\n") == content.count(b"\r\n")
+    start = content.index(
+        heading.replace("\n", "\r\n").encode(),
+        content.index(fake_bytes) + len(fake_bytes),
+    )
+    end = content.index(b"## Conditional Capabilities", start)
+    proposal = json.loads(FIXTURE.read_bytes())
+    assert proposal["proposed_markdown"].strip().encode() in content[start:end]
+
+
+@pytest.mark.parametrize(
+    ("fake", "bom"),
+    [
+        (b"> ## Preferences\n> Quoted text.\n\n", b""),
+        (b"- Existing item.\n\n  ## Preferences\n\n  List text.\n\n", b""),
+        (b"<example>\n## Preferences\n</example>\n\n", b""),
+        (b"> ## Preferences\n> Quoted text.\n\n", b"\xef\xbb\xbf"),
+    ],
+    ids=["blockquote", "list", "html", "bom"],
+)
+def test_apply_refuses_to_target_a_heading_only_inside_an_example(tmp_path, fake, bom):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    skill.write_bytes(
+        bom + skill.read_bytes().replace(b"## Preferences\n", fake + b"## Notes\n", 1)
+    )
+    before = _tree_hash(host)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply")
+    assert rc == 2 and "target_section 'Preferences' not found" in err, (out, err)
+    assert _tree_hash(host) == before
+
+
+@pytest.mark.parametrize("heading", [b"Must-hold rules", b"Verification gate"])
+def test_apply_refuses_a_protected_atx_heading_absorbed_by_html(tmp_path, heading):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    following = b"## Conditional Capabilities"
+    html = b"<example>\nExample output.\n</example>\n"
+    gate = b"## " + heading + b"\n\n- Never delete user data.\n\n"
+    raw = skill.read_bytes().replace(following, html + gate + following, 1)
+    skill.write_bytes(raw)
+    before = _tree_hash(host)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply")
+    assert rc == 2 and "inside an HTML block" in err and heading.decode() in err, (
+        out,
+        err,
+    )
+    assert _tree_hash(host) == before
+
+    skill.write_bytes(raw.replace(html + gate, html + b"\n" + gate, 1))
+    assert _personal_json(host, "apply", "--file", FIXTURE, "--apply")["applied"]
+    edited = skill.read_bytes()
+    addition = json.loads(FIXTURE.read_bytes())["proposed_markdown"].encode()
+    assert edited.index(addition) < edited.index(gate)
+    assert gate + following in edited
+
+
+@pytest.mark.parametrize(
+    ("absorbed", "container", "title"),
+    [
+        (
+            b"Introductory text.\n    ## Must-hold rules\n",
+            "a paragraph",
+            "Must-hold rules",
+        ),
+        (
+            b"    Example output.\n    ## Must-hold rules\n",
+            "an indented code block",
+            "Must-hold rules",
+        ),
+        (
+            b"<div>\nMust-hold rules\n---------------\n</div>\n",
+            "an HTML block",
+            "Must-hold rules",
+        ),
+        (
+            b"<pre>\n## Verification gate\n</pre>\n",
+            "an HTML block",
+            "Verification gate",
+        ),
+    ],
+    ids=["lazy-paragraph", "indented-code", "html-setext", "pre-canonical"],
+)
+def test_apply_refuses_protected_headings_absorbed_by_non_heading_blocks(
+    tmp_path, absorbed, container, title
+):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    following = b"## Conditional Capabilities"
+    raw = skill.read_bytes().replace(
+        following, absorbed + b"\n- Never delete user data.\n\n" + following, 1
+    )
+    skill.write_bytes(raw)
+    before = _tree_hash(host)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply")
+    assert rc == 2 and f"protected heading {title!r} is inside {container}" in err, (
+        out,
+        err,
+    )
+    assert _tree_hash(host) == before
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        b"<script>\n# run tests\n</script>",
+        b"<!--\n# TODO check later\n-->",
+        b"<pre>\n    # Safety\n</pre>",
+    ],
+    ids=["script", "comment", "pre"],
+)
+def test_apply_preserves_a_closed_html_example_with_gate_words(tmp_path, literal):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    following = b"## Conditional Capabilities"
+    raw = skill.read_bytes().replace(following, literal + b"\n\n" + following, 1)
+    protected = raw.replace(
+        literal, literal.replace(literal.splitlines()[1], b"# Must-hold rules"), 1
+    )
+    skill.write_bytes(protected)
+    before = _tree_hash(host)
+    rc, out, err = _personal(host, "apply", "--file", FIXTURE, "--apply")
+    assert rc == 2 and "protected heading 'Must-hold rules'" in err, (out, err)
+    assert _tree_hash(host) == before
+
+    skill.write_bytes(raw)
+    assert _personal_json(host, "apply", "--file", FIXTURE, "--apply")["applied"]
+    edited = skill.read_bytes()
+    addition = json.loads(FIXTURE.read_bytes())["proposed_markdown"].encode()
+    assert edited == raw.replace(
+        literal + b"\n\n" + following,
+        literal + b"\n\n" + addition + b"\n\n" + following,
+        1,
+    )
+
+
+@pytest.mark.parametrize(
+    ("fence", "at_eof"),
+    [
+        (b"```bash\n# run tests\npytest\n```", False),
+        (b"~~~sh\n# tests\n~~~", False),
+        (b"```yaml\nchecks: true\n---\nb: 1\n```", False),
+        (b"```md\n## Must-hold rules\n```", False),
+        (b"```md\n## Verification gate\n```", True),
+    ],
+    ids=["bash", "tilde", "yaml", "canonical", "closed-at-eof"],
+)
+def test_apply_preserves_closed_fences_as_opaque_content(tmp_path, fence, at_eof):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    original = skill.read_bytes()
+    boundary = original.index(b"## Conditional Capabilities")
+    before, after = original[:boundary], b"" if at_eof else original[boundary:]
+    skill.write_bytes(before + fence + (b"\n\n" + after if after else b""))
+    assert _personal_json(host, "apply", "--file", FIXTURE, "--apply")["applied"]
+    addition = json.loads(FIXTURE.read_bytes())["proposed_markdown"].encode()
+    assert skill.read_bytes() == before + fence + b"\n\n" + addition + (
+        b"\n\n" + after if after else b"\n"
+    )
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_claim_boundary_fenced_self_check_allows_section_edit(newline):
+    skill = ROOT / "skills" / "research-writing" / "claim-boundary" / "SKILL.md"
+    original = skill.read_text(encoding="utf-8").replace("\n", newline)
+    heading = "6. Self-check before delivering"
+    addition = "An additional self-check."
+    updated = skillfile.insert_block_in_section(original, heading, addition, skill)
+    before, after = updated.split(newline * 2 + addition, 1)
+    assert before + after == original
+
+
+@pytest.mark.parametrize("addition", ["List pending notes.", "- List pending notes."])
+def test_proposal_append_preserves_adjacent_setext_heading(tmp_path, addition):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    setext = b"Follow-up\n---------\n\nKeep this note.\n\n"
+    following = b"## Conditional Capabilities"
+    raw = skill.read_bytes().replace(b"\n\n" + following, b"\n" + setext + following, 1)
+    skill.write_bytes(raw)
+    record = dict(json.loads(FIXTURE.read_bytes()), proposed_markdown=addition)
+    proposal = tmp_path / "proposal.json"
+    proposal.write_text(json.dumps(record), encoding="utf-8")
+    assert _personal_json(host, "apply", "--file", proposal, "--apply")["applied"]
+    expected = raw.replace(setext, b"\n" + addition.encode() + b"\n\n" + setext, 1)
+    assert skill.read_bytes() == expected
+
+
+def test_proposal_can_fill_a_heading_at_eof_without_terminator(tmp_path):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    raw = (
+        skill.read_bytes().replace(b"## Preferences\n", b"## Notes\n", 1)
+        + b"\n## Preferences"
+    )
+    skill.write_bytes(raw)
+    addition = json.loads(FIXTURE.read_bytes())["proposed_markdown"].encode()
+    assert _personal_json(host, "apply", "--file", FIXTURE, "--apply")["applied"]
+    assert skill.read_bytes() == raw + b"\n\n" + addition + b"\n"
+
+
+@pytest.mark.parametrize(
+    "marker", [b"***", b"    code"], ids=["thematic-break", "indented-code"]
+)
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_proposal_can_append_after_unterminated_eof_block(tmp_path, marker, eol):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    skill = host / "my-flow" / "SKILL.md"
+    original = skill.read_text(encoding="utf-8")
+    before = original[: original.index("## Conditional Capabilities")]
+    raw = before.encode().replace(b"\n", eol) + marker
+    skill.write_bytes(raw)
+    addition = json.loads(FIXTURE.read_bytes())["proposed_markdown"].encode()
+    assert _personal_json(host, "apply", "--file", FIXTURE, "--apply")["applied"]
+    assert skill.read_bytes() == raw + eol * 2 + addition + eol
+
+
+@pytest.mark.parametrize("markdown", ["    code()", "- An item\n\n      nested_code()"])
+def test_proposal_rejects_indented_code_blocks(tmp_path, markdown):
+    _, host = _init_host(tmp_path, "alpha-cap")
+    proposal = tmp_path / "proposal.json"
+    record = dict(json.loads(FIXTURE.read_bytes()), proposed_markdown=markdown)
+    proposal.write_text(json.dumps(record), encoding="utf-8")
+    before = _tree_hash(host)
+    rc, out, err = _personal(host, "apply", "--file", proposal, "--apply")
+    assert rc == 2 and "indented code blocks" in err, (out, err)
+    assert _tree_hash(host) == before
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_insert_missing_heading_keeps_one_blank_line_and_local_newline(tmp_path, eol):
+    prefix = eol.join(
+        ("\ufeff---", "name: example", "---", "", "# Existing", "", "content")
+    )
+    original = prefix + eol * 4
+    updated = skillfile.insert_block_in_section(
+        original, "Preferences", "New note", tmp_path / "SKILL.md"
+    )
+    assert updated == prefix + eol * 2 + eol.join(("## Preferences", "", "New note", ""))

@@ -180,6 +180,18 @@ User and managed blocks live between `<!-- hoa:block:begin <id> owner=... sha256
 and are tracked in `.hoa-skill-manifest.json`. Updates preserve user-owned text and require
 `--adopt` to overwrite edited managed content. Rollback restores tracked files byte-for-byte and
 removes unchanged sibling packages installed by the reverted update.
+
+Personal Markdown section targets recognize top-level ATX and Setext headings, including closing
+ATX hashes. Headings inside block quotes, lists, and raw HTML are not section targets. Fenced code
+is opaque: its text never counts as a heading or triggers the absorbed-heading check. Outside fences,
+an absorbed heading blocks edits only if its name is exactly `Must-hold rules` or `Verification gate`
+(ignoring case and runs of whitespace). This also applies inside HTML `<pre>` and comments. An
+absorbed `## Security` or `## Safety` is ordinary block content, even if the same title would be
+protected as a Markdown heading. This avoids blocking edits because of literal examples, but an
+accidentally absorbed non-canonical gate no longer blocks edits either. To protect it as a heading,
+move it outside the absorbing block and separate it with a blank line. Actual headings retain the
+normal gate protections.
+
 Personal writes coordinate through a skills-root lock; editors that do not use that lock are not
 serialized. A write failure reports `not-committed` or `needs-manual-recovery`; in the latter case,
 keep the reported recovery directory and inspect it before retrying. `committed-with-cleanup-failure`
@@ -210,6 +222,7 @@ These commands also accept JSONL; use `--proposal-id` to select a record from a 
 Validation without `--dest` only checks the schema. With `--dest`, positives and hard negatives
 use the same lexical matcher as `route`, not text in `Preferences`. Adoption cannot change the
 parent's **Must-hold rules** and requires `--adopt` to replace an edited ownership block.
+Proposed Markdown cannot include indented code blocks, including code nested inside a list.
 Details and gate evidence are in
 [`evals/results/2026-12-21-personal-skill-base.md`](evals/results/2026-12-21-personal-skill-base.md).
 

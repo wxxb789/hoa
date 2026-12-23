@@ -18,17 +18,20 @@ from .graph import (
     prompt_matches_terms,
 )
 from .rules import EMPTY_PREFERENCES, bounded_line, validate_lines
+from .markdown import section_span, structure
 from .mutation import PersonalWrite, plan_skill_change, run_personal_write
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
+    MUST_HOLD_HEADING,
+    PROTECTED_HEADING_RE,
     SLUG_RE,
     Block,
     PersonalError,
     append_to_section,
     detect_newline,
+    editable_structure,
     entry_path,
-    find_section,
     load_manifest,
     normalize_newlines,
     parse_blocks,
@@ -65,21 +68,7 @@ SIGNAL_KEYS = ("signal_id", "signal_kind")
 OPTIONAL_KEYS = frozenset(
     {"action", "target_markdown", "pending_suggestions", *SIGNAL_KEYS}
 )
-MUST_HOLD_HEADING = "must-hold rules"
 _CAPABILITY_REFERENCE = re.compile(r"Read \.\./[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md")
-PROTECTED_HEADING_RE = re.compile(
-    r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
-    r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
-    r"oracles?|approvals?|sign[- ]offs?|permission|authorization|preflight|constraints?|"
-    r"stop|never|destructive)\b",
-    re.IGNORECASE,
-)
-STRUCTURE_RE = re.compile(
-    r"^[ \t]*(?:(?:>|(?:[-+*]|[0-9]+[.)])(?=[ \t]))[ \t]*)*"
-    r"(?:(?P<atx>#{1,6})(?=[ \t]|$)(?P<title>[^\n]*)"
-    r"|`{3,}|~{3,}|(?:=+|-+)[ \t]*$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)",
-    re.MULTILINE,
-)
 HTML_RE = re.compile(r"<(?:[!?]|/?[a-zA-Z][a-zA-Z0-9-]*(?=[\s/>]))")
 MARKER_RE = re.compile(r"<!--\s*hoa:block:")
 SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
@@ -98,7 +87,10 @@ def _plain_markdown(value: object, where: str) -> str:
         raise PersonalError(f"{where} must use plain Markdown line breaks")
     if MARKER_RE.search(markdown):
         raise PersonalError(f"{where} may not inject ownership block markers")
-    if STRUCTURE_RE.search(markdown) or HTML_RE.search(markdown):
+    markers = structure(markdown)
+    if any(marker.kind == "code_block" for marker in markers):
+        raise PersonalError(f"{where} may not inject indented code blocks")
+    if markers or HTML_RE.search(markdown):
         raise PersonalError(f"{where} may not inject headings, fences, or raw HTML")
     return markdown
 
@@ -419,25 +411,30 @@ def _validate_triggers(record: dict[str, Any], skill_text: str, skill_md: Path) 
             )
 
 
-def _structure(text: str, *, protect_checks: bool = False) -> list[tuple[str, str]]:
+def _structure(text: str, source: Path) -> list[tuple[str, str]]:
     """Capture headings and gate bodies; neither may change during a proposal."""
-    markers = list(STRUCTURE_RE.finditer(text))
-    structure = []
+    markers = editable_structure(text, source)
+    result = []
     for index, marker in enumerate(markers):
         gate = ""
-        if marker["atx"] and (
-            _is_must_hold(marker["title"])
-            or (protect_checks and PROTECTED_HEADING_RE.search(marker["title"]))
-        ):
-            end = len(text)
-            for following_index in range(index + 1, len(markers)):
-                following = markers[following_index]
-                if following["atx"] and len(following["atx"]) <= len(marker["atx"]):
-                    end = following.start()
-                    break
-            gate = text[marker.end() : end]
-        structure.append((marker[0], gate))
-    return structure
+        if marker.kind == "heading" and PROTECTED_HEADING_RE.search(marker.title):
+            end = next(
+                (
+                    following.start
+                    for following in markers[index + 1 :]
+                    if following.kind == "heading"
+                    and following.level <= marker.level
+                    and following.nesting <= marker.nesting
+                ),
+                len(text),
+            )
+            gate = text[marker.end : end]
+        # Appending at EOF may terminate the last marker's line without changing the block.
+        source_text = (
+            text[marker.start : marker.end].removesuffix("\n").removesuffix("\r")
+        )
+        result.append((source_text, gate))
+    return result
 
 
 def _protected_lines(original: str, replacement: str, section: str) -> Counter[str]:
@@ -461,13 +458,10 @@ def _proposed_text(
     adopt_user_blocks: bool,
 ) -> tuple[str, dict[str, dict[str, str]], dict[str, str]]:
     target_section = record["target_section"]
-    bounds = find_section(body, target_section)
+    bounds = section_span(body, target_section)
     if bounds is None:
         raise PersonalError(f"{skill_md}: target_section {target_section!r} not found")
-    _, body_start, body_end = bounds
-    lines = body.splitlines(keepends=True)
-    start = sum(len(line) for line in lines[:body_start])
-    end = start + sum(len(line) for line in lines[body_start:body_end])
+    start, end = bounds
     inside = []
     for block in blocks.values():
         if block.start < end and block.end > start:
@@ -613,6 +607,7 @@ def _plan_proposal(
     block_changes: dict[str, dict[str, str]] = {}
     placement: dict[str, str] = {}
     if not already_adopted:
+        original_structure = _structure(body, skill_md)
         new_body, block_changes, placement = _proposed_text(
             record,
             body,
@@ -622,9 +617,7 @@ def _plan_proposal(
             adopt_user_blocks=adopt_user_blocks,
         )
         if new_body != body:
-            if _structure(new_body, protect_checks=True) != _structure(
-                body, protect_checks=True
-            ):
+            if _structure(new_body, skill_md) != original_structure:
                 raise PersonalError(
                     f"{skill_md}: proposal changes headings, Must-hold rules, or protected checks"
                 )

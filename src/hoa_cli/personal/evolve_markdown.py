@@ -6,14 +6,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .proposal import PROTECTED_HEADING_RE, STRUCTURE_RE, _proposed_text, _structure
+from .markdown import structure
+from .proposal import _proposed_text, _structure
 from .rules import validate_lines
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
-    HEADING_RE,
+    PROTECTED_HEADING_RE,
     Block,
     PersonalError,
+    append_section_body,
     parse_blocks,
     section_body,
     sha256_text,
@@ -32,32 +34,22 @@ def _eligible_removal(text: str, section: str, path: Path) -> None:
 
 
 def _section_span(body: str, name: str, path: Path) -> tuple[int, int]:
-    markers = list(STRUCTURE_RE.finditer(body))
-    hits = [m for m in markers if m["atx"] and m["title"].strip() == name]
+    markers = structure(body)
+    hits = [
+        index
+        for index, marker in enumerate(markers)
+        if marker.kind == "heading" and not marker.nesting and marker.title == name
+    ]
     if len(hits) != 1:
         raise PersonalError(
             f"{path}: target section {name!r} must match exactly one heading"
         )
-    heading = hits[0]
-    heading_start = body.rfind("\n", 0, heading.start()) + 1
-    if HEADING_RE.fullmatch(body[heading_start : heading.end()]) is None:
-        raise PersonalError(
-            f"{path}: target heading {name!r} must be an ordinary Markdown heading"
-        )
-    start = heading.end() + (body[heading.end() : heading.end() + 1] == "\n")
+    index = hits[0]
     end = next(
-        (m.start() for m in markers if m.start() >= start and m is not heading),
+        (marker.start for marker in markers[index + 1 :] if not marker.nesting),
         len(body),
     )
-    return start, end
-
-
-def _append(body: str, start: int, end: int, markdown: str) -> str:
-    insertion = start + len(body[start:end].rstrip("\n"))
-    prefix = "\n\n" if insertion > start or not body[:start].endswith("\n") else "\n"
-    tail = body[insertion:]
-    suffix = "\n" if not tail or not tail.startswith("\n") else ""
-    return body[:insertion] + prefix + markdown.strip("\n") + suffix + tail
+    return markers[index].end, end
 
 
 def _replace_block_body(
@@ -134,6 +126,9 @@ def edit_markdown(
             raise PersonalError(f"{path}: invalid ownership for block {block.id!r}")
     action = record.get("action")
     section = record["target_section"]
+    if action == "promote_to_check":
+        return text, {}, {"mode": "check"}
+    original_structure = _structure(body, path)
     if action is None:
         updated, block_changes, placement = _proposed_text(
             record,
@@ -149,8 +144,6 @@ def edit_markdown(
                 raise PersonalError(
                     f"{path}: use action 'replace' with exact target_markdown for existing content"
                 )
-    elif action == "promote_to_check":
-        return text, {}, {"mode": "check"}
     else:
         if PROTECTED_HEADING_RE.search(section):
             raise PersonalError(
@@ -160,7 +153,7 @@ def edit_markdown(
         markdown = record["proposed_markdown"]
         if action == "add":
             updated, block_changes, placement = (
-                _append(body, start, end, markdown),
+                append_section_body(body, markdown, start, end),
                 {},
                 {"mode": "append"},
             )
@@ -171,9 +164,7 @@ def edit_markdown(
                 body, start, end, section, target, replacement, blocks, path
             )
             placement = {"mode": action}
-    if _structure(updated, protect_checks=True) != _structure(
-        body, protect_checks=True
-    ):
+    if _structure(updated, path) != original_structure:
         raise PersonalError(
             f"{path}: proposal changes headings or protected gate content"
         )

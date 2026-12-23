@@ -29,7 +29,6 @@ from .evolve_markdown import _eligible_removal, _replace_block_body, edit_markdo
 from .evolve_replay import paired_replay
 from .graph import inspect_root
 from .proposal import (
-    PROTECTED_HEADING_RE,
     _is_must_hold,
     _structure,
     is_pending_proposal,
@@ -40,10 +39,12 @@ from .rules import EMPTY_PREFERENCES, composition_lines
 from .skill_tree import _SkillsTree
 from .mutation import PersonalWrite, plan_skill_change, run_personal_write
 from .skillfile import (
+    PROTECTED_HEADING_RE,
     PersonalError,
     _tracked_bytes,
     adapt_newlines,
     detect_newline,
+    editable_structure,
     ensure_evolution_state,
     entry_path,
     load_manifest,
@@ -168,7 +169,7 @@ def _merge_entry(
         raise PersonalError(
             f"{path}: merge would duplicate an existing capability reference"
         )
-    if _structure(block.body, protect_checks=True):
+    if _structure(block.body, path):
         raise PersonalError(
             f"{path}: merge cannot append to a structured capabilities block"
         )
@@ -177,9 +178,7 @@ def _merge_entry(
         "\n", 1
     )[1]
     updated, record = _replace_block_body(body, block, block.body + "\n" + new_links)
-    if _structure(body, protect_checks=True) != _structure(
-        updated, protect_checks=True
-    ):
+    if _structure(body, path) != _structure(updated, path):
         raise PersonalError(f"{path}: merge changes headings or protected gate content")
     return dict(
         manifest,
@@ -224,9 +223,11 @@ def _validate_retirement(
         raise PersonalError(
             f"{path}: retirement cannot deactivate nonstandard Must-hold rules"
         )
-    for marker, _ in _structure(body, protect_checks=True):
-        if PROTECTED_HEADING_RE.search(marker) and not _is_must_hold(
-            marker.lstrip("# ")
+    for marker in editable_structure(body, path):
+        if (
+            marker.kind == "heading"
+            and PROTECTED_HEADING_RE.search(marker.title)
+            and not _is_must_hold(marker.title)
         ):
             raise PersonalError(
                 f"{path}: retirement cannot deactivate protected gate sections"

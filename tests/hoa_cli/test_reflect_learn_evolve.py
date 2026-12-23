@@ -893,6 +893,45 @@ def test_evolve_create_and_merge_by_reference_with_replay_and_rollback(
     )
 
 
+@pytest.mark.parametrize("boundary", ["html", "setext", "eof"])
+def test_evolve_append_guards_and_preserves_markdown_boundaries(
+    tmp_path, baseline, personal_skill, boundary
+):
+    _, host = personal_skill
+    _, _, profile = baseline
+    skill = host / "release-flow" / "SKILL.md"
+    addition = "- List pending notes."
+    _, record = _proposal(
+        tmp_path, profile, action="add", markdown=addition, section="Notes"
+    )
+    opts = ("--baseline-profile", profile, "--signal", SIGNAL, "--accept")
+    notes = skill.read_bytes() + b"\n## Notes"
+    following = b"Follow-up\n---------\n\nLeave this section unchanged.\n"
+    if boundary == "setext":
+        notes += b"\n\n- ### Nested list heading\n\n  Keep this list.\n\n<!-- end notes -->\n"
+    elif boundary == "html":
+        notes += b"\n\n<example>\nexample output\n</example>\n"
+        following = b"## Must-hold rules\n\n- Never delete user data.\n"
+    else:
+        following = b""
+    skill.write_bytes(notes + following)
+    if boundary == "html":
+        before = _bytes(host)
+        rc, out, err = _try_evolve("apply", host, record, *opts)
+        assert rc == 2 and "inside an HTML block" in err and "Must-hold rules" in err, (
+            out,
+            err,
+        )
+        assert _bytes(host) == before
+        skill.write_bytes(notes + b"\n" + following)
+
+    assert _evolve("apply", host, record, *opts)["applied"]
+    expected = notes.rstrip(b"\n") + b"\n\n" + addition.encode() + b"\n"
+    if following:
+        expected += b"\n" + following
+    assert skill.read_bytes() == expected
+
+
 @pytest.mark.parametrize("legacy_replace", [False, True])
 def test_promote_replay_to_check_and_rollback_refuses_later_manual_edits(
     tmp_path, baseline, personal_skill, legacy_replace
