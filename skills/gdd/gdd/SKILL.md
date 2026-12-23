@@ -5,7 +5,7 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "67"
+  revision: "68"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -45,6 +45,7 @@ contract → implement → verify → [simplify-report → apply] → code-revie
 
 A dispatched two-phase step must close; simplify/apply is the one conditional pass (phase 3), review always
 runs. Caps: `implement` 2 recovery attempts, `simplify` 2 rounds, `review→fix` 2 rounds. Never reset caps via handoffs; on cap or stricter nonconvergence stop, classify root cause/family and pick redesign, reslice, clarify, justified retry, or abandon.
+Linked worktrees share caps and cycle timing. If there is no canonical run plan, a sole legacy worktree plan is used; conflicting legacy plans stop the flow.
 
 ## Roles — authoring vs inspection
 

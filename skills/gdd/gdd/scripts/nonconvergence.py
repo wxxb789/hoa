@@ -13,8 +13,9 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import agent_run
 import gdd_process
@@ -23,7 +24,7 @@ from gdd_launch import active_runs, resolve_lineage_dir
 from gdd_plan import dispatch_run_name, ledger_rows, run_state_for, state_file
 from gdd_stage import AUTHORING_STAGES, _validate_repo_relative_pattern, goal_requires_oracle
 from gdd_wave2 import count_open_json_findings
-from repo_identity import normalize_repo
+from repo_identity import normalize_repo, repo_common_root, repo_worktree_paths
 
 ORACLE_SCHEMA = "gdd-oracle:v1"
 STOP_SCHEMA = "gdd-premise-reopen:v1"
@@ -169,27 +170,123 @@ def _segment(name):
     return name
 
 
-def _oracle_path(repo, goal, *, require_safe=True):
-    key = _sha(os.fsencode(os.path.normcase(repo)))
-    state = Path(state_file()).expanduser().resolve().parent
-    folder = (state / key / "oracles").resolve()
-    path = folder / f"{_segment(goal)}.json"
-    if require_safe and (not folder.is_relative_to(state) or path.resolve().is_relative_to(repo) or path.is_symlink()):
-        raise ValueError(f"oracle state must be outside the worktree and not a symlink: {path}")
+def _keyed_oracle_path(state, root, filename):
+    return state / _sha(os.fsencode(os.path.normcase(root))) / "oracles" / filename
+
+
+def _oracle_path(repo, goal, *, common=None):
+    state = Path(os.path.abspath(Path(state_file()).expanduser())).parent
+    return _keyed_oracle_path(state, common if common is not None else repo_common_root(repo), f"{_segment(goal)}.json")
+
+
+def _stat(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _safe_state(path, roots, *, directory):
+    entry = _stat(path)
+    expected = stat.S_ISDIR if directory else stat.S_ISREG
+    if (
+        entry is not None and (not expected(entry.st_mode) or directory and path.is_junction())
+        or roots and any(
+            candidate.is_relative_to(root) for candidate in (path, path.resolve()) for root in roots
+        )
+    ):
+        raise ValueError(f"oracle state must be outside the repository and worktrees, without symlinks: {path}")
+    return entry is not None
+
+
+def _safe_state_parent(path, roots):
+    for parent in reversed(path.parents):
+        if not _safe_state(parent, (), directory=True):
+            break
+    _safe_state(path, roots, directory=True)
+
+
+@dataclass(frozen=True)
+class _OracleLocation:
+    repo: Path
+    common: Path
+    worktrees: tuple[Path, ...]
+    path: Path
+
+    @property
+    def roots(self):
+        return (self.common, *self.worktrees)
+
+    @property
+    def lock(self):
+        return self.path.with_suffix(".lock")
+
+    def find(self, *, locked=False):
+        state = self.path.parents[2]
+        roots = self.roots
+        _safe_state_parent(state, roots)
+        found = {}
+        seen = set()
+        for root in roots:
+            path = _keyed_oracle_path(state, root, self.path.name)
+            if path in seen:
+                continue
+            seen.add(path)
+            _safe_state(path.parent.parent, roots, directory=True)
+            _safe_state(path.parent, roots, directory=True)
+            if path == self.path and not locked and _stat(self.lock) is not None:
+                raise ValueError(f"oracle state update in progress: {self.lock}")
+            if any(_stat(entry) is not None for entry in _oracle_payloads(path)):
+                found[path] = root
+        if len(found) > 1:
+            raise ValueError(f"ambiguous oracle state: {', '.join(map(str, found))}")
+        if not found:
+            return None
+        path, root = next(iter(found.items()))
+        raw, attempts, sidecar = _oracle_payloads(path)
+        _safe_state(raw, roots, directory=False)
+        _safe_state(attempts, roots, directory=True)
+        if _safe_state(sidecar, roots, directory=False) and path != self.path:
+            raise ValueError(f"unexpected oracle migration sidecar at a legacy key: {sidecar}")
+        return path, root
+
+    @contextmanager
+    def transaction(self):
+        _safe_state_parent(self.path.parent, self.roots)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.lock.mkdir()
+        except FileExistsError:
+            raise ValueError(f"oracle state update in progress: {self.lock}") from None
+        try:
+            yield
+        finally:
+            self.lock.rmdir()
+
+
+def _oracle_payloads(path):
+    return path, path.with_suffix(".runs"), path.with_suffix(".migration")
+
+
+def _oracle_location(repo, goal):
+    repo = Path(repo).resolve()
+    common = Path(repo_common_root(repo))
+    return _OracleLocation(repo, common, tuple(repo_worktree_paths(repo)), _oracle_path(repo, goal, common=common))
+
+
+def _relative_path(name):
+    if not isinstance(name, str) or "\\" in name or ":" in name:
+        raise ValueError(f"expected a portable repo-relative file path: {name!r}")
+    _validate_repo_relative_pattern(name, label="oracle path")
+    path = PurePosixPath(name)
+    if path.as_posix() != name or not path.parts or path.parts[0] == ".git":
+        raise ValueError(f"expected a portable repo-relative file path: {name!r}")
     return path
 
 
 def _path(repo, name):
-    if not isinstance(name, str) or "\\" in name or ":" in name:
-        raise ValueError(f"expected a portable repo-relative file path: {name!r}")
-    _validate_repo_relative_pattern(name, label="oracle path")
-    path = repo / name
-    if (
-        path.relative_to(repo).as_posix() != name
-        or path.resolve() != path
-        or path.relative_to(repo).parts[0] == ".git"
-        or not path.is_file()
-    ):
+    path = repo / _relative_path(name)
+    if path.resolve() != path or not path.is_file():
         raise ValueError(f"oracle path must name a regular repo file without symlinks: {name!r}")
     return path
 
@@ -216,6 +313,53 @@ def _argv(value):
     return value
 
 
+def _argv_values(argv):
+    for token in argv:
+        yield token
+        option, equals, value = token.partition("=")
+        short = ("-C", "-I", "-f")
+        if equals and (option in short or option.startswith("--") and "/" not in option and "\\" not in option):
+            yield value
+        elif len(token) > 2 and token[:2] in short:
+            yield token[2:]
+
+
+def _checkout_paths(repo, value):
+    path = repo / value
+    yield path
+    if os.name == "nt" and path.drive.startswith(("\\\\?\\", "\\\\.\\")):
+        conventional = str(path)[4:]
+        if conventional[:4].upper() == "UNC\\":
+            conventional = "\\\\" + conventional[4:]
+        if PureWindowsPath(conventional).is_absolute():
+            yield Path(conventional)
+    # A foreign slash spelling can still name a local path; retain native case rules.
+    elif os.name != "nt" and "\\" in value:
+        windows = PureWindowsPath(value)
+        if not windows.drive:
+            yield repo / windows.as_posix()
+
+
+def _lexical_path(path):
+    absolute = Path(os.path.abspath(path))
+    return Path("/", *absolute.parts[1:]) if absolute.anchor == "//" else absolute
+
+
+def _check_command(repo, argv, worktrees):
+    # A linked worktree can live inside another checkout; the deepest root owns its files.
+    roots = sorted(set(worktrees) | {repo}, key=lambda root: len(root.parts), reverse=True)
+    if len(roots) < 2:
+        return
+    for value in _argv_values(argv):
+        if not value:
+            continue
+        for path in _checkout_paths(repo, value):
+            for candidate in (_lexical_path(path), path.resolve()):
+                owner = next((root for root in roots if candidate.is_relative_to(root)), None)
+                if owner is not None and owner != repo:
+                    raise ValueError(f"oracle command references another worktree: {value!r} ({owner})")
+
+
 def _scope(patterns):
     if not isinstance(patterns, (list, tuple)) or not all(isinstance(p, str) for p in patterns):
         raise ValueError("scope must be a list of repo-relative globs")
@@ -226,9 +370,22 @@ def _scope(patterns):
     return tuple(sorted(set(patterns)))
 
 
-def _other_checkout(name, repo):
+def _other_repository(name, common, checkouts, known):
     state, _ = run_state_for(name)
-    return isinstance(state.get("cwd"), str) and Path(state["cwd"]).resolve() != repo
+    cwd = state.get("cwd")
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    cwd = Path(cwd).expanduser()
+    if _lexical_path(cwd) in checkouts:
+        return False
+    path = cwd.resolve()
+    if path not in known:
+        known[path] = path not in checkouts and Path(repo_common_root(path)) != common
+    return known[path]
+
+
+def _repo_names(common, checkouts):
+    return frozenset((common.name, *(path.name for path in checkouts)))
 
 
 @dataclass(frozen=True)
@@ -243,37 +400,71 @@ class Oracle:
     commands: tuple[tuple, ...]
     scope: tuple[str, ...]
     out_of_scope: tuple[str, ...]
+    common: Path
+    origin: Path
+    checkouts: tuple[Path, ...]
 
     @property
     def attempts(self):
         path = self.path.with_suffix(".runs")
-        if path.is_symlink() or path.resolve().is_relative_to(self.repo):
-            raise ValueError(f"attempt state must be outside the worktree and not a symlink: {path}")
+        roots = (self.common, *self.checkouts)
+        _safe_state_parent(path.parent, roots)
+        _safe_state(path, roots, directory=True)
         return path
 
 
 def stage_oracle(repo, goal, goal_file, *, required):
-    repo = Path(repo)
     if required or goal_requires_oracle(goal_file):
         return load_oracle(repo, goal)
     try:
-        path = _oracle_path(repo, goal, require_safe=False)
+        goal = _segment(goal)
     except ValueError:
         return None
-    attempts = path.with_suffix(".runs")
-    if path.exists() or path.is_symlink() or attempts.exists() or attempts.is_symlink():
-        return load_oracle(repo, goal)
-    return None
+    location = _oracle_location(repo, goal)
+    found = location.find()
+    return _load_oracle(location, goal, found) if found is not None else None
 
 
 def load_oracle(repo, goal):
-    path = _oracle_path(repo, goal)
-    if not path.exists():
-        raise ValueError(f"oracle freeze required before authoring: run oracle-freeze for {goal} ({path})")
+    location = _oracle_location(repo, _segment(goal))
+    return _load_oracle(location, goal, location.find())
+
+
+def _absolute_root(value):
+    if isinstance(value, str) and "\0" not in value:
+        path = Path(value)
+        if path.is_absolute() and path == Path(os.path.abspath(path)):
+            return path
+    return None
+
+
+def _migration_record(oracle):
+    return {
+        "oracle_sha256": oracle.digest,
+        "migrated_from_repo": str(oracle.origin),
+        "repo_common_root": str(oracle.common),
+    }
+
+
+def _read_oracle(location, goal, found):
+    if found is None:
+        raise ValueError(f"oracle freeze required before authoring: run oracle-freeze for {goal} ({location.path})")
+    path, keyed_root = found
+    if not path.is_file():
+        raise ValueError(f"oracle state exists without a frozen payload: {path}")
     raw = path.read_bytes()
     data = _read_object(path, raw=raw)
-    if data.get("schema") != ORACLE_SCHEMA or data.get("repo") != str(repo) or data.get("goal") != goal:
+    origin = _absolute_root(data.get("repo"))
+    legacy = path != location.path
+    has_common = "repo_common_root" in data
+    if (
+        data.get("schema") != ORACLE_SCHEMA or data.get("goal") != goal or origin is None
+        or legacy and (origin != keyed_root or origin not in location.worktrees or has_common)
+        or has_common and _absolute_root(data["repo_common_root"]) != location.common
+    ):
         raise ValueError(f"oracle identity mismatch: {path}")
+    if legacy and (not origin.is_dir() or Path(repo_common_root(origin)) != location.common):
+        raise ValueError(f"legacy oracle source is not in the same repository: {origin}")
     targets, invariants = data.get("targets"), data.get("invariants")
     if not targets or not all(
         isinstance(paths, dict) and all(
@@ -281,6 +472,8 @@ def load_oracle(repo, goal):
         ) for paths in (targets, invariants)
     ):
         raise ValueError(f"invalid oracle path hashes: {path}")
+    for name in targets.keys() | invariants.keys():
+        _relative_path(name)
     base = data.get("frozen_head")
     if not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
         raise ValueError(f"invalid frozen head: {path}")
@@ -289,20 +482,93 @@ def load_oracle(repo, goal):
     commands = (("oracle", tuple(_argv(data.get("verifier")))),) + tuple(
         ("invariant", tuple(_argv(argv))) for argv in data["invariant_commands"]
     )
-    return Oracle(
-        repo, goal, path, _sha(raw), base, targets, invariants, commands,
+    checkouts = tuple(sorted({*location.worktrees, origin}))
+    oracle = Oracle(
+        location.repo, goal, location.path, _sha(raw), base, targets, invariants, commands,
         _scope(data.get("scope")), _scope(data.get("out_of_scope")),
+        location.common, origin, checkouts,
     )
+    sidecar = path.with_suffix(".migration")
+    if sidecar.is_file():
+        try:
+            proof = _read_object(sidecar)
+        except ValueError as error:
+            raise ValueError(f"invalid oracle migration sidecar: {error}") from error
+        if has_common or origin == location.common or proof != _migration_record(oracle):
+            raise ValueError(f"invalid oracle migration sidecar: {sidecar}")
+    elif not legacy and not has_common and origin != location.common:
+        raise ValueError(f"oracle migration sidecar required: {sidecar}")
+    for _, argv in commands:
+        _check_command(oracle.repo, argv, checkouts)
+    return oracle
+
+
+def _move_absent(source, destination):
+    if _stat(destination) is not None:
+        raise ValueError(f"oracle migration will not overwrite state: {destination}")
+    os.replace(source, destination)
+
+
+def _migrate_oracle(source, oracle):
+    raw, attempts, _ = _oracle_payloads(source)
+    target, target_attempts, sidecar = _oracle_payloads(oracle.path)
+    moved = []
+    writing_sidecar = False
+    record = _migration_record(oracle)
+    try:
+        for old, new in ((raw, target), (attempts, target_attempts)):
+            if old == raw or _stat(old) is not None:
+                _move_absent(old, new)
+                moved.append((old, new))
+        writing_sidecar = True
+        _write_record(sidecar, record, immutable=True)
+    except (OSError, ValueError) as error:
+        rollback_errors = []
+        if writing_sidecar:
+            try:
+                entry = _stat(sidecar)
+                if entry is not None and stat.S_ISREG(entry.st_mode) and sidecar.read_bytes() == _json_bytes(record):
+                    sidecar.unlink()
+            except OSError as exc:
+                rollback_errors.append(exc)
+        for old, new in reversed(moved):
+            try:
+                _move_absent(new, old)
+            except (OSError, ValueError) as exc:
+                rollback_errors.append(exc)
+        if rollback_errors:
+            detail = "; ".join(map(str, rollback_errors))
+            raise ValueError(f"oracle migration rollback failed: {detail}") from error
+        raise
+
+
+def _load_oracle(location, goal, found):
+    if found is None or found[0] == location.path:
+        return _read_oracle(location, goal, found)
+    with location.transaction():
+        found = location.find(locked=True)
+        oracle = _read_oracle(location, goal, found)
+        source, _ = found
+        if source != oracle.path:
+            _migrate_oracle(source, oracle)
+        return oracle
 
 
 def freeze_oracle(repo, goal, verifier, targets, *, manifest=None, scope=(), out_of_scope=()):
-    path = _oracle_path(repo, goal)
-    if active_runs(str(repo)):
+    location = _oracle_location(repo, _segment(goal))
+    repo, path = location.repo, location.path
+    if any(active_runs(str(worktree)) for worktree in location.worktrees):
         raise ValueError(f"cannot freeze an oracle while a writer is active in {repo}")
-    if any(
-        stage == "implement" and (name := dispatch_run_name(note)) and not _other_checkout(name, repo)
-        for stage, note in ledger_rows(state_file(), normalize_repo(str(repo)), goal, exact=True)
-    ) and not path.is_file():
+    found = location.find()
+    existing = _load_oracle(location, goal, found) if found is not None else None
+    known = {}
+    if existing is None and any(
+        stage == "implement" and (name := dispatch_run_name(note))
+        and not _other_repository(name, location.common, location.worktrees, known)
+        for stage, note in ledger_rows(
+            state_file(), location.common.name, goal, repos=_repo_names(location.common, location.worktrees),
+        )
+    ):
         raise ValueError(f"cannot freeze oracle after implementation was dispatched for {goal}")
     if not targets:
         raise ValueError("at least one frozen verifier target is required")
@@ -328,6 +594,7 @@ def freeze_oracle(repo, goal, verifier, targets, *, manifest=None, scope=(), out
     data = {
         "schema": ORACLE_SCHEMA,
         "repo": str(repo),
+        "repo_common_root": str(location.common),
         "goal": goal,
         "frozen_head": head,
         "verifier": _argv(verifier),
@@ -337,8 +604,26 @@ def freeze_oracle(repo, goal, verifier, targets, *, manifest=None, scope=(), out
         "scope": _scope(scope),
         "out_of_scope": _scope(out_of_scope),
     }
-    _write_record(path, data, immutable=True)
-    return {"status": "FROZEN", "path": str(path), "head_sha": head, "oracle_sha256": _sha(_json_bytes(data))}
+    frozen_commands = (("oracle", tuple(data["verifier"])),) + tuple(
+        ("invariant", tuple(argv)) for argv in data["invariant_commands"]
+    )
+    if existing is not None:
+        if (
+            existing.origin != repo or existing.base != head or existing.commands != frozen_commands
+            or existing.targets != target_hashes or existing.invariants != invariant_hashes
+            or existing.scope != data["scope"] or existing.out_of_scope != data["out_of_scope"]
+        ):
+            raise ValueError(f"immutable record already exists: {path}")
+        digest = existing.digest
+    else:
+        for _, argv in frozen_commands:
+            _check_command(repo, argv, location.worktrees)
+        with location.transaction():
+            if location.find(locked=True) is not None:
+                raise ValueError(f"oracle state changed during freeze: {path}")
+            _write_record(path, data, immutable=True)
+        digest = _sha(_json_bytes(data))
+    return {"status": "FROZEN", "path": str(path), "head_sha": head, "oracle_sha256": digest}
 
 
 def _drift(oracle):
@@ -620,7 +905,9 @@ def verify_tree(oracle, head, dirty, candidate):
     commands = []
     drift = _drift(oracle)
     if not drift:
+        checkouts = (*oracle.checkouts, *repo_worktree_paths(oracle.repo))
         for kind, argv in oracle.commands:
+            _check_command(oracle.repo, argv, checkouts)
             try:
                 proc = gdd_process.run(argv, cwd=oracle.repo, capture_output=True, timeout=TIMEOUT)
                 exit_code = proc.returncode
@@ -797,13 +1084,23 @@ def _observed_failures(result, evidence, verification, *, terminal_ok):
 
 def _dispatch_attempts(oracle, repo_name):
     attempts = []
-    for recorded_stage, note in ledger_rows(state_file(), repo_name, oracle.goal, exact=True):
+    seen = set()
+    known = {}
+    directory = oracle.attempts
+    for recorded_stage, note in ledger_rows(
+        state_file(), repo_name, oracle.goal, repos=_repo_names(oracle.common, oracle.checkouts),
+    ):
         name = dispatch_run_name(note)
-        if not name:
+        if not name or name in seen:
             continue
-        path = _attempt_path(oracle, name)
+        seen.add(name)
+        path = directory / f"run-{_segment(name)}.json"
+        if path.is_symlink():
+            raise ValueError(f"oracle dispatch state must not be a symlink: {path}")
         if not path.is_file():
-            if recorded_stage in AUTHORING_STAGES and not _other_checkout(name, oracle.repo):
+            if recorded_stage in AUTHORING_STAGES and not _other_repository(
+                name, oracle.common, oracle.checkouts, known,
+            ):
                 raise ValueError(f"missing oracle dispatch state for {name}")
             continue
         record = _read_object(path)
