@@ -175,10 +175,10 @@ def _run_gates(repo, gates, report):
         start = time.monotonic()
         argv = None
         try:
-            argv = shlex.split(command, posix=True)
-            if not argv or not argv[0].strip():
+            argv = shlex.split(command, posix=True) or None
+            if not argv or not argv[0].strip() or any("\0" in token for token in argv):
                 argv = None
-                raise ValueError("empty command")
+                raise ValueError("invalid command")
             name = os.path.expanduser(argv[0])
             binary = (
                 os.path.join(repo, name)
@@ -453,7 +453,7 @@ def execute_commit(args):
                 "commit",
                 base,
                 oid,
-                gates,
+                gates.replace("\0", r"\0"),  # The ledger receives this as a CLI argument.
                 note=note,
             )
         except (LedgerError, OSError, skill_config.ConfigError) as exc:

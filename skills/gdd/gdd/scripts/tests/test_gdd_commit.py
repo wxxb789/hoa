@@ -209,6 +209,13 @@ class CommitTests(unittest.TestCase):
             with self.subTest(command=command):
                 malformed = self.commit("--gate", command, code=4, error="GATE_FAILED")
                 self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in malformed["gates"]], [(None, 2)])
+        command = self.python_gate("a\0b")
+        # JSON carries the NUL without passing it as a subprocess argument.
+        self.env["GDD_GATES"] = json.dumps([command])
+        with self.subTest(command=command):
+            malformed = self.commit(code=4, error="GATE_FAILED")
+            self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in malformed["gates"]], [(None, 2)])
+        del self.env["GDD_GATES"]
         self.assertNotEqual(self.remote_topic().returncode, 0)
         config = Path(self.env["XDG_CONFIG_HOME"]) / "hoa" / "skills.toml"
         config.parent.mkdir(parents=True)
