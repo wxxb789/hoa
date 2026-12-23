@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except (
+        KeyboardInterrupt,
         OSError,
         ValueError,
         TypeError,
@@ -57,6 +58,12 @@ def main(argv: list[str] | None = None) -> int:
         label = " ".join(
             part for part in (args.group, getattr(args, "command", None)) if part
         )
+        if args.group == "personal":
+            rc = personal.emit_write_failure(args, label, exc)
+            if rc is not None:
+                return rc
+        if isinstance(exc, KeyboardInterrupt):
+            raise
         detail = (
             "invalid input or endpoint failure; no holdout diagnostics disclosed"
             if getattr(args, "mode", None) == "holdout"

@@ -18,6 +18,7 @@ from .graph import (
     prompt_matches_terms,
 )
 from .rules import EMPTY_PREFERENCES, bounded_line, validate_lines
+from .mutation import PersonalWrite, plan_skill_change, run_personal_write
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
@@ -25,7 +26,6 @@ from .skillfile import (
     Block,
     PersonalError,
     append_to_section,
-    commit_skill_change,
     detect_newline,
     entry_path,
     find_section,
@@ -35,7 +35,6 @@ from .skillfile import (
     read_text_file,
     replace_section_body,
     sha256_text,
-    skill_writer_lock,
     snapshot_id_for,
     split_frontmatter,
     validate_slug,
@@ -652,6 +651,7 @@ def _plan_proposal(
         "skill_md": skill_md,
         "manifest": manifest,
         "old_text": old_text,
+        "old_bytes": old_raw.encode("utf-8"),
         "new_text": new_text,
         "newline": newline,
         "relative_path": relative,
@@ -685,14 +685,15 @@ def apply_proposal(
     adopt_user_blocks: bool = False,
 ) -> dict[str, Any]:
     record = validate_proposal_record(record)
-    with skill_writer_lock(dest):
-        return _apply_proposal(record, dest, name, adopt_user_blocks)
+    return run_personal_write(
+        dest, "proposal", lambda operation: _apply_proposal(operation, record, name, adopt_user_blocks),
+    )
 
 
 def _apply_proposal(
-    record: dict[str, Any], dest: Path, name: str | None, adopt_user_blocks: bool
+    operation: PersonalWrite, record: dict[str, Any], name: str | None, adopt_user_blocks: bool
 ) -> dict[str, Any]:
-    plan, placement = _plan_proposal(record, dest, name, adopt_user_blocks)
+    plan, placement = _plan_proposal(record, operation.root, name, adopt_user_blocks)
     skill_dir: Path = plan["skill_dir"]
     manifest: dict[str, Any] = plan["manifest"]
     record = plan["proposal"]
@@ -772,13 +773,14 @@ def _apply_proposal(
     )
     if plan["block_changes"]:
         updated_manifest["blocks"] = {**manifest["blocks"], **plan["block_changes"]}
-    result["snapshot"] = commit_skill_change(
-        skill_dir,
+    result["snapshot"] = plan_skill_change(
+        operation, skill_dir,
         manifest,
         updated_manifest,
         f"proposal:{proposal_id}",
         skill_text=plan["new_text"],
         newline=plan["newline"],
+        expected_skill_bytes=plan["old_bytes"],
     )
     result["recurrence"] = entry
     return result

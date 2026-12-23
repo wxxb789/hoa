@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
+from ..io import format_exception_with_notes
 from . import HOSTS
 
 
@@ -14,6 +16,25 @@ def _emit(payload: dict, args: argparse.Namespace, human: str) -> None:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(human)
+        _emit_cleanup_warnings(payload)
+
+
+def _emit_cleanup_warnings(payload: dict) -> None:
+    if warnings := payload.get("cleanup_warnings"):
+        print(payload["status"], file=sys.stderr)
+        for warning in warnings:
+            print(f"  {warning}", file=sys.stderr)
+
+
+def emit_write_failure(args: argparse.Namespace, label: str, error: BaseException) -> int | None:
+    status = getattr(error, "personal_write_status", None)
+    if status is None:
+        return None
+    if args.json:
+        print(json.dumps({"ok": False, "error": str(error), **status.fields()}, indent=2, ensure_ascii=False))
+    else:
+        print(f"hoa {label}: {status.status}: {format_exception_with_notes(error)}", file=sys.stderr)
+    return 130 if isinstance(error, KeyboardInterrupt) else 2
 
 
 def _flatten(values: list[str]) -> list[str]:
@@ -84,6 +105,7 @@ def _run_discover(args: argparse.Namespace) -> int:
                 print(f"  {host}: {', '.join(info['visible']) or '(none)'}")
         if result["enabled"]:
             print(f"enabled: {', '.join(result['enabled'])}")
+        _emit_cleanup_warnings(result)
     return 0
 
 
@@ -104,7 +126,7 @@ def _run_update(args: argparse.Namespace) -> int:
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
     if not result.get("changed"):
-        print(f"unchanged {args.name}")
+        _emit(result, args, f"unchanged {args.name}")
         return 0
     if result.get("diff"):
         print(result["diff"], end="")
@@ -113,6 +135,7 @@ def _run_update(args: argparse.Namespace) -> int:
         print(f"applied update to {args.name} (snapshot {snapshot})")
     else:
         print(f"preview for {args.name}; re-run with --apply to write")
+    _emit_cleanup_warnings(result)
     return 0
 
 
@@ -238,6 +261,8 @@ def _run_apply(args: argparse.Namespace) -> int:
             f"applied proposal {result['proposal_id']} to {result['target_skill']} "
             f"(snapshot {result['snapshot']['id']})"
         )
+    if not args.json:
+        _emit_cleanup_warnings(result)
     return 0
 
 

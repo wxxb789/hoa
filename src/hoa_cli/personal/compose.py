@@ -6,21 +6,12 @@ import copy
 import difflib
 import os
 import shutil
-import tempfile
-from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import yaml
 
-from ..io import (
-    format_exception_with_notes,
-    is_benign_cleanup_absence,
-    path_entry_exists,
-    remove_tree_readonly_safe,
-    rename_with_retry,
-)
 from .compose_render import (
     CONDITION_RE,
     _block_map,
@@ -49,6 +40,7 @@ from .graph import (
     trigger_terms,
     visible_footprint,
 )
+from .mutation import PersonalWrite, plan_skill_change, plan_snapshot_rollback, run_personal_write
 from .rules import composition_lines
 from .skillfile import (
     DEFAULT_CAPABILITIES,
@@ -57,7 +49,6 @@ from .skillfile import (
     PersonalError,
     adapt_newlines,
     apply_block_updates,
-    commit_skill_change,
     detect_newline,
     entry_path,
     insert_block_in_section,
@@ -71,11 +62,9 @@ from .skillfile import (
     read_openai_policy,
     read_text_file,
     render_block,
-    rollback_snapshot,
     save_manifest,
     section_body,
     sha256_text,
-    skill_writer_lock,
     split_frontmatter,
     validate_pycache_dir,
     validate_slug,
@@ -294,143 +283,6 @@ def _stage_packages(
     return staged
 
 
-def _staging_parent(dest: Path) -> Path:
-    parent = dest
-    while not parent.exists():
-        parent = parent.parent
-    return parent
-
-
-def _promote_packages(
-    dest: Path,
-    staged: dict[Path, Path],
-    staging: Path,
-    *,
-    expected_digests: dict[Path, str | None] | None = None,
-    recovery_state: dict[str, bool] | None = None,
-) -> list[str]:
-    if not staged:
-        return []
-    backup = staging / ".previous"
-    backup.mkdir()
-    quarantine = staging / ".quarantine"
-    payload_digests = {
-        target: package_digest(payload, ignore_pycache=True)
-        for target, payload in staged.items()
-    }
-    created_parents: list[Path] = []
-    parent = dest
-    while not parent.exists():
-        created_parents.append(parent)
-        parent = parent.parent
-    try:
-        for directory in reversed(created_parents):
-            directory.mkdir()
-        for target, payload in staged.items():
-            expected = (
-                None if expected_digests is None else expected_digests.get(target)
-            )
-            if expected_digests is not None and expected is not None:
-                backup_path = backup / target.name
-                try:
-                    rename_with_retry(target, backup_path)
-                except FileNotFoundError as err:
-                    raise PersonalError(
-                        f"{target}: destination disappeared concurrently before promotion"
-                    ) from err
-                if package_digest(backup_path, ignore_pycache=True) != expected:
-                    raise PersonalError(
-                        f"{target}: destination changed concurrently before promotion"
-                    )
-            elif expected_digests is not None:
-                if path_entry_exists(target):
-                    raise PersonalError(
-                        f"{target}: destination appeared concurrently before promotion"
-                    )
-            elif path_entry_exists(target):
-                rename_with_retry(target, backup / target.name)
-            rename_with_retry(payload, target)
-    except BaseException as exc:
-        restore_errors: list[str] = []
-        for target, payload in reversed(list(staged.items())):
-            try:
-                if path_entry_exists(target) and not path_entry_exists(payload):
-                    quarantine.mkdir(exist_ok=True)
-                    reverted = quarantine / target.name
-                    rename_with_retry(target, reverted)
-                    if (
-                        package_digest(reverted, ignore_pycache=True)
-                        != payload_digests[target]
-                    ):
-                        restore_errors.append(
-                            f"revert {target.name}: modified concurrently during promotion; preserved at {reverted}"
-                        )
-                    else:
-                        rename_with_retry(reverted, payload)
-            except BaseException as err:
-                restore_errors.append(f"revert {target.name}: {err}")
-            backup_path = backup / target.name
-            try:
-                if not path_entry_exists(backup_path):
-                    continue
-                if path_entry_exists(target):
-                    restore_errors.append(
-                        f"restore {target.name}: target path already exists"
-                    )
-                    continue
-                rename_with_retry(backup_path, target)
-            except BaseException as err:
-                restore_errors.append(f"restore {target.name}: {err}")
-        for directory in created_parents:
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
-            except BaseException as err:
-                exc.add_note(
-                    f"promotion recovery interrupted while removing empty parent directory "
-                    f"{directory}: {err}"
-                )
-        if restore_errors:
-            if recovery_state is not None:
-                recovery_state["incomplete"] = True
-            exc.add_note(
-                f"promotion recovery incomplete; preserved staging at {staging} "
-                f"({'; '.join(restore_errors)})"
-            )
-        raise
-    if recovery_state is not None:
-        recovery_state["committed"] = True
-    cleanup_warnings: list[str] = []
-    if expected_digests is not None:
-        try:
-            for target in staged:
-                expected = expected_digests.get(target)
-                if expected is None:
-                    continue
-                backup_path = backup / target.name
-                try:
-                    if (
-                        path_entry_exists(backup_path)
-                        and package_digest(backup_path, ignore_pycache=True) != expected
-                    ):
-                        cleanup_warnings.append(
-                            f"{backup_path}: modified after promotion backup; preserved staging at {staging}"
-                        )
-                except (PersonalError, OSError) as err:
-                    cleanup_warnings.append(
-                        f"{backup_path}: unable to verify promotion backup before cleanup ({err}); "
-                        f"preserved staging at {staging}"
-                    )
-        except BaseException as exc:
-            exc.add_note(
-                f"promotion committed to {dest}, but post-promotion backup verification was "
-                f"interrupted; preserved staging at {staging}"
-            )
-            raise
-    return cleanup_warnings
-
-
 def _skill_config(manifest: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
     capabilities = manifest.get("base_refs", [])
     triggers = manifest.get("triggers", [])
@@ -492,9 +344,9 @@ def init_skill(
             f"name collision: skill name {name!r} collides with capability {name!r}"
         )
     _disjoint_target(skill_dir, source_root)
-    with skill_writer_lock(dest, create=True):
-        return _init_skill(
-            dest,
+    return run_personal_write(
+        dest, "init", lambda operation: _init_skill(
+            operation, dest,
             name,
             selected,
             source_root,
@@ -502,10 +354,12 @@ def init_skill(
             closure,
             trigger_list,
             preference_list,
-        )
+        ), create=True,
+    )
 
 
 def _init_skill(
+    operation: PersonalWrite,
     dest: Path,
     name: str,
     selected: list[str],
@@ -514,7 +368,7 @@ def _init_skill(
     closure: list[str],
     trigger_list: list[str],
     preference_list: list[str],
-) -> dict[str, Any]:
+) -> dict[str, Any] | Callable[[], dict[str, Any]]:
     skill_dir = entry_path(dest, name)
     if skill_dir.exists():
         if manifest_path(skill_dir).is_file():
@@ -557,106 +411,56 @@ def _init_skill(
         raise PersonalError(
             f"name collision: {skill_dir} already exists without a personal skill manifest"
         )
-    staging = Path(tempfile.mkdtemp(prefix=".hoa-init-", dir=_staging_parent(dest)))
-    recovery_state = {"incomplete": False}
-    cleanup_warnings: list[str] = []
-    try:
-        expected_digests: dict[Path, str | None] = {}
-        staged = _stage_packages(
-            catalog,
-            source_root,
-            dest,
-            closure,
-            staging,
-            expected_digests=expected_digests,
-        )
-        blocks = _render_blocks(
-            name,
-            selected,
-            dest=dest,
-            triggers=trigger_list,
-            preferences=preference_list,
-            extra_paths={target.name: path for target, path in staged.items()},
-        )
-        skill_text = _render_skill_text(
-            name=name,
-            capabilities=selected,
-            triggers=trigger_list,
-            blocks=blocks,
-        )
-        description = _render_description(name, selected, trigger_list)
-        payload = staging / name
-        write_text_file(payload / "SKILL.md", skill_text)
-        write_text_file(
-            payload / "agents" / "openai.yaml", _render_sidecar(name, description)
-        )
-        manifest = new_manifest(
-            name=name,
-            base_refs=selected,
-            triggers=trigger_list,
-            preferences=preference_list,
-            blocks=_block_map(blocks),
-        )
-        staged[skill_dir] = payload
-        expected_digests[skill_dir] = None
-        findings = check_skills_root(dest, staged=staged, personal={name})
-        if findings:
-            raise PersonalError("init validation failed: " + "; ".join(findings))
-        save_manifest(payload, manifest)
-        cleanup_warnings = _promote_packages(
-            dest,
-            staged,
-            staging,
-            expected_digests=expected_digests,
-            recovery_state=recovery_state,
-        )
-    except BaseException as exc:
-        if recovery_state.get("committed") or recovery_state["incomplete"]:
-            safe_to_cleanup = False
-        else:
-            try:
-                backup = staging / ".previous"
-                quarantine = staging / ".quarantine"
-                backup_nonempty = path_entry_exists(backup) and any(backup.iterdir())
-                quarantine_nonempty = path_entry_exists(quarantine) and any(
-                    quarantine.iterdir()
-                )
-                safe_to_cleanup = not (backup_nonempty or quarantine_nonempty)
-            except BaseException as err:
-                safe_to_cleanup = False
-                exc.add_note(
-                    f"operation aborted, unable to inspect temporary staging "
-                    f"at {staging} before cleanup: {err}; preserved staging"
-                )
-        if safe_to_cleanup:
-            try:
-                remove_tree_readonly_safe(staging)
-            except BaseException as err:
-                if not is_benign_cleanup_absence(err):
-                    exc.add_note(
-                        f"operation aborted cleanly, but failed to remove temporary staging "
-                        f"at {staging}: {format_exception_with_notes(err)}"
-                    )
-        raise
-    if not cleanup_warnings:
-        try:
-            remove_tree_readonly_safe(staging)
-        except OSError as err:
-            if not is_benign_cleanup_absence(err):
-                cleanup_warnings.append(
-                    f"{staging}: {format_exception_with_notes(err)}"
-                )
-        except BaseException as exc:
-            exc.add_note(
-                f"promotion committed to {dest}, but post-promotion staging cleanup "
-                f"at {staging} was interrupted"
-            )
-            raise
-    report = _report(name, dest, created=True)
-    report["source"] = str(source_root)
-    report["capabilities_closure"] = closure
-    if cleanup_warnings:
-        report["cleanup_warnings"] = cleanup_warnings
+    staging = operation.staging
+    expected_digests: dict[Path, str | None] = {}
+    staged = _stage_packages(
+        catalog,
+        source_root,
+        dest,
+        closure,
+        staging,
+        expected_digests=expected_digests,
+    )
+    blocks = _render_blocks(
+        name,
+        selected,
+        dest=dest,
+        triggers=trigger_list,
+        preferences=preference_list,
+        extra_paths={target.name: path for target, path in staged.items()},
+    )
+    skill_text = _render_skill_text(
+        name=name,
+        capabilities=selected,
+        triggers=trigger_list,
+        blocks=blocks,
+    )
+    description = _render_description(name, selected, trigger_list)
+    payload = staging / name
+    write_text_file(payload / "SKILL.md", skill_text)
+    write_text_file(
+        payload / "agents" / "openai.yaml", _render_sidecar(name, description)
+    )
+    manifest = new_manifest(
+        name=name,
+        base_refs=selected,
+        triggers=trigger_list,
+        preferences=preference_list,
+        blocks=_block_map(blocks),
+    )
+    staged[skill_dir] = payload
+    expected_digests[skill_dir] = None
+    findings = check_skills_root(dest, staged=staged, personal={name})
+    if findings:
+        raise PersonalError("init validation failed: " + "; ".join(findings))
+    save_manifest(payload, manifest)
+    operation.publish(staged, expected_digests)
+
+    def report() -> dict[str, Any]:
+        result = _report(name, dest, created=True)
+        result.update(source=str(source_root), capabilities_closure=closure)
+        return result
+
     return report
 
 
@@ -695,13 +499,15 @@ def update_skill(
     if apply and preview:
         raise PersonalError("pass either --preview or --apply, not both")
     dest = Path(dest).absolute()
-    with skill_writer_lock(dest) if apply else nullcontext():
-        return _update_skill(
-            name, dest, apply, add_capabilities, remove_capabilities, adopt, source
-        )
+    return run_personal_write(
+        dest, "update", lambda operation: _update_skill(
+            operation, name, dest, apply, add_capabilities, remove_capabilities, adopt, source
+        ), write=apply,
+    )
 
 
 def _update_skill(
+    operation: PersonalWrite,
     name: str,
     dest: Path,
     apply: bool,
@@ -752,158 +558,151 @@ def _update_skill(
             )
     else:
         closure = []
-    stage_context = (
-        tempfile.TemporaryDirectory(prefix=".hoa-update-", dir=dest if apply else None)
-        if closure
-        else nullcontext()
+    staged = (
+        _stage_packages(catalog, source_root, dest, closure, operation.staging)
+        if closure else {}
     )
-    with stage_context as temporary:
-        staged = (
-            _stage_packages(catalog, source_root, dest, closure, Path(temporary))
-            if temporary is not None
-            else {}
-        )
-        skill_md = skill_dir / "SKILL.md"
-        old_raw = read_text_file(skill_md)
-        newline = detect_newline(old_raw)
-        old_text = normalize_newlines(old_raw)
-        blocks = parse_blocks(old_text, skill_md)
-        recorded_blocks = manifest["blocks"]
-        updates: dict[str, tuple[str, str]] = {}
-        for block_id in ("triggers", "preferences"):
-            if block_id in blocks:
-                block = blocks[block_id]
-                if block.owner != "user":
-                    raise PersonalError(
-                        f"{skill_md}: block {block_id!r} must be user-owned, "
-                        f"got {block.owner!r}"
-                    )
-                updates[block_id] = ("user", block.body)
-        extra_paths = {target.name: path for target, path in staged.items()}
-        capabilities_body = _render_capabilities_body(
-            capabilities, dest, extra_paths=extra_paths
-        )
-        if "capabilities" in blocks:
-            block = blocks["capabilities"]
-            if block.owner != "managed":
+    skill_md = skill_dir / "SKILL.md"
+    old_raw = read_text_file(skill_md)
+    newline = detect_newline(old_raw)
+    old_text = normalize_newlines(old_raw)
+    blocks = parse_blocks(old_text, skill_md)
+    recorded_blocks = manifest["blocks"]
+    updates: dict[str, tuple[str, str]] = {}
+    for block_id in ("triggers", "preferences"):
+        if block_id in blocks:
+            block = blocks[block_id]
+            if block.owner != "user":
                 raise PersonalError(
-                    f"{skill_md}: block 'capabilities' must be managed-owned, "
+                    f"{skill_md}: block {block_id!r} must be user-owned, "
                     f"got {block.owner!r}"
                 )
-            actual = sha256_text(block.body)
-            recorded_sha = recorded_blocks["capabilities"]["sha256"]
-            if actual != recorded_sha and not adopt:
-                raise PersonalError(
-                    f"{skill_md}: managed block 'capabilities' was edited since the last "
-                    f"update (expected sha256 {recorded_sha}, got {actual}); pass --adopt "
-                    "to overwrite it explicitly"
-                )
-            updates["capabilities"] = ("managed", capabilities_body)
-        new_text = (
-            apply_block_updates(old_text, updates, skill_md) if updates else old_text
-        )
-        if "capabilities" not in blocks:
-            new_text = insert_block_in_section(
-                new_text,
-                "Conditional Capabilities",
-                render_block("capabilities", "managed", capabilities_body),
-                skill_md,
+            updates[block_id] = ("user", block.body)
+    extra_paths = {target.name: path for target, path in staged.items()}
+    capabilities_body = _render_capabilities_body(
+        capabilities, dest, extra_paths=extra_paths
+    )
+    if "capabilities" in blocks:
+        block = blocks["capabilities"]
+        if block.owner != "managed":
+            raise PersonalError(
+                f"{skill_md}: block 'capabilities' must be managed-owned, "
+                f"got {block.owner!r}"
             )
-        if changed_config:
-            data, _, body = split_frontmatter(new_text, skill_md)
-            triggers = _trigger_entries(body)
-            data["description"] = _render_description(name, capabilities, triggers)
-            summary = _render_summary(name, capabilities)
-            data["metadata"]["summary"] = summary
-            data["metadata"]["summary_zh"] = summary
-            new_text = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n{body}"
-        findings = check_skills_root(
-            dest, overrides={skill_md: new_text}, staged=staged
-        )
-        if findings:
-            raise PersonalError("update validation failed: " + "; ".join(findings))
-        relative = f"{name}/SKILL.md"
-        diff_lines = list(
-            difflib.unified_diff(
-                old_text.splitlines(),
-                new_text.splitlines(),
-                fromfile=f"a/{relative}",
-                tofile=f"b/{relative}",
-                lineterm="",
+        actual = sha256_text(block.body)
+        recorded_sha = recorded_blocks["capabilities"]["sha256"]
+        if actual != recorded_sha and not adopt:
+            raise PersonalError(
+                f"{skill_md}: managed block 'capabilities' was edited since the last "
+                f"update (expected sha256 {recorded_sha}, got {actual}); pass --adopt "
+                "to overwrite it explicitly"
             )
+        updates["capabilities"] = ("managed", capabilities_body)
+    new_text = (
+        apply_block_updates(old_text, updates, skill_md) if updates else old_text
+    )
+    if "capabilities" not in blocks:
+        new_text = insert_block_in_section(
+            new_text,
+            "Conditional Capabilities",
+            render_block("capabilities", "managed", capabilities_body),
+            skill_md,
         )
-        diff_text = "\n".join(diff_lines) + ("\n" if diff_lines else "")
-        new_blocks = parse_blocks(new_text, skill_md)
-        new_block_map = recorded_blocks | {
-            block_id: {
-                "owner": block.owner,
-                "sha256": sha256_text(block.body),
-            }
-            for block_id, block in new_blocks.items()
-            if block_id in updates or block_id == "capabilities"
+    if changed_config:
+        data, _, body = split_frontmatter(new_text, skill_md)
+        triggers = _trigger_entries(body)
+        data["description"] = _render_description(name, capabilities, triggers)
+        summary = _render_summary(name, capabilities)
+        data["metadata"]["summary"] = summary
+        data["metadata"]["summary_zh"] = summary
+        new_text = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n{body}"
+    findings = check_skills_root(
+        dest, overrides={skill_md: new_text}, staged=staged
+    )
+    if findings:
+        raise PersonalError("update validation failed: " + "; ".join(findings))
+    relative = f"{name}/SKILL.md"
+    diff_lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"a/{relative}",
+            tofile=f"b/{relative}",
+            lineterm="",
+        )
+    )
+    diff_text = "\n".join(diff_lines) + ("\n" if diff_lines else "")
+    new_blocks = parse_blocks(new_text, skill_md)
+    new_block_map = recorded_blocks | {
+        block_id: {
+            "owner": block.owner,
+            "sha256": sha256_text(block.body),
         }
-        config_unchanged = (
-            not changed_config
-            and list(manifest.get("base_refs", [])) == capabilities
-            and new_block_map == recorded_blocks
-        )
-        changed = old_text != new_text or not config_unchanged
-        if not changed:
-            return {
-                "ok": True,
-                "name": name,
-                "changed": False,
-                "applied": False,
-                "diff": "",
-                "skills_dir": str(dest),
-            }
-        result: dict[str, Any] = {
+        for block_id, block in new_blocks.items()
+        if block_id in updates or block_id == "capabilities"
+    }
+    config_unchanged = (
+        not changed_config
+        and list(manifest.get("base_refs", [])) == capabilities
+        and new_block_map == recorded_blocks
+    )
+    changed = old_text != new_text or not config_unchanged
+    if not changed:
+        return {
             "ok": True,
             "name": name,
-            "changed": True,
-            "applied": bool(apply),
-            "diff": diff_text,
+            "changed": False,
+            "applied": False,
+            "diff": "",
             "skills_dir": str(dest),
         }
-        if not apply:
-            return result
-        updated_manifest = copy.deepcopy(manifest)
-        updated_manifest["base_refs"] = capabilities
-        updated_manifest["triggers"] = triggers
-        updated_manifest["blocks"] = new_block_map
-        result["snapshot"] = commit_skill_change(
-            skill_dir,
-            manifest,
-            updated_manifest,
-            "update",
-            skill_text=new_text,
-            newline=newline,
-            staged=staged,
-        )
+    result: dict[str, Any] = {
+        "ok": True,
+        "name": name,
+        "changed": True,
+        "applied": bool(apply),
+        "diff": diff_text,
+        "skills_dir": str(dest),
+    }
+    if not apply:
         return result
+    updated_manifest = copy.deepcopy(manifest)
+    updated_manifest["base_refs"] = capabilities
+    updated_manifest["triggers"] = triggers
+    updated_manifest["blocks"] = new_block_map
+    result["snapshot"] = plan_skill_change(
+        operation, skill_dir,
+        manifest,
+        updated_manifest,
+        "update",
+        skill_text=new_text,
+        newline=newline,
+        staged=staged,
+        expected_skill_bytes=old_raw.encode("utf-8"),
+    )
+    return result
 
 
 def rollback_skill(
     *, name: str, dest: Path, snapshot_id: str | None = None
 ) -> dict[str, Any]:
-    with skill_writer_lock(Path(dest)):
-        skill_dir = entry_path(Path(dest), name)
+    def plan(operation: PersonalWrite) -> dict[str, Any]:
+        skill_dir = entry_path(operation.root, name)
         if not skill_dir.is_dir():
             raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
         manifest = load_manifest(skill_dir)
-        outcome = rollback_snapshot(skill_dir, manifest, snapshot_id)
-    report: dict[str, Any] = {
-        "ok": True,
-        "name": name,
-        "skill_dir": str(skill_dir),
-        "restored": outcome["restored"],
-        "removed_siblings": outcome["removed_siblings"],
-        "snapshot_id": outcome["snapshot"]["id"],
-        "reason": outcome["snapshot"].get("reason", ""),
-    }
-    if outcome.get("cleanup_warnings"):
-        report["cleanup_warnings"] = outcome["cleanup_warnings"]
-    return report
+        outcome = plan_snapshot_rollback(operation, skill_dir, manifest, snapshot_id)
+        return {
+            "ok": True,
+            "name": name,
+            "skill_dir": str(skill_dir),
+            "restored": outcome["restored"],
+            "removed_siblings": outcome["removed_siblings"],
+            "snapshot_id": outcome["snapshot"]["id"],
+            "reason": outcome["snapshot"].get("reason", ""),
+        }
+
+    return run_personal_write(dest, "rollback", plan)
 
 
 def _visible_files(skill_dir: Path) -> dict[str, bytes]:
@@ -985,144 +784,81 @@ def discover_skills(
 
     source_footprint = visible_footprint(source_root)
     source_hosts = footprints(source_root, catalog_layout=True)
-    changed_paths: list[str] = []
-    enabled_closure: list[str] = []
     if dest is not None:
         dest = Path(dest).absolute()
-        cleanup_warnings: list[str] = []
-        if enable:
-            _disjoint_target(
-                dest, source_root, *(skill.path for skill in catalog.values())
-            )
-            for name in enable:
-                validate_slug(name, label="skill name")
-                if name in EXPLICIT_ONLY:
-                    raise PersonalError(
-                        f"{name}: reserved explicit-only workflow cannot be enabled"
-                    )
-                if name not in catalog:
-                    raise PersonalError(
-                        f"unknown skill {name!r}; available: {', '.join(sorted(catalog))}"
-                    )
-                length = len(catalog[name].description)
-                if length > VISIBLE_DESCRIPTION_MAX:
-                    raise PersonalError(
-                        f"{catalog[name].path / 'SKILL.md'}: description is {length} characters; "
-                        f"cap for a model-visible skill is {VISIBLE_DESCRIPTION_MAX}"
-                    )
-            enabled_closure = _closure_names(catalog, enable)
-            with skill_writer_lock(dest, create=True):
-                staging = Path(
-                    tempfile.mkdtemp(prefix=".hoa-discover-", dir=_staging_parent(dest))
-                )
-                recovery_state = {"incomplete": False}
-                try:
-                    expected_digests: dict[Path, str | None] = {}
-                    staged = _stage_packages(
-                        catalog,
-                        source_root,
-                        dest,
-                        enabled_closure,
-                        staging,
-                        enable=set(enable),
-                        expected_digests=expected_digests,
-                    )
-                    findings = check_skills_root(dest, staged=staged)
-                    if findings:
-                        raise PersonalError(
-                            "discover validation failed: " + "; ".join(findings)
-                        )
-                    changed_paths = list(
-                        dict.fromkeys(name for name in enable if dest / name in staged)
-                    )
-                    cleanup_warnings = _promote_packages(
-                        dest,
-                        staged,
-                        staging,
-                        expected_digests=expected_digests,
-                        recovery_state=recovery_state,
-                    )
-                except BaseException as exc:
-                    if recovery_state.get("committed") or recovery_state["incomplete"]:
-                        safe_to_cleanup = False
-                    else:
-                        try:
-                            backup = staging / ".previous"
-                            quarantine = staging / ".quarantine"
-                            backup_nonempty = path_entry_exists(backup) and any(
-                                backup.iterdir()
-                            )
-                            quarantine_nonempty = path_entry_exists(quarantine) and any(
-                                quarantine.iterdir()
-                            )
-                            safe_to_cleanup = not (
-                                backup_nonempty or quarantine_nonempty
-                            )
-                        except BaseException as err:
-                            safe_to_cleanup = False
-                            exc.add_note(
-                                f"operation aborted, unable to inspect temporary staging "
-                                f"at {staging} before cleanup: {err}; preserved staging"
-                            )
-                    if safe_to_cleanup:
-                        try:
-                            remove_tree_readonly_safe(staging)
-                        except BaseException as err:
-                            if not is_benign_cleanup_absence(err):
-                                exc.add_note(
-                                    f"operation aborted cleanly, but failed to remove temporary staging "
-                                    f"at {staging}: {format_exception_with_notes(err)}"
-                                )
-                    raise
-                if not cleanup_warnings:
-                    try:
-                        remove_tree_readonly_safe(staging)
-                    except OSError as err:
-                        if not is_benign_cleanup_absence(err):
-                            cleanup_warnings.append(
-                                f"{staging}: {format_exception_with_notes(err)}"
-                            )
-                    except BaseException as exc:
-                        exc.add_note(
-                            f"promotion committed to {dest}, but post-promotion staging cleanup "
-                            f"at {staging} was interrupted"
-                        )
-                        raise
-        elif not dest.is_dir():
-            raise PersonalError(f"{dest}: skills root does not exist")
-    else:
-        cleanup_warnings = []
+    enabled_closure = []
 
-    destination_report = (
-        {
-            "path": str(dest),
-            "skills": inspect_root(dest)["skills"],
-            "footprint": visible_footprint(dest),
-            "hosts": footprints(dest, catalog_layout=False),
-        }
-        if dest is not None
-        else None
-    )
-    report: dict[str, Any] = {
-        "ok": True,
-        "source": str(source_root),
-        "available": [
+    def report(changed_paths: list[str]) -> dict[str, Any]:
+        destination_report = (
             {
-                "name": skill.name,
-                "category": skill.category,
-                "hidden": skill.hidden,
+                "path": str(dest),
+                "skills": inspect_root(dest)["skills"],
+                "footprint": visible_footprint(dest),
+                "hosts": footprints(dest, catalog_layout=False),
             }
-            for skill in sorted(catalog.values(), key=lambda item: item.name)
-        ],
-        "enabled": list(enabled_closure) if enable else [],
-        "changed": changed_paths,
-        "dest": destination_report,
-        "source_footprint": source_footprint,
-        "source_hosts": source_hosts,
-    }
-    if cleanup_warnings:
-        report["cleanup_warnings"] = cleanup_warnings
-    return report
+            if dest is not None
+            else None
+        )
+        report: dict[str, Any] = {
+            "ok": True,
+            "source": str(source_root),
+            "available": [
+                {
+                    "name": skill.name,
+                    "category": skill.category,
+                    "hidden": skill.hidden,
+                }
+                for skill in sorted(catalog.values(), key=lambda item: item.name)
+            ],
+            "enabled": list(enabled_closure) if enable else [],
+            "changed": changed_paths,
+            "dest": destination_report,
+            "source_footprint": source_footprint,
+            "source_hosts": source_hosts,
+        }
+        return report
+
+    if not enable:
+        if dest is not None and not dest.is_dir():
+            raise PersonalError(f"{dest}: skills root does not exist")
+        return report([])
+
+    assert dest is not None  # Required for --enable above.
+    _disjoint_target(
+        dest, source_root, *(skill.path for skill in catalog.values())
+    )
+    for name in enable:
+        validate_slug(name, label="skill name")
+        if name in EXPLICIT_ONLY:
+            raise PersonalError(
+                f"{name}: reserved explicit-only workflow cannot be enabled"
+            )
+        if name not in catalog:
+            raise PersonalError(
+                f"unknown skill {name!r}; available: {', '.join(sorted(catalog))}"
+            )
+        length = len(catalog[name].description)
+        if length > VISIBLE_DESCRIPTION_MAX:
+            raise PersonalError(
+                f"{catalog[name].path / 'SKILL.md'}: description is {length} characters; "
+                f"cap for a model-visible skill is {VISIBLE_DESCRIPTION_MAX}"
+            )
+    enabled_closure = _closure_names(catalog, enable)
+
+    def plan(operation: PersonalWrite) -> Callable[[], dict[str, Any]]:
+        expected_digests: dict[Path, str | None] = {}
+        staged = _stage_packages(
+            catalog, source_root, dest, enabled_closure, operation.staging,
+            enable=set(enable), expected_digests=expected_digests,
+        )
+        findings = check_skills_root(dest, staged=staged)
+        if findings:
+            raise PersonalError("discover validation failed: " + "; ".join(findings))
+        changed_paths = list(dict.fromkeys(name for name in enable if dest / name in staged))
+        operation.publish(staged, expected_digests)
+        return lambda: report(changed_paths)
+
+    return run_personal_write(dest, "discover", plan, create=True)
 
 
 def route_skills(*, dest: Path, prompt: str, host: str = "claude") -> dict[str, Any]:
