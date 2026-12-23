@@ -12,13 +12,36 @@
     { "name": "mixed case with spaces", "modelId": "DeepSeek V4.1 Flash", "expected": true },
     { "name": "missing v prefix", "modelId": "deepseek-4.1-flash", "expected": true },
     { "name": "dated snapshot", "modelId": "deepseek-v4.1-flash-202604", "expected": true },
+    { "name": "dated snapshot 1214 with colon high effort", "modelId": "opendesign/deepseek-v4.1-flash-1214:high", "expected": true },
+    { "name": "colon high effort suffix", "modelId": "opendesign/deepseek-v4.1-flash:high", "expected": true },
+    { "name": "colon max effort suffix", "modelId": "opendesign/deepseek-v4.1-flash:max", "expected": true },
+    { "name": "colon low effort suffix", "modelId": "deepseek-v4.1-flash:low", "expected": true },
+    { "name": "colon medium effort suffix", "modelId": "deepseek-v4.1-flash:medium", "expected": true },
+    { "name": "colon xhigh effort suffix", "modelId": "deepseek-v4.1-flash:xhigh", "expected": true },
+    { "name": "colon off effort suffix", "modelId": "deepseek-v4.1-flash:off", "expected": true },
+    { "name": "colon none effort suffix", "modelId": "deepseek-v4.1-flash:none", "expected": true },
+    { "name": "hash high effort suffix", "modelId": "opencode-go/deepseek-v4.1-flash#high", "expected": true },
+    { "name": "hash max effort suffix", "modelId": "opencode-go/deepseek-v4.1-flash#max", "expected": true },
+    { "name": "fast variant with colon high effort", "modelId": "proxy-gateway/deepseek-v4.1-flash-fast:high", "expected": true },
+    { "name": "upstream route with colon high effort", "modelId": "aggregator/deepseek-v4.1-flash@upstream:high", "expected": true },
+    { "name": "tag plus effort suffix", "modelId": "openrouter/deepseek/deepseek-v4.1-flash:free:high", "expected": true },
+    { "name": "provider-scoped with colon high effort", "modelId": "v4.1-flash:high", "providerId": "deepseek", "expected": true },
+    { "name": "non-allowlisted model with colon high effort rejected", "modelId": "example-provider/example-model-a:high", "expected": false },
+    { "name": "non-allowlisted model with hash max effort rejected", "modelId": "example-provider/example-model-b#max", "expected": false },
+    { "name": "deepseek-v4.1-pro with colon high effort rejected", "modelId": "deepseek/deepseek-v4.1-pro:high", "expected": false },
     { "name": "slash provider prefix", "modelId": "deepseek/deepseek-v4.1-flash", "expected": true },
     { "name": "opencode-go prefix", "modelId": "opencode-go/deepseek-v4.1-flash", "expected": true },
     { "name": "nested provider with free tag", "modelId": "openrouter/deepseek/deepseek-v4.1-flash:free", "expected": true },
-    { "name": "colon provider prefix", "modelId": "custom-provider:deepseek-v4.1-flash", "expected": true },
-    { "name": "colon provider plus tag", "modelId": "custom-provider:deepseek-v4.1-flash:nitro", "expected": true },
-    { "name": "colon deepseek provider prefix", "modelId": "deepseek:v4.1-flash", "expected": true },
-    { "name": "colon deepseek provider prefix with tag", "modelId": "deepseek:v4.1-flash:free", "expected": true },
+    { "name": "allowlisted model with latest tag", "modelId": "deepseek-v4.1-flash:latest", "expected": true },
+    { "name": "allowlisted model with latest and effort tag", "modelId": "ollama/deepseek-v4.1-flash:latest:high", "expected": true },
+    { "name": "ollama model:tag with flash tag rejected (llama3)", "modelId": "llama3:deepseek-v4.1-flash", "expected": false },
+    { "name": "ollama provider/model:tag with flash tag rejected", "modelId": "ollama/llama3:deepseek-v4.1-flash", "expected": false },
+    { "name": "ollama qwen:flash tag rejected", "modelId": "qwen:deepseek-v4.1-flash", "expected": false },
+    { "name": "colon prefix plus tag rejected", "modelId": "custom-provider:deepseek-v4.1-flash:nitro", "expected": false },
+    { "name": "colon deepseek prefix rejected", "modelId": "deepseek:v4.1-flash", "expected": false },
+    { "name": "colon deepseek prefix with tag rejected", "modelId": "deepseek:v4.1-flash:free", "expected": false },
+    { "name": "leading colon malformed id rejected", "modelId": ":deepseek-v4.1-flash", "expected": false },
+    { "name": "trailing colon malformed id rejected", "modelId": "deepseek-v4.1-flash:", "expected": false },
     { "name": "colon deepseek provider non-flash rejected", "modelId": "deepseek:v4.1-pro", "expected": false },
     { "name": "colon non-deepseek provider rejected", "modelId": "other:v4.1-flash", "expected": false },
     { "name": "provider-scoped model id", "modelId": "v4.1-flash", "providerId": "deepseek", "expected": true },
@@ -49,15 +72,21 @@
       "modelId": "custom-flash-v2",
       "env": {
         "HOA_DSV41F_ENHANCE_DISABLE": "true",
-        "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash"
+        "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash-v2"
       },
       "expected": false
     },
     {
-      "name": "extra models env enables substring match",
-      "modelId": "custom-flash-v2",
-      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "other, custom-flash" },
+      "name": "extra models env enables exact normalized match",
+      "modelId": "custom-flash-v2:high",
+      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "other, custom-flash-v2" },
       "expected": true
+    },
+    {
+      "name": "extra models env rejects partial substring match",
+      "modelId": "custom-flash-v2-other",
+      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
+      "expected": false
     },
     {
       "name": "extra models env matches provider/model pair",
@@ -70,6 +99,41 @@
       "name": "extra models env does not match unrelated model",
       "modelId": "example-model-c",
       "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
+      "expected": false
+    },
+    {
+      "name": "arbitrary flash prefix suffix rejected (pro)",
+      "modelId": "deepseek-v4.1-flash-pro",
+      "expected": false
+    },
+    {
+      "name": "arbitrary flash prefix suffix rejected (compound SOTA string)",
+      "modelId": "deepseek-v4.1-flash-opus",
+      "expected": false
+    },
+    {
+      "name": "arbitrary flash prefix suffix rejected (unknown word)",
+      "modelId": "deepseek-v4.1-flash-custom",
+      "expected": false
+    },
+    {
+      "name": "invalid upstream characters rejected",
+      "modelId": "aggregator/deepseek-v4.1-flash@bad upstream!:high",
+      "expected": false
+    },
+    {
+      "name": "multiple @ upstream tags rejected",
+      "modelId": "aggregator/deepseek-v4.1-flash@a@b:high",
+      "expected": false
+    },
+    {
+      "name": "empty @ upstream tag rejected",
+      "modelId": "aggregator/deepseek-v4.1-flash@:high",
+      "expected": false
+    },
+    {
+      "name": "unknown effort suffix rejected",
+      "modelId": "opendesign/deepseek-v4.1-flash:ultra",
       "expected": false
     },
     {
