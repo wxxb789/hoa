@@ -1,108 +1,26 @@
-# `dsv41f-enhance`
+# DeepSeek V4.1 Flash enhancement
 
-Allowlist-gated deterministic pre-tool runtime guards across 6 coding-agent harnesses and ephemeral per-turn user-message steering across 5 harnesses (Pi-family: `omp`/`pi`/`omo`, OpenCode V2, and Hermes; DSH ephemeral steering deferred to #298) for **DeepSeek V4.1 Flash** sessions.
+This optional extension steers **DeepSeek V4.1 Flash** (`deepseek-v4.1-flash` and `deepseek-v4.1-flash-fast`) on OMP, Pi, OmO Native, OpenCode V2, and Hermes. DSH uses the shell guard but does not steer messages.
 
-Models not in the explicit allowlist (Claude, Gemini, GPT, DeepSeek R1/V3/V4/V4.1 Pro, etc.) pay **zero prompt tokens**, **zero message/system mutations**, and **zero tool interception overhead**.
+The steering suffix is applied to each real user message in the outbound request. It does not change the transcript or system prompt. It skips user-role messages marked synthetic, agent-authored, or plugin-authored, and tool-result-only messages. Earlier transformed messages remain unchanged as later turns are added.
 
-## Architecture (Single Source of Truth)
+Just the two base IDs in `spec/rules.json` match, case-insensitively, after removing the provider prefix and an optional `low`, `medium`, `high`, or `max` effort suffix (`:` or `#`). The free model is not included: it is not among the configured default routes.
 
-All allowlist profiles, prompt fragments, stack marker mappings, and guard rules live once under `spec/` and are consumed directly by both the zero-dependency ESM JS/TS core and the stdlib Python Hermes adapter:
+## Configure
 
-```text
-extensions/dsv41f-enhance/
-├── spec/
-│   ├── rules.json                      # Explicit model allowlist, per-model profiles, env keys, guard rules
-│   └── prompts/
-│       ├── user-turn-suffix.md         # Bilingual ephemeral per-turn user-message steering suffix (default ON)
-│       ├── core.md                     # Slim opt-in system prompt guidance (HOA_DSV41F_SYSTEM_PROMPT=on)
-│       └── stacks/*.md                 # Ultra-terse per-stack overlays (opt-in with system prompt)
-├── core/                               # Zero-dependency ESM core (Node 20+ and Bun)
-├── adapters/
-│   ├── pi-family.ts                    # Adapter for omp, pi, and omo (native / Senpi edition)
-│   ├── opencode.ts                     # Native OpenCode V2 plugin (`>= 2.x`, `{ id, setup }`)
-│   ├── dsh.mjs                         # Native DeepSeek Harness (Cordis) plugin
-│   └── hermes/                         # Native Hermes Python plugin (plugin.yaml + __init__.py)
-└── tests/
-    ├── vectors.json                    # Cross-language parity test vectors (allowlist/effort + L28/L34)
-    ├── vectors-l27.json                # Cross-language parity test vectors (L27 write guard)
-    ├── dsv41f-enhance.test.ts          # Bun test suite (core, profiles, suffix injection, WT1/LP1/debug, vectors)
-    ├── adapters.test.ts                # Bun test suite (JS/TS harness adapter contracts)
-    ├── node-smoke.test.mjs             # Node 20+ built-in test runner smoke & parity suite
-    └── test_hermes_parity.py           # Pytest parity & Hermes hook contract suite
-```
+- `HOA_DSV41F_STEER=off` disables the suffix without affecting shell checks. `0`, `false`, and `no` also disable it.
+- `HOA_DSV41F_ENHANCE_DISABLE=1` disables steering and shell checks. `true`, `yes`, and `on` also disable them.
+- `HOA_DSV41F_DEBUG=1` writes diagnostic lines to standard error in the JS adapters.
 
-## What Activates on Allowlisted Models (Default: DeepSeek V4.1 Flash)
+The shell checks cover shell file writes, hardcoded `/tmp/` paths, build/test pipelines through `head` or `tail`, and shell quoting in selected CLI calls. They do not protect every way to write files (and do not replace host permissions).
 
-1. **Explicit Allowlist + Per-Model Profile (`resolveModelProfile` / `isDsv41fModel`)**: Strict zero-regex structured matching after stripping slash provider prefixes (`provider/model`), strictly validated `@upstream` tags (`[a-z0-9._-]+`), and right-hand-only route tags (`:free`, `:latest`, `:nitro`, ...) and effort suffixes (`:high`, `:max`, `:low`, `:medium`, `:xhigh`, `:off`, `:none`, `#high`, `#max`). Never discards left-hand model names before `:` (so Ollama-style `llama3:deepseek-v4.1-flash` is strictly rejected). Matches `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1214:high`, `opencode-go/deepseek-v4.1-flash#high`, `deepseek-v4.1-flash-fast:high`, `deepseek-v4.1-flash:latest`, etc. (only explicitly allowlisted variant tokens and 4/6/8-digit date snapshots), while rejecting arbitrary suffixes and bypassing all unlisted SOTA models with zero overhead.
-2. **Ephemeral Bilingual User-Message Suffix (`injectUserTurnSuffix`, default ON)**: Appends `spec/prompts/user-turn-suffix.md` to every real `user` message for outbound LLM dispatch. Earlier messages keep the same bytes as turns are added. Handles string content and content-part arrays without changing the transcript or system prompt. Skips tool-result-only messages and messages marked as synthetic, agent-authored, or plugin-sourced, and does not append the suffix twice.
-   - `adapters/pi-family.ts`: `context` hook (OMP / Pi / OmO Native).
-   - `adapters/opencode.ts`: OpenCode V2 `session.hook("context")` (replaces modified message slots in-place with cloned objects so the outbound `input.messages` array receives the steered clone without mutating original message/part objects).
-   - `adapters/hermes/`: Native `PluginContext.register_middleware("llm_request", ...)` middleware — rewrites cloned per-attempt outbound provider `request` messages right before dispatch without mutating persisted history, writing `pre_llm_call` replay sidecars, or leaking to SOTA fallback turns. Opt-in `HOA_DSV41F_SYSTEM_PROMPT=on` is also applied ephemerally inside `llm_request`, and `WT1` resolves host-exposed task-scoped file-tool CWD (`tools.terminal_tool.tool_session_cwd` / `ctx.task_cwd()`) before falling back to logical `ctx.session_cwd()`.
-   - `adapters/dsh.mjs`: Runtime guards (`L27`/`L28`/`L34`/`WT1`/`LP1`) and opt-in `system-prompt/assemble` are active; ephemeral per-turn user-message steering is explicitly deferred to #298 (DSH currently retains lean Markdown guidance and performs no durable `agent/pre-step` mutation).
+## Load an adapter
 
-### Capability Matrix by Adapter
+| Host | Entry point |
+|---|---|
+| OMP, Pi, OmO Native | Register `adapters/pi-family.ts` as a Pi-family extension. |
+| OpenCode V2 | Re-export the default from `adapters/opencode.ts` as an OpenCode V2 plugin. |
+| DSH | Register `adapters/dsh.mjs` as a Cordis plugin. |
+| Hermes | Link `adapters/hermes/` into the Hermes plugins directory as `dsv41f-enhance` and enable it. |
 
-| Harness / Adapter | Runtime Guards (`L27`/`L28`/`L34`/`WT1`/`LP1`) | Ephemeral Per-Turn User-Message Steering | Opt-In System Prompt (`HOA_DSV41F_SYSTEM_PROMPT=on`) |
-|---|---|---|---|
-| Pi-family (`omp`, `pi`, `omo` Native) — `adapters/pi-family.ts` | Active (`tool_call` + `tool_result`) | Active (`context` hook) | Opt-in (`before_agent_start`) |
-| OpenCode V2 (`opencode`) — `adapters/opencode.ts` | Active (`tool.hook("execute.before")` + `tool.hook("execute.after")`) | Active (`session.hook("context")`) | Opt-in (`session.hook("context")`) |
-| Hermes (`hermes`) — `adapters/hermes/` | Active (`pre_tool_call` + `post_tool_call`, task-scoped CWD -> `ctx.session_cwd()`) | Active (native `llm_request` middleware) | Opt-in (ephemeral `llm_request` middleware) |
-| DSH (`dsh`) — `adapters/dsh.mjs` | Active (`tools/pre-execute` + `tools/result`) | Deferred to #298 (lean Markdown guidance; awaits DSH ephemeral projection hook) | Opt-in (`system-prompt/assemble`) |
-3. **Opt-In Legacy System Prompt (`buildPromptAddon`, default OFF)**: System prompt stays untouched by default. Set `HOA_DSV41F_SYSTEM_PROMPT=on` to opt into appending slim `spec/prompts/core.md` plus cached workspace stack overlays (`spec/prompts/stacks/*.md`).
-4. **Deterministic Pre-Tool Runtime Guards**:
-   - **`L27`**: Blocks shell heredoc/redirection/inline-script file writes (`cat <<`, `echo >`, `python -c` file writers); directs to structured `write`/`edit` tools.
-   - **`L28`**: Blocks hardcoded `/tmp/` paths and exit-code-hiding `| tail`/`| head` pipes on build/test commands.
-   - **`L34`**: Quote-aware shell lexer blocking unescaped backticks or `$(...)` inside double-quoted CLI arguments (`gh`, `git commit`, `orca`, `linear`, `glab`, `jira`).
-   - **`WT1` (Linked-Worktree Relative Path Guard)**: Parses `.git` file `gitdir:` and verifies a `commondir` file exists (distinguishing real linked worktrees from main repos and git submodules) and blocks relative paths in `edit`/`apply_patch`/`patch`/`write`/`multi_edit` with the resolved absolute path.
-   - **`LP1` (Edit/Patch Retry Loop-Breaker)**: Tracks consecutive failed/blocked edit calls on the same file per session (isolated via `sessionManager.getSessionId()` on OMP/Pi, cleaned up on session close); blocks at `>= 3` consecutive failures until an intervening `read` (stripping `:line-range`/`:raw` selectors), successful edit, or switching to another file resets the streak.
-
-## Configuration
-
-| Environment Variable | Purpose | Default |
-|---|---|---|
-| `HOA_DSV41F_STEER` | Ephemeral bilingual user-turn suffix toggle (`off` / `0` / `false` / `no` disables immediately) | `on` (enabled for allowlisted profiles) |
-| `HOA_DSV41F_SYSTEM_PROMPT` | Opt into legacy `core.md` + `stacks/*.md` system-prompt appending (`on` / `1` / `true` / `yes`) | `off` (prefix-cache safe) |
-| `HOA_DSV41F_DEBUG` | Set to `1` / `true` / `yes` / `on` to emit structured `[dsv41f-enhance:debug]` lines to stderr on load, suffix injection, and guard blocks | unset (silent) |
-| `HOA_DSV41F_ENHANCE_DISABLE` | Set to `1` / `true` / `yes` / `on` for an instant global kill-switch | unset (enabled for allowlisted models) |
-| `HOA_DSV41F_ENHANCE_EXTRA_MODELS` | Comma-separated extra exact normalized model IDs or `provider/model` entries to allowlist | unset |
-| `HOA_DSV41F_ENHANCE_SPEC_DIR` | Override path to the `spec/` directory at plugin startup (useful when copying a single adapter standalone) | bundled `../spec` |
-
-If `rules.json` cannot be read, parsed, or validated at startup, the plugin warns once and registers no hooks. All models continue without this plugin until it is restarted with a valid spec.
-
-## Install / Deployment (All 6 Harnesses)
-
-Clone `wxxb789/hoa` (for example to `~/.local/share/hoa`), then wire the adapter for each harness you use:
-
-1. **`omp` (oh-my-pi)**:
-   Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under your OMP extensions directory (e.g. `~/.omp/agent/extensions/dsv41f-enhance.ts` -> `<hoa>/extensions/dsv41f-enhance/adapters/pi-family.ts`).
-2. **`pi` (Pi coding agent)**:
-   Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.pi/agent/extensions/dsv41f-enhance.ts` (or pass `--extension <hoa>/extensions/dsv41f-enhance/adapters/pi-family.ts`).
-3. **`omo` (Oh My OpenAgent — depends on host edition)**:
-   - **OmO Native (standalone `omo` CLI on Senpi, Pi-compatible)**: Symlink or register `extensions/dsv41f-enhance/adapters/pi-family.ts` under `~/.omo/agent/extensions/dsv41f-enhance.ts` (or `$OMO_CODING_AGENT_DIR/extensions/`).
-4. **`opencode` (OpenCode V2, `>= 2.x`)**:
-   - **OpenCode V2 (`>= 2.x`, verified against `opencode v2.6.7`)**: Symlink or directly re-export `extensions/dsv41f-enhance/adapters/opencode.ts` under `~/.config/opencode/plugins/dsv41f-enhance.ts` (or register a plugin directory under `"plugins"` in `opencode.json`). The default export (`OpenCodeV2Plugin`) satisfies the pure OpenCode V2 native plugin module contract (`{ id: "hoa-dsv41f-enhance", setup(ctx) }`), registering `session.hook("context")`, `tool.hook("execute.before")`, `tool.hook("execute.after")`, and `event.subscribe(...)`.
-5. **`dsh` (DeepSeek Harness)**:
-   Register `<hoa>/extensions/dsv41f-enhance/adapters/dsh.mjs` as a Cordis plugin (`hoa-dsv41f-enhance`) in your `~/.dsh/cordis.yml` / plugin config.
-6. **`hermes` (Hermes Agent)**:
-   Symlink `<hoa>/extensions/dsv41f-enhance/adapters/hermes` to `~/.hermes/plugins/dsv41f-enhance` (or copy the folder and set `HOA_DSV41F_ENHANCE_SPEC_DIR=<hoa>/extensions/dsv41f-enhance/spec`), then explicitly enable it (Hermes plugins are opt-in by default):
-   - Run `hermes plugins enable dsv41f-enhance`, **or**
-   - Add `dsv41f-enhance` under `plugins.enabled:` in `~/.hermes/config.yaml`.
-
-## Running Tests
-
-```sh
-# JS/TS core + adapter contract tests (Bun)
-cd extensions/dsv41f-enhance && bun test
-
-# Zero-dependency Node 20+ parity tests
-cd extensions/dsv41f-enhance && node --test tests/node-smoke.test.mjs
-
-# TypeScript strict typecheck (requires tsc on PATH)
-cd extensions/dsv41f-enhance && tsc --noEmit -p tsconfig.json
-
-# Python Hermes parity tests + lint + full hoa gate (from repo root)
-uv run --locked pytest extensions/dsv41f-enhance/tests/test_hermes_parity.py
-uv run --locked ruff check --config ruff.toml extensions/dsv41f-enhance
-uv run --locked python .harness/check.py --group dsv41f-enhance
-uv run --locked python .harness/check.py
-```
+Keep adapter paths relative to the checkout so they can find the bundled rules and suffix. If the spec cannot be loaded, registration logs one warning and installs no hooks.

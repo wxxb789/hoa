@@ -4,14 +4,12 @@ kind: standalone
 version: 0.2.0
 description: >
   Allowlist-gated ephemeral per-turn user-message steering (llm_request middleware)
-  and deterministic pre-tool runtime guards (L27/L28/L34/WT1/LP1) for DeepSeek V4.1 Flash
-  sessions. Adds zero prompt tokens or tool overhead to unlisted models.
+  and pre-tool shell checks (L27/L28/L34) for DeepSeek V4.1 Flash sessions.
 author: hoa
 provides_hooks:
   - pre_llm_call
   - pre_api_request
   - pre_tool_call
-  - post_tool_call
   - on_session_finalize
   - on_session_delete
 provides_middleware:
