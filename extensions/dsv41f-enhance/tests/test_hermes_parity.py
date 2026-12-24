@@ -167,6 +167,44 @@ def test_kill_switch_short_circuits_before_loading_broken_spec(tmp_path: Path) -
     ) == {"action": "allow"}
 
 
+@pytest.mark.parametrize("model_id", ["example-model-b", "deepseek-v4.1-flash"])
+def test_hermes_malformed_rules_fail_open(
+    model_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = '{\n  "private": private-fragment'
+    rules_path = tmp_path / "rules.json"
+    rules_path.write_text(source, encoding="utf-8")
+    monkeypatch.setenv("HOA_DSV41F_ENHANCE_SPEC_DIR", str(tmp_path))
+    ctx = FakeHermesContext()
+    HERMES_PLUGIN.register(ctx)
+
+    pre_tool_call = ctx.hooks.get("pre_tool_call")
+    if pre_tool_call is not None:
+        assert pre_tool_call(model=model_id, tool_name="bash", tool_args={"command": "echo hi > out.py"}) is None
+    assert ctx.hooks == {}
+    assert ctx.middleware == {}
+    assert len(caplog.records) == 1
+    warning = caplog.records[0].getMessage()
+    assert str(rules_path) in warning
+    assert "private-fragment" not in warning
+    with pytest.raises(json.JSONDecodeError) as error:
+        json.loads(source)
+    assert f"line {error.value.lineno}, column {error.value.colno}" in warning
+
+
+def test_hermes_registered_guard_ignores_later_broken_spec_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = FakeHermesContext()
+    HERMES_PLUGIN.register(ctx)
+    (tmp_path / "rules.json").write_text("{", encoding="utf-8")
+    monkeypatch.setenv("HOA_DSV41F_ENHANCE_SPEC_DIR", str(tmp_path))
+    pre_tool_call = ctx.hooks["pre_tool_call"]
+    call = {"tool_name": "bash", "tool_args": {"command": "echo hi > out.py"}}
+    assert pre_tool_call(model="example-model-b", **call) is None
+    assert pre_tool_call(model="deepseek-v4.1-flash", **call)["rule_id"] == "L27"
+
+
 def test_hermes_register_gating_and_hooks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

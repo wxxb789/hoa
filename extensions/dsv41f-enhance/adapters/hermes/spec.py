@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -10,6 +11,49 @@ from typing import Any
 
 _SPEC_CACHE: dict[Path, dict[str, Any]] = {}
 _TEXT_CACHE: dict[Path, str] = {}
+
+
+class _RulesShapeError(ValueError):
+    pass
+
+
+def _validate_rules(rules: Any) -> None:
+    def require(valid: bool, field: str) -> None:
+        if not valid:
+            raise _RulesShapeError(f"invalid {field}")
+
+    def strings(value: Any) -> bool:
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+    require(isinstance(rules, dict), "rules object")
+    env = rules.get("env")
+    require(
+        isinstance(env, dict) and isinstance(env.get("disableVar"), str) and bool(env["disableVar"]),
+        "env.disableVar",
+    )
+    require(strings(env.get("truthyValues")), "env.truthyValues")
+    require("falsyValues" not in env or strings(env["falsyValues"]), "env.falsyValues")
+    for key in ("extraModelsVar", "steerVar", "systemPromptVar"):
+        require(key not in env or isinstance(env[key], str), f"env.{key}")
+
+    model = rules.get("model")
+    require(isinstance(model, dict) and strings(model.get("allowlist")), "model.allowlist")
+    require(isinstance(model.get("profiles"), dict), "model.profiles")
+    for key in ("tagSuffixes", "effortSuffixes", "effortDelimiters"):
+        require(key not in model or strings(model[key]), f"model.{key}")
+    for model_id in model["allowlist"]:
+        profile = model["profiles"].get(model_id)
+        require(isinstance(profile, dict), "model.profiles entry for allowlisted model")
+        require(
+            "allowedVariantTokens" not in profile or strings(profile["allowedVariantTokens"]),
+            "model.profiles.allowedVariantTokens",
+        )
+
+    require(isinstance(rules.get("prompt"), dict), "prompt")
+    guard = rules.get("guard")
+    require(isinstance(guard, dict) and isinstance(guard.get("rules"), dict), "guard.rules")
+    for key in ("L27", "L28", "L34"):
+        require(isinstance(guard["rules"].get(key), dict), f"guard.rules.{key}")
 
 
 def resolve_spec_dir(
@@ -44,8 +88,26 @@ def load_rules(
         return cached
     rules_path = resolved / "rules.json"
     parsed: dict[str, Any] = json.loads(rules_path.read_text(encoding="utf-8"))
+    _validate_rules(parsed)
     _SPEC_CACHE[resolved] = parsed
     return parsed
+
+
+def load_rules_for_registration(logger: logging.Logger) -> tuple[Path, dict[str, Any]] | None:
+    """Load the spec before registering any callbacks; never log source text."""
+    spec_dir = resolve_spec_dir()
+    try:
+        return spec_dir, load_rules(spec_dir)
+    except json.JSONDecodeError as error:
+        detail = f"invalid JSON at line {error.lineno}, column {error.colno} (position {error.pos})"
+    except UnicodeDecodeError as error:
+        detail = f"invalid UTF-8 at byte {error.start}"
+    except _RulesShapeError as error:
+        detail = str(error)
+    except OSError as error:
+        detail = f"cannot read rules (errno {error.errno})"
+    logger.warning("dsv41f-enhance: %s: %s; plugin disabled", spec_dir / "rules.json", detail)
+    return None
 
 
 def load_spec_text(

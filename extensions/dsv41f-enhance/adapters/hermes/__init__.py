@@ -38,7 +38,9 @@ from .core import (
     parse_shell_quotes,
     resolve_model_profile,
 )
+from .model import create_model_lookup
 from .prompt import apply_ephemeral_system_prompt
+from .spec import load_rules_for_registration
 
 logger = logging.getLogger("hermes.plugins.dsv41f_enhance")
 
@@ -234,6 +236,11 @@ def register(ctx: Any) -> None:
         logger.warning("dsv41f-enhance: plugin context has no register_hook(); skipping")
         return
 
+    loaded = load_rules_for_registration(logger)
+    if loaded is None:
+        return
+    spec_dir, rules = loaded
+    lookup = create_model_lookup(rules)
     raw_supported = getattr(ctx, "supported_hooks", None)
     supported_hooks = (
         {str(h) for h in raw_supported}
@@ -244,7 +251,7 @@ def register(ctx: Any) -> None:
     session_models: dict[str, tuple[str | None, str | None]] = {}
     session_cwds: dict[str, str] = {}
     pre_blocked_calls: dict[str, None] = {}
-    loop_breaker = EditLoopBreaker()
+    loop_breaker = EditLoopBreaker(spec_dir=spec_dir)
     emit_debug_log("hermes", "loaded")
 
     def _mark_pre_blocked(call_key: str | None) -> None:
@@ -349,16 +356,16 @@ def register(ctx: Any) -> None:
         else:
             model_id, provider_id = _resolve_active_model(fields, remember=True)
 
-        profile = resolve_model_profile(model_id, provider_id)
+        profile = lookup(model_id, provider_id)
         if profile is None:
             return None if envelope_mode else dict(raw_request)
 
         next_request = dict(raw_request)
         changed = False
 
-        if is_user_turn_steer_enabled(profile):
-            suffix = get_user_turn_suffix(profile)
-            sentinel = get_user_turn_suffix_sentinel(profile)
+        if is_user_turn_steer_enabled(profile, spec_dir=spec_dir):
+            suffix = get_user_turn_suffix(profile, spec_dir=spec_dir)
+            sentinel = get_user_turn_suffix_sentinel(profile, spec_dir=spec_dir)
             if suffix:
                 for msg_key in ("messages", "input"):
                     raw_messages = next_request.get(msg_key)
@@ -382,9 +389,9 @@ def register(ctx: Any) -> None:
                             )
                         break
 
-        if is_system_prompt_enabled(profile):
+        if is_system_prompt_enabled(profile, spec_dir=spec_dir):
             cwd = _resolve_effective_cwd(session_key, fields)
-            addon = build_prompt_addon(cwd, profile=profile, cache=True)
+            addon = build_prompt_addon(cwd, profile=profile, cache=True, spec_dir=spec_dir)
             if addon:
                 sys_changed, next_request = apply_ephemeral_system_prompt(next_request, addon)
                 if sys_changed:
@@ -426,7 +433,7 @@ def register(ctx: Any) -> None:
         session_key, _ = _session_key_from(fields)
         model_id, provider_id = _resolve_active_model(fields, remember=False)
 
-        profile = resolve_model_profile(model_id, provider_id)
+        profile = lookup(model_id, provider_id)
         if profile is None or profile.get("shellGuard") is False:
             return None
 
@@ -456,7 +463,7 @@ def register(ctx: Any) -> None:
             return _make_block_response(loop_verdict["ruleId"], loop_verdict["reason"])
 
         if cwd is not None:
-            wt_verdict = inspect_worktree_relative_path(tool_name, tool_args, cwd)
+            wt_verdict = inspect_worktree_relative_path(tool_name, tool_args, cwd, spec_dir=spec_dir)
             if wt_verdict["action"] == "block":
                 loop_breaker.record_outcome(
                     session_key, tool_name, tool_args, failed=True, cwd=cwd
@@ -469,7 +476,7 @@ def register(ctx: Any) -> None:
                 )
                 return _make_block_response(wt_verdict["ruleId"], wt_verdict["reason"])
 
-        verdict = inspect_tool_call(tool_name, tool_args)
+        verdict = inspect_tool_call(tool_name, tool_args, spec_dir=spec_dir)
         if verdict["action"] == "block":
             _mark_pre_blocked(call_key)
             emit_debug_log(
@@ -492,7 +499,7 @@ def register(ctx: Any) -> None:
         if _is_blocked_status(fields):
             return None
         model_id, provider_id = _resolve_active_model(fields, remember=False)
-        profile = resolve_model_profile(model_id, provider_id)
+        profile = lookup(model_id, provider_id)
         if profile is None or profile.get("shellGuard") is False:
             return None
         tool_name = str(

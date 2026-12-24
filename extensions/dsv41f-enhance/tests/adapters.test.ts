@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { buildPromptAddon, getUserTurnSuffix } from "../core/index.mjs";
 import piFamilyExtension, {
@@ -36,6 +38,7 @@ const DS_HIGH_MODEL = { id: "deepseek-v4.1-flash-1214:high", providerID: "opende
 const OTHER_MODEL = { id: "example-model-b", providerID: "example-provider" };
 const L27_CMD = "echo hi > out.py";
 const L27_RE = /\[dsv41f-enhance:L27\]/;
+const TRUNCATED_RULES = '{\n  "private": private-fragment';
 
 const ISOLATED_ENV_KEYS = [
   "HOA_DSV41F_STEER",
@@ -66,6 +69,23 @@ afterEach(() => {
   }
 });
 
+async function withInvalidRules(run: () => void | Promise<void>, text = TRUNCATED_RULES) {
+  await withTempWorkspaceAsync([], async (dir) => {
+    const rulesPath = join(dir, "rules.json");
+    writeFileSync(rulesPath, text);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await withEnvAsync({ HOA_DSV41F_ENHANCE_SPEC_DIR: dir }, async () => run());
+      expect(warn).toHaveBeenCalledTimes(1);
+      const warning = warn.mock.calls[0]!.join(" ");
+      expect(warning).toContain(rulesPath);
+      expect(warning).not.toContain("private-fragment");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+}
+
 describe("adapter contract: pi-family (omp / pi / omo)", () => {
   function setupPiHarness() {
     let onStart: ((e: PiBeforeAgentStartEvent, c?: PiHookContext) => any) | undefined;
@@ -91,6 +111,36 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
       onShutdown: onShutdown!,
     };
   }
+
+  test.each([OTHER_MODEL, DS_MODEL])("malformed rules fail open for $id", async (model) => {
+    await withInvalidRules(() => {
+      const { onStart, onContext, onTool, onResult, onShutdown } = setupPiHarness();
+      expect(onTool?.({ toolName: "bash", input: { command: L27_CMD } }, { model })).toBeUndefined();
+      expect([onStart, onContext, onTool, onResult, onShutdown]).toEqual(Array(5).fill(undefined));
+    });
+  });
+
+  test("valid JSON missing the rules schema leaves the plugin inactive", async () => {
+    await withInvalidRules(() => {
+      expect(setupPiHarness().onTool).toBeUndefined();
+    }, "{}");
+  });
+
+  test("registered guard ignores a later broken spec override and honors the kill switch", async () => {
+    const { onTool } = setupPiHarness();
+    const call = { toolName: "bash", input: { command: L27_CMD } };
+    await withTempWorkspaceAsync([], async (dir) => {
+      writeFileSync(join(dir, "rules.json"), TRUNCATED_RULES);
+      withEnv({ HOA_DSV41F_ENHANCE_SPEC_DIR: dir }, () => {
+        expect(onTool(call, { model: OTHER_MODEL })).toBeUndefined();
+        expect(onTool(call, { model: DS_MODEL })?.block).toBe(true);
+        withEnv({ HOA_DSV41F_ENHANCE_DISABLE: "1" }, () => {
+          expect(onTool(call, { model: DS_MODEL })).toBeUndefined();
+        });
+        expect(onTool(call, { model: DS_MODEL })?.block).toBe(true);
+      });
+    });
+  });
 
   test("non-DSv4.1F models receive 0 prompt modification, 0 message mutation, and 0 blocks", () => {
     const { onStart, onContext, onTool } = setupPiHarness();
@@ -384,6 +434,23 @@ describe("adapter contract: opencode (V2 native plugin)", () => {
         ? { tool: "shell", input: { command: L27_CMD } }
         : { tool: "shell", sessionID, input: { command: L27_CMD } },
     );
+
+  test.each([OTHER_MODEL, DS_MODEL])("malformed rules fail open for $id", async (model) => {
+    await withInvalidRules(async () => {
+      const sessionID = "malformed-rules-session";
+      const host = createFakeV2Host({ sessionRecords: { [sessionID]: { id: sessionID, model } } });
+      const dispose = await setupOpenCodeV2Plugin(host.ctx);
+      try {
+        const before = host.toolHooks.get("execute.before");
+        if (before) await runV2Write(before, sessionID);
+        expect(host.toolHooks.size).toBe(0);
+        expect(host.sessionHooks.size).toBe(0);
+        expect(host.getSubscribedTypes()).toBeUndefined();
+      } finally {
+        await dispose();
+      }
+    });
+  });
 
   const registerV2Ds = (
     contextHook: (input: OpenCodeV2ContextHookInput) => void | Promise<void>,
@@ -1161,6 +1228,17 @@ describe("adapter contract: dsh (Cordis plugin)", () => {
 
   test("exports canonical plugin name", () => {
     expect(dshPlugin.name).toBe("hoa-dsv41f-enhance");
+  });
+
+  test.each([OTHER_MODEL, DS_MODEL])("malformed rules fail open for $id", async (model) => {
+    await withInvalidRules(async () => {
+      const handlers = setupDshHarness();
+      const before = handlers.get("tools/pre-execute");
+      const allow = () => ({ kind: "allow" });
+      const call = { model, name: "bash", arguments: { command: L27_CMD } };
+      expect(await (before ? before(call, allow) : allow())).toEqual({ kind: "allow" });
+      expect(handlers.size).toBe(0);
+    });
   });
 
   test("non-DSv4.1F model passes through assembly and tools/pre-execute unchanged", async () => {
