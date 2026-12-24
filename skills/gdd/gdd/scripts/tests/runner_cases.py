@@ -37,8 +37,8 @@ def write(path, text):
         handle.write(text)
 
 
-def fold_fixture(route, case):
-    acc = agent_run.new_acc()
+def fold_fixture(route, case, *, telemetry=False):
+    acc = agent_run.new_acc(telemetry=telemetry)
     with open(route_fixture(route.name, case), "rb") as stream:
         for line in stream:
             agent_run.fold_line(route, acc, line)

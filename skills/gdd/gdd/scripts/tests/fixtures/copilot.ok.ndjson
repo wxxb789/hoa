@@ -1,8 +1,13 @@
-{"type":"session.start","data":{"sessionId":"00000000-0000-7000-8000-000000000001","copilotVersion":"1.0.114"}}
+{"type":"session.start","data":{"sessionId":"00000000-0000-7000-8000-000000000001","copilotVersion":"1.0.129","selectedModel":"selected-model"}}
+{"type":"session.mcp_server_status_changed","ephemeral":true,"data":{"serverName":"docs","status":"pending"}}
+{"type":"session.mcp_server_status_changed","ephemeral":true,"data":{"serverName":"docs","status":"needs-auth"}}
+{"type":"session.mcp_server_status_changed","ephemeral":true,"data":{"serverName":"docs","status":"connected"}}
+{"type":"session.mcp_server_status_changed","ephemeral":true,"data":{"serverName":"tickets","status":"needs-auth"}}
+{"type":"session.mcp_server_status_changed","ephemeral":true,"data":{"serverName":"catalog","status":"failed"}}
 {"type":"user.message","data":{"content":"Reply with exactly PROBE_OK. Do not use tools."}}
 {"type":"assistant.turn_start","data":{"turnId":"0"}}
 {"type":"assistant.message_delta","ephemeral":true,"data":{"deltaContent":"PRO"}}
-{"type":"assistant.message","data":{"content":"PROBE_OK","phase":"final_answer","toolRequests":[]}}
+{"type":"assistant.message","data":{"content":"PROBE_OK","phase":"final_answer","toolRequests":[],"model":"effective-model","providerId":"effective-provider"}}
 {"type":"assistant.turn_end","data":{"turnId":"0"}}
 {"type":"assistant.idle","ephemeral":true,"data":{}}
-{"type":"result","exitCode":0,"sessionId":"00000000-0000-7000-8000-000000000001"}
+{"type":"result","exitCode":0,"sessionId":"00000000-0000-7000-8000-000000000001","usage":{"premiumRequests":0.25,"totalApiDurationMs":48,"sessionDurationMs":717,"codeChanges":{"linesAdded":3,"linesRemoved":0,"filesModified":["C:/example-workspace/alpha.txt","/example-workspace/beta.txt"]}}}
