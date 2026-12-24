@@ -10,8 +10,8 @@ from uuid import UUID
 import pytest
 
 sys.path.insert(0, str(Path(__file__).absolute().parent))
-from runner_cases import PROMPT, RunnerCase, fold_fixture, wait_for_json
-from agent_run import fold_line, load_route, new_acc
+from runner_cases import PROMPT, RunnerCase, fold_fixture, route_fixture, wait_for_json
+from agent_run import finalize, fold_line, load_route, new_acc
 
 
 @pytest.fixture
@@ -106,13 +106,30 @@ def test_selected_model_is_available_before_any_assistant_message(kind):
 
 
 @pytest.mark.parametrize(("key", "expected"), [
-    ("observed_provider", "effective-provider"),
     ("mcp_server_status", {"docs": "connected", "tickets": "needs-auth", "catalog": "failed"}),
     ("copilot_usage", {"premiumRequests": 0.25, "totalApiDurationMs": 48, "sessionDurationMs": 717,
                        "codeChanges": {"linesAdded": 0, "linesRemoved": 0, "filesModified": []}}),
 ])
 def test_copilot_telemetry_fold(key, expected):
-    assert fold_fixture(load_route("copilot"), "ok")[key] == expected
+    acc = fold_fixture(load_route("copilot"), "ok", telemetry=True)
+    assert acc["telemetry"][key] == expected
+
+
+def test_default_fold_observes_provider_without_collecting_optional_telemetry():
+    acc = fold_fixture(load_route("copilot"), "ok")
+    assert acc["observed_provider"] == "effective-provider"
+    assert "telemetry" not in acc
+    assert "mcp_server_status" not in acc
+    assert "copilot_usage" not in acc
+
+
+def test_refold_reconstructs_telemetry_from_the_run_plan(tmp_path, isolated_config):
+    (tmp_path / "state.json").write_text('{"agent":"copilot"}', encoding="utf-8")
+    (tmp_path / "run.json").write_text('{"telemetry":true}', encoding="utf-8")
+    (tmp_path / "events.ndjson").write_bytes(Path(route_fixture("copilot")).read_bytes())
+    state = finalize(tmp_path, -1, recovered=True)
+    assert state["telemetry"]["mcp_server_status"]["tickets"] == "needs-auth"
+    assert state["telemetry"]["copilot_usage"]["premiumRequests"] == 0.25
 
 
 class CopilotRunnerTests(RunnerCase):
@@ -138,18 +155,27 @@ class CopilotRunnerTests(RunnerCase):
         final = self.finished("timeout")
         self.assertEqual(final["exit"], 124)
         self.assertEqual(str(UUID(final["session_id"])), final["session_id"])
+        self.assertNotIn("telemetry", final)
+
+    def test_status_omits_optional_telemetry_by_default(self):
+        self.start("default", "copilot", "ok")
+        final = self.finished("default")
+        self.assertEqual(final["state"], "done")
+        self.assertNotIn("telemetry", final)
         self.assertNotIn("mcp_server_status", final)
         self.assertNotIn("copilot_usage", final)
 
-    def test_status_surfaces_latest_mcp_status_and_terminal_usage(self):
-        self.start("telemetry", "copilot", "ok", "--model", "requested-model")
+    def test_status_surfaces_opted_in_mcp_status_and_terminal_usage(self):
+        self.start("telemetry", "copilot", "ok", "--model", "requested-model",
+                   env={"GDD_COPILOT_TELEMETRY": "1"})
         self.assertEqual(self.finished("telemetry")["state"], "done")
-        status = json.loads(self.cli("status", "telemetry").stdout)
+        status = json.loads(self.cli("status", "telemetry", env={"GDD_COPILOT_TELEMETRY": "0"}).stdout)
         self.assertEqual(status["model"], "requested-model")
         self.assertEqual(status["observed_model"], "effective-model")
         self.assertEqual(status["observed_provider"], "effective-provider")
-        self.assertEqual(status["mcp_server_status"], {"docs": "connected", "tickets": "needs-auth", "catalog": "failed"})
-        self.assertEqual(status["copilot_usage"], {
+        self.assertEqual(status["telemetry"]["mcp_server_status"],
+                         {"docs": "connected", "tickets": "needs-auth", "catalog": "failed"})
+        self.assertEqual(status["telemetry"]["copilot_usage"], {
             "premiumRequests": 0.25, "totalApiDurationMs": 48, "sessionDurationMs": 717,
             "codeChanges": {"linesAdded": 0, "linesRemoved": 0, "filesModified": []},
         })

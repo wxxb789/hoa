@@ -55,7 +55,7 @@ never handed out, so an attempt number reused after a ledger reset cannot alias 
 all-zero-usage state is listed as `unknown` and never summed — the bundled launcher writes an all-zero accumulator
 even when it saw no usage event, and no state field distinguishes that placeholder from a reported zero. When
 `budgets.token_cap` is configured, any nonzero `unknown` count fails closed (exit 3) unless `--over-budget` is passed.
-The built-in [Copilot route](../routes/copilot.md) reports billing and timing separately from token usage.
+The built-in [Copilot route](../routes/copilot.md) can report billing and timing separately from token usage.
 A completion note labels the route as executed and model/thinking as `req:<value>` unless the state marks them
 observed (`<key>_observed: true`); the bundled launcher records its request arguments, not the provider's
 effective settings. `gdd.py status` prints the plan, the goal-wide known/unknown total beside the cap, and

@@ -163,11 +163,14 @@ def cmd_gc(args):
     return gc_runs(args.run_root, args.now)
 
 
-def new_acc():
-    return {"session_id": "", "answer": "", "turns": 0, "tool_calls": 0, "cost_usd": None,
-            "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
-            "error": "", "success_marker": None, "structured": None, "report": "",
-            "observed_provider": None, "observed_model": None, "observed_api": None}
+def new_acc(*, telemetry=False):
+    acc = {"session_id": "", "answer": "", "turns": 0, "tool_calls": 0, "cost_usd": None,
+           "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
+           "error": "", "success_marker": None, "structured": None, "report": "",
+           "observed_provider": None, "observed_model": None, "observed_api": None}
+    if telemetry:
+        acc["telemetry"] = {}
+    return acc
 
 
 def text_parts(content):
@@ -245,6 +248,7 @@ class Route:
     prepare: Callable[[argparse.Namespace], None] | None = None  # pre-start validation
     legacy: tuple[Literal["backend", "profile", "session_id"], ...] = ()
     windows_native: bool = False  # never cross cmd.exe's batch shim boundary
+    telemetry_key: str | None = None  # operator opt-in, snapshotted for refolding
 
 
 class RouteError(ValueError):
@@ -341,6 +345,8 @@ def parse_route(name: str, path: Path, source: bytes) -> Route:
                                                          for key in route.legacy),
          "expected a tuple of legacy start option names"),
         ("windows_native", isinstance(route.windows_native, bool), "expected a bool"),
+        ("telemetry_key", route.telemetry_key is None or isinstance(route.telemetry_key, str) and route.telemetry_key,
+         "expected a non-empty configuration key or None"),
     )
     for field, valid, detail in checks:
         if not valid:
@@ -474,7 +480,7 @@ def event_stats(run_dir):
 def progress(acc):
     out = {key: acc[key] for key in ("turns", "tool_calls", "usage", "cost_usd")}
     # Keep a pre-assigned session ID in state until the CLI reports one.
-    for key in ("session_id", "observed_provider", "observed_model", "observed_api", "mcp_server_status", "copilot_usage"):
+    for key in ("session_id", "observed_provider", "observed_model", "observed_api", "telemetry"):
         if acc.get(key):
             out[key] = acc[key]
     return out
@@ -499,7 +505,7 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
                     state["note"] = pending
                     write_json(os.path.join(run_dir, "state.json"), state)
                 return {**state, "state": "killed" if exit_code in KILLED_EXITS else "failed", "exit": exit_code}
-        acc = new_acc()
+        acc = new_acc(telemetry=plan.get("telemetry") is True)
         for path in event_files(run_dir) if spec else []:
             with open(path, "rb") as handle:
                 for raw in handle:
@@ -694,6 +700,13 @@ def cmd_start(args):
 
 
 def start_locked(args, spec, slug, cwd, run_dir, command, prompt, max_time, mode, launcher, route_root, source):
+    plan = {"agent": spec.name, "argv": command, "prompt": spec.prompt, "cwd": cwd,
+            "scrub_env": spec.scrub_env, "max_time_s": max_time, "schema": args.schema,
+            "skills_root": str(route_root), "route_sha256": hashlib.sha256(source).hexdigest()}
+    if spec.telemetry_key:
+        enabled = skill_config.resolve("gdd", spec.telemetry_key)
+        if enabled is True or str(enabled).strip().lower() in ("1", "true", "yes", "on"):
+            plan["telemetry"] = True
     previous = find_run(slug)
     if previous:
         state, _ = effective_state(previous)
@@ -731,10 +744,7 @@ def start_locked(args, spec, slug, cwd, run_dir, command, prompt, max_time, mode
     with os.fdopen(private_file(Path(run_dir, ROUTE_SNAPSHOT)), "wb") as handle:
         handle.write(source)
     agent = spec.name
-    write_json(os.path.join(run_dir, "run.json"), {"agent": agent, "argv": command, "prompt": spec.prompt,
-                                                   "cwd": cwd, "scrub_env": spec.scrub_env, "max_time_s": max_time,
-                                                   "schema": args.schema, "skills_root": str(route_root),
-                                                   "route_sha256": hashlib.sha256(source).hexdigest()})
+    write_json(os.path.join(run_dir, "run.json"), plan)
     state = {
         "name": slug, "agent": agent, "state": "running", "exit": None, "cwd": cwd, "started": now_iso(),
         "ended": None, "duration_s": None, "run_dir": run_dir, "pid": None, "agent_pid": None,
@@ -804,7 +814,8 @@ def run_agent(args):
     with open(os.path.join(run_dir, "prompt.md"), "rb") as handle:
         prompt = handle.read()
     argv = plan["argv"] + ([prompt.decode("utf-8", "replace")] if spec.prompt == "argv" else [])
-    log, acc, lock, requested = EventLog(run_dir), new_acc(), threading.Lock(), threading.Event()
+    acc = new_acc(telemetry=plan.get("telemetry") is True)
+    log, lock, requested = EventLog(run_dir), threading.Lock(), threading.Event()
     with open(os.path.join(run_dir, "stderr.log"), "ab") as stderr:
         try:
             process = gdd_process.popen(

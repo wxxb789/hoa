@@ -28,15 +28,15 @@ def fold_copilot(acc, event):
         acc["tool_calls"] += 1
     elif kind == "session.error":
         acc["error"] = str(data.get("message") or kind)
-    elif kind == "session.mcp_server_status_changed":
+    elif kind == "session.mcp_server_status_changed" and (telemetry := acc.get("telemetry")) is not None:
         server, status = data.get("serverName"), data.get("status")
         if isinstance(server, str) and server and isinstance(status, str) and status:
-            acc.setdefault("mcp_server_status", {})[server] = status
+            telemetry.setdefault("mcp_server_status", {})[server] = status
     elif kind == "result":
         acc["session_id"] = event.get("sessionId") or acc["session_id"]
         acc["success_marker"] = event.get("exitCode")
-        if isinstance(usage := event.get("usage"), dict) and usage:
-            acc["copilot_usage"] = usage
+        if (telemetry := acc.get("telemetry")) is not None and isinstance(usage := event.get("usage"), dict) and usage:
+            telemetry["copilot_usage"] = usage
 
 
 def copilot_argv(args, extra):
@@ -62,4 +62,5 @@ def copilot_argv(args, extra):
 
 
 ROUTE = Route("copilot", "argv", copilot_argv, fold_copilot, "result.exitCode",
-              lambda marker: type(marker) is int and marker == 0, windows_native=True)
+              lambda marker: type(marker) is int and marker == 0, windows_native=True,
+              telemetry_key="GDD_COPILOT_TELEMETRY")

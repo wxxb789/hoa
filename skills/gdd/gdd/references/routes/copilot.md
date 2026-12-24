@@ -60,13 +60,20 @@ for the server to connect before dispatching; these commands need no model
 turn. `copilot mcp list --json` is a configuration inventory, not proof of
 authentication. The runner does not read OAuth token files or perform OAuth.
 
-`state.json` and `agent_run.py status NAME` carry metadata when Copilot emits it:
+`state.json` records `observed_model` and `observed_provider` when Copilot reports
+them; requested arguments are not used as observations.
+
+To collect MCP status or billing metadata, set `GDD_COPILOT_TELEMETRY=1` or
+`copilot_telemetry = true` under `[gdd]` in the operator's configuration. The
+default is off; `GDD_COPILOT_TELEMETRY=0` overrides an enabled configuration.
+The runner records the choice at dispatch for recovery and retains raw JSONL
+in its usual event log regardless of the setting.
+When enabled and reported by Copilot, `state.json` and `agent_run.py status NAME`
+include a `telemetry` object:
 
 - `mcp_server_status`: latest reported status for each server, including
   unresolved `needs-auth` or `failed`. A later `connected` replaces earlier
   statuses. Missing status is unknown; MCP status does not decide the run exit.
-- `observed_model`, `observed_provider`: CLI-reported model and provider,
-  when present, not inferred from requested arguments.
 - `copilot_usage`: the terminal `result.usage` object, including premium
   requests, API/session durations and code changes when reported. This object
   does not carry a total token count on CLI 1.0.129 and is not used for token caps.
