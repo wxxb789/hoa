@@ -65,6 +65,22 @@ def diagnostics(*failures):
     return json.dumps({"schema": "gdd-gate-diagnostics:v1", "failure_ids": failures})
 
 
+@pytest.mark.parametrize("independent_churn", [False, True])
+def test_shrinking_executor_failure_sets_do_not_hide_churn(monkeypatch, independent_churn):
+    scripts = Path(__file__).resolve().parents[1] / "skills" / "gdd" / "gdd" / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    rules = importlib.import_module("nonconvergence")
+    history = []
+    for stage, round_no, count in (("implement", 1, 9), ("fix", 2, 5), ("fix", 3, 2)):
+        generation = 0 if independent_churn else round_no
+        failures = [("executor:gate", "commit:slot", f"defect-{generation}-{i}") for i in range(count)]
+        if independent_churn:
+            failures.append(("result:finding", "app.txt", f"finding-{round_no}"))
+        history.append({"stage": stage, "failures": failures, "known_gate_slots": {"commit:slot"}})
+    codes = [reason["code"] for reason in rules.stop_reasons(history)]
+    assert codes == (["repeated_failure"] if independent_churn else []) + ["fixes_not_converging"]
+
+
 def test_gate_slots_distinguish_argv_and_ignore_display_changes(observe):
     rules, oracle, run, view = observe
     one = run("one", "candidate-one", diagnostics("missing-input"), "PASS", "pytest 'case'; 2 failed")

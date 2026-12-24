@@ -495,6 +495,22 @@ def test_freeze_migrates_legacy_oracle_only_on_identical_replay(linked_worktrees
         assert not canonical.exists() and not sidecar.exists()
 
 
+def test_operator_freeze_does_not_migrate_legacy_oracle(linked_worktrees):
+    _, worktree, _ = linked_worktrees
+    frozen = freeze(worktree, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    canonical = Path(outputs(frozen.stdout)[0]["path"])
+    legacy, old_raw = _legacy_freeze(canonical, worktree)
+    canonical.unlink()
+    passed = invoke(
+        worktree, "freeze", "--open-findings", "0", "--no-fetch", "--base-branch", "main",
+        "--fast-gate", shlex.join([Path(sys.executable).as_posix(), "-c", "pass"]), "--json",
+    )
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    assert legacy.read_bytes() == old_raw and not canonical.exists()
+    assert "gate_evidence" not in json.loads(passed.stdout)
+
+
 def test_legacy_oracle_and_ordered_history_survive_source_worktree_removal(
     linked_worktrees, workflow_paths, launcher,
 ):
@@ -982,6 +998,80 @@ def test_configured_gate_repeats_only_with_matching_executor_records(
     assert first["candidate_sha256"] == second["candidate_sha256"] and first["candidate_sha256"]
     assert first["run_name"] != second["run_name"]
     assert all((run / "gate-evidence.json").is_file() for run in (state.parent for state in runs.glob("*/*/state.json")))
+
+
+@pytest.mark.timeout(200)
+def test_operator_gate_evidence_refuses_unstable_or_untrusted_records(workflow, launcher, tmp_path, monkeypatch):
+    repo, _, _ = workflow
+    monkeypatch.setenv("GDD_FIXTURE_MODE", "passive")
+    frozen = freeze(repo, "before", "--scope", "app.txt")
+    assert frozen.returncode == 0, frozen.stderr
+    run = stage(repo, "implement", launcher, "--wait")
+    assert run.returncode == 0, run.stdout + run.stderr
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    rules = importlib.import_module("nonconvergence")
+    executor = importlib.import_module("freeze_gate")
+    oracle = rules.load_oracle(repo, GOAL)
+    rogue = repo / "rogue.txt"
+
+    def gate(code):
+        return shlex.join([Path(sys.executable).as_posix(), "-c", code])
+
+    def execute(*gates):
+        return executor.evaluate_freeze(repo, goal=GOAL, open_findings=0, fast_gates=list(gates), fetch=False)
+
+    def observation():
+        rogue.touch()
+        try:
+            _, reasons, comparison = rules.reconcile(oracle, repo.name, "implement", explicit=True)
+            assert reasons == [{"code": "out_of_scope", "paths": ["rogue.txt"]}]
+            return comparison[3][-1][1]
+        finally:
+            rogue.unlink()
+
+    diagnostic = 'print(\'{"schema":"gdd-gate-diagnostics:v1","failure_ids":["defect"]}\'); raise SystemExit(7)'
+    dirty = execute(gate(f"from pathlib import Path; Path('rogue.txt').touch(); {diagnostic}"))
+    assert not dirty["frozen"] and "gate_evidence" not in dirty
+    assert not list(oracle.attempts.glob("gate-freeze-*.json"))
+    rogue.unlink()
+
+    with monkeypatch.context() as patches:
+        patches.setattr(executor.gdd_launch, "active_runs", lambda _: [("another-writer", tmp_path)])
+        blocked = execute(gate(diagnostic))
+    assert not blocked["frozen"] and "gate_evidence" not in blocked
+    assert not list(oracle.attempts.glob("gate-freeze-*.json"))
+
+    partial = execute(gate(diagnostic), gate("pass"))["gate_evidence"]
+    record, = oracle.attempts.glob("gate-freeze-*.json")
+    observed = observation()
+    assert observed["failures"] == [("executor:gate", partial["gates"][0]["gate_id"], "defect")]
+    assert observed["gate_coverage"] == "unavailable"  # the second configured gate did not run
+
+    for invalid in ({**partial, "gate_count": 0}, {**partial, "gates": [{**partial["gates"][0], "gate_id": "freeze:forged"}]}):
+        record.write_text(json.dumps(invalid), encoding="utf-8")
+        observed = observation()
+        assert observed["failures"] is None and observed["gate_coverage"] == "unavailable"
+
+    counter = (tmp_path / "first-gate-ran").as_posix()
+    duplicate = gate(f"from pathlib import Path; p = Path({counter!r}); seen = p.exists(); p.touch(); raise SystemExit(7 if seen else 0)")
+    repeated = execute(duplicate, duplicate)["gate_evidence"]
+    assert [row["exit_code"] for row in repeated["gates"]] == [0, 7]
+    assert repeated["gates"][0]["gate_id"] not in observation()["known_gate_slots"]
+
+    target = tmp_path / "untrusted-evidence.json"
+    target.write_text(json.dumps(partial), encoding="utf-8")
+    record.unlink()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(record)
+        observed = observation()
+        assert observed["failures"] is None and observed["gate_coverage"] == "unavailable"
+        record.unlink()
+    try:
+        _symlink(target, record)
+    except pytest.skip.Exception:
+        return  # All other refusal paths are covered even without symlink privileges.
+    observed = observation()
+    assert observed["failures"] is None and observed["gate_coverage"] == "unavailable"
 
 
 def finding(ident, location, claim, severity="P1"):

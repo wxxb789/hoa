@@ -683,6 +683,16 @@ def _challenge_preserved(path, oracle, head, *, dirty):
     return True
 
 
+def _failure_groups(entries, comparable):
+    findings, slots = set(), {}
+    for entry in map(_canonicalize_failure_entry, entries or ()):
+        if entry[0] not in ("oracle:gate", "executor:gate"):
+            findings.add(entry)
+        elif entry[1] in comparable:
+            slots.setdefault(entry[1], set()).add(entry[2])
+    return findings, slots
+
+
 def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=False, initial_net_loc=None):
     """Return mechanical stop reasons; unknown observations never count as zero."""
     reasons = []
@@ -705,19 +715,17 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         before = history[i - 1] if i else {}
         after = history[i]
         followup = next((history[j] for j in range(end - 1, i, -1) if history[j]["stage"] in INSPECTION_STAGES), after)
-        old, new = before.get("failures"), followup.get("failures")
         # A gate can only add or lose a defect when that slot is attributed on
-        # both sides. One unknown slot does not hide other gates or findings.
+        # both sides. Replacing defects in one slot cannot offset another slot
+        # or reviewer findings, regardless of how many IDs a gate emits.
         comparable = before.get("known_gate_slots", frozenset()) & followup.get("known_gate_slots", frozenset())
-        old_set, new_set = (
-            {entry for entry in map(_canonicalize_failure_entry, entries or ())
-             if entry[0] not in ("oracle:gate", "executor:gate") or entry[1] in comparable}
-            for entries in (old, new)
-        )
+        old_set, old_slots = _failure_groups(before.get("failures"), comparable)
+        new_set, new_slots = _failure_groups(followup.get("failures"), comparable)
         additions = (
-            old is not None and new is not None
-            and old_set - new_set and new_set - old_set
-            and len(new_set) >= len(old_set)
+            not old_set <= new_set and not new_set <= old_set and len(new_set) >= len(old_set)
+        ) or any(
+            not previous <= current and not current <= previous
+            for slot, previous in old_slots.items() if (current := new_slots.get(slot))
         )
         open_before = after.get("open_before")
         if open_before is None:
@@ -960,46 +968,65 @@ def _executor_gate_path(directory, producer, name):
     return directory / f"gate-{producer}-{_segment(name)}.json"
 
 
+def _operator_binding(repo, goal, head):
+    goal = _segment(goal)
+    repo = Path(repo).resolve()
+    common = Path(repo_common_root(repo))
+    path = _oracle_path(repo, goal, common=common)
+    if not path.is_file():
+        return None
+    # Use already-canonical state only. Oracle stage/verify owns migration.
+    location = _OracleLocation(repo, common, tuple(repo_worktree_paths(repo)), path)
+    found = location.find()
+    if found is None or found[0] != path:
+        return None
+    oracle = _read_oracle(location, goal, found)
+    attempts = _dispatch_attempts(oracle, common.name)
+    if len(attempts) <= _epoch_start(attempts, _active_epoch(oracle)):
+        return None
+    name, dispatch, record = attempts[-1]
+    if (record.get("worktree") != str(repo)
+        or _attempt_state(record["run_dir"])[1] not in ("done", "failed", "killed", "stale")
+        or _head(repo) != head or git_inventory(repo)):
+        return None
+    return oracle, name, dispatch.parent, _candidate_digest(repo)
+
+
 @contextmanager
 def capture_operator_gates(repo, goal, producer, head, gate_count, *, bind=True):
     """Collect gate results from the executor, publishing only on an unchanged candidate."""
-    evidence = {
-        "schema": EXECUTOR_GATE_SCHEMA, "producer": producer, "cwd": str(repo), "head_sha": head,
-        "run_name": None, "oracle_sha256": None, "candidate_sha256": None,
-        "gate_count": gate_count, "gates": [],
-    }
-    path = None
+    binding = None
     if bind and goal and head:
         try:
-            oracle = stage_oracle(repo, goal, "-", required=False)
-            if oracle is not None:
-                attempts = _dispatch_attempts(oracle, oracle.common.name)
-                recent = _epoch_start(attempts, _active_epoch(oracle))
-                if len(attempts) > recent:
-                    name, dispatch, record = attempts[-1]
-                    if (record.get("worktree") == str(oracle.repo)
-                        and _attempt_state(record["run_dir"])[1] in ("done", "failed", "killed", "stale")
-                        and _head(oracle.repo) == head and not git_inventory(oracle.repo)):
-                        candidate = _candidate_digest(oracle.repo)
-                        path = _executor_gate_path(dispatch.parent, producer, name)
-                        evidence.update(run_name=name, oracle_sha256=oracle.digest, candidate_sha256=candidate)
+            binding = _operator_binding(repo, goal, head)
         except (OSError, ValueError, subprocess.CalledProcessError):
             # Evidence availability does not grant or revoke commit or freeze authority.
             pass
+    if binding is None:
+        yield None
+        return
+
+    oracle, name, directory, candidate = binding
+    evidence = {
+        "schema": EXECUTOR_GATE_SCHEMA, "producer": producer, "cwd": str(oracle.repo), "head_sha": head,
+        "run_name": name, "oracle_sha256": oracle.digest, "candidate_sha256": candidate,
+        "gate_count": gate_count, "gates": [],
+    }
     try:
         yield evidence
     finally:
-        if path is not None:
-            try:
-                if _candidate_matches(oracle.repo, head, [], candidate):
-                    _write_record(path, evidence, immutable=False)
-                else:
-                    evidence["candidate_sha256"] = None
-            except (OSError, ValueError, subprocess.CalledProcessError):
-                evidence["candidate_sha256"] = None
+        try:
+            if _candidate_matches(oracle.repo, head, [], candidate):
+                _write_record(_executor_gate_path(directory, producer, name), evidence, immutable=False)
+            else:
+                evidence.clear()
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            evidence.clear()
 
 
 def record_operator_gate(evidence, argv, proc=None, *, execution_argv=None):
+    if evidence is None:
+        return
     rc = proc.returncode if proc is not None else None
     ids = _gate_diagnostics(proc.stdout) if rc else None
     evidence["gates"].append({

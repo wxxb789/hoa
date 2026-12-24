@@ -78,8 +78,10 @@ summaries and sidecars are display only and cannot change executor coverage.
 Commit and freeze store their gate records outside the worktree when the latest dispatched run
 has finished there and its candidate remains unchanged during the checks. Only matching producer,
 run, worktree, oracle and candidate records can affect nonconvergence. Missing evidence, unexecuted
-gates and unclassified failures are not passes. Commit and freeze pass requirements, the exact-head
-verifier receipt, and merge authority do not change.
+gates and unclassified failures are not passes. A gate replacing its defects is evaluated by
+identity within that gate, not by the number of its failure IDs. Commit and freeze do not migrate
+legacy oracles or emit unbound evidence. Their pass requirements, the exact-head verifier receipt,
+and merge authority do not change.
 
 When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
 assumption to change instead of dispatching the same fix again. Commit a genuinely different

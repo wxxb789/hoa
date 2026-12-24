@@ -141,7 +141,7 @@ def check_head_up_to_date(
     raise FreezeError(f"git merge-base --is-ancestor failed: {anc_err.strip()}")
 
 
-def run_fast_gates(repo: str | Path, gates: list[str], evidence: dict) -> tuple[bool, list[dict]]:
+def run_fast_gates(repo: str | Path, gates: list[str], evidence: dict | None) -> tuple[bool, list[dict]]:
     """Execute each fast gate command in `repo`, returning (all_passed, command_records)."""
     records: list[dict] = []
     for cmd_text in gates:
@@ -230,7 +230,7 @@ def evaluate_freeze(
             )
         else:
             with nonconvergence.capture_operator_gates(
-                repo_real, goal, "freeze", head_sha, len(gates_list), bind=clean and no_active_writer,
+                repo_real, goal, "freeze", head_sha, len(gates_list), bind=no_active_writer,
             ) as gate_evidence:
                 gates_ok, gate_records = run_fast_gates(repo_real, gates_list, gate_evidence)
             if not gates_ok:
@@ -255,7 +255,7 @@ def evaluate_freeze(
         "recorded_at": datetime.now(timezone.utc).isoformat(),
         "goal": goal or None,
         "head_sha": head_sha or None,
-        **({"gate_evidence": gate_evidence} if gate_evidence is not None else {}),
+        **({"gate_evidence": gate_evidence} if gate_evidence else {}),
         "base_ref": base_ref_name,
         "frozen": frozen,
         "checks": {

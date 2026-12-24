@@ -381,9 +381,13 @@ def run_commit(args, repo, report):
 
     from nonconvergence import capture_operator_gates
 
-    with capture_operator_gates(repo, args.goal, "commit", oid, len(gates)) as evidence:
-        report["gate_evidence"] = evidence
-        _run_gates(repo, gates, report, evidence)
+    evidence = None
+    try:
+        with capture_operator_gates(repo, args.goal, "commit", oid, len(gates)) as evidence:
+            _run_gates(repo, gates, report, evidence)
+    finally:
+        if evidence:
+            report["gate_evidence"] = evidence
     if (head := git_text("rev-parse", "HEAD")) != oid:
         raise CommitRefusal("HEAD_MOVED", f"verified {oid}, found {head} after gates")
     if leftovers := pending_paths(git_inventory(repo)):
