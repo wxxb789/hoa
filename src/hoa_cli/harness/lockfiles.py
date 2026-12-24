@@ -13,8 +13,8 @@ import tomllib
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
-from urllib.parse import urlsplit
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from urllib.parse import SplitResult, urlsplit
 
 import yaml
 
@@ -24,6 +24,14 @@ PUBLIC_PYPI = "https://pypi.org/simple"
 PUBLIC_PYPI_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
 PUBLIC_GIT_HOSTS = frozenset({"github.com"})
 PUBLIC_NPM_REGISTRY_PREFIX = "https://registry.npmjs.org/"
+HTTP_SCHEMES = frozenset({"http", "https"})
+CARGO_HTTP_SCHEMES = HTTP_SCHEMES | {
+    f"{kind}+{scheme}"
+    for kind in ("registry", "sparse", "git")
+    for scheme in HTTP_SCHEMES
+}
+PYPI_URL = urlsplit(PUBLIC_PYPI)
+NPM_REGISTRY = urlsplit(PUBLIC_NPM_REGISTRY_PREFIX)
 PUBLIC_NPM_HOSTS = frozenset({"registry.npmjs.org", "registry.yarnpkg.com"})
 PUBLIC_NUGET_HOSTS = frozenset({"api.nuget.org"})
 PUBLIC_CARGO_HOSTS = frozenset({"github.com", "index.crates.io", "static.crates.io"})
@@ -82,8 +90,6 @@ NON_PUBLIC_FEED_HOST = re.compile(
 SHA1_INTEGRITY_RE = re.compile(r"sha1-[A-Za-z0-9+/=_-]{8,}")
 # Trivially complete lexical URL extractor for unstructured line lockfiles (`yarn.lock`, `bun.lock`, `requirements.txt`).
 URL_RE = re.compile(r"https?://[^\s\"'<>),]+", re.IGNORECASE)
-# Trivially complete Cargo source prefix (`registry+`, `sparse+`, `git+`).
-CARGO_SOURCE_PREFIX_RE = re.compile(r"^(?:registry|sparse|git)\+", re.IGNORECASE)
 
 
 class LockfileScanError(RuntimeError):
@@ -141,15 +147,23 @@ def _normalize_allow_hosts(allow_hosts: Sequence[str]) -> frozenset[str]:
     return frozenset(result)
 
 
+def _parse_url(url: str) -> SplitResult:
+    return urlsplit(url.strip())
+
+
+def _url_host(parsed: SplitResult) -> str:
+    return (parsed.hostname or "").rstrip(".")
+
+
 def _is_non_public_url(
     url: str,
     *,
     allow_hosts: frozenset[str],
     public_hosts: frozenset[str] | None = None,
+    parsed: SplitResult | None = None,
 ) -> str | None:
     """Return offending host/url if `url` points to a private/non-public registry."""
-    parsed = urlsplit(url.strip())
-    host = (parsed.hostname or "").lower().rstrip(".")
+    host = _url_host(parsed if parsed is not None else _parse_url(url))
     if not host or host in allow_hosts:
         return None
     if NON_PUBLIC_FEED_HOST.search(url):
@@ -170,7 +184,7 @@ def _match_non_public_feed_string(
     if matched in allow_hosts:
         return None
     if "://" in value:
-        parsed_host = (urlsplit(value.strip()).hostname or "").lower().rstrip(".")
+        parsed_host = _url_host(_parse_url(value))
         if parsed_host and parsed_host in allow_hosts:
             return None
     return match.group(0)
@@ -188,6 +202,50 @@ def _iter_json_strings(node: object, key_path: str = "") -> Iterable[tuple[str, 
         yield key_path, node
 
 
+def _uv_source_findings(
+    relative: str, name: object, source: dict[str, object], allow_hosts: frozenset[str]
+) -> Iterable[LockfileFinding]:
+    for kind in ("registry", "git", "url", "path", "directory", "editable", "virtual"):
+        value = source.get(kind)
+        if not isinstance(value, str):
+            continue
+        if kind in ("path", "directory", "editable", "virtual"):
+            if PurePosixPath(value).anchor or PureWindowsPath(value).anchor:
+                yield LockfileFinding(
+                    relative,
+                    "non-public-registry",
+                    f"package {name} has non-relative {kind} source",
+                )
+            continue
+        try:
+            parsed = _parse_url(value)
+        except ValueError:
+            yield LockfileFinding(
+                relative, "parse-error", f"package {name} has malformed {kind} URL"
+            )
+            continue
+        host = _url_host(parsed)
+        if host in allow_hosts:
+            continue
+        if kind == "registry":
+            public = (
+                parsed._replace(
+                    netloc=parsed.netloc.lower(), path=parsed.path.rstrip("/")
+                )
+                == PYPI_URL
+            )
+        elif kind == "git":
+            public = host in PUBLIC_GIT_HOSTS
+        else:
+            public = parsed.scheme in HTTP_SCHEMES and host in PUBLIC_PYPI_HOSTS
+        if not public:
+            yield LockfileFinding(
+                relative,
+                "non-public-registry",
+                f"package {name} {kind} source: {host or 'no valid host'}",
+            )
+
+
 def _scan_uv_lock(
     relative: str, text: str, allow_hosts: frozenset[str]
 ) -> list[LockfileFinding]:
@@ -203,32 +261,9 @@ def _scan_uv_lock(
         pkg_name = package.get("name")
         source = package.get("source")
         if isinstance(source, dict):
-            registry = source.get("registry")
-            if isinstance(registry, str):
-                norm = registry.rstrip("/")
-                host = (urlsplit(norm).hostname or "").lower().rstrip(".")
-                if norm != PUBLIC_PYPI and host not in allow_hosts:
-                    findings.append(
-                        LockfileFinding(
-                            relative,
-                            "non-public-registry",
-                            f"package {pkg_name} resolves from {registry}",
-                        )
-                    )
-            git = source.get("git")
-            if isinstance(git, str):
-                try:
-                    host = (urlsplit(git).hostname or "").rstrip(".")
-                except ValueError:
-                    host = ""
-                if host not in PUBLIC_GIT_HOSTS and host not in allow_hosts:
-                    findings.append(
-                        LockfileFinding(
-                            relative,
-                            "non-public-registry",
-                            f"package {pkg_name} Git source: {host or 'no valid host'}",
-                        )
-                    )
+            findings.extend(
+                _uv_source_findings(relative, pkg_name, source, allow_hosts)
+            )
         sdist = package.get("sdist")
         if isinstance(sdist, dict) and isinstance(sdist.get("url"), str):
             url = sdist["url"]
@@ -361,10 +396,13 @@ def _scan_cargo_lock(
         source = package.get("source")
         if not isinstance(source, str):
             continue
-        url = CARGO_SOURCE_PREFIX_RE.sub("", source.strip())
-        if url.startswith(("http://", "https://")):
+        parsed = _parse_url(source)
+        if parsed.scheme in CARGO_HTTP_SCHEMES:
             bad = _is_non_public_url(
-                url, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                source,
+                allow_hosts=allow_hosts,
+                public_hosts=PUBLIC_CARGO_HOSTS,
+                parsed=parsed,
             )
             if bad:
                 findings.append(
@@ -402,10 +440,13 @@ def _scan_cargo_toml(
                 continue
             index = cfg.get("index")
             if isinstance(index, str):
-                url = CARGO_SOURCE_PREFIX_RE.sub("", index.strip())
-                if url.startswith(("http://", "https://")):
+                parsed = _parse_url(index)
+                if parsed.scheme in CARGO_HTTP_SCHEMES:
                     bad = _is_non_public_url(
-                        url, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                        index,
+                        allow_hosts=allow_hosts,
+                        public_hosts=PUBLIC_CARGO_HOSTS,
+                        parsed=parsed,
                     )
                     if bad:
                         findings.append(
@@ -419,11 +460,15 @@ def _scan_cargo_toml(
     patch = data.get("patch")
     if isinstance(patch, dict):
         for source_key, entries in patch.items():
-            if isinstance(source_key, str) and source_key.startswith(
-                ("http://", "https://")
+            if (
+                isinstance(source_key, str)
+                and (parsed := _parse_url(source_key)).scheme in HTTP_SCHEMES
             ):
                 bad = _is_non_public_url(
-                    source_key, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                    source_key,
+                    allow_hosts=allow_hosts,
+                    public_hosts=PUBLIC_CARGO_HOSTS,
+                    parsed=parsed,
                 )
                 if bad:
                     findings.append(
@@ -435,11 +480,15 @@ def _scan_cargo_toml(
                     )
             for key_path, value in _iter_json_strings(entries, f"patch.{source_key}"):
                 leaf = key_path.rsplit(".", 1)[-1].lower()
-                if leaf in ("git", "registry", "index") and value.startswith(
-                    ("http://", "https://")
+                if (
+                    leaf in ("git", "registry", "index")
+                    and (parsed := _parse_url(value)).scheme in CARGO_HTTP_SCHEMES
                 ):
                     bad = _is_non_public_url(
-                        value, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                        value,
+                        allow_hosts=allow_hosts,
+                        public_hosts=PUBLIC_CARGO_HOSTS,
+                        parsed=parsed,
                     )
                     if bad:
                         findings.append(
@@ -455,10 +504,13 @@ def _scan_cargo_toml(
             leaf = key_path.rsplit(".", 1)[-1].lower()
             if leaf not in ("git", "registry", "index"):
                 continue
-            url = CARGO_SOURCE_PREFIX_RE.sub("", value.strip())
-            if url.startswith(("http://", "https://")):
+            parsed = _parse_url(value)
+            if parsed.scheme in CARGO_HTTP_SCHEMES:
                 bad = _is_non_public_url(
-                    url, allow_hosts=allow_hosts, public_hosts=PUBLIC_CARGO_HOSTS
+                    value,
+                    allow_hosts=allow_hosts,
+                    public_hosts=PUBLIC_CARGO_HOSTS,
+                    parsed=parsed,
                 )
                 if bad:
                     findings.append(
@@ -494,10 +546,14 @@ def _scan_json_lock_or_manifest(
             findings.append(
                 LockfileFinding(relative, "sha1-integrity", f"{key_path}: {value}")
             )
-        if value.startswith(("http://", "https://")):
+        parsed = _parse_url(value)
+        if parsed.scheme in HTTP_SCHEMES:
             enforce_hosts = public_hosts if leaf in url_keys else None
             bad = _is_non_public_url(
-                value, allow_hosts=allow_hosts, public_hosts=enforce_hosts
+                value,
+                allow_hosts=allow_hosts,
+                public_hosts=enforce_hosts,
+                parsed=parsed,
             )
             if bad:
                 findings.append(
@@ -547,11 +603,11 @@ def _scan_pnpm_lock(
             tarball = resolution.get("tarball")
             if isinstance(tarball, str):
                 seen_paths.add(f"packages.{pkg_name}.resolution.tarball")
-                host = (urlsplit(tarball).hostname or "").lower().rstrip(".")
-                if (
-                    not tarball.startswith(PUBLIC_NPM_REGISTRY_PREFIX)
-                    and host not in allow_hosts
-                ):
+                parsed = _parse_url(tarball)
+                if (parsed.scheme, parsed.netloc.lower()) != (
+                    NPM_REGISTRY.scheme,
+                    NPM_REGISTRY.netloc,
+                ) and _url_host(parsed) not in allow_hosts:
                     findings.append(
                         LockfileFinding(
                             relative,
@@ -583,9 +639,13 @@ def _scan_nuget_xml(
     for elem in root.iter():
         for attr in ("value", "source"):
             val = elem.attrib.get(attr, "")
-            if val.startswith(("http://", "https://")):
+            parsed = _parse_url(val)
+            if parsed.scheme in HTTP_SCHEMES:
                 bad = _is_non_public_url(
-                    val, allow_hosts=allow_hosts, public_hosts=PUBLIC_NUGET_HOSTS
+                    val,
+                    allow_hosts=allow_hosts,
+                    public_hosts=PUBLIC_NUGET_HOSTS,
+                    parsed=parsed,
                 )
                 if bad:
                     findings.append(
