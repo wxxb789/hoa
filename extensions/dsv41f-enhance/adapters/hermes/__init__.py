@@ -3,7 +3,7 @@
 import json
 import logging
 import os
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 _LOGGER = logging.getLogger(__name__)
@@ -84,8 +84,8 @@ def _suffix_logger():
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            event = {"timestamp": datetime.now(UTC).isoformat(), "event": "suffix_injected", "adapter": "hermes", "model": model}
-            with path.open("a", encoding="utf-8") as stream:
+            event = {"timestamp": datetime.now(timezone.utc).isoformat(), "event": "suffix_injected", "adapter": "hermes", "model": model}
+            with open(path, "a", encoding="utf-8", opener=lambda file, flags: os.open(file, flags, 0o600)) as stream:
                 stream.write(json.dumps(event) + "\n")
         except OSError as error:
             failed = True
