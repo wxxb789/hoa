@@ -683,14 +683,8 @@ def _challenge_preserved(path, oracle, head, *, dirty):
     return True
 
 
-def _failure_groups(entries, comparable):
-    findings, slots = set(), {}
-    for entry in map(_canonicalize_failure_entry, entries or ()):
-        if entry[0] not in ("oracle:gate", "executor:gate"):
-            findings.add(entry)
-        elif entry[1] in comparable:
-            slots.setdefault(entry[1], set()).add(entry[2])
-    return findings, slots
+def _gate_failure(entry):
+    return entry[0] in ("oracle:gate", "executor:gate")
 
 
 def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=False, initial_net_loc=None):
@@ -715,17 +709,21 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         before = history[i - 1] if i else {}
         after = history[i]
         followup = next((history[j] for j in range(end - 1, i, -1) if history[j]["stage"] in INSPECTION_STAGES), after)
-        # A gate can only add or lose a defect when that slot is attributed on
-        # both sides. Replacing defects in one slot cannot offset another slot
-        # or reviewer findings, regardless of how many IDs a gate emits.
+        # Compare full identities across the round, but only for gates with
+        # attributed outcomes on both sides. IDs decide whether a gate defect
+        # persisted or was replaced; their number is not progress evidence.
         comparable = before.get("known_gate_slots", frozenset()) & followup.get("known_gate_slots", frozenset())
-        old_set, old_slots = _failure_groups(before.get("failures"), comparable)
-        new_set, new_slots = _failure_groups(followup.get("failures"), comparable)
+        old_set, new_set = (
+            {entry for entry in map(_canonicalize_failure_entry, row.get("failures") or ())
+             if not _gate_failure(entry) or entry[1] in comparable}
+            for row in (before, followup)
+        )
+        removed, added = old_set - new_set, new_set - old_set
         additions = (
-            not old_set <= new_set and not new_set <= old_set and len(new_set) >= len(old_set)
-        ) or any(
-            not previous <= current and not current <= previous
-            for slot, previous in old_slots.items() if (current := new_slots.get(slot))
+            removed and added and (
+                any(map(_gate_failure, removed)) or any(map(_gate_failure, added))
+                or len(added) >= len(removed)  # Preserve progress for findings-only changes.
+            )
         )
         open_before = after.get("open_before")
         if open_before is None:

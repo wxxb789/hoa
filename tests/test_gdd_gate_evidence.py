@@ -81,6 +81,52 @@ def test_shrinking_executor_failure_sets_do_not_hide_churn(monkeypatch, independ
     assert codes == (["repeated_failure"] if independent_churn else []) + ["fixes_not_converging"]
 
 
+@pytest.mark.parametrize(("failures", "expected"), [
+    pytest.param(
+        [[("oracle:gate", "oracle:0", "x")], [("oracle:gate", "invariant:1", "y")],
+         [("oracle:gate", "oracle:0", "z")]],
+        ["fixes_not_converging"], id="across-oracle-slots",
+    ),
+    pytest.param(
+        [[("result:finding", "app.txt", "x")], [("oracle:gate", "oracle:0", "y")],
+         [("result:finding", "app.txt", "z")]],
+        ["fixes_not_converging"], id="finding-to-oracle-to-finding",
+    ),
+    pytest.param(
+        [[("oracle:gate", "oracle:0", "x")], [("result:finding", "app.txt", "y")],
+         [("oracle:gate", "oracle:0", "z")]],
+        ["fixes_not_converging"], id="oracle-to-finding-to-oracle",
+    ),
+    pytest.param(
+        [[("executor:gate", "commit:a", "x")], [("executor:gate", "freeze:a", "y")],
+         [("executor:gate", "commit:a", "z")]],
+        ["fixes_not_converging"], id="across-executors",
+    ),
+    pytest.param(
+        [[("executor:gate", "commit:a", defect) for defect in defects] for defects in ("xyz", "xy", "x")],
+        ["repeated_failure"], id="shrinking-retained-defect",
+    ),
+    pytest.param(
+        [[("result:finding", "app.txt", defect) for defect in defects] for defects in ("abc", "de", "f")],
+        [], id="findings-only-improvement",
+    ),
+    pytest.param(
+        [[("oracle:gate", "oracle:0", "x")], [], [("oracle:gate", "oracle:0", "z")]],
+        [], id="passing-round",
+    ),
+])
+def test_round_replacement_counts_fully_attributed_identities_across_slots(monkeypatch, failures, expected):
+    scripts = Path(__file__).resolve().parents[1] / "skills" / "gdd" / "gdd" / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    rules = importlib.import_module("nonconvergence")
+    known = {"oracle:0", "invariant:1", "commit:a", "freeze:a"}
+    history = [
+        {"stage": stage, "failures": observed, "known_gate_slots": known}
+        for stage, observed in zip(("implement", "fix", "fix"), failures, strict=True)
+    ]
+    assert [reason["code"] for reason in rules.stop_reasons(history)] == expected
+
+
 def test_gate_slots_distinguish_argv_and_ignore_display_changes(observe):
     rules, oracle, run, view = observe
     one = run("one", "candidate-one", diagnostics("missing-input"), "PASS", "pytest 'case'; 2 failed")
