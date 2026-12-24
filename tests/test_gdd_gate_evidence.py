@@ -4,6 +4,7 @@ import copy
 import importlib
 import json
 import sys
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -63,6 +64,325 @@ def observe(tmp_path, monkeypatch):
 
 def diagnostics(*failures):
     return json.dumps({"schema": "gdd-gate-diagnostics:v1", "failure_ids": failures})
+
+
+@pytest.fixture
+def stop_rules(monkeypatch):
+    scripts = Path(__file__).resolve().parents[1] / "skills" / "gdd" / "gdd" / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    return importlib.import_module("nonconvergence")
+
+
+_GATE_SLOTS = frozenset({"oracle:0", "invariant:1", "commit:A", "commit:B", "freeze:A"})
+_STOP = ["fixes_not_converging"]
+_REPEAT = ["repeated_failure"]
+
+
+def _findings(*ids):
+    return [("result:finding", "app.py", defect) for defect in ids]
+
+
+def _oracle(slot, *ids):
+    return [("oracle:gate", slot, defect) for defect in ids]
+
+
+def _executor(slot, *ids):
+    return [("executor:gate", slot, defect) for defect in ids]
+
+
+def _row(*groups, unknown=()):
+    return {
+        "failures": [item for group in groups for item in group],
+        "known_gate_slots": _GATE_SLOTS.difference(unknown),
+    }
+
+
+def _fresh(prefix, size):
+    return [f"{prefix}{index}" for index in range(size)]
+
+
+_UNIT_SLOT_CASES = {
+    "across-oracle-slots": (
+        [
+            _row(_oracle("oracle:0", "x")),
+            _row(_oracle("invariant:1", "y")),
+            _row(_oracle("oracle:0", "z")),
+        ],
+        _STOP,
+    ),
+    "finding-to-oracle-to-finding": (
+        [_row(_findings("x")), _row(_oracle("oracle:0", "y")), _row(_findings("z"))],
+        _STOP,
+    ),
+    "oracle-to-finding-to-oracle": (
+        [
+            _row(_oracle("oracle:0", "x")),
+            _row(_findings("y")),
+            _row(_oracle("oracle:0", "z")),
+        ],
+        _STOP,
+    ),
+    "across-executors": (
+        [
+            _row(_executor("commit:A", "x")),
+            _row(_executor("freeze:A", "y")),
+            _row(_executor("commit:A", "z")),
+        ],
+        _STOP,
+    ),
+    "shrinking-retained-defect": (
+        [_row(_executor("commit:A", *ids)) for ids in ("xyz", "xy", "x")],
+        _REPEAT,
+    ),
+    "findings-only-improvement": (
+        [_row(_findings(*ids)) for ids in ("abc", "de", "f")],
+        [],
+    ),
+    "passing-round": (
+        [_row(_oracle("oracle:0", "x")), _row(), _row(_oracle("oracle:0", "z"))],
+        [],
+    ),
+    "shrinking-fresh-executor": (
+        [
+            _row(_executor("commit:A", *_fresh(c, n)))
+            for c, n in zip("abc", (9, 5, 2), strict=True)
+        ],
+        _STOP,
+    ),
+    "shrinking-executor-plus-finding-churn": (
+        [
+            _row(_executor("commit:A", *_fresh(c, n)), _findings("f" + c))
+            for c, n in zip("abc", (9, 5, 2), strict=True)
+        ],
+        _STOP,
+    ),
+    "shrinking-executor-plus-oracle-churn": (
+        [
+            _row(_executor("commit:A", *_fresh(c, n)), _oracle("oracle:0", "d" + c))
+            for c, n in zip("abc", (9, 5, 2), strict=True)
+        ],
+        _STOP,
+    ),
+    "shrinking-repeated-executor": (
+        [_row(_executor("commit:A", *_fresh("g", n))) for n in (9, 5, 2)],
+        _REPEAT,
+    ),
+    "shrinking-repeated-executor-plus-oracle-churn": (
+        [
+            _row(_executor("commit:A", *_fresh("g", n)), _oracle("oracle:0", "d" + c))
+            for c, n in zip("abc", (9, 5, 2), strict=True)
+        ],
+        _REPEAT + _STOP,
+    ),
+    "shrinking-repeated-executor-plus-finding-churn": (
+        [
+            _row(_executor("commit:A", *_fresh("g", n)), _findings("f" + c))
+            for c, n in zip("abc", (9, 5, 2), strict=True)
+        ],
+        _REPEAT + _STOP,
+    ),
+    "oracle-churn": ([_row(_oracle("oracle:0", "d" + c)) for c in "abc"], _STOP),
+    "finding-churn": ([_row(_findings("f" + c)) for c in "abc"], _STOP),
+    "unknown-executor-plus-finding-churn": (
+        [_row(_findings("f" + c), unknown={"commit:A"}) for c in "abc"],
+        _STOP,
+    ),
+    "unknown-executor-plus-typed-executor-churn": (
+        [_row(_executor("commit:B", "d" + c), unknown={"commit:A"}) for c in "abc"],
+        _STOP,
+    ),
+    "alternating-unknown": (
+        [
+            _row(_executor("commit:A", "x"), unknown={"commit:B"}),
+            _row(_executor("commit:B", "y"), unknown={"commit:A"}),
+            _row(_executor("commit:A", "z"), unknown={"commit:B"}),
+        ],
+        [],
+    ),
+    "across-executor-invocations": (
+        [
+            _row(_executor("commit:A", "x")),
+            _row(_executor("commit:B", "y")),
+            _row(_executor("commit:A", "z")),
+        ],
+        _STOP,
+    ),
+    "finding-only-three-two-one": (
+        [_row(_findings(*_fresh(c, n))) for c, n in zip("abc", (3, 2, 1), strict=True)],
+        [],
+    ),
+    "finding-only-equal-weight": (
+        [_row(_findings(*_fresh(c, 3))) for c in "abc"],
+        _STOP,
+    ),
+    "oracle-churn-with-shrinking-id-count": (
+        [
+            _row(_oracle("oracle:0", "g1", "g2", "g3"), _findings("a")),
+            _row(_oracle("oracle:0", "g4"), _findings("b")),
+            _row(_oracle("oracle:0", "g5"), _findings("c")),
+        ],
+        _STOP,
+    ),
+    "own-gate-churn-despite-finding-progress": (
+        [
+            _row(_executor("commit:A", "g1", "g2", "g3"), _findings("a1", "a2")),
+            _row(_executor("commit:A", "g4"), _findings("b1", "b2")),
+            _row(_executor("commit:A", "g5"), _findings("c1")),
+        ],
+        _STOP,
+    ),
+    "own-gate-churn-with-finding-churn": (
+        [
+            _row(_executor("commit:A", "g1", "g2", "g3"), _findings("a1", "a2")),
+            _row(_executor("commit:A", "g4"), _findings("b1", "b2")),
+            _row(_executor("commit:A", "g5"), _findings("c1", "c2")),
+        ],
+        _STOP,
+    ),
+    "unknown-final-executor-with-finding-progress": (
+        [
+            _row(_executor("commit:A", "g1", "g2", "g3"), _findings("a1", "a2")),
+            _row(_executor("commit:A", "g4"), _findings("b1", "b2")),
+            _row(_findings("c1"), unknown={"commit:A"}),
+        ],
+        [],
+    ),
+    "retained-oracle-defect-with-finding-progress": (
+        [
+            _row(_oracle("oracle:0", "g"), _findings(*_fresh(c, n)))
+            for c, n in zip("abc", (3, 2, 1), strict=True)
+        ],
+        _REPEAT,
+    ),
+    "gate-and-two-findings-fixed": (
+        [
+            _row(_oracle("oracle:0", "g1"), _findings("f1", "f2")),
+            _row(_findings("f3")),
+            _row(_findings("f4")),
+        ],
+        [],
+    ),
+    "five-to-two-to-one": (
+        [
+            _row(_oracle("oracle:0", "g1"), _findings("f1", "f2", "f3", "f4")),
+            _row(_findings("f5", "f6")),
+            _row(_oracle("oracle:0", "g2")),
+        ],
+        [],
+    ),
+    "executor-passes-on-last-fix": (
+        [
+            _row(_executor("commit:A", "x"), _findings("f1", "f2")),
+            _row(_executor("commit:A", "y"), _findings("f3", "f4")),
+            _row(_findings("f5")),
+        ],
+        [],
+    ),
+    "same-source-slots-are-two-resolved-units": (
+        [
+            _row(_oracle("oracle:0", "a"), _oracle("invariant:1", "b")),
+            _row(_findings("f1")),
+            _row(_findings("f2")),
+        ],
+        [],
+    ),
+    "same-source-slots-replace-two-findings": (
+        [
+            _row(_findings("f1", "f2")),
+            _row(_oracle("oracle:0", "a"), _oracle("invariant:1", "b")),
+            _row(_findings("f3", "f4")),
+        ],
+        _STOP,
+    ),
+    "different-slots-do-not-replace-within-a-slot": (
+        [
+            _row(_oracle("oracle:0", "x"), _findings("f1", "f2")),
+            _row(_oracle("invariant:1", "y"), _findings("f3")),
+            _row(_oracle("oracle:0", "z")),
+        ],
+        [],
+    ),
+}
+
+
+def _unit_slot_verdict(rows):
+    """Reference model for implement → fix → fix, with no follow-up inspection."""
+
+    def project(row, comparable):
+        units = {}
+        for source, owner, defect in row["failures"]:
+            if source == "result:finding":
+                units[source, owner, defect] = {defect}
+            elif owner in comparable:
+                units.setdefault((source, owner), set()).add(defect)
+        return units
+
+    def churn(before, after):
+        comparable = before["known_gate_slots"] & after["known_gate_slots"]
+        prior, current = project(before, comparable), project(after, comparable)
+        if any(
+            not prior[unit].issubset(current[unit])
+            and not current[unit].issubset(prior[unit])
+            for unit in prior.keys() & current.keys()
+        ):
+            return True
+        identities_before = {
+            (unit, item) for unit, items in prior.items() for item in items
+        }
+        identities_after = {
+            (unit, item) for unit, items in current.items() for item in items
+        }
+        return bool(
+            len(current) >= len(prior)
+            and identities_before - identities_after
+            and identities_after - identities_before
+        )
+
+    repeated = set(rows[-2]["failures"]).intersection(rows[-1]["failures"])
+    unsettled = churn(rows[0], rows[1]) and churn(rows[1], rows[2])
+    return (_REPEAT if repeated else []) + (_STOP if unsettled else [])
+
+
+def _stop_codes(rules, rows):
+    return [
+        reason["code"]
+        for reason in rules.stop_reasons(
+            [
+                {**row, "stage": stage}
+                for row, stage in zip(rows, ("implement", "fix", "fix"), strict=True)
+            ]
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"), _UNIT_SLOT_CASES.values(), ids=_UNIT_SLOT_CASES
+)
+def test_round_replacement_matches_unit_slot_cases(stop_rules, rows, expected):
+    assert _unit_slot_verdict(rows) == expected
+    assert _stop_codes(stop_rules, rows) == expected
+
+
+def test_round_replacement_matches_unit_slot_model_on_generated_histories(stop_rules):
+    snapshots = [
+        _row(
+            _findings(*findings),
+            _oracle("oracle:0", *(oracle or ())),
+            _executor("commit:A", *(executor or ())),
+            unknown={
+                slot
+                for slot, ids in (("oracle:0", oracle), ("commit:A", executor))
+                if ids is None
+            },
+        )
+        for findings, oracle, executor in product(
+            ((), ("f1",), ("f2", "f3")),
+            (None, (), ("x", "y"), ("z",)),
+            (None, (), ("x",), ("x", "z")),
+        )
+    ]
+    for rows in product(snapshots, repeat=3):
+        assert _stop_codes(stop_rules, rows) == _unit_slot_verdict(rows), rows
 
 
 def test_gate_slots_distinguish_argv_and_ignore_display_changes(observe):

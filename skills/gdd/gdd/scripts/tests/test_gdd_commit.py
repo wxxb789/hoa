@@ -205,6 +205,7 @@ class CommitTests(unittest.TestCase):
                              "--gate", self.gate,
                              code=4, error="GATE_FAILED")
         self.assertEqual([(gate["argv"], gate["exit_code"]) for gate in failed["gates"]], [(argv, 7)])
+        self.assertNotIn("gate_evidence", failed)
         for command in (f"{self.gate} 'unterminated", "'   ' foo"):
             with self.subTest(command=command):
                 malformed = self.commit("--gate", command, code=4, error="GATE_FAILED")

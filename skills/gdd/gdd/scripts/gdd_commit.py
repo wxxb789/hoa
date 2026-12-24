@@ -169,11 +169,14 @@ def _load_purposes(result_paths):
     return purposes
 
 
-def _run_gates(repo, gates, report):
+def _run_gates(repo, gates, report, evidence):
+    from nonconvergence import record_operator_gate
+
     env = agent_run.child_env(())
     for command in gates:
         start = time.monotonic()
         argv = None
+        gate = execution_argv = None
         try:
             argv = shlex.split(command, posix=True) or None
             if not argv or not argv[0].strip() or any("\0" in token for token in argv):
@@ -189,13 +192,8 @@ def _run_gates(repo, gates, report):
                 raise FileNotFoundError(f"gate executable not found: {name}")
             if problem := agent_run.shim_hazard(binary, argv[1:]):
                 raise ValueError(problem)
-            gate = gdd_process.run(
-                agent_run.command_prefix(binary) + argv[1:],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            execution_argv = agent_run.command_prefix(binary) + argv[1:]
+            gate = gdd_process.run(execution_argv, cwd=repo, env=env, capture_output=True)
             rc, detail = gate.returncode, process_detail(gate)
         except OSError as exc:
             rc, detail = 127, str(exc)
@@ -205,6 +203,7 @@ def _run_gates(repo, gates, report):
             dict(command=command, argv=list(argv) if argv is not None else None,
                  exit_code=rc, duration_s=time.monotonic() - start)
         )
+        record_operator_gate(evidence, argv, gate, execution_argv=execution_argv)
         if rc:
             raise CommitRefusal("GATE_FAILED", f"{command} rc={rc}: {detail}", 4)
 
@@ -380,7 +379,15 @@ def run_commit(args, repo, report):
     if leftovers := pending_paths(remaining):
         refuse_paths("LEFTOVERS", leftovers)
 
-    _run_gates(repo, gates, report)
+    from nonconvergence import capture_operator_gates
+
+    evidence = None
+    try:
+        with capture_operator_gates(repo, args.goal, "commit", oid, len(gates)) as evidence:
+            _run_gates(repo, gates, report, evidence)
+    finally:
+        if evidence:
+            report["gate_evidence"] = evidence
     if (head := git_text("rev-parse", "HEAD")) != oid:
         raise CommitRefusal("HEAD_MOVED", f"verified {oid}, found {head} after gates")
     if leftovers := pending_paths(git_inventory(repo)):

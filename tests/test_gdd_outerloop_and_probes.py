@@ -546,6 +546,7 @@ class FrozenBindPreGateTests(unittest.TestCase):
             )
         self.assertFalse(r_gate["frozen"])
         self.assertFalse(r_gate["checks"]["fast_gates"]["pass"])
+        self.assertNotIn("gate_evidence", r_gate)
 
         # 4. Dirty worktree
         (self.repo / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
