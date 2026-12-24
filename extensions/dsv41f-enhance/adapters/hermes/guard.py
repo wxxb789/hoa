@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from .guard_helpers import (
@@ -27,8 +25,6 @@ from .guard_scripts import (
     is_build_test_producer,
 )
 from .lexer import parse_shell_quotes
-from .model import DEFAULT_DISABLE_VAR, DEFAULT_TRUTHY_VALUES
-from .spec import load_rules
 
 _POWERSHELL_TOOLS = frozenset({"pwsh", "powershell"})
 _CMD_TOOLS = frozenset({"cmd"})
@@ -37,34 +33,11 @@ _DEFAULT_POWERSHELL_NULL_TARGETS = ("nul",)
 _DEFAULT_POWERSHELL_UNQUOTED_NULL_TARGETS = ("$null",)
 
 
-def inspect_tool_call(
-    tool_name: str,
-    args: Any,
-    *,
-    env: Mapping[str, str] | None = None,
-    spec_dir: str | Path | None = None,
-) -> dict[str, Any]:
-    """Deterministically inspect a shell tool call for L27, L28, and L34 violations."""
+def inspect_tool_call(tool_name: str, args: Any, guard_cfg: Mapping[str, Any]) -> dict[str, Any]:
+    """Inspect an already model-gated tool call using the registered guard spec."""
     if not isinstance(tool_name, str) or not strip_ascii(tool_name):
         return {"action": "allow"}
 
-    effective_env = os.environ if env is None else env
-    default_disable_raw = effective_env.get(DEFAULT_DISABLE_VAR, "")
-    if (
-        isinstance(default_disable_raw, str)
-        and strip_ascii(default_disable_raw).lower() in DEFAULT_TRUTHY_VALUES
-    ):
-        return {"action": "allow"}
-
-    rules = load_rules(spec_dir, effective_env)
-    disable_raw = effective_env.get(rules["env"]["disableVar"], "")
-    if (
-        isinstance(disable_raw, str)
-        and strip_ascii(disable_raw).lower() in rules["env"]["truthyValues"]
-    ):
-        return {"action": "allow"}
-
-    guard_cfg = rules["guard"]
     normalized_tool = normalize_tool_name(tool_name)
     shell_tools = set(guard_cfg["shellTools"])
     if normalized_tool not in shell_tools:

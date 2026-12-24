@@ -3,13 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Model-gated prompt enhancement and pre-tool shell guard for DeepSeek V4.1 Flash across 6 coding agent harnesses.",
+  "description": "DeepSeek V4.1 Flash steering and pre-tool shell checks.",
   "license": "MIT",
   "exports": {
-    ".": {
-      "types": "./core/index.d.ts",
-      "default": "./core/index.mjs"
-    },
+    ".": "./core/index.mjs",
     "./adapters/pi-family": "./adapters/pi-family.ts",
     "./adapters/opencode": "./adapters/opencode.ts",
     "./adapters/dsh": "./adapters/dsh.mjs"

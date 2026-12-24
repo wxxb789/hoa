@@ -17,10 +17,6 @@ import {
   PYTHON_RUNNERS,
 } from "./guard-scripts.mjs";
 import { parseShellQuotes } from "./lexer.mjs";
-import { loadRules } from "./spec.mjs";
-
-const DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE";
-const DEFAULT_TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
 const POWERSHELL_TOOLS = new Set(["pwsh", "powershell"]);
 const CMD_TOOLS = new Set(["cmd"]);
 const DEFAULT_CMD_NULL_TARGETS = ["nul"];
@@ -28,37 +24,11 @@ const DEFAULT_POWERSHELL_NULL_TARGETS = ["nul"];
 const DEFAULT_POWERSHELL_UNQUOTED_NULL_TARGETS = ["$null"];
 
 /**
- * Inspect a tool call deterministically for DSv4.1F shell guard violations (L27, L28, L34).
- *
- * @param {string} toolName
- * @param {unknown} args
- * @param {{ env?: Record<string, string | undefined>, specDir?: string }} [opts]
+ * Inspect an already model-gated tool call using the registered guard spec.
  * @returns {{ action: "allow" } | { action: "block", ruleId: string, reason: string }}
  */
-export function inspectToolCall(toolName, args, opts = {}) {
-  if (typeof toolName !== "string" || trimAscii(toolName).length === 0) {
-    return { action: "allow" };
-  }
-
-  const env = opts.env ?? process.env;
-  const defaultDisableRaw = env?.[DEFAULT_DISABLE_VAR];
-  if (
-    typeof defaultDisableRaw === "string" &&
-    DEFAULT_TRUTHY_VALUES.has(trimAscii(defaultDisableRaw).toLowerCase())
-  ) {
-    return { action: "allow" };
-  }
-
-  const rules = loadRules(opts.specDir, env);
-  const disableRaw = env?.[rules.env.disableVar];
-  if (
-    typeof disableRaw === "string" &&
-    rules.env.truthyValues.includes(trimAscii(disableRaw).toLowerCase())
-  ) {
-    return { action: "allow" };
-  }
-
-  const guardCfg = rules.guard;
+export function inspectToolCall(toolName, args, guardCfg) {
+  if (typeof toolName !== "string" || !trimAscii(toolName)) return { action: "allow" };
   const normalizedTool = normalizeToolName(toolName);
   const shellTools = new Set(guardCfg.shellTools);
   if (!shellTools.has(normalizedTool)) {

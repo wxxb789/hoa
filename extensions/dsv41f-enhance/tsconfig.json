@@ -13,7 +13,6 @@
     "types": []
   },
   "include": [
-    "core/index.d.ts",
     "adapters/pi-family.ts",
     "adapters/opencode.ts"
   ]

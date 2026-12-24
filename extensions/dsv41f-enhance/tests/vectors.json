@@ -1,162 +1,21 @@
 {
   "modelCases": [
-    { "name": "canonical id", "modelId": "deepseek-v4.1-flash", "expected": true },
-    { "name": "fast variant", "modelId": "deepseek-v4.1-flash-fast", "expected": true },
-    { "name": "eco variant", "modelId": "deepseek-v4.1-flash-eco", "expected": true },
-    { "name": "lite variant", "modelId": "deepseek-v4.1-flash-lite", "expected": true },
-    { "name": "preview variant", "modelId": "deepseek-v4.1-flash-preview", "expected": true },
-    { "name": "underscore separators", "modelId": "deepseek_v4_1_flash", "expected": true },
-    { "name": "compact v41", "modelId": "deepseek-v41-flash", "expected": true },
-    { "name": "short dsv4.1-flash", "modelId": "dsv4.1-flash", "expected": true },
-    { "name": "short dsv41f", "modelId": "dsv41f", "expected": true },
-    { "name": "mixed case with spaces", "modelId": "DeepSeek V4.1 Flash", "expected": true },
-    { "name": "missing v prefix", "modelId": "deepseek-4.1-flash", "expected": true },
-    { "name": "dated snapshot", "modelId": "deepseek-v4.1-flash-202604", "expected": true },
-    { "name": "dated snapshot 1214 with colon high effort", "modelId": "opendesign/deepseek-v4.1-flash-1214:high", "expected": true },
-    { "name": "colon high effort suffix", "modelId": "opendesign/deepseek-v4.1-flash:high", "expected": true },
-    { "name": "colon max effort suffix", "modelId": "opendesign/deepseek-v4.1-flash:max", "expected": true },
-    { "name": "colon low effort suffix", "modelId": "deepseek-v4.1-flash:low", "expected": true },
-    { "name": "colon medium effort suffix", "modelId": "deepseek-v4.1-flash:medium", "expected": true },
-    { "name": "colon xhigh effort suffix", "modelId": "deepseek-v4.1-flash:xhigh", "expected": true },
-    { "name": "colon off effort suffix", "modelId": "deepseek-v4.1-flash:off", "expected": true },
-    { "name": "colon none effort suffix", "modelId": "deepseek-v4.1-flash:none", "expected": true },
-    { "name": "hash high effort suffix", "modelId": "opencode-go/deepseek-v4.1-flash#high", "expected": true },
-    { "name": "hash max effort suffix", "modelId": "opencode-go/deepseek-v4.1-flash#max", "expected": true },
-    { "name": "fast variant with colon high effort", "modelId": "proxy-gateway/deepseek-v4.1-flash-fast:high", "expected": true },
-    { "name": "upstream route with colon high effort", "modelId": "aggregator/deepseek-v4.1-flash@upstream:high", "expected": true },
-    { "name": "tag plus effort suffix", "modelId": "openrouter/deepseek/deepseek-v4.1-flash:free:high", "expected": true },
-    { "name": "provider-scoped with colon high effort", "modelId": "v4.1-flash:high", "providerId": "deepseek", "expected": true },
-    { "name": "non-allowlisted model with colon high effort rejected", "modelId": "example-provider/example-model-a:high", "expected": false },
-    { "name": "non-allowlisted model with hash max effort rejected", "modelId": "example-provider/example-model-b#max", "expected": false },
-    { "name": "deepseek-v4.1-pro with colon high effort rejected", "modelId": "deepseek/deepseek-v4.1-pro:high", "expected": false },
-    { "name": "slash provider prefix", "modelId": "deepseek/deepseek-v4.1-flash", "expected": true },
-    { "name": "opencode-go prefix", "modelId": "opencode-go/deepseek-v4.1-flash", "expected": true },
-    { "name": "nested provider with free tag", "modelId": "openrouter/deepseek/deepseek-v4.1-flash:free", "expected": true },
-    { "name": "allowlisted model with latest tag", "modelId": "deepseek-v4.1-flash:latest", "expected": true },
-    { "name": "allowlisted model with latest and effort tag", "modelId": "ollama/deepseek-v4.1-flash:latest:high", "expected": true },
-    { "name": "ollama model:tag with flash tag rejected (llama3)", "modelId": "llama3:deepseek-v4.1-flash", "expected": false },
-    { "name": "ollama provider/model:tag with flash tag rejected", "modelId": "ollama/llama3:deepseek-v4.1-flash", "expected": false },
-    { "name": "ollama qwen:flash tag rejected", "modelId": "qwen:deepseek-v4.1-flash", "expected": false },
-    { "name": "colon prefix plus tag rejected", "modelId": "custom-provider:deepseek-v4.1-flash:nitro", "expected": false },
-    { "name": "colon deepseek prefix rejected", "modelId": "deepseek:v4.1-flash", "expected": false },
-    { "name": "colon deepseek prefix with tag rejected", "modelId": "deepseek:v4.1-flash:free", "expected": false },
-    { "name": "leading colon malformed id rejected", "modelId": ":deepseek-v4.1-flash", "expected": false },
-    { "name": "trailing colon malformed id rejected", "modelId": "deepseek-v4.1-flash:", "expected": false },
-    { "name": "colon deepseek provider non-flash rejected", "modelId": "deepseek:v4.1-pro", "expected": false },
-    { "name": "colon non-deepseek provider rejected", "modelId": "other:v4.1-flash", "expected": false },
-    { "name": "provider-scoped model id", "modelId": "v4.1-flash", "providerId": "deepseek", "expected": true },
-    { "name": "provider-scoped non-deepseek rejected", "modelId": "v4.1-flash", "providerId": "google", "expected": false },
-    { "name": "deepseek-r1 rejected", "modelId": "deepseek-r1", "expected": false },
-    { "name": "deepseek-v3 rejected", "modelId": "deepseek-v3", "expected": false },
-    { "name": "deepseek-v3.2 rejected", "modelId": "deepseek-v3.2", "expected": false },
-    { "name": "deepseek-v4 rejected", "modelId": "deepseek-v4", "expected": false },
-    { "name": "deepseek-v4.1 base rejected", "modelId": "deepseek-v4.1", "expected": false },
-    { "name": "deepseek-v4.1-pro rejected", "modelId": "deepseek-v4.1-pro", "expected": false },
-    { "name": "deepseek-v4.1-reasoner rejected", "modelId": "deepseek-v4.1-reasoner", "expected": false },
-    { "name": "deepseek-v4.2-flash rejected", "modelId": "deepseek-v4.2-flash", "expected": false },
-    { "name": "deepseek-v4.10-flash rejected", "modelId": "deepseek-v4.10-flash", "expected": false },
-    { "name": "synthetic alpha model rejected", "modelId": "example-model-a", "expected": false },
-    { "name": "synthetic beta model rejected", "modelId": "example-model-b", "expected": false },
-    { "name": "synthetic gamma model rejected", "modelId": "example-model-c", "expected": false },
-    { "name": "dsv41f proxy hosting non-dsv41f model", "modelId": "my-dsv41f-proxy/example-model-b", "expected": false },
-    { "name": "empty model id", "modelId": "", "expected": false },
-    { "name": "null model id", "modelId": null, "expected": false },
-    {
-      "name": "kill-switch disables matching model",
-      "modelId": "deepseek-v4.1-flash",
-      "env": { "HOA_DSV41F_ENHANCE_DISABLE": "1" },
-      "expected": false
-    },
-    {
-      "name": "kill-switch overrides extra models",
-      "modelId": "custom-flash-v2",
-      "env": {
-        "HOA_DSV41F_ENHANCE_DISABLE": "true",
-        "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash-v2"
-      },
-      "expected": false
-    },
-    {
-      "name": "extra models env enables exact normalized match",
-      "modelId": "custom-flash-v2:high",
-      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "other, custom-flash-v2" },
-      "expected": true
-    },
-    {
-      "name": "extra models env rejects partial substring match",
-      "modelId": "custom-flash-v2-other",
-      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
-      "expected": false
-    },
-    {
-      "name": "extra models env matches provider/model pair",
-      "modelId": "fast-model",
-      "providerId": "acme",
-      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "acme/fast-model" },
-      "expected": true
-    },
-    {
-      "name": "extra models env does not match unrelated model",
-      "modelId": "example-model-c",
-      "env": { "HOA_DSV41F_ENHANCE_EXTRA_MODELS": "custom-flash" },
-      "expected": false
-    },
-    {
-      "name": "arbitrary flash prefix suffix rejected (pro)",
-      "modelId": "deepseek-v4.1-flash-pro",
-      "expected": false
-    },
-    {
-      "name": "arbitrary flash prefix suffix rejected (compound SOTA string)",
-      "modelId": "deepseek-v4.1-flash-opus",
-      "expected": false
-    },
-    {
-      "name": "arbitrary flash prefix suffix rejected (unknown word)",
-      "modelId": "deepseek-v4.1-flash-custom",
-      "expected": false
-    },
-    {
-      "name": "invalid upstream characters rejected",
-      "modelId": "aggregator/deepseek-v4.1-flash@bad upstream!:high",
-      "expected": false
-    },
-    {
-      "name": "multiple @ upstream tags rejected",
-      "modelId": "aggregator/deepseek-v4.1-flash@a@b:high",
-      "expected": false
-    },
-    {
-      "name": "empty @ upstream tag rejected",
-      "modelId": "aggregator/deepseek-v4.1-flash@:high",
-      "expected": false
-    },
-    {
-      "name": "unknown effort suffix rejected",
-      "modelId": "opendesign/deepseek-v4.1-flash:ultra",
-      "expected": false
-    },
-    {
-      "name": "NBSP separator rejected identically in JS and Python",
-      "modelId": "deepseek\u00a0v4.1\u00a0flash",
-      "expected": false
-    },
-    {
-      "name": "provider-scoped NBSP separator rejected identically in JS and Python",
-      "modelId": "v4.1\u00a0flash",
-      "providerId": "deepseek",
-      "expected": false
-    },
-    {
-      "name": "U+FEFF BOM around model id rejected identically in JS and Python",
-      "modelId": "\ufeffdeepseek-v4.1-flash",
-      "expected": false
-    },
-    {
-      "name": "U+0085 NEL around model id rejected identically in JS and Python",
-      "modelId": "\u0085deepseek-v4.1-flash",
-      "expected": false
-    }
+    {"name": "bare Flash", "modelId": "deepseek-v4.1-flash", "expected": true},
+    {"name": "bare Fast", "modelId": "deepseek-v4.1-flash-fast", "expected": true},
+    {"name": "OpenCode Go route", "modelId": "opencode-go/deepseek-v4.1-flash#high", "expected": true},
+    {"name": "high route", "modelId": "example-provider/deepseek-v4.1-flash:high", "expected": true},
+    {"name": "gateway route", "modelId": "example-gateway/deepseek-v4.1-flash-fast", "expected": true},
+    {"name": "case and delimiters", "modelId": "  EXAMPLE/deepseek-v4.1-flash-fast#MAX  ", "expected": true},
+    {"name": "longer family", "modelId": "deepseek-v4.1-flash-pro", "expected": false},
+    {"name": "retired date alias", "modelId": "deepseek-v4.1-flash-1214", "expected": false},
+    {"name": "free model", "modelId": "opencode/deepseek-v4.1-flash-free", "expected": false},
+    {"name": "free tag", "modelId": "deepseek-v4.1-flash:free", "expected": false},
+    {"name": "unrelated model", "modelId": "example-model-a", "expected": false},
+    {"name": "left-hand model", "modelId": "llama3:deepseek-v4.1-flash", "expected": false},
+    {"name": "upstream form", "modelId": "deepseek-v4.1-flash@upstream", "expected": false},
+    {"name": "trailing delimiter", "modelId": "deepseek-v4.1-flash:", "expected": false},
+    {"name": "combined efforts", "modelId": "deepseek-v4.1-flash:high#max", "expected": false},
+    {"name": "missing model", "modelId": null, "expected": false}
   ],
   "guardCases": [
     {

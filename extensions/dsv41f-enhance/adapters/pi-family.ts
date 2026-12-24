@@ -1,18 +1,12 @@
 import {
-  buildPromptAddon,
   createAdapterModelGate,
-  createEditLoopBreaker,
   emitDebugLog,
-  getUserTurnSuffix,
-  getUserTurnSuffixSentinel,
   injectUserTurnSuffix,
   inspectToolCall,
-  inspectWorktreeRelativePath,
-  isSystemPromptEnabled,
-  isUserTurnSteerEnabled,
+  steeringEnabled,
 } from "../core/index.mjs";
 
-export interface PiModelRef {
+interface PiModelRef {
   id?: string;
   modelId?: string;
   model?: string;
@@ -21,12 +15,11 @@ export interface PiModelRef {
   providerID?: string;
 }
 
-export interface PiSessionManager {
+interface PiSessionManager {
   getSessionId?: () => string | undefined;
 }
 
-export interface PiHookContext {
-  cwd?: string;
+interface PiHookContext {
   sessionId?: string;
   sessionManager?: PiSessionManager | null;
   model?: PiModelRef | string | null;
@@ -34,18 +27,16 @@ export interface PiHookContext {
   provider?: string;
 }
 
-export interface PiBeforeAgentStartEvent {
-  systemPrompt?: string | string[];
-  cwd?: string;
+interface PiBeforeAgentStartEvent {
   model?: PiModelRef | string | null;
 }
 
-export interface PiContextEvent {
+interface PiContextEvent {
   messages?: unknown[];
   model?: PiModelRef | string | null;
 }
 
-export interface PiToolCallEvent {
+interface PiToolCallEvent {
   toolName?: string;
   name?: string;
   tool?: string;
@@ -53,31 +44,16 @@ export interface PiToolCallEvent {
   args?: unknown;
   arguments?: unknown;
   params?: unknown;
-  cwd?: string;
   model?: PiModelRef | string | null;
 }
 
-export interface PiToolResultEvent {
-  toolName?: string;
-  name?: string;
-  tool?: string;
-  input?: unknown;
-  args?: unknown;
-  arguments?: unknown;
-  params?: unknown;
-  isError?: boolean;
-  error?: unknown;
-  cwd?: string;
-  model?: PiModelRef | string | null;
-}
-
-export interface PiExtensionAPI {
+interface PiExtensionAPI {
   on(
     event: "before_agent_start",
     handler: (
       event: PiBeforeAgentStartEvent,
       ctx?: PiHookContext,
-    ) => { systemPrompt: string | string[] } | undefined,
+    ) => void,
   ): void;
   on(
     event: "context",
@@ -92,10 +68,6 @@ export interface PiExtensionAPI {
       event: PiToolCallEvent,
       ctx?: PiHookContext,
     ) => { block: true; reason: string } | undefined,
-  ): void;
-  on(
-    event: "tool_result",
-    handler: (event: PiToolResultEvent, ctx?: PiHookContext) => void,
   ): void;
   on(
     event: "session_shutdown",
@@ -163,24 +135,11 @@ function resolvePiSessionKey(ctx: PiHookContext | undefined): { key: string; has
   return { key: DEFAULT_SESSION_KEY, hasExplicitId: false };
 }
 
-/**
- * Pi-family extension adapter for `omp`, `pi`, and `omo` (native / Senpi edition).
- * Activates only for allowlisted models (default: DeepSeek V4.1 Flash):
- * - `context`: ephemerally appends bilingual user-turn steering suffix to every real user message
- *   (enabled by default; disable with `HOA_DSV41F_STEER=off`).
- * - `before_agent_start`: tracks session model; appends legacy `core.md` + `stacks/*.md` to
- *   `systemPrompt` only when `HOA_DSV41F_SYSTEM_PROMPT=on`.
- * - `tool_call` / `tool_result`: deterministic pre-tool shell guard (L27/L28/L34),
- *   linked-worktree relative path guard (WT1), and edit/patch retry loop-breaker (LP1).
- */
 export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
   const gate = createAdapterModelGate();
   if (!gate) return;
-  const { specDir, lookup } = gate;
-  const specOptions = { specDir };
+  const { guard, lookup, suffix } = gate;
   const sessionModels = new Map<string, ResolvedModel>();
-  const sessionCwds = new Map<string, string>();
-  const loopBreaker = createEditLoopBreaker(specOptions);
 
   emitDebugLog("pi-family", "loaded");
 
@@ -192,17 +151,6 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       }
     }
     sessionModels.set(sessionKey, model);
-  }
-
-  function rememberCwd(sessionKey: string, cwd: string | undefined): void {
-    if (typeof cwd !== "string" || cwd.trim().length === 0) return;
-    if (sessionCwds.size >= MAX_TRACKED_SESSIONS && !sessionCwds.has(sessionKey)) {
-      const oldest = sessionCwds.keys().next().value;
-      if (oldest !== undefined) {
-        sessionCwds.delete(oldest);
-      }
-    }
-    sessionCwds.set(sessionKey, cwd.trim());
   }
 
   function resolveSessionModel(
@@ -220,48 +168,8 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
   }
 
   pi.on("before_agent_start", (event, ctx) => {
-    const { key: sessionKey } = resolvePiSessionKey(ctx);
-    const model = extractPiModel(event, ctx);
-    rememberModel(sessionKey, model);
-    const cwd = ctx?.cwd ?? event?.cwd;
-    rememberCwd(sessionKey, cwd);
-
-    const profile = lookup(model.modelId, model.providerId);
-    if (!profile) {
-      return undefined;
-    }
-    emitDebugLog("pi-family", "model_matched", {
-      hook: "before_agent_start",
-      profile: profile.id,
-      model: model.modelId,
-    });
-    if (!isSystemPromptEnabled(profile, specOptions)) {
-      return undefined;
-    }
-
-    const addon = buildPromptAddon(cwd, { specDir, profile, cache: true });
-    if (!addon) {
-      return undefined;
-    }
-
-    const existing = event?.systemPrompt;
-    if (Array.isArray(existing)) {
-      if (existing.some((entry) => typeof entry === "string" && entry.includes(addon))) {
-        return undefined;
-      }
-      return {
-        systemPrompt: [...existing, addon],
-      };
-    }
-
-    const existingText = typeof existing === "string" ? existing : "";
-    if (existingText.includes(addon)) {
-      return undefined;
-    }
-
-    return {
-      systemPrompt: existingText ? `${existingText}\n\n${addon}` : addon,
-    };
+    const { key } = resolvePiSessionKey(ctx);
+    rememberModel(key, extractPiModel(event, ctx));
   });
 
   pi.on("context", (event, ctx) => {
@@ -275,26 +183,14 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return undefined;
     }
 
-    const profile = lookup(model.modelId, model.providerId);
-    if (!profile || !isUserTurnSteerEnabled(profile, specOptions)) {
-      return undefined;
-    }
-
-    const suffix = getUserTurnSuffix(profile, specOptions);
-    if (!suffix) {
-      return undefined;
-    }
-
-    const result = injectUserTurnSuffix(event?.messages, suffix, {
-      sentinel: getUserTurnSuffixSentinel(profile, specOptions),
-    });
+    if (!lookup(model.modelId) || !steeringEnabled()) return;
+    const result = injectUserTurnSuffix(event?.messages, suffix);
     if (!result.changed) {
       return undefined;
     }
 
     emitDebugLog("pi-family", "user_suffix_injected", {
       hook: "context",
-      profile: profile.id,
       model: model.modelId,
     });
     return { messages: result.messages };
@@ -311,35 +207,10 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return undefined;
     }
 
-    const profile = lookup(model.modelId, model.providerId);
-    if (!profile || profile.shellGuard === false) {
-      return undefined;
-    }
-
-    const cwd = ctx?.cwd ?? event?.cwd ?? sessionCwds.get(sessionKey);
+    if (!lookup(model.modelId)) return;
     const toolName = event?.toolName ?? event?.name ?? event?.tool ?? "";
     const toolArgs = event?.input ?? event?.args ?? event?.arguments ?? event?.params;
-
-    const loopVerdict = loopBreaker.beforeToolCall(sessionKey, toolName, toolArgs, cwd);
-    if (loopVerdict.action === "block") {
-      emitDebugLog("pi-family", "tool_blocked", {
-        ruleId: loopVerdict.ruleId,
-        tool: toolName,
-      });
-      return { block: true, reason: loopVerdict.reason };
-    }
-
-    const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd, specOptions);
-    if (wtVerdict.action === "block") {
-      loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
-      emitDebugLog("pi-family", "tool_blocked", {
-        ruleId: wtVerdict.ruleId,
-        tool: toolName,
-      });
-      return { block: true, reason: wtVerdict.reason };
-    }
-
-    const verdict = inspectToolCall(toolName, toolArgs, specOptions);
+    const verdict = inspectToolCall(toolName, toolArgs, guard);
     if (verdict.action === "block") {
       emitDebugLog("pi-family", "tool_blocked", {
         ruleId: verdict.ruleId,
@@ -350,29 +221,10 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
     return undefined;
   });
 
-  pi.on("tool_result", (event, ctx) => {
-    const { key: sessionKey } = resolvePiSessionKey(ctx);
-    const model = resolveSessionModel(event, ctx);
-    if (!model) {
-      return;
-    }
-    const profile = lookup(model.modelId, model.providerId);
-    if (!profile || profile.shellGuard === false) {
-      return;
-    }
-    const cwd = ctx?.cwd ?? event?.cwd ?? sessionCwds.get(sessionKey);
-    const toolName = event?.toolName ?? event?.name ?? event?.tool ?? "";
-    const toolArgs = event?.input ?? event?.args ?? event?.arguments ?? event?.params;
-    const failed = event?.isError === true || Boolean(event?.error);
-    loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, failed, cwd);
-  });
-
   try {
     pi.on("session_shutdown", (_event, ctx) => {
       const { key: sessionKey } = resolvePiSessionKey(ctx);
       sessionModels.delete(sessionKey);
-      sessionCwds.delete(sessionKey);
-      loopBreaker.clearSession(sessionKey);
     });
   } catch {
     // Hosts that reject unknown hook names must not fail extension registration.

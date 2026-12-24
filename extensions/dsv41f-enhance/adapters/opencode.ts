@@ -1,21 +1,12 @@
 import {
-  buildPromptAddon,
   createAdapterModelGate,
-  createEditLoopBreaker,
   emitDebugLog,
-  getUserTurnSuffix,
-  getUserTurnSuffixSentinel,
   injectUserTurnSuffix,
   inspectToolCall,
-  inspectWorktreeRelativePath,
-  isSystemPromptEnabled,
-  isUserTurnSteerEnabled,
+  steeringEnabled,
 } from "../core/index.mjs";
-import type { EditLoopBreaker } from "../core/index.d.ts";
 
-export const PLUGIN_ID = "hoa-dsv41f-enhance";
-
-export interface OpenCodeModelRef {
+interface OpenCodeModelRef {
   id?: string;
   modelID?: string;
   modelId?: string;
@@ -24,38 +15,15 @@ export interface OpenCodeModelRef {
   provider?: string;
 }
 
-export interface OpenCodeLocation {
-  directory?: string;
-  worktree?: string;
-  workspaceID?: string;
-  project?: {
-    id?: string;
-    directory?: string;
-    worktree?: string;
-  };
-}
-
-export interface OpenCodeSystemPart {
-  type: "text";
-  text: string;
-  [key: string]: unknown;
-}
-
-export interface OpenCodeEventPayload {
+interface OpenCodeEventPayload {
   id?: string;
   sessionID?: string;
-  directory?: string;
-  worktree?: string;
-  location?: OpenCodeLocation | string;
   status?: {
     type?: string;
   } | string;
   info?: {
     id?: string;
     sessionID?: string;
-    directory?: string;
-    worktree?: string;
-    location?: OpenCodeLocation | string;
     model?: OpenCodeModelRef | string | null;
     modelID?: string;
     modelId?: string;
@@ -67,27 +35,26 @@ export interface OpenCodeEventPayload {
   providerID?: string;
 }
 
-export interface OpenCodeLifecycleEvent {
+interface OpenCodeLifecycleEvent {
   type?: string;
   properties?: OpenCodeEventPayload;
   data?: OpenCodeEventPayload;
 }
 
-export interface OpenCodeV2Disposable {
+interface OpenCodeV2Disposable {
   dispose: () => void | Promise<void>;
 }
 
-export interface OpenCodeV2ContextHookInput {
+interface OpenCodeV2ContextHookInput {
   sessionID?: string;
   agent?: string;
   model?: OpenCodeModelRef | string | null;
-  system?: Array<string | OpenCodeSystemPart>;
   messages?: unknown[];
   tools?: Record<string, unknown>;
   options?: Record<string, unknown>;
 }
 
-export interface OpenCodeV2ToolBeforeInput {
+interface OpenCodeV2ToolBeforeInput {
   tool: string;
   info?: unknown;
   sessionID?: string;
@@ -98,32 +65,12 @@ export interface OpenCodeV2ToolBeforeInput {
   input?: unknown;
 }
 
-export interface OpenCodeV2ToolAfterInput {
-  tool: string;
-  info?: unknown;
-  sessionID?: string;
-  agent?: string;
-  messageID?: string;
-  id?: string;
-  codemode?: boolean;
-  input?: unknown;
-  result?: unknown;
-  error?: unknown;
-  status?: string;
-}
-
-export interface OpenCodeV2SessionRecord {
+interface OpenCodeV2SessionRecord {
   id?: string;
   model?: OpenCodeModelRef | string | null;
-  directory?: string;
-  worktree?: string;
-  location?: OpenCodeLocation | string;
 }
 
-export interface OpenCodeV2PluginContext {
-  location?: OpenCodeLocation | string;
-  directory?: string;
-  worktree?: string;
+interface OpenCodeV2PluginContext {
   options?: Record<string, unknown>;
   session?: {
     hook?: (
@@ -137,7 +84,7 @@ export interface OpenCodeV2PluginContext {
   tool?: {
     hook?: (
       name: string,
-      handler: (input: OpenCodeV2ToolBeforeInput & OpenCodeV2ToolAfterInput) => void | Promise<void>,
+      handler: (input: OpenCodeV2ToolBeforeInput) => void | Promise<void>,
     ) => OpenCodeV2Disposable | Promise<OpenCodeV2Disposable>;
   };
   event?: {
@@ -148,7 +95,7 @@ export interface OpenCodeV2PluginContext {
   };
 }
 
-export interface OpenCodeV2PluginDefinition {
+interface OpenCodeV2PluginDefinition {
   id: string;
   setup: (ctx: OpenCodeV2PluginContext) => Promise<() => Promise<void>>;
 }
@@ -159,9 +106,6 @@ interface ResolvedModel {
 }
 
 const MAX_IDLE_SESSIONS = 256;
-const MAX_IN_FLIGHT_CALLS = 512;
-const MAX_TRACKED_SESSION_CWDS = 256;
-
 // Lifecycle event sets handled by the OpenCode V2 session model tracker.
 const SESSION_CLEANUP_EVENTS: Record<string, true> = {
   "session.deleted": true,
@@ -226,154 +170,6 @@ function extractOpenCodeModel(
   return { modelId: undefined, providerId: fallbackProvider };
 }
 
-function extractLocationCwd(location: OpenCodeLocation | string | undefined): string | undefined {
-  if (typeof location === "string" && location.trim().length > 0) {
-    return location.trim();
-  }
-  if (location && typeof location === "object") {
-    return (
-      location.directory ??
-      location.worktree ??
-      location.project?.directory ??
-      location.project?.worktree
-    );
-  }
-  return undefined;
-}
-
-/**
- * Detect structured tool execution errors in OpenCode V2 `tool.hook("execute.after")` payloads.
- *
- * Uses ONLY native structured V2 fields (`status === "error"`, `error`, `result.metadata.error`,
- * `result.metadata.isError`)
- * — never scrapes free-form output text (which false-positives when a successful edit echoes diff
- * or LSP output containing `"error:"`).
- */
-function isOpenCodeToolOutcomeError(
-  input:
-    | {
-        error?: unknown;
-        status?: string;
-        result?: unknown;
-      }
-    | undefined,
-): boolean {
-  if (Boolean(input?.error)) {
-    return true;
-  }
-  if (typeof input?.status === "string") {
-    if (input.status.trim().toLowerCase() === "error") {
-      return true;
-    }
-  }
-  const resultRec =
-    input?.result && typeof input.result === "object"
-      ? (input.result as Record<string, unknown>)
-      : undefined;
-  if (resultRec) {
-    const meta =
-      resultRec.metadata && typeof resultRec.metadata === "object"
-        ? (resultRec.metadata as Record<string, unknown>)
-        : undefined;
-    if (meta && (meta.isError === true || Boolean(meta.error))) {
-      return true;
-    }
-  }
-  return false;
-}
-
-interface TrackedInFlightCall {
-  sessionKey: string;
-  tool: string;
-  args: unknown;
-  cwd?: string;
-}
-
-function normalizeSessionKey(sessionID: unknown): string {
-  return typeof sessionID === "string" && sessionID.trim().length > 0
-    ? sessionID.trim()
-    : "__default__";
-}
-
-function makeCompositeCallKey(
-  sessionID: unknown,
-  callID: unknown,
-): string | undefined {
-  if (typeof callID !== "string" || callID.length === 0) {
-    return undefined;
-  }
-  return `${normalizeSessionKey(sessionID)}::${callID}`;
-}
-
-/**
- * Bounded LRU tracker for in-flight OpenCode V2 tool calls with per-session eviction so
- * aborted or unhandled tool calls that never reach `execute.after` never leak memory indefinitely.
- *
- * Always keyed by composite `${sessionId}::${callId}` so concurrent sessions reusing provider
- * call IDs (e.g. `call_1`) can never cross-contaminate LP1 strike counts.
- */
-function createInFlightCallStore() {
-  const calls = new Map<string, TrackedInFlightCall>();
-
-  function record(sessionID: unknown, callID: unknown, entry: TrackedInFlightCall): void {
-    const callKey = makeCompositeCallKey(sessionID, callID);
-    if (!callKey) {
-      return;
-    }
-    if (calls.has(callKey)) {
-      calls.delete(callKey);
-    } else if (calls.size >= MAX_IN_FLIGHT_CALLS) {
-      const oldest = calls.keys().next().value;
-      if (oldest !== undefined) {
-        calls.delete(oldest);
-      }
-    }
-    calls.set(callKey, entry);
-  }
-
-  function consume(sessionID: unknown, callID: unknown): TrackedInFlightCall | undefined {
-    const callKey = makeCompositeCallKey(sessionID, callID);
-    if (!callKey) {
-      return undefined;
-    }
-    const existing = calls.get(callKey);
-    if (existing !== undefined) {
-      calls.delete(callKey);
-    }
-    return existing;
-  }
-
-  function clearSession(sessionKey: string): void {
-    for (const [key, entry] of calls.entries()) {
-      if (entry.sessionKey === sessionKey) {
-        calls.delete(key);
-      }
-    }
-  }
-
-  function clear(): void {
-    calls.clear();
-  }
-
-  return { record, consume, clearSession, clear };
-}
-
-function extractPayloadCwd(payload: OpenCodeEventPayload | undefined): string | undefined {
-  const direct =
-    payload?.directory ??
-    payload?.worktree ??
-    extractLocationCwd(payload?.location) ??
-    payload?.info?.directory ??
-    payload?.info?.worktree ??
-    extractLocationCwd(payload?.info?.location);
-  return typeof direct === "string" && direct.trim().length > 0 ? direct.trim() : undefined;
-}
-
-/**
- * Replace only the modified element(s) in-place inside `targetMessages` so OpenCode V2's
- * `session.hook("context")` (which reads the mutated `input.messages` array reference)
- * observe the cloned message while the original message/part objects stay unmutated.
- */
 function applyClonedMessagesInPlace(
   targetMessages: unknown[],
   nextMessages: readonly unknown[],
@@ -382,55 +178,6 @@ function applyClonedMessagesInPlace(
     if (targetMessages[i] !== nextMessages[i]) {
       targetMessages[i] = nextMessages[i];
     }
-  }
-}
-
-function extractSystemEntryText(entry: unknown): string | undefined {
-  if (typeof entry === "string") {
-    return entry;
-  }
-  if (entry !== null && typeof entry === "object" && "text" in entry && typeof entry.text === "string") {
-    return entry.text;
-  }
-  return undefined;
-}
-
-function appendPromptAddonToSystem(
-  system: Array<string | OpenCodeSystemPart>,
-  addon: string,
-): void {
-  const alreadyPresent = system.some((entry) => {
-    const text = extractSystemEntryText(entry);
-    return text !== undefined && text.includes(addon);
-  });
-  if (!alreadyPresent) {
-    system.push({ type: "text", text: addon });
-  }
-}
-
-function runOpenCodeToolGuards(
-  loopBreaker: EditLoopBreaker,
-  sessionKey: string,
-  toolName: string,
-  toolArgs: unknown,
-  cwd: string | undefined,
-  specOptions: { specDir: string },
-): void {
-  const loopVerdict = loopBreaker.beforeToolCall(sessionKey, toolName, toolArgs, cwd);
-  if (loopVerdict.action === "block") {
-    emitDebugLog("opencode-v2", "tool_blocked", { ruleId: loopVerdict.ruleId, tool: toolName });
-    throw new Error(`[dsv41f-enhance:${loopVerdict.ruleId}] ${loopVerdict.reason}`);
-  }
-  const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd, specOptions);
-  if (wtVerdict.action === "block") {
-    loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
-    emitDebugLog("opencode-v2", "tool_blocked", { ruleId: wtVerdict.ruleId, tool: toolName });
-    throw new Error(`[dsv41f-enhance:${wtVerdict.ruleId}] ${wtVerdict.reason}`);
-  }
-  const verdict = inspectToolCall(toolName, toolArgs, specOptions);
-  if (verdict.action === "block") {
-    emitDebugLog("opencode-v2", "tool_blocked", { ruleId: verdict.ruleId, tool: toolName });
-    throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
   }
 }
 
@@ -447,11 +194,7 @@ interface SessionModelTracker {
   clear: () => void;
 }
 
-function createSessionModelTracker(
-  onSessionCleanup?: (sessionID: string) => void,
-  onSessionIdle?: (sessionID: string) => void,
-  onSessionCwd?: (sessionID: string, cwd: string) => void,
-): SessionModelTracker {
+function createSessionModelTracker(): SessionModelTracker {
   const sessionStates = new Map<string, SessionModelState>();
   const idleSessions = new Set<string>();
 
@@ -475,7 +218,6 @@ function createSessionModelTracker(
       return;
     }
     existing.activeRequestModel = undefined;
-    onSessionIdle?.(key);
     if (existing.selectedModel === undefined) {
       sessionStates.delete(key);
       idleSessions.delete(key);
@@ -522,7 +264,7 @@ function createSessionModelTracker(
     if (state.selectedModel === undefined && model.modelId) {
       state.selectedModel = model;
     }
-    // Never evict active or in-flight sessions; only prune idle entries if needed.
+    // Never evict active sessions; only prune idle entries if needed.
     touchSession(key, state);
     pruneIdleSessions();
   }
@@ -602,12 +344,7 @@ function createSessionModelTracker(
     if (SESSION_CLEANUP_EVENTS[evt.type]) {
       sessionStates.delete(sid);
       idleSessions.delete(sid);
-      onSessionCleanup?.(sid);
       return;
-    }
-    const evtCwd = extractPayloadCwd(payload);
-    if (evtCwd) {
-      onSessionCwd?.(sid, evtCwd);
     }
     if (SESSION_SELECTED_MODEL_EVENTS[evt.type]) {
       const selected = extractPayloadModel(payload);
@@ -664,12 +401,6 @@ function createSessionModelTracker(
   };
 }
 
-/**
- * OpenCode V2 (`>= 2.x`, verified against `opencode v2.6.7`) plugin setup function.
- * Registers `session.hook("context")`, `tool.hook("execute.before")`, `tool.hook("execute.after")`,
- * and a background `event.subscribe(...)` lifecycle listener, returning a disposer that tears down
- * all handles.
- */
 export async function setupOpenCodeV2Plugin(
   ctx: OpenCodeV2PluginContext = {},
 ): Promise<() => Promise<void>> {
@@ -684,47 +415,8 @@ export async function setupOpenCodeV2Plugin(
 
   const gate = createAdapterModelGate();
   if (!gate) return noop;
-  const { specDir, lookup } = gate;
-  const specOptions = { specDir };
-  const baseCwd = ctx.directory ?? ctx.worktree ?? extractLocationCwd(ctx.location);
-  const loopBreaker = createEditLoopBreaker(specOptions);
-  const sessionCwds = new Map<string, string>();
-  const inFlightCalls = createInFlightCallStore();
-
-  function rememberSessionCwd(sessionID: string | undefined, cwd: string | undefined): void {
-    if (
-      typeof sessionID !== "string" ||
-      sessionID.trim().length === 0 ||
-      typeof cwd !== "string" ||
-      cwd.trim().length === 0
-    ) {
-      return;
-    }
-    const key = sessionID.trim();
-    if (sessionCwds.has(key)) {
-      sessionCwds.delete(key);
-    } else if (sessionCwds.size >= MAX_TRACKED_SESSION_CWDS) {
-      const oldest = sessionCwds.keys().next().value;
-      if (oldest !== undefined) {
-        sessionCwds.delete(oldest);
-      }
-    }
-    sessionCwds.set(key, cwd.trim());
-  }
-
-  const tracker = createSessionModelTracker(
-    (sid) => {
-      loopBreaker.clearSession(sid);
-      inFlightCalls.clearSession(sid);
-      sessionCwds.delete(sid);
-    },
-    (sid) => {
-      inFlightCalls.clearSession(sid);
-    },
-    (sid, cwd) => {
-      rememberSessionCwd(sid, cwd);
-    },
-  );
+  const { guard, lookup, suffix } = gate;
+  const tracker = createSessionModelTracker();
   const disposables: OpenCodeV2Disposable[] = [];
 
   emitDebugLog("opencode-v2", "loaded");
@@ -749,13 +441,8 @@ export async function setupOpenCodeV2Plugin(
     }
   }
 
-  function extractRecordCwd(record: OpenCodeV2SessionRecord | undefined): string | undefined {
-    const direct = record?.directory ?? record?.worktree ?? extractLocationCwd(record?.location);
-    return typeof direct === "string" && direct.trim().length > 0 ? direct.trim() : undefined;
-  }
-
   async function resolveV2ToolModel(
-    input: OpenCodeV2ToolBeforeInput | OpenCodeV2ToolAfterInput,
+    input: OpenCodeV2ToolBeforeInput,
   ): Promise<ResolvedModel | undefined> {
     const stored = tracker.lookupAndTouch(input?.sessionID);
     if (stored?.modelId) {
@@ -767,10 +454,6 @@ export async function setupOpenCodeV2Plugin(
         : undefined;
     if (sid) {
       const record = await fetchV2SessionRecord(sid);
-      const locCwd = extractRecordCwd(record);
-      if (locCwd) {
-        rememberSessionCwd(sid, locCwd);
-      }
       const fetched = extractOpenCodeModel(record?.model);
       if (fetched.modelId) {
         tracker.rememberSelectedModel(sid, fetched);
@@ -780,66 +463,16 @@ export async function setupOpenCodeV2Plugin(
     return undefined;
   }
 
-  async function resolveV2ToolCwd(
-    sessionKey: string,
-    recordedCwd?: string,
-  ): Promise<string | undefined> {
-    if (recordedCwd) {
-      return recordedCwd;
-    }
-    const cached = sessionCwds.get(sessionKey);
-    if (cached) {
-      return cached;
-    }
-    if (sessionKey !== "__default__") {
-      const record = await fetchV2SessionRecord(sessionKey);
-      const locCwd = extractRecordCwd(record);
-      if (locCwd) {
-        rememberSessionCwd(sessionKey, locCwd);
-        return locCwd;
-      }
-    }
-    return baseCwd;
-  }
-
   try {
     const contextHook = await ctx.session.hook("context", async (input) => {
       const model = extractOpenCodeModel(input?.model);
       tracker.rememberActiveRequestModel(input?.sessionID, model);
 
-      const profile = lookup(model.modelId, model.providerId);
-      if (!profile) {
-        return;
-      }
-
-      if (isUserTurnSteerEnabled(profile, specOptions) && Array.isArray(input?.messages)) {
-        const suffix = getUserTurnSuffix(profile, specOptions);
-        if (suffix) {
-          const result = injectUserTurnSuffix(input.messages, suffix, {
-            sentinel: getUserTurnSuffixSentinel(profile, specOptions),
-          });
-          if (result.changed) {
-            emitDebugLog("opencode-v2", "user_suffix_injected", {
-              hook: "session:context",
-              profile: profile.id,
-              model: model.modelId,
-            });
-            applyClonedMessagesInPlace(input.messages, result.messages);
-          }
-        }
-      }
-
-      if (isSystemPromptEnabled(profile, specOptions) && Array.isArray(input?.system)) {
-        const sid =
-          typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
-            ? input.sessionID.trim()
-            : undefined;
-        const effectiveCwd =
-          (sid ? sessionCwds.get(sid) : undefined) ?? baseCwd;
-        const addon = buildPromptAddon(effectiveCwd, { specDir, profile, cache: true });
-        if (addon) {
-          appendPromptAddonToSystem(input.system, addon);
-        }
+      if (!lookup(model.modelId) || !steeringEnabled() || !Array.isArray(input.messages)) return;
+      const result = injectUserTurnSuffix(input.messages, suffix);
+      if (result.changed) {
+        emitDebugLog("opencode-v2", "user_suffix_injected", { model: model.modelId });
+        applyClonedMessagesInPlace(input.messages, result.messages);
       }
     });
     if (contextHook && typeof contextHook.dispose === "function") {
@@ -851,69 +484,15 @@ export async function setupOpenCodeV2Plugin(
       if (!model) {
         return;
       }
-      const profile = lookup(model.modelId, model.providerId);
-      if (!profile || profile.shellGuard === false) {
-        return;
-      }
-
-      const sessionKey = normalizeSessionKey(input?.sessionID);
-      const toolName = input?.tool ?? "";
-      const toolArgs = input?.input;
-      const toolCwd = await resolveV2ToolCwd(sessionKey);
-      runOpenCodeToolGuards(loopBreaker, sessionKey, toolName, toolArgs, toolCwd, specOptions);
-
-      const callKey = input?.id;
-      if (typeof callKey === "string" && callKey.length > 0) {
-        inFlightCalls.record(sessionKey, callKey, {
-          sessionKey,
-          tool: toolName,
-          args: toolArgs,
-          cwd: toolCwd,
-        });
+      if (!lookup(model.modelId)) return;
+      const verdict = inspectToolCall(input.tool, input.input, guard);
+      if (verdict.action === "block") {
+        emitDebugLog("opencode-v2", "tool_blocked", { ruleId: verdict.ruleId, tool: input.tool });
+        throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
       }
     });
     if (toolHook && typeof toolHook.dispose === "function") {
       disposables.push(toolHook);
-    }
-
-    try {
-      const toolAfterHook = await ctx.tool.hook("execute.after", async (input) => {
-        const explicitSession =
-          typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
-            ? input.sessionID.trim()
-            : undefined;
-        const callKey = input?.id;
-        const recorded =
-          typeof callKey === "string"
-            ? inFlightCalls.consume(explicitSession, callKey)
-            : undefined;
-        const model = await resolveV2ToolModel(input);
-        if (!model) {
-          return;
-        }
-        const profile = lookup(model.modelId, model.providerId);
-        if (!profile || profile.shellGuard === false) {
-          return;
-        }
-        const sessionKey = recorded?.sessionKey ?? explicitSession;
-        if (!sessionKey) {
-          return;
-        }
-        const failed = isOpenCodeToolOutcomeError(input);
-        const toolCwd = await resolveV2ToolCwd(sessionKey, recorded?.cwd);
-        loopBreaker.recordOutcome(
-          sessionKey,
-          recorded?.tool ?? input?.tool ?? "",
-          recorded?.args ?? input?.input,
-          failed,
-          toolCwd,
-        );
-      });
-      if (toolAfterHook && typeof toolAfterHook.dispose === "function") {
-        disposables.push(toolAfterHook);
-      }
-    } catch {
-      // Older V2 hosts without `execute.after` must not fail plugin setup.
     }
   } catch (err) {
     for (const handle of disposables.splice(0)) {
@@ -965,8 +544,6 @@ export async function setupOpenCodeV2Plugin(
       }
     }
     tracker.clear();
-    inFlightCalls.clear();
-    sessionCwds.clear();
   };
 }
 
@@ -974,8 +551,8 @@ export async function setupOpenCodeV2Plugin(
  * Default export matching OpenCode V2 (`>= 2.x`) native plugin module contract
  * (`{ id, setup }`).
  */
-export const OpenCodeV2Plugin: OpenCodeV2PluginDefinition = {
-  id: PLUGIN_ID,
+const OpenCodeV2Plugin: OpenCodeV2PluginDefinition = {
+  id: "hoa-dsv41f-enhance",
   setup: setupOpenCodeV2Plugin,
 };
 
