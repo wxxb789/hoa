@@ -166,13 +166,14 @@ class CiParityTests(unittest.TestCase):
         # Partial group coverage fails; clean split passes.
         wf = copy.deepcopy(real_wf)
         wf["jobs"]["test"]["steps"][-1]["run"] = (
-            "uv run --locked python .harness/check.py --group core"
+            f"uv run --locked python .harness/check.py --group {groups[0]}"
         )
         self.assertTrue(
             any("missing from CI" in p for p in _validate_ci_workflow(wf, groups))
         )
-        wf["jobs"]["test"]["steps"].append(
-            {"run": "uv run --locked python .harness/check.py --group evals"}
+        wf["jobs"]["test"]["steps"].extend(
+            {"run": f"uv run --locked python .harness/check.py --group {group}"}
+            for group in groups[1:]
         )
         self.assertEqual(_validate_ci_workflow(wf, groups), [])
 

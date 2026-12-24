@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,6 +69,31 @@ def _steer(messages, suffix):
     return result
 
 
+def _suffix_logger():
+    if os.environ.get("HOA_DSV41F_DEBUG") != "1":
+        return None
+    state = Path(os.environ.get("XDG_STATE_HOME", ""))
+    if not state.is_absolute():
+        state = Path.home() / ".local" / "state"
+    path = state / "hoa" / "dsv41f" / "steering.jsonl"
+    failed = False
+
+    def log(model):
+        nonlocal failed
+        if failed:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            event = {"timestamp": datetime.now(timezone.utc).isoformat(), "event": "suffix_injected", "adapter": "hermes", "model": model}
+            with open(path, "a", encoding="utf-8", opener=lambda file, flags: os.open(file, flags, 0o600)) as stream:
+                stream.write(json.dumps(event) + "\n")
+        except OSError as error:
+            failed = True
+            _LOGGER.warning("dsv41f-enhance: %s: debug log write failed (errno %s)", path, error.errno)
+
+    return log
+
+
 def register(ctx):
     path = _SPEC / "rules.json"
     try:
@@ -86,8 +112,11 @@ def register(ctx):
         _LOGGER.warning("dsv41f-enhance: %s: cannot load spec (%s); plugin disabled", path, type(error).__name__)
         return
 
+    log_suffix = _suffix_logger()
+
     def llm_request(*, request, model=None, **_):
-        if not suffix or not _matches(request.get("model") or model, models):
+        model_id = request.get("model") or model
+        if not suffix or not _matches(model_id, models):
             return None
         if os.environ.get("HOA_DSV41F_ENHANCE_DISABLE", "").strip().lower() in _TRUE:
             return None
@@ -98,6 +127,8 @@ def register(ctx):
             if isinstance(messages, list):
                 next_messages = _steer(messages, suffix)
                 if next_messages is not None:
+                    if log_suffix is not None:
+                        log_suffix(model_id)
                     return {"request": {**request, key: next_messages}, "source": "dsv41f-enhance"}
                 break
         return None

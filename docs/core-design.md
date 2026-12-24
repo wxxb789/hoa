@@ -254,10 +254,11 @@ records what the consolidation resolved and what it retained.
 - **One integration owner** coordinates shared catalog (`index.md`, manifests, `llms.txt`,
   `evals/trigger-cases.json`), `src/hoa_cli/cli.py`, shared evidence schemas, and installer surfaces.
 - Every goal PR must pass:
-  1. `uv run --locked python .harness/check.py` (default `core` + `evals` groups, including
+  1. `uv run --locked python .harness/check.py` (default `core`, `evals`, and
+     `dsv41f-enhance` groups; requires Bun). The gate includes
      `public-privacy`, `frontmatter`, `contract-graph`, `skill-links`, `catalog-index`,
      `manifests`, `ruff-lint`, `ruff-format`, `eol`, `trigger-evals`, `pytest-core`,
-     `pytest-evals`, plus `--group cli-harness` where targeted).
+     `pytest-evals`, and the extension's Bun tests. Run `--group cli-harness` where targeted.
   2. Each goal's own observable `Done when` evidence and **must-fail control** (proving the test
      or gate fails when the invariant is violated).
   3. Independent exact-head code review (different model from author, zero unresolved findings,

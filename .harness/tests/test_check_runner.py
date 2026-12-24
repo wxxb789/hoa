@@ -88,7 +88,7 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertNotIn("gdd-runner-pytest", ids)
         self.assertNotIn("gdd-observer-test", ids)
         self.assertNotIn("cli-harness-pytest", ids)
-        self.assertNotIn("dsv41f-enhance-js", ids)
+        self.assertIn("dsv41f-enhance-js", ids)
 
         # Exercise an actual check execution from $TEMP to verify __file__ root resolution.
         real_run = subprocess.run(
@@ -657,58 +657,6 @@ class CheckRunnerTests(unittest.TestCase):
             self.assertFalse(check_runner._is_required(sec_spec))
         with mock.patch.dict(os.environ, {"CI": "true"}):
             self.assertTrue(check_runner._is_required(sec_spec))
-
-    def test_dsv41f_enhance_js_fails_in_ci_when_bun_or_tsc_missing(self) -> None:
-        with (
-            mock.patch.object(
-                check_runner,
-                "_resolve_executable",
-                side_effect=lambda name: "/usr/bin/node" if name == "node" else None,
-            ),
-            mock.patch.object(Path, "is_file", return_value=False),
-        ):
-            ci_res = check_runner._check_dsv41f_enhance_js(
-                CheckContext(REPO_ROOT, ci=True)
-            )
-        self.assertEqual(ci_res.status, "FAIL")
-        self.assertTrue(ci_res.setup_error)
-        self.assertIn("bun", ci_res.detail)
-        self.assertIn("tsc", ci_res.detail)
-
-        # Missing only tsc under CI must still fail closed.
-        with (
-            mock.patch.object(
-                check_runner,
-                "_resolve_executable",
-                side_effect=lambda name: (
-                    f"/usr/bin/{name}" if name in ("node", "bun") else None
-                ),
-            ),
-            mock.patch.object(Path, "is_file", return_value=False),
-        ):
-            ci_missing_tsc = check_runner._check_dsv41f_enhance_js(
-                CheckContext(REPO_ROOT, ci=True)
-            )
-        self.assertEqual(ci_missing_tsc.status, "FAIL")
-        self.assertTrue(ci_missing_tsc.setup_error)
-        self.assertIn("tsc", ci_missing_tsc.detail)
-
-        # Locally (ci=False), running with node alone passes when bun/tsc are absent.
-        ok_outcome = check_runner.CmdOutcome(0, "ok", "")
-        with (
-            mock.patch.object(
-                check_runner,
-                "_resolve_executable",
-                side_effect=lambda name: "/usr/bin/node" if name == "node" else None,
-            ),
-            mock.patch.object(Path, "is_file", return_value=False),
-            mock.patch.object(check_runner, "_run_cmd", return_value=ok_outcome),
-        ):
-            local_res = check_runner._check_dsv41f_enhance_js(
-                CheckContext(REPO_ROOT, ci=False)
-            )
-        self.assertEqual(local_res.status, "PASS")
-        self.assertIn("(node)", local_res.detail)
 
     def test_unexpected_exception_and_failure_lines_surfaced_in_json(self) -> None:
         def boom(_ctx: CheckContext) -> check_runner.CheckResult:

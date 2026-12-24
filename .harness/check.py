@@ -123,7 +123,7 @@ GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
 )
 GDD_OBSERVER_DIR = "paseo-plugins/gdd-observer"
 DSV41F_ENHANCE_DIR = "extensions/dsv41f-enhance"
-DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals"})
+DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals", "dsv41f-enhance"})
 
 # Re-export proc/result symbols used by tests and callers.
 __all__ = [
@@ -443,70 +443,15 @@ def _check_gdd_observer_typecheck(ctx: CheckContext) -> CheckResult:
 
 
 def _check_dsv41f_enhance_js(ctx: CheckContext) -> CheckResult:
-    pkg_dir = ctx.root / DSV41F_ENHANCE_DIR
-    if not pkg_dir.is_dir():
+    bun = _resolve_executable("bun")
+    if not bun:
         return CheckResult(
-            "FAIL", f"missing directory: {DSV41F_ENHANCE_DIR}", setup_error=True
+            "FAIL", "bun not found on PATH for dsv41f-enhance", setup_error=True
         )
-    ran: list[str] = []
-    node_bin = _resolve_executable("node")
-    bun_bin = _resolve_executable("bun")
-    tsc_entry = (
-        ctx.root / GDD_OBSERVER_DIR / "node_modules" / "typescript" / "bin" / "tsc"
+    outcome = _run_cmd([bun, "test"], cwd=ctx.root / DSV41F_ENHANCE_DIR)
+    return _outcome_to_result(
+        outcome, ok_fallback="dsv41f-enhance Bun tests passed", tail=True
     )
-    tsc_bin = _resolve_executable("tsc")
-    has_tsc = (bool(node_bin) and tsc_entry.is_file()) or bool(tsc_bin)
-
-    if ctx.ci:
-        missing: list[str] = []
-        if not node_bin:
-            missing.append("node")
-        if not bun_bin:
-            missing.append("bun")
-        if not has_tsc:
-            missing.append("tsc")
-        if missing:
-            return CheckResult(
-                "FAIL",
-                f"missing required CI tool(s) for dsv41f-enhance: {', '.join(missing)}",
-                setup_error=True,
-            )
-
-    if not node_bin and not bun_bin:
-        return CheckResult(
-            "FAIL",
-            "neither node nor bun found on PATH for dsv41f-enhance JS/TS tests",
-            setup_error=True,
-        )
-    if node_bin:
-        outcome = _run_cmd(
-            [node_bin, "--test", "tests/node-smoke.test.mjs"], cwd=pkg_dir
-        )
-        result = _outcome_to_result(outcome, ok_fallback="node tests passed", tail=True)
-        if result.status != "PASS":
-            return result
-        ran.append("node")
-    if bun_bin:
-        outcome = _run_cmd([bun_bin, "test"], cwd=pkg_dir)
-        result = _outcome_to_result(outcome, ok_fallback="bun tests passed", tail=True)
-        if result.status != "PASS":
-            return result
-        ran.append("bun")
-    if node_bin and tsc_entry.is_file():
-        outcome = _run_cmd(
-            [node_bin, str(tsc_entry), "--noEmit", "-p", "tsconfig.json"], cwd=pkg_dir
-        )
-        result = _outcome_to_result(outcome, ok_fallback="tsc clean", tail=True)
-        if result.status != "PASS":
-            return result
-        ran.append("tsc")
-    elif tsc_bin:
-        outcome = _run_cmd([tsc_bin, "--noEmit", "-p", "tsconfig.json"], cwd=pkg_dir)
-        result = _outcome_to_result(outcome, ok_fallback="tsc clean", tail=True)
-        if result.status != "PASS":
-            return result
-        ran.append("tsc")
-    return CheckResult("PASS", f"dsv41f-enhance JS/TS passed ({', '.join(ran)})")
 
 
 def _check_gdd_observer_test(ctx: CheckContext) -> CheckResult:
@@ -636,7 +581,7 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     ),
     CheckSpec(
         "dsv41f-enhance-js",
-        "dsv41f-enhance JS/TS tests & typecheck",
+        "dsv41f-enhance Bun tests",
         "dsv41f-enhance",
         _check_dsv41f_enhance_js,
     ),

@@ -1,4 +1,4 @@
-import { createAdapterModelGate, emitDebugLog, injectUserTurnSuffix, steeringEnabled } from "../core/index.mjs";
+import { createAdapterModelGate, createSuffixLogger, injectUserTurnSuffix, steeringEnabled } from "../core/index.mjs";
 
 interface ContextInput {
   model?: { id: string; providerID: string; variant?: string };
@@ -19,6 +19,7 @@ export async function setupOpenCodeV2Plugin(ctx: PluginContext): Promise<() => P
   const gate = createAdapterModelGate();
   if (!gate) return async () => {};
   const { lookup, suffix } = gate;
+  const logSuffix = createSuffixLogger("opencode-v2");
 
   // The context hook supplies the model for this request, including fallback routes.
   const handle = await ctx.session.hook("context", ({ model, messages }) => {
@@ -28,7 +29,7 @@ export async function setupOpenCodeV2Plugin(ctx: PluginContext): Promise<() => P
     for (let i = 0; i < messages.length; i += 1) {
       if (messages[i] !== result.messages[i]) messages[i] = result.messages[i];
     }
-    emitDebugLog("opencode-v2", "user_suffix_injected", { model: model?.id });
+    logSuffix?.(model?.id);
   });
   return async () => { await handle.dispose(); };
 }

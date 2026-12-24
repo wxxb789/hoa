@@ -1,4 +1,4 @@
-import { createAdapterModelGate, emitDebugLog, injectUserTurnSuffix, steeringEnabled } from "../core/index.mjs";
+import { createAdapterModelGate, createSuffixLogger, injectUserTurnSuffix, steeringEnabled } from "../core/index.mjs";
 
 interface PiContextEvent {
   messages: unknown[];
@@ -19,13 +19,14 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
   const gate = createAdapterModelGate();
   if (!gate) return;
   const { lookup, suffix } = gate;
+  const logSuffix = createSuffixLogger("pi-family");
 
   pi.on("context", ({ messages }, ctx) => {
     const model = ctx.model?.id;
     if (!lookup(model) || !steeringEnabled()) return;
     const result = injectUserTurnSuffix(messages, suffix);
     if (!result.changed) return;
-    emitDebugLog("pi-family", "user_suffix_injected", { model });
+    logSuffix?.(model);
     return { messages: result.messages };
   });
 }

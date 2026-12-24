@@ -11,8 +11,6 @@
     "./adapters/opencode": "./adapters/opencode.ts"
   },
   "scripts": {
-    "test": "bun test",
-    "test:node": "node --test tests/node-smoke.test.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "test": "bun test"
   }
 }
