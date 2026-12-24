@@ -763,7 +763,6 @@ def _validate_ci_workflow(
         "test",
         "windows-cli",
         "gdd-observer",
-        "dsv41f-enhance",
         "gdd-runner",
         "gdd-runner-macos",
         "gdd-windows-stress",
@@ -796,6 +795,6 @@ def _validate_ci_workflow(
             problems.extend(_validate_gdd_runner_macos_job(job, steps, workflow_env))
         elif job_name == "gdd-windows-stress":
             problems.extend(_validate_gdd_windows_stress_job(job, steps, workflow_env))
-        elif job_name not in expected_jobs:
+        else:
             problems.append(f"unexpected CI job {job_name!r}")
     return problems

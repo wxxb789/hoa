@@ -422,12 +422,6 @@ def _render_opencode_install() -> str:
         "```\n"
         "\n"
         "Install one skill or a sibling closure by name (`npx skills add wxxb789/hoa -g -a opencode -s <name>`).\n"
-        "\n"
-        "## Optional DeepSeek V4.1 Flash extension\n"
-        "\n"
-        "Only if you run **DeepSeek V4.1 Flash** sessions in OpenCode, enable the model-gated\n"
-        "[`extensions/dsv41f-enhance`](../extensions/dsv41f-enhance/README.md) adapter\n"
-        "(`adapters/opencode.ts`). The adapter does not rewrite messages for unlisted models.\n"
     )
 
 

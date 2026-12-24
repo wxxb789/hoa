@@ -13,7 +13,6 @@
 |---|---|---|
 | [`skills/`](../skills/) | 通过 skill 或 command 名调用的完整能力，用 `npx skills` 安装 | 仅供其他 artifact 组装的 prompt 或 role |
 | [`paseo-plugins/`](../paseo-plugins/) | 显式安装的可移植 Paseo 插件源码 | 机器专属的注册或 runtime 设置 |
-| [`extensions/`](../extensions/) | 可移植、按需安装的多 harness runtime 扩展（如 [`dsv41f-enhance`](../extensions/dsv41f-enhance/README.md)） | 机器专属的插件路径、凭据或私有模型 ID |
 | [`agents/`](../agents/) | 单 agent 的 role、权限与 I/O 契约 | Vendor 设置或多 agent 调度 |
 | [`orchestration/`](../orchestration/) | 调度、交接、重试、继续、终止或聚合模式 | 具体、有限步骤的 recipe |
 | [`prompts/`](../prompts/) | 一次性任务模板 | 常驻规则或 agent persona |
@@ -106,23 +105,22 @@ artifact 在 `<name>.md` 或 `<name>/README.md` 中使用 `<!-- index: ... -->` 
 
 [CI](../.github/workflows/ci.yml) 在 push 到 `main`、pull request 或手动触发时运行。
 同一个 PR 有新 push 时取消上次运行。Main ruleset 要求通过 PR 和五项检查
-（`test`，以及 Linux 和 Windows 各自的 `gdd-runner` 和 `gdd-observer`；`windows-cli` 与 `dsv41f-enhance` 同样在每次 PR/push 上运行），
+（`test`，以及 Linux 和 Windows 各自的 `gdd-runner` 和 `gdd-observer`；`windows-cli` 同样在每次 PR/push 上运行），
 禁止 force-push 和删除，并允许管理员 bypass。仓库使用 squash merge、auto-merge 和合并后删除分支。
 可选的 `workflow_dispatch` 输入（`run_macos`、`run_windows_stress`）可按需运行 macOS `gdd-runner`
 验证与十轮 Windows 生命周期压测，均非必需检查。没有 release job。
 
 Python 3.13 与 harness 的 Python 依赖锁定在根目录 `pyproject.toml` + `uv.lock`。
 先使用固定版本的 Rust 工具链和 Cargo [构建原生 PEP 723 解析器](../.harness/README.md#dependencies)，
-安装 Bun 后，在本地运行默认门禁（与 CI `test` 一致）：
-`uv run --locked python .harness/check.py`（也可选择 `--group core`、`--group evals` 或 `--group dsv41f-enhance`）。
+再在本地运行默认门禁（与 CI `test` 一致）：
+`uv run --locked python .harness/check.py`（也可选择 `--group core` 或 `--group evals`）。
 
 | Job | 命令 / 范围 | 检查内容 |
 |---|---|---|
-| `test` | `uv run --locked python .harness/check.py`（`core`、`evals` 和 `dsv41f-enhance`） | 全部静态门禁（privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、GDD 独立检查、路由 eval 及 Bun 扩展测试 |
+| `test` | `uv run --locked python .harness/check.py`（`core` 和 `evals`） | 全部静态门禁（privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、GDD 独立检查及路由 eval |
 | `windows-cli` | Windows 上运行 `uv run --locked python .harness/check.py --group cli-harness` | 每次 PR/push 上针对 `hoa_cli` 与 `.harness/tests` 的快速 Windows 覆盖 |
 | `gdd-runner` | Linux + Windows 上运行 `uv run --locked python .harness/check.py --group gdd-runner` | 跨平台原生 GDD runner/route 契约测试（Linux 含私有 tmux 集成测试） |
 | `gdd-observer` | Linux + Windows 上运行 `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` | Linux + Windows 上的插件 typecheck 和 Vitest |
-| `dsv41f-enhance` | Windows 上运行 `uv run --locked python .harness/check.py --group dsv41f-enhance` 和 Hermes steering pytest | Windows 上的 Bun 与 Hermes steering 测试（Ubuntu 由 `test` 覆盖） |
 
 收集范围内的新 `test_*.py` 文件无需注册。pytest 之外的独立检查统一注册在 `.harness/check.py` 中。
 

@@ -39,7 +39,6 @@ from lib.proc import (  # noqa: E402
     creation_flags as _creation_flags,
     failure_lines as _failure_lines,
     normalize_lines as _normalize_lines,
-    resolve_executable as _resolve_executable,
     run_cmd as _run_cmd,
     terminate_process_tree as _terminate_process_tree,
 )
@@ -59,7 +58,6 @@ PYTEST_CMD_TIMEOUT_SECS = 1200.0
 RUFF_TARGETS: tuple[str, ...] = (
     ".harness",
     "evals",
-    "extensions",
     "skills",
     "src",
     "tests",
@@ -122,8 +120,7 @@ GDD_RUNNER_PYTEST_TARGETS: tuple[str, ...] = (
     "tests/test_gdd_gate_evidence.py",
 )
 GDD_OBSERVER_DIR = "paseo-plugins/gdd-observer"
-DSV41F_ENHANCE_DIR = "extensions/dsv41f-enhance"
-DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals", "dsv41f-enhance"})
+DEFAULT_GROUPS: frozenset[str] = frozenset({"core", "evals"})
 
 # Re-export proc/result symbols used by tests and callers.
 __all__ = [
@@ -152,7 +149,6 @@ __all__ = [
     "_normalize_lines",
     "_outcome_to_result",
     "_read_temp_output",
-    "_resolve_executable",
     "_run_cmd",
     "_terminate_process_tree",
     "execute_checks",
@@ -255,7 +251,6 @@ def _check_pytest_core(ctx: CheckContext) -> CheckResult:
             "--dist",
             "load",
             ".harness/tests",
-            "extensions",
             "skills",
             "tests",
         ],
@@ -442,18 +437,6 @@ def _check_gdd_observer_typecheck(ctx: CheckContext) -> CheckResult:
     return CheckResult("PASS", "gdd-observer typecheck passed")
 
 
-def _check_dsv41f_enhance_js(ctx: CheckContext) -> CheckResult:
-    bun = _resolve_executable("bun")
-    if not bun:
-        return CheckResult(
-            "FAIL", "bun not found on PATH for dsv41f-enhance", setup_error=True
-        )
-    outcome = _run_cmd([bun, "test"], cwd=ctx.root / DSV41F_ENHANCE_DIR)
-    return _outcome_to_result(
-        outcome, ok_fallback="dsv41f-enhance Bun tests passed", tail=True
-    )
-
-
 def _check_gdd_observer_test(ctx: CheckContext) -> CheckResult:
     observer_dir = ctx.root / GDD_OBSERVER_DIR
     if not observer_dir.is_dir():
@@ -578,12 +561,6 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
         "hoa_cli and harness pytest suite",
         "cli-harness",
         _check_cli_harness_pytest,
-    ),
-    CheckSpec(
-        "dsv41f-enhance-js",
-        "dsv41f-enhance Bun tests",
-        "dsv41f-enhance",
-        _check_dsv41f_enhance_js,
     ),
 )
 

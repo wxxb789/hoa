@@ -13,7 +13,6 @@ Classify an artifact by its primary consumption interface, not its internals.
 |---|---|---|
 | [`skills/`](../skills/) | A complete capability invoked by skill or command name, installed with `npx skills` | A prompt or role meant only to be assembled by something else |
 | [`paseo-plugins/`](../paseo-plugins/) | Portable source of explicitly installed Paseo plugins | Machine-specific registration or runtime settings |
-| [`extensions/`](../extensions/) | Portable, opt-in multi-harness runtime extensions (such as [`dsv41f-enhance`](../extensions/dsv41f-enhance/README.md)) | Machine-specific plugin paths, credentials, or private model IDs |
 | [`agents/`](../agents/) | A single-agent role, authority, and I/O contract | Vendor settings or multi-agent scheduling |
 | [`orchestration/`](../orchestration/) | Patterns for who runs when, handoff, retry, continuation, termination, or aggregation | A concrete finite recipe |
 | [`prompts/`](../prompts/) | One-shot task templates | Standing rules or agent personas |
@@ -115,7 +114,7 @@ and [`llms.txt`](../llms.txt). Do not edit them or other
 [CI](../.github/workflows/ci.yml) runs on pushes to `main`, pull requests, and
 manual dispatch. A newer push to a PR cancels the earlier run. The main ruleset
 requires a PR and five checks (`test`, plus `gdd-runner` and `gdd-observer`
-on Linux and Windows; `windows-cli` and `dsv41f-enhance` also run on every PR/push),
+on Linux and Windows; `windows-cli` also runs on every PR/push),
 blocks force-push and deletion, and allows admin
 bypass. The repo uses squash merges, auto-merge, and branch deletion after merge.
 Optional `workflow_dispatch` inputs (`run_macos` and `run_windows_stress`) run
@@ -124,16 +123,15 @@ on demand and are not required. There is no release job.
 
 Python 3.13 and the Python harness dependencies are locked in root `pyproject.toml` + `uv.lock`.
 Before running the local gate, [build the native PEP 723 parser](../.harness/README.md#dependencies)
-with the pinned Rust toolchain and Cargo. Install Bun, then run the default gate (matching CI `test`):
-`uv run --locked python .harness/check.py` (or select `--group core`, `--group evals`, or `--group dsv41f-enhance`).
+with the pinned Rust toolchain and Cargo. Then run the default gate (matching CI `test`):
+`uv run --locked python .harness/check.py` (or select `--group core` or `--group evals`).
 
 | Job | Command / Scope | Protects |
 |---|---|---|
-| `test` | `uv run --locked python .harness/check.py` (`core`, `evals`, and `dsv41f-enhance`) | All static gates (privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR revisions), Ruff, LF EOL check, pytest suites, GDD standalone checks, trigger evals, and the Bun extension suite |
+| `test` | `uv run --locked python .harness/check.py` (`core` and `evals`) | All static gates (privacy, frontmatter, contract graph, skill links, PEP 723 imports, external skills, skill & doc hygiene, catalog & vendoring drift, PR revisions), Ruff, LF EOL check, pytest suites, GDD standalone checks, and trigger evals |
 | `windows-cli` | `uv run --locked python .harness/check.py --group cli-harness` on Windows | Fast Windows coverage for `hoa_cli` and `.harness/tests` on every PR/push |
 | `gdd-runner` | `uv run --locked python .harness/check.py --group gdd-runner` on Linux + Windows | Native cross-platform GDD runner/route contracts (Linux adds private tmux integration test) |
 | `gdd-observer` | `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` on Linux + Windows | Plugin typecheck and Vitest on Linux + Windows |
-| `dsv41f-enhance` | `uv run --locked python .harness/check.py --group dsv41f-enhance` plus Hermes steering pytest on Windows | Bun and Hermes steering tests on Windows (Ubuntu coverage is in `test`) |
 
 New `test_*.py` files in the collected directories need no registration.
 A standalone check outside pytest is registered in `.harness/check.py`.
