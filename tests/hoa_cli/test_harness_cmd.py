@@ -685,6 +685,39 @@ def test_scan_lockfiles_passes_clean_public_repo(tmp_path: Path) -> None:
     assert json.loads(out)["ok"] is True
 
 
+def test_scan_lockfiles_checks_uv_git_sources(tmp_path: Path) -> None:
+    repo = tmp_path / "git-sources"
+    _init_repo(repo)
+    (repo / "uv.lock").write_text(
+        'version = 1\n'
+        '# git = "https://ignored.example.invalid/not-a-source"\n'
+        '[[package]]\nname = "private-https"\nversion = "1.0"\n'
+        f'source = {{ git = "https://git.example.invalid/org/a?branch=main#{"a" * 40}" }}\n'
+        '[[package]]\nname = "private-ssh"\nversion = "1.0"\n'
+        f'source = {{ git = "ssh://git@ssh.example.invalid:2222/org/b?rev=v1#{"b" * 40}" }}\n'
+        '[[package]]\nname = "public"\nversion = "1.0"\n'
+        f'source = {{ git = "https://github.com/example/c#{"c" * 40}" }}\n'
+        '[[package]]\nname = "workspace"\nversion = "1.0"\n'
+        'source = { editable = "." }\n',
+        encoding="utf-8",
+    )
+    _git(repo, "add", "uv.lock")
+
+    argv = ["harness", "scan-lockfiles", str(repo), "--json"]
+    rc, out, _ = _run_cli(argv)
+    assert rc == 1
+    findings = json.loads(out)["findings"]
+    assert [(item["path"], item["kind"]) for item in findings] == [
+        ("uv.lock", "non-public-registry"), ("uv.lock", "non-public-registry"),
+    ]
+    assert "private-https" in findings[0]["detail"]
+    assert "ssh.example.invalid" in findings[1]["detail"]
+
+    rc, out, _ = _run_cli([*argv, "--allow-host", "GIT.example.invalid,ssh.example.invalid"])
+    assert rc == 0
+    assert json.loads(out)["findings"] == []
+
+
 def test_scan_lockfiles_cargo_pyproject_uv_wheels_yarn_bun_poetry_composer_bom_and_allow_host(
     tmp_path: Path,
 ) -> None:

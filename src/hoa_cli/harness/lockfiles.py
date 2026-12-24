@@ -22,6 +22,7 @@ from .loc_scan import LocScanError, list_tracked_files, resolve_git_root
 
 PUBLIC_PYPI = "https://pypi.org/simple"
 PUBLIC_PYPI_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
+PUBLIC_GIT_HOSTS = frozenset({"github.com"})
 PUBLIC_NPM_REGISTRY_PREFIX = "https://registry.npmjs.org/"
 PUBLIC_NPM_HOSTS = frozenset({"registry.npmjs.org", "registry.yarnpkg.com"})
 PUBLIC_NUGET_HOSTS = frozenset({"api.nuget.org"})
@@ -212,6 +213,20 @@ def _scan_uv_lock(
                             relative,
                             "non-public-registry",
                             f"package {pkg_name} resolves from {registry}",
+                        )
+                    )
+            git = source.get("git")
+            if isinstance(git, str):
+                try:
+                    host = (urlsplit(git).hostname or "").rstrip(".")
+                except ValueError:
+                    host = ""
+                if host not in PUBLIC_GIT_HOSTS and host not in allow_hosts:
+                    findings.append(
+                        LockfileFinding(
+                            relative,
+                            "non-public-registry",
+                            f"package {pkg_name} Git source: {host or 'no valid host'}",
                         )
                     )
         sdist = package.get("sdist")
