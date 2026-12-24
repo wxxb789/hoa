@@ -685,6 +685,303 @@ def test_scan_lockfiles_passes_clean_public_repo(tmp_path: Path) -> None:
     assert json.loads(out)["ok"] is True
 
 
+def test_scan_lockfiles_checks_uv_git_sources(tmp_path: Path) -> None:
+    repo = tmp_path / "git-sources"
+    _init_repo(repo)
+    (repo / "uv.lock").write_text(
+        "version = 1\n"
+        '# git = "https://ignored.example.invalid/not-a-source"\n'
+        '[[package]]\nname = "private-https"\nversion = "1.0"\n'
+        f'source = {{ git = "https://git.example.invalid/org/a?branch=main#{"a" * 40}" }}\n'
+        '[[package]]\nname = "private-ssh"\nversion = "1.0"\n'
+        f'source = {{ git = "ssh://git@ssh.example.invalid:2222/org/b?rev=v1#{"b" * 40}" }}\n'
+        '[[package]]\nname = "public"\nversion = "1.0"\n'
+        f'source = {{ git = "https://github.com/example/c#{"c" * 40}" }}\n'
+        '[[package]]\nname = "workspace"\nversion = "1.0"\n'
+        'source = { editable = "." }\n',
+        encoding="utf-8",
+    )
+    _git(repo, "add", "uv.lock")
+
+    argv = ["harness", "scan-lockfiles", str(repo), "--json"]
+    rc, out, _ = _run_cli(argv)
+    assert rc == 1
+    findings = json.loads(out)["findings"]
+    assert [(item["path"], item["kind"]) for item in findings] == [
+        ("uv.lock", "non-public-registry"),
+        ("uv.lock", "non-public-registry"),
+    ]
+    assert "private-https" in findings[0]["detail"]
+    assert "ssh.example.invalid" in findings[1]["detail"]
+
+    rc, out, _ = _run_cli(
+        [*argv, "--allow-host", "GIT.example.invalid,ssh.example.invalid"]
+    )
+    assert rc == 0
+    assert json.loads(out)["findings"] == []
+
+
+def test_scan_lockfiles_checks_uv_direct_sdist_source(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    (tmp_path / "uv.lock").write_text(
+        'version = 1\n[[package]]\nname = "direct"\nversion = "1.0"\n'
+        'source = { url = "https://artifacts.example.invalid/direct-1.tar.gz", subdirectory = "pkg" }\n'
+        f'sdist = {{ hash = "sha256:{"a" * 64}" }}\n',
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", "uv.lock")
+    report = scan_repo_lockfiles(tmp_path)
+    (finding,) = report.findings
+    assert (
+        finding.kind == "non-public-registry"
+        and "artifacts.example.invalid" in finding.detail
+    )
+    assert scan_repo_lockfiles(tmp_path, allow_hosts=("ARTIFACTS.example.invalid",)).ok
+
+
+def test_scan_lockfiles_checks_uv_nonportable_local_sources(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    sources = {
+        "path": "C:/packages/demo.whl",
+        "directory": "//share.example.invalid/packages/demo",
+        "editable": "/workspaces/demo",
+        "virtual": "C:drive-relative",
+    }
+    (tmp_path / "uv.lock").write_text(
+        "version = 1\n"
+        + "".join(
+            f'[[package]]\nname = "external-{kind}"\nsource = {{ {kind} = "{value}" }}\n'
+            f'[[package]]\nname = "local-{kind}"\nsource = {{ {kind} = "packages/demo" }}\n'
+            for kind, value in sources.items()
+        ),
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", "uv.lock")
+    report = scan_repo_lockfiles(tmp_path)
+    assert len(report.findings) == len(sources)
+    for kind, finding in zip(sources, report.findings, strict=True):
+        assert finding.kind == "non-public-registry"
+        assert f"external-{kind}" in finding.detail
+
+
+def test_scan_lockfiles_returns_typed_error_for_malformed_uv_registry(
+    tmp_path: Path,
+) -> None:
+    _init_repo(tmp_path)
+    (tmp_path / "uv.lock").write_text(
+        'version = 1\n[[package]]\nname = "bad"\nsource = { registry = "https://[invalid/simple" }\n',
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", "uv.lock")
+    rc, out, _ = _run_cli(["harness", "scan-lockfiles", str(tmp_path), "--json"])
+    assert rc == 1
+    (finding,) = json.loads(out)["findings"]
+    assert (finding["path"], finding["kind"]) == ("uv.lock", "parse-error")
+
+
+def test_scan_lockfiles_normalizes_url_scheme_across_formats(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    external = "HTTPS://MIRROR.example.invalid/archive"
+    files = {
+        "package-lock.json": json.dumps({"packages": {"a": {"resolved": external}}}),
+        "composer.lock": json.dumps({"packages": [{"dist": {"url": external}}]}),
+        "Cargo.lock": f'[[package]]\nname = "demo"\nsource = "registry+{external}"\n',
+        "Cargo.toml": f'[dependencies]\ndemo = {{ git = "{external}" }}\n',
+        "NuGet.Config": f'<configuration><packageSources><add value="{external}"/></packageSources></configuration>',
+        "yarn.lock": f'  resolved "{external}"\n',
+        "uv.lock": 'version = 1\n[[package]]\nname = "demo"\nsource = { registry = "HTTPS://PYPI.ORG/simple/" }\n',
+        "pnpm-lock.yaml": "packages:\n  demo@1.0:\n    resolution:\n      tarball: HTTPS://REGISTRY.NPMJS.ORG/demo.tgz\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    report = scan_repo_lockfiles(tmp_path)
+    assert {finding.path for finding in report.findings} == files.keys() - {
+        "uv.lock",
+        "pnpm-lock.yaml",
+    }
+    assert {finding.kind for finding in report.findings} == {"non-public-registry"}
+    assert scan_repo_lockfiles(tmp_path, allow_hosts=("mirror.example.invalid",)).ok
+
+
+def test_scan_lockfiles_does_not_parse_non_source_metadata(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    note = "//[note] keep entries sorted"
+    files = {
+        "package.json": json.dumps({"//": note}),
+        "package-lock.json": json.dumps({"packages": {"a": {"description": note}}}),
+        "composer.lock": json.dumps({"packages": [{"description": note}]}),
+        "packages.lock.json": json.dumps(
+            {"dependencies": {"net10.0": {"Demo": {"resolved": "1.0"}}}}
+        ),
+        "Cargo.toml": f'[dependencies]\ngit = "{note}"\n',
+        "NuGet.Config": f'<configuration><config><add key="note" value="{note}"/></config></configuration>',
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    rc, out, _ = _run_cli(["harness", "scan-lockfiles", str(tmp_path), "--json"])
+    assert rc == 0
+    assert json.loads(out)["findings"] == []
+
+
+def test_scan_lockfiles_reports_malformed_declared_sources(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    bad = "HTTPS://[invalid/package"
+    files = {
+        "package.json": json.dumps({"publishConfig": {"registry": bad}}),
+        "package-lock.json": json.dumps({"packages": {"a": {"resolved": bad}}}),
+        "composer.lock": json.dumps({"packages-dev": [{"source": {"url": bad}}]}),
+        "Cargo.lock": f'[[package]]\nname = "demo"\nsource = "registry+{bad}"\n',
+        "Cargo.toml": f'[target.example.dependencies]\ndemo = {{ git = "{bad}" }}\n',
+        "NuGet.Config": f'<configuration><packageSources><add key="custom" value="{bad}"/></packageSources></configuration>',
+        "pnpm-lock.yaml": f"packages:\n  demo@1.0:\n    resolution:\n      tarball: {bad}\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    rc, out, _ = _run_cli(["harness", "scan-lockfiles", str(tmp_path), "--json"])
+    assert rc == 1
+    assert {(item["path"], item["kind"]) for item in json.loads(out)["findings"]} == {
+        (name, "parse-error") for name in files
+    }
+
+
+def test_scan_lockfiles_covers_source_fields_in_each_format(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    coverage: dict[str, list[str]] = {}
+
+    def url(path: str, label: str) -> str:
+        host = f"{label}.example.invalid"
+        coverage.setdefault(path, []).append(host)
+        return f"https://{host}/archive"
+
+    uv = "uv.lock"
+    pyproject = "pyproject.toml"
+    cargo = "Cargo.toml"
+    npm = "package-lock.json"
+    composer = "composer.lock"
+    nuget = "NuGet.Config"
+    files = {
+        uv: "version = 1\n"
+        + "".join(
+            f'[[package]]\nname = "{key}"\nsource = {{ {key} = "{url(uv, key)}" }}\n'
+            for key in ("registry", "git", "url")
+        )
+        + '[[package]]\nname = "artifacts"\nsource = { editable = "." }\n'
+        f'sdist = {{ url = "{url(uv, "sdist")}" }}\nwheels = [{{ url = "{url(uv, "wheel")}" }}]\n',
+        "poetry.lock": f'[[package]]\nname = "demo"\n[package.source]\nurl = "{url("poetry.lock", "source")}"\n',
+        pyproject: f'[[tool.uv.index]]\nurl = "{url(pyproject, "uv-index")}"\n'
+        f'[[tool.poetry.source]]\nurl = "{url(pyproject, "poetry-source")}"\n',
+        "Cargo.lock": f'[[package]]\nname = "demo"\nsource = "sparse+{url("Cargo.lock", "source")}"\n',
+        cargo: "".join(
+            f'[{prefix}{section}]\ndemo = {{ git = "{url(cargo, f"{label}-{section}")}" }}\n'
+            for prefix, label in (
+                ("", "root"),
+                ("workspace.", "workspace"),
+                ("target.example.", "target"),
+            )
+            for section in ("dependencies", "dev-dependencies", "build-dependencies")
+        )
+        + f'[registries.custom]\nindex = "{url(cargo, "registry-index")}"\n'
+        f'[patch."{url(cargo, "patch-key")}"]\ndemo = {{ registry = "{url(cargo, "patch-registry")}", index = "{url(cargo, "patch-index")}" }}\n',
+        npm: json.dumps(
+            {
+                "packages": {"a": {"resolved": url(npm, "packages")}},
+                "dependencies": {
+                    "a": {
+                        "resolved": url(npm, "legacy"),
+                        "dependencies": {"b": {"resolved": url(npm, "nested")}},
+                    }
+                },
+            }
+        ),
+        composer: json.dumps(
+            {
+                section: [
+                    {
+                        kind: {
+                            "url": url(composer, f"{section}-{kind}"),
+                            "mirrors": [
+                                {
+                                    "url": url(composer, f"{section}-{kind}-mirror"),
+                                    "preferred": True,
+                                },
+                            ],
+                        }
+                        for kind in ("dist", "source")
+                    }
+                ]
+                for section in ("packages", "packages-dev")
+            }
+        ),
+        "package.json": json.dumps(
+            {"publishConfig": {"registry": url("package.json", "packagefeed")}}
+        ),
+        "packages.lock.json": json.dumps(
+            {
+                "dependencies": {
+                    "net10.0": {
+                        "Demo": {"source": url("packages.lock.json", "packagefeed")}
+                    }
+                }
+            }
+        ),
+        "pnpm-lock.yaml": f"packages:\n  demo@1.0:\n    resolution:\n      tarball: {url('pnpm-lock.yaml', 'tarball')}\n",
+        nuget: "<configuration>"
+        + "".join(
+            f'<{source}><add key="custom" value="{url(nuget, source.lower())}"/></{source}>'
+            for source in ("packageSources", "auditSources")
+        )
+        + "</configuration>",
+        **{
+            name: f"{url(name, 'source')}\n"
+            for name in ("yarn.lock", "bun.lock", "requirements.txt")
+        },
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    findings = scan_repo_lockfiles(tmp_path).findings
+    missed = {
+        (path, host)
+        for path, hosts in coverage.items()
+        for host in hosts
+        if not any(
+            f.path == path and f.kind == "non-public-registry" and host in f.detail
+            for f in findings
+        )
+    }
+    assert not missed
+
+
+def test_scan_lockfiles_returns_typed_errors_for_malformed_artifact_urls(
+    tmp_path: Path,
+) -> None:
+    _init_repo(tmp_path)
+    malformed = "https://[bad/archive"
+    files = {
+        "uv.lock": 'version = 1\n[[package]]\nname = "demo"\nsource = { editable = "." }\n'
+        f'sdist = {{ url = "{malformed}" }}\nwheels = [{{ url = "{malformed}" }}]\n',
+        "poetry.lock": f'[[package]]\nname = "demo"\n[package.source]\nurl = "{malformed}"\n',
+        "pyproject.toml": f'[[tool.uv.index]]\nurl = "{malformed}"\n[[tool.poetry.source]]\nurl = "{malformed}"\n',
+        **{
+            name: f"{malformed}\n"
+            for name in ("yarn.lock", "bun.lock", "requirements.txt")
+        },
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    rc, out, _ = _run_cli(["harness", "scan-lockfiles", str(tmp_path), "--json"])
+    assert rc == 1
+    findings = json.loads(out)["findings"]
+    assert sorted(item["path"] for item in findings) == sorted(
+        [*files, "uv.lock", "pyproject.toml"]
+    )
+    assert {item["kind"] for item in findings} == {"parse-error"}
+
+
 def test_scan_lockfiles_cargo_pyproject_uv_wheels_yarn_bun_poetry_composer_bom_and_allow_host(
     tmp_path: Path,
 ) -> None:
