@@ -15,7 +15,7 @@
    - **Default-lean base:** only six entry skills (`core-design`, `define-goal`, `gdd`, `hoa-skill-create`, `spec-convergence`, `verification-probes`) are model-visible out of 44; the other 38 HOA skills are hidden (`disable-model-invocation: true` + Codex sidecar) yet remain explicitly invocable by name and readable on demand via `Read ../<skill>/SKILL.md`.
    - Install the full general catalog (`hoa`) or a single category pack (`hoa-gdd`, `hoa-engineering`, `hoa-productivity`, `hoa-research-writing`, `hoa-skill-authoring`) so unused packs cost **0 listing bytes**.
    - Zero unconditional context-file injection (no root `GEMINI.md` / `contextFileName`).
-   - Orchestrators ([Orca](skills/gdd/gdd/scripts/adapters/orca-run.py), [Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)), decision rubrics (`hoa decide`), and [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md) (strictly scoped to **DeepSeek V4.1 Flash** — 0 tokens / 0 overhead on Claude, Gemini, GPT, or other models) are strictly opt-in.
+   - Orchestrators ([Orca](skills/gdd/gdd/scripts/adapters/orca-run.py), [Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)), decision rubrics (`hoa decide`), and [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md) (adds outbound user-message steering only for listed **DeepSeek V4.1 Flash** models) are strictly opt-in.
 
 See the [Development Paradigm](docs/development-paradigm.md) for the full Semi-Auto vs Full-Auto decision boundary.
 
@@ -242,7 +242,7 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 | **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill necessity & controls** | Three-arm (`none` / `terse` / `skill`) runner with explicit `no-difference` reporting | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
-| **`dsv41f-enhance` cross-language parity** | Deterministic pre-tool shell lexer & guards (`L27`/`L28`/`L34`) verified across Node, Bun, TypeScript, and Python exclusively for **DeepSeek V4.1 Flash** sessions | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
+| **`dsv41f-enhance` suffix steering** | Bun and Hermes regressions verify that prior request messages retain the same bytes as turns are added | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
 | **Single-command repo gate** | `uv run --locked python .harness/check.py` enforces contract graph, frontmatter & Turn-1 byte budgets, doc/skill hygiene, privacy scan, wheel exclusion, and manifest/index drift | [`.harness/README.md`](.harness/README.md) · [CI gate map](docs/architecture.md#what-ci-runs) |
 
 ## Curated Skill Packs Overview
