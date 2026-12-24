@@ -687,6 +687,11 @@ def _gate_failure(entry):
     return entry[0] in ("oracle:gate", "executor:gate")
 
 
+def _failure_units(entries):
+    # A gate contributes one unit regardless of how many defect IDs it emits.
+    return {entry[:2] if _gate_failure(entry) else entry for entry in entries}
+
+
 def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=False, initial_net_loc=None):
     """Return mechanical stop reasons; unknown observations never count as zero."""
     reasons = []
@@ -721,8 +726,10 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         removed, added = old_set - new_set, new_set - old_set
         additions = (
             removed and added and (
-                any(map(_gate_failure, removed)) or any(map(_gate_failure, added))
-                or len(added) >= len(removed)  # Preserve progress for findings-only changes.
+                len(_failure_units(new_set)) >= len(_failure_units(old_set))
+                or not {entry[:2] for entry in removed if _gate_failure(entry)}.isdisjoint(
+                    entry[:2] for entry in added if _gate_failure(entry)
+                )
             )
         )
         open_before = after.get("open_before")

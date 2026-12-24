@@ -79,10 +79,11 @@ Commit and freeze store their gate records outside the worktree when the latest 
 has finished there and its candidate remains unchanged during the checks. Only matching producer,
 run, worktree, oracle and candidate records can affect nonconvergence. Missing evidence, unexecuted
 gates and unclassified failures are not passes. A retained gate defect repeats by identity even
-if other defects disappear. Replacing known defects across gates or with review findings can
-also stop a fix loop; the number of IDs a gate emits does not decide either rule. Commit and
-freeze do not migrate legacy oracles or emit unbound evidence. Their pass requirements, the
-exact-head verifier receipt, and merge authority do not change.
+if other defects disappear. Successive replacements stop a fix loop when the number of affected
+units does not drop: one unit per finding or comparable failing gate. A gate replacing its own
+defects still contributes to churn even if other units are resolved. Commit and freeze do not
+migrate legacy oracles or emit unbound evidence. Their pass requirements, the exact-head verifier
+receipt, and merge authority do not change.
 
 When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
 assumption to change instead of dispatching the same fix again. Commit a genuinely different
