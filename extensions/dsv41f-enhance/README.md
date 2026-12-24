@@ -10,7 +10,11 @@ The two exact base IDs in `spec/rules.json` match case-insensitively after remov
 |---|---|
 | `HOA_DSV41F_STEER=off` | Turns off the suffix. `0`, `false`, and `no` are equivalent. |
 | `HOA_DSV41F_ENHANCE_DISABLE=1` | Turns off the extension's changes. `true`, `yes`, and `on` are equivalent. |
-| `HOA_DSV41F_DEBUG=1` | Emits suffix diagnostics to standard error in the JS adapters. |
+| `HOA_DSV41F_DEBUG=1` | Appends one JSONL record per rewritten outbound request. Off by default; no log is opened or written when off. |
+
+The log is `${XDG_STATE_HOME:-~/.local/state}/hoa/dsv41f/steering.jsonl`. It includes a timestamp, adapter, model, and event name, but no prompt or response text. Set debug before loading the adapter.
+
+The [paired suffix pilot](../../evals/results/2026-12-24-dsv41f-suffix-ab.md) reports accuracy, tokens, elapsed time, and estimated cost with steering off and on.
 
 ## Load an adapter
 

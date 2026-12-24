@@ -206,7 +206,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 | **GDD 合并门禁变异测试** | CI 在 **271 格**判决矩阵上击杀 **48 / 48** 个植入的 fail-open 变异体（**0 存活**）（`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`） | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD 真实目标编排对照** | 同一冻结基线上，workflow 内发现并修复 **3 个缺陷（含 2 个真实 bug）**（单次原生运行为 0），代价约为 10 倍耗时与 token（单目标案例研究，`n=1`） | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill 必要性对照评估** | 三臂（`none` / `terse` / `skill`）对照 runner，显式汇报 `no-difference` 结论 | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
-| **`dsv41f-enhance` 消息后缀** | Bun 与 Hermes 回归测试验证：新增一轮对话时，请求中先前消息的字节保持不变 | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
+| **`dsv41f-enhance` 消息后缀** | 请求前缀回归测试、Linux 和 Windows 上的 Bun 与 Hermes 测试，以及 Flash 后缀开关的配对试验 | [`2026-12-24-dsv41f-suffix-ab.md`](evals/results/2026-12-24-dsv41f-suffix-ab.md) |
 | **单入口仓库门禁** | `uv run --locked python .harness/check.py` 统一校验契约图、frontmatter 与首轮字节预算、文档/skill 卫生、隐私扫描、wheel 隔离，以及插件清单/索引漂移 | [`.harness/README.md`](.harness/README.md) · [CI gate 一览](docs/architecture.zh-CN.md#ci-跑什么) |
 
 ## 精选 Skill 包概览

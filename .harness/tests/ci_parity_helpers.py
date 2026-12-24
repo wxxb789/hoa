@@ -23,7 +23,6 @@ EXPECTED_PEP723_SETUP = [
 EXPECTED_MATRIX_OSES = ["ubuntu-latest", "windows-latest"]
 EXPECTED_OBSERVER_INSTALL_CMD = ["pnpm", "install", "--frozen-lockfile"]
 EXPECTED_OBSERVER_GATE_CMD = [*EXPECTED_GATE_PREFIX, "--group", "gdd-observer"]
-EXPECTED_DSV41F_GATE_CMD = [*EXPECTED_GATE_PREFIX, "--group", "dsv41f-enhance"]
 EXPECTED_GDD_RUNNER_GATE_CMD = [*EXPECTED_GATE_PREFIX, "--group", "gdd-runner"]
 EXPECTED_CLI_HARNESS_GATE_CMD = [*EXPECTED_GATE_PREFIX, "--group", "cli-harness"]
 EXPECTED_WINDOWS_STRESS_CMD = [
@@ -410,73 +409,6 @@ def _validate_observer_job(job: Mapping[str, object], steps: list[object]) -> li
     return problems
 
 
-def _validate_dsv41f_enhance_job(
-    job: Mapping[str, object], steps: list[object]
-) -> list[str]:
-    problems = _check_required_setup_steps(
-        "dsv41f-enhance",
-        steps,
-        (
-            "actions/checkout@",
-            "astral-sh/setup-uv@",
-            "pnpm/action-setup@",
-            "actions/setup-node@",
-            "oven-sh/setup-bun@",
-        ),
-    )
-    if _has_custom_shell(job):
-        problems.append("job 'dsv41f-enhance' sets custom shell override")
-    if job.get("if") is not None:
-        problems.append(f"job 'dsv41f-enhance' has disallowed if: {job.get('if')!r}")
-    if job.get("runs-on") != "${{ matrix.os }}":
-        problems.append(
-            f"dsv41f-enhance runs-on must be '${{{{ matrix.os }}}}', got {job.get('runs-on')!r}"
-        )
-    oses, matrix_errs = _effective_matrix_oses(job)
-    problems.extend(f"dsv41f-enhance: {e}" for e in matrix_errs)
-    if oses != EXPECTED_MATRIX_OSES:
-        problems.append(
-            f"dsv41f-enhance effective matrix os must be {EXPECTED_MATRIX_OSES!r}, got {oses!r}"
-        )
-    defaults = job.get("defaults")
-    job_wd = (
-        defaults.get("run", {}).get("working-directory")
-        if isinstance(defaults, dict) and isinstance(defaults.get("run"), dict)
-        else None
-    )
-    run_steps: list[tuple[list[str], object]] = []
-    for idx, step in enumerate(steps):
-        if not isinstance(step, dict):
-            continue
-        run_cmd = step.get("run")
-        if not isinstance(run_cmd, str):
-            continue
-        if _has_custom_shell(step):
-            problems.append(
-                f"dsv41f-enhance.steps[{idx}] sets custom shell: {step.get('shell')!r}"
-            )
-            continue
-        if step.get("if") is not None:
-            problems.append(
-                f"dsv41f-enhance.steps[{idx}] has conditional if: {step.get('if')!r}"
-            )
-            continue
-        if _is_continue_on_error_enabled(step.get("continue-on-error")):
-            continue
-        tokens = shlex.split(run_cmd.strip())
-        step_wd = step.get("working-directory", job_wd)
-        run_steps.append((tokens, step_wd))
-    expected_steps = [
-        (EXPECTED_OBSERVER_INSTALL_CMD, "paseo-plugins/gdd-observer"),
-        (EXPECTED_DSV41F_GATE_CMD, None),
-    ]
-    if run_steps != expected_steps:
-        problems.append(
-            f"dsv41f-enhance run steps must be exactly {expected_steps!r}, got {run_steps!r}"
-        )
-    return problems
-
-
 def _validate_gdd_runner_job(
     job: Mapping[str, object],
     steps: list[object],
@@ -858,14 +790,12 @@ def _validate_ci_workflow(
             problems.extend(_validate_windows_cli_job(job, steps, workflow_env))
         elif job_name == "gdd-observer":
             problems.extend(_validate_observer_job(job, steps))
-        elif job_name == "dsv41f-enhance":
-            problems.extend(_validate_dsv41f_enhance_job(job, steps))
         elif job_name == "gdd-runner":
             problems.extend(_validate_gdd_runner_job(job, steps, workflow_env))
         elif job_name == "gdd-runner-macos":
             problems.extend(_validate_gdd_runner_macos_job(job, steps, workflow_env))
         elif job_name == "gdd-windows-stress":
             problems.extend(_validate_gdd_windows_stress_job(job, steps, workflow_env))
-        else:
+        elif job_name not in expected_jobs:
             problems.append(f"unexpected CI job {job_name!r}")
     return problems

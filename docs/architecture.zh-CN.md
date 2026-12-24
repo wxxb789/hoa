@@ -113,16 +113,16 @@ artifact 在 `<name>.md` 或 `<name>/README.md` 中使用 `<!-- index: ... -->` 
 
 Python 3.13 与 harness 的 Python 依赖锁定在根目录 `pyproject.toml` + `uv.lock`。
 先使用固定版本的 Rust 工具链和 Cargo [构建原生 PEP 723 解析器](../.harness/README.md#dependencies)，
-再在本地运行完整门禁（与 CI `test` 一致）：
-`uv run --locked python .harness/check.py`（也可选择 `--group core` 或 `--group evals`）。
+安装 Bun 后，在本地运行默认门禁（与 CI `test` 一致）：
+`uv run --locked python .harness/check.py`（也可选择 `--group core`、`--group evals` 或 `--group dsv41f-enhance`）。
 
 | Job | 命令 / 范围 | 检查内容 |
 |---|---|---|
-| `test` | `uv run --locked python .harness/check.py`（`core` + `evals`） | 全部静态门禁（privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、GDD 独立检查及路由 eval |
+| `test` | `uv run --locked python .harness/check.py`（`core`、`evals` 和 `dsv41f-enhance`） | 全部静态门禁（privacy、frontmatter、contract graph、skill links、PEP 723 imports、external skills、skill 与 doc hygiene、catalog 与 vendoring drift、PR revisions）、Ruff、LF 行尾检查、pytest 套件、GDD 独立检查、路由 eval 及 Bun 扩展测试 |
 | `windows-cli` | Windows 上运行 `uv run --locked python .harness/check.py --group cli-harness` | 每次 PR/push 上针对 `hoa_cli` 与 `.harness/tests` 的快速 Windows 覆盖 |
 | `gdd-runner` | Linux + Windows 上运行 `uv run --locked python .harness/check.py --group gdd-runner` | 跨平台原生 GDD runner/route 契约测试（Linux 含私有 tmux 集成测试） |
 | `gdd-observer` | Linux + Windows 上运行 `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group gdd-observer` | Linux + Windows 上的插件 typecheck 和 Vitest |
-| `dsv41f-enhance` | Linux + Windows 上运行 `pnpm install --frozen-lockfile` + `uv run --locked python .harness/check.py --group dsv41f-enhance` | Linux + Windows 上的 `dsv41f-enhance` Node smoke 测试、Bun 测试与严格 TypeScript typecheck |
+| `dsv41f-enhance` | Windows 上运行 `uv run --locked python .harness/check.py --group dsv41f-enhance` 和 Hermes steering pytest | Windows 上的 Bun 与 Hermes steering 测试（Ubuntu 由 `test` 覆盖） |
 
 收集范围内的新 `test_*.py` 文件无需注册。pytest 之外的独立检查统一注册在 `.harness/check.py` 中。
 

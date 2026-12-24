@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import piFamily from "../adapters/pi-family.ts";
@@ -119,4 +119,27 @@ test("OpenCode uses the request model, preserves history, and releases its conte
     await dispose();
   }
   expect(hooks.has("context")).toBe(false);
+});
+test("debug logging is opt-in and records only actual suffix injection", async () => {
+  await withTemp(async (dir) => {
+    await withEnv("XDG_STATE_HOME", dir, async () => {
+      const log = join(dir, "hoa", "dsv41f", "steering.jsonl");
+      const event = { messages: [{ role: "user", content: "Check primary" }] };
+      await withEnv("HOA_DSV41F_DEBUG", "0", () => {
+        const context = createPi().get("context")!;
+        expect(context(event, { model: flash })).toBeDefined();
+        expect(existsSync(log)).toBe(false);
+      });
+      await withEnv("HOA_DSV41F_DEBUG", "1", () => {
+        const context = createPi().get("context")!;
+        const steered = context(event, { model: flash });
+        expect(context(steered, { model: flash })).toBeUndefined();
+        expect(context(event, { model: other })).toBeUndefined();
+        const events = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+        expect(events).toEqual([{
+          timestamp: expect.any(String), event: "suffix_injected", adapter: "pi-family", model: flash.id,
+        }]);
+      });
+    });
+  });
 });

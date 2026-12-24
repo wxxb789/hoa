@@ -242,7 +242,7 @@ Every major claim in HOA is backed by a checked-in eval, mutation harness, or CI
 | **GDD merge-gate mutation harness** | **48 / 48** planted fail-open mutants killed (**0 survived**) across a **271-cell** verdict matrix in CI (`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`) | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD real-goal orchestration study** | Caught & fixed **3 defects (2 real bugs)** inside the workflow vs 0 in single-shot native run on the same frozen commit, at ~10x wall time/tokens (case study, `n=1`) | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill necessity & controls** | Three-arm (`none` / `terse` / `skill`) runner with explicit `no-difference` reporting | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
-| **`dsv41f-enhance` suffix steering** | Bun and Hermes regressions verify that prior request messages retain the same bytes as turns are added | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
+| **`dsv41f-enhance` suffix steering** | Request-prefix regressions, Bun and Hermes tests on Linux and Windows, and a paired Flash suffix on/off pilot | [`evals/results/2026-12-24-dsv41f-suffix-ab.md`](evals/results/2026-12-24-dsv41f-suffix-ab.md) |
 | **Single-command repo gate** | `uv run --locked python .harness/check.py` enforces contract graph, frontmatter & Turn-1 byte budgets, doc/skill hygiene, privacy scan, wheel exclusion, and manifest/index drift | [`.harness/README.md`](.harness/README.md) · [CI gate map](docs/architecture.md#what-ci-runs) |
 
 ## Curated Skill Packs Overview

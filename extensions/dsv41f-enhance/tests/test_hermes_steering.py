@@ -111,3 +111,20 @@ def test_hermes_honors_opt_out(monkeypatch, key, value):
         env.setenv(key, value)
         assert middleware(request=prompt) is None
     assert middleware(request=prompt)["request"]["messages"][0]["content"] == f"Build\n\n{SUFFIX}"
+
+
+def test_hermes_debug_log_is_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    path = tmp_path / "hoa" / "dsv41f" / "steering.jsonl"
+    request = {"model": FLASH, "messages": [{"role": "user", "content": "Check primary"}]}
+    monkeypatch.delenv("HOA_DSV41F_DEBUG", raising=False)
+    assert register().middleware["llm_request"](request=request) is not None
+    assert not path.exists()
+
+    monkeypatch.setenv("HOA_DSV41F_DEBUG", "1")
+    run = register().middleware["llm_request"]
+    result = run(request=request)
+    assert run(request=result["request"]) is None
+    (event,) = (json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
+    assert event.pop("timestamp")
+    assert event == {"event": "suffix_injected", "adapter": "hermes", "model": FLASH}
