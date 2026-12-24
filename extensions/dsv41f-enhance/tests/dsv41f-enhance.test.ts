@@ -1,15 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createModelMatcher } from "../core/model.mjs";
-import { injectUserTurnSuffix, inspectToolCall } from "../core/index.mjs";
-import baseVectors from "./vectors.json";
-import additionalVectors from "./vectors-l27.json";
-import { guard, models } from "../spec/rules.json";
+import { injectUserTurnSuffix } from "../core/index.mjs";
+import modelCases from "./model-cases.json";
+import { models } from "../spec/rules.json";
 
 const suffix = readFileSync(new URL("../spec/prompts/user-turn-suffix.md", import.meta.url), "utf8").trim();
 const matches = createModelMatcher(models);
 
-test.each(baseVectors.modelCases)("model allowlist: $name", ({ modelId, expected }) => {
+test.each(modelCases)("model allowlist: $name", ({ modelId, expected }) => {
   expect(matches(modelId)).toBe(expected);
 });
 
@@ -75,7 +74,7 @@ describe("injectUserTurnSuffix (ephemeral per-turn steering)", () => {
     expect(skipped.messages).toBe(onlyToolResults);
   });
 
-  test("skips DSH plugin/tool sourced user-role messages", () => {
+  test("skips plugin- and tool-sourced user-role messages", () => {
     const original = [
       { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "Real prompt" }] },
       { role: "user", source: { kind: "plugin", plugin: "runtime" }, content: [{ type: "text", text: "Runtime context" }] },
@@ -90,17 +89,4 @@ describe("injectUserTurnSuffix (ephemeral per-turn steering)", () => {
     expect(res.messages[1]).toBe(original[1]);
     expect(res.messages[2]).toBe(original[2]);
   });
-});
-
-describe("inspectToolCall (shared vectors)", () => {
-  for (const tc of [...baseVectors.guardCases, ...additionalVectors.guardCases]) {
-    test(tc.name, () => {
-      const verdict = inspectToolCall(tc.tool, tc.args, guard);
-      expect(verdict.action).toBe(tc.action);
-      if (tc.action === "block") {
-        expect(verdict.action === "block" ? verdict.ruleId : "").toBe(tc.ruleId);
-        expect(verdict.action === "block" ? verdict.reason.length : 0).toBeGreaterThan(10);
-      }
-    });
-  }
 });

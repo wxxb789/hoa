@@ -24,8 +24,7 @@ export function createAdapterModelGate() {
   if (!spec) return;
   const matches = createModelMatcher(spec.models);
   return {
-    guard: spec.guard,
     suffix: spec.suffix,
-    lookup: (id) => !TRUE.has(process.env.HOA_DSV41F_ENHANCE_DISABLE?.trim().toLowerCase()) && matches(id),
+    lookup: (id) => matches(id) && !TRUE.has(process.env.HOA_DSV41F_ENHANCE_DISABLE?.trim().toLowerCase()),
   };
 }

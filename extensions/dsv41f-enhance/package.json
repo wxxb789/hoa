@@ -3,13 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "DeepSeek V4.1 Flash steering and pre-tool shell checks.",
+  "description": "Ephemeral outbound steering for DeepSeek V4.1 Flash.",
   "license": "MIT",
   "exports": {
     ".": "./core/index.mjs",
     "./adapters/pi-family": "./adapters/pi-family.ts",
-    "./adapters/opencode": "./adapters/opencode.ts",
-    "./adapters/dsh": "./adapters/dsh.mjs"
+    "./adapters/opencode": "./adapters/opencode.ts"
   },
   "scripts": {
     "test": "bun test",

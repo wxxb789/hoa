@@ -1,0 +1,18 @@
+[
+  {"name": "bare Flash", "modelId": "deepseek-v4.1-flash", "expected": true},
+  {"name": "bare Fast", "modelId": "deepseek-v4.1-flash-fast", "expected": true},
+  {"name": "OpenCode Go route", "modelId": "opencode-go/deepseek-v4.1-flash#high", "expected": true},
+  {"name": "high route", "modelId": "example-provider/deepseek-v4.1-flash:high", "expected": true},
+  {"name": "gateway route", "modelId": "example-gateway/deepseek-v4.1-flash-fast", "expected": true},
+  {"name": "case and delimiters", "modelId": "  EXAMPLE/deepseek-v4.1-flash-fast#MAX  ", "expected": true},
+  {"name": "longer family", "modelId": "deepseek-v4.1-flash-pro", "expected": false},
+  {"name": "retired date alias", "modelId": "deepseek-v4.1-flash-1214", "expected": false},
+  {"name": "free model", "modelId": "opencode/deepseek-v4.1-flash-free", "expected": false},
+  {"name": "free tag", "modelId": "deepseek-v4.1-flash:free", "expected": false},
+  {"name": "unrelated model", "modelId": "example-model-a", "expected": false},
+  {"name": "left-hand model", "modelId": "llama3:deepseek-v4.1-flash", "expected": false},
+  {"name": "upstream form", "modelId": "deepseek-v4.1-flash@upstream", "expected": false},
+  {"name": "trailing delimiter", "modelId": "deepseek-v4.1-flash:", "expected": false},
+  {"name": "combined efforts", "modelId": "deepseek-v4.1-flash:high#max", "expected": false},
+  {"name": "missing model", "modelId": null, "expected": false}
+]
