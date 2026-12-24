@@ -160,7 +160,7 @@ describe("injectUserTurnSuffix (ephemeral per-turn steering)", () => {
   const suffix = getUserTurnSuffix();
   const sentinel = getUserTurnSuffixSentinel();
 
-  test("appends bilingual suffix to latest string user message without mutating input", () => {
+  test("appends bilingual suffix to every string user message without mutating input", () => {
     const original = [
       { role: "user", content: "First question" },
       { role: "assistant", content: "First answer" },
@@ -169,7 +169,7 @@ describe("injectUserTurnSuffix (ephemeral per-turn steering)", () => {
     const res = injectUserTurnSuffix(original, suffix, { sentinel });
     expect(res.changed).toBe(true);
     expect(res.messages).not.toBe(original);
-    expect(res.messages[0]).toBe(original[0]);
+    expect(res.messages[0].content).toBe(`First question\n\n${suffix}`);
     expect(res.messages[2].content).toBe(`Second question\n\n${suffix}`);
     // Original transcript untouched.
     expect(original[2].content).toBe("Second question");
@@ -197,7 +197,7 @@ describe("injectUserTurnSuffix (ephemeral per-turn steering)", () => {
     expect(textPart.text).toBe("Inspect this screenshot");
   });
 
-  test("skips tool-result-only user messages and attaches to the latest real user turn", () => {
+  test("skips tool-result-only user messages", () => {
     const original = [
       { role: "user", content: [{ type: "text", text: "Fix the bug" }] },
       { role: "assistant", content: [{ type: "tool_use", id: "t1" }] },

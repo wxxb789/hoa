@@ -336,10 +336,29 @@ def test_hermes_register_gating_and_hooks(
     assert orig_msg["content"] == [orig_part]
     assert orig_req["messages"] is orig_messages
 
+    prior_messages = [*orig_messages, {"role": "assistant", "content": "Checked the build"}]
+    generated = [
+        {"role": "user", "content": "Agent follow-up", "attribution": "agent"},
+        {"role": "user", "content": "Host context", "synthetic": True},
+        {"role": "user", "content": "Runtime context", "source": {"kind": "plugin"}},
+    ]
+    next_messages = [*prior_messages, *generated, {"role": "user", "content": "Fix it"}]
+    def steer(messages):
+        request = {**orig_req, "messages": messages}
+        return ctx.middleware["llm_request"](
+            request=request, original_request=request, session_id="s-ds", model=request["model"]
+        )["request"]["messages"]
+
+    steered = steer(next_messages)
+    assert json.dumps(steered[:len(prior_messages)]).encode() == json.dumps(steer(prior_messages)).encode()
+    assert steered[len(prior_messages):-1] == generated
+    assert steered[-1]["content"] == f"Fix it\n\n{suffix}"
+    assert next_messages[-1]["content"] == "Fix it"
+
     # Idempotent when applied again to the steered request.
     assert (
         ctx.middleware["llm_request"](
-            request=out_req,
+            request={**out_req, "messages": steered},
             original_request=out_req,
             session_id="s-ds",
             model="opendesign/deepseek-v4.1-flash-1214:high",
