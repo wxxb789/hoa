@@ -155,24 +155,6 @@ def _url_host(parsed: SplitResult) -> str:
     return (parsed.hostname or "").rstrip(".")
 
 
-def _is_non_public_url(
-    url: str,
-    *,
-    allow_hosts: frozenset[str],
-    public_hosts: frozenset[str] | None = None,
-    parsed: SplitResult | None = None,
-) -> str | None:
-    """Return offending host/url if `url` points to a private/non-public registry."""
-    host = _url_host(parsed if parsed is not None else _parse_url(url))
-    if not host or host in allow_hosts:
-        return None
-    if NON_PUBLIC_FEED_HOST.search(url):
-        return host
-    if public_hosts is not None and host not in public_hosts:
-        return url
-    return None
-
-
 def _match_non_public_feed_string(
     value: str, *, allow_hosts: frozenset[str]
 ) -> str | None:
@@ -185,25 +167,43 @@ def _match_non_public_feed_string(
 
 def _source_url_finding(
     relative: str,
-    field: str,
+    field: str | None,
     value: str,
     allow_hosts: frozenset[str],
     public_hosts: frozenset[str] | None,
-    schemes: frozenset[str] = HTTP_SCHEMES,
+    schemes: frozenset[str] | None = HTTP_SCHEMES,
+    *,
+    line: int | None = None,
 ) -> LockfileFinding | None:
     try:
         parsed = _parse_url(value)
-        if parsed.scheme in schemes and not parsed.hostname:
-            raise ValueError("missing host")
     except ValueError:
-        return LockfileFinding(relative, "parse-error", f"{field}: malformed URL")
-    if _is_non_public_url(
-        value,
-        allow_hosts=allow_hosts,
-        public_hosts=public_hosts if parsed.scheme in schemes else None,
-        parsed=parsed,
+        parsed = None
+    if parsed is None or (
+        parsed.scheme in (schemes or HTTP_SCHEMES) and not parsed.hostname
     ):
-        return LockfileFinding(relative, "non-public-registry", f"{field}: {value}")
+        return LockfileFinding(
+            relative, "parse-error", f"{field or 'source'}: malformed URL", line
+        )
+    host = _url_host(parsed)
+    if (
+        host
+        and host not in allow_hosts
+        and (
+            NON_PUBLIC_FEED_HOST.search(value)
+            or (
+                public_hosts is not None
+                and (schemes is None or parsed.scheme in schemes)
+                and host not in public_hosts
+            )
+        )
+    ):
+        return LockfileFinding(
+            relative,
+            "non-public-registry",
+            f"{field}: {value}" if field else value,
+            line,
+        )
     return None
 
 
@@ -285,36 +285,31 @@ def _scan_uv_lock(
             findings.extend(
                 _uv_source_findings(relative, pkg_name, source, allow_hosts)
             )
-        sdist = package.get("sdist")
-        if isinstance(sdist, dict) and isinstance(sdist.get("url"), str):
-            url = sdist["url"]
-            bad = _is_non_public_url(
-                url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
+        if isinstance(sdist := _table(package.get("sdist")).get("url"), str) and (
+            finding := _source_url_finding(
+                relative,
+                f"package {pkg_name} sdist",
+                sdist,
+                allow_hosts,
+                PUBLIC_PYPI_HOSTS,
+                None,
             )
-            if bad:
-                findings.append(
-                    LockfileFinding(
-                        relative,
-                        "non-public-registry",
-                        f"package {pkg_name} sdist {url}",
-                    )
-                )
+        ):
+            findings.append(finding)
         wheels = package.get("wheels")
         if isinstance(wheels, list):
             for wheel in wheels:
-                if isinstance(wheel, dict) and isinstance(wheel.get("url"), str):
-                    url = wheel["url"]
-                    bad = _is_non_public_url(
-                        url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
+                if isinstance(url := _table(wheel).get("url"), str) and (
+                    finding := _source_url_finding(
+                        relative,
+                        f"package {pkg_name} wheel",
+                        url,
+                        allow_hosts,
+                        PUBLIC_PYPI_HOSTS,
+                        None,
                     )
-                    if bad:
-                        findings.append(
-                            LockfileFinding(
-                                relative,
-                                "non-public-registry",
-                                f"package {pkg_name} wheel {url}",
-                            )
-                        )
+                ):
+                    findings.append(finding)
     return findings
 
 
@@ -334,18 +329,17 @@ def _scan_poetry_lock(
         if not isinstance(source, dict):
             continue
         url = source.get("url")
-        if isinstance(url, str):
-            bad = _is_non_public_url(
-                url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
+        if isinstance(url, str) and (
+            finding := _source_url_finding(
+                relative,
+                f"package {package.get('name')} source",
+                url,
+                allow_hosts,
+                PUBLIC_PYPI_HOSTS,
+                None,
             )
-            if bad:
-                findings.append(
-                    LockfileFinding(
-                        relative,
-                        "non-public-registry",
-                        f"package {package.get('name')} source {url}",
-                    )
-                )
+        ):
+            findings.append(finding)
     return findings
 
 
@@ -358,47 +352,22 @@ def _scan_pyproject_toml(
         return [LockfileFinding(relative, "parse-error", f"invalid TOML: {exc}")]
 
     findings: list[LockfileFinding] = []
-    tool = data.get("tool")
-    if not isinstance(tool, dict):
-        return findings
-
-    uv_section = tool.get("uv")
-    if isinstance(uv_section, dict):
-        indexes = uv_section.get("index", [])
-        if isinstance(indexes, list):
-            for entry in indexes:
-                if not isinstance(entry, dict):
-                    continue
-                url = entry.get("url")
-                if isinstance(url, str):
-                    bad = _is_non_public_url(
-                        url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
-                    )
-                    if bad:
-                        findings.append(
-                            LockfileFinding(
-                                relative, "non-public-registry", f"uv index {url}"
-                            )
-                        )
-
-    poetry_section = tool.get("poetry")
-    if isinstance(poetry_section, dict):
-        sources = poetry_section.get("source", [])
+    tool = _table(data.get("tool"))
+    for name, key in (("uv", "index"), ("poetry", "source")):
+        sources = _table(tool.get(name)).get(key)
         if isinstance(sources, list):
             for entry in sources:
-                if not isinstance(entry, dict):
-                    continue
-                url = entry.get("url")
-                if isinstance(url, str):
-                    bad = _is_non_public_url(
-                        url, allow_hosts=allow_hosts, public_hosts=PUBLIC_PYPI_HOSTS
+                if isinstance(url := _table(entry).get("url"), str) and (
+                    finding := _source_url_finding(
+                        relative,
+                        f"{name} {key}",
+                        url,
+                        allow_hosts,
+                        PUBLIC_PYPI_HOSTS,
+                        None,
                     )
-                    if bad:
-                        findings.append(
-                            LockfileFinding(
-                                relative, "non-public-registry", f"poetry source {url}"
-                            )
-                        )
+                ):
+                    findings.append(finding)
     return findings
 
 
@@ -511,8 +480,18 @@ def _json_sources(
                 for package in packages:
                     row = _table(package)
                     for kind in ("dist", "source"):
-                        if isinstance(value := _table(row.get(kind)).get("url"), str):
-                            yield f"{key}.{kind}.url", value, PUBLIC_COMPOSER_HOSTS
+                        source = _table(row.get(kind))
+                        field = f"{key}.{kind}"
+                        if isinstance(value := source.get("url"), str):
+                            yield f"{field}.url", value, PUBLIC_COMPOSER_HOSTS
+                        if isinstance(mirrors := source.get("mirrors"), list):
+                            for mirror in mirrors:
+                                if isinstance(value := _table(mirror).get("url"), str):
+                                    yield (
+                                        f"{field}.mirrors.url",
+                                        value,
+                                        PUBLIC_COMPOSER_HOSTS,
+                                    )
     elif name == "package.json":
         if isinstance(value := _table(data.get("publishConfig")).get("registry"), str):
             yield "publishConfig.registry", value, None
@@ -631,17 +610,18 @@ def _scan_nuget_xml(
         return [LockfileFinding(relative, "parse-error", f"invalid XML: {exc}")]
 
     findings: list[LockfileFinding] = []
-    for elem in root.findall("./packageSources/add"):
-        if (value := elem.get("value")) is not None and (
-            finding := _source_url_finding(
-                relative,
-                f"packageSource {elem.get('key')}",
-                value,
-                allow_hosts,
-                PUBLIC_NUGET_HOSTS,
-            )
-        ):
-            findings.append(finding)
+    for section in ("packageSources", "auditSources"):
+        for elem in root.iterfind(f"./{section}/add"):
+            if (value := elem.get("value")) is not None and (
+                finding := _source_url_finding(
+                    relative,
+                    f"{section} {elem.get('key')}",
+                    value,
+                    allow_hosts,
+                    PUBLIC_NUGET_HOSTS,
+                )
+            ):
+                findings.append(finding)
     return findings
 
 
@@ -656,14 +636,10 @@ def _scan_line_text(
     findings: list[LockfileFinding] = []
     for lineno, line in enumerate(text.splitlines(), start=1):
         for match in URL_RE.finditer(line):
-            url = match.group(0)
-            bad = _is_non_public_url(
-                url, allow_hosts=allow_hosts, public_hosts=public_hosts
-            )
-            if bad:
-                findings.append(
-                    LockfileFinding(relative, "non-public-registry", url, line=lineno)
-                )
+            if finding := _source_url_finding(
+                relative, None, match[0], allow_hosts, public_hosts, line=lineno
+            ):
+                findings.append(finding)
         if check_sha1:
             for match in SHA1_INTEGRITY_RE.finditer(line):
                 findings.append(

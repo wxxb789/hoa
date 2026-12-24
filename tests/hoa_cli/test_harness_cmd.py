@@ -847,6 +847,141 @@ def test_scan_lockfiles_reports_malformed_declared_sources(tmp_path: Path) -> No
     }
 
 
+def test_scan_lockfiles_covers_source_fields_in_each_format(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    coverage: dict[str, list[str]] = {}
+
+    def url(path: str, label: str) -> str:
+        host = f"{label}.example.invalid"
+        coverage.setdefault(path, []).append(host)
+        return f"https://{host}/archive"
+
+    uv = "uv.lock"
+    pyproject = "pyproject.toml"
+    cargo = "Cargo.toml"
+    npm = "package-lock.json"
+    composer = "composer.lock"
+    nuget = "NuGet.Config"
+    files = {
+        uv: "version = 1\n"
+        + "".join(
+            f'[[package]]\nname = "{key}"\nsource = {{ {key} = "{url(uv, key)}" }}\n'
+            for key in ("registry", "git", "url")
+        )
+        + '[[package]]\nname = "artifacts"\nsource = { editable = "." }\n'
+        f'sdist = {{ url = "{url(uv, "sdist")}" }}\nwheels = [{{ url = "{url(uv, "wheel")}" }}]\n',
+        "poetry.lock": f'[[package]]\nname = "demo"\n[package.source]\nurl = "{url("poetry.lock", "source")}"\n',
+        pyproject: f'[[tool.uv.index]]\nurl = "{url(pyproject, "uv-index")}"\n'
+        f'[[tool.poetry.source]]\nurl = "{url(pyproject, "poetry-source")}"\n',
+        "Cargo.lock": f'[[package]]\nname = "demo"\nsource = "sparse+{url("Cargo.lock", "source")}"\n',
+        cargo: "".join(
+            f'[{prefix}{section}]\ndemo = {{ git = "{url(cargo, f"{label}-{section}")}" }}\n'
+            for prefix, label in (
+                ("", "root"),
+                ("workspace.", "workspace"),
+                ("target.example.", "target"),
+            )
+            for section in ("dependencies", "dev-dependencies", "build-dependencies")
+        )
+        + f'[registries.custom]\nindex = "{url(cargo, "registry-index")}"\n'
+        f'[patch."{url(cargo, "patch-key")}"]\ndemo = {{ registry = "{url(cargo, "patch-registry")}", index = "{url(cargo, "patch-index")}" }}\n',
+        npm: json.dumps(
+            {
+                "packages": {"a": {"resolved": url(npm, "packages")}},
+                "dependencies": {
+                    "a": {
+                        "resolved": url(npm, "legacy"),
+                        "dependencies": {"b": {"resolved": url(npm, "nested")}},
+                    }
+                },
+            }
+        ),
+        composer: json.dumps(
+            {
+                section: [
+                    {
+                        kind: {
+                            "url": url(composer, f"{section}-{kind}"),
+                            "mirrors": [
+                                {
+                                    "url": url(composer, f"{section}-{kind}-mirror"),
+                                    "preferred": True,
+                                },
+                            ],
+                        }
+                        for kind in ("dist", "source")
+                    }
+                ]
+                for section in ("packages", "packages-dev")
+            }
+        ),
+        "package.json": json.dumps(
+            {"publishConfig": {"registry": url("package.json", "packagefeed")}}
+        ),
+        "packages.lock.json": json.dumps(
+            {
+                "dependencies": {
+                    "net10.0": {
+                        "Demo": {"source": url("packages.lock.json", "packagefeed")}
+                    }
+                }
+            }
+        ),
+        "pnpm-lock.yaml": f"packages:\n  demo@1.0:\n    resolution:\n      tarball: {url('pnpm-lock.yaml', 'tarball')}\n",
+        nuget: "<configuration>"
+        + "".join(
+            f'<{source}><add key="custom" value="{url(nuget, source.lower())}"/></{source}>'
+            for source in ("packageSources", "auditSources")
+        )
+        + "</configuration>",
+        **{
+            name: f"{url(name, 'source')}\n"
+            for name in ("yarn.lock", "bun.lock", "requirements.txt")
+        },
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    findings = scan_repo_lockfiles(tmp_path).findings
+    missed = {
+        (path, host)
+        for path, hosts in coverage.items()
+        for host in hosts
+        if not any(
+            f.path == path and f.kind == "non-public-registry" and host in f.detail
+            for f in findings
+        )
+    }
+    assert not missed
+
+
+def test_scan_lockfiles_returns_typed_errors_for_malformed_artifact_urls(
+    tmp_path: Path,
+) -> None:
+    _init_repo(tmp_path)
+    malformed = "https://[bad/archive"
+    files = {
+        "uv.lock": 'version = 1\n[[package]]\nname = "demo"\nsource = { editable = "." }\n'
+        f'sdist = {{ url = "{malformed}" }}\nwheels = [{{ url = "{malformed}" }}]\n',
+        "poetry.lock": f'[[package]]\nname = "demo"\n[package.source]\nurl = "{malformed}"\n',
+        "pyproject.toml": f'[[tool.uv.index]]\nurl = "{malformed}"\n[[tool.poetry.source]]\nurl = "{malformed}"\n',
+        **{
+            name: f"{malformed}\n"
+            for name in ("yarn.lock", "bun.lock", "requirements.txt")
+        },
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    rc, out, _ = _run_cli(["harness", "scan-lockfiles", str(tmp_path), "--json"])
+    assert rc == 1
+    findings = json.loads(out)["findings"]
+    assert sorted(item["path"] for item in findings) == sorted(
+        [*files, "uv.lock", "pyproject.toml"]
+    )
+    assert {item["kind"] for item in findings} == {"parse-error"}
+
+
 def test_scan_lockfiles_cargo_pyproject_uv_wheels_yarn_bun_poetry_composer_bom_and_allow_host(
     tmp_path: Path,
 ) -> None:
