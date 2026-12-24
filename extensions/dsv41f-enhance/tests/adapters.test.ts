@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { buildPromptAddon, getUserTurnSuffix } from "../core/index.mjs";
@@ -79,6 +79,7 @@ async function withInvalidRules(run: () => void | Promise<void>, text = TRUNCATE
       expect(warn).toHaveBeenCalledTimes(1);
       const warning = warn.mock.calls[0]!.join(" ");
       expect(warning).toContain(rulesPath);
+      expect(warning).not.toContain('"private"');
       expect(warning).not.toContain("private-fragment");
     } finally {
       warn.mockRestore();
@@ -124,6 +125,16 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
     await withInvalidRules(() => {
       expect(setupPiHarness().onTool).toBeUndefined();
     }, "{}");
+  });
+
+  test("invalid model aliases do not crash unrelated models or register hooks", async () => {
+    const rules = JSON.parse(readFileSync(join(PKG_ROOT, "spec", "rules.json"), "utf8"));
+    rules.model.profiles[DS_MODEL.id].exactAliases.push(7);
+    await withInvalidRules(() => {
+      const { onTool } = setupPiHarness();
+      expect(onTool?.({ toolName: "bash", input: { command: L27_CMD } }, { model: OTHER_MODEL })).toBeUndefined();
+      expect(onTool).toBeUndefined();
+    }, JSON.stringify(rules));
   });
 
   test("registered guard ignores a later broken spec override and honors the kill switch", async () => {

@@ -44,10 +44,11 @@ def _validate_rules(rules: Any) -> None:
     for model_id in model["allowlist"]:
         profile = model["profiles"].get(model_id)
         require(isinstance(profile, dict), "model.profiles entry for allowlisted model")
-        require(
-            "allowedVariantTokens" not in profile or strings(profile["allowedVariantTokens"]),
-            "model.profiles.allowedVariantTokens",
-        )
+        for key in (
+            "canonicalPrefixes", "exactAliases", "providerScopedPrefixes",
+            "providerScopedExactAliases", "allowedVariantTokens",
+        ):
+            require(key not in profile or strings(profile[key]), f"model.profiles.{key}")
 
     require(isinstance(rules.get("prompt"), dict), "prompt")
     guard = rules.get("guard")
@@ -104,6 +105,9 @@ def load_rules_for_registration(logger: logging.Logger) -> tuple[Path, dict[str,
         detail = f"invalid UTF-8 at byte {error.start}"
     except _RulesShapeError as error:
         detail = str(error)
+    except (ValueError, RecursionError):
+        # The decoder can reject oversized numbers or excessive nesting without a location.
+        detail = "invalid JSON (parser did not expose a source position)"
     except OSError as error:
         detail = f"cannot read rules (errno {error.errno})"
     logger.warning("dsv41f-enhance: %s: %s; plugin disabled", spec_dir / "rules.json", detail)

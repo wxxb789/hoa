@@ -33,10 +33,12 @@ function validateRules(rules) {
   for (const id of model.allowlist) {
     const profile = Object.hasOwn(model.profiles, id) ? model.profiles[id] : undefined;
     require(object(profile), "model.profiles entry for allowlisted model");
-    require(
-      profile.allowedVariantTokens === undefined || strings(profile.allowedVariantTokens),
-      "model.profiles.allowedVariantTokens",
-    );
+    for (const key of [
+      "canonicalPrefixes", "exactAliases", "providerScopedPrefixes",
+      "providerScopedExactAliases", "allowedVariantTokens",
+    ]) {
+      require(profile[key] === undefined || strings(profile[key]), `model.profiles.${key}`);
+    }
   }
   require(object(prompt), "prompt");
   require(object(guard?.rules), "guard.rules");

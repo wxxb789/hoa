@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
-
-from functools import lru_cache
 
 from .spec import load_rules
 
@@ -406,7 +405,9 @@ def _match_model_profile(
     return None
 
 
-def create_model_lookup(rules: dict[str, Any]):
+def create_model_lookup(
+    rules: dict[str, Any],
+) -> Callable[[str | None, str | None], dict[str, Any] | None]:
     """Memoize yes/no model decisions over the validated spec for this registration."""
     config = rules["env"]
     model = rules["model"]
