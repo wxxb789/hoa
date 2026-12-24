@@ -278,6 +278,30 @@ _UNIT_SLOT_CASES = {
         ],
         [],
     ),
+    "same-source-slots-are-two-resolved-units": (
+        [
+            _row(_oracle("oracle:0", "a"), _oracle("invariant:1", "b")),
+            _row(_findings("f1")),
+            _row(_findings("f2")),
+        ],
+        [],
+    ),
+    "same-source-slots-replace-two-findings": (
+        [
+            _row(_findings("f1", "f2")),
+            _row(_oracle("oracle:0", "a"), _oracle("invariant:1", "b")),
+            _row(_findings("f3", "f4")),
+        ],
+        _STOP,
+    ),
+    "different-slots-do-not-replace-within-a-slot": (
+        [
+            _row(_oracle("oracle:0", "x"), _findings("f1", "f2")),
+            _row(_oracle("invariant:1", "y"), _findings("f3")),
+            _row(_oracle("oracle:0", "z")),
+        ],
+        [],
+    ),
 }
 
 
