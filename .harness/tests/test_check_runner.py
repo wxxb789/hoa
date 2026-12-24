@@ -78,7 +78,6 @@ class CheckRunnerTests(unittest.TestCase):
                 "gdd-runner",
                 "gdd-observer",
                 "cli-harness",
-                "dsv41f-enhance",
             ],
         )
         ids = [entry["id"] for entry in payload["checks"]]
@@ -88,7 +87,6 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertNotIn("gdd-runner-pytest", ids)
         self.assertNotIn("gdd-observer-test", ids)
         self.assertNotIn("cli-harness-pytest", ids)
-        self.assertIn("dsv41f-enhance-js", ids)
 
         # Exercise an actual check execution from $TEMP to verify __file__ root resolution.
         real_run = subprocess.run(
@@ -129,18 +127,16 @@ class CheckRunnerTests(unittest.TestCase):
             try:
                 os.symlink(sys.executable, link_path)
             except OSError:
-                # On Windows without symlink privileges, verify _resolve_executable
+                # On Windows without symlink privileges, verify resolve_executable
                 # directly does not dereference an absolute path via realpath.
-                with mock.patch.object(
-                    check_runner.os.path, "realpath"
-                ) as realpath_mock:
-                    resolved = check_runner._resolve_executable(sys.executable)
+                with mock.patch.object(os.path, "realpath") as realpath_mock:
+                    resolved = harness_proc.resolve_executable(sys.executable)
                 self.assertEqual(resolved, sys.executable)
                 realpath_mock.assert_not_called()
                 return
 
             self.assertEqual(
-                check_runner._resolve_executable(str(link_path)), str(link_path)
+                harness_proc.resolve_executable(str(link_path)), str(link_path)
             )
             outcome = check_runner._run_cmd(
                 [str(link_path), "-c", "import sys; print(sys.prefix)"],

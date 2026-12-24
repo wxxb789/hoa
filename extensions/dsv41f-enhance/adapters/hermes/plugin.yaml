@@ -1,8 +1,0 @@
-name: dsv41f-enhance
-label: DSv4.1F Enhance
-kind: standalone
-version: 0.2.0
-description: Ephemeral outbound user-message steering for DeepSeek V4.1 Flash.
-author: hoa
-provides_middleware:
-  - llm_request

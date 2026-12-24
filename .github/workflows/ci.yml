@@ -38,7 +38,6 @@ jobs:
           python-version: "3.13"
           enable-cache: true
           cache-dependency-glob: uv.lock
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: Install gitleaks (pinned)
         run: uv run --locked python .harness/lib/install_gitleaks.py
       - name: Cache the native PEP 723 parser build
@@ -56,7 +55,7 @@ jobs:
       - name: Build PEP 723 parser offline
         working-directory: .harness/pep723-native
         run: cargo build --frozen
-      - name: Harness gate (core, evals, and dsv41f-enhance)
+      - name: Harness gate (core and evals)
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -123,23 +122,6 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Harness gate (gdd-observer)
         run: uv run --locked python .harness/check.py --group gdd-observer
-
-  # Linux already runs the extension in the default gate above.
-  dsv41f-enhance:
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: "3.13"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - name: Harness gate (dsv41f-enhance)
-        run: uv run --locked python .harness/check.py --group dsv41f-enhance
-      - name: Hermes steering tests
-        run: uv run --locked python -m pytest extensions/dsv41f-enhance/tests/test_hermes_steering.py
 
   # Shared gdd runner: Linux and Windows run on every PR/push;
   # macOS verification is opt-in via workflow_dispatch (run_macos).

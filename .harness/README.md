@@ -5,13 +5,12 @@ Single repo-local verification entrypoint for `wxxb789/hoa`.
 ## Entrypoint
 
 ```sh
-uv run --locked python .harness/check.py                        # all default checks (core, evals, and dsv41f-enhance)
+uv run --locked python .harness/check.py                        # all default checks (core and evals)
 uv run --locked python .harness/check.py --group core           # static gates, gitleaks, ruff, eol, unit suites
 uv run --locked python .harness/check.py --group evals          # trigger-eval offline gate + evals pytest suite
 uv run --locked python .harness/check.py --group gdd-runner     # cross-platform GDD runner/route pytest contracts
 uv run --locked python .harness/check.py --group gdd-observer   # Paseo gdd-observer plugin typecheck and Vitest
 uv run --locked python .harness/check.py --group cli-harness    # hoa_cli and .harness/tests fast suite (Windows CI job)
-uv run --locked python .harness/check.py --group dsv41f-enhance # dsv41f-enhance Bun tests
 uv run --locked python .harness/check.py --list                 # list check ids, groups, and titles
 uv run --locked python .harness/check.py --json                 # machine-readable report (schema_version: 1)
 ```
@@ -19,8 +18,6 @@ uv run --locked python .harness/check.py --json                 # machine-readab
 CWD-independent: resolves the repository root from `__file__` (works from repo root, any subdirectory, or `$TEMP` via `uv run --locked --project <repo> python <repo>/.harness/check.py`).
 
 ## Dependencies
-
-The default gate also requires Bun on `PATH` for the DeepSeek Flash extension tests.
 
 Python dependencies live in root `pyproject.toml` and `uv.lock`. Curated skill Python entrypoints require inline metadata in real top-level Python comments. For both required and opt-in metadata, the harness checks that uv selects the authored header and that its dependency names cover all non-local imports. It does not execute scripts, resolve their dependencies, or install anything at check time.
 
@@ -67,11 +64,10 @@ See [LOC scanner declarations](shared/loc-scan-inputs.md) for carried inputs, hi
 ## CI Wiring & Platform Limits
 
 - `.github/workflows/ci.yml` (all GitHub Actions SHA-pinned):
-  - `test` job (Ubuntu): sets up Bun, installs pinned `gitleaks` (SHA-256 verified) and runs `uv run --locked python .harness/check.py`
+  - `test` job (Ubuntu): installs pinned `gitleaks` (SHA-256 verified) and runs `uv run --locked python .harness/check.py`
   - `windows-cli` job (Windows): runs `uv run --locked python .harness/check.py --group cli-harness`
   - `gdd-runner` job (Linux + Windows matrix): runs `uv run --locked python .harness/check.py --group gdd-runner` (Linux adds private `tmux` test)
   - `gdd-observer` job (Linux + Windows matrix): installs pnpm deps and runs `uv run --locked python .harness/check.py --group gdd-observer`
-  - `dsv41f-enhance` job (Windows): runs the Bun extension gate and Hermes steering tests; Ubuntu covers both in `test`
   - `gdd-runner-macos` / `gdd-windows-stress` jobs: opt-in `workflow_dispatch` inputs (`run_macos`, `run_windows_stress`)
 - PR-only checks (`skill-revisions`, `--base` privacy blob scan) activate when `GITHUB_EVENT_NAME` is set.
 - Parallel tests: `pytest -n 4` on Windows (avoids CPU-contention on 5s launch guards) and `-n auto` on Linux.

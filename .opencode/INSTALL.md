@@ -7,9 +7,3 @@ npx skills add wxxb789/hoa -g -a opencode -s '*' -y
 ```
 
 Install one skill or a sibling closure by name (`npx skills add wxxb789/hoa -g -a opencode -s <name>`).
-
-## Optional DeepSeek V4.1 Flash extension
-
-Only if you run **DeepSeek V4.1 Flash** sessions in OpenCode, enable the model-gated
-[`extensions/dsv41f-enhance`](../extensions/dsv41f-enhance/README.md) adapter
-(`adapters/opencode.ts`). The adapter does not rewrite messages for unlisted models.
