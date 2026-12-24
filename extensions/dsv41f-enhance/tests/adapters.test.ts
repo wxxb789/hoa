@@ -182,21 +182,31 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
       // Default: systemPrompt is untouched.
       expect(onStart({ systemPrompt: "Base prompt" }, ctxObj)).toBeUndefined();
 
-      // Default: context hook injects ephemeral bilingual suffix on latest real user turn.
+      // The prior request prefix survives the next real turn plus host-authored messages.
       const transcript = [
         { role: "user", content: "Check build" },
         { role: "assistant", content: "Running..." },
+        { role: "toolResult", content: "build output\n".repeat(2000) },
+      ];
+      const nextTranscript = [
+        ...transcript,
+        { role: "user", content: "Agent follow-up", attribution: "agent" },
+        { role: "user", content: "Host context", synthetic: true },
         { role: "user", content: [{ type: "text", text: "Fix the test" }] },
       ];
-      const ctxRes = onContext({ messages: transcript }, ctxObj);
+      const previousRequest = onContext({ messages: transcript }, ctxObj);
+      const ctxRes = onContext({ messages: nextTranscript }, ctxObj);
       expect(ctxRes).toBeDefined();
-      expect(ctxRes.messages).not.toBe(transcript);
-      expect(ctxRes.messages[2]).toEqual({
+      expect(Buffer.from(JSON.stringify(ctxRes.messages.slice(0, transcript.length)))).toEqual(
+        Buffer.from(JSON.stringify(previousRequest.messages)),
+      );
+      expect(ctxRes.messages.slice(3, 5)).toEqual(nextTranscript.slice(3, 5));
+      expect(ctxRes.messages[5]).toEqual({
         role: "user",
         content: [{ type: "text", text: `Fix the test\n\n${getUserTurnSuffix()}` }],
       });
       // Persisted transcript must remain untouched.
-      expect(transcript[2]).toEqual({
+      expect(nextTranscript[5]).toEqual({
         role: "user",
         content: [{ type: "text", text: "Fix the test" }],
       });
@@ -205,7 +215,7 @@ describe("adapter contract: pi-family (omp / pi / omo)", () => {
 
       // HOA_DSV41F_STEER=off disables user-turn suffix injection immediately.
       withEnv({ HOA_DSV41F_STEER: "off" }, () => {
-        expect(onContext({ messages: transcript }, ctxObj)).toBeUndefined();
+        expect(onContext({ messages: nextTranscript }, ctxObj)).toBeUndefined();
       });
 
       const blockRes = onTool(

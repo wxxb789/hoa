@@ -204,7 +204,7 @@ function isRealUserMessage(message) {
   if (!message || typeof message !== "object") return false;
   const msg = /** @type {Record<string, unknown>} */ (message);
 
-  if (msg.role !== "user") return false;
+  if (msg.role !== "user" || msg.synthetic || msg.attribution === "agent") return false;
 
   // DSH Message provenance check: skip tool-result and plugin-injected user-role messages.
   if (msg.source && typeof msg.source === "object") {
@@ -234,13 +234,13 @@ function isRealUserMessage(message) {
  * @param {readonly unknown[]} parts
  * @param {string} suffix
  * @param {string} sentinel
- * @returns {{ changed: boolean, parts: unknown[] }}
+ * @returns {{ changed: boolean, parts: readonly unknown[] }}
  */
 function appendSuffixToParts(parts, suffix, sentinel) {
   // Idempotency check across all text parts in this message.
   for (const part of parts) {
     if (isTextContentPart(part) && textAlreadyHasSuffix(part.text, suffix, sentinel)) {
-      return { changed: false, parts: /** @type {unknown[]} */ ([...parts]) };
+      return { changed: false, parts };
     }
   }
 
@@ -255,13 +255,13 @@ function appendSuffixToParts(parts, suffix, sentinel) {
   }
 
   if (targetIdx === -1) {
-    return { changed: false, parts: /** @type {unknown[]} */ ([...parts]) };
+    return { changed: false, parts };
   }
 
   const originalPart = /** @type {{ text: string, [key: string]: unknown }} */ (parts[targetIdx]);
   const updated = appendSuffixToText(originalPart.text, suffix, sentinel);
   if (!updated.changed) {
-    return { changed: false, parts: /** @type {unknown[]} */ ([...parts]) };
+    return { changed: false, parts };
   }
 
   const clonedParts = [...parts];
@@ -270,14 +270,14 @@ function appendSuffixToParts(parts, suffix, sentinel) {
 }
 
 /**
- * Ephemerally append the bilingual user-turn steering suffix onto the latest real `user` message
+ * Ephemerally append the bilingual user-turn steering suffix onto every real `user` message
  * in an outbound LLM `messages[]` array without mutating the input array or any message/part objects.
  *
  * Returns `{ changed: false, messages }` (preserving original array reference) when:
  * - `messages` is not a non-empty array
  * - `suffix` is empty
  * - no real user text message exists (e.g. tool-result-only user messages)
- * - the target user message already contains the suffix or sentinel (idempotent)
+ * - every real user message already contains the suffix or sentinel (idempotent)
  *
  * @template T
  * @param {readonly T[] | null | undefined} messages
@@ -298,45 +298,18 @@ export function injectUserTurnSuffix(messages, suffix, opts = {}) {
       ? opts.sentinel.trim()
       : cleanSuffix;
 
-  let targetIndex = -1;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (isRealUserMessage(messages[i])) {
-      targetIndex = i;
-      break;
-    }
+  let nextMessages;
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i];
+    if (!isRealUserMessage(msg)) continue;
+    const content = msg.content;
+    const next = typeof content === "string"
+      ? appendSuffixToText(content, cleanSuffix, sentinel).text
+      : appendSuffixToParts(content, cleanSuffix, sentinel).parts;
+    if (next === content) continue;
+    nextMessages ??= [...messages];
+    nextMessages[i] = { ...msg, content: next };
   }
 
-  if (targetIndex === -1) {
-    return { changed: false, messages: /** @type {T[]} */ (messages) };
-  }
-
-  const targetMsg = /** @type {Record<string, any>} */ (messages[targetIndex]);
-
-  if (typeof targetMsg.content === "string") {
-    const res = appendSuffixToText(targetMsg.content, cleanSuffix, sentinel);
-    if (!res.changed) {
-      return { changed: false, messages: /** @type {T[]} */ (messages) };
-    }
-    const nextMessages = [...messages];
-    nextMessages[targetIndex] = /** @type {T} */ ({
-      ...targetMsg,
-      content: res.text,
-    });
-    return { changed: true, messages: nextMessages };
-  }
-
-  if (Array.isArray(targetMsg.content)) {
-    const res = appendSuffixToParts(targetMsg.content, cleanSuffix, sentinel);
-    if (!res.changed) {
-      return { changed: false, messages: /** @type {T[]} */ (messages) };
-    }
-    const nextMessages = [...messages];
-    nextMessages[targetIndex] = /** @type {T} */ ({
-      ...targetMsg,
-      content: res.parts,
-    });
-    return { changed: true, messages: nextMessages };
-  }
-
-  return { changed: false, messages: /** @type {T[]} */ (messages) };
+  return { changed: nextMessages !== undefined, messages: nextMessages ?? messages };
 }

@@ -166,7 +166,7 @@ function resolvePiSessionKey(ctx: PiHookContext | undefined): { key: string; has
 /**
  * Pi-family extension adapter for `omp`, `pi`, and `omo` (native / Senpi edition).
  * Activates only for allowlisted models (default: DeepSeek V4.1 Flash):
- * - `context`: ephemerally appends bilingual user-turn steering suffix to the latest real user message
+ * - `context`: ephemerally appends bilingual user-turn steering suffix to every real user message
  *   (enabled by default; disable with `HOA_DSV41F_STEER=off`).
  * - `before_agent_start`: tracks session model; appends legacy `core.md` + `stacks/*.md` to
  *   `systemPrompt` only when `HOA_DSV41F_SYSTEM_PROMPT=on`.

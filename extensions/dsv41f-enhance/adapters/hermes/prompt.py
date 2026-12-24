@@ -171,7 +171,7 @@ def _is_tool_result_part(part: Any) -> bool:
 def _is_real_user_message(message: Any) -> bool:
     if not isinstance(message, Mapping):
         return False
-    if message.get("role") != "user":
+    if message.get("role") != "user" or message.get("synthetic") or message.get("attribution") == "agent":
         return False
     source = message.get("source")
     if isinstance(source, Mapping):
@@ -229,7 +229,7 @@ def inject_user_turn_suffix(
     *,
     sentinel: str | None = None,
 ) -> tuple[bool, list[Any]]:
-    """Ephemerally append suffix to the latest real user message without mutating inputs."""
+    """Ephemerally append suffix to every real user message without mutating inputs."""
     if not isinstance(messages, (list, tuple)) or len(messages) == 0:
         return False, list(messages) if isinstance(messages, (list, tuple)) else []
 
@@ -243,37 +243,20 @@ def inject_user_turn_suffix(
         else clean_suffix
     )
 
-    target_idx = -1
-    for i in range(len(messages) - 1, -1, -1):
-        if _is_real_user_message(messages[i]):
-            target_idx = i
-            break
-
-    if target_idx == -1:
-        return False, list(messages)
-
-    target_msg = messages[target_idx]
-    content = target_msg.get("content")
-
-    if isinstance(content, str):
-        changed, new_text = _append_suffix_to_text(content, clean_suffix, effective_sentinel)
-        if not changed:
-            return False, list(messages)
-        next_messages = list(messages)
-        next_messages[target_idx] = {**dict(target_msg), "content": new_text}
-        return True, next_messages
-
-    if isinstance(content, list):
-        changed, new_parts = _append_suffix_to_parts(
-            content, clean_suffix, effective_sentinel
-        )
-        if not changed:
-            return False, list(messages)
-        next_messages = list(messages)
-        next_messages[target_idx] = {**dict(target_msg), "content": new_parts}
-        return True, next_messages
-
-    return False, list(messages)
+    any_changed = False
+    next_messages = list(messages)
+    for i, message in enumerate(messages):
+        if not _is_real_user_message(message):
+            continue
+        content = message["content"]
+        if isinstance(content, str):
+            changed, next_content = _append_suffix_to_text(content, clean_suffix, effective_sentinel)
+        else:
+            changed, next_content = _append_suffix_to_parts(content, clean_suffix, effective_sentinel)
+        if changed:
+            next_messages[i] = {**message, "content": next_content}
+            any_changed = True
+    return any_changed, next_messages
 
 
 def _append_addon_to_text(text: str, addon: str) -> tuple[bool, str]:
