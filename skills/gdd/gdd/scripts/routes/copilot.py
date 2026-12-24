@@ -5,6 +5,18 @@ import skill_config
 from agent_run import Route, die, flags
 
 
+def usage_summary(usage):
+    summary = {key: value for key in ("premiumRequests", "totalApiDurationMs", "sessionDurationMs")
+               if type(value := usage.get(key)) in (int, float)}
+    if isinstance(changes := usage.get("codeChanges"), dict):
+        counts = {key: value for key in ("linesAdded", "linesRemoved") if type(value := changes.get(key)) is int}
+        if isinstance(files := changes.get("filesModified"), list):
+            counts["filesModifiedCount"] = len(files)
+        if counts:
+            summary["codeChanges"] = counts
+    return summary
+
+
 def fold_copilot(acc, event):
     kind, data = event.get("type"), event.get("data")
     data = data if isinstance(data, dict) else {}
@@ -35,8 +47,9 @@ def fold_copilot(acc, event):
     elif kind == "result":
         acc["session_id"] = event.get("sessionId") or acc["session_id"]
         acc["success_marker"] = event.get("exitCode")
-        if (telemetry := acc.get("telemetry")) is not None and isinstance(usage := event.get("usage"), dict) and usage:
-            telemetry["copilot_usage"] = usage
+        if (telemetry := acc.get("telemetry")) is not None and isinstance(usage := event.get("usage"), dict):
+            if summary := usage_summary(usage):
+                telemetry["copilot_usage"] = summary
 
 
 def copilot_argv(args, extra):

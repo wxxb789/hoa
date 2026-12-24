@@ -108,7 +108,7 @@ def test_selected_model_is_available_before_any_assistant_message(kind):
 @pytest.mark.parametrize(("key", "expected"), [
     ("mcp_server_status", {"docs": "connected", "tickets": "needs-auth", "catalog": "failed"}),
     ("copilot_usage", {"premiumRequests": 0.25, "totalApiDurationMs": 48, "sessionDurationMs": 717,
-                       "codeChanges": {"linesAdded": 0, "linesRemoved": 0, "filesModified": []}}),
+                       "codeChanges": {"linesAdded": 3, "linesRemoved": 0, "filesModifiedCount": 2}}),
 ])
 def test_copilot_telemetry_fold(key, expected):
     acc = fold_fixture(load_route("copilot"), "ok", telemetry=True)
@@ -177,6 +177,6 @@ class CopilotRunnerTests(RunnerCase):
                          {"docs": "connected", "tickets": "needs-auth", "catalog": "failed"})
         self.assertEqual(status["telemetry"]["copilot_usage"], {
             "premiumRequests": 0.25, "totalApiDurationMs": 48, "sessionDurationMs": 717,
-            "codeChanges": {"linesAdded": 0, "linesRemoved": 0, "filesModified": []},
+            "codeChanges": {"linesAdded": 3, "linesRemoved": 0, "filesModifiedCount": 2},
         })
         self.assertEqual(status["usage"]["total_tokens"], 0)

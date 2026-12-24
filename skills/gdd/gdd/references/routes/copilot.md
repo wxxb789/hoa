@@ -74,9 +74,10 @@ include a `telemetry` object:
 - `mcp_server_status`: latest reported status for each server, including
   unresolved `needs-auth` or `failed`. A later `connected` replaces earlier
   statuses. Missing status is unknown; MCP status does not decide the run exit.
-- `copilot_usage`: the terminal `result.usage` object, including premium
-  requests, API/session durations and code changes when reported. This object
-  does not carry a total token count on CLI 1.0.129 and is not used for token caps.
+- `copilot_usage`: premium requests, API/session durations and code-change
+  counts from terminal `result.usage`. `codeChanges.filesModifiedCount` counts
+  reported files without copying their paths into run metadata. Copilot CLI
+  1.0.129 does not report token counts in `result.usage`; it cannot satisfy a token cap.
 
 See [gdd transport](../transport.md) for detach, logs and
 recovery. Check the stage result and run the repository's gates independently.

@@ -10,4 +10,4 @@
 {"type":"assistant.message","data":{"content":"PROBE_OK","phase":"final_answer","toolRequests":[],"model":"effective-model","providerId":"effective-provider"}}
 {"type":"assistant.turn_end","data":{"turnId":"0"}}
 {"type":"assistant.idle","ephemeral":true,"data":{}}
-{"type":"result","exitCode":0,"sessionId":"00000000-0000-7000-8000-000000000001","usage":{"premiumRequests":0.25,"totalApiDurationMs":48,"sessionDurationMs":717,"codeChanges":{"linesAdded":0,"linesRemoved":0,"filesModified":[]}}}
+{"type":"result","exitCode":0,"sessionId":"00000000-0000-7000-8000-000000000001","usage":{"premiumRequests":0.25,"totalApiDurationMs":48,"sessionDurationMs":717,"codeChanges":{"linesAdded":3,"linesRemoved":0,"filesModified":["C:/example-workspace/alpha.txt","/example-workspace/beta.txt"]}}}
