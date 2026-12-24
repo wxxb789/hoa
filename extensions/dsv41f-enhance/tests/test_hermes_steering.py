@@ -1,4 +1,4 @@
-"""Hermes request steering and guard behavior against the bundled spec."""
+"""Exercise the Hermes middleware at its outbound request boundary."""
 
 import importlib.util
 import json
@@ -11,9 +11,6 @@ import pytest
 PKG = Path(__file__).resolve().parents[1]
 SPEC = PKG / "spec"
 SUFFIX = (SPEC / "prompts" / "user-turn-suffix.md").read_text(encoding="utf-8").strip()
-RULES = json.loads((SPEC / "rules.json").read_text(encoding="utf-8"))
-VECTORS = json.loads(Path(__file__).with_name("vectors.json").read_text(encoding="utf-8"))
-L27 = json.loads(Path(__file__).with_name("vectors-l27.json").read_text(encoding="utf-8"))
 FLASH = "deepseek-v4.1-flash"
 OTHER = "example-model-a"
 
@@ -36,11 +33,7 @@ PLUGIN = load_plugin(PKG, "hoa_flash_hermes")
 
 class HermesContext:
     def __init__(self):
-        self.hooks = {}
         self.middleware = {}
-
-    def register_hook(self, name, callback):
-        self.hooks[name] = callback
 
     def register_middleware(self, name, callback):
         self.middleware[name] = callback
@@ -52,25 +45,6 @@ def register(plugin=PLUGIN):
     return ctx
 
 
-@pytest.mark.parametrize("case", VECTORS["modelCases"], ids=lambda case: case["name"])
-def test_model_gate(case):
-    run = register().middleware["llm_request"]
-    request = {"model": case["modelId"], "messages": [{"role": "user", "content": "Build"}]}
-    result = run(request=request, model=case["modelId"], session_id="sample")
-    if case["expected"]:
-        assert result["request"]["messages"][0]["content"] == f"Build\n\n{SUFFIX}"
-    else:
-        assert result is None
-
-
-@pytest.mark.parametrize("case", VECTORS["guardCases"] + L27["guardCases"], ids=lambda case: case["name"])
-def test_shell_guard_vectors(case):
-    result = PLUGIN.inspect_tool_call(case["tool"], case["args"], RULES["guard"])
-    assert result["action"] == case["action"]
-    if case["action"] == "block":
-        assert result["ruleId"] == case["ruleId"]
-
-
 @pytest.mark.parametrize("text", ['{\n  "private": private-fragment', '{}', '{"models":[123]}', '{"large":' + '1' * (sys.int_info.default_max_str_digits + 1) + '}'])
 def test_malformed_rules_fail_open(tmp_path, caplog, text):
     shutil.copytree(PKG / "adapters", tmp_path / "adapters", ignore=shutil.ignore_patterns("__pycache__"))
@@ -78,7 +52,6 @@ def test_malformed_rules_fail_open(tmp_path, caplog, text):
     rules = tmp_path / "spec" / "rules.json"
     rules.write_text(text, encoding="utf-8")
     ctx = register(load_plugin(tmp_path, "hoa_flash_hermes_broken"))
-    assert not ctx.hooks
     assert not ctx.middleware
     (record,) = caplog.records
     warning = record.getMessage()
@@ -115,19 +88,26 @@ def test_hermes_steering_preserves_the_serialized_prefix():
     assert steer(steered) is None
 
 
-def test_hermes_gates_the_actual_request_and_honors_opt_out(monkeypatch):
-    ctx = register()
-    middleware = ctx.middleware["llm_request"]
-    before = ctx.hooks["pre_tool_call"]
-    observer = ctx.hooks["pre_api_request"]
-    call = {"session_id": "sample", "tool_name": "bash", "tool_args": {"command": "echo hi > out.txt"}}
-    request = {"model": FLASH, "messages": [{"role": "user", "content": "Build"}]}
-    observer(session_id="sample", model=FLASH)
-    assert before(**call)["rule_id"] == "L27"
-    assert middleware(request={**request, "model": OTHER}, model=FLASH, session_id="sample") is None
-    assert before(**call) is None
-    monkeypatch.setenv("HOA_DSV41F_STEER", "off")
-    assert middleware(request=request, model=FLASH, session_id="sample") is None
-    assert before(**call)["rule_id"] == "L27"
-    monkeypatch.setenv("HOA_DSV41F_ENHANCE_DISABLE", "1")
-    assert before(**call) is None
+@pytest.mark.parametrize("request_model", [FLASH, "example-provider/deepseek-v4.1-flash-fast#high", OTHER, "deepseek-v4.1-flash-free", None])
+def test_hermes_prefers_the_request_model(request_model):
+    middleware = register().middleware["llm_request"]
+    messages = [{"role": "user", "content": [{"type": "input_text", "text": "Build"}]}]
+    request = {"input": messages, "model": request_model}
+    result = middleware(request=request, model=FLASH)
+    if request_model in (OTHER, "deepseek-v4.1-flash-free"):
+        assert result is None
+    else:
+        assert result["request"]["input"][0]["content"] == [
+            {"type": "input_text", "text": f"Build\n\n{SUFFIX}"}
+        ]
+        assert messages[0]["content"][0]["text"] == "Build"
+
+
+@pytest.mark.parametrize("key, value", [("HOA_DSV41F_STEER", "off"), ("HOA_DSV41F_ENHANCE_DISABLE", "1")])
+def test_hermes_honors_opt_out(monkeypatch, key, value):
+    middleware = register().middleware["llm_request"]
+    prompt = {"model": FLASH, "messages": [{"role": "user", "content": "Build"}]}
+    with monkeypatch.context() as env:
+        env.setenv(key, value)
+        assert middleware(request=prompt) is None
+    assert middleware(request=prompt)["request"]["messages"][0]["content"] == f"Build\n\n{SUFFIX}"

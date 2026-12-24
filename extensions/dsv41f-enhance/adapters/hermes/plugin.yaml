@@ -2,15 +2,7 @@ name: dsv41f-enhance
 label: DSv4.1F Enhance
 kind: standalone
 version: 0.2.0
-description: >
-  Allowlist-gated ephemeral per-turn user-message steering (llm_request middleware)
-  and pre-tool shell checks (L27/L28/L34) for DeepSeek V4.1 Flash sessions.
+description: Ephemeral outbound user-message steering for DeepSeek V4.1 Flash.
 author: hoa
-provides_hooks:
-  - pre_llm_call
-  - pre_api_request
-  - pre_tool_call
-  - on_session_finalize
-  - on_session_delete
 provides_middleware:
   - llm_request

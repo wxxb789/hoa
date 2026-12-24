@@ -427,7 +427,7 @@ def _render_opencode_install() -> str:
         "\n"
         "Only if you run **DeepSeek V4.1 Flash** sessions in OpenCode, enable the model-gated\n"
         "[`extensions/dsv41f-enhance`](../extensions/dsv41f-enhance/README.md) adapter\n"
-        "(`adapters/opencode.ts`). Non-DSv4.1F models incur zero prompt tokens and zero overhead.\n"
+        "(`adapters/opencode.ts`). The adapter does not rewrite messages for unlisted models.\n"
     )
 
 

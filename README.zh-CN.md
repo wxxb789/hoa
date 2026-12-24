@@ -15,7 +15,7 @@
    - **默认精简基座：** 44 个 HOA skill 中仅 6 个入口对模型可见（`core-design`、`define-goal`、`gdd`、`hoa-skill-create`、`spec-convergence`、`verification-probes`）；其余 38 个通过 `disable-model-invocation: true` 与 Codex 旁路文件隐藏，但仍可按名称显式调用，并可按需通过 `Read ../<skill>/SKILL.md` 读取。
    - 可安装完整通用目录（`hoa`），也可只装单个分类包（`hoa-gdd`、`hoa-engineering`、`hoa-productivity`、`hoa-research-writing`、`hoa-skill-authoring`），未选分类占用 **0 字节 listing 预算**。
    - 零无条件上下文注入（绝不附带根目录 `GEMINI.md` 或 `contextFileName`）。
-   - 外部编排器（[Orca](skills/gdd/gdd/scripts/adapters/orca-run.py)、[Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)）、决策 rubric（`hoa decide`）以及 [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md)（严格限定在 **DeepSeek V4.1 Flash** 会话激活——对 Claude、Gemini、GPT 等模型产生 0 token 与 0 拦截开销）均严格按需启用。
+   - 外部编排器（[Orca](skills/gdd/gdd/scripts/adapters/orca-run.py)、[Paseo](skills/gdd/gdd/scripts/adapters/paseo-run.py)）、决策 rubric（`hoa decide`）以及 [`dsv41f-enhance`](extensions/dsv41f-enhance/README.md)（仅为已列入名单的 **DeepSeek V4.1 Flash** 模型追加出站消息后缀）均严格按需启用。
 
 完整决策边界见[开发范式](docs/development-paradigm.zh-CN.md)。
 
@@ -206,7 +206,7 @@ HOA 中的每项核心宣称都对应可复现的 eval、变异测试或 CI 门�
 | **GDD 合并门禁变异测试** | CI 在 **271 格**判决矩阵上击杀 **48 / 48** 个植入的 fail-open 变异体（**0 存活**）（`gdd-verdict-matrix` + `gdd-mutate-verdict-matrix`） | [`test_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/test_verdict_matrix.py) · [`mutate_verdict_matrix.py`](skills/gdd/gdd/scripts/tests/mutate_verdict_matrix.py) |
 | **GDD 真实目标编排对照** | 同一冻结基线上，workflow 内发现并修复 **3 个缺陷（含 2 个真实 bug）**（单次原生运行为 0），代价约为 10 倍耗时与 token（单目标案例研究，`n=1`） | [`2026-11-20-b8-orchestration.md`](evals/results/2026-11-20-b8-orchestration.md) |
 | **Skill 必要性对照评估** | 三臂（`none` / `terse` / `skill`）对照 runner，显式汇报 `no-difference` 结论 | [`evals/results/RESULTS.md`](evals/results/RESULTS.md) |
-| **`dsv41f-enhance` 跨语言一致性** | 确定性 pre-tool shell 词法分析与护栏（`L27`/`L28`/`L34`）在 Node、Bun、TypeScript 与 Python 间通过一致性校验，且仅在 **DeepSeek V4.1 Flash** 会话生效 | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
+| **`dsv41f-enhance` 消息后缀** | Bun 与 Hermes 回归测试验证：新增一轮对话时，请求中先前消息的字节保持不变 | [`extensions/dsv41f-enhance/README.md`](extensions/dsv41f-enhance/README.md) |
 | **单入口仓库门禁** | `uv run --locked python .harness/check.py` 统一校验契约图、frontmatter 与首轮字节预算、文档/skill 卫生、隐私扫描、wheel 隔离，以及插件清单/索引漂移 | [`.harness/README.md`](.harness/README.md) · [CI gate 一览](docs/architecture.zh-CN.md#ci-跑什么) |
 
 ## 精选 Skill 包概览
