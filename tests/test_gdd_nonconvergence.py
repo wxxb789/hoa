@@ -890,6 +890,100 @@ def test_worker_gate_sidecar_remains_legacy_unattributed(workflow, launcher, mon
         assert "gate_evidence" not in observed["verification"]
 
 
+@pytest.mark.parametrize("producer", ["commit", "freeze"])
+@pytest.mark.timeout(200)
+def test_configured_gate_repeats_only_with_matching_executor_records(
+    workflow, launcher, tmp_path, monkeypatch, producer,
+):
+    repo, _, runs = workflow
+    monkeypatch.setenv("GDD_FIXTURE_MODE", "repeat")
+    (repo / "gate.py").write_text(
+        'import json, os, sys\n'
+        'failure = os.environ.get("GDD_FIXTURE_GATE_DEFECT")\n'
+        'if failure:\n'
+        '    print(json.dumps({"schema": "gdd-gate-diagnostics:v1", "failure_ids": [failure]}))\n'
+        'print("1 failed", file=sys.stderr)\n'
+        'raise SystemExit(7)\n',
+        encoding="utf-8",
+    )
+    base = commit(repo, "install configured gate")
+    git(repo, "update-ref", "refs/remotes/origin/main", base)
+    git(repo, "switch", "-c", "fixture")
+    if producer == "commit":
+        origin = tmp_path / "origin.git"
+        git(repo, "init", "--bare", "-b", "main", str(origin))
+        git(repo, "remote", "add", "origin", str(origin))
+        git(repo, "push", "origin", "main")
+        snap = subprocess.run(
+            [sys.executable, str(SCRIPTS / "worktree-scope.py"), "snapshot",
+             "--repo", str(repo), "--label", GOAL, "--json"], capture_output=True, text=True, timeout=30,
+        )
+        assert snap.returncode == 0, snap.stdout + snap.stderr
+        flags, expected_rc = ("-m", "ship"), 4
+    else:
+        flags, expected_rc = ("--open-findings", "0", "--no-fetch"), 1
+    frozen = freeze(repo, "before")
+    assert frozen.returncode == 0, frozen.stderr
+    oracle, = outputs(frozen.stdout)
+
+    def launch():
+        return stage(repo, "implement", launcher, "--over-budget")
+
+    def gate_run(slot, defect, *, double_quotes=False):
+        if defect is None:
+            monkeypatch.delenv("GDD_FIXTURE_GATE_DEFECT", raising=False)
+        else:
+            monkeypatch.setenv("GDD_FIXTURE_GATE_DEFECT", defect)
+        argv = [Path(sys.executable).as_posix(), "gate.py", slot]
+        command = " ".join(f'"{token}"' for token in argv) if double_quotes else shlex.join(argv)
+        monkeypatch.setenv("GDD_GATES", json.dumps([command]))
+        gate = invoke(repo, producer, *flags, "--base-branch", "main", "--json")
+        assert gate.returncode == expected_rc, gate.stdout + gate.stderr
+        return json.loads(gate.stdout)
+
+    cases = [("first slot", "x"), ("second slot", "x"), ("second slot", "y")] if producer == "freeze" else []
+    for slot, defect in cases:
+        result = launch()
+        assert result.returncode == 0, result.stdout + result.stderr
+        gate_run(slot, defect)
+
+    if producer == "freeze":
+        result = launch()
+        assert result.returncode == 0, result.stdout + result.stderr
+        gate_run("second slot", None)  # Same exit and count, but no typed defect.
+        result = launch()
+        assert result.returncode == 0, result.stdout + result.stderr
+        # A real executor record for a different candidate must not feed this run.
+        observed = invoke(repo, "oracle-verify")
+        assert observed.returncode == 0, observed.stdout + observed.stderr
+        (repo / "app.txt").write_bytes(b"foreign candidate\n")
+        commit(repo, "other candidate")
+        gate_run("second slot", "y")
+        git(repo, "revert", "--no-edit", "HEAD")
+
+    records = []
+    for double_quotes in (False, True):
+        result = launch()
+        assert result.returncode == 0, result.stdout + result.stderr
+        records.append(gate_run("second slot", "y", double_quotes=double_quotes))
+
+    refused = launch()
+    assert refused.returncode == 3, refused.stdout + refused.stderr
+    stopped = premise_record(refused, oracle)
+    assert stopped["status"] == "NONCONVERGENT"
+    reason, = stopped["reasons"]
+    assert reason["code"] == "repeated_failure"
+    first, second = (record["gate_evidence"] for record in records)
+    first_gate, = first["gates"]
+    second_gate, = second["gates"]
+    assert first_gate["gate_id"] == second_gate["gate_id"]
+    assert reason["signatures"] == [["executor:gate", first_gate["gate_id"], "y"]]
+    assert first_gate["argv"] == second_gate["argv"] and first_gate["exit_code"] == 7
+    assert first["candidate_sha256"] == second["candidate_sha256"] and first["candidate_sha256"]
+    assert first["run_name"] != second["run_name"]
+    assert all((run / "gate-evidence.json").is_file() for run in (state.parent for state in runs.glob("*/*/state.json")))
+
+
 def finding(ident, location, claim, severity="P1"):
     return {"id": ident, "severity": severity, "location": location, "claim": claim, "fix": None}
 

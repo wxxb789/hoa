@@ -60,9 +60,10 @@ Linked worktrees share the same frozen oracle and attempt history. Use checkout-
 the verifier and invariant commands so they run against the active worktree. GDD moves an
 unambiguous legacy oracle and its receipts before resuming; it refuses conflicting records.
 
-Nonconvergence attributes gate failures to the frozen oracle executor, not the worker. Each
-frozen verifier or invariant command has a stable slot ID within the oracle and records its argv,
-exit and execution worktree. A failed gate may write a JSON object to stdout with
+Nonconvergence attributes failures to the executor, not the worker. Each frozen verifier or
+invariant command has a stable slot ID within the oracle. `gdd.py commit` and `gdd.py freeze`
+assign gate IDs from the producer and parsed argv, not the displayed command. Each executor
+records argv, exit status, and execution worktree. A failed gate may write a JSON object to stdout with
 `"schema": "gdd-gate-diagnostics:v1"` and a nonempty `"failure_ids"` array of unique, stable
 strings. Use stderr for human diagnostics. Changed argv or another slot does not inherit a gate's
 identity. The executor binds the observation to the run, oracle and unchanged candidate. Failure
@@ -74,11 +75,11 @@ That slot cannot establish improvement or churn; independent typed slots and rev
 remain comparable. Only pre-schema executor observations are legacy/unattributed. Worker gate
 summaries and sidecars are display only and cannot change executor coverage.
 
-Configured `GDD_GATES` at commit and fast gates at freeze remain required operator checks. Their
-receipts are tied to the commit/freeze operation, not to an immutable oracle slot and a dispatched
-fix attempt. Even if they print typed diagnostics, these commands do not produce run-bound
-nonconvergence evidence. Use a frozen verifier or invariant slot when a gate must contribute that
-signal. Neither their pass requirements nor exact-head verifier receipts or merge authority change.
+Commit and freeze store their gate records outside the worktree when the latest dispatched run
+has finished there and its candidate remains unchanged during the checks. Only matching producer,
+run, worktree, oracle and candidate records can affect nonconvergence. Missing evidence, unexecuted
+gates and unclassified failures are not passes. Commit and freeze pass requirements, the exact-head
+verifier receipt, and merge authority do not change.
 
 When GDD reports `NONCONVERGENT`, use the persisted `premise-reopen-*.json` to decide what
 assumption to change instead of dispatching the same fix again. Commit a genuinely different

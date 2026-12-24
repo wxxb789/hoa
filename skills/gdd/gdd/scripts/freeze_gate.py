@@ -42,6 +42,7 @@ sys.dont_write_bytecode = True
 import gdd_launch
 import gdd_plan
 import gdd_process
+import nonconvergence
 import skill_config
 
 
@@ -140,15 +141,23 @@ def check_head_up_to_date(
     raise FreezeError(f"git merge-base --is-ancestor failed: {anc_err.strip()}")
 
 
-def run_fast_gates(repo: str | Path, gates: list[str]) -> tuple[bool, list[dict]]:
+def run_fast_gates(repo: str | Path, gates: list[str], evidence: dict) -> tuple[bool, list[dict]]:
     """Execute each fast gate command in `repo`, returning (all_passed, command_records)."""
     records: list[dict] = []
     for cmd_text in gates:
-        argv = shlex.split(cmd_text)
-        if not argv:
-            raise FreezeError("empty fast gate command")
-        rc, out, err = _run(argv, cwd=repo)
-        first = ((err or out).strip().splitlines() or ["ok" if rc == 0 else f"exit {rc}"])[0]
+        argv = None
+        try:
+            argv = shlex.split(cmd_text) or None
+            if argv is None:
+                raise FreezeError("empty fast gate command")
+            proc = gdd_process.run(argv, cwd=repo, capture_output=True)
+        except (OSError, ValueError, FreezeError):
+            nonconvergence.record_operator_gate(evidence, argv)
+            raise
+        rc = proc.returncode
+        nonconvergence.record_operator_gate(evidence, argv, proc)
+        output = (proc.stderr or proc.stdout).decode("utf-8", "replace").strip()
+        first = (output.splitlines() or ["ok" if rc == 0 else f"exit {rc}"])[0]
         records.append({"command": cmd_text, "exit_code": rc, "summary": first})
         if rc != 0:
             return False, records
@@ -203,6 +212,7 @@ def evaluate_freeze(
         reasons.append(base_detail)
 
     # 4. Fast gates passing (require non-empty gates unless explicit --no-fast-gates)
+    gate_evidence = None
     if no_fast_gates and fast_gates:
         raise FreezeError("--no-fast-gates cannot be combined with --fast-gate")
     if no_fast_gates:
@@ -219,7 +229,10 @@ def evaluate_freeze(
                 "no fast gates configured (pass --fast-gate <cmd>, configure GDD_GATES, or pass --no-fast-gates)"
             )
         else:
-            gates_ok, gate_records = run_fast_gates(repo_real, gates_list)
+            with nonconvergence.capture_operator_gates(
+                repo_real, goal, "freeze", head_sha, len(gates_list), bind=clean and no_active_writer,
+            ) as gate_evidence:
+                gates_ok, gate_records = run_fast_gates(repo_real, gates_list, gate_evidence)
             if not gates_ok:
                 failed = [r["command"] for r in gate_records if r["exit_code"] != 0]
                 reasons.append(f"fast gate failed: {', '.join(failed)}")
@@ -242,6 +255,7 @@ def evaluate_freeze(
         "recorded_at": datetime.now(timezone.utc).isoformat(),
         "goal": goal or None,
         "head_sha": head_sha or None,
+        **({"gate_evidence": gate_evidence} if gate_evidence is not None else {}),
         "base_ref": base_ref_name,
         "frozen": frozen,
         "checks": {

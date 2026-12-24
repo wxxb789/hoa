@@ -30,6 +30,8 @@ STOP_SCHEMA = "gdd-premise-reopen:v1"
 EPOCH_SCHEMA = "gdd-oracle-epoch:v1"
 GATE_EVIDENCE_SCHEMA = "gdd-oracle-gate-evidence:v1"
 GATE_DIAGNOSTICS_SCHEMA = "gdd-gate-diagnostics:v1"
+EXECUTOR_GATE_SCHEMA = "gdd-executor-gates:v1"
+EXECUTOR_GATE_PRODUCERS = ("commit", "freeze")
 OBSERVATION_SCHEMA = "gdd-oracle-observation:v2"
 TIMEOUT = 120
 FIX_STAGES = frozenset({"fix", "apply"})
@@ -709,7 +711,7 @@ def stop_reasons(history, *, net_loc=0, out_of_scope=(), mixed=False, preserved=
         comparable = before.get("known_gate_slots", frozenset()) & followup.get("known_gate_slots", frozenset())
         old_set, new_set = (
             {entry for entry in map(_canonicalize_failure_entry, entries or ())
-             if entry[0] != "oracle:gate" or entry[1] in comparable}
+             if entry[0] not in ("oracle:gate", "executor:gate") or entry[1] in comparable}
             for entries in (old, new)
         )
         additions = (
@@ -931,8 +933,7 @@ def _failure_ids(value):
 
 
 def _gate_diagnostics(stdout):
-    # The frozen verifier explicitly opts in by returning the typed object on
-    # stdout. Logs, counts and display commands are not failure identities.
+    # Gates opt in with the typed object on stdout, not logs or counts.
     if not stdout or len(stdout) > 65536:
         return None
 
@@ -949,6 +950,65 @@ def _gate_diagnostics(stdout):
     if not isinstance(data, dict) or set(data) != {"schema", "failure_ids"} or data["schema"] != GATE_DIAGNOSTICS_SCHEMA:
         return None
     return _failure_ids(data["failure_ids"])
+
+
+def _executor_gate_id(producer, argv):
+    return f"{producer}:{_sha(_json_bytes(argv))}"
+
+
+def _executor_gate_path(directory, producer, name):
+    return directory / f"gate-{producer}-{_segment(name)}.json"
+
+
+@contextmanager
+def capture_operator_gates(repo, goal, producer, head, gate_count, *, bind=True):
+    """Collect gate results from the executor, publishing only on an unchanged candidate."""
+    evidence = {
+        "schema": EXECUTOR_GATE_SCHEMA, "producer": producer, "cwd": str(repo), "head_sha": head,
+        "run_name": None, "oracle_sha256": None, "candidate_sha256": None,
+        "gate_count": gate_count, "gates": [],
+    }
+    path = None
+    if bind and goal and head:
+        try:
+            oracle = stage_oracle(repo, goal, "-", required=False)
+            if oracle is not None:
+                attempts = _dispatch_attempts(oracle, oracle.common.name)
+                recent = _epoch_start(attempts, _active_epoch(oracle))
+                if len(attempts) > recent:
+                    name, dispatch, record = attempts[-1]
+                    if (record.get("worktree") == str(oracle.repo)
+                        and _attempt_state(record["run_dir"])[1] in ("done", "failed", "killed", "stale")
+                        and _head(oracle.repo) == head and not git_inventory(oracle.repo)):
+                        candidate = _candidate_digest(oracle.repo)
+                        path = _executor_gate_path(dispatch.parent, producer, name)
+                        evidence.update(run_name=name, oracle_sha256=oracle.digest, candidate_sha256=candidate)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            # Evidence availability does not grant or revoke commit or freeze authority.
+            pass
+    try:
+        yield evidence
+    finally:
+        if path is not None:
+            try:
+                if _candidate_matches(oracle.repo, head, [], candidate):
+                    _write_record(path, evidence, immutable=False)
+                else:
+                    evidence["candidate_sha256"] = None
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                evidence["candidate_sha256"] = None
+
+
+def record_operator_gate(evidence, argv, proc=None, *, execution_argv=None):
+    rc = proc.returncode if proc is not None else None
+    ids = _gate_diagnostics(proc.stdout) if rc else None
+    evidence["gates"].append({
+        "gate_id": _executor_gate_id(evidence["producer"], argv) if argv is not None else None,
+        "argv": argv, "exit_code": rc,
+        "coverage": "pass" if rc == 0 else "typed" if ids is not None else "unavailable",
+        "failure_ids": ids,
+        **({"execution_argv": execution_argv} if execution_argv != argv and execution_argv is not None else {}),
+    })
 
 
 def verify_tree(oracle, head, dirty, candidate, *, run_name=None):
@@ -1125,6 +1185,48 @@ def _produced_gate_failures(oracle, name, candidate, verification, worktree):
     return observed, frozenset(known)
 
 
+def _operator_gate_failures(oracle, name, candidate, worktree):
+    failures, known, incomplete = set(), set(), False
+    if candidate is None or worktree is None:
+        return failures, known, incomplete
+    directory = oracle.attempts
+    for producer in EXECUTOR_GATE_PRODUCERS:
+        path = _executor_gate_path(directory, producer, name)
+        if not os.path.lexists(path):
+            continue
+        try:
+            evidence = {} if path.is_symlink() or not path.is_file() else _read_object(path)
+        except ValueError:
+            evidence = {}
+        rows, count = evidence.get("gates"), evidence.get("gate_count")
+        if any(evidence.get(key) != expected for key, expected in (
+            ("schema", EXECUTOR_GATE_SCHEMA), ("producer", producer), ("run_name", name),
+            ("oracle_sha256", oracle.digest), ("candidate_sha256", candidate), ("cwd", worktree),
+        )) or not isinstance(rows, list) or type(count) is not int or count < max(1, len(rows)):
+            incomplete = True
+            continue
+        incomplete |= len(rows) != count
+        # Repeated identical argv in one batch is one gate; only its last execution counts.
+        latest = {}
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(argv := row.get("argv"), list)
+                or not argv or not all(isinstance(token, str) for token in argv)
+                or (gate_id := _executor_gate_id(producer, argv)) != row.get("gate_id")):
+                incomplete = True
+                continue
+            latest[gate_id] = row
+        for gate_id, row in latest.items():
+            rc, coverage = row.get("exit_code"), row.get("coverage")
+            if type(rc) is int and rc == 0 and coverage == "pass" and row.get("failure_ids") is None:
+                known.add(gate_id)
+            elif type(rc) is int and rc != 0 and coverage == "typed" and (ids := _failure_ids(row.get("failure_ids"))) is not None:
+                known.add(gate_id)
+                failures.update(("executor:gate", gate_id, failure) for failure in ids)
+            else:
+                incomplete = True
+    return failures, known, incomplete
+
+
 def _observed_failures(result, *, terminal_ok):
     findings = {_finding_family(row) for row in result.get("findings", [])}
     return sorted(findings) if findings or terminal_ok and result.get("verdict") in ("DONE", "APPROVE") else None
@@ -1140,8 +1242,15 @@ def _observation_view(oracle, name, row, worktree):
         gates, known = set(), frozenset()
     else:
         current = row["schema"] == OBSERVATION_SCHEMA
-        gates, known = _produced_gate_failures(oracle, name, row.get("candidate_sha256"), row.get("verification"), worktree) if current else (set(), frozenset())
+        candidate = row.get("candidate_sha256")
+        gates, known = _produced_gate_failures(oracle, name, candidate, row.get("verification"), worktree) if current else (set(), frozenset())
         coverage = "complete" if current and len(known) == len(oracle.commands) else "unavailable"
+        if current:
+            extra, known_extra, incomplete = _operator_gate_failures(oracle, name, candidate, worktree)
+            gates.update(extra)
+            known |= known_extra
+            if incomplete:
+                coverage = "unavailable"
     failures = findings | gates
     return {**row, "gate_coverage": coverage, "known_gate_slots": known,
             "failures": sorted(failures) if failures or raw == [] and coverage == "complete" else None}
