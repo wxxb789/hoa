@@ -5,7 +5,7 @@ description: >-
   omp/codex/claude/dsh/pi/opencode/omo/copilot routes), gates and authorized merge, resume a
   ledger, or run a detached OMP/CLI stage or isolated worktree handoff. Not for one-line edits.
 metadata:
-  revision: "73"
+  revision: "74"
   areas: "software-development,work-management"
   targets: "runtime-agnostic"
   summary: "deliver a goal through staged authoring, gates and authorized merge, or verify one isolated CLI handoff without shipping"
@@ -102,6 +102,7 @@ the wrong reason, and an exit code can disagree with the artifact it produced.
 | `GDD_RUN_ROOT` | launcher run root | `${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs` |
 | `GDD_SKILLS_ROOT` | override custom sibling route root | lexical sibling skills root |
 | `GDD_LAUNCHER`, `GDD_AGENT`, `GDD_PROFILE`, `GDD_MODEL`, `GDD_THINKING`, `GDD_MAX_TIME`, `GDD_OMP_STAGE_SKILLS` | launcher/agent/OMP-profile, model/thinking/max-time (`flag > plan > env > skills.toml`), and OMP stage-scoped skills (`all` opts out of default `--no-skills`; or `stage=skill`, e.g. `review=ce-code-review`, so `review` can discover installed skills) | bundled `scripts/agent_run.py` with 8 built-in CLI routes (`scripts/routes/`, default `omp`), unset model/thinking/profile, `--no-skills` on staged OMP runs (zero-overhead isolation); opt-in orchestrator adapters in `scripts/adapters/{orca,paseo}-run.py` |
+| `GDD_COPILOT_AGENT` | [Copilot custom agent](references/routes/copilot.md#custom-agents), only on the `copilot` route | unset (Copilot default) |
 | `GDD_RUN_DETACH` | detach mode: `auto`, `systemd`, `launchd`, `setsid`, `windows`, or environment-only `tmux` / `herdr` | `auto` (Linux user unit, macOS LaunchAgent, POSIX double fork, or native Windows) |
 | `GDD_TEMPLATES` | stage-template root | the bundled `references/stage-templates` |
 | `GDD_GOAL_GLOB` | goal-contract glob | `docs/goals/*<goal>*.md` |

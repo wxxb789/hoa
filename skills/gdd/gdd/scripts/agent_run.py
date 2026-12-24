@@ -472,8 +472,9 @@ def event_stats(run_dir):
 
 
 def progress(acc):
-    out = {key: acc[key] for key in ("session_id", "turns", "tool_calls", "usage", "cost_usd")}
-    for key in ("observed_provider", "observed_model", "observed_api"):
+    out = {key: acc[key] for key in ("turns", "tool_calls", "usage", "cost_usd")}
+    # Keep a pre-assigned session ID in state until the CLI reports one.
+    for key in ("session_id", "observed_provider", "observed_model", "observed_api", "mcp_server_status", "copilot_usage"):
         if acc.get(key):
             out[key] = acc[key]
     return out

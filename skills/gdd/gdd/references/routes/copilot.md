@@ -6,20 +6,70 @@ PATH, or an executable path in `COPILOT_BIN`. On Windows use the real
 Select `GDD_AGENT=copilot` for gdd stages, or pass `--agent copilot` to
 [gdd's runner](../../scripts/agent_run.py).
 
-Verified on Copilot CLI 1.0.114. The route sets the working directory through
-the runner and sends the prompt with `--prompt`, stdin closed. It disables
+The route sets the working directory through the runner and sends the prompt
+with `--prompt`, stdin closed. On Windows the prompt must fit within the
+Windows command-line limit along with the other arguments. It disables
 `ask_user`, eager PowerShell resolution, and CLI auto-update. `--allow-all`
 allows tools, paths and URLs without approval; it is not a sandbox.
 
 - With no override, Copilot selects its own model. Optional `--model` and
   `--thinking` map to `--model` and `--reasoning-effort`, respectively.
-- `--resume ID` maps to `--resume ID` with an explicit session ID. Keep
-  the original working directory and Copilot configuration for a resume.
+- Fresh runs pass `--session-id UUID` (supported by Copilot CLI 1.0.129). The
+  runner records the UUID in `state.json` before the child starts, so a timeout
+  or interruption before the first JSONL event does not lose the ID. Pass
+  `--resume ID` to the runner, not in `--extra`, using the original working
+  directory and Copilot configuration. Copilot must have saved the session;
+  an interruption before that point can leave an ID with nothing to resume.
 - `--output-format json` selects JSONL instead of plain text. The runner
   requires both process exit 0 and a terminal `result.exitCode` of 0; it
   reads answer text from `assistant.message`, not streaming deltas.
 - There is no native schema flag in this route: the stage prompts for JSON
   and the runner validates the result.
+
+## Custom agents
+
+`--agent copilot` selects the gdd route. To select a Copilot custom agent
+from `.github/agents/` or `$COPILOT_HOME/agents/` (default `~/.copilot/agents/`),
+set `GDD_COPILOT_AGENT` or `copilot_agent` under `[gdd]` in the operator's
+configuration. The default is unset (Copilot's default agent). An explicit
+Copilot `--agent` in the runner's `--extra` takes precedence:
+
+```sh
+uv run path/to/gdd/scripts/agent_run.py start --agent copilot --name review --cwd . --prompt brief.md \
+  --extra='--agent review-only --add-dir "./shared agents"'
+```
+
+`--add-dir` can load agents and skills from an additional trusted directory.
+On a fresh run, append `--trust-folder` inside `--extra` to trust the working
+directory's configuration for that run only. Copilot refuses to combine it
+with `--session-id` or `--resume`, so this opt-in run has no pre-assigned ID.
+For early-interruption recovery, trust the reviewed directory interactively
+before starting and omit `--trust-folder` on dispatch. A custom agent's tool
+list constrains what Copilot offers the model; it does not sandbox the CLI.
+
+With a BYOK provider in `$COPILOT_HOME/providers.json`, pass the runner's
+`--model` explicitly. On CLI 1.0.129 the provider can reject startup with
+`Error: No supported model available` before reading the custom agent's `model:`.
+
+## MCP and telemetry
+
+Before an MCP-dependent dispatch, start Copilot interactively in the same
+directory with the same configuration. Use `/mcp show SERVER` to check the
+connection and `/mcp auth SERVER` to complete browser OAuth if required. Wait
+for the server to connect before dispatching; these commands need no model
+turn. `copilot mcp list --json` is a configuration inventory, not proof of
+authentication. The runner does not read OAuth token files or perform OAuth.
+
+`state.json` and `agent_run.py status NAME` carry metadata when Copilot emits it:
+
+- `mcp_server_status`: latest reported status for each server, including
+  unresolved `needs-auth` or `failed`. A later `connected` replaces earlier
+  statuses. Missing status is unknown; MCP status does not decide the run exit.
+- `observed_model`, `observed_provider`: CLI-reported model and provider,
+  when present, not inferred from requested arguments.
+- `copilot_usage`: the terminal `result.usage` object, including premium
+  requests, API/session durations and code changes when reported. This object
+  does not carry a total token count on CLI 1.0.129 and is not used for token caps.
 
 See [gdd transport](../transport.md) for detach, logs and
 recovery. Check the stage result and run the repository's gates independently.
