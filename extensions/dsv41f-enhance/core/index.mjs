@@ -1,5 +1,6 @@
 export { loadRules, loadSpecText, resolveSpecDir } from "./spec.mjs";
 export {
+  createAdapterModelGate,
   isDsv41fModel,
   isSystemPromptEnabled,
   isUserTurnSteerEnabled,

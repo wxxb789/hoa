@@ -1,4 +1,4 @@
-import { loadRules } from "./spec.mjs";
+import { loadRules, loadRulesForRegistration } from "./spec.mjs";
 
 const DEFAULT_DISABLE_VAR = "HOA_DSV41F_ENHANCE_DISABLE";
 const DEFAULT_STEER_VAR = "HOA_DSV41F_STEER";
@@ -412,18 +412,17 @@ function resolveBooleanEnv(
  * @returns {boolean}
  */
 function isDisabledByEnv(env, rules) {
-  const defaultDisableRaw = env?.[DEFAULT_DISABLE_VAR];
-  if (
-    typeof defaultDisableRaw === "string" &&
-    DEFAULT_TRUTHY_VALUES.has(trimAscii(defaultDisableRaw).toLowerCase())
-  ) {
+  if (isTruthy(env?.[DEFAULT_DISABLE_VAR], DEFAULT_TRUTHY_VALUES)) {
     return true;
   }
   if (!rules) return false;
   const disableVar = rules.env?.disableVar ?? DEFAULT_DISABLE_VAR;
   const truthy = new Set(rules.env?.truthyValues ?? DEFAULT_TRUTHY_VALUES);
-  const disableRaw = env?.[disableVar];
-  return typeof disableRaw === "string" && truthy.has(trimAscii(disableRaw).toLowerCase());
+  return isTruthy(env?.[disableVar], truthy);
+}
+
+function isTruthy(raw, truthyValues) {
+  return typeof raw === "string" && truthyValues.has(trimAscii(raw).toLowerCase());
 }
 
 /**
@@ -449,14 +448,16 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
     return null;
   }
 
+  const extraVar = rules.env.extraModelsVar ?? "HOA_DSV41F_ENHANCE_EXTRA_MODELS";
+  return matchModelProfile(modelId, providerId, rules.model, env[extraVar]);
+}
+
+function matchModelProfile(modelId, providerId, modelSpec, extraRaw) {
   if (typeof modelId !== "string" || trimAscii(modelId).length === 0) {
     return null;
   }
 
-  const modelSpec = rules.model ?? {};
-  const allowlist = Array.isArray(modelSpec.allowlist) ? modelSpec.allowlist : [];
-  const profiles =
-    modelSpec.profiles && typeof modelSpec.profiles === "object" ? modelSpec.profiles : {};
+  const { allowlist, profiles } = modelSpec;
 
   const rawLower = trimAscii(modelId).toLowerCase();
   const providerLower = typeof providerId === "string" ? trimAscii(providerId).toLowerCase() : "";
@@ -479,8 +480,6 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
       ? profiles[defaultProfileId]
       : null;
 
-  const extraVar = rules.env?.extraModelsVar ?? "HOA_DSV41F_ENHANCE_EXTRA_MODELS";
-  const extraRaw = env?.[extraVar];
   if (typeof extraRaw === "string" && trimAscii(extraRaw).length > 0) {
     const splitCandidate = splitUpstreamTag(candidate);
     const baseCandidate = splitCandidate.valid ? splitCandidate.base : candidate;
@@ -581,6 +580,50 @@ export function resolveModelProfile(modelId, providerId, opts = {}) {
   }
 
   return null;
+}
+
+/** Pin a validated spec for one adapter registration and memoize model decisions. */
+export function createAdapterModelGate() {
+  const loaded = loadRulesForRegistration();
+  if (!loaded) return undefined;
+  const { specDir, rules: { env: config, model } } = loaded;
+  const { disableVar, extraModelsVar = "HOA_DSV41F_ENHANCE_EXTRA_MODELS" } = config;
+  const truthyValues = new Set(config.truthyValues);
+  const profilesByProvider = new Map();
+  let entryCount = 0;
+  let previousExtra;
+
+  function lookup(modelId, providerId) {
+    if (typeof modelId !== "string" || !modelId) return null;
+    const env = process.env;
+    if (isTruthy(env[DEFAULT_DISABLE_VAR], DEFAULT_TRUTHY_VALUES) ||
+        isTruthy(env[disableVar], truthyValues)) return null;
+
+    const extra = env[extraModelsVar];
+    if (extra !== previousExtra) {
+      profilesByProvider.clear();
+      entryCount = 0;
+      previousExtra = extra;
+    }
+    let profiles = profilesByProvider.get(providerId);
+    const cached = profiles?.get(modelId);
+    if (cached !== undefined) return cached;
+
+    if (entryCount === 256) {
+      profilesByProvider.clear();
+      entryCount = 0;
+      profiles = undefined;
+    }
+    if (!profiles) {
+      profiles = new Map();
+      profilesByProvider.set(providerId, profiles);
+    }
+    const profile = matchModelProfile(modelId, providerId, model, extra);
+    profiles.set(modelId, profile);
+    entryCount++;
+    return profile;
+  }
+  return { specDir, lookup };
 }
 
 /**

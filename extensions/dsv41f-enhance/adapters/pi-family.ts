@@ -1,5 +1,6 @@
 import {
   buildPromptAddon,
+  createAdapterModelGate,
   createEditLoopBreaker,
   emitDebugLog,
   getUserTurnSuffix,
@@ -9,7 +10,6 @@ import {
   inspectWorktreeRelativePath,
   isSystemPromptEnabled,
   isUserTurnSteerEnabled,
-  resolveModelProfile,
 } from "../core/index.mjs";
 
 export interface PiModelRef {
@@ -174,9 +174,13 @@ function resolvePiSessionKey(ctx: PiHookContext | undefined): { key: string; has
  *   linked-worktree relative path guard (WT1), and edit/patch retry loop-breaker (LP1).
  */
 export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
+  const gate = createAdapterModelGate();
+  if (!gate) return;
+  const { specDir, lookup } = gate;
+  const specOptions = { specDir };
   const sessionModels = new Map<string, ResolvedModel>();
   const sessionCwds = new Map<string, string>();
-  const loopBreaker = createEditLoopBreaker();
+  const loopBreaker = createEditLoopBreaker(specOptions);
 
   emitDebugLog("pi-family", "loaded");
 
@@ -222,7 +226,7 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
     const cwd = ctx?.cwd ?? event?.cwd;
     rememberCwd(sessionKey, cwd);
 
-    const profile = resolveModelProfile(model.modelId, model.providerId);
+    const profile = lookup(model.modelId, model.providerId);
     if (!profile) {
       return undefined;
     }
@@ -231,11 +235,11 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       profile: profile.id,
       model: model.modelId,
     });
-    if (!isSystemPromptEnabled(profile)) {
+    if (!isSystemPromptEnabled(profile, specOptions)) {
       return undefined;
     }
 
-    const addon = buildPromptAddon(cwd, { profile, cache: true });
+    const addon = buildPromptAddon(cwd, { specDir, profile, cache: true });
     if (!addon) {
       return undefined;
     }
@@ -271,18 +275,18 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return undefined;
     }
 
-    const profile = resolveModelProfile(model.modelId, model.providerId);
-    if (!profile || !isUserTurnSteerEnabled(profile)) {
+    const profile = lookup(model.modelId, model.providerId);
+    if (!profile || !isUserTurnSteerEnabled(profile, specOptions)) {
       return undefined;
     }
 
-    const suffix = getUserTurnSuffix(profile);
+    const suffix = getUserTurnSuffix(profile, specOptions);
     if (!suffix) {
       return undefined;
     }
 
     const result = injectUserTurnSuffix(event?.messages, suffix, {
-      sentinel: getUserTurnSuffixSentinel(profile),
+      sentinel: getUserTurnSuffixSentinel(profile, specOptions),
     });
     if (!result.changed) {
       return undefined;
@@ -307,7 +311,7 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return undefined;
     }
 
-    const profile = resolveModelProfile(model.modelId, model.providerId);
+    const profile = lookup(model.modelId, model.providerId);
     if (!profile || profile.shellGuard === false) {
       return undefined;
     }
@@ -325,7 +329,7 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return { block: true, reason: loopVerdict.reason };
     }
 
-    const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd);
+    const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd, specOptions);
     if (wtVerdict.action === "block") {
       loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
       emitDebugLog("pi-family", "tool_blocked", {
@@ -335,7 +339,7 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
       return { block: true, reason: wtVerdict.reason };
     }
 
-    const verdict = inspectToolCall(toolName, toolArgs);
+    const verdict = inspectToolCall(toolName, toolArgs, specOptions);
     if (verdict.action === "block") {
       emitDebugLog("pi-family", "tool_blocked", {
         ruleId: verdict.ruleId,
@@ -352,7 +356,7 @@ export default function dsv41fEnhanceExtension(pi: PiExtensionAPI): void {
     if (!model) {
       return;
     }
-    const profile = resolveModelProfile(model.modelId, model.providerId);
+    const profile = lookup(model.modelId, model.providerId);
     if (!profile || profile.shellGuard === false) {
       return;
     }

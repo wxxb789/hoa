@@ -97,6 +97,11 @@ export function normalizeModelCandidate(
   effortSuffixes?: Set<string>,
 ): string;
 
+export function createAdapterModelGate(): {
+  specDir: string;
+  lookup(modelId: string | null | undefined, providerId?: string | null): ModelProfile | null;
+} | undefined;
+
 export function resolveModelProfile(
   modelId: string | null | undefined,
   providerId?: string | null,

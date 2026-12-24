@@ -1,5 +1,6 @@
 import {
   buildPromptAddon,
+  createAdapterModelGate,
   createEditLoopBreaker,
   emitDebugLog,
   getUserTurnSuffix,
@@ -9,7 +10,6 @@ import {
   inspectWorktreeRelativePath,
   isSystemPromptEnabled,
   isUserTurnSteerEnabled,
-  resolveModelProfile,
 } from "../core/index.mjs";
 import type { EditLoopBreaker } from "../core/index.d.ts";
 
@@ -414,19 +414,20 @@ function runOpenCodeToolGuards(
   toolName: string,
   toolArgs: unknown,
   cwd: string | undefined,
+  specOptions: { specDir: string },
 ): void {
   const loopVerdict = loopBreaker.beforeToolCall(sessionKey, toolName, toolArgs, cwd);
   if (loopVerdict.action === "block") {
     emitDebugLog("opencode-v2", "tool_blocked", { ruleId: loopVerdict.ruleId, tool: toolName });
     throw new Error(`[dsv41f-enhance:${loopVerdict.ruleId}] ${loopVerdict.reason}`);
   }
-  const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd);
+  const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd, specOptions);
   if (wtVerdict.action === "block") {
     loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
     emitDebugLog("opencode-v2", "tool_blocked", { ruleId: wtVerdict.ruleId, tool: toolName });
     throw new Error(`[dsv41f-enhance:${wtVerdict.ruleId}] ${wtVerdict.reason}`);
   }
-  const verdict = inspectToolCall(toolName, toolArgs);
+  const verdict = inspectToolCall(toolName, toolArgs, specOptions);
   if (verdict.action === "block") {
     emitDebugLog("opencode-v2", "tool_blocked", { ruleId: verdict.ruleId, tool: toolName });
     throw new Error(`[dsv41f-enhance:${verdict.ruleId}] ${verdict.reason}`);
@@ -681,8 +682,12 @@ export async function setupOpenCodeV2Plugin(
     return noop;
   }
 
+  const gate = createAdapterModelGate();
+  if (!gate) return noop;
+  const { specDir, lookup } = gate;
+  const specOptions = { specDir };
   const baseCwd = ctx.directory ?? ctx.worktree ?? extractLocationCwd(ctx.location);
-  const loopBreaker = createEditLoopBreaker();
+  const loopBreaker = createEditLoopBreaker(specOptions);
   const sessionCwds = new Map<string, string>();
   const inFlightCalls = createInFlightCallStore();
 
@@ -802,16 +807,16 @@ export async function setupOpenCodeV2Plugin(
       const model = extractOpenCodeModel(input?.model);
       tracker.rememberActiveRequestModel(input?.sessionID, model);
 
-      const profile = resolveModelProfile(model.modelId, model.providerId);
+      const profile = lookup(model.modelId, model.providerId);
       if (!profile) {
         return;
       }
 
-      if (isUserTurnSteerEnabled(profile) && Array.isArray(input?.messages)) {
-        const suffix = getUserTurnSuffix(profile);
+      if (isUserTurnSteerEnabled(profile, specOptions) && Array.isArray(input?.messages)) {
+        const suffix = getUserTurnSuffix(profile, specOptions);
         if (suffix) {
           const result = injectUserTurnSuffix(input.messages, suffix, {
-            sentinel: getUserTurnSuffixSentinel(profile),
+            sentinel: getUserTurnSuffixSentinel(profile, specOptions),
           });
           if (result.changed) {
             emitDebugLog("opencode-v2", "user_suffix_injected", {
@@ -824,14 +829,14 @@ export async function setupOpenCodeV2Plugin(
         }
       }
 
-      if (isSystemPromptEnabled(profile) && Array.isArray(input?.system)) {
+      if (isSystemPromptEnabled(profile, specOptions) && Array.isArray(input?.system)) {
         const sid =
           typeof input?.sessionID === "string" && input.sessionID.trim().length > 0
             ? input.sessionID.trim()
             : undefined;
         const effectiveCwd =
           (sid ? sessionCwds.get(sid) : undefined) ?? baseCwd;
-        const addon = buildPromptAddon(effectiveCwd, { profile, cache: true });
+        const addon = buildPromptAddon(effectiveCwd, { specDir, profile, cache: true });
         if (addon) {
           appendPromptAddonToSystem(input.system, addon);
         }
@@ -846,7 +851,7 @@ export async function setupOpenCodeV2Plugin(
       if (!model) {
         return;
       }
-      const profile = resolveModelProfile(model.modelId, model.providerId);
+      const profile = lookup(model.modelId, model.providerId);
       if (!profile || profile.shellGuard === false) {
         return;
       }
@@ -855,7 +860,7 @@ export async function setupOpenCodeV2Plugin(
       const toolName = input?.tool ?? "";
       const toolArgs = input?.input;
       const toolCwd = await resolveV2ToolCwd(sessionKey);
-      runOpenCodeToolGuards(loopBreaker, sessionKey, toolName, toolArgs, toolCwd);
+      runOpenCodeToolGuards(loopBreaker, sessionKey, toolName, toolArgs, toolCwd, specOptions);
 
       const callKey = input?.id;
       if (typeof callKey === "string" && callKey.length > 0) {
@@ -886,7 +891,7 @@ export async function setupOpenCodeV2Plugin(
         if (!model) {
           return;
         }
-        const profile = resolveModelProfile(model.modelId, model.providerId);
+        const profile = lookup(model.modelId, model.providerId);
         if (!profile || profile.shellGuard === false) {
           return;
         }

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -268,16 +269,21 @@ def resolve_model_profile(
     if _is_disabled_by_env(effective_env, rules):
         return None
 
+    extra_var = rules["env"].get("extraModelsVar", "HOA_DSV41F_ENHANCE_EXTRA_MODELS")
+    return _match_model_profile(model_id, provider_id, rules["model"], effective_env.get(extra_var))
+
+
+def _match_model_profile(
+    model_id: str | None,
+    provider_id: str | None,
+    model_spec: dict[str, Any],
+    extra_raw: str | None,
+) -> dict[str, Any] | None:
     if not isinstance(model_id, str) or not _strip_ascii(model_id):
         return None
 
-    model_spec = rules.get("model", {})
-    allowlist = model_spec.get("allowlist", [])
-    profiles = model_spec.get("profiles", {})
-    if not isinstance(allowlist, list):
-        allowlist = []
-    if not isinstance(profiles, dict):
-        profiles = {}
+    allowlist = model_spec["allowlist"]
+    profiles = model_spec["profiles"]
 
     raw_lower = _strip_ascii(model_id).lower()
     provider_lower = _strip_ascii(provider_id).lower() if isinstance(provider_id, str) else ""
@@ -298,8 +304,6 @@ def resolve_model_profile(
         else None
     )
 
-    extra_var = rules.get("env", {}).get("extraModelsVar", "HOA_DSV41F_ENHANCE_EXTRA_MODELS")
-    extra_raw = effective_env.get(extra_var, "")
     if isinstance(extra_raw, str) and _strip_ascii(extra_raw):
         split_valid, split_base, _ = _split_upstream_tag(candidate)
         base_candidate_extra = split_base if split_valid else candidate
@@ -399,6 +403,32 @@ def resolve_model_profile(
             return profile
 
     return None
+
+
+def create_model_lookup(
+    rules: dict[str, Any],
+) -> Callable[[str | None, str | None], dict[str, Any] | None]:
+    """Memoize yes/no model decisions over the validated spec for this registration."""
+    config = rules["env"]
+    model = rules["model"]
+    disable_var = config["disableVar"]
+    truthy_values = frozenset(config["truthyValues"])
+    extra_var = config.get("extraModelsVar", "HOA_DSV41F_ENHANCE_EXTRA_MODELS")
+
+    @lru_cache(maxsize=256)
+    def match(model_id: str, provider_id: str | None, extra: str | None) -> dict[str, Any] | None:
+        return _match_model_profile(model_id, provider_id, model, extra)
+
+    def lookup(model_id: str | None, provider_id: str | None) -> dict[str, Any] | None:
+        if (
+            not model_id
+            or _is_disabled_by_env(os.environ)
+            or _strip_ascii(os.environ.get(disable_var, "")).lower() in truthy_values
+        ):
+            return None
+        return match(model_id, provider_id, os.environ.get(extra_var))
+
+    return lookup
 
 
 def is_dsv41f_model(

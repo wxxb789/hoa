@@ -65,7 +65,9 @@ extensions/dsv41f-enhance/
 | `HOA_DSV41F_DEBUG` | Set to `1` / `true` / `yes` / `on` to emit structured `[dsv41f-enhance:debug]` lines to stderr on load, suffix injection, and guard blocks | unset (silent) |
 | `HOA_DSV41F_ENHANCE_DISABLE` | Set to `1` / `true` / `yes` / `on` for an instant global kill-switch | unset (enabled for allowlisted models) |
 | `HOA_DSV41F_ENHANCE_EXTRA_MODELS` | Comma-separated extra exact normalized model IDs or `provider/model` entries to allowlist | unset |
-| `HOA_DSV41F_ENHANCE_SPEC_DIR` | Override path to the `spec/` directory (useful when copying a single adapter standalone) | bundled `../spec` |
+| `HOA_DSV41F_ENHANCE_SPEC_DIR` | Override path to the `spec/` directory at plugin startup (useful when copying a single adapter standalone) | bundled `../spec` |
+
+If `rules.json` cannot be read, parsed, or validated at startup, the plugin warns once and registers no hooks. All models continue without this plugin until it is restarted with a valid spec.
 
 ## Install / Deployment (All 6 Harnesses)
 

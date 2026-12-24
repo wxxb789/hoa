@@ -1,11 +1,11 @@
 import {
   buildPromptAddon,
+  createAdapterModelGate,
   createEditLoopBreaker,
   emitDebugLog,
   inspectToolCall,
   inspectWorktreeRelativePath,
   isSystemPromptEnabled,
-  resolveModelProfile,
 } from "../core/index.mjs";
 
 export const name = "hoa-dsv41f-enhance";
@@ -119,10 +119,14 @@ function extractCwd(assembled, context, config) {
  * @param {Record<string, any>} [config]
  */
 export function apply(ctx, config = {}) {
+  const gate = createAdapterModelGate();
+  if (!gate) return;
+  const { specDir, lookup } = gate;
+  const specOptions = { specDir };
   const scopeModels = new Map();
   const objectModels = new WeakMap();
   const scopeCwds = new Map();
-  const loopBreaker = createEditLoopBreaker();
+  const loopBreaker = createEditLoopBreaker(specOptions);
   /**
    * Per-execution dedup for `tools/pre-execute` deny -> `tools/result` callbacks.
    *
@@ -363,12 +367,13 @@ export function apply(ctx, config = {}) {
       }
     }
 
-    const profile = resolveModelProfile(model.modelId, model.providerId);
-    if (!profile || !isSystemPromptEnabled(profile)) {
+    const profile = lookup(model.modelId, model.providerId);
+    if (!profile || !isSystemPromptEnabled(profile, specOptions)) {
       return assembled;
     }
 
     const addon = buildPromptAddon(cwd, {
+      specDir,
       profile,
       cache: true,
     });
@@ -403,7 +408,7 @@ export function apply(ctx, config = {}) {
       return typeof next === "function" ? next() : { kind: "allow" };
     }
 
-    const profile = resolveModelProfile(model.modelId, model.providerId);
+    const profile = lookup(model.modelId, model.providerId);
     if (!profile || profile.shellGuard === false) {
       return typeof next === "function" ? next() : { kind: "allow" };
     }
@@ -423,7 +428,7 @@ export function apply(ctx, config = {}) {
       return { kind: "deny", reason: loopVerdict.reason };
     }
 
-    const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd);
+    const wtVerdict = inspectWorktreeRelativePath(toolName, toolArgs, cwd, specOptions);
     if (wtVerdict.action === "block") {
       loopBreaker.recordOutcome(sessionKey, toolName, toolArgs, true, cwd);
       markPreBlocked(exec, sessionKey);
@@ -434,7 +439,7 @@ export function apply(ctx, config = {}) {
       return { kind: "deny", reason: wtVerdict.reason };
     }
 
-    const verdict = inspectToolCall(toolName, toolArgs);
+    const verdict = inspectToolCall(toolName, toolArgs, specOptions);
     if (verdict.action === "block") {
       markPreBlocked(exec, sessionKey);
       emitDebugLog("dsh", "tool_blocked", {
@@ -454,7 +459,7 @@ export function apply(ctx, config = {}) {
     }
     const model = resolveScopedModel(exec);
     if (!model) return;
-    const profile = resolveModelProfile(model.modelId, model.providerId);
+    const profile = lookup(model.modelId, model.providerId);
     if (!profile || profile.shellGuard === false) return;
     const cwd = resolveExecCwd(exec);
     const failed = result?.isError === true || Boolean(result?.error);
