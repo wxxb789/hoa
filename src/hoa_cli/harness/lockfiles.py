@@ -178,16 +178,37 @@ def _match_non_public_feed_string(
 ) -> str | None:
     """Return matched non-public feed token unless its host is in `allow_hosts`."""
     match = NON_PUBLIC_FEED_HOST.search(value)
-    if match is None:
-        return None
-    matched = match.group(0).lower().rstrip(".")
-    if matched in allow_hosts:
-        return None
-    if "://" in value:
-        parsed_host = _url_host(_parse_url(value))
-        if parsed_host and parsed_host in allow_hosts:
-            return None
-    return match.group(0)
+    if match is not None and match[0].lower().rstrip(".") not in allow_hosts:
+        return match[0]
+    return None
+
+
+def _source_url_finding(
+    relative: str,
+    field: str,
+    value: str,
+    allow_hosts: frozenset[str],
+    public_hosts: frozenset[str] | None,
+    schemes: frozenset[str] = HTTP_SCHEMES,
+) -> LockfileFinding | None:
+    try:
+        parsed = _parse_url(value)
+        if parsed.scheme in schemes and not parsed.hostname:
+            raise ValueError("missing host")
+    except ValueError:
+        return LockfileFinding(relative, "parse-error", f"{field}: malformed URL")
+    if _is_non_public_url(
+        value,
+        allow_hosts=allow_hosts,
+        public_hosts=public_hosts if parsed.scheme in schemes else None,
+        parsed=parsed,
+    ):
+        return LockfileFinding(relative, "non-public-registry", f"{field}: {value}")
+    return None
+
+
+def _table(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
 
 
 def _iter_json_strings(node: object, key_path: str = "") -> Iterable[tuple[str, str]]:
@@ -396,23 +417,44 @@ def _scan_cargo_lock(
         source = package.get("source")
         if not isinstance(source, str):
             continue
-        parsed = _parse_url(source)
-        if parsed.scheme in CARGO_HTTP_SCHEMES:
-            bad = _is_non_public_url(
-                source,
-                allow_hosts=allow_hosts,
-                public_hosts=PUBLIC_CARGO_HOSTS,
-                parsed=parsed,
-            )
-            if bad:
-                findings.append(
-                    LockfileFinding(
-                        relative,
-                        "non-public-registry",
-                        f"package {package.get('name')} source {source}",
-                    )
-                )
+        if finding := _source_url_finding(
+            relative,
+            f"package {package.get('name')} source",
+            source,
+            allow_hosts,
+            PUBLIC_CARGO_HOSTS,
+            CARGO_HTTP_SCHEMES,
+        ):
+            findings.append(finding)
     return findings
+
+
+def _cargo_dependencies(table: object, prefix: str) -> Iterable[tuple[str, str]]:
+    for name, declaration in _table(table).items():
+        fields = _table(declaration)
+        for key in ("git", "registry", "index"):
+            if isinstance(value := fields.get(key), str):
+                yield f"{prefix}.{name}.{key}", value
+
+
+def _cargo_manifest_sources(data: dict) -> Iterable[tuple[str, str]]:
+    for name, registry in _table(data.get("registries")).items():
+        if isinstance(index := _table(registry).get("index"), str):
+            yield f"registries.{name}.index", index
+    for source, dependencies in _table(data.get("patch")).items():
+        yield f"patch.{source}", source
+        yield from _cargo_dependencies(dependencies, f"patch.{source}")
+    scopes = (
+        ("", data),
+        ("workspace.", _table(data.get("workspace"))),
+        *(
+            (f"target.{name}.", _table(target))
+            for name, target in _table(data.get("target")).items()
+        ),
+    )
+    for prefix, scope in scopes:
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            yield from _cargo_dependencies(scope.get(section), f"{prefix}{section}")
 
 
 def _scan_cargo_toml(
@@ -423,102 +465,57 @@ def _scan_cargo_toml(
     except tomllib.TOMLDecodeError as exc:
         return [LockfileFinding(relative, "parse-error", f"invalid TOML: {exc}")]
 
-    findings: list[LockfileFinding] = []
-    # Check registries, patch, and dependency tables only (skip package.homepage/repository/docs).
-    dep_tables = (
-        "dependencies",
-        "dev-dependencies",
-        "build-dependencies",
-        "workspace",
-        "target",
-    )
+    return [
+        finding
+        for field, value in _cargo_manifest_sources(data)
+        if (
+            finding := _source_url_finding(
+                relative,
+                field,
+                value,
+                allow_hosts,
+                PUBLIC_CARGO_HOSTS,
+                CARGO_HTTP_SCHEMES,
+            )
+        )
+    ]
 
-    registries = data.get("registries")
-    if isinstance(registries, dict):
-        for reg_name, cfg in registries.items():
-            if not isinstance(cfg, dict):
-                continue
-            index = cfg.get("index")
-            if isinstance(index, str):
-                parsed = _parse_url(index)
-                if parsed.scheme in CARGO_HTTP_SCHEMES:
-                    bad = _is_non_public_url(
-                        index,
-                        allow_hosts=allow_hosts,
-                        public_hosts=PUBLIC_CARGO_HOSTS,
-                        parsed=parsed,
-                    )
-                    if bad:
-                        findings.append(
-                            LockfileFinding(
-                                relative,
-                                "non-public-registry",
-                                f"registries.{reg_name}.index: {index}",
-                            )
-                        )
 
-    patch = data.get("patch")
-    if isinstance(patch, dict):
-        for source_key, entries in patch.items():
-            if (
-                isinstance(source_key, str)
-                and (parsed := _parse_url(source_key)).scheme in HTTP_SCHEMES
+def _npm_resolved(
+    packages: object, prefix: str, *, nested: bool
+) -> Iterable[tuple[str, str]]:
+    for name, package in _table(packages).items():
+        row = _table(package)
+        field = f"{prefix}.{name}"
+        if isinstance(value := row.get("resolved"), str):
+            yield f"{field}.resolved", value
+        if nested:
+            yield from _npm_resolved(
+                row.get("dependencies"), f"{field}.dependencies", nested=True
+            )
+
+
+def _json_sources(
+    data: dict, name: str
+) -> Iterable[tuple[str, str, frozenset[str] | None]]:
+    if name == "package-lock.json":
+        for key in ("packages", "dependencies"):
+            for field, value in _npm_resolved(
+                data.get(key), key, nested=key == "dependencies"
             ):
-                bad = _is_non_public_url(
-                    source_key,
-                    allow_hosts=allow_hosts,
-                    public_hosts=PUBLIC_CARGO_HOSTS,
-                    parsed=parsed,
-                )
-                if bad:
-                    findings.append(
-                        LockfileFinding(
-                            relative,
-                            "non-public-registry",
-                            f"patch.{source_key}: {source_key}",
-                        )
-                    )
-            for key_path, value in _iter_json_strings(entries, f"patch.{source_key}"):
-                leaf = key_path.rsplit(".", 1)[-1].lower()
-                if (
-                    leaf in ("git", "registry", "index")
-                    and (parsed := _parse_url(value)).scheme in CARGO_HTTP_SCHEMES
-                ):
-                    bad = _is_non_public_url(
-                        value,
-                        allow_hosts=allow_hosts,
-                        public_hosts=PUBLIC_CARGO_HOSTS,
-                        parsed=parsed,
-                    )
-                    if bad:
-                        findings.append(
-                            LockfileFinding(
-                                relative, "non-public-registry", f"{key_path}: {value}"
-                            )
-                        )
-
-    for section in dep_tables:
-        if section not in data:
-            continue
-        for key_path, value in _iter_json_strings(data[section], section):
-            leaf = key_path.rsplit(".", 1)[-1].lower()
-            if leaf not in ("git", "registry", "index"):
-                continue
-            parsed = _parse_url(value)
-            if parsed.scheme in CARGO_HTTP_SCHEMES:
-                bad = _is_non_public_url(
-                    value,
-                    allow_hosts=allow_hosts,
-                    public_hosts=PUBLIC_CARGO_HOSTS,
-                    parsed=parsed,
-                )
-                if bad:
-                    findings.append(
-                        LockfileFinding(
-                            relative, "non-public-registry", f"{key_path}: {value}"
-                        )
-                    )
-    return findings
+                yield field, value, PUBLIC_NPM_HOSTS
+    elif name == "composer.lock":
+        for key in ("packages", "packages-dev"):
+            packages = data.get(key)
+            if isinstance(packages, list):
+                for package in packages:
+                    row = _table(package)
+                    for kind in ("dist", "source"):
+                        if isinstance(value := _table(row.get(kind)).get("url"), str):
+                            yield f"{key}.{kind}.url", value, PUBLIC_COMPOSER_HOSTS
+    elif name == "package.json":
+        if isinstance(value := _table(data.get("publishConfig")).get("registry"), str):
+            yield "publishConfig.registry", value, None
 
 
 def _scan_json_lock_or_manifest(
@@ -526,9 +523,7 @@ def _scan_json_lock_or_manifest(
     text: str,
     allow_hosts: frozenset[str],
     *,
-    is_lockfile: bool,
-    public_hosts: frozenset[str] | None = None,
-    url_keys: frozenset[str] = frozenset({"resolved", "tarball", "registry"}),
+    name: str,
 ) -> list[LockfileFinding]:
     try:
         data = json.loads(text)
@@ -536,39 +531,29 @@ def _scan_json_lock_or_manifest(
         return [LockfileFinding(relative, "parse-error", f"invalid JSON: {exc}")]
 
     findings: list[LockfileFinding] = []
+    sources = set()
+    for field, source, public_hosts in _json_sources(_table(data), name):
+        sources.add((field, source))
+        if finding := _source_url_finding(
+            relative, field, source, allow_hosts, public_hosts
+        ):
+            findings.append(finding)
     for key_path, value in _iter_json_strings(data):
         leaf = key_path.rsplit(".", 1)[-1].lower()
         if (
-            is_lockfile
+            name != "package.json"
             and leaf in ("integrity", "contenthash")
             and value.startswith("sha1-")
         ):
             findings.append(
                 LockfileFinding(relative, "sha1-integrity", f"{key_path}: {value}")
             )
-        parsed = _parse_url(value)
-        if parsed.scheme in HTTP_SCHEMES:
-            enforce_hosts = public_hosts if leaf in url_keys else None
-            bad = _is_non_public_url(
-                value,
-                allow_hosts=allow_hosts,
-                public_hosts=enforce_hosts,
-                parsed=parsed,
+        if (key_path, value) not in sources and (
+            token := _match_non_public_feed_string(value, allow_hosts=allow_hosts)
+        ):
+            findings.append(
+                LockfileFinding(relative, "non-public-registry", f"{key_path}: {token}")
             )
-            if bad:
-                findings.append(
-                    LockfileFinding(
-                        relative, "non-public-registry", f"{key_path}: {value}"
-                    )
-                )
-        else:
-            token = _match_non_public_feed_string(value, allow_hosts=allow_hosts)
-            if token:
-                findings.append(
-                    LockfileFinding(
-                        relative, "non-public-registry", f"{key_path}: {token}"
-                    )
-                )
     return findings
 
 
@@ -603,7 +588,17 @@ def _scan_pnpm_lock(
             tarball = resolution.get("tarball")
             if isinstance(tarball, str):
                 seen_paths.add(f"packages.{pkg_name}.resolution.tarball")
-                parsed = _parse_url(tarball)
+                try:
+                    parsed = _parse_url(tarball)
+                except ValueError:
+                    findings.append(
+                        LockfileFinding(
+                            relative,
+                            "parse-error",
+                            f"package {pkg_name} tarball: malformed URL",
+                        )
+                    )
+                    continue
                 if (parsed.scheme, parsed.netloc.lower()) != (
                     NPM_REGISTRY.scheme,
                     NPM_REGISTRY.netloc,
@@ -636,23 +631,17 @@ def _scan_nuget_xml(
         return [LockfileFinding(relative, "parse-error", f"invalid XML: {exc}")]
 
     findings: list[LockfileFinding] = []
-    for elem in root.iter():
-        for attr in ("value", "source"):
-            val = elem.attrib.get(attr, "")
-            parsed = _parse_url(val)
-            if parsed.scheme in HTTP_SCHEMES:
-                bad = _is_non_public_url(
-                    val,
-                    allow_hosts=allow_hosts,
-                    public_hosts=PUBLIC_NUGET_HOSTS,
-                    parsed=parsed,
-                )
-                if bad:
-                    findings.append(
-                        LockfileFinding(
-                            relative, "non-public-registry", f"packageSource {val}"
-                        )
-                    )
+    for elem in root.findall("./packageSources/add"):
+        if (value := elem.get("value")) is not None and (
+            finding := _source_url_finding(
+                relative,
+                f"packageSource {elem.get('key')}",
+                value,
+                allow_hosts,
+                PUBLIC_NUGET_HOSTS,
+            )
+        ):
+            findings.append(finding)
     return findings
 
 
@@ -701,27 +690,13 @@ def _scan_single_file(
         return _scan_cargo_toml(relative, text, allow_hosts)
     if name == "pnpm-lock.yaml":
         return _scan_pnpm_lock(relative, text, allow_hosts)
-    if name == "package-lock.json":
-        return _scan_json_lock_or_manifest(
-            relative, text, allow_hosts, is_lockfile=True, public_hosts=PUBLIC_NPM_HOSTS
-        )
-    if name == "composer.lock":
-        return _scan_json_lock_or_manifest(
-            relative,
-            text,
-            allow_hosts,
-            is_lockfile=True,
-            public_hosts=PUBLIC_COMPOSER_HOSTS,
-            url_keys=frozenset({"url"}),
-        )
-    if name == "packages.lock.json":
-        return _scan_json_lock_or_manifest(
-            relative, text, allow_hosts, is_lockfile=True
-        )
-    if name == "package.json":
-        return _scan_json_lock_or_manifest(
-            relative, text, allow_hosts, is_lockfile=False
-        )
+    if name in (
+        "package-lock.json",
+        "composer.lock",
+        "packages.lock.json",
+        "package.json",
+    ):
+        return _scan_json_lock_or_manifest(relative, text, allow_hosts, name=name)
     if name.lower() in ("nuget.config", "directory.packages.props", "packages.config"):
         return _scan_nuget_xml(relative, text, allow_hosts)
     if name in ("yarn.lock", "bun.lock"):

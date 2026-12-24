@@ -804,6 +804,49 @@ def test_scan_lockfiles_normalizes_url_scheme_across_formats(tmp_path: Path) -> 
     assert scan_repo_lockfiles(tmp_path, allow_hosts=("mirror.example.invalid",)).ok
 
 
+def test_scan_lockfiles_does_not_parse_non_source_metadata(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    note = "//[note] keep entries sorted"
+    files = {
+        "package.json": json.dumps({"//": note}),
+        "package-lock.json": json.dumps({"packages": {"a": {"description": note}}}),
+        "composer.lock": json.dumps({"packages": [{"description": note}]}),
+        "packages.lock.json": json.dumps(
+            {"dependencies": {"net10.0": {"Demo": {"resolved": "1.0"}}}}
+        ),
+        "Cargo.toml": f'[dependencies]\ngit = "{note}"\n',
+        "NuGet.Config": f'<configuration><config><add key="note" value="{note}"/></config></configuration>',
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    rc, out, _ = _run_cli(["harness", "scan-lockfiles", str(tmp_path), "--json"])
+    assert rc == 0
+    assert json.loads(out)["findings"] == []
+
+
+def test_scan_lockfiles_reports_malformed_declared_sources(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    bad = "HTTPS://[invalid/package"
+    files = {
+        "package.json": json.dumps({"publishConfig": {"registry": bad}}),
+        "package-lock.json": json.dumps({"packages": {"a": {"resolved": bad}}}),
+        "composer.lock": json.dumps({"packages-dev": [{"source": {"url": bad}}]}),
+        "Cargo.lock": f'[[package]]\nname = "demo"\nsource = "registry+{bad}"\n',
+        "Cargo.toml": f'[target.example.dependencies]\ndemo = {{ git = "{bad}" }}\n',
+        "NuGet.Config": f'<configuration><packageSources><add key="custom" value="{bad}"/></packageSources></configuration>',
+        "pnpm-lock.yaml": f"packages:\n  demo@1.0:\n    resolution:\n      tarball: {bad}\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    rc, out, _ = _run_cli(["harness", "scan-lockfiles", str(tmp_path), "--json"])
+    assert rc == 1
+    assert {(item["path"], item["kind"]) for item in json.loads(out)["findings"]} == {
+        (name, "parse-error") for name in files
+    }
+
+
 def test_scan_lockfiles_cargo_pyproject_uv_wheels_yarn_bun_poetry_composer_bom_and_allow_host(
     tmp_path: Path,
 ) -> None:
