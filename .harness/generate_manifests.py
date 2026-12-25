@@ -39,11 +39,9 @@ from typing import Any
 sys.dont_write_bytecode = True
 
 HARNESS_DIR = Path(__file__).resolve().parent
-for _p in (HARNESS_DIR / "checks", HARNESS_DIR / "lib", HARNESS_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
 
-import yaml  # noqa: E402
 from lib import skill_metadata as sm  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
@@ -177,74 +175,50 @@ def _first_sentence(text: str) -> str:
     return cleaned.rstrip(".")
 
 
-def collect_general_skills(root: Path = ROOT) -> list[GeneralSkill]:
+def collect_general_skills(root: Path = ROOT, *, ctx: CheckContext | None = None) -> list[GeneralSkill]:
     """Discover curated general skills strictly under ``skills/<category>/<name>/SKILL.md``."""
-    skills_root = root / "skills"
+    if ctx is None:
+        ctx = CheckContext(root)
+    skills_root = ctx.skills_root
     if not skills_root.is_dir():
         raise ValueError(f"missing skills directory: {skills_root}")
 
-    known_categories = {cat for cat, *_ in CATEGORY_SPECS}
     collected: list[GeneralSkill] = []
     seen_names: set[str] = set()
 
-    for category_dir in sorted(
-        p for p in skills_root.iterdir() if p.is_dir() and not p.name.startswith(".")
-    ):
-        category = category_dir.name
-        if category not in known_categories:
+    for category_dir in sorted(skills_root.iterdir()):
+        if category_dir.is_dir() and category_dir.name not in sm.CATEGORIES:
             raise ValueError(
-                f"unknown skills/ category {category!r}; register it in CATEGORY_SPECS"
+                f"unknown skills/ category {category_dir.name!r}; expected one of {', '.join(sm.CATEGORIES)}"
             )
-        for skill_dir in sorted(
-            p
-            for p in category_dir.iterdir()
-            if p.is_dir() and not p.name.startswith(".")
-        ):
-            skill_md = skill_dir / "SKILL.md"
-            if not skill_md.is_file():
-                raise ValueError(f"skill directory without SKILL.md: {skill_dir}")
-            text = skill_md.read_text(encoding="utf-8")
-            _, parsed = sm.parse_frontmatter(text)
-            if not isinstance(parsed, dict):
-                raise ValueError(f"frontmatter must be a mapping in {skill_md}")
-            name = parsed.get("name")
-            if not isinstance(name, str) or name != skill_dir.name:
-                raise ValueError(
-                    f"skill name {name!r} does not match directory {skill_dir.name!r} in {skill_md}"
-                )
-            if name in seen_names:
-                raise ValueError(f"duplicate general skill name: {name!r}")
-            seen_names.add(name)
-
-            meta = (
-                parsed.get("metadata")
-                if isinstance(parsed.get("metadata"), dict)
-                else {}
+    for skill_dir in ctx.skill_dirs():
+        skill_md = skill_dir / "SKILL.md"
+        if not skill_md.is_file():
+            raise ValueError(f"skill directory without SKILL.md: {skill_dir}")
+        parsed = ctx.get_frontmatter(skill_md)
+        meta = parsed.require_catalog()
+        name = parsed.data.get("name")
+        if not isinstance(name, str) or name != skill_dir.name:
+            raise ValueError(
+                f"skill name {name!r} does not match directory {skill_dir.name!r} in {skill_md}"
             )
-            summary = (
-                meta.get("summary") if isinstance(meta.get("summary"), str) else ""
-            )
-            if not summary.strip():
-                desc = (
-                    parsed.get("description")
-                    if isinstance(parsed.get("description"), str)
-                    else ""
-                )
-                summary = _first_sentence(desc)
-            if not summary:
-                raise ValueError(f"missing summary/description in {skill_md}")
-
-            hidden = parsed.get("disable-model-invocation") is True
-            rel_dir = skill_dir.relative_to(root).as_posix()
-            collected.append(
-                GeneralSkill(
-                    name=name,
-                    category=category,
-                    rel_dir=rel_dir,
-                    summary=" ".join(summary.split()),
-                    hidden=hidden,
-                )
-            )
+        if name in seen_names:
+            raise ValueError(f"duplicate general skill name: {name!r}")
+        seen_names.add(name)
+        summary = " ".join(meta.get("summary", "").split())
+        if not summary:
+            description = parsed.data.get("description")
+            if isinstance(description, str):
+                summary = _first_sentence(description)
+        if not summary:
+            raise ValueError(f"missing summary/description in {skill_md}")
+        collected.append(GeneralSkill(
+            name=name,
+            category=skill_dir.parent.name,
+            rel_dir=skill_dir.relative_to(ctx.root).as_posix(),
+            summary=summary,
+            hidden=parsed.hidden,
+        ))
 
     return sorted(collected, key=lambda s: (s.category, s.name))
 
@@ -460,10 +434,12 @@ def _render_llms_txt(skills: list[GeneralSkill]) -> str:
     return "\n".join(lines)
 
 
-def render_all(root: Path = ROOT) -> dict[str, str]:
+def render_all(root: Path = ROOT, *, ctx: CheckContext | None = None) -> dict[str, str]:
     """Return a deterministic mapping of repo-relative POSIX paths to expected file contents."""
-    version = read_project_version(root)
-    skills = collect_general_skills(root)
+    if ctx is None:
+        ctx = CheckContext(root)
+    version = read_project_version(ctx.root)
+    skills = collect_general_skills(ctx=ctx)
     return {
         ".claude-plugin/marketplace.json": _render_claude_marketplace(version, skills),
         ".cursor-plugin/plugin.json": _render_cursor_plugin(version, skills),
@@ -526,8 +502,8 @@ def check_drift(root: Path = ROOT) -> list[str]:
 
 def run(ctx: CheckContext) -> CheckResult:
     try:
-        expected = render_all(ctx.root)
-    except (ValueError, yaml.YAMLError, tomllib.TOMLDecodeError) as exc:
+        expected = render_all(ctx=ctx)
+    except ValueError as exc:
         return CheckResult("FAIL", f"generate_manifests: {exc}")
     stale = _diff_expected(ctx.root, expected)
     if stale:
@@ -556,22 +532,23 @@ def main(argv: list[str] | None = None) -> int:
         help="repository root (defaults to parent of .harness/)",
     )
     args = ap.parse_args(argv)
-    root = args.root.resolve()
+    ctx = CheckContext(args.root)
+    if args.check:
+        result = run(ctx)
+        if result.status == "FAIL":
+            for line in result.lines or (result.detail,):
+                print(line, file=sys.stderr)
+            return 1
+        return 0
 
     try:
-        expected = render_all(root)
-    except (ValueError, yaml.YAMLError, tomllib.TOMLDecodeError) as exc:
+        expected = render_all(ctx=ctx)
+    except ValueError as exc:
         print(f"generate_manifests: {exc}", file=sys.stderr)
         return 1
 
-    if args.check:
-        stale = _diff_expected(root, expected)
-        for line in stale:
-            print(line, file=sys.stderr)
-        return 1 if stale else 0
-
     for rel_path, content in expected.items():
-        target = root / rel_path
+        target = ctx.root / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content.encode("utf-8"))
         print(f"wrote {rel_path}")

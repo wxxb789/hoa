@@ -31,13 +31,11 @@ from pathlib import Path
 # Keep --check read-only, including helper/dependency import caches.
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parent
-for _p in (HARNESS_DIR / "checks", HARNESS_DIR / "lib", HARNESS_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
 import yaml
-import check_skill_links as links
-import skill_metadata as sm
-import skill_paths
+from checks import check_skill_links as links
+from lib import skill_metadata as sm
 from lib.result import CheckContext, CheckResult
 
 ROOT = HARNESS_DIR.parent
@@ -54,33 +52,16 @@ LIBRARY_FOLDERS = {
     "workflows": "workflow",
 }
 
-AREAS = ("software-development", "work-management", "self-management")
 NPX_ADD = "npx skills add wxxb789/hoa -g"
-TARGETS = ("runtime-agnostic", "repo-only", "claude-code", "codex", "opencode",
-           "hermes", "pi", "kimi-code")
 
 INDEX_COMMENT = re.compile(
     r"^<!--\s*index:\s*(?P<kv>.*)\s*-->\s*$", re.MULTILINE
 )
 
 
-def _fallback_note(doc: Path) -> str:
+def _fallback_note(text: str, description: str | None) -> str:
     """First sentence of the frontmatter description; else the first
     non-empty Markdown line that is not a heading or comment."""
-    text = doc.read_text(encoding="utf-8")
-    description = ""
-    if text.startswith("---"):
-        lines = text.splitlines(keepends=True)
-        for index in range(1, len(lines)):
-            if lines[index].rstrip("\r\n") != "---":
-                continue
-            try:
-                data = yaml.safe_load("".join(lines[1:index]))
-            except yaml.YAMLError:
-                data = None
-            if isinstance(data, dict) and isinstance(data.get("description"), str):
-                description = data["description"]
-            break
     if description:
         desc = " ".join(description.split())
         return re.split(r"(?<=[.!?])\s", desc, maxsplit=1)[0]
@@ -147,8 +128,9 @@ def _comment_fields(kv: str, source: Path) -> dict[str, str]:
     return meta
 
 
-def parse_metadata(skill_md: Path) -> dict[str, str]:
-    text = skill_md.read_text(encoding="utf-8")
+def parse_metadata(skill_md: Path, *, text: str | None = None) -> dict[str, str]:
+    if text is None:
+        text = skill_md.read_text(encoding="utf-8")
     m = INDEX_COMMENT.search(text)
     if not m:
         raise ValueError(f"no `<!-- index: ... -->` comment in {skill_md}")
@@ -156,54 +138,27 @@ def parse_metadata(skill_md: Path) -> dict[str, str]:
     for key in ("areas", "targets"):
         if key not in meta:
             raise ValueError(f"missing `{key}=` in {skill_md}")
-    for a in meta["areas"].split(","):
-        if a.strip() not in AREAS:
-            raise ValueError(f"unknown area {a!r} in {skill_md}")
-    for t in meta["targets"].split(","):
-        if t.strip() not in TARGETS:
-            raise ValueError(f"unknown target {t!r} in {skill_md}")
+    sm.validate_axes(meta, skill_md)
     return meta
 
 
 def parse_skill_metadata(skill_md: Path, *, text: str | None = None) -> dict[str, str]:
     """Validate custom-skill YAML catalog strings and reject legacy annotations."""
-    if text is None:
-        text = skill_md.read_bytes().decode("utf-8")
-    if re.search(r"<!--\s*index\s*:", text, re.IGNORECASE):
-        raise ValueError(f"legacy HTML index annotations are not allowed in {skill_md}; "
-                         "use frontmatter metadata.areas, metadata.targets, and metadata.revision")
-    metadata = sm.catalog_metadata(text, skill_md)
-    for area in metadata["areas"].split(","):
-        if area.strip() not in AREAS:
-            raise ValueError(f"unknown area {area!r} in {skill_md}")
-    for target in metadata["targets"].split(","):
-        if target.strip() not in TARGETS:
-            raise ValueError(f"unknown target {target!r} in {skill_md}")
-    return metadata
+    return dict(sm.read_skill(skill_md, text=text).require_catalog())
 
 
-def _resolve_notes(meta: dict[str, str], doc: Path, kind: str, name: str) -> tuple[str, str]:
+def _resolve_notes(
+    meta: dict[str, str], text: str, description: str | None, kind: str, name: str
+) -> tuple[str, str]:
     """Bilingual note from the artifact's own metadata: summary / summary_zh,
     else the first sentence of the description. The Chinese note falls back to
     the English note, never to a translation of it."""
-    fallback = _fallback_note(doc)
-    note_en = meta.get("summary") or fallback
-    note_zh = meta.get("summary_zh") or note_en
+    note_en = meta.pop("summary", None) or _fallback_note(text, description)
+    note_zh = meta.pop("summary_zh", None) or note_en
     if not note_en:
         raise ValueError(f"no note for {kind} {name!r}: no summary metadata "
                          f"and no usable description")
     return note_en, note_zh
-
-
-def _skill_visibility(skill_md: Path, parsed=None) -> str:
-    """Return `hidden` when frontmatter disables model invocation, else `visible`."""
-    text = parsed.text if parsed is not None else skill_md.read_text(encoding="utf-8")
-    try:
-        fields = yaml.safe_load(sm.extract_frontmatter(text))
-    except (ValueError, yaml.YAMLError):
-        fields = None
-    hidden = isinstance(fields, dict) and fields.get("disable-model-invocation") is True
-    return "hidden" if hidden else "visible"
 
 
 def closure(graph: dict[Path, set[Path]], package: Path) -> list[str]:
@@ -244,14 +199,13 @@ def collect(
     skills_root: Path | None = None,
     ctx: CheckContext | None = None,
 ) -> list[dict]:
-    resolved_root = ROOT if root is None else root
-    resolved_skills = (
-        (SKILLS if root is None else resolved_root / "skills")
-        if skills_root is None
-        else skills_root
-    )
+    if ctx is None:
+        ctx = CheckContext(
+            ROOT if root is None else root,
+            skills_root=SKILLS if root is None and skills_root is None else skills_root,
+        )
     rows = []
-    dirs = list(ctx.skill_dirs() if ctx is not None else skill_paths.skill_dirs(resolved_skills))
+    dirs = ctx.skill_dirs()
     graph, errors = links.dependency_graph(
         (pkg for pkg in dirs if (pkg / "SKILL.md").is_file()), require_declarations=True
     )
@@ -262,19 +216,18 @@ def collect(
         if not skill_md.is_file():
             raise ValueError(f"skill directory without SKILL.md: {skill_dir}")
         name = skill_dir.name
-        parsed = ctx.get_frontmatter(skill_md) if ctx is not None else None
-        meta = parse_skill_metadata(
-            skill_md, text=parsed.text if parsed is not None else None
+        parsed = ctx.get_frontmatter(skill_md)
+        meta = dict(parsed.require_catalog())
+        description = parsed.data.get("description")
+        note_en, note_zh = _resolve_notes(
+            meta, parsed.text, description if isinstance(description, str) else None, "skill", name
         )
-        note_en, note_zh = _resolve_notes(meta, skill_md, "skill", name)
-        for key in ("summary", "summary_zh"):
-            meta.pop(key, None)
-        path = skill_dir.relative_to(resolved_skills.parent).as_posix() + "/"
+        path = skill_dir.relative_to(ctx.skills_root.parent).as_posix() + "/"
         rows.append({"name": name, "type": "skill", "path": path,
                      "note_en": note_en, "note_zh": note_zh, "closure": closure(graph, skill_dir),
-                     "visibility": _skill_visibility(skill_md, parsed),
+                     "visibility": "hidden" if parsed.hidden else "visible",
                      **meta})
-    rows.extend(_collect_library(resolved_root))
+    rows.extend(_collect_library(ctx.root))
     names: dict[str, str] = {}
     for row in rows:
         first = names.setdefault(row["name"], row["path"])
@@ -315,10 +268,18 @@ def _collect_library(root: Path | None = None) -> list[dict]:
             is_file = entry.is_file()
             name = entry.stem if is_file else entry.name
             path = f"{folder_name}/{name}.md" if is_file else f"{folder_name}/{name}/"
-            meta = parse_metadata(doc)
-            note_en, note_zh = _resolve_notes(meta, doc, artifact_type, name)
-            for key in ("summary", "summary_zh"):
-                meta.pop(key, None)
+            text = doc.read_text(encoding="utf-8")
+            meta = parse_metadata(doc, text=text)
+            description = None
+            if not meta.get("summary") and text.startswith("---"):
+                try:
+                    _, fields = sm.parse_frontmatter(text)
+                    value = fields.get("description")
+                    if isinstance(value, str):
+                        description = value
+                except (ValueError, yaml.YAMLError):
+                    pass  # Only the index comment is required for a library document.
+            note_en, note_zh = _resolve_notes(meta, text, description, artifact_type, name)
             rows.append({"name": name, "type": artifact_type, "folder": folder_name,
                          "path": path, "note_en": note_en, "note_zh": note_zh,
                          "visibility": "-", **meta})
@@ -470,13 +431,18 @@ def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
     return "".join(out)
 
 
+def _catalog(ctx: CheckContext) -> tuple[list[dict], list[str]]:
+    rows = collect(ctx=ctx)
+    retired = retired_names(
+        ctx.root / ".harness" / "retired_skills.toml",
+        {row["name"] for row in rows if row["type"] == "skill"},
+    )
+    return rows, retired
+
+
 def run(ctx: CheckContext) -> CheckResult:
     try:
-        rows = collect(root=ctx.root, ctx=ctx)
-        retired = retired_names(
-            ctx.root / ".harness" / "retired_skills.toml",
-            {r["name"] for r in rows if r["type"] == "skill"},
-        )
+        rows, retired = _catalog(ctx)
     except ValueError as exc:
         return CheckResult("FAIL", f"generate_index: {exc}")
 
@@ -499,34 +465,30 @@ def main(argv=None) -> int:
     ap.add_argument("--check", action="store_true",
                     help="verify generated files are up to date; exit 1 on drift")
     args = ap.parse_args(argv)
+    ctx = CheckContext(ROOT, skills_root=SKILLS)
+    if args.check:
+        result = run(ctx)
+        if result.status == "FAIL":
+            for line in result.lines or (result.detail,):
+                print(line, file=sys.stderr)
+            return 1
+        return 0
 
     try:
-        rows = collect()
-        retired = retired_names(ROOT / ".harness" / "retired_skills.toml",
-                                {r["name"] for r in rows if r["type"] == "skill"})
+        rows, retired = _catalog(ctx)
     except ValueError as e:
         print(f"generate_index: {e}", file=sys.stderr)
         return 1
 
-    status = 0
     for lang, filename in (("en", "index.md"), ("zh", "index.zh-CN.md")):
         content = render(rows, lang, retired)
-        target = ROOT / filename
-        if args.check:
-            if not target.is_file() or target.read_text(encoding="utf-8") != content:
-                print(f"generate_index: {filename} is stale; run "
-                      "uv run python .harness/generate_index.py", file=sys.stderr)
-                status = 1
-        else:
-            # Preserve the file's existing line-ending style: this repo stores the
-            # catalog with CRLF, and writing LF here would leave every local generate
-            # run looking like a whole-file edit (the --check comparison reads with
-            # universal newlines, so both styles pass it).
-            if target.exists() and b"\r\n" in target.read_bytes()[:2048]:
-                content = content.replace("\n", "\r\n")
-            target.write_bytes(content.encode("utf-8"))
-            print(f"wrote {filename} ({len(rows)} artifacts)")
-    return status
+        target = ctx.root / filename
+        # Preserve the existing checkout's line-ending style.
+        if target.exists() and b"\r\n" in target.read_bytes()[:2048]:
+            content = content.replace("\n", "\r\n")
+        target.write_bytes(content.encode("utf-8"))
+        print(f"wrote {filename} ({len(rows)} artifacts)")
+    return 0
 
 
 if __name__ == "__main__":

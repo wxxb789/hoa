@@ -7,7 +7,6 @@ OS temp directories and exercises every contract rule CI depends on.
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import shutil
@@ -19,18 +18,10 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-SCRIPT = HARNESS_DIR / "checks" / "check_contract_graph.py"
-for _p in (HARNESS_DIR / "lib", HARNESS_DIR / "checks", HARNESS_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-spec = importlib.util.spec_from_file_location("skill_metadata",
-                                              HARNESS_DIR / "lib" / "skill_metadata.py")
-sm = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sm)
-spec = importlib.util.spec_from_file_location("check_contract_graph", SCRIPT)
-cg = importlib.util.module_from_spec(spec)
-with patch.dict(sys.modules, {"skill_metadata": sm, "check_contract_graph": cg}):
-    spec.loader.exec_module(cg)
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+
+from checks import check_contract_graph as cg  # noqa: E402
 
 
 def make_temp_root() -> Path:

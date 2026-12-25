@@ -11,9 +11,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
-
-import yaml
+from typing import Literal
 
 from lib import skill_metadata, skill_paths
 from lib.proc import (
@@ -35,23 +33,14 @@ class CheckResult:
     setup_error: bool = False
 
 
-@dataclass(frozen=True)
-class ParsedFrontmatter:
-    """Cached raw text and YAML frontmatter payload for one SKILL.md file."""
-
-    raw_bytes: bytes
-    text: str
-    frontmatter_text: str | None
-    frontmatter_error: str | None
-    data: Any
-    yaml_error: str | None
-
-
 class CheckContext:
     """Per-run shared state and lazy caches passed to every in-process check."""
 
-    def __init__(self, root: Path, *, ci: bool | None = None) -> None:
+    def __init__(
+        self, root: Path, *, ci: bool | None = None, skills_root: Path | None = None
+    ) -> None:
         self.root = Path(os.path.realpath(root))
+        self.skills_root = self.root / "skills" if skills_root is None else skills_root
         if ci is None:
             self.ci = os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
         else:
@@ -59,7 +48,8 @@ class CheckContext:
         self._tracked_files: tuple[str, ...] | None = None
         self._working_tree_files: tuple[str, ...] | None = None
         self._skill_dirs: tuple[Path, ...] | None = None
-        self._parsed_frontmatter: dict[Path, ParsedFrontmatter] | None = None
+        self._parsed_frontmatter: dict[Path, skill_metadata.ParsedSkill] = {}
+        self._catalog_loaded = False
 
     def tracked_files(self) -> tuple[str, ...]:
         """Repo-relative POSIX paths from `git ls-files -z` (cached once per run)."""
@@ -108,48 +98,24 @@ class CheckContext:
     def skill_dirs(self) -> tuple[Path, ...]:
         """Curated package directories under `skills/` (cached)."""
         if self._skill_dirs is None:
-            skills_root = self.root / "skills"
-            if not skills_root.is_dir():
-                self._skill_dirs = ()
-            else:
-                self._skill_dirs = tuple(skill_paths.skill_dirs(skills_root))
+            self._skill_dirs = tuple(skill_paths.skill_dirs(self.skills_root))
         return self._skill_dirs
 
-    def parsed_frontmatter(self) -> dict[Path, ParsedFrontmatter]:
-        """Cached bytes, text, and safe-loaded YAML frontmatter per curated SKILL.md."""
-        if self._parsed_frontmatter is None:
-            cache: dict[Path, ParsedFrontmatter] = {}
-            for pkg in self.skill_dirs():
-                skill_md = pkg / "SKILL.md"
-                if not skill_md.is_file():
-                    continue
-                cache[skill_md] = self._parse_one_frontmatter(skill_md)
-            self._parsed_frontmatter = cache
+    def parsed_frontmatter(self) -> dict[Path, skill_metadata.ParsedSkill]:
+        """Load any unread curated manifests into the shared per-run cache."""
+        if not self._catalog_loaded:
+            for skill_md in skill_paths.skill_manifests(self.skill_dirs()):
+                self.get_frontmatter(skill_md)
+            self._catalog_loaded = True
         return self._parsed_frontmatter
 
-    def get_frontmatter(self, skill_md: Path) -> ParsedFrontmatter:
-        """Return cached ParsedFrontmatter for `skill_md`, parsing on demand if outside cache."""
-        cache = self.parsed_frontmatter()
+    def get_frontmatter(self, skill_md: Path) -> skill_metadata.ParsedSkill:
+        """Read and parse an individual manifest only on its first request."""
+        cache = self._parsed_frontmatter
         entry = cache.get(skill_md)
-        if entry is not None:
-            return entry
-        entry = self._parse_one_frontmatter(skill_md)
-        cache[skill_md] = entry
+        if entry is None:
+            entry = cache[skill_md] = skill_metadata.read_skill(skill_md)
         return entry
-
-    @staticmethod
-    def _parse_one_frontmatter(skill_md: Path) -> ParsedFrontmatter:
-        raw_bytes = skill_md.read_bytes()
-        text = raw_bytes.decode("utf-8", errors="replace")
-        try:
-            fm_text = skill_metadata.extract_frontmatter(text)
-        except ValueError as err:
-            return ParsedFrontmatter(raw_bytes, text, None, str(err), None, None)
-        try:
-            data = yaml.safe_load(fm_text)
-        except yaml.YAMLError as err:
-            return ParsedFrontmatter(raw_bytes, text, fm_text, None, None, str(err))
-        return ParsedFrontmatter(raw_bytes, text, fm_text, None, data, None)
 
 
 @dataclass(frozen=True)

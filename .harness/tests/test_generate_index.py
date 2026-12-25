@@ -8,7 +8,6 @@ from frontmatter, and --check drift detection.
 """
 from __future__ import annotations
 
-import importlib.util
 import io
 import shutil
 import sys
@@ -19,17 +18,11 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-SCRIPT = HARNESS_DIR / "generate_index.py"
-for _p in (HARNESS_DIR / "lib", HARNESS_DIR / "checks", HARNESS_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-spec = importlib.util.spec_from_file_location("skill_metadata", HARNESS_DIR / "lib" / "skill_metadata.py")
-sm = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sm)
-spec = importlib.util.spec_from_file_location("generate_index", SCRIPT)
-gi = importlib.util.module_from_spec(spec)
-with patch.dict(sys.modules, {"skill_metadata": sm}):
-    spec.loader.exec_module(gi)
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+
+import generate_index as gi  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
+from lib.result import CheckContext  # noqa: E402
 
 def make_temp_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="hoa-index-tests-"))
@@ -433,8 +426,6 @@ class LibraryCollectTests(unittest.TestCase):
             "---\nname: reviewer\ndescription: A reviewer role does things.\n---\n"
             "<!-- index: areas=software-development; targets=repo-only -->\n"
         )
-        from lib.result import CheckContext
-
         ctx = CheckContext(self.tmp)
         with patch.object(gi, "LIBRARY_FOLDERS", self.FOLDERS):
             rows = gi.collect(root=ctx.root, ctx=ctx)

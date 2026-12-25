@@ -20,15 +20,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import yaml
-
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parent
-if str(HARNESS_DIR / "lib") not in sys.path:
-    sys.path.insert(0, str(HARNESS_DIR / "lib"))
-import skill_metadata as sm
-import skill_paths
-from proc import NO_WINDOW
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+from lib import skill_metadata as sm, skill_paths
+from lib.proc import NO_WINDOW
 
 ROOT = HARNESS_DIR.parent
 
@@ -76,21 +73,15 @@ def _base_manifests(base: str) -> dict[str, tuple[str, str]]:
 def _base_revision(base: str, manifest_object: str) -> int:
     """A skill's revision at base; a base that predates metadata.revision is 0."""
     text = _git("cat-file", "blob", manifest_object)
-    # Not catalog_metadata: it rejects the retired `version` key a base may still carry.
-    frontmatter, _ = sm._frontmatter(text, Path(f"{base[:12]}:SKILL.md"))
-    metadata = (yaml.safe_load(frontmatter) or {}).get("metadata") or {}
-    return int(metadata.get("revision", 0))
+    return sm.historical_revision(text, Path(f"{base[:12]}:SKILL.md"))
 
 
 def _current_packages() -> dict[str, str]:
     """Worktree packages: leaf skill name → staged-path prefix."""
     packages: dict[str, str] = {}
     skills = ROOT / "skills"
-    if not skills.is_dir():
-        return packages
-    for path in skill_paths.skill_dirs(skills):
-        if not (path / "SKILL.md").is_file():
-            continue
+    for skill_md in skill_paths.skill_manifests(skill_paths.skill_dirs(skills)):
+        path = skill_md.parent
         prefix = path.relative_to(ROOT).as_posix()
         previous = packages.setdefault(path.name, prefix)
         if previous != prefix:
@@ -155,8 +146,7 @@ def check_revisions() -> list[str]:
     checked = []
     for name, prefix in sorted(current_packages.items()):
         skill_md = ROOT / prefix / "SKILL.md"
-        current = int(sm.catalog_metadata(skill_md.read_text(encoding="utf-8"),
-                                          skill_md)["revision"])
+        current = int(sm.read_skill(skill_md).require_catalog()["revision"])
         if name not in base_packages:
             checked.append(name)
             if current != 1:

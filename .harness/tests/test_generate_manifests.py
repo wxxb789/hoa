@@ -9,15 +9,23 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from collections import Counter
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 HARNESS_DIR = Path(os.path.realpath(__file__)).parents[1]
 REPO_ROOT = HARNESS_DIR.parent
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
+import generate_index  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 import generate_manifests  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
+from checks import (  # noqa: E402
+    check_contract_graph,
+    check_frontmatter,
+    check_skill_hygiene,
+)
 from lib.result import CheckContext  # noqa: E402
 
 RAW_SKILL_URL_RE = re.compile(
@@ -73,6 +81,69 @@ def _write_minimal_repo(tmp: Path, *, version: str = "0.2.3") -> None:
 
 
 class GenerateManifestsTests(unittest.TestCase):
+    def test_catalog_checks_read_each_skill_once_per_context(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            _write_minimal_repo(root)
+            manifests = (
+                root / "skills/engineering/alpha-tool/SKILL.md",
+                root / "skills/productivity/hidden-tool/SKILL.md",
+            )
+            for manifest in manifests:
+                manifest.with_name("skill-dependencies.toml").write_text(
+                    "dependencies = []\n", encoding="utf-8"
+                )
+            policy = manifests[1].parent / "agents/openai.yaml"
+            policy.parent.mkdir()
+            policy.write_text(
+                "policy:\n  allow_implicit_invocation: false\n", encoding="utf-8"
+            )
+            for folder in generate_index.LIBRARY_FOLDERS:
+                (root / folder).mkdir()
+                (root / folder / f"example-{folder}.md").write_text(
+                    "<!-- index: areas=software-development; targets=repo-only; "
+                    'summary="Example artifact" -->\n',
+                    encoding="utf-8",
+                )
+            rows = generate_index.collect(root)
+            for lang, filename in (("en", "index.md"), ("zh", "index.zh-CN.md")):
+                (root / filename).write_text(
+                    generate_index.render(rows, lang, []), encoding="utf-8"
+                )
+            self.assertEqual(generate_manifests.main(["--root", str(root)]), 0)
+
+            ctx = CheckContext(root)
+            reads: Counter[Path] = Counter()
+            open_path = Path.open
+
+            def count_skill_reads(path, *args, **kwargs):
+                if path.name == "SKILL.md":
+                    reads[path] += 1
+                return open_path(path, *args, **kwargs)
+
+            with patch.object(Path, "open", count_skill_reads):
+                first = ctx.get_frontmatter(manifests[0])
+                parsed = ctx.parsed_frontmatter()
+                self.assertEqual(set(parsed), set(manifests))
+                self.assertIs(parsed[manifests[0]], first)
+
+                for module in (
+                    check_frontmatter,
+                    check_contract_graph,
+                    check_skill_hygiene,
+                    generate_index,
+                    generate_manifests,
+                ):
+                    with self.subTest(module=module.__name__):
+                        result = module.run(ctx)
+                        self.assertEqual(
+                            result.status, "PASS", (result.detail, result.lines)
+                        )
+
+                for manifest in manifests:
+                    self.assertIs(parsed[manifest], ctx.get_frontmatter(manifest))
+                self.assertEqual(reads, Counter(manifests))
+
     def test_determinism_lf_generation_crlf_checkout_parity_and_drift(self) -> None:
         with tempfile.TemporaryDirectory(prefix="hoa-manifests-") as tmp_str:
             tmp = Path(tmp_str)

@@ -23,20 +23,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from yaml.nodes import ScalarNode
 
 # A read-only check must not create an import cache beside the parser.
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-import skill_metadata as sm
-import skill_paths
-from lib.result import CheckContext, CheckResult, ParsedFrontmatter
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+from lib import skill_metadata as sm, skill_paths
+from lib.result import CheckContext, CheckResult
 
 ROOT = HARNESS_DIR.parent
-KINDS = ("controller", "stage", "mechanism", "entry")
 REGISTRY = Path(".harness") / "contract_graph_registry.yaml"
 TRIGGER_CASES = Path("evals") / "trigger-cases.json"
 MAX_CONTROLLER_LINES = 120
@@ -65,58 +61,20 @@ def _artifacts(value: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
 
 
-def _contract_fields(
-    text: str, source: Path, *, parsed: ParsedFrontmatter | None = None
-) -> tuple[dict[str, str], bool]:
-    """Read the optional contract scalars and the hidden flag."""
-    frontmatter, _ = sm._frontmatter(text, source)
-    try:
-        root = yaml.compose(frontmatter, Loader=yaml.SafeLoader)
-    except yaml.YAMLError as error:
-        raise ValueError(f"invalid YAML frontmatter in {source}: {error}") from error
-    fields = sm._mapping(root, "frontmatter", source)
-    _, metadata = sm._value(root, fields, "metadata", "frontmatter", source)
-    metadata_fields = sm._mapping(metadata, "metadata", source)
-    values = {}
-    for key in ("kind", "consumes", "produces"):
-        if key not in metadata_fields:
-            continue
-        _, value = sm._value(metadata, metadata_fields, key, "metadata", source)
-        if not isinstance(value, ScalarNode) or value.tag != sm.STRING:
-            raise ValueError(f"metadata.{key} must be a YAML string in {source}")
-        values[key] = value.value
-    loaded = parsed.data if (parsed is not None and parsed.yaml_error is None) else yaml.safe_load(frontmatter)
-    hidden = isinstance(loaded, dict) and loaded.get("disable-model-invocation") is True
-    return values, hidden
-
-
-def _load_skills(
-    root: Path,
-    *,
-    packages: tuple[Path, ...] | None = None,
-    parsed_cache: dict[Path, ParsedFrontmatter] | None = None,
-) -> tuple[Skill, ...]:
-    skills_dir = root / "skills"
-    if not skills_dir.is_dir():
-        return ()
-    entries = skill_paths.skill_dirs(skills_dir) if packages is None else packages
+def _load_skills(ctx: CheckContext) -> tuple[Skill, ...]:
     skills = []
-    for entry in entries:
-        skill_md = entry / "SKILL.md"
-        if not skill_md.is_file():
-            continue
-        parsed = parsed_cache.get(skill_md) if parsed_cache is not None else None
-        text = parsed.text if parsed is not None else skill_md.read_text(encoding="utf-8")
-        sm.catalog_metadata(text, skill_md)  # required catalog fields and validation
-        contract, hidden = _contract_fields(text, skill_md, parsed=parsed)
+    for skill_md in skill_paths.skill_manifests(ctx.skill_dirs()):
+        parsed = ctx.get_frontmatter(skill_md)
+        parsed.require_catalog()
+        contract = parsed.require_contract()
         kind = contract["kind"].strip() if "kind" in contract else None
         skills.append(Skill(
-            name=entry.name,
-            path=skill_md.relative_to(root).as_posix(),
+            name=skill_md.parent.name,
+            path=skill_md.relative_to(ctx.root).as_posix(),
             kind=kind,
             consumes=_artifacts(contract.get("consumes", "")),
             produces=_artifacts(contract.get("produces", "")),
-            hidden=hidden,
+            hidden=parsed.hidden,
         ))
     return tuple(skills)
 
@@ -171,14 +129,11 @@ def _trigger_cases(root: Path) -> tuple[tuple[str, tuple[str, ...]], ...]:
     return tuple(parsed)
 
 
-def analyze(
-    root: Path | None = None,
-    *,
-    packages: tuple[Path, ...] | None = None,
-    parsed_cache: dict[Path, ParsedFrontmatter] | None = None,
-) -> Result:
-    root = ROOT if root is None else Path(root)
-    skills = _load_skills(root, packages=packages, parsed_cache=parsed_cache)
+def analyze(root: Path | None = None, *, ctx: CheckContext | None = None) -> Result:
+    if ctx is None:
+        ctx = CheckContext(ROOT if root is None else root)
+    root = ctx.root
+    skills = _load_skills(ctx)
     external, shared, terminal = _registry(root)
     cases = _trigger_cases(root)
     by_name = {skill.name: skill for skill in skills}
@@ -192,7 +147,8 @@ def analyze(
         candidates = visible_mechanisms - {skill.name} - referenced
         if not candidates:
             continue
-        for document in (skill_md, *(skill_md.parent / "references").rglob("*.md")):
+        referenced.update(candidates.intersection(SKILL_NAME.findall(ctx.get_frontmatter(skill_md).text)))
+        for document in (skill_md.parent / "references").rglob("*.md"):
             referenced.update(candidates.intersection(
                 SKILL_NAME.findall(document.read_text(encoding="utf-8"))))
 
@@ -204,9 +160,9 @@ def analyze(
     for skill in skills:
         if skill.kind is None:
             violations.append(f"{skill.path}: R7: skill does not declare kind")
-        if skill.kind is not None and skill.kind not in KINDS:
+        if skill.kind is not None and skill.kind not in sm.KINDS:
             violations.append(f"{skill.path}: R1: invalid kind {skill.kind!r}; "
-                              f"expected one of {', '.join(KINDS)}")
+                              f"expected one of {', '.join(sm.KINDS)}")
         if skill.kind is None and (skill.consumes or skill.produces):
             violations.append(f"{skill.path}: R2: consumes/produces declared without kind")
 
@@ -238,8 +194,7 @@ def analyze(
                 if artifact != "chain-plan":
                     violations.append(f"{skill.path}: R5: controller produces {artifact!r} "
                                       f"in addition to 'chain-plan'")
-            line_count = len((root / skill.path).read_text(
-                encoding="utf-8").splitlines())
+            line_count = len(ctx.get_frontmatter(root / skill.path).text.splitlines())
             if line_count > MAX_CONTROLLER_LINES:
                 violations.append(f"{skill.path}: R8: controller SKILL.md is "
                                   f"{line_count} lines; cap is {MAX_CONTROLLER_LINES}")
@@ -268,11 +223,7 @@ def _shown(values: tuple[str, ...]) -> str:
 
 def run(ctx: CheckContext) -> CheckResult:
     try:
-        result = analyze(
-            ctx.root,
-            packages=ctx.skill_dirs(),
-            parsed_cache=ctx.parsed_frontmatter(),
-        )
+        result = analyze(ctx=ctx)
     except ValueError as error:
         return CheckResult("FAIL", f"check_contract_graph: {error}")
     if result.violations:
