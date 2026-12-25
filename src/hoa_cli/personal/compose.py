@@ -11,6 +11,7 @@ from typing import Any, Callable, Sequence
 
 import yaml
 
+from ..skill_rules import composition_lines
 from .compose_render import (
     CONDITION_RE,
     _block_map,
@@ -45,7 +46,6 @@ from .mutation import (
     plan_snapshot_rollback,
     run_personal_write,
 )
-from .rules import composition_lines
 from .skillfile import (
     DEFAULT_CAPABILITIES,
     MANIFEST_NAME,

@@ -5,27 +5,27 @@ from importlib import import_module
 HOSTS = ("claude", "omp", "pi", "codex", "opencode")
 
 _EXPORTS = {
-    "DEFAULT_CAPABILITIES": "skillfile",
-    "HIDDEN_KEY": "graph",
-    "MANIFEST_NAME": "skillfile",
-    "MANIFEST_SCHEMA": "skillfile",
-    "PROPOSAL_SCHEMA_VERSION": "proposal",
-    "PersonalError": "skillfile",
-    "apply_proposal": "proposal",
-    "check_skills_root": "graph",
-    "discover_skills": "compose",
-    "host_model_visible": "graph",
-    "host_visible_names": "graph",
-    "init_skill": "compose",
-    "inspect_root": "graph",
-    "load_proposal": "proposal",
-    "plan_proposal": "proposal",
-    "rollback_skill": "compose",
-    "route_skills": "compose",
-    "update_skill": "compose",
-    "validate_proposal_record": "proposal",
-    "validate_proposal_triggers": "proposal",
-    "visible_footprint": "graph",
+    "DEFAULT_CAPABILITIES": ".skillfile",
+    "HIDDEN_KEY": ".graph",
+    "MANIFEST_NAME": ".skillfile",
+    "MANIFEST_SCHEMA": ".skillfile",
+    "PROPOSAL_SCHEMA_VERSION": "..proposal_record",
+    "PersonalError": "..skill_rules",
+    "apply_proposal": ".proposal",
+    "check_skills_root": ".graph",
+    "discover_skills": ".compose",
+    "host_model_visible": ".graph",
+    "host_visible_names": ".graph",
+    "init_skill": ".compose",
+    "inspect_root": ".graph",
+    "load_proposal": "..proposal_record",
+    "plan_proposal": ".proposal",
+    "rollback_skill": ".compose",
+    "route_skills": ".compose",
+    "update_skill": ".compose",
+    "validate_proposal_record": "..proposal_record",
+    "validate_proposal_triggers": ".proposal",
+    "visible_footprint": ".graph",
 }
 __all__ = sorted(["HOSTS", *_EXPORTS])
 
@@ -34,7 +34,7 @@ def __getattr__(name: str):
     module = _EXPORTS.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(import_module(f".{module}", __name__), name)
+    value = getattr(import_module(module, __name__), name)
     globals()[name] = value
     return value
 

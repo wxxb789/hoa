@@ -17,7 +17,13 @@ from typing import Any
 import yaml
 
 from ..io import advisory_file_lock, atomic_write_bytes
-from .markdown import Marker, section_span, structure
+from ..markdown import Marker, section_span, structure
+from ..markdown import normalize_newlines as normalize_newlines
+from ..skill_rules import MUST_HOLD_HEADING
+from ..skill_rules import AUXILIARY_DIR_NAMES as AUXILIARY_DIR_NAMES
+from ..skill_rules import SLUG_RE as SLUG_RE
+from ..skill_rules import PersonalError as PersonalError
+from ..skill_rules import validate_slug as validate_slug
 
 DEFAULT_CAPABILITIES = (
     "core-design",
@@ -31,18 +37,8 @@ MANIFEST_NAME = ".hoa-skill-manifest.json"
 SNAPSHOT_DIR = ".hoa-snapshots"
 MANIFEST_SCHEMA = "hoa.personal-skill.v1"
 TRACKED_FILES = ("SKILL.md", "agents/openai.yaml")
-AUXILIARY_DIR_NAMES = frozenset({"scripts", "assets", "references", "tests", "agents"})
-SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
-MUST_HOLD_HEADING = "must-hold rules"
 ABSORBED_GATE_HEADINGS = frozenset({MUST_HOLD_HEADING, "verification gate"})
-PROTECTED_HEADING_RE = re.compile(
-    r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
-    r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
-    r"oracles?|approvals?|sign[- ]offs?|permission|authorization|preflight|constraints?|"
-    r"stop|never|destructive)\b",
-    re.IGNORECASE,
-)
 BLOCK_MARKER_RE = re.compile(r"<!--\s*hoa:block:(?:begin|end)\b")
 BLOCK_RE = re.compile(
     r"<!--\s*hoa:block:begin\s+(?P<id>[a-z0-9-]+)\s+owner=(?P<owner>user|managed)\s+"
@@ -54,10 +50,6 @@ BLOCK_RE = re.compile(
 BLOCK_OWNERS = {"capabilities": "managed", "triggers": "user", "preferences": "user"}
 
 
-class PersonalError(ValueError):
-    """Fail-closed error for personal skill authoring and validation."""
-
-
 @dataclass(frozen=True)
 class Block:
     id: str
@@ -66,18 +58,6 @@ class Block:
     body: str
     start: int
     end: int
-
-
-def validate_slug(name: str, *, label: str = "skill name") -> str:
-    if not isinstance(name, str) or not SLUG_RE.fullmatch(name):
-        raise PersonalError(
-            f"invalid {label} {name!r}: expected kebab-case lowercase slug ([a-z0-9-])"
-        )
-    if name in AUXILIARY_DIR_NAMES:
-        raise PersonalError(
-            f"invalid {label} {name!r}: reserved skill subdirectory name"
-        )
-    return name
 
 
 def protected_path(root: Path, relative: str) -> Path:
@@ -114,10 +94,6 @@ def entry_path(dest: Path, name: str) -> Path:
     for relative in (*TRACKED_FILES, MANIFEST_NAME, SNAPSHOT_DIR):
         protected_path(dest, f"{name}/{relative}")
     return skill_dir
-
-
-def normalize_newlines(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def detect_newline(text: str) -> str:

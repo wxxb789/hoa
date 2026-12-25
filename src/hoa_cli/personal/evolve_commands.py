@@ -5,14 +5,14 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from ..proposal_record import load_proposal
+from ..skill_rules import PREFERENCE_HELP, TRIGGER_HELP
 from .commands import _emit, _proposal_input, _source_path
-from .rules import PREFERENCE_HELP, TRIGGER_HELP
 
 
 def _plan(args: argparse.Namespace) -> int:
     from ..mirror.recurrence import read_recurrence_profile
     from .evolve import Composition, evolve_proposal
-    from .proposal import load_proposal
     from .skillfile import PersonalError, validate_slug
 
     applying = args.evolution_command == "apply"
@@ -84,7 +84,6 @@ def _plan(args: argparse.Namespace) -> int:
 
 def _load_adoption(args: argparse.Namespace, root: Path):
     from .evolve import adoption_receipt, target_name
-    from .proposal import load_proposal
     from .skillfile import PersonalError, entry_path, load_manifest, validate_slug
 
     record = load_proposal(args.file, proposal_id=args.proposal_id)

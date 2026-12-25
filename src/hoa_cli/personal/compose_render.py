@@ -9,8 +9,8 @@ from typing import Sequence
 
 import yaml
 
+from ..skill_rules import EMPTY_PREFERENCES
 from .graph import HTML_COMMENT_RE, VISIBLE_DESCRIPTION_MAX
-from .rules import EMPTY_PREFERENCES
 from .skillfile import (
     PersonalError,
     read_text_file,

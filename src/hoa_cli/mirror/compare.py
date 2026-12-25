@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 
+from ..proposal_record import build_proposal_record, comparison_evidence_ref
 from .analyze import CohortInputs, build_analysis
 from .compare_profiles import _build_profiles
 from .models import TOKEN_SCHEMA
-from .proposals import comparison_evidence_ref, validate_proposal
 from .rates import RateTable
 
 REQUIRED_METADATA = ("task_scope", "baseline", "model_profile", "quality_bar")
@@ -545,16 +545,15 @@ def _build_proposals(
         )
         if origin == "synthetic":
             proposed_markdown += " Labeled synthetic scenario; illustrative only, not personal measured evidence."
-        proposal = {
-            "schema_version": "hoa.proposal.v1",
-            "proposal_id": pid,
-            "title": f"Consider {candidate_label} over {baseline_label} for {task_scope}",
-            "rationale": rationale,
-            "target_skill": None,
-            "target_section": "Preferences",
-            "proposed_markdown": proposed_markdown,
-            "pending_suggestions": [proposed_markdown],
-            "positive_examples": [
+        proposal = build_proposal_record(
+            proposal_id=pid,
+            title=f"Consider {candidate_label} over {baseline_label} for {task_scope}",
+            rationale=rationale,
+            target_skill=None,
+            target_section="Preferences",
+            proposed_markdown=proposed_markdown,
+            pending=True,
+            positive_examples=[
                 {
                     "prompt": "Review a scoped change using the candidate configuration",
                     "expected_match": True,
@@ -564,14 +563,14 @@ def _build_proposals(
                     "expected_match": True,
                 },
             ],
-            "hard_negatives": [
+            hard_negatives=[
                 {
                     # No 3+ character terms for the Personal trigger matcher.
                     "prompt": "7 + 12 = ?",
                     "expected_match": False,
                 },
             ],
-            "evidence_refs": [
+            evidence_refs=[
                 {
                     "source": "mirror",
                     "ref": comparison_evidence_ref(baseline_id, candidate_name),
@@ -583,10 +582,8 @@ def _build_proposals(
                     "summary": f"Baseline verified outcomes: {baseline_metrics.get('verified_outcomes')}",
                 },
             ],
-            "data_origin": origin,
-            "weakens_gate": False,
-        }
-        validate_proposal(proposal, expected_origin=origin)
+            data_origin=origin,
+        )
         proposals.append(proposal)
     return proposals
 

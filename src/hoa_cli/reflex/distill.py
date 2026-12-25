@@ -30,11 +30,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from ..io import canonical_json_bytes, unique_json_object
-from ..personal.proposal import (
-    DATA_ORIGINS,
-    PROPOSAL_SCHEMA_VERSION,
-    validate_proposal_record,
-)
+from ..proposal_record import DATA_ORIGINS, build_proposal_record
 
 _KINDS = {"test", "type", "lint", "gate"}
 _INCIDENT_FIELDS = ("incident_id", "origin_fingerprint", "source", "ref", "summary")
@@ -239,23 +235,23 @@ def _retirement(
         }
     )
     proposed_markdown = f"Verify this behavior with the mechanical check recorded as `{evidence_digest}`."
-    proposal_fields = {
-        "schema_version": PROPOSAL_SCHEMA_VERSION,
-        "title": "Replace redundant prose with a mechanical check",
-        "rationale": "A repeated incident has a reproducible check; review the exact prose separately.",
-        "target_skill": item["target_skill"],
-        "target_section": item["target_section"],
-        "proposed_markdown": proposed_markdown,
-        "pending_suggestions": [proposed_markdown],
-        "positive_examples": item["positive_examples"],
-        "hard_negatives": item["hard_negatives"],
-        "evidence_refs": evidence_refs,
-        "data_origin": data_origin,
-        "weakens_gate": False,
-    }
-    identity = _json_bytes([target_text, proposal_fields], "retire_prose")
-    proposal = validate_proposal_record(
-        {**proposal_fields, "proposal_id": f"distill-{sha256(identity).hexdigest()}"},
+
+    def proposal_id(fields: dict[str, Any]) -> str:
+        identity = _json_bytes([target_text, fields], "retire_prose")
+        return f"distill-{sha256(identity).hexdigest()}"
+
+    proposal = build_proposal_record(
+        proposal_id=proposal_id,
+        title="Replace redundant prose with a mechanical check",
+        rationale="A repeated incident has a reproducible check; review the exact prose separately.",
+        target_skill=item["target_skill"],
+        target_section=item["target_section"],
+        proposed_markdown=proposed_markdown,
+        pending=True,
+        positive_examples=item["positive_examples"],
+        hard_negatives=item["hard_negatives"],
+        evidence_refs=evidence_refs,
+        data_origin=data_origin,
         source="retire_prose",
     )
     return {"action": "retire", "target_text": target_text, "proposal": proposal}

@@ -8,6 +8,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..proposal_record import (
+    is_pending_proposal,
+    record_digest,
+    validate_proposal_record,
+)
+from ..skill_rules import (
+    EMPTY_PREFERENCES,
+    PROTECTED_HEADING_RE,
+    composition_lines,
+    is_must_hold,
+)
 from .compose import (
     _closure_names,
     _disjoint_target,
@@ -28,18 +39,10 @@ from .compose_render import (
 from .evolve_markdown import _eligible_removal, _replace_block_body, edit_markdown
 from .evolve_replay import paired_replay
 from .graph import inspect_root
-from .proposal import (
-    _is_must_hold,
-    _structure,
-    is_pending_proposal,
-    record_digest,
-    validate_proposal_record,
-)
-from .rules import EMPTY_PREFERENCES, composition_lines
+from .proposal import _structure
 from .skill_tree import _SkillsTree
 from .mutation import PersonalWrite, plan_skill_change, run_personal_write
 from .skillfile import (
-    PROTECTED_HEADING_RE,
     PersonalError,
     _tracked_bytes,
     adapt_newlines,
@@ -227,7 +230,7 @@ def _validate_retirement(
         if (
             marker.kind == "heading"
             and PROTECTED_HEADING_RE.search(marker.title)
-            and not _is_must_hold(marker.title)
+            and not is_must_hold(marker.title)
         ):
             raise PersonalError(
                 f"{path}: retirement cannot deactivate protected gate sections"

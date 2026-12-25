@@ -171,7 +171,8 @@ def _run_rollback(args: argparse.Namespace) -> int:
 
 
 def _run_propose(args: argparse.Namespace) -> int:
-    from .proposal import load_proposal, plan_proposal
+    from ..proposal_record import load_proposal
+    from .proposal import plan_proposal
 
     record = load_proposal(args.file, proposal_id=args.proposal_id)
     plan = plan_proposal(
@@ -197,7 +198,8 @@ def _run_propose(args: argparse.Namespace) -> int:
 
 
 def _run_validate(args: argparse.Namespace) -> int:
-    from .proposal import is_pending_proposal, load_proposal, plan_proposal
+    from ..proposal_record import is_pending_proposal, load_proposal
+    from .proposal import plan_proposal
 
     record = load_proposal(args.file, proposal_id=args.proposal_id)
     payload = {
@@ -222,7 +224,8 @@ def _run_validate(args: argparse.Namespace) -> int:
 
 
 def _run_apply(args: argparse.Namespace) -> int:
-    from .proposal import apply_proposal, load_proposal, plan_proposal
+    from ..proposal_record import load_proposal
+    from .proposal import apply_proposal, plan_proposal
     from .skillfile import PersonalError
 
     record = load_proposal(args.file, proposal_id=args.proposal_id)
@@ -320,7 +323,7 @@ def _proposal_input(parser: argparse.ArgumentParser) -> None:
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     from . import evolve_commands, learn_commands
-    from .rules import PREFERENCE_HELP, TRIGGER_HELP
+    from ..skill_rules import PREFERENCE_HELP, TRIGGER_HELP
 
     personal = subparsers.add_parser(
         "personal",

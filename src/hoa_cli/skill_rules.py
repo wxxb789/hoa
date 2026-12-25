@@ -3,7 +3,16 @@
 import re
 from collections.abc import Iterable
 
-from .skillfile import PersonalError
+AUXILIARY_DIR_NAMES = frozenset({"scripts", "assets", "references", "tests", "agents"})
+SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+MUST_HOLD_HEADING = "must-hold rules"
+PROTECTED_HEADING_RE = re.compile(
+    r"\b(?:must|mandatory|required|rules?|safety|security|guard\w*|gates?|checks?|"
+    r"verification|validation|ci|continuous integration|tests?|lint\w*|reviews?|"
+    r"oracles?|approvals?|sign[- ]offs?|permission|authorization|preflight|constraints?|"
+    r"stop|never|destructive)\b",
+    re.IGNORECASE,
+)
 
 PREFERENCE_HELP = (
     'bounded preference (e.g. "Respond in Chinese", "Prefer concise diffs", '
@@ -47,6 +56,28 @@ _ROUTING = re.compile(
     r"|review (?:a )?pull requests?|debug pytest failures"
     r"|the user asks for the [a-z0-9]+(?:-[a-z0-9]+)* workflow"
 )
+
+
+class PersonalError(ValueError):
+    """Fail-closed error for personal skill authoring and validation."""
+
+
+def validate_slug(name: str, *, label: str = "skill name") -> str:
+    if not isinstance(name, str) or not SLUG_RE.fullmatch(name):
+        raise PersonalError(
+            f"invalid {label} {name!r}: expected kebab-case lowercase slug ([a-z0-9-])"
+        )
+    if name in AUXILIARY_DIR_NAMES:
+        raise PersonalError(
+            f"invalid {label} {name!r}: reserved skill subdirectory name"
+        )
+    return name
+
+
+def is_must_hold(heading: str) -> bool:
+    return (
+        " ".join(heading.rstrip().rstrip("#").casefold().split()) == MUST_HOLD_HEADING
+    )
 
 
 def _directive(line: str) -> str:

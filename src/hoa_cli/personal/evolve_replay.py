@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..proposal_record import validate_examples
 from . import HOSTS
 from .compose_render import CONDITION_RE
 from .graph import (
@@ -144,8 +145,6 @@ def routing_check_findings(
     tree: _SkillsTree, record: SkillRecord, manifest: dict[str, Any]
 ) -> list[str]:
     """Enforce promoted replay cases during normal personal composition checks."""
-    from .proposal import _validate_examples
-
     path = tree.payload(record.dir / MANIFEST_NAME)
     active = manifest.get("active_proposals", [])
     receipts = manifest.get("proposal_adoptions", [])
@@ -175,7 +174,7 @@ def routing_check_findings(
                 ("positive_examples", True),
                 ("hard_negatives", False),
             ):
-                for case in _validate_examples(
+                for case in validate_examples(
                     check.get(key), where=f"{label}.{key}", expected=expected
                 ):
                     matches = prompt_matches_terms(case["prompt"], terms)

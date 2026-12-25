@@ -3,7 +3,7 @@
 import json
 
 from hoa_cli.cli import main
-from hoa_cli.personal.proposal import is_pending_proposal, validate_proposal_record
+from hoa_cli.proposal_record import is_pending_proposal, validate_proposal_record
 from hoa_cli.reflex.distill import distill
 
 
