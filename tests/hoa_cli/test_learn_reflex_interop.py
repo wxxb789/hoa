@@ -95,6 +95,21 @@ def _retrieval_error(capsys, source, query, diagnostic, **scope):
     assert diagnostic in err, err
 
 
+def test_reflex_rejects_ambiguous_hidden_metadata_without_echoing_it(tmp_path):
+    skill = tmp_path / "release"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text(
+        "---\nname: release\ndescription: Private release procedure\n"
+        "disable-model-invocation: true\n"
+        "disable-model-invocation: false # private invocation policy\n---\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError) as error:
+        retrieve(query="release procedure", skills_dir=tmp_path)
+    assert str(error.value) == "skills_dir: cannot read metadata for skill 'release'"
+
+
 def _append_event(journal, event):
     with journal.open("ab") as stream:
         stream.write(json.dumps(event).encode() + b"\n")

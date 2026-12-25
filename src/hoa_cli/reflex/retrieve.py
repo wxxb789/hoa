@@ -71,16 +71,14 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-import yaml
-
-from ..personal.graph import (
+from ..personal.learn import Context, Preference, effective_preferences
+from ..personal.routing import (
     ENTRY_DESCRIPTION_RE,
     HIDDEN_KEY,
     HTML_COMMENT_RE,
     STOP_WORDS,
     host_skill_dirs,
 )
-from ..personal.learn import Context, Preference, effective_preferences
 from ..personal.skillfile import (
     read_openai_policy,
     read_text_file,
@@ -563,18 +561,6 @@ def _skill_directories(root: Path | None) -> list[Path]:
         raise ValueError(f"skills_dir: {error}") from error
 
 
-def _duplicate_hidden_flag(raw: str) -> bool:
-    loader = yaml.SafeLoader(raw)
-    try:
-        node = loader.get_single_node()
-        if not isinstance(node, yaml.MappingNode):
-            return False
-        loader.flatten_mapping(node)
-        return sum(key.value == HIDDEN_KEY for key, _ in node.value) > 1
-    finally:
-        loader.dispose()
-
-
 def _skill_text(
     description: str, body: str
 ) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
@@ -613,17 +599,13 @@ def _skill_candidates(
         identifier = directory.name
         skill_md = directory / "SKILL.md"
         try:
-            frontmatter, raw, body = split_frontmatter(
-                read_text_file(skill_md), skill_md
-            )
+            frontmatter, _, body = split_frontmatter(read_text_file(skill_md), skill_md)
         except (OSError, ValueError):
             # A YAML error can quote text from a hidden package.
             raise ValueError(
                 f"skills_dir: cannot read metadata for skill {identifier!r}"
             ) from None
-        is_hidden = frontmatter.get(HIDDEN_KEY, False) is not False or (
-            HIDDEN_KEY in frontmatter and _duplicate_hidden_flag(raw)
-        )
+        is_hidden = frontmatter.get(HIDDEN_KEY, False) is not False
         if not is_hidden:
             metadata = frontmatter.get("metadata", {})
             if not isinstance(metadata, dict):

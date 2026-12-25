@@ -1,4 +1,4 @@
-"""Graph, closure, visibility, and host-discovery checks for personal skill roots."""
+"""Check skill metadata, dependency closure, and cycles in Personal roots."""
 
 from __future__ import annotations
 
@@ -10,7 +10,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import HOSTS
+from .routing import (
+    HIDDEN_DESCRIPTION_MAX,
+    HIDDEN_KEY,
+    VISIBLE_DESCRIPTION_MAX,
+    SkillRecord,
+    read_skill,
+    routing_check_findings,
+    visibility_findings,
+)
 from .skill_tree import _absolute, _SkillsTree
 from .skillfile import (
     AUXILIARY_DIR_NAMES,
@@ -19,12 +27,7 @@ from .skillfile import (
     SNAPSHOT_DIR,
     PersonalError,
     is_snapshot_path,
-    normalize_newlines,
     parse_manifest,
-    read_openai_policy,
-    read_text_file,
-    section_body,
-    split_frontmatter,
 )
 
 AREAS = frozenset({"software-development", "work-management", "self-management"})
@@ -41,49 +44,10 @@ TARGETS = frozenset(
     }
 )
 KINDS = frozenset({"controller", "stage", "mechanism", "entry"})
-HIDDEN_KEY = "disable-model-invocation"
-VISIBLE_DESCRIPTION_MAX = 350
-HIDDEN_DESCRIPTION_MAX = 1024
 REFERENCE_RE = re.compile(
     rf"(?<![\w./-])((?:\.\./)+)([A-Za-z0-9][A-Za-z0-9._-]*|(?i:{re.escape(SNAPSHOT_DIR)}))/"
     r"([^\s)\]`'\"#]*)"
 )
-HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-ENTRY_DESCRIPTION_RE = re.compile(
-    r"^User-owned personal (?:entry )?skill [a-z0-9-]+: (.*?)"
-    r"(?:\. (?:Conditionally loads|Loads) .*)?$",
-    re.DOTALL,
-)
-STOP_WORDS = frozenset(
-    """
-    the and for not use when with this that from into your you are any all its it's one two
-    via per but than then them they their what which who how why can only also more most must
-    should would will out off own same each other such skill skills agent agents user users
-    asked request requests work task tasks a an to of in on or is be as at by it if do does
-    asks conditionally entry load loads personal reference user-owned workflow workflows
-    please help need needs want wants using trigger triggers example examples
-    """.split()
-)
-
-
-@dataclass(frozen=True)
-class SkillRecord:
-    name: str
-    dir: Path
-    skill_md: Path
-    rel_dir: str
-    frontmatter: dict[str, Any]
-    raw: str
-    description: str
-    hidden: bool
-    codex_allow_implicit: bool | None
-    codex_policy_error: str | None
-
-
-def _is_hidden(frontmatter: dict[str, Any]) -> bool:
-    return frontmatter.get(HIDDEN_KEY) is True
-
-
 CATALOG_CATEGORIES = frozenset(
     {"engineering", "gdd", "productivity", "research-writing", "skill-authoring"}
 )
@@ -141,39 +105,6 @@ def discover_skill_dirs(root: Path) -> list[Path]:
     return _SkillsTree(root).discover()
 
 
-def _read_skill(skill_dir: Path, tree: _SkillsTree) -> SkillRecord:
-    skill_md = skill_dir / "SKILL.md"
-    raw = tree.read_text(skill_md)
-    frontmatter, _, _ = split_frontmatter(raw, skill_md)
-    description = frontmatter.get("description")
-    description = description if isinstance(description, str) else ""
-    sidecar = skill_dir / "agents" / "openai.yaml"
-    payload = tree.data(sidecar)
-    try:
-        if payload is None:
-            policy, policy_error = None, None
-        elif isinstance(payload, bytes):
-            policy, policy_error = read_openai_policy(sidecar, contents=payload)
-        else:
-            policy, policy_error = read_openai_policy(payload)
-            if policy_error is not None and payload != sidecar:
-                policy_error = policy_error.replace(str(payload), str(sidecar))
-    except UnicodeError as error:
-        raise PersonalError(f"{sidecar}: cannot read UTF-8 text ({error})") from error
-    return SkillRecord(
-        name=str(frontmatter.get("name") or skill_dir.name),
-        dir=skill_dir,
-        skill_md=skill_md,
-        rel_dir=skill_dir.relative_to(tree.root).as_posix(),
-        frontmatter=frontmatter,
-        raw=raw,
-        description=description,
-        hidden=_is_hidden(frontmatter),
-        codex_allow_implicit=policy,
-        codex_policy_error=policy_error,
-    )
-
-
 def _metadata_findings(skill_md: Path, frontmatter: dict[str, Any]) -> list[str]:
     findings: list[str] = []
     if "version" in frontmatter:
@@ -218,47 +149,6 @@ def _metadata_findings(skill_md: Path, frontmatter: dict[str, Any]) -> list[str]
     return findings
 
 
-def _visibility_findings(record: SkillRecord) -> list[str]:
-    skill_md, frontmatter = record.skill_md, record.frontmatter
-    findings: list[str] = []
-    for key in frontmatter:
-        if (
-            isinstance(key, str)
-            and key != HIDDEN_KEY
-            and re.sub(r"[-_]", "", key).lower() == HIDDEN_KEY.replace("-", "")
-        ):
-            findings.append(
-                f"{skill_md}: {key!r} is misspelled; hosts read only {HIDDEN_KEY!r}"
-            )
-    if HIDDEN_KEY in frontmatter and not isinstance(frontmatter.get(HIDDEN_KEY), bool):
-        findings.append(
-            f"{skill_md}: {HIDDEN_KEY} must be a YAML boolean, "
-            f"got {frontmatter.get(HIDDEN_KEY)!r}"
-        )
-    if frontmatter.get("user-invocable") is False:
-        findings.append(
-            f"{skill_md}: user-invocable: false removes the skill from the user menu; "
-            "hide with disable-model-invocation instead"
-        )
-    sidecar = record.dir / "agents" / "openai.yaml"
-    policy = record.codex_allow_implicit
-    if record.codex_policy_error is not None:
-        findings.append(record.codex_policy_error)
-        return findings
-    hidden = frontmatter.get(HIDDEN_KEY)
-    if hidden is True and policy is not False:
-        findings.append(
-            f"{skill_md}: {HIDDEN_KEY}: true needs {sidecar} with "
-            "policy.allow_implicit_invocation: false (Codex ignores the flag)"
-        )
-    elif policy is False and hidden is not True:
-        findings.append(
-            f"{sidecar}: policy.allow_implicit_invocation: false needs "
-            f"{HIDDEN_KEY}: true in {skill_md}"
-        )
-    return findings
-
-
 def _frontmatter_findings(record: SkillRecord, *, strict_metadata: bool) -> list[str]:
     skill_md, frontmatter = record.skill_md, record.frontmatter
     findings: list[str] = []
@@ -299,7 +189,7 @@ def _frontmatter_findings(record: SkillRecord, *, strict_metadata: bool) -> list
             )
     if strict_metadata:
         findings.extend(_metadata_findings(skill_md, frontmatter))
-    findings.extend(_visibility_findings(record))
+    findings.extend(visibility_findings(record))
     return findings
 
 
@@ -694,7 +584,7 @@ def inspect_root(
         skill_md = directory / "SKILL.md"
         leaf = directory.name.casefold()
         try:
-            record = _read_skill(directory, tree)
+            record = read_skill(directory, tree)
         except PersonalError as error:
             findings.append(str(error))
             by_leaf.setdefault(leaf, []).append(skill_md)
@@ -714,8 +604,6 @@ def inspect_root(
     edges: list[ReferenceEdge] = []
     skill_md_by_name = {record.name: record.skill_md for record in records}
     edges_by_skill: dict[str, list[ReferenceEdge]] = {}
-    from .evolve_replay import routing_check_findings
-
     entries: set[Path] = set()
     manifests = {
         _absolute(path): data for path, data in (manifest_overrides or {}).items()
@@ -884,156 +772,3 @@ def check_skills_root(
             manifest_overrides=manifest_overrides,
         )["findings"]
     )
-
-
-def _check_host(host: str) -> None:
-    if host not in HOSTS:
-        raise PersonalError(
-            f"unknown host {host!r}; expected one of {', '.join(HOSTS)}"
-        )
-
-
-def _host_skill_dirs(
-    tree: _SkillsTree, host: str, *, catalog: bool = False
-) -> list[Path]:
-    if catalog:
-        return tree.discover(max_depth=2, stop_at_skill=True)
-    if host == "pi":
-        return tree.discover(stop_at_skill=True)
-    if host == "codex":
-        return tree.discover()
-    return tree.discover(max_depth=1)
-
-
-def host_skill_dirs(
-    root: Path, host: str, *, catalog: bool | None = None
-) -> list[Path]:
-    """List discovered packages, regardless of their model visibility."""
-    _check_host(host)
-    tree = _SkillsTree(root)
-    if catalog is None:
-        catalog = tree.real_root == Path(__file__).resolve().parents[3] / "skills"
-    return _host_skill_dirs(tree, host, catalog=catalog)
-
-
-def _host_model_visible(
-    frontmatter: dict[str, Any], host: str, *, codex_allow_implicit: bool | None
-) -> bool:
-    if host == "codex":
-        return codex_allow_implicit is not False
-    if host == "opencode":
-        metadata = frontmatter.get("metadata")
-        if isinstance(metadata, dict) and metadata.get("opencode/autoinvoke") is False:
-            return False
-    return not _is_hidden(frontmatter)
-
-
-def host_model_visible(
-    skill_dir: Path,
-    host: str,
-    *,
-    frontmatter: dict[str, Any] | None = None,
-) -> bool:
-    _check_host(host)
-    if frontmatter is None:
-        _data, _raw, _body = split_frontmatter(
-            read_text_file(skill_dir / "SKILL.md"), skill_dir / "SKILL.md"
-        )
-        frontmatter = _data
-    policy, _error = (
-        read_openai_policy(skill_dir / "agents" / "openai.yaml")
-        if host == "codex"
-        else (None, None)
-    )
-    return _host_model_visible(frontmatter, host, codex_allow_implicit=policy)
-
-
-def host_visible_names(
-    root: Path, host: str, *, catalog: bool | None = None
-) -> list[str]:
-    names: list[str] = []
-    for directory in host_skill_dirs(root, host, catalog=catalog):
-        try:
-            frontmatter, _raw, _body = split_frontmatter(
-                read_text_file(directory / "SKILL.md"), directory / "SKILL.md"
-            )
-        except PersonalError:
-            continue
-        if host_model_visible(directory, host, frontmatter=frontmatter):
-            declared = frontmatter.get("name")
-            names.append(declared if isinstance(declared, str) else directory.name)
-    return sorted(names)
-
-
-def visible_footprint(
-    root: Path, *, host: str | None = None, catalog: bool | None = None
-) -> dict[str, int]:
-    total = 0
-    visible_count = 0
-    description_chars = 0
-    name_chars = 0
-    if host is not None:
-        directories = host_skill_dirs(root, host, catalog=catalog)
-    elif catalog:
-        directories = _SkillsTree(root).discover(max_depth=2, stop_at_skill=True)
-    else:
-        directories = discover_skill_dirs(root)
-    for directory in directories:
-        try:
-            frontmatter, _raw, _body = split_frontmatter(
-                read_text_file(directory / "SKILL.md"), directory / "SKILL.md"
-            )
-        except PersonalError:
-            continue
-        total += 1
-        if host is None:
-            visible = frontmatter.get(HIDDEN_KEY) is not True
-        else:
-            visible = host_model_visible(directory, host, frontmatter=frontmatter)
-        if not visible:
-            continue
-        visible_count += 1
-        description = frontmatter.get("description")
-        if isinstance(description, str):
-            description_chars += len(description)
-        name = frontmatter.get("name")
-        if isinstance(name, str):
-            name_chars += len(name)
-    return {
-        "skills": total,
-        "visible_skills": visible_count,
-        "hidden_skills": total - visible_count,
-        "visible_description_chars": description_chars,
-        "visible_name_chars": name_chars,
-        "estimated_visible_tokens": (description_chars + 3) // 4,
-    }
-
-
-def trigger_terms(text: str) -> set[str]:
-    words = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", text.lower())
-    return {word for word in words if word not in STOP_WORDS}
-
-
-def extract_trigger_terms(skill_text: str) -> set[str]:
-    raw = normalize_newlines(skill_text)
-    frontmatter, _fm, body = split_frontmatter(raw, Path("<skill>"))
-    description = frontmatter.get("description")
-    parts = []
-    if isinstance(description, str):
-        template = ENTRY_DESCRIPTION_RE.fullmatch(description)
-        parts.append(template.group(1) if template else description)
-    body = HTML_COMMENT_RE.sub("", body)
-    for heading in ("Triggers", "When to Use"):
-        section = section_body(body, heading)
-        if section:
-            parts.append(section)
-    return trigger_terms(HTML_COMMENT_RE.sub("", "\n".join(parts)))
-
-
-def prompt_matches_terms(prompt: str, terms: set[str]) -> bool:
-    return not terms.isdisjoint(trigger_terms(prompt))
-
-
-def prompt_matches_skill(skill_dir: Path, prompt: str) -> bool:
-    text = read_text_file(skill_dir / "SKILL.md")
-    return prompt_matches_terms(prompt, extract_trigger_terms(text))

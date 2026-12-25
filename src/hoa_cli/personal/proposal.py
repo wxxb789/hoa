@@ -20,8 +20,9 @@ from ..skill_rules import (
     bounded_line,
 )
 from .compose_render import _sync_trigger_description
-from .graph import check_skills_root, extract_trigger_terms, prompt_matches_terms
+from .graph import check_skills_root
 from .mutation import PersonalWrite, plan_skill_change, run_personal_write
+from .routing import extract_trigger_terms, prompt_matches_terms
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
@@ -35,9 +36,9 @@ from .skillfile import (
     read_text_file,
     replace_section_body,
     sha256_text,
-    snapshot_id_for,
     split_frontmatter,
 )
+from .snapshots import snapshot_id_for
 
 
 def validate_proposal_triggers(

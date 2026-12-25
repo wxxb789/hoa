@@ -101,32 +101,21 @@ def _load_adoption(args: argparse.Namespace, root: Path):
 
 
 def _rollback(args: argparse.Namespace) -> int:
-    from .mutation import PersonalWrite, plan_snapshot_rollback, run_personal_write
     from .skillfile import PersonalError
+    from .snapshots import RollbackTarget, rollback_skill_snapshot
 
     if not args.accept:
         raise PersonalError(
             "explicit --accept is required to roll back an evolution; no files written"
         )
 
-    def plan(operation: PersonalWrite) -> dict:
-        directory, manifest, (_, receipt, snapshot) = _load_adoption(
-            args, operation.root
+    def select(root: Path) -> RollbackTarget:
+        directory, manifest, (_, receipt, snapshot) = _load_adoption(args, root)
+        return RollbackTarget(
+            directory, manifest, snapshot["id"], receipt["proposal_id"]
         )
-        outcome = plan_snapshot_rollback(
-            operation, directory, manifest, snapshot["id"], evolution=True
-        )
-        return {
-            "ok": True,
-            "proposal_id": receipt["proposal_id"],
-            "target_skill": directory.name,
-            "snapshot_id": snapshot["id"],
-            "restored": outcome["restored"],
-            "removed_siblings": outcome["removed_siblings"],
-            "rolled_back": True,
-        }
 
-    result = run_personal_write(args.dest, "rollback", plan)
+    result = rollback_skill_snapshot(args.dest, select)
     _emit(
         result,
         args,
@@ -160,11 +149,8 @@ def _measure(args: argparse.Namespace) -> int:
 
 def _measure_adoption(args: argparse.Namespace, operation) -> dict:
     from ..mirror.recurrence import read_recurrence_profile
-    from .skillfile import (
-        PersonalError,
-        ensure_evolution_state,
-        verify_manifest,
-    )
+    from .skillfile import PersonalError, verify_manifest
+    from .snapshots import ensure_evolution_state
 
     directory, manifest, (index, receipt, snapshot) = _load_adoption(
         args, operation.root

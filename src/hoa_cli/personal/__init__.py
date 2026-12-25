@@ -6,7 +6,7 @@ HOSTS = ("claude", "omp", "pi", "codex", "opencode")
 
 _EXPORTS = {
     "DEFAULT_CAPABILITIES": ".skillfile",
-    "HIDDEN_KEY": ".graph",
+    "HIDDEN_KEY": ".routing",
     "MANIFEST_NAME": ".skillfile",
     "MANIFEST_SCHEMA": ".skillfile",
     "PROPOSAL_SCHEMA_VERSION": "..proposal_record",
@@ -14,18 +14,18 @@ _EXPORTS = {
     "apply_proposal": ".proposal",
     "check_skills_root": ".graph",
     "discover_skills": ".compose",
-    "host_model_visible": ".graph",
-    "host_visible_names": ".graph",
+    "host_model_visible": ".routing",
+    "host_visible_names": ".routing",
     "init_skill": ".compose",
     "inspect_root": ".graph",
     "load_proposal": "..proposal_record",
     "plan_proposal": ".proposal",
-    "rollback_skill": ".compose",
+    "rollback_skill": ".snapshots",
     "route_skills": ".compose",
     "update_skill": ".compose",
     "validate_proposal_record": "..proposal_record",
     "validate_proposal_triggers": ".proposal",
-    "visible_footprint": ".graph",
+    "visible_footprint": ".routing",
 }
 __all__ = sorted(["HOSTS", *_EXPORTS])
 

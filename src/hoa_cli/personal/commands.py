@@ -153,7 +153,7 @@ def _run_update(args: argparse.Namespace) -> int:
 
 
 def _run_rollback(args: argparse.Namespace) -> int:
-    from .compose import rollback_skill
+    from .snapshots import rollback_skill
 
     result = rollback_skill(
         name=args.name,
