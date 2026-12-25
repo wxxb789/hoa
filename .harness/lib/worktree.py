@@ -4,35 +4,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
-from lib.proc import run_cmd
+_SRC = str(Path(__file__).resolve().parents[2] / "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
 
-GIT_TIMEOUT_SECS = 120.0
-
-
-def _git_working_tree_paths(root: Path) -> tuple[list[str], str | None]:
-    outcome = run_cmd(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=root,
-        timeout=GIT_TIMEOUT_SECS,
-    )
-    if outcome.setup_error:
-        return [], outcome.stderr
-    if outcome.returncode != 0:
-        detail = (
-            outcome.timeout_detail
-            if outcome.timed_out
-            else f"git ls-files failed (exit {outcome.returncode})"
-        )
-        return [], detail
-    seen: set[str] = set()
-    paths: list[str] = []
-    for relpath in outcome.stdout.split("\0"):
-        if relpath and relpath not in seen:
-            seen.add(relpath)
-            paths.append(relpath)
-    return paths, None
+from hoa_cli.harness.git_evidence import GitEvidenceError, list_working_tree_files  # noqa: E402
 
 
 def _is_within_root(canonical_root: str, target: str) -> bool:
@@ -69,9 +48,10 @@ def stage(root: Path, dest: Path) -> tuple[int, str | None]:
     canonical_root = os.path.realpath(root)
     canonical_dest = os.path.realpath(dest)
 
-    paths, error = _git_working_tree_paths(Path(canonical_root))
-    if error is not None:
-        return 0, error
+    try:
+        paths = list_working_tree_files(Path(canonical_root))
+    except GitEvidenceError as error:
+        return 0, str(error)
 
     staged = 0
     for relpath in paths:

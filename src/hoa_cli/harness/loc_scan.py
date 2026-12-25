@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import ntpath
 import os
-import subprocess
 import tomllib
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
+
+from .git_evidence import (
+    GitEvidenceError,
+    IndexEntry,
+    batch_read_blobs,
+    read_index_attributes,
+    read_index_entries,
+    resolve_git_root,
+)
 
 DEFAULT_THRESHOLD = 1000
 SOURCE_EXTENSIONS = frozenset(
@@ -76,10 +84,6 @@ UPSTREAM_MANIFEST = Path(".harness") / "upstream-manifest.toml"
 _LEGACY_MANIFEST = "upstream-manifest.txt"
 _LOC_DECLARATIONS = "loc-exclusions.toml"
 _DECLARATION_FILENAMES = {UPSTREAM_MANIFEST.name, _LEGACY_MANIFEST, _LOC_DECLARATIONS}
-GIT_TIMEOUT_SECS = 120.0
-_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-_REGULAR_MODES = {"100644", "100755"}
-_INDEX_FORMAT = "%(objectmode)%x00%(objectname)%x00%(stage)%x00%(path)"
 
 
 class LocScanError(RuntimeError):
@@ -116,92 +120,6 @@ class RepoLocScan:
             "scanned_files": self.scanned_files,
             "violations": [item.to_dict() for item in self.violations],
         }
-
-
-def resolve_git_root(repo_path: Path) -> Path:
-    """Return the Git top-level directory containing `repo_path`."""
-    resolved = repo_path.resolve()
-    if not resolved.is_dir():
-        raise LocScanError(f"Repository path is not a directory: {repo_path}")
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(resolved), "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            timeout=GIT_TIMEOUT_SECS,
-            creationflags=_NO_WINDOW,
-            check=False,
-        )
-    except OSError as exc:
-        raise LocScanError(f"git unusable while inspecting {repo_path}: {exc}") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise LocScanError(f"git rev-parse timed out under {repo_path}: {exc}") from exc
-
-    if proc.returncode != 0 or not proc.stdout.strip():
-        raise LocScanError(f"Repository is not a Git checkout: {repo_path}")
-    return Path(proc.stdout.strip()).resolve()
-
-
-def list_tracked_files(
-    repo_root: Path, *, pathspecs: tuple[str, ...] = ()
-) -> list[str]:
-    """Return NUL-delimited tracked relative paths under `repo_root` via `git ls-files -z`."""
-    output = _git_read(repo_root, "ls-files", "--deduplicate", "-z", "--", *pathspecs)
-    return _nul_fields(output, "git ls-files")
-
-
-def _git_read(repo_root: Path, command: str, *args: str) -> bytes:
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(repo_root), command, *args],
-            capture_output=True,
-            timeout=GIT_TIMEOUT_SECS,
-            creationflags=_NO_WINDOW,
-            check=False,
-        )
-    except OSError as exc:
-        raise LocScanError(f"git {command} unusable under {repo_root}: {exc}") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise LocScanError(f"git {command} timed out under {repo_root}: {exc}") from exc
-
-    if proc.returncode != 0:
-        detail = proc.stderr.decode("utf-8", "replace").strip()
-        raise LocScanError(
-            f"git {command} failed under {repo_root} (exit {proc.returncode}): {detail}"
-        )
-    return proc.stdout
-
-
-def _nul_fields(data: bytes, operation: str) -> list[str]:
-    fields = data.decode("utf-8", "surrogateescape").split("\0")
-    if fields.pop() or not all(fields):
-        raise LocScanError(f"{operation}: malformed NUL-delimited output")
-    return fields
-
-
-def _index_entries(root: Path) -> dict[PurePosixPath, tuple[str, str]]:
-    output = _git_read(root, "ls-files", "--cached", "-z", f"--format={_INDEX_FORMAT}")
-    records = _nul_fields(output, "git ls-files index")
-    if len(records) % 4:
-        raise LocScanError("git ls-files: incomplete index entry")
-    fields = iter(records)
-    entries: dict[PurePosixPath, tuple[str, str]] = {}
-    for mode, object_id, stage, name in zip(
-        fields, fields, fields, fields, strict=True
-    ):
-        if stage != "0":
-            raise LocScanError(
-                f"{name}: expected a stage-zero Git index entry, got stage {stage}"
-            )
-        if mode not in _REGULAR_MODES and mode not in {"120000", "160000"}:
-            raise LocScanError(f"{name}: unrecognized Git index mode {mode}")
-        path = PurePosixPath(name)
-        if path in entries:
-            raise LocScanError(f"{name}: duplicate Git index entry")
-        entries[path] = mode, object_id
-    return entries
 
 
 def _declared_path(
@@ -261,9 +179,10 @@ def _reject_indexed_link(link: Path, parent: Path, identity: os.stat_result) -> 
     else:
         raise LocScanError(f"{link}: cannot establish its Git index scope under {root}")
     prefixes = {
-        path.parts[:depth]
-        for path, (mode, _) in _index_entries(root).items()
-        if mode in _REGULAR_MODES and len(path.parts) >= depth
+        parts[:depth]
+        for entry in read_index_entries(root)
+        if entry.mode.is_regular
+        and len(parts := PurePosixPath(entry.path).parts) >= depth
     }
     for prefix in sorted(prefixes):
         native = Path(*prefix)
@@ -329,20 +248,18 @@ def _physical_path(root: Path, relative: PurePosixPath) -> Path:
 def _read_declaration(
     root: Path,
     relative: PurePosixPath,
-    entry: tuple[str, str],
+    entry: IndexEntry,
     keys: set[str],
 ) -> dict:
-    mode, object_id = entry
     path = _physical_path(root, relative)
-    if mode not in _REGULAR_MODES or not path.is_file(follow_symlinks=False):
+    if not entry.mode.is_regular or not path.is_file(follow_symlinks=False):
         raise LocScanError(
             f"{relative}: declaration must be a staged regular file in this checkout"
         )
     try:
-        data = tomllib.loads(
-            _git_read(root, "cat-file", "blob", object_id).decode("utf-8")
-        )
-    except (LocScanError, ValueError) as error:
+        oid = entry.object_id
+        data = tomllib.loads(batch_read_blobs(root, [oid])[oid].decode("utf-8"))
+    except (GitEvidenceError, ValueError) as error:
         raise LocScanError(
             f"{relative}: cannot read staged declaration: {error}"
         ) from error
@@ -355,7 +272,7 @@ def _read_declaration(
 
 
 def _exclusions(
-    root: Path, tracked: dict[PurePosixPath, tuple[str, str]], scope: PurePosixPath
+    root: Path, tracked: dict[PurePosixPath, IndexEntry], scope: PurePosixPath
 ) -> tuple[set[PurePosixPath], set[PurePosixPath]]:
     by_harness: dict[PurePosixPath, set[str]] = {}
     for path in tracked:
@@ -445,76 +362,13 @@ def _exclusions(
 def _generated_paths(
     root: Path, candidates: Collection[PurePosixPath]
 ) -> set[PurePosixPath]:
-    if not candidates:
-        return set()
     attr = "linguist-generated"
-    try:
-        local_attributes = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-path",
-                "info/attributes",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            timeout=GIT_TIMEOUT_SECS,
-            creationflags=_NO_WINDOW,
-            check=True,
-        )
-        attribute_paths = local_attributes.stdout.splitlines()
-        if len(attribute_paths) != 1:
-            raise LocScanError(
-                "Git did not return a single repository-local attributes path"
-            )
-        native_attributes = Path(attribute_paths[0])
-        if not native_attributes.is_absolute():
-            raise LocScanError(
-                "Git did not resolve the repository-local attributes path"
-            )
-        if os.path.lexists(native_attributes):
-            raise LocScanError(
-                f"{native_attributes}: untracked attributes can override staged generated-source declarations"
-            )
-        result = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "-c",
-                f"core.attributesFile={os.devnull}",
-                "check-attr",
-                "--cached",
-                "-z",
-                "--stdin",
-                attr,
-            ],
-            input=("\0".join(path.as_posix() for path in candidates) + "\0").encode(
-                "utf-8", "surrogateescape"
-            ),
-            capture_output=True,
-            env={**os.environ, "GIT_ATTR_NOSYSTEM": "1"},
-            timeout=GIT_TIMEOUT_SECS,
-            creationflags=_NO_WINDOW,
-            check=True,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise LocScanError(f"git check-attr failed under {root}: {error}") from error
-    fields = _nul_fields(result.stdout, "git check-attr")
-    if len(fields) != 3 * len(candidates):
-        raise LocScanError("git check-attr: incomplete generated-source evidence")
-    fields_iter = iter(fields)
+    attrs = read_index_attributes(
+        root, (candidate.as_posix() for candidate in candidates), attr
+    )
     generated: set[PurePosixPath] = set()
-    for candidate, (name, attribute, value) in zip(
-        candidates, zip(fields_iter, fields_iter, fields_iter), strict=True
-    ):
-        if name != candidate.as_posix() or attribute != attr:
-            raise LocScanError(f"git check-attr: missing {attr} result for {candidate}")
+    for candidate in candidates:
+        value = attrs[candidate.as_posix()]
         if value in {"set", "true"}:
             generated.add(candidate)
         elif value not in {"unset", "false", "unspecified"}:
@@ -526,6 +380,13 @@ def scan_repo_loc(
     repo_path: Path, *, threshold: int = DEFAULT_THRESHOLD
 ) -> RepoLocScan:
     """Scan tracked source/test files in one Git repository against `threshold`."""
+    try:
+        return _scan_repo_loc(repo_path, threshold)
+    except GitEvidenceError as error:
+        raise LocScanError(str(error)) from error
+
+
+def _scan_repo_loc(repo_path: Path, threshold: int) -> RepoLocScan:
     if threshold <= 0:
         raise ValueError("threshold must be a positive integer")
     requested = repo_path.absolute()
@@ -534,13 +395,15 @@ def scan_repo_loc(
         _reject_redirected_index_scope(requested)
     git_root = resolve_git_root(resolved)
 
-    tracked = _index_entries(git_root)
+    tracked = {
+        PurePosixPath(entry.path): entry for entry in read_index_entries(git_root)
+    }
     scope = PurePosixPath(resolved.relative_to(git_root).as_posix())
     excluded_files, excluded_dirs = _exclusions(git_root, tracked, scope)
     candidates: dict[PurePosixPath, Path] = {}
-    for candidate, (mode, _) in tracked.items():
+    for candidate, entry in tracked.items():
         if (
-            mode not in _REGULAR_MODES
+            not entry.mode.is_regular
             or not candidate.is_relative_to(scope)
             or candidate.suffix.lower() not in SOURCE_EXTENSIONS
             or candidate in excluded_files

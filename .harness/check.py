@@ -7,12 +7,11 @@ import os
 import sys
 import time
 from collections.abc import Callable, Sequence
-from enum import StrEnum
 from pathlib import Path
 
 HARNESS_DIR = Path(os.path.realpath(__file__)).parent
 REPO_ROOT = HARNESS_DIR.parent
-for _p in (HARNESS_DIR, HARNESS_DIR / "lib", HARNESS_DIR / "checks"):
+for _p in (HARNESS_DIR, HARNESS_DIR / "lib", HARNESS_DIR / "checks", REPO_ROOT / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -30,6 +29,12 @@ from checks import (  # noqa: E402
     check_skill_hygiene,
     check_skill_links,
 )
+from hoa_cli.harness.git_evidence import (  # noqa: E402
+    GitEvidenceError,
+    IndexEol,
+    read_index_entries,
+)
+from hoa_cli.harness.lockfiles import LockfileScanError, scan_repo_lockfiles  # noqa: E402
 from lib.proc import (  # noqa: E402
     DEFAULT_CMD_TIMEOUT_SECS,
     MAX_LINES_PER_CHECK,
@@ -83,9 +88,13 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     # The harness directory also contains generated vendor copies.
     "src/hoa_cli/harness/__init__.py",
     "src/hoa_cli/harness/commands.py",
+    "src/hoa_cli/harness/git_evidence.py",
     "src/hoa_cli/harness/loc_scan.py",
     "src/hoa_cli/harness/lockfiles.py",
     "src/hoa_cli/io.py",
+    "src/hoa_cli/markdown.py",
+    "src/hoa_cli/proposal_record.py",
+    "src/hoa_cli/skill_rules.py",
     "src/hoa_cli/cli.py",
     "evals/next_change_eval.py",
     "evals/comprehension_eval.py",
@@ -260,87 +269,24 @@ def _check_pytest_core(ctx: CheckContext) -> CheckResult:
     return _outcome_to_result(outcome, ok_fallback="pytest core passed", tail=True)
 
 
-class _IndexEol(StrEnum):
-    NO_DATA = ""
-    BINARY = "-text"
-    NO_LINE_ENDING = "none"
-    LF = "lf"
-    CRLF = "crlf"
-    MIXED = "mixed"
-
-
-def _parse_index_eol(stdout: str) -> tuple[int, list[tuple[str, _IndexEol]]]:
-    # Git -z terminates each record; %x00 separates the fields.
-    fields = stdout.split("\0")
-    if fields.pop() or len(fields) % 4:
-        raise ValueError("incomplete NUL-delimited index record")
-    offenders: list[tuple[str, _IndexEol]] = []
-    entries = iter(fields)
-    for object_mode, stage, raw_eol, path in zip(entries, entries, entries, entries):
-        if not path:
-            raise ValueError("index record has an empty path")
-        if stage in {"1", "2", "3"}:
-            raise ValueError(f"{path!r}: unmerged Git index entry (stage {stage})")
-        if stage != "0":
-            raise ValueError(f"{path!r}: unknown Git index stage {stage!r}")
-        if object_mode in {"100644", "100755"}:
-            is_regular = True
-        elif object_mode in {"120000", "160000"}:
-            is_regular = False
-        else:
-            raise ValueError(f"{path!r}: unknown Git index mode {object_mode!r}")
-        try:
-            eol = _IndexEol(raw_eol)
-        except ValueError:
-            raise ValueError(f"{path!r}: unknown index EOL value {raw_eol!r}") from None
-        if is_regular and eol is _IndexEol.NO_DATA:
-            raise ValueError(f"{path!r}: missing EOL evidence for a regular file")
-        if not is_regular and eol is not _IndexEol.NO_DATA:
-            raise ValueError(
-                f"{path!r}: unexpected EOL evidence for a non-regular file"
-            )
-        if eol in {_IndexEol.CRLF, _IndexEol.MIXED}:
-            offenders.append((path, eol))
-    return len(fields) // 4, offenders
-
-
 def _check_eol(ctx: CheckContext | Path) -> CheckResult:
     root = ctx.root if isinstance(ctx, CheckContext) else ctx
-    outcome = _run_cmd(
-        [
-            "git",
-            "ls-files",
-            "--cached",
-            "-z",
-            "--format=%(objectmode)%x00%(stage)%x00%(eolinfo:index)%x00%(path)",
-        ],
-        cwd=root,
-        structured_stdout=True,
-    )
-    if outcome.setup_error:
-        return CheckResult("FAIL", outcome.stderr, setup_error=True)
-    if outcome.returncode is None:
-        return CheckResult("SKIP", outcome.stderr)
-    if outcome.returncode != 0:
-        detail = (
-            outcome.timeout_detail
-            if outcome.timed_out
-            else f"git ls-files index EOL query failed (exit {outcome.returncode}; requires Git 2.38+)"
-        )
-        return CheckResult("FAIL", detail, _failure_lines(outcome))
     try:
-        tracked, offenders = _parse_index_eol(outcome.stdout)
-    except ValueError as error:
-        return CheckResult(
-            "FAIL", f"git ls-files index EOL evidence is invalid: {error}"
-        )
-    if tracked == 0:
+        entries = read_index_entries(root, include_eol=True)
+    except GitEvidenceError as error:
+        return CheckResult("FAIL", str(error), setup_error=error.setup_error)
+    if not entries:
         return CheckResult(
             "FAIL",
             "git ls-files index EOL query returned 0 tracked files (empty instrument)",
         )
+    offenders = [
+        (entry.path, entry.eol)
+        for entry in entries
+        if entry.eol in (IndexEol.CRLF, IndexEol.MIXED)
+    ]
     if not offenders:
-        return CheckResult("PASS", f"{tracked} tracked files LF-clean")
+        return CheckResult("PASS", f"{len(entries)} tracked files LF-clean")
     return CheckResult(
         "FAIL",
         f"{len(offenders)} tracked file(s) with non-LF index EOL",
@@ -348,6 +294,25 @@ def _check_eol(ctx: CheckContext | Path) -> CheckResult:
             f"{path if path.isprintable() else repr(path)}:1: tracked with i/{mode}"
             for path, mode in offenders[:MAX_LINES_PER_CHECK]
         ),
+    )
+
+
+def _check_lockfiles(ctx: CheckContext) -> CheckResult:
+    try:
+        report = scan_repo_lockfiles(ctx.root)
+    except LockfileScanError as error:
+        return CheckResult("FAIL", str(error), setup_error=True)
+    if not report.ok:
+        return CheckResult(
+            "FAIL",
+            f"Lockfile and manifest hygiene: {len(report.findings)} finding(s)",
+            tuple(
+                finding.format_human()
+                for finding in report.findings[:MAX_LINES_PER_CHECK]
+            ),
+        )
+    return CheckResult(
+        "PASS", f"{report.scanned_files} lockfile(s) and manifest(s) clean"
     )
 
 
@@ -504,6 +469,7 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec("ruff-lint", "Ruff lint passes", "core", _check_ruff_lint),
     CheckSpec("ruff-format", "Ruff formatting matches", "core", _check_ruff_format),
     CheckSpec("eol", "Tracked text files use LF", "core", _check_eol),
+    CheckSpec("lockfiles", "Lockfile and manifest hygiene", "core", _check_lockfiles),
     CheckSpec("pytest-core", "Core pytest suite passes", "core", _check_pytest_core),
     CheckSpec(
         "gdd-verdict-matrix",

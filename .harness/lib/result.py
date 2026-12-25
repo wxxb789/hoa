@@ -8,6 +8,7 @@ repeat `.rglob()` or `git ls-files` spawns.
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,8 +20,13 @@ from lib.proc import (
     MAX_LINES_PER_CHECK,
     failure_lines,
     normalize_lines,
-    run_cmd,
 )
+
+_SRC = str(Path(__file__).resolve().parents[2] / "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+from hoa_cli.harness.git_evidence import list_tracked_files, list_working_tree_files  # noqa: E402
 
 Status = Literal["PASS", "FAIL", "SKIP", "BOUNDARY"]
 
@@ -54,45 +60,19 @@ class CheckContext:
     def tracked_files(self) -> tuple[str, ...]:
         """Repo-relative POSIX paths from `git ls-files -z` (cached once per run)."""
         if self._tracked_files is None:
-            outcome = run_cmd(["git", "ls-files", "-z"], cwd=self.root)
-            if outcome.setup_error or outcome.returncode != 0:
-                msg = (
-                    outcome.timeout_detail
-                    if outcome.timed_out
-                    else (
-                        outcome.stderr
-                        or f"git ls-files failed (exit {outcome.returncode})"
-                    )
-                )
-                raise RuntimeError(msg)
-            self._tracked_files = tuple(
-                sorted(p for p in outcome.stdout.split("\0") if p)
-            )
+            self._tracked_files = tuple(sorted(list_tracked_files(self.root)))
         return self._tracked_files
 
     def working_tree_files(self) -> tuple[str, ...]:
         """Existing tracked + untracked-non-ignored repo-relative POSIX paths."""
         if self._working_tree_files is None:
-            tracked = list(self.tracked_files())
-            outcome = run_cmd(
-                ["git", "ls-files", "--others", "--exclude-standard", "-z"],
-                cwd=self.root,
-            )
-            if outcome.setup_error or outcome.returncode != 0:
-                msg = (
-                    outcome.timeout_detail
-                    if outcome.timed_out
-                    else (
-                        outcome.stderr
-                        or f"git ls-files --others failed (exit {outcome.returncode})"
-                    )
+            self._working_tree_files = tuple(
+                sorted(
+                    rel
+                    for rel in list_working_tree_files(self.root)
+                    if (self.root / rel).is_file()
                 )
-                raise RuntimeError(msg)
-            untracked = [p for p in outcome.stdout.split("\0") if p]
-            combined = sorted(
-                {rel for rel in (*tracked, *untracked) if (self.root / rel).is_file()}
             )
-            self._working_tree_files = tuple(combined)
         return self._working_tree_files
 
     def skill_dirs(self) -> tuple[Path, ...]:

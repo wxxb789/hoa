@@ -280,6 +280,17 @@ class CheckDocHygieneTests(unittest.TestCase):
             self.assertEqual(data["notices"][0]["kind"], "gitignored-target")
             self.assertEqual(data["notices"][0]["target"], "docs/generated.md")
 
+    def test_allow_gitignored_reports_failed_git_as_setup_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("See [gen](generated.md).\n", encoding="utf-8")
+            (root / ".git").write_text("invalid gitfile with private marker\n", encoding="utf-8")
+            result = self.run_cli("--repo", str(root), "--allow-gitignored", "--json")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("git check-ignore failed", result.stderr)
+        self.assertNotIn("private marker", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_repo_config_file_and_cli_override_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
