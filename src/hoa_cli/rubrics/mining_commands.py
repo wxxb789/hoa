@@ -7,6 +7,7 @@ from ..decisions.judge import EndpointCliSpec, HttpDecisionJudge
 from ..decisions.rubric import DEFAULT_MINING_RUBRICS, load_stage, stage_from_document
 from ..io import (
     atomic_write_text,
+    emit_json,
     iter_jsonl,
     read_json,
     read_jsonl,
@@ -56,10 +57,6 @@ def _bind_judge(args: argparse.Namespace, namespace: str) -> HttpDecisionJudge:
     return HttpDecisionJudge(
         MINE_ENDPOINT.resolve(args), cache_namespace=namespace, **cache
     )
-
-
-def _report(value: dict) -> None:
-    print(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False))
 
 
 def _load_baseline_arg(path: Path | None) -> tuple[str, dict | None]:
@@ -119,7 +116,7 @@ def _judge(args: argparse.Namespace) -> int:
         report["low_lexical_overlap"] = sum(
             1 for row in rows if (row.get("retrieval") or {}).get("low_lexical_overlap")
         )
-    _report(report)
+    emit_json(report)
     return int(failed != 0)
 
 
@@ -137,7 +134,7 @@ def _filter(args: argparse.Namespace) -> int:
         strict=args.strict,
     )
     write_jsonl(args.output, rows)
-    _report(report)
+    emit_json(report)
     return 0
 
 
@@ -155,7 +152,7 @@ def _select(args: argparse.Namespace) -> int:
         min_anomaly=args.min_anomaly,
     )
     write_jsonl(args.output, rows)
-    _report(
+    emit_json(
         {"stage": args.stage, "selected_spans": len(rows), "output": str(args.output)}
     )
     return 0
@@ -173,7 +170,7 @@ def _residuals(args: argparse.Namespace) -> int:
         top_k=args.top_k,
     )
     write_json(args.output, report)
-    _report(
+    emit_json(
         {key: value for key, value in report.items() if not isinstance(value, list)}
     )
     return 0
@@ -203,7 +200,7 @@ def _anchors(args: argparse.Namespace) -> int:
         _bind_judge(args, "anchors"),
         min_per_class=args.min_per_class,
     )
-    _report(
+    emit_json(
         {
             "baseline_stage": args.baseline_stage,
             "candidate_stage": args.candidate_stage,
@@ -225,14 +222,14 @@ def _baseline(args: argparse.Namespace) -> int:
             digest_max_chars=args.digest_max_chars,
         )
         write_json(args.output, index)
-        _report({"format": "index", **index["stats"], "output": str(args.output)})
+        emit_json({"format": "index", **index["stats"], "output": str(args.output)})
         return 0
     text, report = build_baseline(
         args.repo, max_chars=args.max_chars, per_file_chars=args.per_file_chars
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(text, encoding="utf-8", newline="\n")
-    _report({"format": "markdown", **report, "output": str(args.output)})
+    emit_json({"format": "markdown", **report, "output": str(args.output)})
     return 0
 
 
@@ -280,7 +277,7 @@ def _disagreements(args: argparse.Namespace) -> int:
         top_k=args.top_k,
     )
     write_json(args.output, report)
-    _report(
+    emit_json(
         {
             "labels": report["labels"],
             "coverage": report["coverage"],
@@ -330,7 +327,7 @@ def _contrast(args: argparse.Namespace) -> int:
         return 0
     if args.output:
         write_json(args.output, report)
-        _report(
+        emit_json(
             {
                 "labels": report["labels"],
                 "denominators": report["denominators"],
@@ -344,7 +341,7 @@ def _contrast(args: argparse.Namespace) -> int:
             }
         )
     else:
-        _report(report)
+        emit_json(report)
     return 0
 
 
@@ -382,7 +379,7 @@ def _digest(args: argparse.Namespace) -> int:
             for signal in signals
         ),
     )
-    _report({"signals": len(signals), "output": str(args.output)})
+    emit_json({"signals": len(signals), "output": str(args.output)})
     return 0
 
 
@@ -397,7 +394,7 @@ def _bridge_retro(args: argparse.Namespace) -> int:
         signals=args.signals,
     )
     write_retrieval_bundle(args.output, bundle)
-    _report({"records": len(bundle["records"]), "output": str(args.output)})
+    emit_json({"records": len(bundle["records"]), "output": str(args.output)})
     return 0
 
 

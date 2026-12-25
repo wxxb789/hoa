@@ -1,8 +1,8 @@
 """Build a proposal from explicitly selected profile evidence and user-authored text."""
 
 import argparse
-import json
 
+from ..io import emit_json
 from ..proposal_record import build_proposal_record
 
 
@@ -36,5 +36,5 @@ def run_proposal(args: argparse.Namespace) -> int:
             else None
         ),
     )
-    print(json.dumps(record, indent=2, ensure_ascii=False))
+    emit_json(record)
     return 0

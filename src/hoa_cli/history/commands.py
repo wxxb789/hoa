@@ -1,12 +1,12 @@
 """Register local-history extraction and raw evidence commands."""
 
 import argparse
-import json
 import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
+from ..io import emit_json
 from .agy import AGY_DIR_ENV, default_agy_dir
 from .enrich import enrich_history
 from .steps import DEFAULT_BRIEF_CHARS, DEFAULT_LONG_READ_STREAK
@@ -48,7 +48,7 @@ def _extract(args: argparse.Namespace) -> int:
         max_span_chars=args.max_span_chars,
         omp_eval_telemetry=args.omp_eval_telemetry,
     )
-    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    emit_json(summary)
     return 0
 
 
@@ -77,7 +77,7 @@ def _enrich(args: argparse.Namespace) -> int:
         skeletons_out_path=args.skeletons_out,
         redact_regexes=args.redact_regex or (),
     )
-    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    emit_json(summary)
     return 0
 
 

@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
+from functools import partial
 from pathlib import Path
 
-from ..io import format_exception_with_notes
+from .._cli_dispatch import FailureDetail, GroupPolicy, emit_json_error
+from ..io import emit_json, format_exception_with_notes
 from . import HOSTS
 
 
-def _emit_json(payload: dict) -> None:
-    print(json.dumps(payload, indent=2, ensure_ascii=True))
+_emit_json = partial(emit_json, ascii_only=True)
 
 
 def _emit(payload: dict, args: argparse.Namespace, human: str) -> None:
@@ -30,24 +30,18 @@ def _emit_cleanup_warnings(payload: dict) -> None:
             print(f"  {warning}", file=sys.stderr)
 
 
-def emit_json_error(error: str, **fields: object) -> None:
-    _emit_json({"ok": False, "error": error, **fields})
-
-
-def emit_failure(
-    args: argparse.Namespace, label: str, error: BaseException
-) -> int | None:
+def _format_failure(
+    _args: argparse.Namespace, error: BaseException, as_json: bool
+) -> FailureDetail | None:
     status = getattr(error, "personal_write_status", None)
-    if getattr(args, "json", False):
-        emit_json_error(str(error), **(status.fields() if status is not None else {}))
-    elif status is None:
+    if status is None:
         return None
-    else:
-        print(
-            f"hoa {label}: {status.status}: {format_exception_with_notes(error)}",
-            file=sys.stderr,
-        )
-    return 130 if isinstance(error, KeyboardInterrupt) else 2
+    exit_code = 130 if isinstance(error, KeyboardInterrupt) else 2
+    if as_json:
+        return FailureDetail(str(error), status.fields(), exit_code)
+    return FailureDetail(
+        f"{status.status}: {format_exception_with_notes(error)}", exit_code=exit_code
+    )
 
 
 def _flatten(values: list[str]) -> list[str]:
@@ -328,6 +322,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     personal = subparsers.add_parser(
         "personal",
         help="compose, discover, validate, and evolve user-owned personal entry skills",
+    )
+    personal.set_defaults(
+        _group_policy=GroupPolicy(json_errors=True, format_failure=_format_failure)
     )
     commands = personal.add_subparsers(dest="command", required=True)
     learn_commands.register(commands)

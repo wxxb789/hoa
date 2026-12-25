@@ -1,13 +1,14 @@
 """Register the rubric hillclimb command family."""
 
 import argparse
-import json
 from functools import partial
 from pathlib import Path
 
 from hoa_cli.decisions.client import DEFAULT_429_RETRIES
 from hoa_cli.decisions.judge import EndpointCliSpec, HttpDecisionJudge
 
+from .._cli_dispatch import FailureDetail, GroupPolicy
+from ..io import emit_json
 from .hillclimb import evaluate_dataset, run_step, sample_unlabeled, stratified_split
 from .hillclimb_data import read_strict_json, read_strict_jsonl
 
@@ -28,8 +29,21 @@ def _judge(args: argparse.Namespace) -> HttpDecisionJudge:
 
 
 def _emit(result: dict, status: int = 0) -> int:
-    print(json.dumps(result, allow_nan=False))
+    emit_json(result, indent=None, ascii_only=True)
     return status
+
+
+def _format_failure(
+    args: argparse.Namespace, error: BaseException, _as_json: bool
+) -> FailureDetail | None:
+    if (
+        not isinstance(error, KeyboardInterrupt)
+        and getattr(args, "mode", None) == "holdout"
+    ):
+        return FailureDetail(
+            "invalid input or endpoint failure; no holdout diagnostics disclosed"
+        )
+    return None
 
 
 def _split(args: argparse.Namespace) -> int:
@@ -293,6 +307,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         epilog="Exit codes: 0 completed (including a reverted step); "
         "1 anchor gate failed in eval; 2 invalid input or endpoint failure.",
     )
+    group.set_defaults(_group_policy=GroupPolicy(format_failure=_format_failure))
     commands = group.add_subparsers(dest="command", required=True)
 
     split = commands.add_parser(

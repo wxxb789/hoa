@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 import tempfile
 import time
 from typing import Any
@@ -88,6 +89,32 @@ def sha256_canonical_json(value: object, *, ensure_ascii: bool = False) -> str:
 
 def read_json(path: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def emit_json(
+    payload: object, *, indent: int | None = 2, ascii_only: bool = False
+) -> None:
+    """Print strict JSON, escaping Unicode if stdout can't represent it."""
+    text = json.dumps(payload, indent=indent, ensure_ascii=ascii_only, allow_nan=False)
+    stdout = sys.stdout
+    try:
+        # A narrow stream may silently replace unencodable characters.
+        encoding = getattr(stdout, "encoding", None)
+        if (
+            encoding
+            and encoding != "utf-8"
+            and getattr(stdout, "errors", "strict") != "strict"
+            and not text.isascii()
+        ):
+            text.encode(encoding)
+        print(text, file=stdout)
+    except UnicodeEncodeError:
+        if ascii_only:
+            raise
+        print(
+            json.dumps(payload, indent=indent, ensure_ascii=True, allow_nan=False),
+            file=stdout,
+        )
 
 
 def iter_jsonl(path: Path) -> Iterator[dict]:

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
+from ..io import emit_json
 from .loc_scan import DEFAULT_THRESHOLD, scan_repo_loc
 from .lockfiles import scan_repo_lockfiles
 
@@ -28,7 +28,7 @@ class _HarnessCommandParser(argparse.ArgumentParser):
 def _run_loc_scan(args: argparse.Namespace) -> int:
     report = scan_repo_loc(Path(args.repo), threshold=args.threshold)
     if args.json:
-        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+        emit_json(report.to_dict())
     else:
         status = "PASS" if report.ok else "FAIL"
         print(
@@ -46,7 +46,7 @@ def _run_scan_lockfiles(args: argparse.Namespace) -> int:
         allow_hosts=args.allow_host or (),
     )
     if args.json:
-        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+        emit_json(report.to_dict())
     else:
         status = "PASS" if report.ok else "FAIL"
         print(

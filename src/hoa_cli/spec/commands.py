@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
+from ..io import emit_json
 from .compose import (
     STACK_ALIASES,
     SpecComposeError,
@@ -32,7 +32,7 @@ def _run_list(args: argparse.Namespace) -> int:
             "stacks": stacks,
             "stack_aliases": dict(sorted(STACK_ALIASES.items())),
         }
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        emit_json(payload)
         return 0
 
     print("Stacks:")

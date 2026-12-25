@@ -83,8 +83,10 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     "src/hoa_cli/mirror",
     "src/hoa_cli/reflex",
     "src/hoa_cli/decisions",
+    "src/hoa_cli/deps/commands.py",
     "src/hoa_cli/history",
     "src/hoa_cli/rubrics",
+    "src/hoa_cli/spec/commands.py",
     # The harness directory also contains generated vendor copies.
     "src/hoa_cli/harness/__init__.py",
     "src/hoa_cli/harness/commands.py",
@@ -95,6 +97,7 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     "src/hoa_cli/markdown.py",
     "src/hoa_cli/proposal_record.py",
     "src/hoa_cli/skill_rules.py",
+    "src/hoa_cli/_cli_dispatch.py",
     "src/hoa_cli/cli.py",
     "evals/next_change_eval.py",
     "evals/comprehension_eval.py",
@@ -102,6 +105,7 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     "evals/three_way_eval.py",
     "evals/ablation_eval.py",
     "evals/challenge_eval.py",
+    "tests/hoa_cli/test_cli_dispatch_and_json.py",
     "tests/hoa_cli/test_history_agy.py",
     "tests/hoa_cli/test_learn_reflex_interop.py",
 )

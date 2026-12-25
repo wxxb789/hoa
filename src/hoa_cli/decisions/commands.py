@@ -7,7 +7,7 @@ from pathlib import Path
 from time import perf_counter
 
 from ..config import ConfigError, Endpoint, EndpointNotConfigured, Resolved
-from ..io import loads_strict_json, read_json, write_jsonl
+from ..io import emit_json, loads_strict_json, read_json, write_jsonl
 from .judge import EndpointCliSpec, HttpDecisionJudge
 from .rubric import has_refusal, load_presets, summarize_distribution
 
@@ -22,7 +22,7 @@ LIVE_ENDPOINT = EndpointCliSpec(
 
 
 def _skip(reason: str) -> int:
-    print(json.dumps({"skipped": True, "reason": reason}))
+    emit_json({"skipped": True, "reason": reason}, indent=None, ascii_only=True)
     return 0
 
 
@@ -52,9 +52,7 @@ def _check(args: argparse.Namespace) -> int:
     try:
         endpoint = DECIDE_ENDPOINT.resolve(args)
     except ConfigError as exc:
-        print(
-            json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=False)
-        )
+        emit_json({"ok": False, "error": str(exc)})
         return 2
     report = {"ok": True, "provenance": _provenance(endpoint)}
     if args.probe:
@@ -63,13 +61,7 @@ def _check(args: argparse.Namespace) -> int:
                 PROBE_QUESTIONS, PROBE_STATE
             )
         except (OSError, RuntimeError, ValueError) as exc:
-            print(
-                json.dumps(
-                    {**report, "ok": False, "error": str(exc)},
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
+            emit_json({**report, "ok": False, "error": str(exc)})
             return 1
         report["probe"] = {
             "elapsed_ms": result["elapsed_ms"],
@@ -77,7 +69,7 @@ def _check(args: argparse.Namespace) -> int:
             "usage": result["usage"],
             "answers": result["answers"],
         }
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    emit_json(report)
     return 0
 
 
@@ -253,7 +245,7 @@ def _decide_batch(
         "output": str(args.output_jsonl),
         "calibration_profile": _batch_distribution(output_rows, questions),
     }
-    print(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
+    emit_json(report)
     return int(failed_count != 0)
 
 
@@ -279,7 +271,7 @@ def _decide(args: argparse.Namespace) -> int:
             }
             for name, preset in presets.items()
         }
-        print(json.dumps(listing, indent=2, ensure_ascii=False))
+        emit_json(listing)
         return 0
     if not args.preset:
         raise ValueError(
@@ -351,12 +343,8 @@ def _decide(args: argparse.Namespace) -> int:
             return _skip(f"endpoint unreachable or failed: {exc}")
         print(f"hoa decide: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    emit_json(report)
     return 0
-
-
-def _print_report(report: dict) -> None:
-    print(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
 
 
 def _load_packs(refs: list[str]) -> list[dict]:
@@ -382,7 +370,7 @@ def _load_packs(refs: list[str]) -> list[dict]:
 
 def _pack_validate(args: argparse.Namespace) -> int:
     packs = _load_packs(args.packs)
-    _print_report({"valid": True, "packs": [pack["pack_id"] for pack in packs]})
+    emit_json({"valid": True, "packs": [pack["pack_id"] for pack in packs]})
     return 0
 
 
@@ -397,7 +385,7 @@ def _pack_eval(args: argparse.Namespace) -> int:
             judge.enforce_privacy(pack, pack_fixtures(pack))
     reports = [evaluate_pack(pack, judge=judge) for pack in packs]
     passed = all(report["passed"] for report in reports)
-    _print_report({"passed": passed, "packs": reports})
+    emit_json({"passed": passed, "packs": reports})
     return int(not passed)
 
 
@@ -423,14 +411,14 @@ def _cascade(args: argparse.Namespace) -> int:
         tier2=HttpDecisionJudge.for_pack(second) if second is not None else None,
         prices=read_json(args.prices) if args.prices else None,
     )
-    _print_report(report)
+    emit_json(report)
     return 0
 
 
 def _export_outcomes(args: argparse.Namespace) -> int:
     from .outcome_export import export_outcomes
 
-    _print_report(
+    emit_json(
         export_outcomes(
             ledgers=args.ledger,
             reviews=args.review,

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
+from ..io import emit_json
 from .manager import (
     compute_status,
     filter_sources,
@@ -47,7 +47,7 @@ def _run_list(args: argparse.Namespace) -> int:
             }
             for src in sources
         ]
-        print(json.dumps(payload, indent=2))
+        emit_json(payload, ascii_only=True)
         return 0
 
     for idx, src in enumerate(sources):
@@ -59,7 +59,9 @@ def _run_list(args: argparse.Namespace) -> int:
         print(f"  Modes:   {modes}")
         if src.role:
             print(f"  Role:    {src.role}")
-        print(f"  Skills:  {len(src.included)} included / {src.excluded_count} excluded")
+        print(
+            f"  Skills:  {len(src.included)} included / {src.excluded_count} excluded"
+        )
         for skill in src.included:
             print(f"    - {skill.name}: {skill.reason}")
     return 0
@@ -89,7 +91,7 @@ def _run_status(args: argparse.Namespace) -> int:
             "total": total_all,
             "sources": rows,
         }
-        print(json.dumps(payload, indent=2))
+        emit_json(payload, ascii_only=True)
         return 0
 
     print(f"Skills directory: {skills_dir}")
@@ -100,11 +102,15 @@ def _run_status(args: argparse.Namespace) -> int:
             f"\n[{row['source']}] {row['group']} ({len(row['installed'])}/{row['total']} installed; modes: {modes})"
         )
         if row["installed"]:
-            print(f"  installed ({len(row['installed'])}): {', '.join(row['installed'])}")
+            print(
+                f"  installed ({len(row['installed'])}): {', '.join(row['installed'])}"
+            )
         if row["missing"]:
             print(f"  missing   ({len(row['missing'])}): {', '.join(row['missing'])}")
     if total_missing:
-        print("\nRun `hoa deps install` (add `--dry-run` to preview commands) to install missing skills.")
+        print(
+            "\nRun `hoa deps install` (add `--dry-run` to preview commands) to install missing skills."
+        )
     return 0
 
 
@@ -123,7 +129,7 @@ def _run_install(args: argparse.Namespace) -> int:
         json_output=args.json,
     )
     if args.json:
-        print(json.dumps({"ok": rc == 0, "results": results}, indent=2))
+        emit_json({"ok": rc == 0, "results": results}, ascii_only=True)
         return rc
 
     if not results:

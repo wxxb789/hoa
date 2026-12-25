@@ -6,7 +6,8 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .commands import _emit_json, emit_json_error
+from .._cli_dispatch import emit_json_error
+from ..io import emit_json
 
 if TYPE_CHECKING:
     from .learn import Context
@@ -37,7 +38,7 @@ def _report(result: dict, as_json: bool, *, reject_conflicts: bool) -> int:
     if as_json and refused:
         emit_json_error("scoped preferences contradict each other", **result)
     elif as_json:
-        _emit_json({"ok": True, **result})
+        emit_json({"ok": True, **result}, ascii_only=True)
     else:
         rows = (
             ([result["preference"]] if "preference" in result else [])
