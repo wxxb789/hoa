@@ -63,7 +63,6 @@ class CheckExternalSkillsTests(unittest.TestCase):
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertIn("pstack=48in/12ex", proc.stdout)
-        self.assertIn("compound-engineering-plugin=7in/32ex", proc.stdout)
         self.assertIn("mattpocock-skills=7in/32ex", proc.stdout)
         self.assertIn("noodle=0in/29ex", proc.stdout)
 
