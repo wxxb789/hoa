@@ -825,6 +825,37 @@ def test_scan_lockfiles_does_not_parse_non_source_metadata(tmp_path: Path) -> No
     assert json.loads(out)["findings"] == []
 
 
+def test_scan_lockfiles_allowlisted_proxy_does_not_hide_metadata_feed(
+    tmp_path: Path,
+) -> None:
+    _init_repo(tmp_path)
+    proxy = "proxy.example.invalid"
+    feed = "dependency.packagefeed.example.invalid"
+    url = f"https://{proxy}/mirror/{feed}/pkg"
+    (tmp_path / "package.json").write_text(
+        json.dumps({"publishConfig": {"registry": url}, "description": url}),
+        encoding="utf-8",
+    )
+    _git(tmp_path, "add", "package.json")
+
+    argv = ["harness", "scan-lockfiles", str(tmp_path), "--json"]
+    rc, out, _ = _run_cli(argv)
+    assert rc == 1
+    assert {item["detail"] for item in json.loads(out)["findings"]} == {
+        f"publishConfig.registry: {url}",
+        f"description: {feed}",
+    }
+
+    rc, out, _ = _run_cli([*argv, "--allow-host", proxy])
+    assert rc == 1
+    (finding,) = json.loads(out)["findings"]
+    assert (finding["path"], finding["kind"], finding["detail"]) == (
+        "package.json",
+        "non-public-registry",
+        f"description: {feed}",
+    )
+
+
 def test_scan_lockfiles_reports_malformed_declared_sources(tmp_path: Path) -> None:
     _init_repo(tmp_path)
     bad = "HTTPS://[invalid/package"

@@ -98,7 +98,12 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     lock_cmd.add_argument(
         "--allow-host",
         action="append",
-        help="Allowlisted registry hostname (repeatable or comma-separated)",
+        help=(
+            "Allow a registry hostname (repeatable or comma-separated). "
+            "URL host allowlisting applies only to declared source URLs. "
+            "It does not suppress feed tokens in free-form metadata; otherwise "
+            "an allowlisted proxy could hide a feed token in its URL path."
+        ),
     )
     lock_cmd.add_argument("--json", action="store_true", help="Emit JSON output")
     lock_cmd.set_defaults(func=_run_scan_lockfiles)
