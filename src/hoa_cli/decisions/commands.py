@@ -6,22 +6,19 @@ from itertools import chain
 from pathlib import Path
 from time import perf_counter
 
-from ..config import (
-    ConfigError,
-    Endpoint,
-    EndpointNotConfigured,
-    Resolved,
-    SUPPORTED_APIS,
-    resolve_endpoint,
-)
+from ..config import ConfigError, Endpoint, EndpointNotConfigured, Resolved
 from ..io import loads_strict_json, read_json, write_jsonl
-from .client import CACHE_BACKENDS, BatchRateLimiter, evaluate_batch, evaluate_one
+from .judge import EndpointCliSpec, HttpDecisionJudge
 from .rubric import has_refusal, load_presets, summarize_distribution
 
 PROBE_QUESTIONS = [
     {"name": "probe", "type": "predicate", "instructions": "Is `probe` true?"}
 ]
 PROBE_STATE = {"probe": True}
+DECIDE_ENDPOINT = EndpointCliSpec("rubric-judge", include_cache="backend")
+LIVE_ENDPOINT = EndpointCliSpec(
+    "rubric-judge", include_workers=False, suppress_defaults=True
+)
 
 
 def _skip(reason: str) -> int:
@@ -29,7 +26,7 @@ def _skip(reason: str) -> int:
     return 0
 
 
-def _provenance(endpoint) -> dict[str, dict]:
+def _provenance(endpoint: Endpoint) -> dict[str, dict]:
     def row(key: str, *, secret: bool = False) -> dict:
         resolved = endpoint.sources.get(key) or Resolved(None, "none", None)
         data = {"source": resolved.source}
@@ -53,16 +50,7 @@ def _provenance(endpoint) -> dict[str, dict]:
 
 def _check(args: argparse.Namespace) -> int:
     try:
-        endpoint = resolve_endpoint(
-            "rubric-judge",
-            args.base_url,
-            args.model,
-            args.api,
-            args.effort,
-            args.workers,
-            flag_provider=args.provider,
-            flag_max_rps=args.max_rps,
-        )
+        endpoint = DECIDE_ENDPOINT.resolve(args)
     except ConfigError as exc:
         print(
             json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=False)
@@ -71,12 +59,8 @@ def _check(args: argparse.Namespace) -> int:
     report = {"ok": True, "provenance": _provenance(endpoint)}
     if args.probe:
         try:
-            result = evaluate_one(
-                endpoint.base_url,
-                endpoint.model,
-                PROBE_QUESTIONS,
-                PROBE_STATE,
-                **endpoint.request_options(),
+            result = HttpDecisionJudge(endpoint).evaluate_one(
+                PROBE_QUESTIONS, PROBE_STATE
             )
         except (OSError, RuntimeError, ValueError) as exc:
             print(
@@ -157,9 +141,9 @@ def _read_decision_rows(path: Path) -> list[dict]:
     return rows
 
 
-def _decide_batch(args: argparse.Namespace, rubric: dict, endpoint) -> int:
-    from .packs import enforce_privacy
-
+def _decide_batch(
+    args: argparse.Namespace, rubric: dict, judge: HttpDecisionJudge
+) -> int:
     if args.workers is not None and args.concurrency is not None:
         raise ValueError("pass either --concurrency or --workers, not both")
     if args.concurrency is not None and args.concurrency < 1:
@@ -184,10 +168,9 @@ def _decide_batch(args: argparse.Namespace, rubric: dict, endpoint) -> int:
         for idx, row in enumerate(records, start=1)
     ]
     # Truncation can turn text into a complete JSON record that was not detectable in the source row.
-    enforce_privacy(
+    judge.enforce_privacy(
         rubric,
         chain(records, states) if args.max_chars is not None else records,
-        endpoint.base_url,
     )
     record_ids = [
         _normalize_record_id(row.get(args.id_field), idx, args.id_field)
@@ -198,35 +181,17 @@ def _decide_batch(args: argparse.Namespace, rubric: dict, endpoint) -> int:
         dup = next(rid for rid in record_ids if rid in seen or seen.add(rid))
         raise ValueError(f"input JSONL contains duplicate record id {dup!r}")
 
-    workers = args.concurrency if args.concurrency is not None else endpoint.workers
     started = perf_counter()
     if states:
         if args.if_configured:
-            probe = evaluate_batch(
-                endpoint.base_url,
-                endpoint.model,
-                PROBE_QUESTIONS,
-                [PROBE_STATE],
-                workers=1,
-                max_rps=endpoint.max_rps,
-                **endpoint.request_options(),
+            probe = HttpDecisionJudge(judge.endpoint).evaluate_batch(
+                PROBE_QUESTIONS, [PROBE_STATE], workers=1
             )[0]
             if not probe.get("ok"):
                 return _skip(
                     f"endpoint unreachable or failed: {probe.get('error') or 'probe failed'}"
                 )
-        results = evaluate_batch(
-            endpoint.base_url,
-            endpoint.model,
-            questions,
-            states,
-            workers=workers,
-            max_rps=endpoint.max_rps,
-            cache_dir=args.cache_dir,
-            cache_backend=args.cache_backend,
-            cache_namespace=f"decide:{args.preset}",
-            **endpoint.request_options(),
-        )
+        results = judge.evaluate_batch(questions, states, workers=args.concurrency)
     else:
         results = []
 
@@ -347,24 +312,14 @@ def _decide(args: argparse.Namespace) -> int:
             "--cache-dir, --cache-backend, --concurrency, --max-chars, "
             "--text-field, and --id-field require --input-jsonl"
         )
-    if args.cache_backend is not None and args.cache_dir is None:
-        raise ValueError("--cache-backend requires --cache-dir")
+    cache = DECIDE_ENDPOINT.cache_options(args)
     if args.preset not in presets:
         raise ValueError(
             f"unknown preset {args.preset!r}; available: {sorted(presets)}"
         )
 
     try:
-        endpoint = resolve_endpoint(
-            "rubric-judge",
-            args.base_url,
-            args.model,
-            args.api,
-            args.effort,
-            args.workers,
-            flag_provider=args.provider,
-            flag_max_rps=args.max_rps,
-        )
+        endpoint = DECIDE_ENDPOINT.resolve(args)
     except EndpointNotConfigured:
         if args.if_configured:
             return _skip(
@@ -373,10 +328,11 @@ def _decide(args: argparse.Namespace) -> int:
             )
         raise
     rubric = presets[args.preset]
+    judge = HttpDecisionJudge(
+        endpoint, cache_namespace=f"decide:{args.preset}", **cache
+    )
     if has_batch:
-        return _decide_batch(args, rubric, endpoint)
-
-    from .packs import enforce_privacy
+        return _decide_batch(args, rubric, judge)
 
     raw = (
         args.state_file.read_text(encoding="utf-8-sig")
@@ -387,15 +343,9 @@ def _decide(args: argparse.Namespace) -> int:
         state = loads_strict_json(raw)
     except json.JSONDecodeError:
         state = raw
-    enforce_privacy(rubric, (state,), endpoint.base_url)
+    judge.enforce_privacy(rubric, (state,))
     try:
-        report = evaluate_one(
-            endpoint.base_url,
-            endpoint.model,
-            rubric["questions"],
-            state,
-            **endpoint.request_options(),
-        )
+        report = judge.evaluate_one(rubric["questions"], state)
     except (OSError, RuntimeError, ValueError) as exc:
         if args.if_configured:
             return _skip(f"endpoint unreachable or failed: {exc}")
@@ -430,64 +380,6 @@ def _load_packs(refs: list[str]) -> list[dict]:
     return packs
 
 
-def _endpoint(args: argparse.Namespace, tier: str | None = None) -> Endpoint | None:
-    fields = ("base_url", "model", "api", "effort", "provider")
-    overrides = (
-        {name: getattr(args, f"{tier}_{name}", None) for name in fields} if tier else {}
-    )
-    opts = {name: overrides.get(name) or getattr(args, name) for name in fields}
-    if not (args.live or any(opts[name] for name in ("provider", "base_url", "model"))):
-        return None
-    return resolve_endpoint(
-        "rubric-judge",
-        opts["base_url"],
-        opts["model"],
-        opts["api"],
-        opts["effort"],
-        flag_provider=opts["provider"],
-        flag_max_rps=args.max_rps,
-    )
-
-
-def _endpoint_scorer(pack: dict, endpoint: Endpoint | None):
-    if endpoint is None:
-        return None
-    if endpoint.api == "chat-completions":
-        raise ValueError(
-            "Decision Packs require native decision probabilities, not chat-completions labels"
-        )
-    limiter = BatchRateLimiter(max_rps=endpoint.max_rps)
-
-    def score(record: dict) -> dict:
-        state = record["state"]
-        controls = {}
-        if (
-            endpoint.api == "decisions"
-            and isinstance(state, dict)
-            and "image_references" in state
-        ):
-            controls["input_json"] = state
-        prediction = evaluate_one(
-            endpoint.base_url,
-            endpoint.model,
-            pack["questions"],
-            state,
-            limiter=limiter,
-            advisory_metadata=True,
-            **endpoint.request_options(),
-            **controls,
-        )
-        # The legacy client uses 0 for omitted base usage, so a zero here is not verified.
-        usage = prediction.get("usage")
-        if isinstance(usage, dict):
-            for key in ("input_tokens", "output_tokens"):
-                if usage.get(key) == 0:
-                    del usage[key]
-        return prediction
-
-    return score
-
-
 def _pack_validate(args: argparse.Namespace) -> int:
     packs = _load_packs(args.packs)
     _print_report({"valid": True, "packs": [pack["pack_id"] for pack in packs]})
@@ -495,18 +387,15 @@ def _pack_validate(args: argparse.Namespace) -> int:
 
 
 def _pack_eval(args: argparse.Namespace) -> int:
-    from .packs import enforce_privacy, evaluate_pack, pack_fixtures
+    from .packs import evaluate_pack, pack_fixtures
 
     packs = _load_packs(args.packs)
-    endpoint = _endpoint(args)
-    base_url = endpoint.base_url if endpoint else None
-    if endpoint:
+    endpoint = LIVE_ENDPOINT.resolve_live(args)
+    judge = HttpDecisionJudge.for_pack(endpoint) if endpoint is not None else None
+    if judge is not None:
         for pack in packs:
-            enforce_privacy(pack, pack_fixtures(pack), base_url)
-    reports = [
-        evaluate_pack(pack, scorer=_endpoint_scorer(pack, endpoint), base_url=base_url)
-        for pack in packs
-    ]
+            judge.enforce_privacy(pack, pack_fixtures(pack))
+    reports = [evaluate_pack(pack, judge=judge) for pack in packs]
     passed = all(report["passed"] for report in reports)
     _print_report({"passed": passed, "packs": reports})
     return int(not passed)
@@ -522,17 +411,16 @@ def _cascade(args: argparse.Namespace) -> int:
         if args.input_jsonl
         else pack_fixtures(pack)
     )
-    first, second = _endpoint(args, "tier1"), _endpoint(args, "tier2")
+    first = LIVE_ENDPOINT.resolve_live(args, tier="tier1")
+    second = LIVE_ENDPOINT.resolve_live(args, tier="tier2")
     report = run_cascade(
         pack,
         records,
         mode=args.mode,
         negative_sample_rate=args.negative_sample_rate,
         seed=args.seed,
-        tier1=_endpoint_scorer(pack, first),
-        tier2=_endpoint_scorer(pack, second),
-        tier1_base_url=first.base_url if first else None,
-        tier2_base_url=second.base_url if second else None,
+        tier1=HttpDecisionJudge.for_pack(first) if first is not None else None,
+        tier2=HttpDecisionJudge.for_pack(second) if second is not None else None,
         prices=read_json(args.prices) if args.prices else None,
     )
     _print_report(report)
@@ -556,33 +444,13 @@ def _export_outcomes(args: argparse.Namespace) -> int:
     return 0
 
 
-def _live_options(parser: argparse.ArgumentParser, tier: str | None = None) -> None:
-    prefix = f"{tier}-" if tier else ""
-    if not tier:
-        parser.add_argument(
-            "--live",
-            action="store_true",
-            help="use configured endpoints instead of offline replay",
-        )
-        parser.add_argument(
-            "--max-rps",
-            type=float,
-            default=argparse.SUPPRESS,
-            help="endpoint rate limit (0 disables pacing)",
-        )
-    for name, help_text in (
-        ("provider", "decision provider shortcut"),
-        ("base-url", "decision endpoint base URL"),
-        ("model", "endpoint model identifier"),
-        ("api", "wire API"),
-        ("effort", "endpoint reasoning effort"),
-    ):
-        parser.add_argument(
-            f"--{prefix}{name}",
-            default=argparse.SUPPRESS,
-            help=help_text,
-            choices=SUPPORTED_APIS if name == "api" else None,
-        )
+def _live_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="use configured endpoints instead of offline replay",
+    )
+    LIVE_ENDPOINT.add_arguments(parser)
 
 
 def _register_evaluated_commands(decide: argparse.ArgumentParser) -> None:
@@ -630,8 +498,8 @@ def _register_evaluated_commands(decide: argparse.ArgumentParser) -> None:
         "--prices", type=Path, help="JSON per-tier USD-per-million-token price table"
     )
     _live_options(cascade)
-    _live_options(cascade, "tier1")
-    _live_options(cascade, "tier2")
+    LIVE_ENDPOINT.add_arguments(cascade, tier="tier1")
+    LIVE_ENDPOINT.add_arguments(cascade, tier="tier2")
     cascade.set_defaults(decide_command=_cascade)
 
     export = commands.add_parser(
@@ -701,16 +569,6 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--output-jsonl", type=Path, help="output JSONL path for batch scoring results"
     )
     decide.add_argument(
-        "--cache-dir",
-        type=Path,
-        help="optional batch cache path (JSON directory or SQLite file)",
-    )
-    decide.add_argument(
-        "--cache-backend",
-        choices=CACHE_BACKENDS,
-        help="disk cache backend (default: SQLite for .sqlite/.db files, JSON otherwise)",
-    )
-    decide.add_argument(
         "--concurrency",
         type=int,
         help="batch concurrency override (defaults to configured workers)",
@@ -734,25 +592,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     decide.add_argument(
         "--rubrics-file", type=Path, help="override the bundled preset file"
     )
-    decide.add_argument(
-        "--provider", help="provider shortcut: openai, gemini, or typesafe"
-    )
-    decide.add_argument("--base-url", help="decision endpoint base URL")
-    decide.add_argument("--model", help="endpoint model identifier")
-    decide.add_argument(
-        "--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)"
-    )
-    decide.add_argument(
-        "--effort", help="chat-completions reasoning effort (default: low)"
-    )
-    decide.add_argument(
-        "--workers", type=int, help="configured endpoint worker count (default: 6)"
-    )
-    decide.add_argument(
-        "--max-rps",
-        type=float,
-        help="max batch requests per second across workers (default: 4; 0 disables)",
-    )
+    DECIDE_ENDPOINT.add_arguments(decide)
     decide.add_argument(
         "--check",
         action="store_true",

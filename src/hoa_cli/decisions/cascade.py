@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
@@ -11,10 +11,10 @@ import math
 from time import perf_counter
 
 from ..io import sha256_canonical_json
+from .judge import DecisionJudge, ReplayDecisionJudge
 from .outcome_export import export_outcomes as export_outcomes
 from .packs import (
     assess_prediction,
-    enforce_privacy,
     evaluate_pack,
     validate_records,
 )
@@ -115,25 +115,24 @@ class _Scored:
 def _score(
     pack: dict,
     record: dict,
-    name: str,
-    scorer: Callable[[dict], dict] | None,
+    judge: DecisionJudge,
     prices: dict,
     *,
     use_input_ood: bool = True,
 ) -> _Scored:
-    start = perf_counter() if scorer is not None else None
+    start = perf_counter() if judge.is_live else None
     failure = None
     try:
-        prediction = record.get(name) if scorer is None else scorer(record)
+        prediction = judge.evaluate_record(pack["questions"], record)
     except ModelRefusal:
         prediction, failure = None, "refusal"
     except (OSError, RuntimeError, ValueError):
         prediction, failure = None, "scoring_error"
     source = (
         "live"
-        if scorer is not None
+        if judge.is_live
         else "replay"
-        if prediction is not None
+        if prediction is not None or failure is not None
         else "unobserved"
     )
     if not isinstance(prediction, dict):
@@ -391,13 +390,11 @@ def run_cascade(
     mode: str = "adaptive",
     negative_sample_rate: float = 0.05,
     seed: int | None = None,
-    tier1: Callable[[dict], dict] | None = None,
-    tier2: Callable[[dict], dict] | None = None,
-    tier1_base_url: str | None = None,
-    tier2_base_url: str | None = None,
+    tier1: DecisionJudge | None = None,
+    tier2: DecisionJudge | None = None,
     prices: dict | None = None,
 ) -> dict:
-    """Score a batch without taking actions. Scorers share inputs read-only in shadow."""
+    """Score a batch without taking actions. Judges share inputs read-only in shadow."""
     if mode not in {"adaptive", "shadow"}:
         raise ValueError("cascade mode must be adaptive or shadow")
     if type(seed) is not int:
@@ -412,23 +409,22 @@ def run_cascade(
             "cascade requires a Decision Pack that passes offline fixture and calibration evaluation"
         )
     validate_records(pack, records)
-    for scorer, base_url in ((tier1, tier1_base_url), (tier2, tier2_base_url)):
-        enforce_privacy(
-            pack, records, (base_url or "") if scorer is not None else base_url
-        )
+    if tier1 is None:
+        tier1 = ReplayDecisionJudge.from_field("tier1")
+    if tier2 is None:
+        tier2 = ReplayDecisionJudge.from_field("tier2")
+    tier1.enforce_privacy(pack, records)
+    tier2.enforce_privacy(pack, records)
 
     first, seconds, pair_wall = {}, {}, {}
     if mode == "shadow":
         with ThreadPoolExecutor(max_workers=2) as pool:
             for record in records:
-                started = (
-                    perf_counter() if tier1 is not None and tier2 is not None else None
-                )
+                started = perf_counter() if tier1.is_live and tier2.is_live else None
                 a = pool.submit(
                     _score,
                     pack,
                     record,
-                    "tier1",
                     tier1,
                     prices.get("tier1", {}),
                     use_input_ood=False,
@@ -437,7 +433,6 @@ def run_cascade(
                     _score,
                     pack,
                     record,
-                    "tier2",
                     tier2,
                     prices.get("tier2", {}),
                     use_input_ood=False,
@@ -447,7 +442,7 @@ def run_cascade(
                     pair_wall[record["id"]] = (perf_counter() - started) * 1000
     else:
         first = {
-            record["id"]: _score(pack, record, "tier1", tier1, prices.get("tier1", {}))
+            record["id"]: _score(pack, record, tier1, prices.get("tier1", {}))
             for record in records
         }
 
@@ -466,7 +461,7 @@ def run_cascade(
         if needed is not None:
             if b is None:
                 b = seconds[identifier] = _score(
-                    pack, record, "tier2", tier2, prices.get("tier2", {})
+                    pack, record, tier2, prices.get("tier2", {})
                 )
             adaptive_tier2.append(("tier2", b))
             if audited and b.assessment["label"] is not None:

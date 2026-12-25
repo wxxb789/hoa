@@ -766,6 +766,7 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertEqual(list(fail_dir.glob("*.tmp")), [])
 
     def test_rubric_guards_fail_closed_and_exclude_bools_and_validate_min_per_class(self):
+        from hoa_cli.decisions import ReplayDecisionJudge
         from hoa_cli.decisions.rubric import is_admitted_positive, summarize_distribution
         from hoa_cli.rubrics.mining import anchor_check
 
@@ -838,10 +839,11 @@ class DecisionsBackendTests(unittest.TestCase):
         self.assertIsNone(dist["unique_predicate_probs"])
 
         # anchor_check validates min_per_class >= 1
-        endpoint = resolve_endpoint("rubric-judge", flag_base_url=f"http://127.0.0.1:{self.port}/v1",
-                                    flag_model="fixture", env={}, repo_root=False)
         with self.assertRaisesRegex(ValueError, "min_per_class"):
-            anchor_check(stage, stage, [{"id": "a", "text": "x", "expected": True}], endpoint, min_per_class=0)
+            anchor_check(
+                stage, stage, [{"id": "a", "text": "x", "expected": True}],
+                ReplayDecisionJudge.from_field("prediction"), min_per_class=0,
+            )
 
         # config_path falls back to USERPROFILE when HOME is unset
         fake_profile = self.root / "winprofile"

@@ -19,7 +19,7 @@ from ..io import (
     loads_strict_json,
     sha256_canonical_json,
 )
-from .packs import _marked_local
+from .judge import is_marked_local
 
 
 def _digest(*parts: object) -> str:
@@ -85,7 +85,7 @@ def _record_scope(
         if children is None
         else {key: value for key, value in row.items() if key != children}
     )
-    return "local_only" if _marked_local(envelope) else scope
+    return "local_only" if is_marked_local(envelope) else scope
 
 
 def _object(value: object) -> dict:

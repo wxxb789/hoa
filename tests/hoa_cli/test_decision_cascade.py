@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 import pytest
 
 from hoa_cli.cli import main
-from hoa_cli.decisions import client
+from hoa_cli.decisions import ReplayDecisionJudge, client
 from hoa_cli.decisions.cascade import run_cascade
 from hoa_cli.decisions.packs import load_pack, pack_fixtures
 from hoa_cli.io import read_jsonl, write_jsonl
@@ -100,7 +100,7 @@ def test_adaptive_routes_ood_uncertainty_and_audited_disagreement_to_abstain(
     }
     seen = []
 
-    def second(record):
+    def second(questions, record):
         seen.append(record["id"])
         return record["tier2"]
 
@@ -109,7 +109,7 @@ def test_adaptive_routes_ood_uncertainty_and_audited_disagreement_to_abstain(
         [clear, rare, low, ood, predicted_ood, conflict, uncertain_audit, refused],
         seed=7,
         negative_sample_rate=1,
-        tier2=second,
+        tier2=ReplayDecisionJudge(second),
     )
     routes = {row["id"]: row["route"] for row in report["rows"]}
     assert routes == {
@@ -156,13 +156,17 @@ def test_negative_audit_seed_is_reproducible_and_stratified(runtime_pack):
     ]
     evaluated = []
 
-    def audit(record):
+    def audit(questions, record):
         evaluated.append(record["id"])
         return record["tier2"]
 
     def selected(records, seed):
         return run_cascade(
-            runtime_pack, records, seed=seed, negative_sample_rate=0.4, tier2=audit
+            runtime_pack,
+            records,
+            seed=seed,
+            negative_sample_rate=0.4,
+            tier2=ReplayDecisionJudge(audit),
         )["negative_audit"]["selected_ids"]
 
     first = selected(rows, 42)
@@ -190,11 +194,11 @@ def test_shadow_scores_both_tiers_on_matched_items_concurrently(runtime_pack):
         )
 
     def score(tier):
-        def evaluate(record):
+        def evaluate(questions, record):
             barriers[record["id"]].wait()
             return record[tier]
 
-        return evaluate
+        return ReplayDecisionJudge(evaluate)
 
     report = run_cascade(
         pack,
@@ -270,9 +274,9 @@ def test_shadow_compares_real_abstentions_but_excludes_invalid_and_unobserved_pa
     for name in ("missing", "invalid"):
         del rows[name]["tier2"]
 
-    def score(record):
+    def score(questions, record):
         if record["id"] == "non-dict":
-            return None
+            return "malformed"
         answer = deepcopy(record["tier1"])
         if record["id"] == "invalid":
             answer["answers"][routing]["value"] = "malformed"
@@ -280,7 +284,13 @@ def test_shadow_compares_real_abstentions_but_excludes_invalid_and_unobserved_pa
             del answer["answers"][routing]["probability"]
         return answer
 
-    report = run_cascade(pack, list(rows.values()), mode="shadow", seed=42, tier1=score)
+    report = run_cascade(
+        pack,
+        list(rows.values()),
+        mode="shadow",
+        seed=42,
+        tier1=ReplayDecisionJudge(score),
+    )
     shadow = report["shadow"]
     assert shadow["status"] == "comparable"
     assert shadow["matched_count"] == shadow["comparable_pair_count"] == 2
@@ -303,7 +313,7 @@ def test_shadow_compares_real_abstentions_but_excludes_invalid_and_unobserved_pa
     results = {row["id"]: row for row in report["rows"]}
     assert results["missing"]["tier2"]["source"] == "unobserved"
     assert results["non-dict"]["tier1"]["reason"] == "invalid_prediction"
-    assert results["non-dict"]["tier1"]["source"] == "live"
+    assert results["non-dict"]["tier1"]["source"] == "replay"
     assert results["no-probs"]["tier1"]["reason"] == "missing_probabilities"
 
 
@@ -538,14 +548,20 @@ def test_cascade_rejects_validly_shaped_but_uncalibrated_pack(runtime_pack):
         run_cascade(runtime_pack, pack_fixtures(runtime_pack), seed=0)
 
 
-def test_callable_with_no_endpoint_provenance_cannot_receive_a_private_pack():
+def test_explicit_offline_replay_can_score_a_private_pack():
     pack = load_pack("personal-preferences")
+    records = pack_fixtures(pack)
+    seen = []
 
-    def forbidden(record):
-        pytest.fail("private batch called a scorer with no trusted endpoint")
+    def score(questions, record):
+        seen.append(record["id"])
+        return record["tier1"]
 
-    with pytest.raises(ValueError, match="local_only"):
-        run_cascade(pack, pack_fixtures(pack), mode="shadow", seed=0, tier1=forbidden)
+    report = run_cascade(
+        pack, records, mode="shadow", seed=0, tier1=ReplayDecisionJudge(score)
+    )
+    assert seen == [record["id"] for record in records]
+    assert report["cost"]["actual"]["calls"] == 0
 
 
 def test_live_cascade_preflights_cloud_shadow_before_either_tier(

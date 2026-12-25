@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from hoa_cli.cli import main
-from hoa_cli.decisions import client, commands
+from hoa_cli.decisions import client
 from hoa_cli.decisions.packs import assess_prediction, load_pack, pack_fixtures
 
 
@@ -703,10 +703,10 @@ def test_multimodal_endpoint_receives_only_descriptor_state(
         if api == "decisions":
             assert options["input_json"] == state
         else:
-            assert "input_json" not in options
+            assert options["input_json"] is None
         return fixture["tier2"]
 
-    monkeypatch.setattr(commands, "evaluate_one", score)
+    monkeypatch.setattr(client, "evaluate_one", score)
     assert (
         main(
             [

@@ -315,21 +315,16 @@ class HillclimbTests(unittest.TestCase):
         self.assertFalse(sampled["disagreement_pool"][0]["candidate_positive"])
 
     def test_hillclimb_retries_429_but_fails_fast_on_non_429_errors(self) -> None:
-        from hoa_cli.config import resolve_endpoint
+        from argparse import Namespace
+
         from hoa_cli.decisions.client import RetryableEndpointError
+        from hoa_cli.rubrics.hillclimb_commands import _judge
         from hoa_cli.rubrics.hillclimb_scoring import predict
 
         stage_cfg = rubric("candidate")
         rows = [{"id": "r1", "text": "case-positive"}, {"id": "r2", "text": "ordinary"}]
-        endpoint = resolve_endpoint(
-            "rubric-tune",
-            flag_base_url="http://127.0.0.1:9/v1",
-            flag_model="fixture",
-            flag_workers=2,
-            flag_max_rps=0,
-            env={},
-            root=self.root,
-            repo_root=False,
+        judge = _judge(
+            Namespace(base_url="http://127.0.0.1:9/v1", model="fixture", workers=2, max_rps=0)
         )
         seen: dict[str, int] = {}
 
@@ -352,7 +347,7 @@ class HillclimbTests(unittest.TestCase):
 
         with patch("hoa_cli.decisions.client._post", side_effect=flaky_429), \
                 patch("hoa_cli.decisions.client.time.sleep"):
-            preds = predict(rows, stage_cfg, endpoint)
+            preds = predict(rows, stage_cfg, judge)
         self.assertEqual([p.choice for p in preds], ["alpha", "routine"])
         self.assertEqual(seen["case-positive"], 2)
 
@@ -366,5 +361,5 @@ class HillclimbTests(unittest.TestCase):
         with patch("hoa_cli.decisions.client._post", side_effect=fail_503), \
                 patch("hoa_cli.decisions.client.time.sleep"):
             with self.assertRaisesRegex(ValueError, "503"):
-                predict([rows[0]], stage_cfg, endpoint)
+                predict([rows[0]], stage_cfg, judge)
         self.assertEqual(calls_503["n"], 1)

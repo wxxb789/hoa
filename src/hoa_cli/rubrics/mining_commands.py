@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from time import perf_counter
 
-from ..config import Endpoint, SUPPORTED_APIS, resolve_endpoint
+from ..decisions.judge import EndpointCliSpec, HttpDecisionJudge
 from ..decisions.rubric import DEFAULT_MINING_RUBRICS, load_stage, stage_from_document
 from ..io import (
     atomic_write_text,
@@ -48,19 +48,13 @@ from .contrast import (
 )
 
 
-def _endpoint(args: argparse.Namespace) -> Endpoint:
-    if args.cache_backend is not None and args.cache_dir is None:
-        raise ValueError("--cache-backend requires --cache-dir")
-    return resolve_endpoint(
-        "hoa-mine",
-        args.base_url,
-        args.model,
-        args.api,
-        args.effort,
-        args.workers,
-        flag_provider=args.provider,
-        flag_max_rps=args.max_rps,
-        shared=False,
+MINE_ENDPOINT = EndpointCliSpec("hoa-mine", shared=False, include_cache="backend")
+
+
+def _bind_judge(args: argparse.Namespace, namespace: str) -> HttpDecisionJudge:
+    cache = MINE_ENDPOINT.cache_options(args)
+    return HttpDecisionJudge(
+        MINE_ENDPOINT.resolve(args), cache_namespace=namespace, **cache
     )
 
 
@@ -89,7 +83,7 @@ def _load_baseline_arg(path: Path | None) -> tuple[str, dict | None]:
 
 
 def _judge(args: argparse.Namespace) -> int:
-    endpoint = _endpoint(args)
+    judge = _bind_judge(args, "mine")
     stage = load_stage(args.rubrics, args.stage)
     baseline_text, baseline_index = _load_baseline_arg(args.baseline_file)
     records = read_jsonl(args.input)
@@ -97,13 +91,11 @@ def _judge(args: argparse.Namespace) -> int:
     rows = judge_records(
         records,
         stage,
-        endpoint,
+        judge,
         baseline_text,
         baseline_index=baseline_index,
         top_k=args.top_k,
         retrieval_max_chars=args.retrieval_max_chars,
-        cache_dir=args.cache_dir,
-        cache_backend=args.cache_backend,
         incident_evidence=args.incident_evidence,
     )
     write_jsonl(args.output, rows)
@@ -208,10 +200,8 @@ def _anchors(args: argparse.Namespace) -> int:
         before,
         after,
         anchors,
-        _endpoint(args),
+        _bind_judge(args, "anchors"),
         min_per_class=args.min_per_class,
-        cache_dir=args.cache_dir,
-        cache_backend=args.cache_backend,
     )
     _report(
         {
@@ -420,42 +410,12 @@ def _rubric_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--base-url", help="decision endpoint base URL")
-    parser.add_argument("--model", help="endpoint model identifier")
-    parser.add_argument(
-        "--provider", help="provider shortcut: openai, gemini, or typesafe"
-    )
-    parser.add_argument(
-        "--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)"
-    )
-    parser.add_argument(
-        "--effort", help="chat-completions reasoning effort (default: low)"
-    )
-    parser.add_argument("--workers", type=int, help="concurrent requests (default: 6)")
-    parser.add_argument(
-        "--max-rps",
-        type=float,
-        help="max requests per second across workers (default: 4; 0 disables)",
-    )
-    parser.add_argument(
-        "--cache-dir",
-        type=Path,
-        help="optional JSON cache directory or SQLite cache file",
-    )
-    parser.add_argument(
-        "--cache-backend",
-        choices=("sqlite", "json"),
-        help="default: SQLite for .db/.sqlite, JSON otherwise",
-    )
-    _rubric_flag(parser)
-
-
 def register(subparsers: argparse._SubParsersAction) -> None:
     mine = subparsers.add_parser("mine", help="judge and filter mined session data")
     commands = mine.add_subparsers(dest="command", required=True)
     judge = commands.add_parser("judge", help="score JSONL skeletons or spans")
-    _endpoint_flags(judge)
+    MINE_ENDPOINT.add_arguments(judge)
+    _rubric_flag(judge)
     judge.add_argument(
         "--stage", required=True, help="rubric stage (l0, l1-v1, l1-v2, l3-novelty)"
     )
@@ -791,7 +751,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     anchors = commands.add_parser(
         "anchor-check", help="check rubric monotonicity on locked anchors"
     )
-    _endpoint_flags(anchors)
+    MINE_ENDPOINT.add_arguments(anchors)
+    _rubric_flag(anchors)
     anchors.add_argument("--baseline-stage", default="l1-v1")
     anchors.add_argument("--candidate-stage", default="l1-v2")
     anchors.add_argument(
