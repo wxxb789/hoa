@@ -3,10 +3,11 @@ import json
 from pathlib import Path
 from time import perf_counter
 
-from ..config import Endpoint, SUPPORTED_APIS, resolve_endpoint
+from ..decisions.judge import EndpointCliSpec, HttpDecisionJudge
 from ..decisions.rubric import DEFAULT_MINING_RUBRICS, load_stage, stage_from_document
 from ..io import (
     atomic_write_text,
+    emit_json,
     iter_jsonl,
     read_json,
     read_jsonl,
@@ -48,24 +49,14 @@ from .contrast import (
 )
 
 
-def _endpoint(args: argparse.Namespace) -> Endpoint:
-    if args.cache_backend is not None and args.cache_dir is None:
-        raise ValueError("--cache-backend requires --cache-dir")
-    return resolve_endpoint(
-        "hoa-mine",
-        args.base_url,
-        args.model,
-        args.api,
-        args.effort,
-        args.workers,
-        flag_provider=args.provider,
-        flag_max_rps=args.max_rps,
-        shared=False,
+MINE_ENDPOINT = EndpointCliSpec("hoa-mine", shared=False, include_cache="backend")
+
+
+def _bind_judge(args: argparse.Namespace, namespace: str) -> HttpDecisionJudge:
+    cache = MINE_ENDPOINT.cache_options(args)
+    return HttpDecisionJudge(
+        MINE_ENDPOINT.resolve(args), cache_namespace=namespace, **cache
     )
-
-
-def _report(value: dict) -> None:
-    print(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False))
 
 
 def _load_baseline_arg(path: Path | None) -> tuple[str, dict | None]:
@@ -89,7 +80,7 @@ def _load_baseline_arg(path: Path | None) -> tuple[str, dict | None]:
 
 
 def _judge(args: argparse.Namespace) -> int:
-    endpoint = _endpoint(args)
+    judge = _bind_judge(args, "mine")
     stage = load_stage(args.rubrics, args.stage)
     baseline_text, baseline_index = _load_baseline_arg(args.baseline_file)
     records = read_jsonl(args.input)
@@ -97,13 +88,11 @@ def _judge(args: argparse.Namespace) -> int:
     rows = judge_records(
         records,
         stage,
-        endpoint,
+        judge,
         baseline_text,
         baseline_index=baseline_index,
         top_k=args.top_k,
         retrieval_max_chars=args.retrieval_max_chars,
-        cache_dir=args.cache_dir,
-        cache_backend=args.cache_backend,
         incident_evidence=args.incident_evidence,
     )
     write_jsonl(args.output, rows)
@@ -127,7 +116,7 @@ def _judge(args: argparse.Namespace) -> int:
         report["low_lexical_overlap"] = sum(
             1 for row in rows if (row.get("retrieval") or {}).get("low_lexical_overlap")
         )
-    _report(report)
+    emit_json(report)
     return int(failed != 0)
 
 
@@ -145,7 +134,7 @@ def _filter(args: argparse.Namespace) -> int:
         strict=args.strict,
     )
     write_jsonl(args.output, rows)
-    _report(report)
+    emit_json(report)
     return 0
 
 
@@ -163,7 +152,7 @@ def _select(args: argparse.Namespace) -> int:
         min_anomaly=args.min_anomaly,
     )
     write_jsonl(args.output, rows)
-    _report(
+    emit_json(
         {"stage": args.stage, "selected_spans": len(rows), "output": str(args.output)}
     )
     return 0
@@ -181,7 +170,7 @@ def _residuals(args: argparse.Namespace) -> int:
         top_k=args.top_k,
     )
     write_json(args.output, report)
-    _report(
+    emit_json(
         {key: value for key, value in report.items() if not isinstance(value, list)}
     )
     return 0
@@ -208,12 +197,10 @@ def _anchors(args: argparse.Namespace) -> int:
         before,
         after,
         anchors,
-        _endpoint(args),
+        _bind_judge(args, "anchors"),
         min_per_class=args.min_per_class,
-        cache_dir=args.cache_dir,
-        cache_backend=args.cache_backend,
     )
-    _report(
+    emit_json(
         {
             "baseline_stage": args.baseline_stage,
             "candidate_stage": args.candidate_stage,
@@ -235,14 +222,14 @@ def _baseline(args: argparse.Namespace) -> int:
             digest_max_chars=args.digest_max_chars,
         )
         write_json(args.output, index)
-        _report({"format": "index", **index["stats"], "output": str(args.output)})
+        emit_json({"format": "index", **index["stats"], "output": str(args.output)})
         return 0
     text, report = build_baseline(
         args.repo, max_chars=args.max_chars, per_file_chars=args.per_file_chars
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(text, encoding="utf-8", newline="\n")
-    _report({"format": "markdown", **report, "output": str(args.output)})
+    emit_json({"format": "markdown", **report, "output": str(args.output)})
     return 0
 
 
@@ -290,7 +277,7 @@ def _disagreements(args: argparse.Namespace) -> int:
         top_k=args.top_k,
     )
     write_json(args.output, report)
-    _report(
+    emit_json(
         {
             "labels": report["labels"],
             "coverage": report["coverage"],
@@ -340,7 +327,7 @@ def _contrast(args: argparse.Namespace) -> int:
         return 0
     if args.output:
         write_json(args.output, report)
-        _report(
+        emit_json(
             {
                 "labels": report["labels"],
                 "denominators": report["denominators"],
@@ -354,7 +341,7 @@ def _contrast(args: argparse.Namespace) -> int:
             }
         )
     else:
-        _report(report)
+        emit_json(report)
     return 0
 
 
@@ -392,7 +379,7 @@ def _digest(args: argparse.Namespace) -> int:
             for signal in signals
         ),
     )
-    _report({"signals": len(signals), "output": str(args.output)})
+    emit_json({"signals": len(signals), "output": str(args.output)})
     return 0
 
 
@@ -407,7 +394,7 @@ def _bridge_retro(args: argparse.Namespace) -> int:
         signals=args.signals,
     )
     write_retrieval_bundle(args.output, bundle)
-    _report({"records": len(bundle["records"]), "output": str(args.output)})
+    emit_json({"records": len(bundle["records"]), "output": str(args.output)})
     return 0
 
 
@@ -420,42 +407,12 @@ def _rubric_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--base-url", help="decision endpoint base URL")
-    parser.add_argument("--model", help="endpoint model identifier")
-    parser.add_argument(
-        "--provider", help="provider shortcut: openai, gemini, or typesafe"
-    )
-    parser.add_argument(
-        "--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)"
-    )
-    parser.add_argument(
-        "--effort", help="chat-completions reasoning effort (default: low)"
-    )
-    parser.add_argument("--workers", type=int, help="concurrent requests (default: 6)")
-    parser.add_argument(
-        "--max-rps",
-        type=float,
-        help="max requests per second across workers (default: 4; 0 disables)",
-    )
-    parser.add_argument(
-        "--cache-dir",
-        type=Path,
-        help="optional JSON cache directory or SQLite cache file",
-    )
-    parser.add_argument(
-        "--cache-backend",
-        choices=("sqlite", "json"),
-        help="default: SQLite for .db/.sqlite, JSON otherwise",
-    )
-    _rubric_flag(parser)
-
-
 def register(subparsers: argparse._SubParsersAction) -> None:
     mine = subparsers.add_parser("mine", help="judge and filter mined session data")
     commands = mine.add_subparsers(dest="command", required=True)
     judge = commands.add_parser("judge", help="score JSONL skeletons or spans")
-    _endpoint_flags(judge)
+    MINE_ENDPOINT.add_arguments(judge)
+    _rubric_flag(judge)
     judge.add_argument(
         "--stage", required=True, help="rubric stage (l0, l1-v1, l1-v2, l3-novelty)"
     )
@@ -791,7 +748,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     anchors = commands.add_parser(
         "anchor-check", help="check rubric monotonicity on locked anchors"
     )
-    _endpoint_flags(anchors)
+    MINE_ENDPOINT.add_arguments(anchors)
+    _rubric_flag(anchors)
     anchors.add_argument("--baseline-stage", default="l1-v1")
     anchors.add_argument("--candidate-stage", default="l1-v2")
     anchors.add_argument(

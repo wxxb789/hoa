@@ -18,7 +18,7 @@ from urllib.parse import SplitResult, urlsplit
 
 import yaml
 
-from .loc_scan import LocScanError, list_tracked_files, resolve_git_root
+from .git_evidence import GitEvidenceError, list_tracked_files
 
 PUBLIC_PYPI = "https://pypi.org/simple"
 PUBLIC_PYPI_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
@@ -73,18 +73,25 @@ LOCKFILE_NAMES = frozenset(
 )
 
 # Trivially complete lexical pattern matching known non-public / private artifact feed host shapes.
-NON_PUBLIC_FEED_HOST = re.compile(
+NON_PUBLIC_FEED_HOST_PATTERN = (
     r"(?<![a-z0-9_.-])"
     r"(?:[a-z0-9_-]+\.)*"
     r"(?:"
     r"pkgs\.(?:visualstudio|dev\.azure)\.com"
     r"|artifacts\.dev\.azure\.com"
-    r"|[a-z0-9_-]*packagefeed[a-z0-9_-]*(?:\.[a-z0-9_-]+)*"
+    r"|microsoft\.io"
+    r"|[a-z0-9_-]*package"
+    r"feed[a-z0-9_-]*(?:\.[a-z0-9_-]+)*"
     r"|(?:visualstudio\.com|dev\.azure\.com)"
     r"(?=(?::[0-9]+)?/(?:[^\s\"'<>?#]*/)?_packaging(?:[/\s\"'<>?#]|$))"
     r")"
-    r"(?![a-z0-9_-]|\.[a-z0-9_-])",
-    re.IGNORECASE,
+    r"(?![a-z0-9_-]|\.[a-z0-9_-])"
+)
+NON_PUBLIC_FEED_HOST = re.compile(
+    NON_PUBLIC_FEED_HOST_PATTERN, re.IGNORECASE | re.ASCII
+)
+NON_PUBLIC_FEED_HOST_BYTES = re.compile(
+    NON_PUBLIC_FEED_HOST_PATTERN.encode("ascii"), re.IGNORECASE
 )
 # Trivially complete lexical token for legacy SRI SHA-1 integrity strings (`sha1-<base64>`).
 SHA1_INTEGRITY_RE = re.compile(r"sha1-[A-Za-z0-9+/=_-]{8,}")
@@ -702,9 +709,8 @@ def scan_repo_lockfiles(
     """Scan tracked lockfiles and package manifests in `repo_path`."""
     resolved = repo_path.resolve()
     try:
-        resolve_git_root(resolved)
         tracked = list_tracked_files(resolved)
-    except LocScanError as exc:
+    except GitEvidenceError as exc:
         raise LockfileScanError(str(exc)) from exc
 
     if not tracked:
@@ -720,9 +726,8 @@ def scan_repo_lockfiles(
     scanned = 0
     findings: list[LockfileFinding] = []
 
-    for raw_relative in tracked:
-        relative = raw_relative.replace("\\", "/")
-        name = Path(relative).name
+    for relative in tracked:
+        name = PurePosixPath(relative).name
         if name not in target_names and name.lower() not in lower_xml_names:
             continue
         path = resolved / relative

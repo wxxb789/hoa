@@ -8,7 +8,7 @@ from heapq import nsmallest
 from pathlib import Path
 from typing import Literal
 
-from hoa_cli.config import Endpoint
+from hoa_cli.decisions.judge import DecisionJudge
 from hoa_cli.decisions.rubric import (
     confusion_pairs,
     is_admitted_positive,
@@ -36,7 +36,7 @@ from .hillclimb_scoring import (
 )
 
 # CLI callers can defer config lookup until their local inputs have been validated.
-type EndpointSource = Endpoint | Callable[[], Endpoint]
+type JudgeSource = DecisionJudge | Callable[[], DecisionJudge]
 
 
 def stratified_split(
@@ -75,7 +75,7 @@ def evaluate_dataset(
     rubric: Path,
     dataset: Path,
     *,
-    endpoint: EndpointSource,
+    judge: JudgeSource,
     stage: str | None = None,
     mode: Literal["train", "holdout"] = "train",
     max_errors: int = 10,
@@ -83,7 +83,6 @@ def evaluate_dataset(
     beta: float = 0.5,
     anchors: Path | None = None,
     check_anchors: bool = False,
-    cache_dir: Path | None = None,
     temporal_train: Path | None = None,
     temporal_dev: Path | None = None,
     predictions_out: Path | None = None,
@@ -140,7 +139,7 @@ def evaluate_dataset(
         )
         if temporal_train is not None and anchor_rows is not None:
             validate_windows(("anchors", anchor_rows), ("holdout", rows))
-        resolved = endpoint() if callable(endpoint) else endpoint
+        resolved = judge() if callable(judge) else judge
         # Holdout cache namespace is strictly isolated from train cache namespace.
         ns = "train" if train else "holdout"
         evaluated = [] if predictions_out is not None else None
@@ -151,7 +150,6 @@ def evaluate_dataset(
             threshold=threshold,
             beta=beta,
             max_errors=max_errors if train else None,
-            cache_dir=cache_dir,
             cache_namespace=ns,
             evaluated=evaluated,
         )
@@ -163,7 +161,6 @@ def evaluate_dataset(
                 resolved,
                 threshold=threshold,
                 beta=beta,
-                cache_dir=cache_dir,
                 cache_namespace=f"{ns}-anchors",
             )
             if train:
@@ -188,7 +185,7 @@ def run_step(
     best_out: Path,
     ledger: Path,
     *,
-    endpoint: EndpointSource,
+    judge: JudgeSource,
     stage: str | None = None,
     baseline_stage: str | None = None,
     candidate_stage: str | None = None,
@@ -198,7 +195,6 @@ def run_step(
     check_anchors: bool = False,
     out_dir: Path | None = None,
     note: str = "",
-    cache_dir: Path | None = None,
 ) -> dict:
     """Record one training comparison and promote only a strict, anchor-safe improvement."""
     validate_scoring(threshold, beta)
@@ -225,14 +221,13 @@ def run_step(
         raise ValueError(
             "candidate changed the locked embedded anchors; use an external --anchors file instead"
         )
-    resolved = endpoint() if callable(endpoint) else endpoint
+    resolved = judge() if callable(judge) else judge
     before = score_rows(
         rows,
         before_stage,
         resolved,
         threshold=threshold,
         beta=beta,
-        cache_dir=cache_dir,
         cache_namespace="train",
     )
     after = score_rows(
@@ -241,7 +236,6 @@ def run_step(
         resolved,
         threshold=threshold,
         beta=beta,
-        cache_dir=cache_dir,
         cache_namespace="train",
     )
     passed = True
@@ -253,7 +247,6 @@ def run_step(
                 resolved,
                 threshold=threshold,
                 beta=beta,
-                cache_dir=cache_dir,
                 cache_namespace="train-anchors",
             )
         passed = after["anchors"]["passed"]
@@ -304,13 +297,12 @@ def sample_unlabeled(
     candidate: Path,
     pool: Path,
     *,
-    endpoint: EndpointSource,
+    judge: JudgeSource,
     stage: str | None = None,
     baseline_stage: str | None = None,
     candidate_stage: str | None = None,
     threshold: float = 0.5,
     max_items: int = 10,
-    cache_dir: Path | None = None,
 ) -> dict:
     """Rank unlabeled items for review without producing expected labels or evaluation scores."""
     validate_threshold(threshold)
@@ -319,13 +311,9 @@ def sample_unlabeled(
     before_stage = load_stage(baseline, baseline_stage or stage, require_axes=True)
     after_stage = load_stage(candidate, candidate_stage or stage, require_axes=True)
     rows = read_records(pool, labeled=False)
-    resolved = endpoint() if callable(endpoint) else endpoint
-    left = predict(
-        rows, before_stage, resolved, cache_dir=cache_dir, cache_namespace="unlabeled"
-    )
-    right = predict(
-        rows, after_stage, resolved, cache_dir=cache_dir, cache_namespace="unlabeled"
-    )
+    resolved = judge() if callable(judge) else judge
+    left = predict(rows, before_stage, resolved, cache_namespace="unlabeled")
+    right = predict(rows, after_stage, resolved, cache_namespace="unlabeled")
     disagreement, confusion, ood = [], [], []
     pairs = Counter()
     for row, before, after in zip(rows, left, right, strict=True):

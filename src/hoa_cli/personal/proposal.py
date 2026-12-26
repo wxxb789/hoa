@@ -1,389 +1,44 @@
-"""Evidence-backed `hoa.proposal.v1` validation and safe proposal adoption."""
+"""Plan and apply evidence-backed edits to personal skills."""
 
 from __future__ import annotations
 
 import difflib
-import json
-import re
 from collections import Counter
-from functools import partial
 from pathlib import Path
 from typing import Any
 
-from ..io import unique_json_object
-from .compose_render import _sync_trigger_description
-from .graph import (
-    check_skills_root,
-    extract_trigger_terms,
-    prompt_matches_terms,
+from ..markdown import normalize_newlines, section_span
+from ..proposal_record import (
+    is_pending_proposal,
+    record_digest,
+    validate_proposal_record,
 )
-from .rules import EMPTY_PREFERENCES, bounded_line, validate_lines
-from .markdown import section_span, structure
+from ..skill_rules import (
+    EMPTY_PREFERENCES,
+    PROTECTED_HEADING_RE,
+    PersonalError,
+    bounded_line,
+)
+from .compose_render import _sync_trigger_description
+from .graph import check_skills_root
 from .mutation import PersonalWrite, plan_skill_change, run_personal_write
+from .routing import extract_trigger_terms, prompt_matches_terms
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
-    MUST_HOLD_HEADING,
-    PROTECTED_HEADING_RE,
-    SLUG_RE,
     Block,
-    PersonalError,
     append_to_section,
     detect_newline,
     editable_structure,
     entry_path,
     load_manifest,
-    normalize_newlines,
     parse_blocks,
     read_text_file,
     replace_section_body,
     sha256_text,
-    snapshot_id_for,
     split_frontmatter,
-    validate_slug,
 )
-
-PROPOSAL_SCHEMA_VERSION = "hoa.proposal.v1"
-REQUIRED_KEYS = frozenset(
-    {
-        "schema_version",
-        "proposal_id",
-        "title",
-        "rationale",
-        "target_skill",
-        "target_section",
-        "proposed_markdown",
-        "positive_examples",
-        "hard_negatives",
-        "evidence_refs",
-        "data_origin",
-        "weakens_gate",
-    }
-)
-EXAMPLE_KEYS = ("prompt", "expected_match")
-EVIDENCE_KEYS = ("source", "ref", "summary")
-DATA_ORIGINS = frozenset({"measured", "synthetic"})
-PROPOSAL_ACTIONS = frozenset({"add", "replace", "remove", "retire", "promote_to_check"})
-SIGNAL_KEYS = ("signal_id", "signal_kind")
-OPTIONAL_KEYS = frozenset(
-    {"action", "target_markdown", "pending_suggestions", *SIGNAL_KEYS}
-)
-_CAPABILITY_REFERENCE = re.compile(r"Read \.\./[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md")
-HTML_RE = re.compile(r"<(?:[!?]|/?[a-zA-Z][a-zA-Z0-9-]*(?=[\s/>]))")
-MARKER_RE = re.compile(r"<!--\s*hoa:block:")
-SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
-EXOTIC_LINE_BREAK_RE = re.compile(r"[\v\f\x1c-\x1e\x85\u2028\u2029]")
-
-
-def _is_must_hold(heading: str) -> bool:
-    return (
-        " ".join(heading.rstrip().rstrip("#").casefold().split()) == MUST_HOLD_HEADING
-    )
-
-
-def _plain_markdown(value: object, where: str) -> str:
-    markdown = normalize_newlines(_require_nonempty_string(value, where))
-    if EXOTIC_LINE_BREAK_RE.search(markdown):
-        raise PersonalError(f"{where} must use plain Markdown line breaks")
-    if MARKER_RE.search(markdown):
-        raise PersonalError(f"{where} may not inject ownership block markers")
-    markers = structure(markdown)
-    if any(marker.kind == "code_block" for marker in markers):
-        raise PersonalError(f"{where} may not inject indented code blocks")
-    if markers or HTML_RE.search(markdown):
-        raise PersonalError(f"{where} may not inject headings, fences, or raw HTML")
-    return markdown
-
-
-def _require_nonempty_string(value: object, where: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise PersonalError(f"{where} must be a non-empty string, got {value!r}")
-    if SURROGATE_RE.search(value):
-        raise PersonalError(f"{where} must be valid UTF-8 text")
-    return value
-
-
-def _validate_examples(
-    value: object,
-    *,
-    where: str,
-    expected: bool,
-) -> list[dict[str, Any]]:
-    if not isinstance(value, list) or not value:
-        raise PersonalError(f"{where} must be a non-empty array")
-    validated: list[dict[str, Any]] = []
-    for index, entry in enumerate(value):
-        item_where = f"{where}[{index}]"
-        if not isinstance(entry, dict):
-            raise PersonalError(f"{item_where} must be an object")
-        missing = [key for key in EXAMPLE_KEYS if key not in entry]
-        extra = sorted(set(entry) - set(EXAMPLE_KEYS), key=repr)
-        if missing:
-            raise PersonalError(f"{item_where} missing keys: {missing}")
-        if extra:
-            raise PersonalError(f"{item_where} has unknown keys: {extra}")
-        prompt = _require_nonempty_string(entry["prompt"], f"{item_where}.prompt")
-        match = entry["expected_match"]
-        if not isinstance(match, bool) or match is not expected:
-            raise PersonalError(
-                f"{item_where}.expected_match must be {str(expected).lower()}, got {match!r}"
-            )
-        validated.append({"prompt": prompt, "expected_match": match})
-    return validated
-
-
-def is_pending_proposal(record: dict[str, Any]) -> bool:
-    if "pending_suggestions" in record:
-        return True
-    # Older comparison exports carried prose in proposed_markdown alone.
-    markdown = record["proposed_markdown"]
-    return (
-        "action" not in record
-        and record["target_skill"] is None
-        and record["target_section"] == "Preferences"
-        and markdown.startswith("- For ")
-        and "Keep verification, review, and merge gates unchanged" in markdown
-        and any(
-            ref["ref"].startswith("mirror-compare:") for ref in record["evidence_refs"]
-        )
-    )
-
-
-def validate_proposal_record(
-    record: object, *, source: str = "proposal"
-) -> dict[str, Any]:
-    """Validate a `hoa.proposal.v1` object fail-closed and return a normalized copy."""
-    if not isinstance(record, dict):
-        raise PersonalError(f"{source}: proposal must be a JSON object")
-    missing = sorted(REQUIRED_KEYS - set(record))
-    if missing:
-        raise PersonalError(f"{source}: missing keys: {missing}")
-    extra = sorted(set(record) - REQUIRED_KEYS - OPTIONAL_KEYS, key=repr)
-    if extra:
-        raise PersonalError(f"{source}: unknown keys: {extra}")
-    if record.get("schema_version") != PROPOSAL_SCHEMA_VERSION:
-        raise PersonalError(
-            f"{source}: schema_version must be {PROPOSAL_SCHEMA_VERSION!r}, "
-            f"got {record.get('schema_version')!r}"
-        )
-    proposal_id = _require_nonempty_string(
-        record["proposal_id"], f"{source}: proposal_id"
-    )
-    if not SLUG_RE.fullmatch(proposal_id):
-        raise PersonalError(
-            f"{source}: proposal_id must be kebab-case slug, got {proposal_id!r}"
-        )
-    title = _require_nonempty_string(record["title"], f"{source}: title")
-    rationale = _require_nonempty_string(record["rationale"], f"{source}: rationale")
-    target_skill = record["target_skill"]
-    if target_skill is not None:
-        target_skill = _require_nonempty_string(target_skill, f"{source}: target_skill")
-        try:
-            validate_slug(target_skill, label="target_skill")
-        except PersonalError as error:
-            raise PersonalError(f"{source}: {error}") from error
-    target_section = _require_nonempty_string(
-        record["target_section"], f"{source}: target_section"
-    ).strip()
-    if target_section.startswith("#"):
-        raise PersonalError(
-            f"{source}: target_section must be the heading name without leading '#', "
-            f"got {target_section!r}"
-        )
-    action = record.get("action")
-    if "action" in record and (
-        not isinstance(action, str) or action not in PROPOSAL_ACTIONS
-    ):
-        raise PersonalError(
-            f"{source}: action must be one of {sorted(PROPOSAL_ACTIONS)}"
-        )
-    if _is_must_hold(target_section) or (
-        action != "promote_to_check" and PROTECTED_HEADING_RE.search(target_section)
-    ):
-        raise PersonalError(
-            f"{source}: proposals may not target Must-hold rules or protected checks"
-        )
-    proposed_markdown = _plain_markdown(
-        record["proposed_markdown"], f"{source}: proposed_markdown"
-    )
-    optional = {"action": action} if action is not None else {}
-    if any(key in record for key in SIGNAL_KEYS):
-        for key in SIGNAL_KEYS:
-            optional[key] = _require_nonempty_string(
-                record.get(key), f"{source}: {key}"
-            )
-    if action == "replace":
-        optional["target_markdown"] = _plain_markdown(
-            record.get("target_markdown"), f"{source}: target_markdown"
-        )
-        validate_lines(
-            optional["target_markdown"],
-            target_section,
-            f"{source}: exact target_markdown",
-            removable=True,
-        )
-    elif "target_markdown" in record:
-        raise PersonalError(
-            f"{source}: target_markdown is only valid for action 'replace'"
-        )
-    positive_examples = _validate_examples(
-        record["positive_examples"], where=f"{source}: positive_examples", expected=True
-    )
-    hard_negatives = _validate_examples(
-        record["hard_negatives"], where=f"{source}: hard_negatives", expected=False
-    )
-    evidence_refs = record["evidence_refs"]
-    if not isinstance(evidence_refs, list) or not evidence_refs:
-        raise PersonalError(f"{source}: evidence_refs must be a non-empty array")
-    validated_refs: list[dict[str, Any]] = []
-    for index, entry in enumerate(evidence_refs):
-        item_where = f"{source}: evidence_refs[{index}]"
-        if not isinstance(entry, dict):
-            raise PersonalError(f"{item_where} must be an object")
-        missing = [key for key in EVIDENCE_KEYS if key not in entry]
-        extra = sorted(set(entry) - set(EVIDENCE_KEYS), key=repr)
-        if missing:
-            raise PersonalError(f"{item_where} missing keys: {missing}")
-        if extra:
-            raise PersonalError(f"{item_where} has unknown keys: {extra}")
-        validated_refs.append(
-            {
-                key: _require_nonempty_string(entry[key], f"{item_where}.{key}")
-                for key in EVIDENCE_KEYS
-            }
-        )
-    data_origin = record["data_origin"]
-    if not isinstance(data_origin, str) or data_origin not in DATA_ORIGINS:
-        raise PersonalError(
-            f"{source}: data_origin must be one of {sorted(DATA_ORIGINS)}, "
-            f"got {data_origin!r}"
-        )
-    weakens_gate = record["weakens_gate"]
-    if not isinstance(weakens_gate, bool):
-        raise PersonalError(
-            f"{source}: weakens_gate must be boolean false, got {weakens_gate!r}"
-        )
-    if weakens_gate is not False:
-        raise PersonalError(
-            f"{source}: weakens_gate: true is rejected fail-closed; "
-            "a proposal may not weaken a gate"
-        )
-    where = f"{source}: proposed_markdown"
-    if "pending_suggestions" in record:
-        pending = record["pending_suggestions"]
-        if action is not None or pending != [proposed_markdown]:
-            raise PersonalError(
-                f"{source}: pending_suggestions must contain only the advisory proposed_markdown without an action"
-            )
-        optional["pending_suggestions"] = pending
-    validated = {
-        "schema_version": PROPOSAL_SCHEMA_VERSION,
-        "proposal_id": proposal_id,
-        "title": title,
-        "rationale": rationale,
-        "target_skill": target_skill,
-        "target_section": target_section,
-        "proposed_markdown": proposed_markdown,
-        "positive_examples": positive_examples,
-        "hard_negatives": hard_negatives,
-        "evidence_refs": validated_refs,
-        "data_origin": data_origin,
-        "weakens_gate": weakens_gate,
-        **optional,
-    }
-    if is_pending_proposal(validated):
-        return validated
-    if action == "retire":
-        if target_section != "Retirement" or not re.fullmatch(
-            r"sha256:[0-9a-f]{64}", proposed_markdown
-        ):
-            raise PersonalError(
-                f"{source}: retire requires target_section 'Retirement' and proposed_markdown "
-                "'sha256:<exact current SKILL.md byte digest>'"
-            )
-    elif action == "promote_to_check":
-        if proposed_markdown.strip("\n") not in (
-            "Keep routing scoped.",
-            "Keep release routing scoped.",
-        ):
-            raise PersonalError(f"{where}: expected a bounded routing check label")
-    elif target_section.casefold() == "conditional capabilities":
-        if not (action is None and _CAPABILITY_REFERENCE.fullmatch(proposed_markdown)):
-            raise PersonalError(
-                f"{where}: use --merge to change Conditional Capabilities"
-            )
-    else:
-        validate_lines(
-            proposed_markdown, target_section, where, removable=action == "remove"
-        )
-    return validated
-
-
-def _decode_json(text: str, source: str) -> object:
-    return json.loads(
-        text,
-        object_pairs_hook=partial(
-            unique_json_object,
-            on_duplicate=lambda key: PersonalError(
-                f"{source}: duplicate JSON key {key!r}"
-            ),
-        ),
-    )
-
-
-def record_digest(record: dict[str, Any]) -> str:
-    return sha256_text(json.dumps(record, sort_keys=True, separators=(",", ":")))
-
-
-def load_proposal(path: Path, *, proposal_id: str | None = None) -> dict[str, Any]:
-    """Read a JSON object or select one validated record from a JSONL file."""
-    target = Path(path)
-    if not target.is_file():
-        raise PersonalError(f"{target}: proposal file does not exist")
-    try:
-        raw = target.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
-        raise PersonalError(f"{target}: unreadable proposal JSON ({error})") from error
-
-    try:
-        record = _decode_json(raw, str(target))
-    except json.JSONDecodeError as error:
-        if error.msg != "Extra data":
-            raise PersonalError(
-                f"{target}: unreadable proposal JSON ({error})"
-            ) from error
-    else:
-        validated = validate_proposal_record(record, source=str(target))
-        if proposal_id is not None and validated["proposal_id"] != proposal_id:
-            raise PersonalError(f"{target}: proposal_id {proposal_id!r} not found")
-        return validated
-
-    ids: set[str] = set()
-    selected = None
-    for number, line in enumerate(raw.split("\n"), start=1):
-        if not line.strip():
-            continue
-        source = f"{target}:{number}"
-        try:
-            record = _decode_json(line, source)
-        except json.JSONDecodeError as error:
-            raise PersonalError(
-                f"{source}: unreadable proposal JSONL ({error})"
-            ) from error
-        validated = validate_proposal_record(record, source=source)
-        record_id = validated["proposal_id"]
-        if record_id in ids:
-            raise PersonalError(f"{source}: duplicate proposal_id {record_id!r}")
-        ids.add(record_id)
-        if record_id == proposal_id:
-            selected = validated
-    if proposal_id is None:
-        raise PersonalError(
-            f"{target}: multiple proposals; pass --proposal-id to select one"
-        )
-    if selected is None:
-        raise PersonalError(f"{target}: proposal_id {proposal_id!r} not found")
-    return selected
+from .snapshots import snapshot_id_for
 
 
 def validate_proposal_triggers(

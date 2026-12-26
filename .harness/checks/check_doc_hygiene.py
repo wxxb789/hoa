@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -28,11 +27,11 @@ import mdurl
 from markdown_it import MarkdownIt
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
+for _p in (HARNESS_DIR / "lib", HARNESS_DIR, HARNESS_DIR.parent / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from lib.proc import NO_WINDOW  # noqa: E402
+from hoa_cli.harness.git_evidence import GitEvidenceError, check_ignored_paths  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 DEFAULT_MAX_AGENT_LINES = 180
@@ -334,28 +333,6 @@ def _iter_markdown_citations(
     return links, code_spans
 
 
-def _git_check_ignore(repo: Path, rel_paths: list[str]) -> set[str]:
-    """Return the subset of repo-relative paths ignored by git (empty if not a git repo)."""
-    if not rel_paths or not (repo / ".git").exists():
-        return set()
-    payload = ("\0".join(rel_paths) + "\0").encode("utf-8")
-    try:
-        proc = subprocess.run(
-            ["git", "check-ignore", "--no-index", "-z", "--stdin"],
-            cwd=str(repo),
-            input=payload,
-            capture_output=True,
-            check=False,
-            creationflags=NO_WINDOW,
-        )
-    except OSError:
-        return set()
-    if proc.returncode not in (0, 1):
-        return set()
-    decoded = proc.stdout.decode("utf-8", errors="surrogateescape")
-    return {entry for entry in decoded.split("\0") if entry}
-
-
 def _link_path(target: str) -> PurePosixPath | None:
     # Encode like Markdown-it before urllib can discard literal URI controls.
     encoded_target = mdurl.encode(target)
@@ -461,7 +438,7 @@ def _check_doc_citations(
     ignored_rels: set[str] = set()
     if allow_gitignored and missing:
         rels_to_check = sorted({rel for *_, rel in missing if rel is not None})
-        ignored_rels = _git_check_ignore(repo_resolved, rels_to_check)
+        ignored_rels = check_ignored_paths(repo_resolved, rels_to_check)
 
     notices: list[DocNotice] = []
 
@@ -616,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
             check_code_citations=args.check_code_citations,
             allow_gitignored=args.allow_gitignored,
         )
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, GitEvidenceError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -655,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
 def run(ctx: CheckContext) -> CheckResult:
     try:
         report = check_doc_hygiene(ctx.root)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, GitEvidenceError) as exc:
         return CheckResult("FAIL", f"error: {exc}", setup_error=True)
     if report.findings:
         lines = tuple(

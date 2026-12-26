@@ -102,6 +102,24 @@ def test_scans_untracked_non_ignored_files_and_skips_ignored(tmp_path: Path) -> 
     assert "untracked_draft.md:1: github-token" in res.stdout
 
 
+def test_base_scans_fixture_blob_reused_under_public_name(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    token = b"gh" + b"p_" + b"F" * 22
+    (tmp_path / "test_fixture.py").write_bytes(token)
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "test fixture")
+    base = _git(tmp_path, "rev-parse", "HEAD").decode("ascii")
+
+    (tmp_path / "public.txt").write_bytes(token)
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "publish fixture content")
+    (tmp_path / "public.txt").unlink()
+    findings = cpp.scan_introduced_blobs(tmp_path, base)
+    assert len(findings) == 1
+    assert findings[0].startswith("public.txt@")
+    assert findings[0].endswith(":1: github-token")
+
+
 def test_native_fixture_scopes_preserve_live_paths_and_introduced_result_scan(tmp_path: Path) -> None:
     _git(tmp_path, "init", "-q")
     token = "gh" + "p_" + "D" * 22
@@ -148,6 +166,22 @@ def test_introduced_nonportable_git_names_do_not_get_fixture_exemptions(tmp_path
         commit = _git(tmp_path, "commit-tree", tree.decode("ascii"), "-p", base, "-m", "nonportable fixture")
         findings = cpp.scan_introduced_blobs(tmp_path, base, commit.decode("ascii"))
         assert len(findings) == 1, (parent, name, findings)
+
+
+def test_merge_preserves_newline_path_in_introduced_blob_report(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    empty_tree = _git(tmp_path, "mktree", "-z").decode("ascii")
+    base = _git(tmp_path, "commit-tree", empty_tree, "-m", "base").decode("ascii")
+    side = _git(tmp_path, "commit-tree", empty_tree, "-p", base, "-m", "side").decode("ascii")
+    token = b"gh" + b"p_" + b"G" * 22
+    blob = _git(tmp_path, "hash-object", "-w", "--stdin", data=token)
+    child = _git(tmp_path, "mktree", "-z", data=b"100644 blob " + blob + b"\tpublic.txt\0")
+    tree = _git(
+        tmp_path, "mktree", "-z", data=b"040000 tree " + child + b"\ttest_fixture.py\n\0"
+    ).decode("ascii")
+    merge = _git(tmp_path, "commit-tree", tree, "-p", base, "-p", side, "-m", "merge").decode("ascii")
+    findings = cpp.scan_introduced_blobs(tmp_path, base, merge)
+    assert findings == [f"'test_fixture.py\\n/public.txt@{blob[:8].decode('ascii')}':1: github-token"]
 
 
 def test_local_denylist_env_and_default_file(tmp_path: Path) -> None:

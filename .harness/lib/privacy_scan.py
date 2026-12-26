@@ -8,73 +8,20 @@ from __future__ import annotations
 import codecs
 import ipaddress
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 LIB_DIR = Path(__file__).resolve().parent
 HARNESS_DIR = LIB_DIR.parent
-for _p in (LIB_DIR, HARNESS_DIR):
+for _p in (LIB_DIR, HARNESS_DIR, HARNESS_DIR.parent / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from feed_host import FEED_HOST  # noqa: E402
-from lib.proc import NO_WINDOW  # noqa: E402
+from hoa_cli.harness.lockfiles import NON_PUBLIC_FEED_HOST_BYTES  # noqa: E402
 
 
 class CheckError(Exception):
     """A Git or input operation failed; the check cannot report clean."""
-
-
-def git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-    result = subprocess.run(
-        ["git", "-C", str(root), *args],
-        capture_output=True,
-        creationflags=NO_WINDOW,
-    )
-    if check and result.returncode != 0:
-        # Never forward Git stderr: it can echo a repository path that carries
-        # sensitive content.
-        raise CheckError(f"git {args[0]} failed with exit code {result.returncode}")
-    return result
-
-
-def _batch_read_blobs(root: Path, object_ids: list[str]) -> dict[str, bytes]:
-    """Read many git blobs in a single `git cat-file --batch` invocation."""
-    unique_ids = list(dict.fromkeys(object_ids))
-    if not unique_ids:
-        return {}
-    payload = ("\n".join(unique_ids) + "\n").encode("ascii")
-    result = subprocess.run(
-        ["git", "-C", str(root), "cat-file", "--batch"],
-        input=payload,
-        capture_output=True,
-        creationflags=NO_WINDOW,
-    )
-    if result.returncode != 0:
-        raise CheckError(f"git cat-file failed with exit code {result.returncode}")
-    raw = result.stdout
-    blobs: dict[str, bytes] = {}
-    pos = 0
-    n = len(raw)
-    for expected_id in unique_ids:
-        nl = raw.find(b"\n", pos)
-        if nl == -1:
-            raise CheckError("truncated git cat-file --batch header")
-        header = raw[pos:nl].decode("ascii", "replace")
-        pos = nl + 1
-        parts = header.split()
-        if len(parts) < 2 or parts[1] == "missing":
-            raise CheckError(f"missing git object: {expected_id}")
-        if len(parts) < 3 or parts[1] != "blob":
-            raise CheckError(f"unexpected git cat-file header for {expected_id}")
-        size = int(parts[2])
-        end = pos + size
-        if end > n:
-            raise CheckError("truncated git cat-file --batch body")
-        blobs[expected_id] = raw[pos:end]
-        pos = end + 1  # trailing LF after blob payload
-    return blobs
 
 
 _BOUND_LEFT = rb"(?<![A-Za-z0-9_-])"
@@ -128,7 +75,7 @@ _REGEX_RULES: tuple[tuple[str, re.Pattern[bytes]], ...] = (
             rb")"
         ),
     ),
-    ("corporate-feed", FEED_HOST),
+    ("corporate-feed", NON_PUBLIC_FEED_HOST_BYTES),
 )
 
 _EMAIL_CANDIDATE = re.compile(

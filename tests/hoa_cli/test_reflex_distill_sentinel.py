@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hoa_cli.personal.proposal import validate_proposal_record
+from hoa_cli.proposal_record import validate_proposal_record
 from hoa_cli.reflex.commands import main
 from hoa_cli.reflex.retrieve import retrieve
 
@@ -706,6 +706,23 @@ def test_distill_positive_proof_emits_canonical_retirement_candidate(
             timeout=10,
         )
         assert proof.returncode == expected, proof.stderr
+
+
+def test_distill_refuses_to_export_synthetic_evidence_as_measured(
+    tmp_path, capsys, incident_packet
+):
+    incident_packet["data_origin"] = "measured"
+    packet = _json(tmp_path / "incidents.json", incident_packet)
+    assert _run(capsys, "distill", "--input", packet)["retire_prose"]["proposal"][
+        "data_origin"
+    ] == "measured"
+
+    incident_packet["incidents"][0]["summary"] = "Synthetic example of a missing locale."
+    _json(packet, incident_packet)
+    assert main(["distill", "--input", str(packet)]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "mislabels synthetic evidence" in captured.err
 
 
 @pytest.mark.parametrize(

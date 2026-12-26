@@ -9,8 +9,8 @@ from typing import Sequence
 
 import yaml
 
-from .graph import HTML_COMMENT_RE, VISIBLE_DESCRIPTION_MAX
-from .rules import EMPTY_PREFERENCES
+from ..skill_rules import EMPTY_PREFERENCES
+from .routing import HTML_COMMENT_RE, VISIBLE_DESCRIPTION_MAX
 from .skillfile import (
     PersonalError,
     read_text_file,
@@ -18,10 +18,6 @@ from .skillfile import (
     section_body,
     sha256_text,
     split_frontmatter,
-)
-
-CONDITION_RE = re.compile(
-    r"^- When the request matches (.+): Read \.\./([a-z0-9-]+)/SKILL\.md\b", re.M
 )
 
 

@@ -3,8 +3,7 @@ from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
-from ..config import Endpoint
-from ..decisions.client import evaluate_batch
+from ..decisions.judge import DecisionJudge
 from ..decisions.responses import is_refusal
 from ..decisions.rubric import (
     choice_probabilities,
@@ -101,15 +100,12 @@ def _status(judgment: dict) -> str | None:
 def judge_records(
     records: list[dict],
     stage_cfg: dict,
-    endpoint: Endpoint,
+    judge: DecisionJudge,
     baseline: str = "",
     *,
     baseline_index: dict | None = None,
     top_k: int = DEFAULT_TOP_K,
     retrieval_max_chars: int = DEFAULT_RETRIEVAL_MAX_CHARS,
-    cache_dir: Path | None = None,
-    cache_namespace: str = "mine",
-    cache_backend: str | None = None,
     incident_evidence: bool = False,
 ) -> list[dict]:
     retrieval_meta: list[dict | None]
@@ -130,18 +126,7 @@ def judge_records(
         redacted_baseline = redact_text(baseline) if baseline else ""
         states = (redacted_baseline + redact_text(row["text"]) for row in records)
         retrieval_meta = [None] * len(records)
-    results = evaluate_batch(
-        endpoint.base_url,
-        endpoint.model,
-        stage_cfg["questions"],
-        states,
-        workers=endpoint.workers,
-        max_rps=endpoint.max_rps,
-        cache_dir=cache_dir,
-        cache_namespace=cache_namespace,
-        cache_backend=cache_backend,
-        **endpoint.request_options(),
-    )
+    results = judge.evaluate_batch(stage_cfg["questions"], states)
     if incident_evidence:
         from .bridge import span_fingerprints
 
@@ -496,24 +481,11 @@ def compute_residuals(
 def _anchor_scores(
     stage: dict,
     anchors: list[dict],
-    endpoint: Endpoint,
+    judge: DecisionJudge,
     *,
-    cache_dir: Path | None = None,
-    cache_backend: str | None = None,
     min_score: float = MIN_STRONG_SCORE,
 ) -> tuple[dict, float | None]:
-    results = evaluate_batch(
-        endpoint.base_url,
-        endpoint.model,
-        stage["questions"],
-        (row["text"] for row in anchors),
-        workers=endpoint.workers,
-        max_rps=endpoint.max_rps,
-        cache_dir=cache_dir,
-        cache_namespace="anchors",
-        cache_backend=cache_backend,
-        **endpoint.request_options(),
-    )
+    results = judge.evaluate_batch(stage["questions"], (row["text"] for row in anchors))
     positives, negatives, false_negatives, false_positives = [], [], [], []
     refusals, failed = [], []
     for row, result in zip(anchors, results, strict=True):
@@ -561,11 +533,9 @@ def anchor_check(
     baseline: dict,
     candidate: dict,
     anchors: list[dict],
-    endpoint: Endpoint,
+    judge: DecisionJudge,
     *,
     min_per_class: int = 1,
-    cache_dir: Path | None = None,
-    cache_backend: str | None = None,
 ) -> dict:
     if (
         isinstance(min_per_class, bool)
@@ -598,10 +568,7 @@ def anchor_check(
             f"anchors must include at least {min_per_class} positive and {min_per_class} negative records"
         )
     (before, before_gap), (after, after_gap) = (
-        _anchor_scores(
-            stage, anchors, endpoint, cache_dir=cache_dir, cache_backend=cache_backend
-        )
-        for stage in (baseline, candidate)
+        _anchor_scores(stage, anchors, judge) for stage in (baseline, candidate)
     )
     valid = not any(
         result[key]

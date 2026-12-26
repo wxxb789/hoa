@@ -103,6 +103,25 @@ class VersionCliTests(RepoFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("2 changed skill(s) OK", result.stdout)
 
+    def test_check_revisions_reads_revision_from_base_with_retired_version_keys(self):
+        manifest = "skills/engineering/kept/SKILL.md"
+        legacy = skill_text("kept", "2").replace(
+            "metadata:\n", 'version: "1.0.0"\nmetadata:\n  version: "1.0.0"\n'
+        )
+        self.write(manifest, legacy)
+        self.commit_all("legacy version metadata in base")
+        self.pin_origin()
+
+        self.write(manifest, skill_text("kept", "2"))
+        result = self.run_cli("check-revisions")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('set it to "3"', result.stderr)
+
+        self.write(manifest, skill_text("kept", "3"))
+        result = self.run_cli("check-revisions")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 changed skill(s) OK", result.stdout)
+
     def test_unchanged_skills_need_no_bump(self):
         result = self.run_cli("check-revisions")
         self.assertEqual(result.returncode, 0, result.stderr)

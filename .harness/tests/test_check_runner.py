@@ -18,6 +18,7 @@ if str(HARNESS_DIR) not in sys.path:
 
 import check as check_runner  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
 from checks import check_secrets  # noqa: E402
+from hoa_cli.harness import git_evidence  # noqa: E402
 from lib import proc as harness_proc  # noqa: E402
 from lib.result import CheckContext  # noqa: E402
 
@@ -527,22 +528,23 @@ class CheckRunnerTests(unittest.TestCase):
             )
 
     def test_eol_check_fails_closed_on_malformed_index_records(self) -> None:
-        for fields in (
-            ("100644", "0", "lf", "valid.txt", "partial"),
-            ("100644", "0", "unknown", "file.txt", ""),
-            ("100644", "0", "", "file.txt", ""),
-            ("100644", "0", "lf", "", ""),
-            ("invalid-mode", "0", "lf", "file.txt", ""),
-            ("120000", "0", "lf", "symlink", ""),
-            ("100644", "unknown-stage", "lf", "file.txt", ""),
+        oid = b"1" * 40
+        for output in (
+            b"\0".join((b"100644", oid, b"0", b"valid.txt", b"lf", b"partial")),
+            b"\0".join((b"100644", oid, b"0", b"file.txt", b"unknown", b"")),
+            b"\0".join((b"100644", oid, b"0", b"file.txt", b"", b"")),
+            b"\0".join((b"100644", oid, b"0", b"", b"lf", b"")),
+            b"\0".join((b"invalid-mode", oid, b"0", b"file.txt", b"lf", b"")),
+            b"\0".join((b"120000", oid, b"0", b"symlink", b"lf", b"")),
+            b"\0".join((b"100644", oid, b"unknown-stage", b"file.txt", b"lf", b"")),
+            b"\0".join((b"100644", b"invalid-oid", b"0", b"file.txt", b"lf", b"")),
         ):
-            output = "\0".join(fields)
             with (
                 self.subTest(output=output),
                 mock.patch.object(
-                    check_runner,
-                    "_run_cmd",
-                    return_value=check_runner.CmdOutcome(0, output, ""),
+                    git_evidence.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess([], 0, output),
                 ),
             ):
                 result = check_runner._check_eol(REPO_ROOT)
@@ -550,17 +552,20 @@ class CheckRunnerTests(unittest.TestCase):
                 self.assertIn("evidence is invalid", result.detail)
 
     def test_eol_check_fails_when_git_cannot_produce_index_evidence(self) -> None:
-        for outcome in (
-            check_runner.CmdOutcome(129, "", "Git exited before emitting evidence"),
-            check_runner.CmdOutcome(None, "", "capture unavailable", setup_error=True),
+        for outcome, setup_error in (
+            (subprocess.CompletedProcess([], 129, b"", b"private marker"), False),
+            (FileNotFoundError("private marker"), True),
         ):
             with (
                 self.subTest(outcome=outcome),
-                mock.patch.object(check_runner, "_run_cmd", return_value=outcome),
+                mock.patch.object(
+                    git_evidence.subprocess, "run", side_effect=[outcome]
+                ),
             ):
                 result = check_runner._check_eol(REPO_ROOT)
-            self.assertEqual(result.status, "FAIL")
-            self.assertEqual(result.setup_error, outcome.setup_error)
+                self.assertEqual(result.status, "FAIL")
+                self.assertEqual(result.setup_error, setup_error)
+                self.assertNotIn("private marker", result.detail)
 
     def test_structured_stdout_is_reversible_and_cannot_be_truncated(
         self,
@@ -605,20 +610,51 @@ class CheckRunnerTests(unittest.TestCase):
             )
 
     def test_eol_check_fails_closed_on_zero_tracked_files(self) -> None:
-        empty_outcome = check_runner.CmdOutcome(0, "", "")
-        with mock.patch.object(check_runner, "_run_cmd", return_value=empty_outcome):
-            result = check_runner._check_eol(REPO_ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+            result = check_runner._check_eol(root)
         self.assertEqual(result.status, "FAIL")
         self.assertIn("0 tracked files", result.detail)
 
+    def test_lockfile_gate_refuses_non_public_registry_and_passes_clean_manifest(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "package-lock.json"
+            source.write_text('{"packages":{}}', encoding="utf-8")
+            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+            subprocess.run(["git", "add", "--", source.name], cwd=root, check=True)
+            [spec] = [
+                spec for spec in check_runner.DEFAULT_CHECKS if spec.id == "lockfiles"
+            ]
+            args = ["--group", "core", "--json"]
+            clean_rc, _, _ = _capture_main(args, root=root, checks=(spec,))
+            self.assertEqual(clean_rc, 0)
+            source.write_text(
+                json.dumps(
+                    {
+                        "packages": {
+                            "node_modules/foo": {
+                                "resolved": "https://mirror.example.invalid/foo.tgz"
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc, stdout, _ = _capture_main(args, root=root, checks=(spec,))
+        self.assertEqual(rc, 1)
+        [result] = json.loads(stdout)["checks"]
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("non-public-registry", result["lines"][0])
+
     def test_check_context_caches_tracked_files_and_frontmatter(self) -> None:
         ctx = CheckContext(REPO_ROOT)
-        with mock.patch("lib.result.run_cmd", wraps=check_runner._run_cmd) as spy:
-            first = ctx.tracked_files()
-            second = ctx.tracked_files()
-        self.assertIs(first, second)
-        self.assertGreater(len(first), 0)
-        self.assertEqual(spy.call_count, 1)
+        tracked = ctx.tracked_files()
+        self.assertIs(tracked, ctx.tracked_files())
+        self.assertGreater(len(tracked), 0)
 
         skills_a = ctx.skill_dirs()
         skills_b = ctx.skill_dirs()

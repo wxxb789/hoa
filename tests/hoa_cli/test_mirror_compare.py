@@ -8,20 +8,18 @@ import json
 import os
 import shutil
 from contextlib import redirect_stderr, redirect_stdout
-from importlib import import_module
-from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-import hoa_cli
 from hoa_cli.cli import main
 from hoa_cli.mirror.analyze import discover_cohort
 from hoa_cli.mirror.compare import compare_cohorts
 from hoa_cli.mirror.invariants import validate_analysis_report, validate_compare_report
-from hoa_cli.mirror.proposals import validate_proposal
 from hoa_cli.mirror.rates import load_rate_table
+from hoa_cli.personal import PersonalError, plan_proposal, validate_proposal_triggers
+from hoa_cli.proposal_record import load_proposal, validate_proposal_record
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "mirror" / "canonical-synthetic"
@@ -235,7 +233,7 @@ def test_canonical_synthetic_10x_tokens_for_2_extra_bugs(tmp_path: Path) -> None
     proposals = report["proposals"]
     assert proposals
     for proposal in proposals:
-        validate_proposal(proposal, expected_origin="synthetic")
+        validate_proposal_record(proposal, expected_origin="synthetic")
         assert proposal["data_origin"] == "synthetic"
         assert proposal["weakens_gate"] is False
         assert "synthetic" in proposal["rationale"].lower()
@@ -293,7 +291,7 @@ def test_hostile_metadata_cannot_inject_into_proposal_markdown(
     adversarial_proposal_export: tuple[Path, dict],
 ) -> None:
     path, proposal = adversarial_proposal_export
-    validate_proposal(proposal, expected_origin="measured")
+    validate_proposal_record(proposal, expected_origin="measured")
     assert json.loads(path.read_text(encoding="utf-8")) == proposal
     assert "Fast Pass" in proposal["title"] and "Scoped Changes" in proposal["title"]
     markdown = proposal["proposed_markdown"]
@@ -331,37 +329,47 @@ def test_invalid_utf8_evidence_ref_cannot_be_exported_as_proposal(
     assert out_file.read_bytes() == b""
 
 
-def test_goal_0001_consumer_loads_and_validates_proposals(
-    adversarial_proposal_export: tuple[Path, dict], monkeypatch: pytest.MonkeyPatch
+def test_personal_consumer_loads_and_validates_mirror_proposals(
+    adversarial_proposal_export: tuple[Path, dict],
 ) -> None:
-    # The consumer is maintained on Goal 0001 until that branch lands.
-    if package := os.environ.get("HOA_GOAL_0001_PACKAGE"):
-        monkeypatch.setattr(hoa_cli, "__path__", [*hoa_cli.__path__, package])
-    elif find_spec("hoa_cli.personal") is None:
-        pytest.skip("Set HOA_GOAL_0001_PACKAGE to Goal 0001's src/hoa_cli directory")
-    consumer = import_module("hoa_cli.personal.proposal")
     skill = (
         "---\nname: review-workflow\n"
         "description: Review scoped changes and compare cost per verified outcome.\n"
         "---\n\n## Preferences\n"
     )
     path, proposal = adversarial_proposal_export
-    assert consumer.load_proposal(path) == proposal
-    for record in (consumer.load_proposal(CANONICAL_PROPOSAL), proposal):
-        consumer.validate_proposal_triggers(record, skill, skill_md=Path("SKILL.md"))
+    assert load_proposal(path) == proposal
+    for record in (load_proposal(CANONICAL_PROPOSAL), proposal):
+        validate_proposal_triggers(record, skill, skill_md=Path("SKILL.md"))
     injected = {**proposal, "proposed_markdown": "<!-- hoa:block:begin -->"}
-    with pytest.raises(consumer.PersonalError, match="ownership block"):
-        consumer.validate_proposal_record(injected)
+    with pytest.raises(PersonalError, match="ownership block"):
+        validate_proposal_record(injected)
     false_trigger = {
         **proposal,
         "hard_negatives": [
             {"prompt": "Review a change without verification", "expected_match": False}
         ],
     }
-    with pytest.raises(consumer.PersonalError, match="falsely triggers"):
-        consumer.validate_proposal_triggers(
-            false_trigger, skill, skill_md=Path("SKILL.md")
-        )
+    with pytest.raises(PersonalError, match="falsely triggers"):
+        validate_proposal_triggers(false_trigger, skill, skill_md=Path("SKILL.md"))
+
+
+def test_legacy_comparison_jsonl_remains_advisory(
+    adversarial_proposal_export: tuple[Path, dict], tmp_path: Path
+) -> None:
+    _, proposal = adversarial_proposal_export
+    legacy = dict(proposal, proposal_id="legacy-comparison")
+    del legacy["pending_suggestions"]
+    legacy["proposed_markdown"] = (
+        '- For tasks in "review", consider the candidate configuration. '
+        "Keep verification, review, and merge gates unchanged."
+    )
+    jsonl = tmp_path / "legacy.jsonl"
+    jsonl.write_text(f"{json.dumps(legacy)}\n{json.dumps(proposal)}\n", encoding="utf-8")
+
+    record = load_proposal(jsonl, proposal_id="legacy-comparison")
+    with pytest.raises(PersonalError, match="advisory and cannot be adopted"):
+        plan_proposal(record, dest=tmp_path, name="review-workflow")
 
 
 @pytest.mark.parametrize("location", ["report", "analysis", "cohort", "proposal"])
@@ -1263,14 +1271,14 @@ def test_duplicate_findings_dedup_and_unconfirmed_ignored(tmp_path: Path) -> Non
 
 def test_canonical_proposal_fixture_and_non_weakening_validator() -> None:
     fixture = json.loads(CANONICAL_PROPOSAL.read_text(encoding="utf-8"))
-    validate_proposal(fixture, expected_origin="synthetic")
-    validate_proposal(fixture)
+    validate_proposal_record(fixture, expected_origin="synthetic")
+    validate_proposal_record(fixture)
 
     def expect_invalid(mutator, match: str) -> None:
         bad = copy.deepcopy(fixture)
         mutator(bad)
         with pytest.raises(ValueError, match=match):
-            validate_proposal(bad)
+            validate_proposal_record(bad)
 
     expect_invalid(lambda p: p.update(weakens_gate=True), "weakens_gate")
     expect_invalid(lambda p: p.pop("weakens_gate"), "missing|required|weakens_gate")
@@ -1296,4 +1304,4 @@ def test_canonical_proposal_fixture_and_non_weakening_validator() -> None:
     )
     expect_invalid(lambda p: p.update(extra_key=1), "unexpected|extra|keys")
     with pytest.raises(ValueError, match="synthetic|measured"):
-        validate_proposal(fixture, expected_origin="measured")
+        validate_proposal_record(fixture, expected_origin="measured")

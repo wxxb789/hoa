@@ -26,7 +26,6 @@ import argparse
 import ntpath
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Sequence
 from fnmatch import fnmatchcase
@@ -35,12 +34,16 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 sys.dont_write_bytecode = True
 CHECKS_DIR = Path(__file__).resolve().parent
 HARNESS_DIR = CHECKS_DIR.parent
-for _p in (CHECKS_DIR, HARNESS_DIR / "lib", HARNESS_DIR):
+for _p in (CHECKS_DIR, HARNESS_DIR / "lib", HARNESS_DIR, HARNESS_DIR.parent / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from lib.privacy_scan import CheckError, _batch_read_blobs, _bom_text, git, scan_line  # noqa: E402
-from lib.proc import NO_WINDOW  # noqa: E402
+from hoa_cli.harness.git_evidence import (  # noqa: E402
+    GitEvidenceError,
+    batch_read_blobs,
+    list_introduced_blobs,
+)
+from lib.privacy_scan import CheckError, _bom_text, scan_line  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ROOT_DEFAULT = HARNESS_DIR.parent
@@ -132,6 +135,7 @@ def _scan_lines(
     *,
     denylist: Sequence[re.Pattern[bytes]] = (),
 ) -> list[str]:
+    rel = rel if rel.isprintable() else repr(rel)
     findings: list[str] = []
     for lineno, line in enumerate(lines, start=1):
         for rule, start, end in scan_line(line):
@@ -162,51 +166,17 @@ def _scan_bytes(
     return _scan_lines(rel, data.split(b"\n"), denylist=denylist)
 
 
-def _batch_filter_blobs(root: Path, object_ids: list[str]) -> set[str]:
-    """Return the subset of object IDs that are git blobs via one batch-check call."""
-    unique_ids = list(dict.fromkeys(object_ids))
-    if not unique_ids:
-        return set()
-    payload = ("\n".join(unique_ids) + "\n").encode("ascii")
-    result = subprocess.run(
-        ["git", "-C", str(root), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
-        input=payload,
-        capture_output=True,
-        creationflags=NO_WINDOW,
-    )
-    if result.returncode != 0:
-        raise CheckError(f"git cat-file --batch-check failed with exit code {result.returncode}")
-    blob_ids: set[str] = set()
-    for raw_line in result.stdout.splitlines():
-        parts = raw_line.decode("ascii", "replace").split()
-        if len(parts) >= 2 and parts[1] == "blob":
-            blob_ids.add(parts[0])
-    return blob_ids
-
-
 def scan_worktree(
-    root: Path,
+    ctx: CheckContext,
     *,
-    tracked_files: tuple[str, ...] | None = None,
     denylist: Sequence[re.Pattern[bytes]] = (),
     denylist_path: Path | None = None,
 ) -> list[str]:
-    if tracked_files is None:
-        out = git(root, "ls-files", "-z").stdout
-        tracked_rels = {p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p}
-    else:
-        tracked_rels = set(tracked_files)
-    untracked_out = git(root, "ls-files", "--others", "--exclude-standard", "-z").stdout
-    untracked_rels = {
-        p.decode("utf-8", "surrogateescape") for p in untracked_out.split(b"\0") if p
-    }
-    rels = tracked_rels | untracked_rels
-
     findings: list[str] = []
-    for rel in sorted(rels):
-        path = root / rel
-        if denylist_path is not None and path.is_file() and path.resolve() == denylist_path:
-            if rel in tracked_rels:
+    for rel in ctx.working_tree_files():
+        path = ctx.root / rel
+        if denylist_path is not None and path.resolve() == denylist_path:
+            if rel in ctx.tracked_files():
                 findings.append(
                     f"{rel}:1: tracked-denylist (privacy denylist must stay gitignored/untracked)"
                 )
@@ -216,8 +186,6 @@ def scan_worktree(
                 )
             continue
         if _is_exempt_path(rel):
-            continue
-        if not path.is_file():
             continue
         findings.extend(_scan_bytes(rel, path.read_bytes(), denylist=denylist))
     return findings
@@ -231,29 +199,15 @@ def scan_introduced_blobs(
     denylist: Sequence[re.Pattern[bytes]] = (),
 ) -> list[str]:
     """Scan every blob introduced in commits `base..head` (catches intermediate leaks)."""
-    rev = git(root, "rev-list", "--objects", f"{base}..{head}").stdout
-    candidates: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for raw in rev.splitlines():
-        parts = raw.split(b" ", 1)
-        if len(parts) != 2:
-            continue
-        oid = parts[0].decode("ascii", "replace")
-        rel = parts[1].decode("utf-8", "surrogateescape")
-        if oid in seen or _is_exempt_path(rel, include_results=True):
-            continue
-        seen.add(oid)
-        candidates.append((oid, rel))
-    if not candidates:
-        return []
-    blob_id_set = _batch_filter_blobs(root, [oid for oid, _ in candidates])
-    blob_candidates = [(oid, rel) for oid, rel in candidates if oid in blob_id_set]
-    if not blob_candidates:
-        return []
-    blobs = _batch_read_blobs(root, [oid for oid, _ in blob_candidates])
+    candidates = [
+        entry for entry in list_introduced_blobs(root, base, head)
+        if not _is_exempt_path(entry.path, include_results=True)
+    ]
+    blobs = batch_read_blobs(root, (entry.object_id for entry in candidates))
     findings: list[str] = []
-    for oid, rel in blob_candidates:
-        findings.extend(_scan_bytes(f"{rel}@{oid[:8]}", blobs[oid], denylist=denylist))
+    for entry in candidates:
+        oid, path = entry.object_id, entry.path
+        findings.extend(_scan_bytes(f"{path}@{oid[:8]}", blobs[oid], denylist=denylist))
     return findings
 
 
@@ -266,8 +220,7 @@ def run(ctx: CheckContext) -> CheckResult:
     try:
         denylist, denylist_path = load_denylist(ctx.root)
         findings = scan_worktree(
-            ctx.root,
-            tracked_files=ctx.tracked_files(),
+            ctx,
             denylist=denylist,
             denylist_path=denylist_path,
         )
@@ -277,7 +230,7 @@ def run(ctx: CheckContext) -> CheckResult:
             findings.extend(
                 scan_introduced_blobs(ctx.root, push_before, push_after, denylist=denylist)
             )
-    except (CheckError, RuntimeError) as error:
+    except (CheckError, GitEvidenceError, OSError) as error:
         return CheckResult("FAIL", f"check_public_privacy: error: {error}")
     if findings:
         return CheckResult(
@@ -301,10 +254,10 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     try:
         denylist, denylist_path = load_denylist(root, args.denylist)
-        findings = scan_worktree(root, denylist=denylist, denylist_path=denylist_path)
+        findings = scan_worktree(CheckContext(root), denylist=denylist, denylist_path=denylist_path)
         if args.base:
             findings.extend(scan_introduced_blobs(root, args.base, args.head, denylist=denylist))
-    except CheckError as error:
+    except (CheckError, GitEvidenceError, OSError) as error:
         print(f"check_public_privacy: error: {error}", file=sys.stderr)
         return 1
     for item in findings:

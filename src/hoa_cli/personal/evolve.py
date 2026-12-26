@@ -8,6 +8,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..proposal_record import (
+    is_pending_proposal,
+    record_digest,
+    validate_proposal_record,
+)
+from ..skill_rules import (
+    EMPTY_PREFERENCES,
+    PROTECTED_HEADING_RE,
+    composition_lines,
+    is_must_hold,
+)
 from .compose import (
     _closure_names,
     _disjoint_target,
@@ -26,26 +37,16 @@ from .compose_render import (
     _sync_trigger_description,
 )
 from .evolve_markdown import _eligible_removal, _replace_block_body, edit_markdown
-from .evolve_replay import paired_replay
 from .graph import inspect_root
-from .proposal import (
-    _is_must_hold,
-    _structure,
-    is_pending_proposal,
-    record_digest,
-    validate_proposal_record,
-)
-from .rules import EMPTY_PREFERENCES, composition_lines
-from .skill_tree import _SkillsTree
 from .mutation import PersonalWrite, plan_skill_change, run_personal_write
+from .proposal import _structure
+from .routing import paired_replay
+from .skill_tree import _SkillsTree
 from .skillfile import (
-    PROTECTED_HEADING_RE,
     PersonalError,
-    _tracked_bytes,
     adapt_newlines,
     detect_newline,
     editable_structure,
-    ensure_evolution_state,
     entry_path,
     load_manifest,
     manifest_path,
@@ -55,10 +56,10 @@ from .skillfile import (
     section_body,
     sha256_bytes,
     sha256_text,
-    snapshot_id_for,
     split_frontmatter,
     validate_slug,
 )
+from .snapshots import ensure_evolution_state, read_tracked_files, snapshot_id_for
 
 
 @dataclass(frozen=True)
@@ -227,7 +228,7 @@ def _validate_retirement(
         if (
             marker.kind == "heading"
             and PROTECTED_HEADING_RE.search(marker.title)
-            and not _is_must_hold(marker.title)
+            and not is_must_hold(marker.title)
         ):
             raise PersonalError(
                 f"{path}: retirement cannot deactivate protected gate sections"
@@ -452,7 +453,7 @@ def _evolve_proposal(
             )
     if skill_dir.exists() and not skill_dir.is_dir():
         raise PersonalError(f"{skill_dir}: expected a skill directory")
-    original = _tracked_bytes(skill_dir, allow_inactive=True)
+    original = read_tracked_files(skill_dir, allow_inactive=True)
     initial = load_manifest(skill_dir) if skill_dir.exists() else None
     if initial is not None:
         adopted = adoption_receipt(record, initial)

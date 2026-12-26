@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from ..proposal_record import comparison_evidence_ref, validate_proposal_list
 from .models import ALL_TOKEN_FIELDS
-from .proposals import comparison_evidence_ref, validate_proposal_list
 
 SEVERITIES = ("critical", "high", "medium", "low")
 MARGINAL_COMPUTED = "computed"

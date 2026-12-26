@@ -520,10 +520,10 @@ class BatchDecideAndContrastTests(unittest.TestCase):
         partial_rows = {r["id"]: r for r in self.read_jsonl(mixed_fail_out)}
         self.assertNotIn("judgment", partial_rows["good-row"])
 
-        # --if-configured skips cleanly when endpoint is unreachable (uses evaluate_batch retries on probe)
+        # --if-configured skips cleanly when the probe cannot reach the endpoint.
         with patch(
-            "hoa_cli.decisions.commands.evaluate_batch",
-            return_value=[{"ok": False, "error": "request failed: connection refused"}],
+            "hoa_cli.decisions.client._post",
+            side_effect=ConnectionRefusedError("connection refused"),
         ):
             unreachable_out = self.root / "should-not-write.jsonl"
             skipped = self.invoke(

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import json
+
+from ..io import emit_json
 
 
 def run_profile(args: argparse.Namespace) -> int:
@@ -25,7 +26,7 @@ def run_profile(args: argparse.Namespace) -> int:
     is_triage = args.command == "triage"
     report = build_profile(evidence, origin, table, triage=is_triage)
     if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+        emit_json(report)
     else:
         _print_text(report, triage=is_triage)
     return 0

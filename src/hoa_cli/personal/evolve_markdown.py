@@ -6,13 +6,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .markdown import structure
+from ..markdown import structure
+from ..skill_rules import PROTECTED_HEADING_RE, validate_lines
 from .proposal import _proposed_text, _structure
-from .rules import validate_lines
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
-    PROTECTED_HEADING_RE,
     Block,
     PersonalError,
     append_section_body,

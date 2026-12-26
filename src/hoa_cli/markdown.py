@@ -6,6 +6,10 @@ from functools import cache
 from io import StringIO
 
 
+def normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 @dataclass(frozen=True)
 class Marker:
     kind: str

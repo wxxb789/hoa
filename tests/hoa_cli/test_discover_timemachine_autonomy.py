@@ -7,9 +7,9 @@ from itertools import combinations
 import pytest
 
 from hoa_cli.cli import main
+from hoa_cli.decisions import ReplayDecisionJudge
 from hoa_cli.io import read_jsonl, write_jsonl
-from hoa_cli.rubrics import hillclimb_commands, hillclimb_scoring
-from hoa_cli.rubrics.hillclimb_scoring import Prediction
+from hoa_cli.rubrics import hillclimb_commands
 
 
 @pytest.fixture
@@ -209,7 +209,7 @@ def test_blind_holdout_rejects_group_and_future_leaks_before_scoring(
     cli, monkeypatch, rubric, holdout
 ):
     attempts = []
-    monkeypatch.setattr(hillclimb_commands, "_endpoint", attempts.append)
+    monkeypatch.setattr(hillclimb_commands, "_judge", attempts.append)
     err = cli(
         "eval-holdout",
         strategy="temporal-group",
@@ -230,7 +230,7 @@ def test_blind_temporal_eval_rejects_duplicate_evidence_before_scoring(
     cli, tmp_path, monkeypatch, rubric, source
 ):
     attempts = []
-    monkeypatch.setattr(hillclimb_commands, "_endpoint", attempts.append)
+    monkeypatch.setattr(hillclimb_commands, "_judge", attempts.append)
     args = {
         "train": [row("early", 2)],
         "dev": [row("middle", 7)],
@@ -298,7 +298,7 @@ def rubric():
 
 def test_temporal_holdout_rejects_anchor_group_leakage(cli, monkeypatch, rubric):
     attempts = []
-    monkeypatch.setattr(hillclimb_commands, "_endpoint", attempts.append)
+    monkeypatch.setattr(hillclimb_commands, "_judge", attempts.append)
     cli(
         "eval-holdout",
         strategy="temporal-group",
@@ -314,17 +314,17 @@ def test_temporal_holdout_rejects_anchor_group_leakage(cli, monkeypatch, rubric)
 def test_eval_exports_complete_discovery_data_but_blind_holdout_remains_aggregate(
     cli, tmp_path, monkeypatch, rubric
 ):
-    monkeypatch.setattr(hillclimb_commands, "_endpoint", lambda _: None)
+    def score(questions, state):
+        if state == "Example abstain":
+            return {"answers": {"mechanism": {"type": "refusal"}}}
+        return {
+            "answers": {
+                "mechanism": {"type": "choice", "value": "novel"},
+                "strength": {"type": "score", "value": 1},
+            }
+        }
 
-    def predict(rows, *args, **kwargs):
-        return [
-            None
-            if record["id"] == "abstain"
-            else Prediction("novel", 1, {"novel": 1}, None, {})
-            for record in rows
-        ]
-
-    monkeypatch.setattr(hillclimb_scoring, "predict", predict)
+    monkeypatch.setattr(hillclimb_commands, "_judge", lambda _: ReplayDecisionJudge(score))
     path = tmp_path / "evaluated.jsonl"
     train = [
         row("correct", 1, expected="novel", surface="cli"),

@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 from hoa_cli.cli import build_parser, main as cli_main
+from hoa_cli.reflex import retrieve
+from hoa_cli.reflex.commands import main as reflex_main
 from hoa_cli.reflex.commands import register
 
 
@@ -49,3 +51,16 @@ def test_hoa_root_cli_exposes_reflex_subcommands(capsys):
     assert cli_main(["reflex", "retrieve", "--query", "Plan a wedding banquet"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "abstain"
+
+
+def test_hosted_and_standalone_reflex_report_the_same_runtime_failure(monkeypatch, capsys):
+    def fail(**_):
+        raise RuntimeError("failed to read local evidence")
+
+    monkeypatch.setattr(retrieve, "retrieve", fail)
+    args = ["retrieve", "--query", "find local evidence"]
+    for main, argv in ((cli_main, ["reflex", *args]), (reflex_main, args)):
+        assert main(argv) == 2
+        out, err = capsys.readouterr()
+        assert not out
+        assert err == "hoa reflex retrieve: failed to read local evidence\n"

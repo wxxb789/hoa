@@ -8,12 +8,8 @@ for the same reason.
 """
 from __future__ import annotations
 
-import os
-import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
@@ -22,7 +18,6 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
 
 import privacy_scan as ps  # noqa: E402
 
-NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 BS = chr(92)
 
 
@@ -201,39 +196,3 @@ class TestBomDecoding:
         assert ps._bom_text(b"\xff\xfe\x81") is None
 
 
-class TestGitBlobBatching:
-    def test_batch_read_blobs_and_error_handling(self, tmp_path: Path) -> None:
-        root = tmp_path / "repo"
-        root.mkdir()
-        env = dict(
-            os.environ,
-            GIT_AUTHOR_NAME="t",
-            GIT_AUTHOR_EMAIL="t@example.invalid",
-            GIT_COMMITTER_NAME="t",
-            GIT_COMMITTER_EMAIL="t@example.invalid",
-        )
-        subprocess.run(
-            ["git", "-C", str(root), "init", "-q"],
-            check=True, capture_output=True, env=env, creationflags=NO_WINDOW,
-        )
-        (root / "a.txt").write_bytes(b"hello\n")
-        (root / "b.bin").write_bytes(b"\x00\x01" + GITHUB_TOKEN.encode("ascii") + b"\xff")
-        subprocess.run(
-            ["git", "-C", str(root), "add", "-A"],
-            check=True, capture_output=True, env=env, creationflags=NO_WINDOW,
-        )
-        subprocess.run(
-            ["git", "-C", str(root), "commit", "-q", "-m", "init"],
-            check=True, capture_output=True, env=env, creationflags=NO_WINDOW,
-        )
-        oid_a = ps.git(root, "rev-parse", "HEAD:a.txt").stdout.decode("ascii").strip()
-        oid_b = ps.git(root, "rev-parse", "HEAD:b.bin").stdout.decode("ascii").strip()
-        blobs = ps._batch_read_blobs(root, [oid_a, oid_b, oid_a])
-        assert blobs[oid_a] == b"hello\n"
-        assert _rules(blobs[oid_b]) == ["github-token"]
-        assert ps._batch_read_blobs(root, []) == {}
-
-        with pytest.raises(ps.CheckError):
-            ps._batch_read_blobs(root, ["0" * 40])
-        with pytest.raises(ps.CheckError):
-            ps.git(root, "rev-parse", "HEAD:does-not-exist")

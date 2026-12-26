@@ -1,33 +1,49 @@
 """Register the rubric hillclimb command family."""
 
 import argparse
-import json
 from functools import partial
 from pathlib import Path
 
-from hoa_cli.config import SUPPORTED_APIS, resolve_endpoint
+from hoa_cli.decisions.client import DEFAULT_429_RETRIES
+from hoa_cli.decisions.judge import EndpointCliSpec, HttpDecisionJudge
 
+from .._cli_dispatch import FailureDetail, GroupPolicy
+from ..io import emit_json
 from .hillclimb import evaluate_dataset, run_step, sample_unlabeled, stratified_split
 from .hillclimb_data import read_strict_json, read_strict_jsonl
 
 
-def _endpoint(args: argparse.Namespace):
-    return resolve_endpoint(
-        "rubric-tune",
-        flag_base_url=args.base_url,
-        flag_model=args.model,
-        flag_api=args.api,
-        flag_effort=args.effort,
-        flag_workers=args.workers,
-        flag_provider=args.provider,
-        flag_max_rps=args.max_rps,
-        fallback_prefixes=("HOA_RUBRIC_JUDGE",),
+HILLCLIMB_ENDPOINT = EndpointCliSpec(
+    "rubric-tune", fallback_prefixes=("HOA_RUBRIC_JUDGE",), include_cache="dir"
+)
+
+
+def _judge(args: argparse.Namespace) -> HttpDecisionJudge:
+    return HttpDecisionJudge(
+        HILLCLIMB_ENDPOINT.resolve(args),
+        retries=0,
+        rate_limit_retries=DEFAULT_429_RETRIES,
+        fail_fast=True,
+        **HILLCLIMB_ENDPOINT.cache_options(args),
     )
 
 
 def _emit(result: dict, status: int = 0) -> int:
-    print(json.dumps(result, allow_nan=False))
+    emit_json(result, indent=None, ascii_only=True)
     return status
+
+
+def _format_failure(
+    args: argparse.Namespace, error: BaseException, _as_json: bool
+) -> FailureDetail | None:
+    if (
+        not isinstance(error, KeyboardInterrupt)
+        and getattr(args, "mode", None) == "holdout"
+    ):
+        return FailureDetail(
+            "invalid input or endpoint failure; no holdout diagnostics disclosed"
+        )
+    return None
 
 
 def _split(args: argparse.Namespace) -> int:
@@ -68,7 +84,7 @@ def _evaluate(args: argparse.Namespace) -> int:
     result, status = evaluate_dataset(
         args.rubric,
         args.dataset,
-        endpoint=partial(_endpoint, args),
+        judge=partial(_judge, args),
         stage=args.stage,
         mode=args.mode,
         max_errors=args.max_errors,
@@ -76,7 +92,6 @@ def _evaluate(args: argparse.Namespace) -> int:
         beta=args.beta,
         anchors=args.anchors,
         check_anchors=args.check_anchors,
-        cache_dir=args.cache_dir,
         temporal_train=args.train,
         temporal_dev=args.dev,
         predictions_out=args.predictions_out,
@@ -92,7 +107,7 @@ def _step(args: argparse.Namespace) -> int:
             args.train,
             args.best_out,
             args.ledger,
-            endpoint=partial(_endpoint, args),
+            judge=partial(_judge, args),
             stage=args.stage,
             baseline_stage=args.baseline_stage,
             candidate_stage=args.candidate_stage,
@@ -102,7 +117,6 @@ def _step(args: argparse.Namespace) -> int:
             check_anchors=args.check_anchors,
             out_dir=args.out_dir,
             note=args.note,
-            cache_dir=args.cache_dir,
         )
     )
 
@@ -113,13 +127,12 @@ def _sample(args: argparse.Namespace) -> int:
             args.baseline,
             args.candidate,
             args.pool,
-            endpoint=partial(_endpoint, args),
+            judge=partial(_judge, args),
             stage=args.stage,
             baseline_stage=args.baseline_stage,
             candidate_stage=args.candidate_stage,
             threshold=args.threshold,
             max_items=args.max_items,
-            cache_dir=args.cache_dir,
         )
     )
 
@@ -162,35 +175,14 @@ def _autonomy(args: argparse.Namespace) -> int:
     )
 
 
-def _endpoint_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--base-url", help="decision endpoint base URL")
-    parser.add_argument("--model", help="endpoint model identifier")
-    parser.add_argument(
-        "--provider", help="provider shortcut: openai, gemini, or typesafe"
-    )
-    parser.add_argument(
-        "--api", choices=SUPPORTED_APIS, help="wire API (default: decisions)"
-    )
-    parser.add_argument(
-        "--effort", help="chat-completions reasoning effort (default: low)"
-    )
-    parser.add_argument("--workers", type=int, help="concurrent requests (default: 6)")
-    parser.add_argument(
-        "--max-rps",
-        type=float,
-        help="max requests per second across workers (default: 4; 0 disables)",
-    )
+def _evaluation_flags(parser: argparse.ArgumentParser) -> None:
+    HILLCLIMB_ENDPOINT.add_arguments(parser)
     parser.add_argument("--stage", help="stage key for a multi-stage rubric")
     parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
         help="binary score threshold (default: 0.5)",
-    )
-    parser.add_argument(
-        "--cache-dir",
-        type=Path,
-        help="optional directory to cache structured answers (isolated by mode)",
     )
 
 
@@ -315,6 +307,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         epilog="Exit codes: 0 completed (including a reverted step); "
         "1 anchor gate failed in eval; 2 invalid input or endpoint failure.",
     )
+    group.set_defaults(_group_policy=GroupPolicy(format_failure=_format_failure))
     commands = group.add_subparsers(dest="command", required=True)
 
     split = commands.add_parser(
@@ -346,7 +339,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         ("eval-holdout", "evaluate a blind holdout (aggregates only)"),
     ):
         evaluator = commands.add_parser(name, help=help_text)
-        _endpoint_flags(evaluator)
+        _evaluation_flags(evaluator)
         _scoring_flags(evaluator)
         evaluator.add_argument("--rubric", type=Path, required=True)
         evaluator.add_argument("--dataset", type=Path, required=True)
@@ -386,7 +379,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "step",
         help="keep a strictly improving training candidate and append a ledger record",
     )
-    _endpoint_flags(step)
+    _evaluation_flags(step)
     _scoring_flags(step)
     _comparison_flags(step)
     _scratch_flag(step)
@@ -405,7 +398,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "sample",
         help="prioritize an unlabeled JSONL pool for human labeling; no scoring",
     )
-    _endpoint_flags(sample)
+    _evaluation_flags(sample)
     _comparison_flags(sample)
     sample.add_argument("--pool", type=Path, required=True)
     sample.add_argument(

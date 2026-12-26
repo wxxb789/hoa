@@ -5,7 +5,6 @@ Run: uv run pytest .harness/tests/test_check_frontmatter.py
 """
 from __future__ import annotations
 
-import importlib.util
 import io
 import shutil
 import sys
@@ -17,13 +16,10 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-SCRIPT = HARNESS_DIR / "checks" / "check_frontmatter.py"
-for _p in (HARNESS_DIR / "lib", HARNESS_DIR / "checks", HARNESS_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-spec = importlib.util.spec_from_file_location("check_frontmatter", SCRIPT)
-frontmatter = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(frontmatter)
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+
+from checks import check_frontmatter as frontmatter  # noqa: E402
 
 
 def make_temp_root() -> Path:
@@ -123,6 +119,24 @@ class CheckFrontmatterTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("empty", out)
         self.assertIn("missing", out)
+
+    def test_strict_yaml_rejects_anchors_aliases_duplicate_and_merge_keys(self):
+        path = self.skill("demo")
+        text = valid_frontmatter("demo")
+        cases = (
+            ('  summary: &summary "A summary"\n', "YAML anchors and aliases are not allowed"),
+            ('  summary: *summary\n', "YAML anchors and aliases are not allowed"),
+            ('  revision: "2"\n', "duplicate metadata.revision"),
+            ('  <<: {summary: "Merged summary"}\n', "ambiguous/merge key in metadata"),
+            ('  "<<": {summary: "Merged summary"}\n', "ambiguous/merge key in metadata"),
+        )
+        for entries, expected in cases:
+            with self.subTest(entries=entries):
+                path.write_text(text.replace("metadata:\n", "metadata:\n" + entries),
+                                encoding="utf-8")
+                findings = frontmatter.check_skill(path)
+                self.assertEqual(len(findings), 1, findings)
+                self.assertIn(expected, findings[0])
 
     def test_flat_skill_and_unknown_category_fail(self):
         self.skill("good")
@@ -267,26 +281,6 @@ metadata:
         self.assertIn("1025 characters; cap for a hidden skill is 1024", out)
         self.assertNotIn("visible-at-cap", out)
         self.assertNotIn("hidden-at-cap", out)
-
-    def test_run_uses_check_context_parsed_frontmatter_cache(self):
-        from lib.result import CheckContext
-
-        skill_md = self.skill("cached-skill")
-        ctx = CheckContext(self.tmp)
-        # Prime the cache before running check_frontmatter.run(ctx).
-        ctx.parsed_frontmatter()
-        with patch.object(
-            Path,
-            "read_bytes",
-            side_effect=AssertionError("check_frontmatter bypassed parsed_frontmatter cache"),
-        ), patch.object(
-            Path,
-            "read_text",
-            side_effect=AssertionError("check_frontmatter bypassed parsed_frontmatter cache"),
-        ):
-            res = frontmatter.run(ctx)
-        self.assertEqual(res.status, "PASS", f"{res.detail}: {res.lines}")
-        self.assertIn(skill_md.resolve(), {p.resolve() for p in ctx.parsed_frontmatter()})
 
     def test_dead_skill_references_in_description_and_retired_toml_fail(self):
         harness = self.tmp / ".harness"

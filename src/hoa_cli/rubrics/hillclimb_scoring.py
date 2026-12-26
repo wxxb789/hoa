@@ -4,10 +4,8 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from heapq import nsmallest
-from pathlib import Path
 
-from hoa_cli.config import Endpoint
-from hoa_cli.decisions.client import DEFAULT_429_RETRIES, evaluate_batch
+from hoa_cli.decisions.judge import DecisionJudge
 from hoa_cli.decisions.rubric import (
     choice_probabilities,
     composite_score,
@@ -43,24 +41,14 @@ def validate_scoring(threshold: float, beta: float) -> None:
 def predict(
     rows: list[dict],
     stage: dict,
-    endpoint: Endpoint,
+    judge: DecisionJudge,
     *,
-    cache_dir: Path | None = None,
     cache_namespace: str = "hillclimb",
 ) -> list[Prediction | None]:
-    results = evaluate_batch(
-        endpoint.base_url,
-        endpoint.model,
+    results = judge.evaluate_batch(
         stage["questions"],
         (row["text"] for row in rows),
-        workers=endpoint.workers,
-        retries=0,
-        rate_limit_retries=DEFAULT_429_RETRIES,
-        max_rps=endpoint.max_rps,
-        fail_fast=True,
-        cache_dir=cache_dir,
         cache_namespace=cache_namespace,
-        **endpoint.request_options(),
     )
     predictions = []
     for result in results:
@@ -117,18 +105,15 @@ def _macro_f_beta(
 def score_rows(
     rows: list[dict],
     stage: dict,
-    endpoint: Endpoint,
+    judge: DecisionJudge,
     *,
     threshold: float,
     beta: float,
     max_errors: int | None = None,
-    cache_dir: Path | None = None,
     cache_namespace: str = "hillclimb",
     evaluated: list[dict] | None = None,
 ) -> dict:
-    predictions = predict(
-        rows, stage, endpoint, cache_dir=cache_dir, cache_namespace=cache_namespace
-    )
+    predictions = predict(rows, stage, judge, cache_namespace=cache_namespace)
     binary = isinstance(rows[0]["expected"], bool)
     tp = fp = fn = refusals = 0
     tp_by: Counter = Counter()
@@ -245,20 +230,18 @@ def score_rows(
 def score_anchors(
     rows: list[dict],
     stage: dict,
-    endpoint: Endpoint,
+    judge: DecisionJudge,
     *,
     threshold: float,
     beta: float,
-    cache_dir: Path | None = None,
     cache_namespace: str = "anchors",
 ) -> dict:
     gate = score_rows(
         rows,
         stage,
-        endpoint,
+        judge,
         threshold=threshold,
         beta=beta,
-        cache_dir=cache_dir,
         cache_namespace=cache_namespace,
     )
     gate["passed"] = not any(

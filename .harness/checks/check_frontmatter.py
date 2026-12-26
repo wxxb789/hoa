@@ -2,7 +2,7 @@
 
 One implementation of the rule CI used to inline: the file starts with YAML
 frontmatter, `name` is a non-empty string equal to the skill directory, and
-`description` is a non-empty string. Catalog fields (areas, targets, version,
+`description` is a non-empty string. Catalog fields (areas, targets, revision,
 optional summaries) go through the shared parser, so this command and the
 index generator agree on what a valid skill is.
 
@@ -37,111 +37,19 @@ import yaml
 # Keep the check read-only, including helper import caches.
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-import generate_index as gi
-import skill_metadata as sm
-import skill_paths
-from lib.result import CheckContext, CheckResult, ParsedFrontmatter
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+from lib import skill_metadata as sm, skill_paths
+from lib.result import CheckContext, CheckResult
 
 ROOT = HARNESS_DIR.parent
 SKILLS = ROOT / "skills"
-CATEGORIES = ("engineering", "gdd", "productivity", "research-writing", "skill-authoring")
-HIDDEN = "disable-model-invocation"
-FRONTMATTER_KEYS = frozenset(
-    {"allowed-tools", "compatibility", "description", HIDDEN, "license", "metadata", "name"}
-)
-DESCRIPTION_MAX = 1024
-VISIBLE_DESCRIPTION_MAX = 350
-
-
-def _visibility(skill_md: Path, data: dict) -> list[str]:
-    findings = []
-    hidden = data.get(HIDDEN)
-    if HIDDEN in data and not isinstance(hidden, bool):
-        findings.append(f"{skill_md}: {HIDDEN} must be a YAML boolean, got {hidden!r}")
-    path = skill_md.parent / "agents" / "openai.yaml"
-    implicit = None
-    if path.is_file():
-        try:
-            openai = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as error:
-            return findings + [f"{path}: invalid YAML ({error})"]
-        policy = openai.get("policy") if isinstance(openai, dict) else None
-        implicit = policy.get("allow_implicit_invocation") if isinstance(policy, dict) else None
-        if implicit is not None and not isinstance(implicit, bool):
-            return findings + [f"{path}: policy.allow_implicit_invocation must be a boolean, "
-                               f"got {implicit!r}"]
-    if hidden is True and implicit is not False:
-        findings.append(f"{skill_md}: {HIDDEN}: true needs agents/openai.yaml with "
-                        f"policy.allow_implicit_invocation: false (Codex ignores the flag)")
-    elif implicit is False and hidden is not True:
-        findings.append(f"{skill_md}: agents/openai.yaml sets "
-                        f"policy.allow_implicit_invocation: false; add {HIDDEN}: true")
-    return findings
 
 
 def check_skill(
-    skill_md: Path, *, parsed: ParsedFrontmatter | None = None
+    skill_md: Path, *, parsed: sm.ParsedSkill | None = None
 ) -> list[str]:
-    name = skill_md.parent.name
-    if parsed is not None:
-        if parsed.frontmatter_error is not None:
-            return [f"{skill_md}: {parsed.frontmatter_error}"]
-        if parsed.yaml_error is not None:
-            return [f"{skill_md}: invalid YAML frontmatter ({parsed.yaml_error})"]
-        data = parsed.data
-    else:
-        try:
-            text = skill_md.read_text(encoding="utf-8")
-        except OSError as error:
-            return [f"{skill_md}: cannot read ({error})"]
-        try:
-            frontmatter = sm.extract_frontmatter(text)
-        except ValueError as error:
-            return [f"{skill_md}: {error}"]
-        try:
-            data = yaml.safe_load(frontmatter)
-        except yaml.YAMLError as error:
-            return [f"{skill_md}: invalid YAML frontmatter ({error})"]
-    if not isinstance(data, dict):
-        return [f"{skill_md}: frontmatter must be a YAML mapping"]
-    findings = []
-    for key in data:
-        # The catalog validator reports non-string keys and retired version fields.
-        if isinstance(key, str) and key != "version" and key not in FRONTMATTER_KEYS:
-            findings.append(f"{skill_md}: unsupported frontmatter key {key!r}; expected "
-                            f"one of {', '.join(sorted(FRONTMATTER_KEYS))}")
-    for key in ("name", "description"):
-        value = data.get(key)
-        if not isinstance(value, str) or not value.strip():
-            findings.append(f"{skill_md}: {key} must be a non-empty string")
-    if isinstance(data.get("name"), str) and data["name"].strip() != name:
-        findings.append(f"{skill_md}: name {data['name']!r} does not match directory {name!r}")
-    description = data.get("description")
-    cap = DESCRIPTION_MAX if data.get(HIDDEN) is True else VISIBLE_DESCRIPTION_MAX
-    if isinstance(description, str) and len(description) > cap:
-        kind = "hidden" if cap == DESCRIPTION_MAX else "model-visible"
-        findings.append(f"{skill_md}: description is {len(description)} characters; "
-                        f"cap for a {kind} skill is {cap}")
-    findings.extend(_visibility(skill_md, data))
-    try:
-        gi.parse_skill_metadata(
-            skill_md,
-            text=parsed.text if parsed is not None else None,
-        )
-    except ValueError as error:
-        findings.append(str(error))
-    return findings
-
-
-def _alias(path: Path) -> bool:
-    """A symlink or NTFS junction that a discovery client may follow."""
-    if path.is_symlink():
-        return True
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction is not None and is_junction())
+    return (parsed if parsed is not None else sm.read_skill(skill_md)).findings()
 
 
 def layout_findings(
@@ -152,25 +60,25 @@ def layout_findings(
     findings: list[str] = []
     if not root.is_dir():
         return [f"{root}: missing skills directory"], []
-    if _alias(root):
+    if skill_paths.is_alias(root):
         return [f"{root}: skills directory must be a real directory, not a symlink"], []
     for entry in sorted(root.iterdir()):
-        if _alias(entry):
-            if entry.name in CATEGORIES:
+        if skill_paths.is_alias(entry):
+            if entry.name in sm.CATEGORIES:
                 findings.append(f"{entry}: category directory must be a real directory, "
                                 f"not a symlink")
             else:
                 findings.append(f"{entry}: unknown skill category; "
-                                f"expected one of {', '.join(CATEGORIES)}")
+                                f"expected one of {', '.join(sm.CATEGORIES)}")
             continue
         if not entry.is_dir():
             continue
-        if entry.name not in CATEGORIES:
+        if entry.name not in sm.CATEGORIES:
             findings.append(f"{entry}: unknown skill category; "
-                            f"expected one of {', '.join(CATEGORIES)}")
+                            f"expected one of {', '.join(sm.CATEGORIES)}")
             continue
         for package in sorted(entry.iterdir()):
-            if _alias(package):
+            if skill_paths.is_alias(package):
                 findings.append(f"{package}: skill package must be a real directory, "
                                 f"not a symlink")
     if packages is None:
@@ -186,7 +94,7 @@ def layout_findings(
             findings.append(f"duplicate skill directory name {name!r}: {paths}")
     for skill_md in sorted(root.rglob("SKILL.md")):
         parts = skill_md.relative_to(root).parts
-        if len(parts) == 3 and parts[0] in CATEGORIES:
+        if len(parts) == 3 and parts[0] in sm.CATEGORIES:
             continue
         findings.append(f"{skill_md}: misplaced SKILL.md; a skill lives at "
                         f"skills/<category>/<name>/SKILL.md")
@@ -225,16 +133,11 @@ def _dead_skill_sets(repo_root: Path, active_curated: set[str]) -> tuple[set[str
     return dead_exact, dead_hyphenated, retired_replacements
 
 
-def check_dead_references(
-    repo_root: Path,
-    packages: list[Path],
-    *,
-    descriptions: dict[Path, str] | None = None,
-) -> list[str]:
+def _dead_references(ctx: CheckContext, packages: list[Path]) -> list[str]:
     """Reject retired or excluded skill names in curated descriptions and retired_skills.toml."""
     active_curated = {pkg.name for pkg in packages}
     dead_exact, dead_hyphenated, retired_replacements = _dead_skill_sets(
-        repo_root, active_curated
+        ctx.root, active_curated
     )
     findings: list[str] = []
     if dead_hyphenated:
@@ -243,18 +146,10 @@ def check_dead_references(
             + "|".join(re.escape(name) for name in sorted(dead_hyphenated, key=len, reverse=True))
             + r")(?![A-Za-z0-9_-])"
         )
-        for package in packages:
-            skill_md = package / "SKILL.md"
-            if descriptions is not None and skill_md in descriptions:
-                desc = descriptions[skill_md]
-            else:
-                if not skill_md.is_file() or _alias(skill_md):
-                    continue
-                try:
-                    _, data = sm.parse_frontmatter(skill_md.read_text(encoding="utf-8"))
-                except (OSError, ValueError, yaml.YAMLError):
-                    continue
-                desc = data.get("description") if isinstance(data, dict) else None
+        for skill_md in skill_paths.skill_manifests(packages):
+            if skill_paths.is_alias(skill_md):
+                continue
+            desc = ctx.get_frontmatter(skill_md).data.get("description")
             if not isinstance(desc, str) or not desc:
                 continue
             hits = sorted(set(pattern.findall(desc)))
@@ -262,7 +157,7 @@ def check_dead_references(
                 findings.append(
                     f"{skill_md}: description references retired or excluded skill {hit!r}"
                 )
-    retired_path = repo_root / ".harness" / "retired_skills.toml"
+    retired_path = ctx.root / ".harness" / "retired_skills.toml"
     for rname, replacement in sorted(retired_replacements.items()):
         if replacement in dead_exact:
             findings.append(
@@ -273,26 +168,22 @@ def check_dead_references(
 
 
 def run(ctx: CheckContext) -> CheckResult:
-    skills_root = ctx.root / "skills"
+    skills_root = ctx.skills_root
     if not skills_root.is_dir():
         return CheckResult("FAIL", f"check_frontmatter: no skills directory at {skills_root}")
     findings, packages = layout_findings(skills_root, packages=list(ctx.skill_dirs()))
     skills = 0
-    descriptions: dict[Path, str] = {}
     for package in packages:
         skill_md = package / "SKILL.md"
-        if _alias(skill_md):
+        if skill_paths.is_alias(skill_md):
             findings.append(f"{skill_md}: must be a regular file")
             continue
         if not skill_md.is_file():
             findings.append(f"{skill_md}: missing")
             continue
         skills += 1
-        parsed = ctx.get_frontmatter(skill_md)
-        findings.extend(check_skill(skill_md, parsed=parsed))
-        if isinstance(parsed.data, dict) and isinstance(parsed.data.get("description"), str):
-            descriptions[skill_md] = parsed.data["description"]
-    findings.extend(check_dead_references(ctx.root, packages, descriptions=descriptions))
+        findings.extend(ctx.get_frontmatter(skill_md).findings())
+    findings.extend(_dead_references(ctx, packages))
     if findings:
         return CheckResult(
             "FAIL",
@@ -302,28 +193,13 @@ def run(ctx: CheckContext) -> CheckResult:
     return CheckResult("PASS", f"check_frontmatter: {skills} skills OK")
 
 def main(argv=None) -> int:
-    if not SKILLS.is_dir():
-        print(f"check_frontmatter: no skills directory at {SKILLS}", file=sys.stderr)
-        return 1
-    findings, packages = layout_findings()
-    skills = 0
-    for package in packages:
-        skill_md = package / "SKILL.md"
-        if _alias(skill_md):
-            findings.append(f"{skill_md}: must be a regular file")
-            continue
-        if not skill_md.is_file():
-            findings.append(f"{skill_md}: missing")
-            continue
-        skills += 1
-        findings.extend(check_skill(skill_md))
-    findings.extend(check_dead_references(SKILLS.parent, packages))
-    for finding in findings:
+    result = run(CheckContext(SKILLS.parent, skills_root=SKILLS))
+    for finding in result.lines:
         print(finding)
-    if findings:
-        print(f"check_frontmatter: {len(findings)} finding(s)", file=sys.stderr)
+    if result.status == "FAIL":
+        print(result.detail, file=sys.stderr)
         return 1
-    print(f"check_frontmatter: {skills} skills OK")
+    print(result.detail)
     return 0
 
 

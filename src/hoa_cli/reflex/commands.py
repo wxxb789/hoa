@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
-import sys
 from pathlib import Path
 
+from .._cli_dispatch import dispatch
+from ..io import emit_json
 from . import DEFAULT_MAX_TOKENS
 
 
@@ -25,7 +25,7 @@ def _retrieve(args: argparse.Namespace) -> int:
         explicit_skill=args.explicit_skill,
         exclude_skills=args.exclude_skill or (),
     )
-    print(json.dumps(result, indent=2))
+    emit_json(result, ascii_only=True)
     return 0
 
 
@@ -33,7 +33,7 @@ def _distill(args: argparse.Namespace) -> int:
     from .distill import distill
 
     result = distill(args.input)
-    print(json.dumps(result, indent=2))
+    emit_json(result, ascii_only=True)
     return int(result["status"] == "rejected")
 
 
@@ -48,7 +48,7 @@ def _sentinel(args: argparse.Namespace) -> int:
         repo=args.repo,
         goal=args.goal,
     )
-    print(json.dumps(result, indent=2))
+    emit_json(result, ascii_only=True)
     return 0
 
 
@@ -154,10 +154,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m hoa_cli.reflex", description=__doc__
     )
+    parser.set_defaults(group="reflex")
     _register_commands(parser)
-    args = parser.parse_args(argv)
-    try:
-        return args.func(args)
-    except (OSError, ValueError) as exc:
-        print(f"hoa reflex {args.command}: {exc}", file=sys.stderr)
-        return 2
+    return dispatch(parser, argv)

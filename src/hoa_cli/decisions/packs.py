@@ -1,12 +1,10 @@
 """Validate and evaluate advisory decision packs against their labeled fixtures."""
 
-from collections.abc import Callable, Iterable
-import json
 import math
 from pathlib import Path
 
-from ..io import loads_strict_json, read_strict_json
-from .client import _direct_loopback
+from ..io import read_strict_json
+from .judge import DecisionJudge, ReplayDecisionJudge
 from .responses import ModelRefusal, is_refusal, valid_cached_answers
 from .routing import escalation_reason, route_prediction
 from .rubric import _is_finite_number, _object, _questions
@@ -295,45 +293,6 @@ def load_pack(ref: str | Path) -> dict:
     return pack
 
 
-def _marked_local(value: object) -> bool:
-    pending = [value]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, dict):
-            if (
-                "privacy_scope" in item
-                and item["privacy_scope"] not in ("cloud_safe", "cloud-safe")
-            ) or item.get("local_only", False) is not False:
-                return True
-            pending.extend(item.values())
-        elif isinstance(item, list):
-            pending.extend(item)
-        elif isinstance(item, str):
-            text = item.lstrip().lstrip("\ufeff").lstrip()
-            if not text.startswith(("{", "[")):
-                continue
-            try:
-                pending.append(loads_strict_json(text))
-            except json.JSONDecodeError:
-                pass  # Text that resembles JSON but does not encode a record is ordinary text.
-    return False
-
-
-def enforce_privacy(
-    rubric: dict, records: Iterable[object], base_url: str | None
-) -> None:
-    """Reject local-only batches unless replaying offline or using a direct loopback HTTP(S) endpoint."""
-    if base_url is None or _direct_loopback(base_url):
-        return
-    inputs = {
-        field: rubric[field]
-        for field in ("privacy_scope", "local_only", "questions")
-        if field in rubric
-    }
-    if _marked_local(inputs) or any(_marked_local(record) for record in records):
-        raise ValueError("local_only data require a direct loopback HTTP(S) endpoint")
-
-
 def _temperature_scaled_confidence(probability: float, temperature: float) -> float:
     complement = 1 - probability
     top, runner_up = (
@@ -466,21 +425,22 @@ def _fixture_routing(
 def evaluate_pack(
     pack: dict,
     *,
-    scorer: Callable[[dict], dict] | None = None,
-    base_url: str | None = None,
+    judge: DecisionJudge | None = None,
 ) -> dict:
     """Check Tier-1 screening, exact Tier-2 outcomes and ECE, and both adaptive rejection paths."""
     fixtures = _validate_pack(pack, "pack")
-    if scorer is not None:
-        enforce_privacy(pack, fixtures, base_url if base_url is not None else "")
-    provenance = "synthetic_replay" if scorer is None else "endpoint"
+    if judge is None:
+        judge = ReplayDecisionJudge.from_field("tier2")
+    judge.enforce_privacy(pack, fixtures)
+    provenance = "endpoint" if judge.is_live else "synthetic_replay"
+    questions = pack["questions"]
     bins = [[0, 0.0, 0] for _ in range(10)]
     results = []
     routing_name = pack["routing_question"]
     for fixture in fixtures:
         first = assess_prediction(pack, fixture, fixture["tier1"], use_input_ood=False)
         try:
-            prediction = fixture["tier2"] if scorer is None else scorer(fixture)
+            prediction = judge.evaluate_record(questions, fixture)
         except ModelRefusal:
             assessment = _abstain("refusal")
         else:

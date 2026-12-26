@@ -11,8 +11,9 @@ from typing import Any, Callable, Sequence
 
 import yaml
 
+from ..skill_rules import composition_lines
+from . import HOSTS
 from .compose_render import (
-    CONDITION_RE,
     _block_map,
     _render_blocks,
     _render_capabilities_body,
@@ -23,29 +24,25 @@ from .compose_render import (
     _trigger_entries,
 )
 from .graph import (
-    HIDDEN_KEY,
-    HOSTS,
     REFERENCE_RE,
-    VISIBLE_DESCRIPTION_MAX,
     check_skills_root,
     discover_skill_dirs,
-    extract_trigger_terms,
-    host_skill_dirs,
-    host_model_visible,
-    host_visible_names,
     inspect_root,
-    prompt_matches_terms,
     skill_path_status,
+)
+from .mutation import PersonalWrite, plan_skill_change, run_personal_write
+from .routing import (
+    CONDITION_RE,
+    HIDDEN_KEY,
+    VISIBLE_DESCRIPTION_MAX,
+    extract_trigger_terms,
+    host_model_visible,
+    host_skill_dirs,
+    host_visible_names,
+    prompt_matches_terms,
     trigger_terms,
     visible_footprint,
 )
-from .mutation import (
-    PersonalWrite,
-    plan_skill_change,
-    plan_snapshot_rollback,
-    run_personal_write,
-)
-from .rules import composition_lines
 from .skillfile import (
     DEFAULT_CAPABILITIES,
     MANIFEST_NAME,
@@ -711,28 +708,6 @@ def _update_skill(
         expected_skill_bytes=old_raw.encode("utf-8"),
     )
     return result
-
-
-def rollback_skill(
-    *, name: str, dest: Path, snapshot_id: str | None = None
-) -> dict[str, Any]:
-    def plan(operation: PersonalWrite) -> dict[str, Any]:
-        skill_dir = entry_path(operation.root, name)
-        if not skill_dir.is_dir():
-            raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
-        manifest = load_manifest(skill_dir)
-        outcome = plan_snapshot_rollback(operation, skill_dir, manifest, snapshot_id)
-        return {
-            "ok": True,
-            "name": name,
-            "skill_dir": str(skill_dir),
-            "restored": outcome["restored"],
-            "removed_siblings": outcome["removed_siblings"],
-            "snapshot_id": outcome["snapshot"]["id"],
-            "reason": outcome["snapshot"].get("reason", ""),
-        }
-
-    return run_personal_write(dest, "rollback", plan)
 
 
 def _visible_files(skill_dir: Path) -> dict[str, bytes]:

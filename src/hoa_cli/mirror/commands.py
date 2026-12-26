@@ -234,9 +234,9 @@ def _prepare_outputs(
 
 
 def _analyze(args: argparse.Namespace) -> int:
-    import json
     import sys
 
+    from ..io import emit_json
     from .analyze import build_analysis
     from .invariants import validate_analysis_report
     from .rates import load_rate_table
@@ -260,7 +260,7 @@ def _analyze(args: argparse.Namespace) -> int:
 
         sys.stdout.write(render_text_analysis(report))
     else:
-        print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+        emit_json(report)
     return 0
 
 
@@ -268,6 +268,7 @@ def _compare(args: argparse.Namespace) -> int:
     import json
     import sys
 
+    from ..io import emit_json
     from .analyze import discover_cohort
     from .compare import compare_cohorts
     from .invariants import validate_compare_report
@@ -331,7 +332,7 @@ def _compare(args: argparse.Namespace) -> int:
 
         sys.stdout.write(render_text_compare(report))
     else:
-        print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+        emit_json(report)
     return 0
 
 
