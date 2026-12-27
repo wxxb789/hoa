@@ -15,7 +15,7 @@ from . import HOSTS
 _emit_json = partial(emit_json, ascii_only=True)
 
 
-def _emit(payload: dict, args: argparse.Namespace, human: str) -> None:
+def emit(payload: dict, args: argparse.Namespace, human: str) -> None:
     if args.json:
         _emit_json(payload)
     else:
@@ -54,7 +54,7 @@ def _flatten(values: list[str]) -> list[str]:
     return result
 
 
-def _source_path(value: str) -> Path:
+def source_path(value: str) -> Path:
     if not value.strip():
         raise argparse.ArgumentTypeError("--source requires a non-empty path")
     return Path(value)
@@ -76,7 +76,7 @@ def _run_init(args: argparse.Namespace) -> int:
         human = f"unchanged {result['skill_dir']}"
     else:
         human = f"created {result['skill_dir']}"
-    _emit(result, args, human)
+    emit(result, args, human)
     return 0
 
 
@@ -133,7 +133,7 @@ def _run_update(args: argparse.Namespace) -> int:
         _emit_json(result)
         return 0
     if not result.get("changed"):
-        _emit(result, args, f"unchanged {args.name}")
+        emit(result, args, f"unchanged {args.name}")
         return 0
     if result.get("diff"):
         print(result["diff"], end="")
@@ -160,7 +160,7 @@ def _run_rollback(args: argparse.Namespace) -> int:
     )
     if result["removed_siblings"]:
         human += f"; removed installed skills: {', '.join(result['removed_siblings'])}"
-    _emit(result, args, human)
+    emit(result, args, human)
     return 0
 
 
@@ -209,11 +209,11 @@ def _run_validate(args: argparse.Namespace) -> int:
             else "schema-only validation (pass --dest to run trigger & composition checks)"
         )
         payload.update(validation="schema-only", message=message)
-        _emit(payload, args, f"valid proposal {record['proposal_id']}: {message}")
+        emit(payload, args, f"valid proposal {record['proposal_id']}: {message}")
     else:
         plan = plan_proposal(record, dest=args.dest, name=args.name)
         payload.update(validation="full", target_skill=plan["name"])
-        _emit(payload, args, f"valid proposal {record['proposal_id']}")
+        emit(payload, args, f"valid proposal {record['proposal_id']}")
     return 0
 
 
@@ -306,7 +306,7 @@ def _run_route(args: argparse.Namespace) -> int:
     return 0
 
 
-def _proposal_input(parser: argparse.ArgumentParser) -> None:
+def proposal_input(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--file", required=True, type=Path, help="hoa.proposal.v1 JSON or JSONL file"
     )
@@ -354,7 +354,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     init.add_argument("--preference", action="append", default=[], help=PREFERENCE_HELP)
     init.add_argument(
         "--source",
-        type=_source_path,
+        type=source_path,
         help="HOA skills source root (default: HOA_PERSONAL_SOURCE, ./skills, repo skills/, "
         "then the packaged six-skill starter catalog)",
     )
@@ -368,7 +368,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     discover.add_argument(
         "--dest", type=Path, help="host skills root to inspect or expand"
     )
-    discover.add_argument("--source", type=_source_path, help="HOA skills source root")
+    discover.add_argument("--source", type=source_path, help="HOA skills source root")
     discover.add_argument(
         "--enable",
         action="append",
@@ -421,7 +421,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     update.add_argument(
         "--source",
-        type=_source_path,
+        type=source_path,
         help="HOA skills source root for added capabilities",
     )
     update.add_argument("--json", action="store_true", help="emit JSON output")
@@ -441,7 +441,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "propose",
         help="validate a hoa.proposal.v1 record and preview its unified diff without writing",
     )
-    _proposal_input(propose)
+    proposal_input(propose)
     propose.add_argument("--dest", required=True, type=Path, help="host skills root")
     propose.add_argument("--name", help="target personal skill name")
     propose.add_argument(
@@ -456,7 +456,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "validate",
         help="validate a hoa.proposal.v1 record (schema only unless --dest is given)",
     )
-    _proposal_input(validate)
+    proposal_input(validate)
     validate.add_argument(
         "--dest", type=Path, help="host skills root for full validation"
     )
@@ -468,7 +468,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "apply",
         help="preview a proposal; write only with explicit --apply and a rollback snapshot",
     )
-    _proposal_input(apply)
+    proposal_input(apply)
     apply.add_argument("--dest", required=True, type=Path, help="host skills root")
     apply.add_argument("--name", help="target personal skill name")
     apply.add_argument(
