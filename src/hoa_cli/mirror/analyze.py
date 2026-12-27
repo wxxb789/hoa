@@ -13,7 +13,6 @@ from ..history.usage import (
     parse_agy_root,
     parse_claude_roots,
     parse_codex_roots,
-    parse_cursor_root,
     parse_omp_root,
     read_gdd_ledger,
     read_gdd_run_states,
@@ -55,7 +54,6 @@ def _parse_all_inputs(
     for source, parser, options in (
         ("omp", parse_omp_root, {"source": "omp"}),
         ("pi", parse_omp_root, {"source": "pi"}),
-        ("cursor", parse_cursor_root, {}),
         ("agy", parse_agy_root, {}),
     ):
         for root, paths in sorted(files[source].items()):
@@ -633,6 +631,15 @@ def build_analysis(inputs: CohortInputs, table: RateTable) -> dict:
                     "reason": f"{source['source']} source {source['root']!r} could not be read completely",
                 }
             )
+    for root in inputs.unsupported_roots:
+        warnings.append(
+            {
+                "code": "unsupported_source",
+                "source": root.name,
+                "path": str(root),
+                "reason": f"{root} was not analyzed: {root.name} usage logs have no supported on-disk format",
+            }
+        )
 
     def covered_cost(group: list[UsageRecord]) -> dict:
         cost = summarize_cost(group, table)

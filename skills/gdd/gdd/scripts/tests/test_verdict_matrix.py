@@ -350,7 +350,8 @@ for _label, _row in (("absent", {"name": "row", "bucket": "pass"}),
 # and the cursor-carrying GraphQL request — are pinned in the golden call log below.
 CLEAN_COMMENT = {"id": 0, "body": "no marker in this one"}
 FINDINGS_MARKER_BODY = ('machine-review-state:v1 '
-                        '{"code_review": {"status": "completed", "has_any_findings": true}}')
+                        '{"code_review": {"status": "completed", "has_any_findings": true, '
+                        '"has_blocking_findings": true}}')
 # A full first page, so only the continuation rule (not the batch size) decides whether page 2 is
 # read; the marker lives on the newest page, which `evaluate_review()` reaches first after reversal.
 COMMENT_PAGES_WITH_MARKER = [

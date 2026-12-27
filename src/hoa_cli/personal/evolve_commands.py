@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..proposal_record import load_proposal
 from ..skill_rules import PREFERENCE_HELP, TRIGGER_HELP
-from .commands import _emit, _proposal_input, _source_path
+from .commands import emit, proposal_input, source_path
 
 
 def _plan(args: argparse.Namespace) -> int:
@@ -78,7 +78,7 @@ def _plan(args: argparse.Namespace) -> int:
         human += f"\n{'installed' if applying else 'would install'} routing check in the personal manifest: {check['label']}"
     if args.evolution_command != "validate":
         human = result["diff"] + human
-    _emit(result, args, human)
+    emit(result, args, human)
     return 0
 
 
@@ -116,7 +116,7 @@ def _rollback(args: argparse.Namespace) -> int:
         )
 
     result = rollback_skill_snapshot(args.dest, select)
-    _emit(
+    emit(
         result,
         args,
         f"rolled back {result['proposal_id']} on {result['target_skill']} to {result['snapshot_id']}",
@@ -139,7 +139,7 @@ def _measure(args: argparse.Namespace) -> int:
         if delta is not None
         else " (no comparable rate)"
     )
-    _emit(
+    emit(
         result,
         args,
         f"{result['signal_kind']}:{result['signal']}: recurrence {result['outcome']}{rates}; observational, not causal",
@@ -239,7 +239,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         ),
     ):
         cmd = verbs.add_parser(verb, help=help_text)
-        _proposal_input(cmd)
+        proposal_input(cmd)
         cmd.add_argument("--dest", required=True, type=Path, help="host skills root")
         cmd.add_argument(
             "--name", help="target skill when the proposal does not select one"
@@ -283,7 +283,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
             )
             cmd.add_argument(
                 "--source",
-                type=_source_path,
+                type=source_path,
                 help="skill catalog for --create or --merge",
             )
             cmd.add_argument(

@@ -293,20 +293,13 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(pr_data["checks"][1]["status"], "FAIL")
         self.assertIn("required check returned SKIP", pr_data["checks"][1]["detail"])
 
-    def test_required_skip_and_boundary_rewrite_to_fail_before_counts(self) -> None:
+    def test_required_skip_rewrites_to_fail_before_counts(self) -> None:
         specs = (
             check_runner.CheckSpec(
                 "req-skip",
                 "Required skipped check",
                 "core",
                 lambda _r: check_runner.CheckResult("SKIP", "missing binary"),
-                required=True,
-            ),
-            check_runner.CheckSpec(
-                "req-boundary",
-                "Required boundary check",
-                "core",
-                lambda _r: check_runner.CheckResult("BOUNDARY", "wrong platform"),
                 required=True,
             ),
         )
@@ -317,12 +310,10 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(data["partial"], [])
         self.assertEqual(data["checks"][0]["status"], "FAIL")
         self.assertIn("required check returned SKIP", data["checks"][0]["detail"])
-        self.assertEqual(data["checks"][1]["status"], "FAIL")
-        self.assertIn("required check returned BOUNDARY", data["checks"][1]["detail"])
 
         rc_h, human, _ = _capture_main([], checks=specs)
         self.assertEqual(rc_h, 1)
-        self.assertIn("0 passed, 2 failed, 0 skipped", human)
+        self.assertIn("0 passed, 1 failed, 0 skipped", human)
         self.assertIn("GATE: FAIL", human)
 
     def test_empty_check_registry_fails_closed(self) -> None:
@@ -337,7 +328,7 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertFalse(data["ok"])
         self.assertEqual(data["checks"], [])
 
-    def test_all_optional_skipped_or_boundary_fails_empty_instrument(self) -> None:
+    def test_all_optional_skipped_fails_empty_instrument(self) -> None:
         specs = (
             check_runner.CheckSpec(
                 "opt-a",
@@ -348,9 +339,9 @@ class CheckRunnerTests(unittest.TestCase):
             ),
             check_runner.CheckSpec(
                 "opt-b",
-                "Optional boundary",
+                "Optional skip on another platform",
                 "core",
-                lambda _r: check_runner.CheckResult("BOUNDARY", "wrong OS"),
+                lambda _r: check_runner.CheckResult("SKIP", "wrong OS"),
                 required=False,
             ),
         )

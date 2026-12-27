@@ -631,6 +631,7 @@ def test_outcome_export_normalizes_real_sources_and_incremental_snapshots(
                 "code_review": {
                     "status": "completed",
                     "has_any_findings": True,
+                    "has_blocking_findings": True,
                     "commit_sha": "a" * 40,
                     "report": report_text,
                     "provider": "fixture-provider",
@@ -672,7 +673,9 @@ def test_outcome_export_normalizes_real_sources_and_incremental_snapshots(
     )
     assert data["coverage_manifest"]["sources"]
     assert any(
-        row["source"] == "machine-review" and row["evidence"]["has_any_findings"]
+        row["source"] == "machine-review"
+        and row["evidence"]["has_any_findings"]
+        and row["evidence"]["has_blocking_findings"]
         for row in data["records"]
     )
     assert data["recommendations"] and all(
@@ -868,7 +871,7 @@ def test_outcome_export_reads_machine_review_marker_and_pr_check_receipt(tmp_pat
     )
     marker.write_text(
         '[review] <!-- machine-review-state:v1 {"code_review":{"status":"completed",'
-        '"has_any_findings":false}} -->',
+        '"has_any_findings":false,"has_blocking_findings":false}} -->',
         encoding="utf-8",
     )
     merge.write_text(
@@ -901,6 +904,7 @@ def test_outcome_export_reads_machine_review_marker_and_pr_check_receipt(tmp_pat
     assert rows["machine-review"]["evidence"] == {
         "status": "completed",
         "has_any_findings": False,
+        "has_blocking_findings": False,
     }
     assert rows["pr-merge-check"]["evidence"]["pr"] == 12
     assert rows["pr-merge-check"]["recommendation"]["weakens_gate"] is False
@@ -925,6 +929,7 @@ def test_outcome_export_reads_github_comment_receipts(tmp_path, shape, restricte
         "code_review": {
             "status": "completed",
             "has_any_findings": False,
+            "has_blocking_findings": False,
             "commit_sha": "a" * 40,
             "report": report,
             "report_sha256": hashlib.sha256(report.encode()).hexdigest(),
@@ -965,7 +970,11 @@ def test_outcome_export_reads_github_comment_receipts(tmp_path, shape, restricte
     assert main(command) == 0
     (row,) = read_jsonl(output)
     assert row["source"] == "machine-review"
-    assert row["evidence"] == {"status": "completed", "has_any_findings": False}
+    assert row["evidence"] == {
+        "status": "completed",
+        "has_any_findings": False,
+        "has_blocking_findings": False,
+    }
     day = "01" if shape == "object" else "02"
     assert row["timestamp"] == f"2026-01-{day}T09:00:00+00:00"
     assert row["privacy_scope"] == ("local_only" if restricted_by else "cloud_safe")
@@ -974,6 +983,61 @@ def test_outcome_export_reads_github_comment_receipts(tmp_path, shape, restricte
 
     assert main([*command, "--privacy-scope", "cloud_safe"]) == 0
     assert read_jsonl(output) == ([] if restricted_by else [row])
+
+
+def test_outcome_export_recommends_review_only_for_blocking_findings(tmp_path):
+    def export(name, **flags):
+        marker = tmp_path / f"{name}.txt"
+        marker.write_text(
+            '[review] <!-- machine-review-state:v1 '
+            + json.dumps(
+                {
+                    "code_review": {
+                        "status": "completed",
+                        "has_any_findings": True,
+                        **flags,
+                    }
+                }
+            )
+            + " -->",
+            encoding="utf-8",
+        )
+        output = tmp_path / f"{name}.jsonl"
+        assert (
+            main(
+                [
+                    "decide",
+                    "export-outcomes",
+                    "--review",
+                    str(marker),
+                    "--output",
+                    str(output),
+                ]
+            )
+            == 0
+        )
+        return read_jsonl(output)[0]
+
+    advisory = export("p2", has_blocking_findings=False)
+    assert advisory["evidence"]["has_blocking_findings"] is False
+    assert "recommendation" not in advisory
+
+    blocking = export("p1", has_blocking_findings=True)
+    assert blocking["evidence"]["has_blocking_findings"] is True
+    assert blocking["recommendation"] == {
+        "action": "review_evidence",
+        "evidence_id": blocking["id"],
+        "reversible": True,
+        "weakens_gate": False,
+    }
+
+    legacy = export("legacy")
+    assert legacy["recommendation"]["action"] == "review_evidence"
+
+    contradiction = export(
+        "contradiction", has_any_findings=False, has_blocking_findings=True
+    )
+    assert contradiction["recommendation"]["action"] == "review_evidence"
 
 
 @pytest.mark.parametrize(

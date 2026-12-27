@@ -14,7 +14,7 @@ from hoa_cli.personal.routing import (
     prompt_matches_terms,
     visible_footprint,
 )
-from hoa_cli.personal.skill_tree import _SkillsTree
+from hoa_cli.personal.skill_tree import SkillsTree
 from hoa_cli.personal.skillfile import (
     MANIFEST_NAME,
     PersonalError,
@@ -105,20 +105,20 @@ def test_replay_applies_candidate_only_and_rejects_unrelated_trigger_regression(
     other = _write_skill(tmp_path / "audit", "Audit logs")
     for entry in (target, other):
         (entry.parent / MANIFEST_NAME).write_text("{}", encoding="utf-8")
-    baseline = _SkillsTree(tmp_path)
+    baseline = SkillsTree(tmp_path)
     examples = {
         "positive_examples": [{"prompt": "Prepare rollout", "expected_match": True}],
         "hard_negatives": [{"prompt": "Audit logs", "expected_match": False}],
     }
     text = target.read_text(encoding="utf-8").replace("Changelog", "Rollout")
-    candidate = _SkillsTree(tmp_path, overrides={target: text})
+    candidate = SkillsTree(tmp_path, overrides={target: text})
     replay = paired_replay(examples, "release", baseline, candidate)
     positive = [case for case in replay["cases"] if case["expected_match"]]
     assert positive and all(
         not case["baseline_match"] and case["candidate"] == {"release": []}
         for case in positive
     )
-    regression = _SkillsTree(
+    regression = SkillsTree(
         tmp_path,
         overrides={
             target: text,

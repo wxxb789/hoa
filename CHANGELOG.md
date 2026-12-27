@@ -4,6 +4,31 @@ Entries are dated and optional; no CI gate requires one. There is no project ver
 counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
 `VERSION` numbers and historical per-skill versions.
 
+## 2026-12-28
+
+- **Review gate follow-up:** `hoa mirror profile` triage and `hoa decide export-outcomes`
+  recommendations now key on blocking review findings (`has_blocking_findings`), matching the merge
+  gate threshold: P2/P3 findings are advisory and do not request owner reconciliation. Legacy
+  receipts without `has_blocking_findings` keep findings blocking in `mirror` and stay review-flagged
+  in outcome export. Outcome review facts now include `has_blocking_findings`, so previously exported
+  review records receive new identifiers once.
+
+## 2026-12-27
+
+- **Pre-merge review gate (owner policy):** independent exact-head review evidence now blocks merge
+  only on unresolved P0/P1 findings; P2 findings are non-blocking (fix only when cheap and in scope,
+  otherwise record a PR comment or follow-up issue and resolve the thread with that disposition).
+  The re-review loop caps at 5 rounds before asking the owner. `review-evidence.py` and
+  `land-queue.py` require an explicit `--blocking-findings true|false` verdict alongside
+  `--findings`, `pr-merge-check.py` checks `has_blocking_findings: false`, and the FROZEN gate counts
+  only open P0/P1 findings; queued land-queue entries created before this change lack
+  `blocking_findings` and must be re-enqueued; `gdd` revision 75 -> 76.
+
+- `hoa mirror analyze` / `hoa mirror compare`: retire the unsourced Cursor usage source (Goal 0020).
+  `--cursor-root` is now an unknown argument and a cohort `cursor/` directory is no longer parsed;
+  the report names it in an `unsupported_source` warning instead. Support can return once Cursor
+  has a sourced on-disk usage format.
+
 ## 2026-12-21
 
 - `hoa mirror analyze` / `hoa mirror compare`: add a passive, local read-only cost–quality Mirror

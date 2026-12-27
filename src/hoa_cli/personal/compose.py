@@ -13,16 +13,7 @@ import yaml
 
 from ..skill_rules import composition_lines
 from . import HOSTS
-from .compose_render import (
-    _block_map,
-    _render_blocks,
-    _render_capabilities_body,
-    _render_description,
-    _render_sidecar,
-    _render_skill_text,
-    _render_summary,
-    _trigger_entries,
-)
+from .entry import entry_config, render_entry, render_sidecar, update_entry
 from .graph import (
     REFERENCE_RE,
     check_skills_root,
@@ -49,23 +40,17 @@ from .skillfile import (
     SNAPSHOT_DIR,
     PersonalError,
     adapt_newlines,
-    apply_block_updates,
     detect_newline,
     entry_path,
-    insert_block_in_section,
     load_manifest,
     manifest_path,
-    new_manifest,
     normalize_newlines,
     package_digest,
-    parse_blocks,
     protected_path,
     read_openai_policy,
     read_text_file,
-    render_block,
     save_manifest,
     section_body,
-    sha256_text,
     split_frontmatter,
     validate_pycache_dir,
     validate_slug,
@@ -284,30 +269,27 @@ def _stage_packages(
     return staged
 
 
-def _skill_config(manifest: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
-    capabilities = manifest.get("base_refs", [])
-    triggers = manifest.get("triggers", [])
-    preferences = manifest.get("preferences", [])
-    if not isinstance(capabilities, list) or not all(
-        isinstance(item, str) for item in capabilities
-    ):
-        raise PersonalError("manifest base_refs must be a list of skill names")
-    if not capabilities:
-        raise PersonalError("manifest base_refs must not be empty")
-    for name in capabilities:
-        validate_slug(name, label="capability name")
-    if not isinstance(triggers, list) or not all(
-        isinstance(item, str) for item in triggers
-    ):
-        raise PersonalError("manifest triggers must be a list of strings")
-    if not isinstance(preferences, list) or not all(
-        isinstance(item, str) for item in preferences
-    ):
-        raise PersonalError("manifest preferences must be a list of strings")
-    return list(capabilities), list(triggers), list(preferences)
+def stage_capabilities(
+    root: Path, name: str, requested: Sequence[str], staging: Path, source: Path | None
+) -> dict[Path, Path]:
+    """Stage the catalog closure of capabilities missing from `root`.
+
+    With an explicit `source`, stage the closure of every requested capability instead.
+    """
+    missing = [cap for cap in requested if not (root / cap / "SKILL.md").is_file()]
+    if not missing and source is None:
+        return {}
+    source_root, catalog = scan_catalog(source)
+    _disjoint_target(root / name, source_root)
+    closure = _closure_names(catalog, requested if source is not None else missing)
+    if name in closure:
+        raise PersonalError(
+            f"name collision: capability closure includes entry {name!r}"
+        )
+    return _stage_packages(catalog, source_root, root, closure, staging)
 
 
-def _normalize_capabilities(values: Sequence[str] | None) -> list[str]:
+def normalize_capabilities(values: Sequence[str] | None) -> list[str]:
     if not values:
         return list(DEFAULT_CAPABILITIES)
     parsed: list[str] = []
@@ -336,7 +318,7 @@ def init_skill(
     skill_dir = entry_path(dest, name)
     trigger_list = composition_lines(triggers, "Triggers", "--trigger")
     preference_list = composition_lines(preferences, "Preferences", "--preference")
-    selected = _normalize_capabilities(capabilities)
+    selected = normalize_capabilities(capabilities)
     source_root, catalog = scan_catalog(source)
     closure = _closure_names(catalog, selected)
     if name in closure:
@@ -376,21 +358,14 @@ def _init_skill(
     if skill_dir.exists():
         if manifest_path(skill_dir).is_file():
             existing = load_manifest(skill_dir)
-            existing_caps, existing_triggers, existing_preferences = _skill_config(
+            existing_caps, existing_triggers, existing_preferences = entry_config(
                 existing
             )
-            rendered = _render_skill_text(
-                name=name,
-                capabilities=selected,
+            _, rendered = render_entry(
+                skill_dir,
+                selected,
                 triggers=trigger_list,
-                blocks=_render_blocks(
-                    name,
-                    selected,
-                    dest=dest,
-                    triggers=trigger_list,
-                    preferences=preference_list,
-                    extra_paths={},
-                ),
+                preferences=preference_list,
             )
             if (
                 existing_caps == selected
@@ -424,32 +399,18 @@ def _init_skill(
         staging,
         expected_digests=expected_digests,
     )
-    blocks = _render_blocks(
-        name,
+    manifest, skill_text = render_entry(
+        skill_dir,
         selected,
-        dest=dest,
         triggers=trigger_list,
         preferences=preference_list,
-        extra_paths={target.name: path for target, path in staged.items()},
+        staged=staged,
     )
-    skill_text = _render_skill_text(
-        name=name,
-        capabilities=selected,
-        triggers=trigger_list,
-        blocks=blocks,
-    )
-    description = _render_description(name, selected, trigger_list)
     payload = staging / name
     write_text_file(payload / "SKILL.md", skill_text)
     write_text_file(
-        payload / "agents" / "openai.yaml", _render_sidecar(name, description)
-    )
-    manifest = new_manifest(
-        name=name,
-        base_refs=selected,
-        triggers=trigger_list,
-        preferences=preference_list,
-        blocks=_block_map(blocks),
+        payload / "agents" / "openai.yaml",
+        render_sidecar(name, selected, trigger_list),
     )
     catalog_packages = tuple(staged)
     save_manifest(payload, manifest)
@@ -532,7 +493,7 @@ def _update_skill(
     if not skill_dir.is_dir():
         raise PersonalError(f"{skill_dir}: personal skill directory does not exist")
     manifest = load_manifest(skill_dir)
-    capabilities, triggers, _preferences = _skill_config(manifest)
+    capabilities, _triggers, _preferences = entry_config(manifest)
     previous_capabilities = capabilities.copy()
     additions = [
         item.strip()
@@ -579,68 +540,9 @@ def _update_skill(
     old_raw = read_text_file(skill_md)
     newline = detect_newline(old_raw)
     old_text = normalize_newlines(old_raw)
-    blocks = parse_blocks(old_text, skill_md)
-    recorded_blocks = manifest["blocks"]
-    updates: dict[str, tuple[str, str]] = {}
-    for block_id in ("triggers", "preferences"):
-        if block_id in blocks:
-            block = blocks[block_id]
-            if block.owner != "user":
-                raise PersonalError(
-                    f"{skill_md}: block {block_id!r} must be user-owned, "
-                    f"got {block.owner!r}"
-                )
-            updates[block_id] = ("user", block.body)
-    extra_paths = {target.name: path for target, path in staged.items()}
-    capabilities_body = _render_capabilities_body(
-        capabilities, dest, extra_paths=extra_paths
+    updated_manifest, new_text = update_entry(
+        skill_dir, manifest, old_text, capabilities, staged=staged, adopt=adopt
     )
-    if "capabilities" in blocks:
-        block = blocks["capabilities"]
-        if block.owner != "managed":
-            raise PersonalError(
-                f"{skill_md}: block 'capabilities' must be managed-owned, "
-                f"got {block.owner!r}"
-            )
-        actual = sha256_text(block.body)
-        recorded_sha = recorded_blocks["capabilities"]["sha256"]
-        if actual != recorded_sha and not adopt:
-            raise PersonalError(
-                f"{skill_md}: managed block 'capabilities' was edited since the last "
-                f"update (expected sha256 {recorded_sha}, got {actual}); pass --adopt "
-                "to overwrite it explicitly"
-            )
-        updates["capabilities"] = ("managed", capabilities_body)
-    new_text = apply_block_updates(old_text, updates, skill_md) if updates else old_text
-    if "capabilities" not in blocks:
-        new_text = insert_block_in_section(
-            new_text,
-            "Conditional Capabilities",
-            render_block("capabilities", "managed", capabilities_body),
-            skill_md,
-        )
-    if changed_config:
-        data, _, body = split_frontmatter(new_text, skill_md)
-        triggers = _trigger_entries(body)
-        data["description"] = _render_description(name, capabilities, triggers)
-        summary = _render_summary(name, capabilities)
-        data["metadata"]["summary"] = summary
-        data["metadata"]["summary_zh"] = summary
-        new_text = f"---\n{yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}---\n{body}"
-    new_blocks = parse_blocks(new_text, skill_md)
-    new_block_map = recorded_blocks | {
-        block_id: {
-            "owner": block.owner,
-            "sha256": sha256_text(block.body),
-        }
-        for block_id, block in new_blocks.items()
-        if block_id in updates or block_id == "capabilities"
-    }
-    updated_manifest = manifest | {
-        "base_refs": capabilities,
-        "triggers": triggers,
-        "blocks": new_block_map,
-    }
     projected_manifest = updated_manifest
     if removals:
         # Removed capabilities stay in scope through the new rollback snapshot.
@@ -663,7 +565,7 @@ def _update_skill(
     config_unchanged = (
         not changed_config
         and list(manifest.get("base_refs", [])) == capabilities
-        and new_block_map == recorded_blocks
+        and updated_manifest["blocks"] == manifest["blocks"]
     )
     changed = old_text != new_text or not config_unchanged
     if not changed:

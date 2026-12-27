@@ -18,8 +18,9 @@ Design invariants (learned from production landing daemons):
   - Preconditions are checked at enqueue AND before landing: a missing report
     file, missing verdict, or invalid entry fails immediately instead of looping.
   - Review evidence is strictly bound to `reviewed_head` and the explicit
-    `findings` boolean; if HEAD moves (including via catch-up), landing stops
-    with `manual` for a fresh review rather than restamping an old report.
+    `findings` and `blocking_findings` booleans; if HEAD moves (including via
+    catch-up), landing stops with `manual` for a fresh review rather than
+    restamping an old report.
   - Local gates run on the final HEAD (via `--gate` / `GDD_GATES`) or require
     pre-verified `--gates-rc` bound to that exact `verified_head`; `--gates-rc 0`
     is never fabricated.
@@ -81,6 +82,7 @@ class QueueEntry:
     report: str | None = None
     reviewed_head: str | None = None
     findings: bool | None = None
+    blocking_findings: bool | None = None
     model: str | None = None
     provider: str | None = None
     gates: list[str] = field(default_factory=list)
@@ -424,6 +426,13 @@ def validate_entry_preconditions(entry: QueueEntry) -> None:
             raise QueueError("a full 40-hex reviewed_head is required when --report is supplied")
         if type(entry.findings) is not bool:
             raise QueueError("an explicit boolean findings verdict (--findings true|false) is required with --report")
+        if type(entry.blocking_findings) is not bool:
+            raise QueueError(
+                "an explicit boolean blocking verdict (--blocking-findings true|false) "
+                "is required with --report"
+            )
+        if entry.blocking_findings and not entry.findings:
+            raise QueueError("blocking_findings=true requires findings=true")
     if entry.verified_head is not None and not FULL_SHA_RE.fullmatch(entry.verified_head):
         raise QueueError(f"verified_head must be a full 40-hex SHA, got {entry.verified_head!r}")
     if entry.gates_rc is not None and not entry.verified_head:
@@ -566,6 +575,7 @@ def _gate_and_check(
                     "--report", entry.report, "--head", head_sha,
                     "--model", entry.model, "--provider", entry.provider,
                     "--findings", "true" if entry.findings else "false",
+                    "--blocking-findings", "true" if entry.blocking_findings else "false",
                     "--output", marker_file,
                 ]
                 rc_ev, ev_out, ev_err = _run(ev_cmd)
@@ -808,8 +818,11 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
             "(silent HEAD inference is forbidden; pass the exact SHA the report reviewed)"
         )
     findings: bool | None = None
+    blocking_findings: bool | None = None
     if args.findings is not None:
         findings = args.findings == "true"
+    if args.blocking_findings is not None:
+        blocking_findings = args.blocking_findings == "true"
     gates = resolve_configured_gates(args.gate, repo=worktree)
     verified_head = args.verified_head
     if args.gates_rc is not None and not verified_head:
@@ -828,6 +841,7 @@ def cmd_enqueue(args: argparse.Namespace) -> int:
         report=os.path.abspath(os.path.expanduser(args.report)) if args.report else None,
         reviewed_head=reviewed_head,
         findings=findings,
+        blocking_findings=blocking_findings,
         model=args.model,
         provider=args.provider,
         gates=gates,
@@ -913,6 +927,8 @@ def build_parser() -> argparse.ArgumentParser:
     enq.add_argument("--report", default=None)
     enq.add_argument("--reviewed-head", default=None, help="full 40-hex SHA the report reviewed (required when --report is supplied)")
     enq.add_argument("--findings", choices=("true", "false"), default=None, help="explicit verdict for --report")
+    enq.add_argument("--blocking-findings", choices=("true", "false"), default=None,
+                     help="explicit unresolved P0/P1 verdict for --report; true blocks merge")
     enq.add_argument("--model", default=None)
     enq.add_argument("--provider", default=None)
     enq.add_argument("--gate", action="append", default=None, help="local gate command to run on the final head (repeatable)")

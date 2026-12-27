@@ -48,7 +48,13 @@ _STAGES = {
 _FEEDBACK = {"accepted", "rejected", "done", "deferred", "rolled_back"}
 _VERDICTS = {"MERGE-OK", "MERGE-QUEUED", "BLOCKED"}
 _REVIEW_STATUSES = {"completed", "pending", "in_progress", "failed", "skipped"}
-_REVIEW_FACTS = ("has_any_findings", "pass", "head_match", "report_valid")
+_REVIEW_FACTS = (
+    "has_any_findings",
+    "has_blocking_findings",
+    "pass",
+    "head_match",
+    "report_valid",
+)
 _REVIEW_PAYLOAD_FIELDS = {
     "code_review",
     "status",
@@ -219,6 +225,14 @@ def _counts(row: dict, *keys: str) -> dict:
     return {key: value for key in keys if (value := _count(row.get(key))) is not None}
 
 
+def _needs_review(part: dict) -> bool:
+    blocking = part.get("has_blocking_findings")
+    if type(blocking) is bool:
+        return blocking
+    # Legacy evidence without a severity verdict keeps findings blocking.
+    return part.get("has_any_findings") is True
+
+
 def _evidence(kind: str, row: dict, parent: str | None, path: Path) -> dict:
     scope = _record_scope(row, parent)
     recorded_at = row.get("timestamp") or row.get("ts") or row.get("date")
@@ -273,6 +287,7 @@ def _evidence(kind: str, row: dict, parent: str | None, path: Path) -> dict:
                         "match",
                         "head_match",
                         "has_any_findings",
+                        "has_blocking_findings",
                         "report_valid",
                     ),
                     **_counts(
@@ -343,7 +358,7 @@ def _evidence(kind: str, row: dict, parent: str | None, path: Path) -> dict:
         ),
     )
     if status in {"blocked", "BLOCKED", "failed", "rolled_back"} or any(
-        part.get("has_any_findings") is True
+        _needs_review(part)
         or part.get("pass") is False
         or part.get("match") is False
         or (part.get("rc") or 0) > 0

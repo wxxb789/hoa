@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import difflib
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,50 +12,29 @@ from ..proposal_record import (
     record_digest,
     validate_proposal_record,
 )
-from ..skill_rules import (
-    EMPTY_PREFERENCES,
-    PROTECTED_HEADING_RE,
-    composition_lines,
-    is_must_hold,
+from ..skill_rules import composition_lines
+from .compose import normalize_capabilities, stage_capabilities
+from .entry import (
+    check_retirable,
+    merge_entry,
+    refresh_description,
+    render_entry,
+    render_sidecar,
 )
-from .compose import (
-    _closure_names,
-    _disjoint_target,
-    _normalize_capabilities,
-    _skill_config,
-    _stage_packages,
-    scan_catalog,
-)
-from .compose_render import (
-    _block_map,
-    _render_blocks,
-    _render_capabilities_body,
-    _render_description,
-    _render_sidecar,
-    _render_skill_text,
-    _sync_trigger_description,
-)
-from .evolve_markdown import _eligible_removal, _replace_block_body, edit_markdown
+from .evolve_markdown import edit_markdown
 from .graph import inspect_root
 from .mutation import PersonalWrite, plan_skill_change, run_personal_write
-from .proposal import _structure
 from .routing import paired_replay
-from .skill_tree import _SkillsTree
+from .skill_tree import SkillsTree
 from .skillfile import (
     PersonalError,
     adapt_newlines,
     detect_newline,
-    editable_structure,
     entry_path,
     load_manifest,
     manifest_path,
-    new_manifest,
     normalize_newlines,
-    parse_blocks,
-    section_body,
     sha256_bytes,
-    sha256_text,
-    split_frontmatter,
     validate_slug,
 )
 from .snapshots import ensure_evolution_state, read_tracked_files, snapshot_id_for
@@ -104,90 +82,6 @@ def adoption_receipt(
     return None
 
 
-def _stage_capabilities(
-    root: Path, name: str, requested: Sequence[str], staging: Path, source: Path | None
-) -> dict[Path, Path]:
-    missing = [cap for cap in requested if not (root / cap / "SKILL.md").is_file()]
-    if not missing and source is None:
-        return {}
-    source_root, catalog = scan_catalog(source)
-    _disjoint_target(root / name, source_root)
-    closure = _closure_names(catalog, requested if source is not None else missing)
-    if name in closure:
-        raise PersonalError(
-            f"name collision: capability closure includes entry {name!r}"
-        )
-    return _stage_packages(catalog, source_root, root, closure, staging)
-
-
-def _create_entry(
-    skill_dir: Path,
-    staged: dict[Path, Path],
-    capabilities: list[str],
-    triggers: list[str],
-    preferences: list[str],
-) -> tuple[dict[str, Any], str]:
-    name = skill_dir.name
-    extras = {target.name: path for target, path in staged.items()}
-    blocks = _render_blocks(
-        name,
-        capabilities,
-        dest=skill_dir.parent,
-        triggers=triggers,
-        preferences=preferences,
-        extra_paths=extras,
-    )
-    manifest = new_manifest(
-        name=name,
-        base_refs=capabilities,
-        triggers=triggers,
-        preferences=preferences,
-        blocks=_block_map(blocks),
-    )
-    text = _render_skill_text(
-        name=name, capabilities=capabilities, triggers=triggers, blocks=blocks
-    )
-    return manifest, text
-
-
-def _merge_entry(
-    skill_dir: Path,
-    manifest: dict[str, Any],
-    text: str,
-    staged: dict[Path, Path],
-    additions: list[str],
-) -> tuple[dict[str, Any], str]:
-    path = skill_dir / "SKILL.md"
-    _, _, body = split_frontmatter(text, path)
-    block = parse_blocks(body, path).get("capabilities")
-    if block is None or block.owner != "managed":
-        raise PersonalError(f"{path}: merge requires the managed capabilities block")
-    if sha256_text(block.body) != manifest["blocks"]["capabilities"]["sha256"]:
-        raise PersonalError(
-            f"{path}: merge refuses a manually edited capabilities block"
-        )
-    if any(f"../{capability}/SKILL.md" in body for capability in additions):
-        raise PersonalError(
-            f"{path}: merge would duplicate an existing capability reference"
-        )
-    if _structure(block.body, path):
-        raise PersonalError(
-            f"{path}: merge cannot append to a structured capabilities block"
-        )
-    extras = {target.name: path for target, path in staged.items()}
-    new_links = _render_capabilities_body(additions, skill_dir.parent, extras).split(
-        "\n", 1
-    )[1]
-    updated, record = _replace_block_body(body, block, block.body + "\n" + new_links)
-    if _structure(body, path) != _structure(updated, path):
-        raise PersonalError(f"{path}: merge changes headings or protected gate content")
-    return dict(
-        manifest,
-        base_refs=[*manifest["base_refs"], *additions],
-        blocks={**manifest["blocks"], "capabilities": record},
-    ), text[: len(text) - len(body)] + updated
-
-
 def _validate_retirement(
     skill_dir: Path, manifest: dict[str, Any], raw: bytes, expected: str
 ) -> None:
@@ -205,69 +99,7 @@ def _validate_retirement(
         raise PersonalError(
             f"{path}: retirement cannot deactivate a promoted routing check"
         )
-    _, _, body = split_frontmatter(raw.decode("utf-8"), path)
-    caps, triggers, _ = _skill_config(manifest)
-    standard = _render_skill_text(
-        name=skill_dir.name,
-        capabilities=caps,
-        triggers=triggers,
-        blocks={
-            "triggers": "",
-            "preferences": "",
-            "capabilities": "",
-        },
-    )
-    _, _, standard_body = split_frontmatter(standard, path)
-    if section_body(body, "Must-hold rules") != section_body(
-        standard_body, "Must-hold rules"
-    ):
-        raise PersonalError(
-            f"{path}: retirement cannot deactivate nonstandard Must-hold rules"
-        )
-    for marker in editable_structure(body, path):
-        if (
-            marker.kind == "heading"
-            and PROTECTED_HEADING_RE.search(marker.title)
-            and not is_must_hold(marker.title)
-        ):
-            raise PersonalError(
-                f"{path}: retirement cannot deactivate protected gate sections"
-            )
-    blocks = parse_blocks(body, path)
-    for key in ("triggers", "preferences", "capabilities"):
-        if key not in blocks:
-            raise PersonalError(
-                f"{path}: retirement requires the composed {key!r} block"
-            )
-    if blocks["capabilities"].body != _render_capabilities_body(caps, skill_dir.parent):
-        raise PersonalError(
-            f"{path}: retirement cannot deactivate custom capability instructions"
-        )
-    for key in ("triggers", "preferences"):
-        value = blocks[key].body
-        if key == "preferences" and value == f"- {EMPTY_PREFERENCES}":
-            continue
-        _eligible_removal(value, key, path)
-    # Only ordinary composed instructions can be removed from host discovery automatically.
-    # Preserve scope by refusing any unclassified prose outside the recognized blocks.
-    assembled = body
-    for block in sorted(blocks.values(), key=lambda item: item.start, reverse=True):
-        if block.id not in ("triggers", "preferences", "capabilities"):
-            raise PersonalError(
-                f"{path}: retirement cannot classify ownership block {block.id!r}"
-            )
-        assembled = assembled[: block.start] + assembled[block.end :]
-    template = standard_body
-    for block in sorted(
-        parse_blocks(standard_body, path).values(),
-        key=lambda item: item.start,
-        reverse=True,
-    ):
-        template = template[: block.start] + template[block.end :]
-    if assembled.split() != template.split():
-        raise PersonalError(
-            f"{path}: retirement cannot deactivate unclassified manual instructions"
-        )
+    check_retirable(skill_dir, manifest, raw.decode("utf-8"))
 
 
 def _file_diff(path: str, old: bytes | None, new: bytes | None) -> str:
@@ -464,7 +296,7 @@ def _evolve_proposal(
                     "record is already active under a different adoption; roll it back first"
                 )
             selected = (
-                _normalize_capabilities(composition.capabilities)
+                normalize_capabilities(composition.capabilities)
                 if composition.create
                 else list(composition.merge)
             )
@@ -509,7 +341,7 @@ def _evolve_proposal(
             raise PersonalError(
                 f"{skill_dir}: create cannot overwrite an existing skill or directory"
             )
-        selected = _normalize_capabilities(composition.capabilities)
+        selected = normalize_capabilities(composition.capabilities)
     else:
         if initial is None or original["SKILL.md"] is None:
             raise PersonalError(
@@ -534,14 +366,18 @@ def _evolve_proposal(
         )
     staging = operation.staging
     staged = (
-        _stage_capabilities(root, name, selected, staging, composition.source)
+        stage_capabilities(root, name, selected, staging, composition.source)
         if selected
         else {}
     )
     candidate = dict(original)
     if composition.create:
-        updated, text = _create_entry(
-            skill_dir, staged, selected, triggers, preferences
+        updated, text = render_entry(
+            skill_dir,
+            selected,
+            triggers=triggers,
+            preferences=preferences,
+            staged=staged,
         )
         manifest = initial if initial is not None else updated
         newline = "\n"
@@ -556,7 +392,9 @@ def _evolve_proposal(
                 f"{path}: mixed or unsupported line endings cannot be edited exactly"
             )
         if composition.merge:
-            updated, text = _merge_entry(skill_dir, updated, text, staged, selected)
+            updated, text = merge_entry(
+                skill_dir, updated, text, selected, staged=staged
+            )
 
     if retiring:
         _validate_retirement(
@@ -568,15 +406,14 @@ def _evolve_proposal(
         edited, blocks, placement = edit_markdown(record, text, path, updated)
         updated = dict(updated, blocks={**updated["blocks"], **blocks})
         if record["target_section"] == "Triggers" and edited != text:
-            edited, updated["triggers"] = _sync_trigger_description(
+            edited, updated["triggers"] = refresh_description(
                 edited, path, updated["base_refs"]
             )
         candidate["SKILL.md"] = adapt_newlines(edited, newline).encode("utf-8")
         if composition.create:
-            description = _render_description(name, selected, updated["triggers"])
-            candidate["agents/openai.yaml"] = _render_sidecar(name, description).encode(
-                "utf-8"
-            )
+            candidate["agents/openai.yaml"] = render_sidecar(
+                name, selected, updated["triggers"]
+            ).encode("utf-8")
 
     projected = dict(staged)
     if composition.create and not skill_dir.exists():
@@ -585,7 +422,7 @@ def _evolve_proposal(
         (scratch / "SKILL.md").write_bytes(candidate["SKILL.md"])
         projected[skill_dir] = scratch
     restored = {skill_dir / relative: data for relative, data in candidate.items()}
-    tree = _SkillsTree(root, staged=projected, restored=restored)
+    tree = SkillsTree(root, staged=projected, restored=restored)
     # The projected creation is personal for HOA routing even before its real manifest exists.
     if skill_dir in projected:
         manifest_path(projected[skill_dir]).touch()
@@ -639,7 +476,7 @@ def _evolve_proposal(
             raise PersonalError(
                 "retirement would change discovery of another skill or alias"
             )
-    receipt["replay"] = replay = paired_replay(record, name, _SkillsTree(root), tree)
+    receipt["replay"] = replay = paired_replay(record, name, SkillsTree(root), tree)
     diff, files = _preview_files(name, original, candidate, staged)
     if not files and check is None:
         raise PersonalError("evolution has no change to adopt")

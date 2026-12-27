@@ -19,11 +19,11 @@ SKIP_DIR_NAMES = frozenset({"node_modules", "__pycache__", "tests", SNAPSHOT_DIR
 DISCOVERY_SKIP_DIR_NAMES = SKIP_DIR_NAMES - AUXILIARY_DIR_NAMES
 
 
-def _absolute(path: Path) -> Path:
+def absolute(path: Path) -> Path:
     return Path(os.path.abspath(path))
 
 
-class _SkillsTree:
+class SkillsTree:
     """Logical destination paths, with optional staged packages or rollback data."""
 
     def __init__(
@@ -35,13 +35,13 @@ class _SkillsTree:
         removed: set[Path] | None = None,
     ) -> None:
         self.root = Path(root)
-        self.absolute_root = _absolute(self.root)
+        self.absolute_root = absolute(self.root)
         self.real_root = Path(os.path.realpath(self.root))
         self.staged = {
-            _absolute(path): Path(data) for path, data in (staged or {}).items()
+            absolute(path): Path(data) for path, data in (staged or {}).items()
         }
         self.overrides = {
-            _absolute(path): text for path, text in (overrides or {}).items()
+            absolute(path): text for path, text in (overrides or {}).items()
         }
         self.restored = {
             self.realpath(path): data for path, data in (restored or {}).items()
@@ -68,7 +68,7 @@ class _SkillsTree:
     def payload(self, path: Path) -> Path:
         if not self.staged:
             return path
-        staged = self._staged_package(_absolute(path))
+        staged = self._staged_package(absolute(path))
         if staged is None:
             staged = self._staged_package(Path(os.path.realpath(path)))
         if staged is None:
@@ -85,7 +85,7 @@ class _SkillsTree:
             for part in path.parts[first:]:
                 result = result.parent if part == ".." else self.realpath(result / part)
             return result
-        staged = self._staged_package(_absolute(path))
+        staged = self._staged_package(absolute(path))
         if staged is None:
             return Path(os.path.realpath(path))
         destination, data, relative = staged
@@ -122,7 +122,7 @@ class _SkillsTree:
         return _content_hash_dir(self.payload(path))
 
     def read_text(self, path: Path) -> str:
-        override = self.overrides.get(_absolute(path))
+        override = self.overrides.get(absolute(path))
         if override is None and self.overrides:
             real = self.realpath(path)
             override = self.overrides.get(real)
@@ -196,7 +196,7 @@ class _SkillsTree:
         return sorted(found, key=lambda path: (path.name, path.as_posix()))
 
 
-def _content_hash_dir(directory: Path, *, tree: _SkillsTree | None = None) -> str:
+def _content_hash_dir(directory: Path, *, tree: SkillsTree | None = None) -> str:
     payload = tree.data(directory) if tree is not None else directory
     if not isinstance(payload, Path) or not payload.is_dir():
         return ""

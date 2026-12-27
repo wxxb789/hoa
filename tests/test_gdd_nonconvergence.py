@@ -1264,11 +1264,15 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
     report = findings.read_bytes()
     open_findings = json.loads(report)["findings"]
     assert len(open_findings) == stopped["open_after"] == 4
-    # Hold the same head and report bytes fixed; only the structured findings flag changes.
-    for has_findings, exit_code, verdict, reasons in (
-        (bool(open_findings), 1, "BLOCKED", ["review"]), (False, 0, "MERGE-OK", []),
+    # Hold the same head and report bytes fixed; only the structured severity flags change.
+    for findings_flag, blocking_flag, exit_code, verdict, reasons in (
+        (True, True, 1, "BLOCKED", ["review"]),
+        (True, False, 0, "MERGE-OK", []),
+        (False, False, 0, "MERGE-OK", []),
     ):
-        evidence = machine_review.make_evidence(report, head, "fixture-model", "fixture", has_findings)
+        evidence = machine_review.make_evidence(
+            report, head, "fixture-model", "fixture", findings_flag, blocking_flag
+        )
         comments[:] = [{"id": 1, "user": {"login": "fixture-reviewer"},
                         "body": machine_review.evidence_comment(evidence)}]
         assert merge.main() == exit_code
@@ -1278,8 +1282,16 @@ def test_repeated_review_evidence_stops_next_fix_and_blocks_merge(
         assert all(result[key]["pass"] for key in ("gates", "base_state", "checks", "threads"))
         review = result["review"]
         assert review["commit_sha"] == head and review["head_match"] and review["hash_match"]
-        assert (review["has_any_findings"], review["reason"]) == (
-            has_findings, "findings" if has_findings else "ok",
+        assert (
+            review["has_any_findings"],
+            review["has_blocking_findings"],
+            review["pass"],
+            review["reason"],
+        ) == (
+            findings_flag,
+            blocking_flag,
+            not blocking_flag,
+            "blocking_findings" if blocking_flag else "ok",
         )
 
 

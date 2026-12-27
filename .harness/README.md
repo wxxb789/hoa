@@ -47,7 +47,7 @@ See [LOC scanner declarations](shared/loc-scan-inputs.md) for carried inputs, hi
 
 - `.harness/check.py` — data-driven Tier B runner (in-process static checks + shared `CheckContext`)
 - `.harness/checks/` — check modules (`check_*.py`, including `check_secrets.py` using `.gitleaks.toml`)
-- `.harness/lib/` — shared plumbing (`proc.py`, `result.py`, `worktree.py`, `shell_tokens.py`, `skill_paths.py`, `skill_metadata.py`, `feed_host.py`)
+- `.harness/lib/` — shared plumbing (`proc.py`, `result.py`, `worktree.py`, `shell_tokens.py`, `skill_paths.py`, `skill_metadata.py`)
 - `.harness/shared/` — canonical vendored sources copied into skills by `.harness/vendor_shared.py`
 - `.harness/tests/` — harness self-tests (runner, real-YAML CI parity, wheel exclusion proof, lockfile hygiene)
 - `.harness/waivers/` — committed exceptions (empty by default)
@@ -57,7 +57,7 @@ See [LOC scanner declarations](shared/loc-scan-inputs.md) for carried inputs, hi
 
 - `PASS` — invariant holds
 - `FAIL` — invariant violated (any non-`PASS` on a required check rewrites to `FAIL`)
-- `SKIP` / `BOUNDARY` — optional check could not run; emits `GATE: PASS (partial: <ids>)`
+- `SKIP` — optional check could not run; emits `GATE: PASS (partial: <ids>)`
 - `secrets` (`gitleaks`) is optional locally (`SKIP` if absent) and required under `CI=true`; missing `.gitleaks.toml` fails closed (exit `2`).
 - Exit codes: `0` pass, `1` check failure (or zero executed checks), `2` usage or harness setup error
 

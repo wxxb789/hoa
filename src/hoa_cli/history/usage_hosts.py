@@ -1,4 +1,4 @@
-"""Read-only usage extractors for Claude, OMP, Pi, Cursor, and Agy logs."""
+"""Read-only usage extractors for Claude, OMP, Pi, and Agy logs."""
 
 from __future__ import annotations
 
@@ -69,24 +69,9 @@ def _claude_tokens(raw: object) -> tuple[dict, bool]:
     )
 
 
-def _canonical_usage_object(
-    raw: object, *, additive_omp_style: bool = False
-) -> tuple[dict, bool]:
+def _canonical_usage_object(raw: object) -> tuple[dict, bool]:
     if not isinstance(raw, dict):
         return _empty_tokens(), False
-    if additive_omp_style and any(
-        key in raw
-        for key in ("input", "output", "cacheRead", "cacheWrite", "reasoning")
-    ):
-        return _normalize_tokens(
-            raw,
-            input_keys=("input", "input_tokens"),
-            output_keys=("output", "output_tokens"),
-            cache_read_keys=("cacheRead", "cache_read_tokens"),
-            cache_write_keys=("cacheWrite", "cache_write_tokens"),
-            reasoning_keys=("reasoning", "reasoning_tokens"),
-            input_includes_cache=False,
-        )
     return _normalize_tokens(
         raw,
         input_includes_cache=True,
@@ -583,108 +568,6 @@ def parse_claude_roots(
         stats["sessions_with_usage"] = len(used_sessions)
         parsed.append((records, stats))
     return parsed
-
-
-def parse_cursor_root(
-    root: Path, files: Iterable[tuple[Path, Path]], *, label: str = "cursor"
-) -> tuple[list[dict], dict]:
-    stats = _source_stats("cursor", label)
-    if not root.exists():
-        stats["status"] = "not-found"
-        return [], stats
-    records: list[dict] = []
-    sessions: dict[str, bool] = {}
-    for path, _ in files:
-        stats["files"] += 1
-        rel = path.relative_to(root).as_posix()
-        rows = _iter_jsonl_tolerant(path, stats)
-        session_id = rel
-        file_has_usage = False
-        turn_index = 0
-        for row in rows:
-            kind = row.get("type")
-            meta = session_meta(row)
-            message = row.get("message") if isinstance(row.get("message"), dict) else {}
-            session_id = (
-                _as_str(
-                    _first(
-                        row.get("session_id"),
-                        row.get("sessionId"),
-                        message.get("session_id"),
-                        meta["session_id"]
-                        if kind in ("session", "session_meta")
-                        else None,
-                        session_id,
-                    )
-                )
-                or session_id
-            )
-            if kind not in ("usage", "llm_usage", "assistant", "message"):
-                continue
-            if (
-                kind == "message"
-                and _first(message.get("role"), row.get("role")) != "assistant"
-            ):
-                continue
-            raw_usage = (
-                row.get("usage")
-                if isinstance(row.get("usage"), dict)
-                else message.get("usage")
-            )
-            if kind in ("usage", "llm_usage"):
-                tokens, has_usage = _canonical_usage_object(
-                    raw_usage if raw_usage is not None else row
-                )
-            else:
-                tokens, has_usage = _canonical_usage_object(
-                    raw_usage, additive_omp_style=True
-                )
-            turn_index += 1
-            records.append(
-                _record(
-                    record_id=f"cursor:{rel}:{turn_index}",
-                    source="cursor",
-                    source_file=rel,
-                    session_id=session_id,
-                    task_id=meta["task_id"],
-                    parent_session=meta["parent_session"],
-                    role=meta["role"],
-                    stage=meta["stage"],
-                    attempt=meta["attempt"],
-                    is_subagent=bool(meta["parent_session"]),
-                    provider=_as_str(
-                        _first(
-                            message.get("provider"),
-                            row.get("provider"),
-                            meta["provider"],
-                        )
-                    ),
-                    model=_as_str(
-                        _first(message.get("model"), row.get("model"), meta["model"])
-                    ),
-                    tokens=tokens,
-                    latency_ms=_nonneg_number(
-                        _first(
-                            row.get("latency_ms"),
-                            row.get("duration_ms"),
-                            message.get("latency_ms"),
-                        )
-                    ),
-                    timestamp=_as_str(_first(row.get("timestamp"), row.get("ts"))),
-                    snapshot_mode="delta",
-                    has_usage=has_usage,
-                    data_origin=meta["data_origin"],
-                )
-            )
-            file_has_usage = file_has_usage or has_usage
-            stats["turns_total"] += 1
-            if has_usage:
-                stats["turns_with_usage"] += 1
-            stats["snapshot_modes"]["delta"] += 1
-        sessions[session_id] = sessions.get(session_id, False) or file_has_usage
-    stats["sessions"] = len(sessions)
-    stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
-    return records, stats
 
 
 def parse_agy_root(

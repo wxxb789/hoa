@@ -26,9 +26,10 @@ on any other basis:
    `maintain`, or `write` permission via GitHub collaborator check, or explicitly listed with
    `--allowed-review-authors`; untrusted commenters' marker comments — clean or malformed — are
    ignored and recorded in `--json`, while a 403/failed permission lookup fails closed with exit 2):
-   `status: completed`, `has_any_findings: false`, **full 40-hex `commit_sha` exactly equal to
-   that head**, nonempty operator-selected `model` and configured `provider`, full UTF-8 `report`,
-   and matching `report_sha256`;
+   `status: completed`, `has_blocking_findings: false` (0 unresolved P0/P1 findings; `has_any_findings`
+   may be true for P2/P3), **full 40-hex `commit_sha` exactly equal to that head**, nonempty
+   operator-selected `model` and configured `provider`, full UTF-8 `report`, and matching
+   `report_sha256`;
 3. base-branch currency and mergeability: `mergeable != CONFLICTING`, `mergeStateStatus` not in
    `{DIRTY, CONFLICTING, BEHIND}`, and freshly fetched `origin/<baseRefName>` is an ancestor of
    `headRefOid` (pass `--allow-behind-base` only on repos that deliberately skip strict base
@@ -37,6 +38,9 @@ on any other basis:
 4. unresolved review threads = 0;
 5. local gate re-run recorded for this tree (no `--gates-rc` ⇒ `UNKNOWN` ⇒ blocked).
 
+P2 findings are non-blocking. Evidence flags, finding dispositions, and the re-review loop cap are
+canonical in [`references/bot-review-loop.md`](../bot-review-loop.md).
+
 The manual gate requires structured output from `gh pr checks --json name,state,bucket,link`.
 Upgrade gh if it cannot export these fields; the human table is never used as merge evidence.
 Malformed JSON, a missing response, or a command error exits 2. A successful empty list or gh's
@@ -44,11 +48,12 @@ explicit zero-check result blocks as `no checks`; the CLI's `--allow-no-checks` 
 repositories with no CI and never forgives pending or failed checks.
 
 `--marker TEXT` changes only the token, not the required evidence schema. The newest malformed,
-incomplete, stale, or hash-invalid marker blocks older clean evidence and cannot be overridden by
+incomplete, stale, or hash-invalid marker blocks older passing evidence and cannot be overridden by
 the no-review opt-out. Generate evidence from the actual completed report with
 `uv run <gdd-skill>/scripts/review-evidence.py --report <file> --head <full-sha> --model <selected-model>
---provider <configured-provider> --findings false --output <comment-file>`; post via `--body-file`
-and read back the exact comment before accepting it. Never turn a dirty report into a clean flag.
+--provider <configured-provider> --findings <true|false> --blocking-findings <true|false>
+--output <comment-file>`; post via `--body-file` and read back the exact comment before accepting
+it. Never set `--blocking-findings false` while an unresolved P0/P1 finding remains.
 
 ## Version precondition — after the rebase, before the merge
 
@@ -154,9 +159,9 @@ racing parallel merges:
 
 - `enqueue` validates preconditions up front (`--worktree` matches a registered root in
   `git worktree list --porcelain`, review report is non-empty and free of raw `\uXXXX` escapes,
-  `model`/`provider`, full 40-hex `--reviewed-head`, and explicit `--findings true|false` when a
-  report is attached, plus `--gate` / `GDD_GATES` or pre-verified `--gates-rc` bound to
-  `--verified-head` — silent `HEAD` inference is forbidden).
+  `model`/`provider`, full 40-hex `--reviewed-head`, and explicit `--findings true|false` plus
+  `--blocking-findings true|false` when a report is attached, plus `--gate` / `GDD_GATES` or
+  pre-verified `--gates-rc` bound to `--verified-head` — silent `HEAD` inference is forbidden).
 - `drain` catches up a behind PR onto `origin/<base>` only when the PR's own non-blank diff lines
   per touched file remain identical, refuses to stamp an attached report onto a moved HEAD
   (marking `manual` for fresh review), runs the configured local gates on the final HEAD (never
@@ -180,10 +185,12 @@ racing parallel merges:
 
 ## Pitfalls this phase answers
 
-- **CI green is not merge permission.** PRs have been squashed with unresolved P2 findings under green
-  checks; the findings were real. That is why Phase 6 is a script.
-- **The machine-review loop repeats after a fix.** A fix needs a NEW review on the new head with its
-  own findings; budget a second round instead of assuming one fix closes the PR.
+- **CI green is not merge permission.** A review with unresolved P0/P1 findings still blocks under
+  green checks, and P2 findings must be dispositioned with their threads resolved. That is why
+  Phase 6 is a script.
+- **The machine-review loop repeats after a fix.** A P0/P1 fix needs a NEW review on the new head
+  with its own findings; budget the re-review round, capped per
+  [`bot-review-loop.md`](../bot-review-loop.md).
 - **A release job that bumps after the merge invalidates every other open branch.** If the repo mirrors
   a new version into artifacts on each main push, a branch cut before that bump passes the version check
   on its own head and fails it on the pull-request *merge ref*. Either the repo has each pull request
@@ -192,7 +199,7 @@ racing parallel merges:
 - **The marker string is read out of *any* comment, so a comment that quotes it blocks the merge.**
   The merge gate takes the newest comment that *contains* the marker string as the newest evidence. An
   operator's own acceptance or closeout comment is a trusted author's comment, so quoting the literal
-  marker text inside it reads as a malformed marker: it shadows older clean evidence and blocks — and
+  marker text inside it reads as a malformed marker: it shadows older passing evidence and blocks — and
   the no-review opt-out cannot override it. Refer to the marker in prose ("the machine-review evidence
   comment") and never reproduce its literal text in a comment on the PR.
 - **`git apply -3` and union merges can silently drop reviewed hunks.** When `main` advances,
