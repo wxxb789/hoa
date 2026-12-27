@@ -18,8 +18,8 @@ on-disk format exists.
   - `parse_cursor_root`, the `--cursor-root` flag, the `cursor` source in usage discovery, and the
     `<cohort>/cursor` layout entry.
   - Their tests.
-  - Docs that list Cursor as a supported **Host**: `docs/mirror.md`, and the
-    `CHANGELOG.md` entry for the change.
+  - Current docs that list Cursor as a supported **Host**: `docs/mirror.md` and
+    `docs/core-design.md`, plus a `CHANGELOG.md` entry for the change.
 - Non-goals:
   - Other **Hosts**.
   - `history/cursor.py`, which holds the mining cursor state file and is unrelated to the Cursor
@@ -29,10 +29,11 @@ on-disk format exists.
 
 1. **Observable pass condition:** `hoa mirror analyze --cursor-root <dir>` exits as an unknown
    argument. A cohort with a `cursor/` directory is analyzed with that directory ignored and
-   reported as unsupported. No tracked doc lists Cursor as a supported **Host**.
+   reported as unsupported. No current doc lists Cursor as a supported **Host**; dated records
+   (`CHANGELOG.md`, `docs/plans/`, `docs/evidence/`, `docs/goals/archive/`) stay as written.
 2. **Judging artifacts:**
    - A CLI test covers both behaviours above.
-   - `git grep -n "parse_cursor_root\|--cursor-root"` returns nothing outside CHANGELOG history.
+   - `git grep -n "parse_cursor_root\|--cursor-root" -- src` returns nothing.
    - `uv run --locked python .harness/check.py` passes.
 3. **Must-fail controls:**
    - Restoring the flag fails the CLI test.
