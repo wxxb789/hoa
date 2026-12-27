@@ -23,14 +23,17 @@ Move Claude Code onto the Session Event seam and fix the facts its consumers get
   - `isApiErrorMessage` as the assistant error;
   - last record per `message.id`;
   - reading every `subagents/**/agent-<id>.jsonl`, linked by `.meta.json` `toolUseId` or workflow
-    run id.
+    run id;
+  - session files only: a `stream-json` stdout capture is reported `unsupported`, and the `result`
+    usage and cost fallback is deleted.
 - One synthetic fixture with a main transcript, a plain subagent, a depth-2 subagent, and a
   workflow agent gives the same user turns, tool errors, models, and **Subagent Session** parents in
   mining, usage, and Mirror profile.
 - Must-fail controls:
   - counting a `task-notification` origin as a user turn turns the test red;
   - skipping `subagents/` turns the test red;
-  - so does keeping the `isSynthetic`/`isReplay` branches without a fixture that needs them.
+  - so does keeping the `isSynthetic`/`isReplay` branches without a fixture that needs them;
+  - so does taking usage or cost from a `result` record.
 
 ## Revalidate before activation
 

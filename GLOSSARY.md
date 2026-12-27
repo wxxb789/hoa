@@ -17,12 +17,8 @@ A **Session** spawned from another **Session** and attributed to it as its paren
 _Avoid_: sidechain, worker, child agent
 
 **Session Log Format**:
-One on-disk encoding of a **Host**'s session history at that **Host**'s latest schema, such as a JSONL transcript, an exec event stream, or a SQLite thread store.
+One on-disk encoding of a **Host**'s session history at that **Host**'s latest schema, such as a JSONL transcript or a SQLite thread store. A **Host**'s stdout event stream is not one: no consumer reads it.
 _Avoid_: host format, transcript type, schema
-
-**GDD Run Event Stream**:
-A **Session Log Format** written by GDD rather than by a **Host**: the stdout events of a **Host** that GDD dispatched headlessly, saved with the run.
-_Avoid_: events log, run log
 
 **Session Event**:
 One normalized fact read from a single record of a **Session Log Format**, such as a user turn, a tool call, a tool result, an error, or token usage, together with its locator in the log.

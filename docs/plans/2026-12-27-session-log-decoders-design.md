@@ -1,7 +1,7 @@
 # Design — Session Log Format decoders and the 2026-12 deepening review
 
 Vocabulary: [`GLOSSARY.md`](../../GLOSSARY.md) (**Host**, **Session**, **Subagent Session**,
-**Session Log Format**, **GDD Run Event Stream**, **Session Event**).
+**Session Log Format**, **Session Event**).
 Status: decisions agreed 2026-12-27; goal contracts not yet written.
 
 This record keeps the decisions reached while reviewing `src/hoa_cli/` and `.harness/` for shallow
@@ -26,8 +26,7 @@ decoder renders `history show --format readable`. Their rules have drifted apart
 ### 1.2 Shape
 
 - One decoder per **Session Log Format**, not per **Host**. Pi and OMP share a JSONL lineage but
-  diverge in 12 places; Codex writes a rollout, a SQLite thread store, and (through GDD) an exec
-  stream.
+  diverge in 12 places; Codex writes a rollout and a SQLite thread store.
 - A decoder reads one record and emits **Session Events** with a `file:line` locator. Consumers
   aggregate events themselves: mining redacts, windows, and cuts spans; usage dedupes and prices;
   Mirror counts corrections and retries.
@@ -55,11 +54,11 @@ decoder renders `history show --format readable`. Their rules have drifted apart
 
 | Format | Rule |
 |---|---|
-| Claude JSONL | A user turn is `type:user`, without `isMeta` or `isCompactSummary`, not a `tool_result`, with `origin` absent or `origin.kind=="human"`, and text not starting with `<tag` or `[Request interrupted by user`. `queued_command` prompt attachments also count. Tool error: `is_error` only. Assistant error: `isApiErrorMessage`; `system/api_error` is a retry notice. Usage: last record per `message.id`; the `<synthetic>` model is not a model. Read every `subagents/**/agent-<id>.jsonl`; link plain subagents by `.meta.json` `toolUseId` and workflow agents by run id. Delete the `isSynthetic`/`isReplay` branches (SDK stream fields, absent on disk). |
-| OMP / Pi JSONL | Session files contain only `type:"message"`; `message_end` is json-mode stdout. A user turn is `attribution=="user"` and not `synthetic`. Tool error: `isError`. Usage sources: assistant messages, Pi `usage`/`compaction`/`branch_summary` entries, OMP `model_usage`. OMP `reasoningTokens` is part of output. Model per turn: the assistant's `provider`/`model`. Emit `id`/`parentId`/`activeLeafId` and boundary events; consumers walk back from the leaf. A `parentSession` header does not by itself make a subagent. |
+| Claude JSONL | Read session files only; a `stream-json` stdout capture is unsupported, and the `result` usage and cost fallback goes with it. A user turn is `type:user`, without `isMeta` or `isCompactSummary`, not a `tool_result`, with `origin` absent or `origin.kind=="human"`, and text not starting with `<tag` or `[Request interrupted by user`. `queued_command` prompt attachments also count. Tool error: `is_error` only. Assistant error: `isApiErrorMessage`; `system/api_error` is a retry notice. Usage: last record per `message.id`; the `<synthetic>` model is not a model. Read every `subagents/**/agent-<id>.jsonl`; link plain subagents by `.meta.json` `toolUseId` and workflow agents by run id. Delete the `isSynthetic`/`isReplay` branches (SDK stream fields, absent on disk). |
+| OMP / Pi JSONL | Session files contain only `type:"message"`; `message_end` is json-mode stdout, so a stdout capture is unsupported. A user turn is `attribution=="user"` and not `synthetic`. Tool error: `isError`. Usage sources: assistant messages, Pi `usage`/`compaction`/`branch_summary` entries, OMP `model_usage`. OMP `reasoningTokens` is part of output. Model per turn: the assistant's `provider`/`model`. Emit `id`/`parentId`/`activeLeafId` and boundary events; consumers walk back from the leaf. A `parentSession` header does not by itself make a subagent. |
 | Codex rollout | Read `.jsonl` and `.jsonl.zst` (Codex compresses older rollouts). Paginated history: take tool events and user input from `item_completed` only. Usage: `token_usage_record` per response. Errors: `task_complete.error`, `turn_aborted`. Subagents: `session_meta.source.subagent.thread_spawn.parent_thread_id`; only the `session_meta` whose id matches the thread counts. |
 | Codex `state_5.sqlite` | `tokens_used` repeats the rollout's last `token_count`. Never add both. |
-| Codex exec stream (**GDD Run Event Stream**) | Fallback only: used for a Codex **Session** with no native rollout. |
+| Codex exec stream | Not a **Session Log Format**: GDD no longer saves **Host** stdout (§3). Delete the exec-stream parsers in usage and Mirror profile and the rollout ↔ exec reconciliation. A stdout capture passed to a consumer is reported `unsupported`. |
 | Antigravity | Read only `brain/<cid>/.system_generated/logs/transcript_full.jsonl`. Usage: top-level ints on `PLANNER_RESPONSE`; cache is additive to input. Tool results pair by order. Step status: `ERROR` is failure; `CANCELED`, `INTERRUPTED`, `HALTED` are interruption. Subagent link: `unsupported` until a sample exists. |
 | Cursor | Not supported. HOA's current Cursor usage format has no upstream source. Delete `parse_cursor_root` and `--cursor-root`. |
 
@@ -97,9 +96,34 @@ contracts track them one by one. The most damaging:
   generated-file sync, catalog, rubric stage, `io` strict decode and output-alias guard, decision
   wire adapters, managed entry, outcome linking, Markdown document, runner policy as data.
 
-## 3. Deferred
+## 3. GDD run records
 
-- Review whether GDD needs to save **Host** stdout as a **GDD Run Event Stream** at all.
-  `agent_run` refolds it into `state.json` after exit; `gdd tail`, the Paseo `gdd-observer`, and the
-  Orca and Paseo adapters also read it. Most dispatched **Hosts** also write native logs.
-  Undecided.
+Decided 2026-12-27: GDD no longer saves a dispatched **Host**'s stdout (`events.ndjson` and its
+rotated `events.1.ndjson`). Every **Host** keeps its own session history, so the copy is
+redundant. A run keeps `state.json` (including `session_id`), `answer.md`, `result.json`, and
+`stderr.log`; the **Host**'s own log is the history.
+
+Facts behind the decision, checked on the review machine:
+
+- 370 of 372 OMP runs and the one Copilot run record a `session_id` that names a native session
+  file. The other two OMP runs failed with zero turns before a session existed.
+- Saved streams take 1,997 MiB; every other run file together takes 7 MiB.
+- Streams were truncated in 235 of 373 runs, so a crash refold would already read partial data in
+  most runs.
+- One run in 373 needed crash recovery.
+- No HOA reader finds a GDD-saved stream on its own: usage reads only `state.json` from GDD runs,
+  and Mirror profile reads only the files passed to it.
+
+Readers of the stream today, and what changes:
+
+- `agent_run` folds stdout in memory and writes progress to `state.json` every 2 s. A runner that
+  dies keeps the last written counters, marked partial, instead of refolding the stream.
+- The runner's in-memory fold also records the open tool and its intent, the last event time, and a
+  bounded list of recent one-line activity summaries in `state.json` (Goal 0022). `tail` and the
+  Paseo `gdd-observer` read them there (Goal 0023).
+- The Orca and Paseo adapters stop writing their status-change lines (Goal 0024).
+- The `GDD_RUN_EVENTS_MAX_BYTES` knob, rotation, and the `events_*` byte fields are deleted.
+- `review-receipt.py` validates a receipt in a session directory the operator chooses; it does
+  not depend on GDD saving stdout.
+- HOA readers parse native **Host** logs only (§1.4). Goals 0016, 0018, and 0019 delete the
+  stdout branches.

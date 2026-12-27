@@ -31,7 +31,8 @@ lineage but differ in 12 places. Fix the facts consumers get wrong today:
 - Must-fail controls:
   - counting an agent-attributed user message turns the test red;
   - counting a fork copy twice turns it red;
-  - so does reading `message_end` as a session record.
+  - so does reading `message_end` as a session record: a stdout capture is reported
+    `unsupported`.
 
 ## Revalidate before activation
 

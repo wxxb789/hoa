@@ -23,7 +23,10 @@ completion evidence in Git history, `evals/results/`, or `docs/evidence/`.
 | [0015 — Session Event seam and the Antigravity decoder](0015-session-event-seam-and-agy-decoder.md) | ready | — |
 | [0016 — Claude Code decoder and Subagent Sessions](0016-claude-decoder-and-subagents.md) | provisional | — |
 | [0017 — Python 3.14 baseline](0017-python-3-14-baseline.md) | ready | — |
-| [0018 — Codex decoders: rollout (plain and zstd), thread store, exec stream fallback](0018-codex-decoders.md) | provisional | — |
+| [0018 — Codex decoders: rollout (plain and zstd) and thread store](0018-codex-decoders.md) | provisional | — |
 | [0019 — OMP and Pi decoders](0019-omp-pi-decoders.md) | provisional | — |
 | [0020 — Retire Cursor support](0020-retire-cursor-support.md) | ready | — |
 | [0021 — Unified Session identity and schema-only error detection](0021-unified-session-identity.md) | provisional | — |
+| [0022 — Live run view in `state.json`](0022-live-run-view-in-state.md) | ready | — |
+| [0023 — The Paseo `gdd-observer` reads the live view from `state.json`](0023-observer-reads-state.md) | provisional | — |
+| [0024 — GDD stops saving Host stdout](0024-stop-saving-host-stdout.md) | provisional | — |
