@@ -47,9 +47,7 @@ def _side_metrics(
         raise ValueError(
             f"{side} row {sid!r} question {choice_question!r} is not a choice"
         )
-    choice_val = (
-        choice_ans["value"] if "value" in choice_ans else choice_ans.get("choice")
-    )
+    choice_val = choice_ans.get("value")
     if not isinstance(choice_val, str) or not choice_val:
         raise ValueError(f"{side} row {sid!r} choice {choice_question!r} missing label")
     probs = choice_probabilities(choice_ans)
@@ -87,7 +85,7 @@ def _side_metrics(
             raise ValueError(
                 f"{side} row {sid!r} question {score_question!r} is not a score"
             )
-        val = score_ans["value"] if "value" in score_ans else score_ans.get("score")
+        val = score_ans.get("value")
         if not isinstance(val, (int, float)):
             raise ValueError(
                 f"{side} row {sid!r} score {score_question!r} missing numeric value"

@@ -136,28 +136,39 @@ def emit_json(
         )
 
 
-def iter_jsonl(path: Path) -> Iterator[dict]:
-    return _iter_jsonl(path, json.loads)
+def iter_jsonl(
+    path: Path, *, check: Callable[[dict], None] | None = None
+) -> Iterator[dict]:
+    """Yield each JSON object line; ``check`` rejects a row by raising ``ValueError``."""
+    return _iter_jsonl(path, json.loads, check)
 
 
-def _iter_jsonl(path: Path, decode: Callable[[str], object]) -> Iterator[dict]:
+def _iter_jsonl(
+    path: Path,
+    decode: Callable[[str], object],
+    check: Callable[[dict], None] | None = None,
+) -> Iterator[dict]:
     with path.open(encoding="utf-8") as source:
         for number, line in enumerate(source, 1):
             if not line.strip():
                 continue
             try:
                 row = decode(line)
+                if not isinstance(row, dict):
+                    raise ValueError("expected a JSON object")
+                if check is not None:
+                    check(row)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"{path}:{number}: invalid JSON") from exc
             except ValueError as exc:
                 raise ValueError(f"{path}:{number}: {exc}") from exc
-            if not isinstance(row, dict):
-                raise ValueError(f"{path}:{number}: expected a JSON object")
             yield row
 
 
-def read_jsonl(path: Path) -> list[dict]:
-    return list(iter_jsonl(path))
+def read_jsonl(
+    path: Path, *, check: Callable[[dict], None] | None = None
+) -> list[dict]:
+    return list(iter_jsonl(path, check=check))
 
 
 def read_strict_jsonl(path: Path) -> list[dict]:

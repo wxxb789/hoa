@@ -638,7 +638,7 @@ def test_mine_digest_and_hash_bound_review_evidence_are_consumed(tmp_path, basel
         "error_signature": "Unexpected generated overlay",
         "judgment": {
             "ok": True,
-            "answers": {"novelty_status": {"choice": "target_gap"}},
+            "answers": {"novelty_status": {"type": "choice", "value": "target_gap"}},
         },
     }
     rows = (

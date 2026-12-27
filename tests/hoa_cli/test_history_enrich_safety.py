@@ -257,14 +257,14 @@ class HistoryEnrichSafetyTests(_HistoryEnrichBase):
             low_judgment = {
                 "ok": True,
                 "answers": {
-                    "anomaly_probe": {"type": "predicate", "probability": 0.01},
-                    "user_correction_probe": {"type": "predicate", "probability": 0.01},
+                    "anomaly_probe": {"type": "predicate", "value": False, "probability": 0.01},
+                    "user_correction_probe": {"type": "predicate", "value": False, "probability": 0.01},
                     "session_category": {
                         "type": "choice",
-                        "choice": "routine_clean",
+                        "value": "routine_clean",
                         "probabilities": {"routine_clean": 0.99},
                     },
-                    "durability": {"type": "score", "score": 0.0},
+                    "durability": {"type": "score", "value": 0.0},
                 },
             }
             _write_jsonl(

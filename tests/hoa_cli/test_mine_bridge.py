@@ -23,7 +23,7 @@ def _scored(span, session, *, status="target_gap", taxonomy="config_ownership_dr
     return {
         "id": span, "session_id": session, "runtime": "fixture-agent", "project": "fixture-project",
         "error_signature": "Overlay cannot load", **fields, "l1_taxonomy": taxonomy,
-        "judgment": {"ok": True, "answers": {"novelty_status": {"choice": status}}},
+        "judgment": {"ok": True, "answers": {"novelty_status": {"type": "choice", "value": status}}},
     }
 
 
@@ -453,3 +453,52 @@ def test_mine_judge_retains_provider_usage_elapsed_and_local_cache_status(tmp_pa
     assert hit["judgment"] == {**judgment, "cached": True}
     assert "error_signature" not in hit and "span_evidence_hash" not in hit
     assert len(requests) == 1
+
+
+def test_mine_judge_writes_value_answers_that_offline_commands_read(tmp_path, monkeypatch, capsys):
+    source, scored, signals = (tmp_path / name for name in ("spans.jsonl", "l3-scored.jsonl", "signals.jsonl"))
+    write_jsonl(source, [{"id": "s1@L8-12", "session_id": "s1", "text": "SPAN s1@L8-12\n[L8 TOOL_ERR] Overlay failed"}])
+
+    def post(request, timeout):
+        return {"answers": [{"choice": "target_gap"}, {"choice": "no_matching_rule"}, {"score": 2}]}
+
+    monkeypatch.setattr(client, "_post", post)
+    assert _run("judge", "--stage", "l3-novelty", "--base-url", "http://127.0.0.1:1", "--model", "fixture",
+                "--workers", "1", "--max-rps", "0", "--input", source, "--output", scored) == 0
+    answers = read_jsonl(scored)[0]["judgment"]["answers"]
+    assert {name: answer["value"] for name, answer in answers.items()} == {
+        "novelty_status": "target_gap", "coverage_grounding": "no_matching_rule", "actionability": 2.0}
+    assert not any(key in answer for answer in answers.values() for key in ("choice", "score"))
+    capsys.readouterr()
+    assert _run("digest", "--scored", scored, "--output", signals) == 0
+    assert [row["kinds"] for row in read_jsonl(signals)] == [["novel_gap"]]
+
+
+@pytest.mark.parametrize("command", ["digest", "select-survivors", "residuals", "disagreements", "contrast",
+                                     "filter-spans", "bridge-retro"])
+def test_offline_mine_commands_reject_legacy_answer_keys_with_path_and_line(tmp_path, capsys, command):
+    current = _scored("a", "s1")
+    current["judgment"]["answers"].update(
+        coverage_grounding={"type": "choice", "value": "no_matching_rule"},
+        actionability={"type": "score", "value": 2},
+    )
+    legacy = _scored("b", "s2")
+    legacy["judgment"]["answers"]["novelty_status"] = {"type": "choice", "choice": "target_gap"}
+    scored, spans, output = tmp_path / "scored.jsonl", tmp_path / "spans.jsonl", tmp_path / "out.json"
+    write_jsonl(scored, [current, legacy])
+    write_jsonl(spans, [{"id": row["id"], "session_id": row["session_id"], "text": "SPAN"} for row in (current, legacy)])
+    stage = ("--stage", "l3-novelty")
+    flags = {
+        "digest": ("--scored", scored),
+        "select-survivors": (*stage, "--scored", scored, "--spans", spans),
+        "residuals": (*stage, "--scored", scored, "--spans", spans),
+        "disagreements": ("--left", scored, "--right", scored, "--choice", "novelty_status",
+                          "--routine-label", "false_alarm_or_local_detail"),
+        "contrast": ("--focal", scored, "--control", scored, "--field", "novelty_status"),
+        "filter-spans": (*stage, "--l0", scored, "--spans", spans),
+        "bridge-retro": ("--scored", scored),
+    }[command]
+    assert _run(command, *flags, "--output", output) == 2
+    err = capsys.readouterr().err
+    assert f"{scored}:2: answer 'novelty_status' has no 'value'; found legacy key 'choice'" in err
+    assert not output.exists()

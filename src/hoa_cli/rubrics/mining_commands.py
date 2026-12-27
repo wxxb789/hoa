@@ -4,7 +4,12 @@ from pathlib import Path
 from time import perf_counter
 
 from ..decisions.judge import EndpointCliSpec, HttpDecisionJudge
-from ..decisions.rubric import DEFAULT_MINING_RUBRICS, load_stage, stage_from_document
+from ..decisions.rubric import (
+    DEFAULT_MINING_RUBRICS,
+    load_stage,
+    require_answer_values,
+    stage_from_document,
+)
 from ..io import (
     atomic_write_text,
     emit_json,
@@ -124,7 +129,7 @@ def _judge(args: argparse.Namespace) -> int:
 def _filter(args: argparse.Namespace) -> int:
     stage = load_stage(args.rubrics, args.stage, require_axes=True)
     rows, report = filter_spans(
-        read_jsonl(args.l0),
+        read_jsonl(args.l0, check=require_answer_values),
         iter_jsonl(args.spans),
         stage,
         include_non_pivot=args.include_non_pivot,
@@ -146,7 +151,7 @@ def _select(args: argparse.Namespace) -> int:
         raise ValueError("--min-anomaly must be in [0, 1]")
     stage = load_stage(args.rubrics, args.stage, require_axes=True)
     rows = select_survivors(
-        iter_jsonl(args.scored),
+        iter_jsonl(args.scored, check=require_answer_values),
         iter_jsonl(args.spans),
         stage,
         min_score=args.min_score,
@@ -164,7 +169,7 @@ def _residuals(args: argparse.Namespace) -> int:
         raise ValueError("--top-k must be non-negative")
     stage = load_stage(args.rubrics, args.stage, require_axes=True)
     report = compute_residuals(
-        read_jsonl(args.scored),
+        read_jsonl(args.scored, check=require_answer_values),
         iter_jsonl(args.spans),
         stage,
         stage=args.stage,
@@ -262,8 +267,8 @@ def _disagreements(args: argparse.Namespace) -> int:
         score_max = 2.0
     spans = iter_jsonl(args.spans) if args.spans else ()
     report = compute_disagreements(
-        read_jsonl(args.left),
-        read_jsonl(args.right),
+        read_jsonl(args.left, check=require_answer_values),
+        read_jsonl(args.right, check=require_answer_values),
         predicate_question=predicate_question,
         choice_question=choice_question,
         routine_labels=routine_labels,
@@ -299,8 +304,8 @@ def _contrast(args: argparse.Namespace) -> int:
         read_json(args.control_manifest) if args.control_manifest else None
     )
     report = compute_contrast(
-        read_jsonl(args.focal),
-        read_jsonl(args.control),
+        read_jsonl(args.focal, check=require_answer_values),
+        read_jsonl(args.control, check=require_answer_values),
         field=args.field,
         positive_field=args.positive_field,
         threshold=args.threshold,
@@ -360,7 +365,7 @@ def _digest(args: argparse.Namespace) -> int:
     spans = iter_jsonl(args.spans) if args.spans else None
     signals = list(
         digest_signals(
-            iter_jsonl(args.scored),
+            iter_jsonl(args.scored, check=require_answer_values),
             spans=spans,
             outcomes_path=args.outcomes,
             decisions=decisions,

@@ -521,10 +521,10 @@ class HoaCliTests(unittest.TestCase):
             "id": self.rows(out / "spans.jsonl")[0]["session_id"],
             "hook_errors": 0,
             "judgment": {"ok": True, "answers": {
-                "anomaly_probe": {"type": "predicate", "probability": 0.6},
-                "user_correction_probe": {"type": "predicate", "probability": 0.05},
-                "durability": {"type": "score", "score": 0.1},
-                "primary_axis": {"type": "choice", "choice": "routine_clean", "probabilities": {"routine_clean": 0.9}},
+                "anomaly_probe": {"type": "predicate", "value": True, "probability": 0.6},
+                "user_correction_probe": {"type": "predicate", "value": False, "probability": 0.05},
+                "durability": {"type": "score", "value": 0.1},
+                "primary_axis": {"type": "choice", "value": "routine_clean", "probabilities": {"routine_clean": 0.9}},
             }},
         }], lines=True)
         loose = self.invoke("mine", "filter-spans", "--l0", l0, "--spans", out / "spans.jsonl", "--output", out / "loose.jsonl")
@@ -596,10 +596,10 @@ class HoaCliTests(unittest.TestCase):
         ], lines=True)
         def row(sid, anom, evid, tax, tax_probs, score):
             return {"id": sid, "judgment": {"ok": True, "answers": {
-                "anomaly_probe": {"type": "predicate", "probability": anom},
-                "evidence_backing": {"type": "choice", "choice": evid, "probabilities": {evid: 1.0}},
-                "taxonomy_v2": {"type": "choice", "choice": tax, "probabilities": tax_probs},
-                "systemic_score": {"type": "score", "score": score},
+                "anomaly_probe": {"type": "predicate", "value": anom >= 0.5, "probability": anom},
+                "evidence_backing": {"type": "choice", "value": evid, "probabilities": {evid: 1.0}},
+                "taxonomy_v2": {"type": "choice", "value": tax, "probabilities": tax_probs},
+                "systemic_score": {"type": "score", "value": score},
             }}}
         # Build 20 quantized rows so quantized_001 triggers cleanly.
         scored_rows = [
@@ -633,7 +633,7 @@ class HoaCliTests(unittest.TestCase):
     def test_mine_disagreements_offline_continuous_mass_and_head_conflict(self):
         def flat_row(sid, p, cat, cat_probs, score):
             return {"id": sid, "answers": {
-                "is_pitfall": {"type": "predicate", "probability": p},
+                "is_pitfall": {"type": "predicate", "value": p >= 0.5, "probability": p},
                 "category": {"type": "choice", "value": cat, "probabilities": cat_probs},
                 "reusability": {"type": "score", "value": score},
             }}

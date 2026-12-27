@@ -134,10 +134,6 @@ def judge_records(
     for row, result, meta_info in zip(records, results, retrieval_meta, strict=True):
         if result["ok"]:
             answers = result["answers"]
-            for answer in answers.values():
-                kind = answer["type"]
-                if kind in ("score", "choice"):
-                    answer[kind] = answer.pop("value")
             meta = {
                 k: result[k]
                 for k in (
@@ -216,9 +212,9 @@ def filter_spans(
         answers = judgment["answers"]
         anomaly = answers.get("anomaly_probe", {}).get("probability", 0.0)
         correction = answers.get("user_correction_probe", {}).get("probability", 0.0)
-        answer = answers.get(score_name, {})
-        durability = normalize_score(
-            answer.get("value", answer.get("score", 0)), question
+        answer = answers.get(score_name)
+        durability = (
+            normalize_score(answer["value"], question) if answer is not None else 0.0
         )
         mech_answer = answers.get(stage_cfg["mech_question"], {})
         norm_probs = normalized_choice_probabilities(mech_answer)
@@ -297,10 +293,8 @@ def _span_answers(
 ) -> tuple[str, dict, float, float]:
     mechanism = answers[stage["mech_question"]]
     score_answer = answers[score_question["name"]]
-    raw_score = (
-        score_answer["value"] if "value" in score_answer else score_answer["score"]
-    )
-    choice = mechanism["value"] if "value" in mechanism else mechanism["choice"]
+    raw_score = score_answer["value"]
+    choice = mechanism["value"]
     return (
         choice,
         choice_probabilities(mechanism),

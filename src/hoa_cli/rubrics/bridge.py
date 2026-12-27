@@ -9,7 +9,11 @@ from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from ..decisions.rubric import extract_row_answers, normalized_choice_probabilities
+from ..decisions.rubric import (
+    extract_row_answers,
+    normalized_choice_probabilities,
+    require_answer_values,
+)
 from ..history.enrich import (
     _record_field,
     _session_matches_join_key,
@@ -203,10 +207,6 @@ def _linked_outcomes(
     return linked
 
 
-def _choice(answer: dict) -> str | None:
-    return answer.get("choice") or answer.get("value")
-
-
 def _target(
     row: dict, status: str | None, grounding: str | None
 ) -> tuple[str, str | None]:
@@ -279,8 +279,8 @@ def digest_signals(
     incidents = {}
     for session, row, answers in successful:
         novelty = answers.get("novelty_status") or {}
-        status = _choice(novelty)
-        grounding = _choice(answers.get("coverage_grounding") or {})
+        status = novelty.get("value")
+        grounding = (answers.get("coverage_grounding") or {}).get("value")
         taxonomy = _normalize(
             _text(row.get("l1_taxonomy"))
             or _text(row.get("taxonomy"))
@@ -447,6 +447,7 @@ def _located_rows(path: Path, root: Path) -> Iterator[tuple[dict, dict]]:
                 row = json.loads(line)
                 if not isinstance(row, dict):
                     raise ValueError("expected a JSON object")
+                require_answer_values(row)
             except ValueError as exc:
                 raise ValueError(f"{path}:{number}: {exc}") from exc
             if "locator" in row:
@@ -513,7 +514,7 @@ def retrieval_bundle(
             summary = row.get("text")
             if not summary:
                 answers, _ = extract_row_answers(row)
-                status = _choice((answers or {}).get("novelty_status") or {})
+                status = ((answers or {}).get("novelty_status") or {}).get("value")
                 summary = f"{row.get('l1_taxonomy') or 'Unclassified span'}: {status or 'unscored'}"
             record = {
                 **_retro_metadata(row, session),
