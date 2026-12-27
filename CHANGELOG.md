@@ -4,6 +4,13 @@ Entries are dated and optional; no CI gate requires one. There is no project ver
 counts its own iterations in `metadata.revision`. Earlier entries retain the retired project
 `VERSION` numbers and historical per-skill versions.
 
+## 2026-12-27
+
+- `hoa mirror analyze` / `hoa mirror compare`: retire the unsourced Cursor usage source (Goal 0020).
+  `--cursor-root` is now an unknown argument and a cohort `cursor/` directory is no longer parsed;
+  the report names it in an `unsupported_source` warning instead. Support can return once Cursor
+  has a sourced on-disk usage format.
+
 ## 2026-12-21
 
 - `hoa mirror analyze` / `hoa mirror compare`: add a passive, local read-only cost–quality Mirror

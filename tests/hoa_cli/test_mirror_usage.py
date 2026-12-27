@@ -2431,7 +2431,7 @@ def test_gdd_ambiguous_run_name_does_not_assign_a_state_to_dispatch(
     assert any(warning["code"] == "ambiguous_gdd_run" for warning in report["warnings"])
 
 
-@pytest.mark.parametrize("source", ["omp", "pi", "cursor", "agy"])
+@pytest.mark.parametrize("source", ["omp", "pi", "agy"])
 @pytest.mark.parametrize("child_first", [False, True])
 def test_overlapping_usage_roots_count_each_file_once(
     tmp_path: Path, source: str, child_first: bool
@@ -2441,8 +2441,6 @@ def test_overlapping_usage_roots_count_each_file_once(
     usage = {"input_tokens": 900, "output_tokens": 100}
     if source in ("omp", "pi"):
         row = {"type": "message", "message": {"role": "assistant", "usage": usage}}
-    elif source == "cursor":
-        row = {"type": "usage", "usage": usage}
     else:
         row = {"type": "PLANNER_RESPONSE", "usage": usage}
     _write_jsonl(child / "logs" / "session.jsonl", [row])
@@ -2457,9 +2455,9 @@ def test_overlapping_usage_roots_count_each_file_once(
         assert report["tasks"][0]["roles"]["worker"]["tokens"]["total_tokens"] == 1000
 
 
-def test_nested_omp_and_cursor_roots_preserve_both_sources(tmp_path: Path) -> None:
+def test_nested_omp_and_agy_roots_preserve_both_sources(tmp_path: Path) -> None:
     root = tmp_path / "logs"
-    cursor_root = root / "cursor"
+    agy_root = root / "agy"
     _write_jsonl(
         root / "project" / "session.jsonl",
         [
@@ -2474,21 +2472,19 @@ def test_nested_omp_and_cursor_roots_preserve_both_sources(tmp_path: Path) -> No
         ],
     )
     _write_jsonl(
-        cursor_root / "session.jsonl",
+        agy_root / "session.jsonl",
         [
             {
-                "type": "usage",
-                "task_id": "cursor-task",
+                "type": "PLANNER_RESPONSE",
+                "task_id": "agy-task",
                 "usage": {"input_tokens": 50, "output_tokens": 25},
             },
         ],
     )
 
-    report = _analyze(
-        tmp_path, "--omp-root", str(root), "--cursor-root", str(cursor_root)
-    )
+    report = _analyze(tmp_path, "--omp-root", str(root), "--agy-root", str(agy_root))
     sources = {entry["source"]: entry for entry in report["sources"]}
-    for source in ("omp", "cursor"):
+    for source in ("omp", "agy"):
         stats = sources[source]
         assert stats["turns_total"] == stats["turns_with_usage"] == 1
         assert not stats["errors"]
@@ -2496,12 +2492,12 @@ def test_nested_omp_and_cursor_roots_preserve_both_sources(tmp_path: Path) -> No
     totals = {
         task["task_id"]: task["tokens"]["total_tokens"] for task in report["tasks"]
     }
-    assert totals == {"omp-task": 120, "cursor-task": 75}
+    assert totals == {"omp-task": 120, "agy-task": 75}
 
 
 @pytest.mark.parametrize(
     ("other_source", "subdirectory", "owner"),
-    [("cursor", "cursor", "cursor"), ("pi", "", "omp")],
+    [("pi", "pi", "pi"), ("pi", "", "omp")],
     ids=["deepest-root", "equal-root"],
 )
 def test_cross_source_roots_assign_a_shared_message_to_one_parser(
@@ -2555,34 +2551,17 @@ def test_nested_codex_roots_keep_same_named_logs_as_distinct_threads(
     assert report["summary"]["tokens"]["total_tokens"] == 20
 
 
-def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:
+def test_cursor_usage_is_retired_from_mirror_analyze(tmp_path: Path) -> None:
     root = tmp_path / "cohort"
+    cursor_dir = root / "cursor"
     _write_jsonl(
-        root / "cursor" / "usage.jsonl",
+        cursor_dir / "usage.jsonl",
         [
-            {
-                "type": "message",
-                "id": "user-message",
-                "session_id": "cursor-1",
-                "message": {"role": "user", "content": "Review the changes"},
-            },
             {
                 "type": "usage",
                 "session_id": "cursor-1",
                 "task_id": "task-cursor",
-                "provider": "acme",
-                "model": "fixture-model",
-                "usage": {
-                    "input_tokens": 50,
-                    "output_tokens": 25,
-                    "cache_read_tokens": 10,
-                },
-                "latency_ms": 3.0,
-            },
-            {
-                "type": "message",
-                "id": "assistant-message",
-                "message": {"role": "assistant", "usage": {"input": 7, "output": 3}},
+                "usage": {"input_tokens": 50, "output_tokens": 25},
             },
         ],
     )
@@ -2603,14 +2582,31 @@ def test_cursor_and_agy_optional_usage_sources(tmp_path: Path) -> None:
             },
         ],
     )
+
+    err = io.StringIO()
+    with redirect_stderr(err), pytest.raises(SystemExit) as exc:
+        main(["mirror", "analyze", "--cursor-root", str(cursor_dir)])
+    assert exc.value.code == 2
+    assert "unrecognized arguments: --cursor-root" in err.getvalue()
+
     report = _analyze(tmp_path, "--logs-root", str(root))
+    assert [entry["source"] for entry in report["sources"]] == ["agy"]
+    assert [task["task_id"] for task in report["tasks"]] == ["task-agy"]
     assert report["summary"]["tokens"] == {
-        "input_tokens": 77,
-        "output_tokens": 38,
-        "cache_read_tokens": 10,
+        "input_tokens": 20,
+        "output_tokens": 10,
+        "cache_read_tokens": None,
         "cache_write_tokens": None,
         "reasoning_tokens": 2,
-        "total_tokens": 115,
+        "total_tokens": 30,
     }
-    assert report["summary"]["turns_total"] == 3
     assert report["summary"]["coverage"]["turns_pct"] == 100.0
+    unsupported = [
+        warning
+        for warning in report["warnings"]
+        if warning["code"] == "unsupported_source"
+    ]
+    assert [(w["source"], w["path"]) for w in unsupported] == [
+        ("cursor", str(cursor_dir))
+    ]
+    assert str(cursor_dir) in unsupported[0]["reason"]

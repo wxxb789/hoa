@@ -18,13 +18,13 @@ class CohortInputs:
     pi_roots: list[Path] = field(default_factory=list)
     claude_roots: list[Path] = field(default_factory=list)
     codex_roots: list[Path] = field(default_factory=list)
-    cursor_roots: list[Path] = field(default_factory=list)
     agy_roots: list[Path] = field(default_factory=list)
     gdd_ledgers: list[Path] = field(default_factory=list)
     gdd_runs: list[Path] = field(default_factory=list)
     outcomes_paths: list[Path] = field(default_factory=list)
     data_origin: str | None = None
     fixture_paths: list[Path] = field(default_factory=list)
+    unsupported_roots: list[Path] = field(default_factory=list)
 
 
 def read_manifest(path: Path | None) -> dict:
@@ -89,13 +89,16 @@ def discover_cohort(path: Path, *, label: str | None = None) -> CohortInputs:
         ("pi_roots", ("pi",)),
         ("claude_roots", ("claude",)),
         ("codex_roots", ("codex",)),
-        ("cursor_roots", ("cursor",)),
         ("agy_roots", ("agy",)),
         ("gdd_runs", ("gdd-runs", "gdd/runs")),
     ):
         found = find_dir(*names)
         if found is not None:
             getattr(inputs, attr).append(found)
+    # Cursor usage logs have no sourced on-disk format: report the directory, never parse it.
+    cursor = find_dir("cursor")
+    if cursor is not None:
+        inputs.unsupported_roots.append(cursor)
     ledger = find_file("ledger.tsv", "gdd/ledger.tsv")
     if ledger is not None:
         inputs.gdd_ledgers.append(ledger)
@@ -111,7 +114,6 @@ def claim_usage_files(
     sources = {
         "omp": inputs.omp_roots,
         "pi": inputs.pi_roots,
-        "cursor": inputs.cursor_roots,
         "agy": inputs.agy_roots,
         "claude": inputs.claude_roots,
         "codex": inputs.codex_roots,
@@ -145,7 +147,6 @@ def fixture_path(inputs: CohortInputs) -> Path | None:
         inputs.pi_roots,
         inputs.claude_roots,
         inputs.codex_roots,
-        inputs.cursor_roots,
         inputs.agy_roots,
         inputs.gdd_runs,
         inputs.gdd_ledgers,

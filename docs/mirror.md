@@ -39,7 +39,6 @@ including the data-origin banner, distributions, frontier, and profile summary.
 | `pi/` | Pi session JSONL |
 | `claude/` | Claude Code JSONL (per-assistant messages, `result` fallback) |
 | `codex/` | Codex rollout JSONL and `state_5.sqlite` / `state.sqlite` threads |
-| `cursor/` | Cursor usage JSONL |
 | `agy/` | Agy transcript JSONL |
 | `ledger.tsv` | GDD stage ledger |
 | `gdd-runs/` | GDD run `state.json` files |
@@ -47,9 +46,12 @@ including the data-origin banner, distributions, frontier, and profile summary.
 | `mirror-fixture.json` | Cohort metadata (`name`, `data_origin`, `task_scope`, `baseline`, `model_profile`, `quality_bar`) |
 | `rates.json` | Optional cohort-local rate table |
 
+Cursor has no sourced on-disk usage format, so a cohort `cursor/` directory is never parsed: the
+report carries an `unsupported_source` warning naming the directory instead.
+
 Explicit repeatable flags `--omp-root`, `--pi-root`, `--claude-root`, `--codex-root`,
-`--cursor-root`, `--agy-root`, `--gdd-ledger`, `--gdd-runs`, and `--outcomes` accept individual
-paths; `--manifest` supplies cohort metadata for explicit-root runs. Supplied roots are never
+`--agy-root`, `--gdd-ledger`, `--gdd-runs`, and `--outcomes` accept individual paths;
+`--manifest` supplies cohort metadata for explicit-root runs. Supplied roots are never
 modified. Test fixtures under `tests/fixtures/` require an explicit `synthetic` origin. A CLI
 override or replacement manifest cannot relabel an input already marked `synthetic`.
 
