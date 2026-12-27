@@ -802,11 +802,18 @@ def _machine_review(evidence: Evidence, payload: object, locator: str) -> None:
     provider, model = text(row.get("provider")), text(row.get("model"))
     commit, report = text(row.get("commit_sha")), row.get("report")
     findings = _boolean(row.get("has_any_findings"), "code_review.has_any_findings")
+    explicit_blocking = _boolean(
+        row.get("has_blocking_findings"), "code_review.has_blocking_findings"
+    )
+    # Legacy receipts predate severity; keep findings blocking until re-reviewed.
+    blocking = findings if explicit_blocking is None else explicit_blocking
     if not (
         row.get("status") == "completed"
         and provider
         and model
         and findings is not None
+        and blocking is not None
+        and (findings or not blocking)
         and commit
         and re.fullmatch(r"[0-9a-f]{40}", commit)
         and text(report)
@@ -821,6 +828,7 @@ def _machine_review(evidence: Evidence, payload: object, locator: str) -> None:
             "model": model,
             "commit_sha": commit,
             "has_any_findings": findings,
+            "has_blocking_findings": blocking,
             "report_sha256": row["report_sha256"],
             "evidence_ref": _ref(
                 "review-receipt",

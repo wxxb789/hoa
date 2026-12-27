@@ -657,6 +657,7 @@ def test_mine_digest_and_hash_bound_review_evidence_are_consumed(tmp_path, basel
             "code_review": {
                 "status": "completed",
                 "has_any_findings": True,
+                "has_blocking_findings": True,
                 "commit_sha": "1" * 40,
                 "model": "fixture-reviewer",
                 "provider": "fixture",
@@ -690,6 +691,95 @@ def test_mine_digest_and_hash_bound_review_evidence_are_consumed(tmp_path, basel
     assert kinds >= {"repeat-correction", "waste", "automation-candidate"}
     assert "recommendations" not in proof
     assert _bytes(tmp_path) == before
+
+
+def test_profile_triage_keys_review_receipts_on_blocking_findings(tmp_path):
+    review = "A report pinned to the reviewed revision."
+    receipts = _jsonl(
+        tmp_path / "receipts.jsonl",
+        {
+            "code_review": {
+                "status": "completed",
+                "has_any_findings": True,
+                "has_blocking_findings": False,
+                "commit_sha": "1" * 40,
+                "model": "fixture-reviewer",
+                "provider": "fixture",
+                "report": review,
+                "report_sha256": hashlib.sha256(review.encode()).hexdigest(),
+            }
+        },
+        {
+            "code_review": {
+                "status": "completed",
+                "has_any_findings": True,
+                "has_blocking_findings": True,
+                "commit_sha": "2" * 40,
+                "model": "fixture-reviewer",
+                "provider": "fixture",
+                "report": review,
+                "report_sha256": hashlib.sha256(review.encode()).hexdigest(),
+            }
+        },
+    )
+    sessions = _jsonl(tmp_path / "sessions.jsonl", _complete("s1"))
+    profile = _profile(sessions, review_receipt=receipts)
+    states = {
+        item["id"].rsplit(":", 1)[-1]: item["state"]
+        for item in profile["triage"]["items"]
+        if item["id"].startswith("review-receipt:")
+    }
+    assert states == {"1": "missing-evidence", "2": "needs-owner"}
+
+    legacy = _write(
+        tmp_path / "legacy.json",
+        {
+            "code_review": {
+                "status": "completed",
+                "has_any_findings": True,
+                "commit_sha": "3" * 40,
+                "model": "fixture-reviewer",
+                "provider": "fixture",
+                "report": review,
+                "report_sha256": hashlib.sha256(review.encode()).hexdigest(),
+            }
+        },
+    )
+    legacy_profile = _profile(sessions, review_receipt=legacy)
+    legacy_triage = [
+        item
+        for item in legacy_profile["triage"]["items"]
+        if item["id"].startswith("review-receipt:")
+    ]
+    assert [item["state"] for item in legacy_triage] == ["needs-owner"]
+
+    contradiction = _write(
+        tmp_path / "contradiction.json",
+        {
+            "code_review": {
+                "status": "completed",
+                "has_any_findings": False,
+                "has_blocking_findings": True,
+                "commit_sha": "4" * 40,
+                "model": "fixture-reviewer",
+                "provider": "fixture",
+                "report": review,
+                "report_sha256": hashlib.sha256(review.encode()).hexdigest(),
+            }
+        },
+    )
+    code, _, _ = _run(
+        "mirror",
+        "profile",
+        "--session",
+        str(sessions),
+        "--data-origin",
+        "synthetic",
+        "--review-receipt",
+        str(contradiction),
+        "--json",
+    )
+    assert code != 0
 
 
 @pytest.mark.parametrize(
