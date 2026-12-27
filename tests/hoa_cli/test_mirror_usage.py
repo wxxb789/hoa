@@ -2610,3 +2610,14 @@ def test_cursor_usage_is_retired_from_mirror_analyze(tmp_path: Path) -> None:
         ("cursor", str(cursor_dir))
     ]
     assert str(cursor_dir) in unsupported[0]["reason"]
+
+    # A cohort holding only `cursor/` reports the unsupported source, not "no input logs".
+    only_cursor = tmp_path / "only-cursor"
+    _write_jsonl(only_cursor / "cursor" / "usage.jsonl", [{"type": "usage"}])
+    report = _analyze(tmp_path, "--logs-root", str(only_cursor))
+    assert report["sources"] == []
+    assert [
+        warning["source"]
+        for warning in report["warnings"]
+        if warning["code"] == "unsupported_source"
+    ] == ["cursor"]
