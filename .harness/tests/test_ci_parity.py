@@ -29,6 +29,17 @@ EXPECTED_WORKFLOW_FILES = ["ci.yml", "external-skills-drift.yml"]
 SHA_PIN_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 
 
+def _pytest_env_overrides(scope: str, env: object) -> list[str]:
+    """A `PYTEST_*` variable in CI would change which tests run without touching the gate."""
+    if not isinstance(env, dict):
+        return []
+    return [
+        f"{scope} sets pytest override {key!r}"
+        for key in env
+        if str(key).upper().startswith("PYTEST_")
+    ]
+
+
 def _validate_ci_workflow(
     workflow: Mapping[Any, object],
     known_groups: tuple[str, ...],
@@ -50,6 +61,7 @@ def _validate_ci_workflow(
                     f"ci.yml {name} must not set paths/paths-ignore "
                     "(required checks would never report)"
                 )
+    problems.extend(_pytest_env_overrides("ci.yml env", workflow.get("env")))
     jobs = workflow.get("jobs")
     if not isinstance(jobs, dict):
         return [*problems, "ci.yml has no jobs mapping"]
@@ -63,6 +75,7 @@ def _validate_ci_workflow(
             continue
         if "continue-on-error" in job:
             problems.append(f"job {job_name!r} sets continue-on-error")
+        problems.extend(_pytest_env_overrides(f"job {job_name!r} env", job.get("env")))
         for idx, step in enumerate(job.get("steps") or []):
             where = f"{job_name}.steps[{idx}]"
             if not isinstance(step, dict):
@@ -70,6 +83,7 @@ def _validate_ci_workflow(
                 continue
             if "continue-on-error" in step:
                 problems.append(f"{where} sets continue-on-error")
+            problems.extend(_pytest_env_overrides(f"{where} env", step.get("env")))
             command = step.get("run")
             if not isinstance(command, str):
                 continue
