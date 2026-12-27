@@ -40,7 +40,7 @@ REPORT = 'No findings. Unicode: café, e\u0301, 漢字, 😀.\r\nQuotes: " \\ < 
 
 
 def clean_evidence():
-    return make_evidence(REPORT.encode("utf-8"), HEAD, MODEL, PROVIDER, False)
+    return make_evidence(REPORT.encode("utf-8"), HEAD, MODEL, PROVIDER, False, False)
 
 
 def comment(evidence, marker=DEFAULT_MARKER, comment_id=1, login="maintainer"):
@@ -72,7 +72,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_report_can_contain_marker_and_json(self):
         report = (DEFAULT_MARKER + ' {"code_review":null}\n').encode("utf-8")
-        evidence = make_evidence(report, HEAD, MODEL, PROVIDER, False)
+        evidence = make_evidence(report, HEAD, MODEL, PROVIDER, False, False)
         self.assertTrue(gate.evaluate_review([comment(evidence)], HEAD)["pass"])
         self.assertEqual(parse_marker(evidence_comment(evidence)), evidence)
 
@@ -86,7 +86,8 @@ class EvidenceTests(unittest.TestCase):
     def test_malformed_field_types_and_values_block(self):
         mutations = {
             "status": [None, False, 0, 1, [], {}, "", "running", "COMPLETED", " completed"],
-            "has_any_findings": [None, True, 0, 1, [], {}, "false", "", "no"],
+            "has_any_findings": [None, 0, 1, [], {}, "false", "", "no"],
+            "has_blocking_findings": [None, True, 0, 1, [], {}, "false", "", "no"],
             "commit_sha": [None, False, 0, [], {}, "", HEAD[:7], HEAD[:39], HEAD + "0",
                            "g" * 40, " " + HEAD, OTHER, HEAD.upper()],
             "model": [None, False, 0, [], {}, "", " \t\n", "\ud800"],
@@ -102,7 +103,11 @@ class EvidenceTests(unittest.TestCase):
                     evidence["code_review"][field] = value
                     result = gate.evaluate_review([comment(evidence)], HEAD)
                     self.assertFalse(result["pass"])
-                    reason = {"commit_sha": "sha", "has_any_findings": "findings"}.get(field, field)
+                    reason = {
+                        "commit_sha": "sha",
+                        "has_any_findings": "findings",
+                        "has_blocking_findings": "blocking_findings",
+                    }.get(field, field)
                     self.assertIn(reason, result["reason"])
 
     def test_wrong_or_abbreviated_current_head_blocks(self):
@@ -161,15 +166,46 @@ class EvidenceTests(unittest.TestCase):
 
     def test_nonempty_model_provider_are_not_hardcoded(self):
         for model, provider in [("operator-model-a", "operator-provider-a"), ("模型", "供应者")]:
-            evidence = make_evidence(b"No findings.\n", HEAD, model, provider, False)
+            evidence = make_evidence(b"No findings.\n", HEAD, model, provider, False, False)
             self.assertTrue(gate.evaluate_review([comment(evidence)], HEAD)["pass"])
 
     def test_dirty_completed_report_is_valid_evidence_not_permission(self):
-        evidence = make_evidence(b"P2: reproduce the defect.\n", HEAD, MODEL, PROVIDER, True)
+        evidence = make_evidence(b"P1: reproduce the defect.\n", HEAD, MODEL, PROVIDER, True, True)
         result = gate.evaluate_review([comment(evidence)], HEAD)
         self.assertFalse(result["pass"])
-        self.assertEqual(result["reason"], "findings")
+        self.assertEqual(result["reason"], "blocking_findings")
         self.assertTrue(result["hash_match"])
+
+    def test_p2_only_report_permits_merge_and_missing_blocking_field_blocks(self):
+        advisory = make_evidence(b"P2: follow-up item.\n", HEAD, MODEL, PROVIDER, True, False)
+        result = gate.evaluate_review([comment(advisory)], HEAD)
+        self.assertTrue(result["pass"])
+        self.assertEqual(result["reason"], "ok")
+        self.assertTrue(result["has_any_findings"])
+        self.assertFalse(result["has_blocking_findings"])
+        legacy = {"code_review": {
+            "status": "completed",
+            "has_any_findings": False,
+            "commit_sha": HEAD,
+            "model": MODEL,
+            "provider": PROVIDER,
+            "report": REPORT,
+            "report_sha256": report_digest(REPORT),
+        }}
+        self.assertFalse(gate.evaluate_review([comment(legacy)], HEAD)["pass"])
+        for findings, blocking, allowed in [(False, False, True), (True, False, True),
+                                            (True, True, False), (False, True, False)]:
+            with self.subTest(findings=findings, blocking=blocking):
+                if blocking and not findings:
+                    with self.assertRaises(EvidenceError):
+                        make_evidence(REPORT.encode("utf-8"), HEAD, MODEL, PROVIDER, findings, blocking)
+                    continue
+                evidence = make_evidence(
+                    REPORT.encode("utf-8"), HEAD, MODEL, PROVIDER, findings, blocking
+                )
+                self.assertEqual(
+                    gate.evaluate_review([comment(evidence)], HEAD)["pass"], allowed
+                )
 
     def test_newest_bad_evidence_blocks_older_clean_and_opt_out(self):
         mutations = []
@@ -249,7 +285,8 @@ class GeneratorCLITests(unittest.TestCase):
         self.output = self.root / "comment.md"
         self.report.write_bytes(REPORT.encode("utf-8"))
         self.args = ["--report", str(self.report), "--head", HEAD, "--model", MODEL,
-                     "--provider", PROVIDER, "--findings", "false"]
+                     "--provider", PROVIDER, "--findings", "false",
+                     "--blocking-findings", "false"]
 
     def run_cli(self, args):
         return gdd_process.run([sys.executable, str(SCRIPTS / "review-evidence.py"), *args],
@@ -266,13 +303,24 @@ class GeneratorCLITests(unittest.TestCase):
 
     def test_stdout_and_custom_marker_and_dirty_report(self):
         args = list(self.args)
-        args[-1] = "true"
+        args[args.index("--findings") + 1] = "true"
+        args[args.index("--blocking-findings") + 1] = "true"
         result = self.run_cli(args + ["--marker", "operator:v2"])
         self.assertEqual(result.returncode, 0, result.stderr)
         body = result.stdout.decode("utf-8")
         review = gate.evaluate_review([{"body": body}], HEAD, "operator:v2")
         self.assertFalse(review["pass"])
-        self.assertEqual(review["reason"], "findings")
+        self.assertEqual(review["reason"], "blocking_findings")
+
+    def test_p2_only_cli_report_permits_merge(self):
+        args = list(self.args)
+        args[args.index("--findings") + 1] = "true"
+        result = self.run_cli(args + ["--output", str(self.output)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = self.output.read_bytes().decode("utf-8")
+        review = gate.evaluate_review([{"body": body}], HEAD)
+        self.assertTrue(review["pass"])
+        self.assertEqual(review["reason"], "ok")
 
     def test_custom_tokens_cannot_collide_with_generated_preamble(self):
         for marker in ["review", "evidence", "Machine", "JSON", "-", "--", "v1"]:
@@ -293,7 +341,9 @@ class GeneratorCLITests(unittest.TestCase):
     def test_invalid_cli_values_refuse_and_do_not_write_output(self):
         for flag, values in {"--head": [HEAD[:7], "z" * 40, ""],
                              "--model": ["", " \t"], "--provider": ["", " \t"],
-                             "--findings": ["0", "False", ""], "--marker": ["", "two words"]}.items():
+                             "--findings": ["0", "False", ""],
+                             "--blocking-findings": ["0", "False", ""],
+                             "--marker": ["", "two words"]}.items():
             for value in values:
                 with self.subTest(flag=flag, value=value):
                     args = list(self.args)
@@ -946,7 +996,8 @@ class RealSubprocessBoundaryTests(unittest.TestCase):
         # review-evidence.py enforces the same --exclude-model check
         bad_e = gdd_process.run(
             [sys.executable, "-B", evidence_script, "--report", str(report), "--head", HEAD,
-             "--provider", PROVIDER, "--model", MODEL, "--findings", "false", "--exclude-model", MODEL],
+             "--provider", PROVIDER, "--model", MODEL, "--findings", "false",
+             "--blocking-findings", "false", "--exclude-model", MODEL],
             capture_output=True, text=True)
         self.assertEqual(bad_e.returncode, 2)
         self.assertIn("excluded author model", bad_e.stderr)

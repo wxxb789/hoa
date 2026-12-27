@@ -272,6 +272,7 @@ class LandQueueOuterloopFixesTests(unittest.TestCase):
                 "--goal", "g301",
                 "--report", str(self.report),
                 "--findings", "false",
+                "--blocking-findings", "false",
                 "--model", "m1",
                 "--provider", "p1",
                 "--gate", "pytest",
@@ -311,6 +312,7 @@ class LandQueueOuterloopFixesTests(unittest.TestCase):
             report=str(self.report),
             reviewed_head=HEAD_A,
             findings=False,
+            blocking_findings=False,
             model="m1",
             provider="p1",
             verified_head=HEAD_A,
@@ -568,6 +570,23 @@ class FrozenBindPreGateTests(unittest.TestCase):
             r_behind = freeze_gate.evaluate_freeze(self.repo, open_findings=0, no_fast_gates=True, fetch=False)
         self.assertFalse(r_behind["frozen"])
         self.assertFalse(r_behind["checks"]["up_to_date_with_base"]["pass"])
+
+    def test_frozen_counts_only_open_p0_p1_findings(self) -> None:
+        findings_json = self.tmp / "severity-findings.json"
+        findings_json.write_text(
+            json.dumps({
+                "findings": [
+                    {"id": "F1", "severity": "P1", "status": "open"},
+                    {"id": "F2", "severity": "P2", "status": "open"},
+                    {"id": "F3", "severity": "P3", "status": "open"},
+                    {"id": "F4", "severity": "P2", "status": "resolved"},
+                    {"id": "F5", "status": "open"},
+                ]
+            }),
+            encoding="utf-8",
+        )
+        count, source = freeze_gate.count_open_findings(findings_json, None)
+        self.assertEqual((count, source), (2, str(findings_json)))
 
 
 class ProbeMandatePilotTests(unittest.TestCase):
