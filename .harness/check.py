@@ -74,7 +74,6 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     ".harness/lib/worktree.py",
     ".harness/checks/check_secrets.py",
     ".harness/checks/check_skill_hygiene.py",
-    ".harness/tests/ci_parity_helpers.py",
     ".harness/tests/test_check_runner.py",
     ".harness/tests/test_check_skill_hygiene.py",
     ".harness/tests/test_ci_parity.py",
@@ -653,14 +652,14 @@ def execute_checks(
             setup_error = True
             status = "FAIL"
         elif _is_required(spec, ci=ctx.ci) and status != "PASS":
-            if status in ("SKIP", "BOUNDARY"):
-                detail = f"required check returned {status}: {detail}"
+            if status == "SKIP":
+                detail = f"required check returned SKIP: {detail}"
             status = "FAIL"
         if status in ("PASS", "FAIL"):
             ran_count += 1
         if status == "FAIL":
             failed = True
-        elif status in ("SKIP", "BOUNDARY"):
+        elif status == "SKIP":
             partial.append(spec.id)
         executed.append(
             ExecutedCheck(spec, status, detail, elapsed_ms, raw.lines, raw.setup_error)
@@ -694,7 +693,7 @@ def _render_human(
             out.append(f"  {item.ms / 1000.0:6.2f}s  {item.spec.id}")
     passed_n = sum(1 for item in executed if item.status == "PASS")
     failed_n = sum(1 for item in executed if item.status == "FAIL")
-    skipped_n = sum(1 for item in executed if item.status in ("SKIP", "BOUNDARY"))
+    skipped_n = sum(1 for item in executed if item.status == "SKIP")
     out.append(f"{passed_n} passed, {failed_n} failed, {skipped_n} skipped")
     if passed_n + failed_n == 0:
         out.append("GATE: FAIL (no checks executed)")

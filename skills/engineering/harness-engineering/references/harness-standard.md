@@ -86,20 +86,19 @@ entrypoint:
 - Never spawn a shell (`shell=True`, `sh -c`) or re-implement subprocess plumbing inside checks; share
   plumbing in `lib/`.
 - Walk files via one shared working-tree walker (tracked + untracked-non-ignored, existing only).
-- Missing external tools return `SKIP`/`BOUNDARY` with an explicit reason — never silent `PASS` or
+- Missing external tools return `SKIP` with an explicit reason — never silent `PASS` or
   an uncaught traceback.
 
-## 5. Verdict Contract (4 Statuses)
+## 5. Verdict Contract (3 Statuses)
 
 | Status | Meaning | Counts as pass? |
 |---|---|---|
 | `PASS` | Ran, invariant holds | Yes |
 | `FAIL` | Ran, invariant violated | No |
 | `SKIP` | Could not run here (missing tool, wrong OS) | Only if optional |
-| `BOUNDARY` | Disclosed platform limit | Only if optional |
 
 - **All checks are required by default**: any non-`PASS` on a required check rewrites to `FAIL`.
-- **No silent partial or empty pass**: optional `SKIP`/`BOUNDARY` emits `GATE: PASS (partial: <ids>)`,
+- **No silent partial or empty pass**: optional `SKIP` emits `GATE: PASS (partial: <ids>)`,
   never bare `GATE: PASS`. Zero executed checks fails closed (exit `1` or `2`).
 
 ## 6. Output, Exit Codes & `--json` Schema

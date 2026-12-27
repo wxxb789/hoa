@@ -28,7 +28,7 @@ if _SRC not in sys.path:
 
 from hoa_cli.harness.git_evidence import list_tracked_files, list_working_tree_files  # noqa: E402
 
-Status = Literal["PASS", "FAIL", "SKIP", "BOUNDARY"]
+Status = Literal["PASS", "FAIL", "SKIP"]
 
 
 @dataclass(frozen=True)
