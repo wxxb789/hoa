@@ -8,9 +8,8 @@ from hoa_cli.decisions.client import DEFAULT_429_RETRIES
 from hoa_cli.decisions.judge import EndpointCliSpec, HttpDecisionJudge
 
 from .._cli_dispatch import FailureDetail, GroupPolicy
-from ..io import emit_json
+from ..io import emit_json, read_strict_json, read_strict_jsonl
 from .hillclimb import evaluate_dataset, run_step, sample_unlabeled, stratified_split
-from .hillclimb_data import read_strict_json, read_strict_jsonl
 
 
 HILLCLIMB_ENDPOINT = EndpointCliSpec(

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from ..io import atomic_write_text, iter_jsonl
+from ..io import atomic_write_text, iter_jsonl, reject_output_aliases
 from .redact import RegexPatterns, redact_text
 
 ALLOWED_JOIN_KEYS: frozenset[str] = frozenset(
@@ -407,36 +407,6 @@ def _serialize_jsonl(rows: Iterable[Mapping[str, object]], *, label: str) -> str
         raise ValueError(f"failed to serialize {label}: {exc}") from exc
 
 
-def _check_output_aliases(
-    spans_path: Path,
-    outcomes_path: Path,
-    out_path: Path,
-    skeletons_path: Path | None,
-    skeletons_out_path: Path | None,
-) -> None:
-    """Reject unsafe output path collisions while allowing intentional in-place spans/skeletons update."""
-    res_spans = spans_path.resolve()
-    res_outcomes = outcomes_path.resolve()
-    res_out = out_path.resolve()
-    if res_out == res_outcomes:
-        raise ValueError("--out must not point to the same file as --outcomes")
-    if skeletons_path is not None and skeletons_out_path is not None:
-        res_skel = skeletons_path.resolve()
-        res_skel_out = skeletons_out_path.resolve()
-        if res_skel_out == res_outcomes:
-            raise ValueError(
-                "--skeletons-out must not point to the same file as --outcomes"
-            )
-        if res_skel_out == res_out:
-            raise ValueError(
-                "--out and --skeletons-out must not point to the same file"
-            )
-        if res_out == res_skel:
-            raise ValueError("--out must not overwrite --skeletons")
-        if res_skel_out == res_spans:
-            raise ValueError("--skeletons-out must not overwrite --spans")
-
-
 def enrich_history(
     spans_path: Path,
     outcomes_path: Path,
@@ -449,8 +419,15 @@ def enrich_history(
     """Enrich extracted spans (and optional skeletons) with external outcomes."""
     if (skeletons_path is None) != (skeletons_out_path is None):
         raise ValueError("--skeletons and --skeletons-out must be provided together")
-    _check_output_aliases(
-        spans_path, outcomes_path, out_path, skeletons_path, skeletons_out_path
+    # Rewriting the spans or skeletons file in place is allowed; any other overlap is not.
+    reject_output_aliases(
+        (("--out", out_path), ("--skeletons-out", skeletons_out_path)),
+        (
+            ("--spans", spans_path),
+            ("--outcomes", outcomes_path),
+            ("--skeletons", skeletons_path),
+        ),
+        in_place=(("--spans", "--out"), ("--skeletons", "--skeletons-out")),
     )
     try:
         extra_redact = tuple(re.compile(pattern) for pattern in redact_regexes)

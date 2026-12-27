@@ -11,6 +11,7 @@ from ..io import (
     iter_jsonl,
     read_json,
     read_jsonl,
+    reject_output_aliases,
     write_json,
     write_jsonl,
 )
@@ -345,23 +346,16 @@ def _contrast(args: argparse.Namespace) -> int:
     return 0
 
 
-def _protect_inputs(output: Path, *inputs: Path | None) -> None:
-    target = output.resolve()
-    for path in inputs:
-        if path is None:
-            continue
-        try:
-            aliases_input = path.resolve() == target or path.samefile(target)
-        except FileNotFoundError:
-            continue
-        if aliases_input:
-            raise ValueError(f"--output must not overwrite an input: {output}")
-
-
 def _digest(args: argparse.Namespace) -> int:
     from .bridge import digest_signals
 
-    _protect_inputs(args.output, args.scored, args.spans, args.outcomes, args.decisions)
+    reject_output_aliases(
+        [("--output", args.output)],
+        (
+            ("an input", path)
+            for path in (args.scored, args.spans, args.outcomes, args.decisions)
+        ),
+    )
     decisions = iter_jsonl(args.decisions) if args.decisions else ()
     spans = iter_jsonl(args.spans) if args.spans else None
     signals = list(
@@ -386,7 +380,10 @@ def _digest(args: argparse.Namespace) -> int:
 def _bridge_retro(args: argparse.Namespace) -> int:
     from .bridge import retrieval_bundle, write_retrieval_bundle
 
-    _protect_inputs(args.output, args.spans, args.scored, args.signals)
+    reject_output_aliases(
+        [("--output", args.output)],
+        (("an input", path) for path in (args.spans, args.scored, args.signals)),
+    )
     bundle = retrieval_bundle(
         args.output.parent.resolve(),
         spans=args.spans,

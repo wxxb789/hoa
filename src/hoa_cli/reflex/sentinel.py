@@ -29,12 +29,12 @@ from __future__ import annotations
 
 import codecs
 import json
-import math
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..history.gdd_artifacts import GDDColumnCountError, parse_gdd_row
+from ..io import loads_strict_json
 
 
 _AGENT_STAGES = {"implement", "simplify", "apply", "review", "fix"}
@@ -116,32 +116,9 @@ def _read(path: Path, label: str) -> str:
 
 def _json(text: str, label: str):
     try:
-        return json.loads(
-            text,
-            parse_constant=_nonfinite,
-            parse_float=_json_float,
-            object_pairs_hook=_json_object,
-        )
+        return loads_strict_json(text)
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"{label}: {exc}") from exc
-
-
-def _json_object(pairs: list[tuple[str, object]]) -> dict:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate JSON object member")
-    return result
-
-
-def _nonfinite(value: str):
-    raise ValueError(f"nonfinite JSON number {value!r}")
-
-
-def _json_float(value: str) -> float:
-    number = float(value)
-    if not math.isfinite(number):
-        _nonfinite(value)
-    return number
 
 
 def _repo_path(path: str, label: str, *, directory: bool = False) -> str:

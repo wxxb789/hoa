@@ -17,6 +17,7 @@ from ..io import (
     atomic_write_bytes,
     canonical_json_bytes,
     loads_strict_json,
+    reject_output_aliases,
     sha256_canonical_json,
 )
 from .judge import is_marked_local
@@ -382,12 +383,6 @@ def _prior_ids(path: Path | None, scope: str) -> set[str]:
     return ids
 
 
-def _aliases(left: Path, right: Path) -> bool:
-    return left.resolve() == right.resolve() or (
-        left.exists() and right.exists() and left.samefile(right)
-    )
-
-
 def _located(rows: list[dict], path: Path, first_line: int) -> list[dict]:
     return [
         {**row, "locator": {"file": path.name, "line": number}}
@@ -460,20 +455,16 @@ def export_outcomes(
         raise ValueError(
             "supply at least one outcome source: --ledger, --review, or --decisions"
         )
-    for target in (output, snapshot):
-        if target is not None and any(_aliases(target, path) for _, path in sources):
-            raise ValueError(
-                "outcome output and snapshot must not alias an input source"
-            )
-    if snapshot is not None and _aliases(output, snapshot):
-        raise ValueError("outcome output and snapshot must be distinct files")
-    if since is not None:
-        if _aliases(output, since) or (
-            snapshot is not None and _aliases(snapshot, since)
-        ):
-            raise ValueError("outcome destination must not alias the prior snapshot")
-        if snapshot is None:
-            raise ValueError("since requires a snapshot destination")
+    reject_output_aliases(
+        (("--output", output), ("--snapshot", snapshot)),
+        (
+            *((f"the {kind} source", path) for kind, path in sources),
+            ("the prior snapshot", since),
+        ),
+        message="outcome {output} must not alias {other}: {path}",
+    )
+    if since is not None and snapshot is None:
+        raise ValueError("since requires a snapshot destination")
     prior = _prior_ids(since, scope)
     evidence: dict[str, dict] = {}
     for kind, path in sources:

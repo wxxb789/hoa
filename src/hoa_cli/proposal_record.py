@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from .io import loads_quoted_strict_json
 from .markdown import normalize_newlines, structure
 from .skill_rules import (
     PROTECTED_HEADING_RE,
@@ -380,18 +381,6 @@ def build_proposal_record(
     return validate_proposal_record(fields, source=source)
 
 
-def _decode_json(text: str, source: str) -> object:
-    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise PersonalError(f"{source}: duplicate JSON key {key!r}")
-            result[key] = value
-        return result
-
-    return json.loads(text, object_pairs_hook=unique_object)
-
-
 def record_digest(record: dict[str, Any]) -> str:
     return sha256(
         json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -409,12 +398,14 @@ def load_proposal(path: Path, *, proposal_id: str | None = None) -> dict[str, An
         raise PersonalError(f"{target}: unreadable proposal JSON ({error})") from error
 
     try:
-        record = _decode_json(raw, str(target))
+        record = loads_quoted_strict_json(raw)
     except json.JSONDecodeError as error:
         if error.msg != "Extra data":
             raise PersonalError(
                 f"{target}: unreadable proposal JSON ({error})"
             ) from error
+    except ValueError as error:
+        raise PersonalError(f"{target}: {error}") from error
     else:
         validated = validate_proposal_record(record, source=str(target))
         if proposal_id is not None and validated["proposal_id"] != proposal_id:
@@ -428,11 +419,13 @@ def load_proposal(path: Path, *, proposal_id: str | None = None) -> dict[str, An
             continue
         source = f"{target}:{number}"
         try:
-            record = _decode_json(line, source)
+            record = loads_quoted_strict_json(line)
         except json.JSONDecodeError as error:
             raise PersonalError(
                 f"{source}: unreadable proposal JSONL ({error})"
             ) from error
+        except ValueError as error:
+            raise PersonalError(f"{source}: {error}") from error
         validated = validate_proposal_record(record, source=source)
         record_id = validated["proposal_id"]
         _remember_proposal_id(record_id, ids, source)
