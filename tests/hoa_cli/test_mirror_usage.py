@@ -2611,6 +2611,21 @@ def test_cursor_usage_is_retired_from_mirror_analyze(tmp_path: Path) -> None:
     ]
     assert str(cursor_dir) in unsupported[0]["reason"]
 
+    # A supported root enclosing `cursor/` must not parse the unanalyzed directory's files.
+    omp_shaped = {
+        "type": "message",
+        "message": {"role": "assistant", "usage": {"input": 7, "output": 3}},
+    }
+    _write_jsonl(cursor_dir / "assistant.jsonl", [omp_shaped])
+    report = _analyze(tmp_path, "--logs-root", str(root), "--omp-root", str(root))
+    assert [
+        (entry["source"], entry["files"])
+        for entry in report["sources"]
+        if entry["source"] == "omp"
+    ] == [("omp", 0)]
+    assert [task["task_id"] for task in report["tasks"]] == ["task-agy"]
+    assert report["summary"]["tokens"]["total_tokens"] == 30
+
     # A cohort holding only `cursor/` reports the unsupported source, not "no input logs".
     only_cursor = tmp_path / "only-cursor"
     _write_jsonl(only_cursor / "cursor" / "usage.jsonl", [{"type": "usage"}])

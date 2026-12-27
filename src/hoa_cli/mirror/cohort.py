@@ -118,6 +118,8 @@ def claim_usage_files(
         "claude": inputs.claude_roots,
         "codex": inputs.codex_roots,
         "gdd-runs": inputs.gdd_runs,
+        # An unsupported root claims its files, so an enclosing supported root never parses them.
+        "unsupported": inputs.unsupported_roots,
     }
     files: dict[str, dict[Path, list[tuple[Path, Path]]]] = {
         source: {path.expanduser().resolve(): [] for path in roots}
@@ -137,6 +139,7 @@ def claim_usage_files(
             merged.add((source, base))
     for source, base in merged:
         files[source][base].sort()
+    del files["unsupported"]
     return files
 
 
