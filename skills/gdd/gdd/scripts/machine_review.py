@@ -115,9 +115,7 @@ def review_facts(evidence, head_sha):
         reasons.append("status")
     if not isinstance(findings, bool):
         reasons.append("findings")
-    if not isinstance(blocking, bool):
-        reasons.append("blocking_findings")
-    elif blocking:
+    if not isinstance(blocking, bool) or blocking:
         reasons.append("blocking_findings")
     if findings is False and blocking is True:
         reasons.append("findings")
@@ -159,8 +157,6 @@ def make_evidence(report_bytes, head_sha, model, provider, findings, blocking_fi
         raise EvidenceError("findings must be an explicit boolean")
     if type(blocking_findings) is not bool:
         raise EvidenceError("blocking_findings must be an explicit boolean")
-    if blocking_findings and not findings:
-        raise EvidenceError("blocking_findings=true requires has_any_findings=true")
     evidence = {"code_review": {
         "status": "completed",
         "has_any_findings": findings,

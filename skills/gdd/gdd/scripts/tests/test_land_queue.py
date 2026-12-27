@@ -90,7 +90,6 @@ class LandQueueLogicTests(unittest.TestCase):
         with self.assertRaisesRegex(lq.QueueError, "blocking verdict"):
             lq.validate_entry_preconditions(base)
 
-        base.blocking_findings = False
         base.blocking_findings = True
         with self.assertRaisesRegex(lq.QueueError, "requires findings=true"):
             lq.validate_entry_preconditions(base)

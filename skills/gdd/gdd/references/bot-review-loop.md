@@ -130,14 +130,17 @@ structured output and requires them to be green.
 
 For each report finding, reproduce it on the current tree and retain a disposition table:
 finding id/severity, file/line, probe and measured result, fixed/dismissed/deferred, reason, fixing
-SHA or owner-approved follow-up. Post the table from a file and read back that exact comment too.
+SHA, or PR-comment/follow-up-issue link for a P2 disposition. Post the table from a file and read
+back that exact comment too.
 For P0/P1 findings, fix and re-review the new head or record an evidence-backed dismissal, then
 obtain a fresh complete review that confirms zero unresolved P0/P1 findings. P2 findings may
 instead be recorded as a PR comment or follow-up issue and their thread resolved with that
 disposition. Do not flip `has_any_findings` or `has_blocking_findings` on a dirty report.
 
-Cap the re-review loop at **5 rounds**. If unresolved P0/P1 findings remain after the fifth
-re-review, stop and ask the owner rather than starting a sixth round or relaxing the gate.
+Cap the re-review loop at **5 re-reviews after the initial review** (6 review runs total). If
+unresolved P0/P1 findings remain after the fifth re-review, stop and ask the owner rather than
+starting another round or relaxing the gate. This is the PR merge-review loop, separate from
+GDD's Phase-4 authoring `review→fix` stage cap.
 
 Inline findings, if the selected adapter creates them, are a separate surface. Read all pages:
 
@@ -148,8 +151,9 @@ gh api --paginate "repos/$GH_REPO/pulls/$PR/comments?per_page=100"
 `commit_id` can reflect GitHub re-anchoring rather than the round that raised a finding. Compare
 creation timestamps against the review request and reproduce on the current tree. A push does not
 answer or resolve a thread, and `isOutdated` does not mean resolved. Reply with the fixing SHA and
-measured result (or evidence-backed dismissal); resolve only after the disposition is justified and
-the fixing commit's CI is green. A passing report (0 unresolved P0/P1) does not close old threads automatically.
+measured result, an evidence-backed dismissal, or the P2 PR-comment/follow-up link; resolve only
+after the disposition is justified and, for a fixing commit, its CI is green. A passing report
+(0 unresolved P0/P1) does not close old threads automatically.
 
 List thread ids through GraphQL `reviewThreads(first:100,after:$cursor)` with
 `pageInfo{hasNextPage endCursor}` and `nodes{id isResolved isOutdated path}`. Continue until

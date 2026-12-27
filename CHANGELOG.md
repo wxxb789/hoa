@@ -12,7 +12,8 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   The re-review loop caps at 5 rounds before asking the owner. `review-evidence.py` and
   `land-queue.py` require an explicit `--blocking-findings true|false` verdict alongside
   `--findings`, `pr-merge-check.py` checks `has_blocking_findings: false`, and the FROZEN gate counts
-  only open P0/P1 findings; `gdd` revision 75 -> 76.
+  only open P0/P1 findings; queued land-queue entries created before this change lack
+  `blocking_findings` and must be re-enqueued; `gdd` revision 75 -> 76.
 
 ## 2026-12-21
 

@@ -6,7 +6,7 @@
    Before running expensive acceptance or Bind suites, verify mechanical **`FROZEN`** eligibility
    with `gdd.py freeze --repo <path> --goal <id> --findings-file <json> [--fast-gate <cmd> | --no-fast-gates] [--write-receipt] --json`
    (requires explicit findings evidence with 0 open P0/P1 findings; open P2/P3 findings are
-   non-blocking and an entry without a severity counts as blocking, clean worktree before and after fast
+   non-blocking and an entry without a severity counts as blocking; clean worktree before and after fast
    gates with no active writer lock, non-empty fast gates passing unless `--no-fast-gates` is
    explicitly recorded, and HEAD up to date with `origin/<base>`). Persist receipts out-of-branch via `--write-receipt`
    (default `${XDG_STATE_HOME:-~/.local/state}/hoa/gdd/receipts/`) rather than committing mutable
