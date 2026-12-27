@@ -21,7 +21,6 @@ from .usage_hosts import (
     parse_agy_root,
     parse_claude_root,
     parse_claude_roots,
-    parse_cursor_root,
     parse_omp_root,
 )
 
@@ -37,7 +36,6 @@ __all__ = [
     "parse_claude_root",
     "parse_claude_roots",
     "parse_codex_roots",
-    "parse_cursor_root",
     "parse_omp_root",
     "read_gdd_ledger",
     "read_gdd_run_states",

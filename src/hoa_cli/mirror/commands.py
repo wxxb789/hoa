@@ -92,7 +92,6 @@ def _build_analyze_inputs(args: argparse.Namespace) -> tuple[CohortInputs, list[
         ("pi_roots", args.pi_root),
         ("claude_roots", args.claude_root),
         ("codex_roots", args.codex_root),
-        ("cursor_roots", args.cursor_root),
         ("agy_roots", args.agy_root),
         ("gdd_ledgers", args.gdd_ledger),
         ("gdd_runs", args.gdd_runs),
@@ -129,8 +128,8 @@ def _build_analyze_inputs(args: argparse.Namespace) -> tuple[CohortInputs, list[
             inputs.pi_roots,
             inputs.claude_roots,
             inputs.codex_roots,
-            inputs.cursor_roots,
             inputs.agy_roots,
+            inputs.unsupported_roots,
             inputs.gdd_ledgers,
             inputs.gdd_runs,
             inputs.outcomes_paths,
@@ -201,7 +200,6 @@ def _input_files(cohorts: tuple[CohortInputs, ...], rates_path: Path) -> Iterato
             *cohort.pi_roots,
             *cohort.claude_roots,
             *cohort.codex_roots,
-            *cohort.cursor_roots,
             *cohort.agy_roots,
             *cohort.gdd_runs,
         ):
@@ -480,7 +478,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     analyze.add_argument(
         "--logs-root",
         type=Path,
-        help="cohort directory with omp/pi/claude/codex/cursor/agy/ledger/gdd-runs/outcomes",
+        help="cohort directory with omp/pi/claude/codex/agy/ledger/gdd-runs/outcomes",
     )
     analyze.add_argument(
         "--omp-root", type=Path, action="append", help="OMP sessions root (repeatable)"
@@ -499,12 +497,6 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         type=Path,
         action="append",
         help="Codex rollout/SQLite root (repeatable)",
-    )
-    analyze.add_argument(
-        "--cursor-root",
-        type=Path,
-        action="append",
-        help="Cursor usage root (repeatable)",
     )
     analyze.add_argument(
         "--agy-root",

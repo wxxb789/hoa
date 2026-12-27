@@ -68,8 +68,8 @@ rather than a calendar-driven two-rhythm cadence:
 
 ### 2.3 Passive, Honest Cost–Quality Measurement
 - **Local read-only analysis** of existing structured usage logs (OMP, Pi, Claude Code, Codex,
-  Cursor, Agy), GDD stage ledgers, and verified outcome records. No mandatory hooks, model calls,
-  or prompt injection.
+  Agy), GDD stage ledgers, and verified outcome records. No mandatory hooks, model calls, or prompt
+  injection.
 - **Complete attribution without double-counting**: attribute full task cost across parent, worker,
   stages, retries, review, and rework. Explicitly deduplicate cumulative snapshots (e.g. Codex
   `token_count` cumulative totals vs per-turn deltas), never double-count cache read/write or

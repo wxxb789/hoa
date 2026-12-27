@@ -15,6 +15,11 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   only open P0/P1 findings; queued land-queue entries created before this change lack
   `blocking_findings` and must be re-enqueued; `gdd` revision 75 -> 76.
 
+- `hoa mirror analyze` / `hoa mirror compare`: retire the unsourced Cursor usage source (Goal 0020).
+  `--cursor-root` is now an unknown argument and a cohort `cursor/` directory is no longer parsed;
+  the report names it in an `unsupported_source` warning instead. Support can return once Cursor
+  has a sourced on-disk usage format.
+
 ## 2026-12-21
 
 - `hoa mirror analyze` / `hoa mirror compare`: add a passive, local read-only cost–quality Mirror
