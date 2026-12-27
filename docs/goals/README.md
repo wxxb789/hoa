@@ -20,3 +20,10 @@ completion evidence in Git history, `evals/results/`, or `docs/evidence/`.
 | [0012 — verification-first rolling-wave `define-goal` & 1-day cycle guards](archive/0012-verification-first-define-goal.md) | archived 2026-12-22 | PR #279 (`c30b437`) |
 | [0013 — mode-driven GDD (`Explore`/`Design`/`Deliver`/`Learn`), signal interrupts & neighbor ownership](archive/0013-mode-driven-gdd-and-ownership.md) | archived 2026-12-22 | PR #280 (`fd00590`) |
 | [0014 — fresh-context behavioral trials, prototype iteration & isolated install smoke](archive/0014-behavioral-trials-and-install-smoke.md) | archived 2026-12-22 | [`evals/results/2026-12-22-core-design-gdd-modes.md`](../../evals/results/2026-12-22-core-design-gdd-modes.md) |
+| [0015 — Session Event seam and the Antigravity decoder](0015-session-event-seam-and-agy-decoder.md) | ready | — |
+| [0016 — Claude Code decoder and Subagent Sessions](0016-claude-decoder-and-subagents.md) | provisional | — |
+| [0017 — Python 3.14 baseline](0017-python-3-14-baseline.md) | ready | — |
+| [0018 — Codex decoders: rollout (plain and zstd), thread store, exec stream fallback](0018-codex-decoders.md) | provisional | — |
+| [0019 — OMP and Pi decoders](0019-omp-pi-decoders.md) | provisional | — |
+| [0020 — Retire Cursor support](0020-retire-cursor-support.md) | ready | — |
+| [0021 — Unified Session identity and schema-only error detection](0021-unified-session-identity.md) | provisional | — |
