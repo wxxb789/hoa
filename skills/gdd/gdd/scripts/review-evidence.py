@@ -7,7 +7,7 @@
 
 Usage:
   uv run review-evidence.py --report REPORT --head FULL_SHA --model MODEL_ID \
-      --provider PROVIDER_ID --findings false --output COMMENT
+      --provider PROVIDER_ID --findings false --blocking-findings false --output COMMENT
 
 All provenance/findings inputs are explicit flags, with no environment or model
 fallbacks. --marker defaults to machine-review-state:v1; --output defaults to
@@ -32,7 +32,9 @@ def main(argv=None):
     parser.add_argument("--model", required=True, help="operator-selected model identifier (no default)")
     parser.add_argument("--provider", required=True, help="configured provider identifier (no default)")
     parser.add_argument("--findings", choices=("true", "false"), required=True,
-                        help="explicit report verdict; true records evidence but blocks merge")
+                        help="explicit report verdict; true records any finding for provenance")
+    parser.add_argument("--blocking-findings", choices=("true", "false"), required=True,
+                        help="explicit verdict for unresolved P0/P1 findings; true blocks merge")
     parser.add_argument("--marker", default=DEFAULT_MARKER, help="marker token (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="comment file (default: UTF-8 stdout)")
     parser.add_argument("--session-dir", type=Path, default=None,
@@ -64,7 +66,8 @@ def main(argv=None):
         if observed in excluded:
             raise EvidenceError(f"reviewer model {observed!r} matches excluded author model")
         evidence = make_evidence(args.report.read_bytes(), args.head, args.model,
-                                 args.provider, args.findings == "true")
+                                 args.provider, args.findings == "true",
+                                 args.blocking_findings == "true")
         comment = evidence_comment(evidence, args.marker).encode("utf-8")
         if args.output is None:
             sys.stdout.buffer.write(comment)

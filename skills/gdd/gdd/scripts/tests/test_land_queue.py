@@ -61,6 +61,7 @@ class LandQueueLogicTests(unittest.TestCase):
             report=str(self.tmp / "missing.md"),
             reviewed_head=HEAD_A,
             findings=False,
+            blocking_findings=False,
             model="m1",
             provider="p1",
         )
@@ -85,10 +86,20 @@ class LandQueueLogicTests(unittest.TestCase):
             lq.validate_entry_preconditions(base)
 
         base.findings = False
+        base.blocking_findings = None
+        with self.assertRaisesRegex(lq.QueueError, "blocking verdict"):
+            lq.validate_entry_preconditions(base)
+
+        base.blocking_findings = True
+        with self.assertRaisesRegex(lq.QueueError, "requires findings=true"):
+            lq.validate_entry_preconditions(base)
+
+        base.findings = True
         base.reviewed_head = "short"
         with self.assertRaisesRegex(lq.QueueError, "reviewed_head"):
             lq.validate_entry_preconditions(base)
 
+        base.blocking_findings = False
         base.reviewed_head = HEAD_A
         lq.validate_entry_preconditions(base)
 
@@ -212,6 +223,7 @@ class LandQueueLogicTests(unittest.TestCase):
             report=str(self.report),
             reviewed_head=HEAD_A,
             findings=False,
+            blocking_findings=False,
             model="m1",
             provider="p1",
             verified_head=HEAD_B,
@@ -233,6 +245,7 @@ class LandQueueLogicTests(unittest.TestCase):
             report=str(self.report),
             reviewed_head=HEAD_A,
             findings=True,
+            blocking_findings=True,
             model="m1",
             provider="p1",
             gates=["python -c pass"],
@@ -246,6 +259,8 @@ class LandQueueLogicTests(unittest.TestCase):
             if any("review-evidence.py" in str(a) for a in argv):
                 self.assertIn("--findings", argv)
                 self.assertEqual(argv[argv.index("--findings") + 1], "true")
+                self.assertIn("--blocking-findings", argv)
+                self.assertEqual(argv[argv.index("--blocking-findings") + 1], "true")
                 return 0, "", ""
             if argv[:3] == ["gh", "pr", "comment"]:
                 return 0, "", ""
@@ -370,6 +385,7 @@ class LandQueueLogicTests(unittest.TestCase):
                 "--report", str(self.report),
                 "--reviewed-head", HEAD_A,
                 "--findings", "false",
+                "--blocking-findings", "false",
                 "--model", "m1",
                 "--provider", "p1",
                 "--gate", "python -c pass",
@@ -379,6 +395,7 @@ class LandQueueLogicTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0].pr, 42)
         self.assertEqual(entries[0].findings, False)
+        self.assertEqual(entries[0].blocking_findings, False)
         self.assertEqual(entries[0].reviewed_head, HEAD_A)
         # Duplicate active PR is refused.
         with mock.patch.object(lq, "validate_git_worktree", return_value=str(self.wt)):
@@ -391,6 +408,7 @@ class LandQueueLogicTests(unittest.TestCase):
                 "--report", str(self.report),
                 "--reviewed-head", HEAD_A,
                 "--findings", "false",
+                "--blocking-findings", "false",
                 "--model", "m1",
                 "--provider", "p1",
                 "--gate", "python -c pass",

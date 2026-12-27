@@ -7,7 +7,8 @@
 
 Verifies that a candidate branch is eligible for expensive acceptance/Bind execution
 before any acceptance runner starts:
-  1. 0 open findings (requires explicit --findings-file or --open-findings <n>; never defaults to 0).
+  1. 0 open P0/P1 findings (requires explicit --findings-file or --open-findings <n>; never defaults
+     to 0). Open P2/P3 findings are non-blocking; an entry without a severity counts as blocking.
   2. Clean working tree (verified both before AND after fast gates) with no active GDD writer lock.
   3. Non-empty fast gates passing (defaults to configured GDD_GATES; requires explicit --no-fast-gates to skip).
   4. HEAD up to date with base (remote/<base> is an ancestor of HEAD).
@@ -68,8 +69,12 @@ def default_receipt_dir() -> Path:
     return Path(os.path.abspath(os.path.expanduser(resolved)))
 
 
+CLOSED_FINDING_STATUSES = {"fixed", "resolved", "dismissed"}
+NONBLOCKING_FINDING_SEVERITIES = {"P2", "P3"}
+
+
 def count_open_findings(findings_file: str | Path | None, explicit_count: int | None) -> tuple[int, str]:
-    """Return (open_findings_count, source_detail). Fail closed on invalid files or missing evidence."""
+    """Return (open_blocking_findings_count, source_detail); fail closed on invalid or missing evidence."""
     if explicit_count is not None:
         if explicit_count < 0:
             raise FreezeError(f"--open-findings must be >= 0, got {explicit_count}")
@@ -93,10 +98,16 @@ def count_open_findings(findings_file: str | Path | None, explicit_count: int | 
         return data["open_findings"], str(path)
     findings = data.get("findings")
     if isinstance(findings, list):
-        open_items = [
-            f for f in findings
-            if not (isinstance(f, dict) and str(f.get("status") or "").lower() in {"fixed", "resolved", "dismissed"})
-        ]
+        open_items = []
+        for item in findings:
+            if not isinstance(item, dict):
+                open_items.append(item)
+                continue
+            if str(item.get("status") or "").lower() in CLOSED_FINDING_STATUSES:
+                continue
+            severity = str(item.get("severity") or "").strip().upper()
+            if severity not in NONBLOCKING_FINDING_SEVERITIES:
+                open_items.append(item)
         return len(open_items), str(path)
     raise FreezeError(f"findings JSON missing 'findings' list or integer 'open_findings': {findings_file}")
 
@@ -191,7 +202,7 @@ def evaluate_freeze(
     open_count, findings_src = count_open_findings(findings_file, open_findings)
     findings_ok = open_count == 0
     if not findings_ok:
-        reasons.append(f"open findings: {open_count} ({findings_src})")
+        reasons.append(f"open blocking findings: {open_count} ({findings_src})")
 
     # 2. Clean worktree + no active writer lock
     clean, dirty_paths = check_clean_worktree(repo_real)
@@ -341,7 +352,7 @@ def add_freeze_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--repo", required=True, help="git repository/worktree path")
     parser.add_argument("--goal", default="", help="goal identifier")
     parser.add_argument("--findings-file", default=None, help="JSON file with open_findings or findings[]")
-    parser.add_argument("--open-findings", type=int, default=None, help="explicit open findings count")
+    parser.add_argument("--open-findings", type=int, default=None, help="explicit open P0/P1 findings count")
     parser.add_argument(
         "--fast-gate",
         action="append",

@@ -96,6 +96,7 @@ def review_facts(evidence, head_sha):
         schema_errors = []
     status = review.get("status")
     findings = review.get("has_any_findings")
+    blocking = review.get("has_blocking_findings")
     commit_sha = review.get("commit_sha")
     model = review.get("model")
     provider = review.get("provider")
@@ -112,7 +113,11 @@ def review_facts(evidence, head_sha):
     reasons = list(schema_errors)
     if not isinstance(status, str) or status != "completed":
         reasons.append("status")
-    if findings is not False:
+    if not isinstance(findings, bool):
+        reasons.append("findings")
+    if not isinstance(blocking, bool) or blocking:
+        reasons.append("blocking_findings")
+    if findings is False and blocking is True:
         reasons.append("findings")
     if not head_match:
         reasons.append("sha")
@@ -128,6 +133,7 @@ def review_facts(evidence, head_sha):
         "pass": not reasons,
         "status": status,
         "has_any_findings": findings,
+        "has_blocking_findings": blocking,
         "commit_sha": commit_sha,
         "head_match": head_match,
         "model": model,
@@ -139,8 +145,8 @@ def review_facts(evidence, head_sha):
     }
 
 
-def make_evidence(report_bytes, head_sha, model, provider, findings):
-    """Create completed evidence without inferring the report's findings."""
+def make_evidence(report_bytes, head_sha, model, provider, findings, blocking_findings):
+    """Create completed evidence without inferring the report's findings or severity."""
     if not isinstance(report_bytes, bytes):
         raise EvidenceError("report must be bytes")
     try:
@@ -149,9 +155,12 @@ def make_evidence(report_bytes, head_sha, model, provider, findings):
         raise EvidenceError("report must be valid UTF-8") from exc
     if type(findings) is not bool:
         raise EvidenceError("findings must be an explicit boolean")
+    if type(blocking_findings) is not bool:
+        raise EvidenceError("blocking_findings must be an explicit boolean")
     evidence = {"code_review": {
         "status": "completed",
         "has_any_findings": findings,
+        "has_blocking_findings": blocking_findings,
         "commit_sha": head_sha,
         "model": model,
         "provider": provider,
@@ -159,8 +168,8 @@ def make_evidence(report_bytes, head_sha, model, provider, findings):
         "report_sha256": report_digest(report),
     }}
     facts = review_facts(evidence, head_sha)
-    # A completed report with findings is valid evidence, but never merge permission.
-    if facts["reason"] not in {"ok", "findings"}:
+    # A completed report with blocking findings is valid evidence, never merge permission.
+    if facts["reason"] not in {"ok", "blocking_findings"}:
         raise EvidenceError(f"invalid review evidence: {facts['reason']}")
     return evidence
 
