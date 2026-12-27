@@ -9,7 +9,7 @@ from typing import Any
 
 from ..proposal_record import validate_examples
 from . import HOSTS
-from .skill_tree import _SkillsTree
+from .skill_tree import SkillsTree
 from .skillfile import (
     MANIFEST_NAME,
     PersonalError,
@@ -62,7 +62,7 @@ def _is_hidden(frontmatter: dict[str, Any]) -> bool:
     return frontmatter.get(HIDDEN_KEY) is True
 
 
-def read_skill(skill_dir: Path, tree: _SkillsTree) -> SkillRecord:
+def read_skill(skill_dir: Path, tree: SkillsTree) -> SkillRecord:
     skill_md = skill_dir / "SKILL.md"
     raw = tree.read_text(skill_md)
     frontmatter, _, body = split_frontmatter(raw, skill_md)
@@ -145,7 +145,7 @@ def _check_host(host: str) -> None:
 
 
 def _host_skill_dirs(
-    tree: _SkillsTree, host: str, *, catalog: bool = False
+    tree: SkillsTree, host: str, *, catalog: bool = False
 ) -> list[Path]:
     if catalog:
         return tree.discover(max_depth=2, stop_at_skill=True)
@@ -161,7 +161,7 @@ def host_skill_dirs(
 ) -> list[Path]:
     """List discovered packages, regardless of their model visibility."""
     _check_host(host)
-    tree = _SkillsTree(root)
+    tree = SkillsTree(root)
     if catalog is None:
         catalog = tree.real_root == Path(__file__).resolve().parents[3] / "skills"
     return _host_skill_dirs(tree, host, catalog=catalog)
@@ -224,9 +224,9 @@ def visible_footprint(
     if host is not None:
         directories = host_skill_dirs(root, host, catalog=catalog)
     elif catalog:
-        directories = _SkillsTree(root).discover(max_depth=2, stop_at_skill=True)
+        directories = SkillsTree(root).discover(max_depth=2, stop_at_skill=True)
     else:
-        directories = _SkillsTree(root).discover()
+        directories = SkillsTree(root).discover()
     for directory in directories:
         try:
             frontmatter, _raw, _body = split_frontmatter(
@@ -292,7 +292,7 @@ def _visible(record: SkillRecord, host: str) -> bool:
 
 
 def _route_arm(
-    tree: _SkillsTree, prompts: list[str]
+    tree: SkillsTree, prompts: list[str]
 ) -> tuple[
     dict[str, list[str]], dict[str, list[dict[str, list[str]]]], dict[str, list[str]]
 ]:
@@ -342,7 +342,7 @@ def _route_arm(
 
 
 def paired_replay(
-    record: dict[str, Any], name: str, baseline: _SkillsTree, candidate: _SkillsTree
+    record: dict[str, Any], name: str, baseline: SkillsTree, candidate: SkillsTree
 ) -> dict[str, Any]:
     cases = [*record["positive_examples"], *record["hard_negatives"]]
     prompts = [case["prompt"] for case in cases]
@@ -401,7 +401,7 @@ def paired_replay(
 
 
 def routing_check_findings(
-    tree: _SkillsTree, record: SkillRecord, manifest: dict[str, Any]
+    tree: SkillsTree, record: SkillRecord, manifest: dict[str, Any]
 ) -> list[str]:
     """Enforce promoted replay cases during normal personal composition checks."""
     path = tree.payload(record.dir / MANIFEST_NAME)

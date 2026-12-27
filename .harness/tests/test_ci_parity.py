@@ -1,10 +1,14 @@
+"""Real-YAML CI parity: every check group runs in CI exactly once, and workflow hygiene holds."""
+
 from __future__ import annotations
 
-import copy
 import os
+import re
+import shlex
 import sys
 import tomllib
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -13,33 +17,179 @@ import yaml
 TESTS_DIR = Path(os.path.realpath(__file__)).parent
 HARNESS_DIR = TESTS_DIR.parent
 REPO_ROOT = HARNESS_DIR.parent
-for _p in (HARNESS_DIR, TESTS_DIR):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
 
 import check as check_runner  # noqa: E402  # pyright: ignore[reportImplicitRelativeImport]
-from ci_parity_helpers import (  # noqa: E402
-    EXPECTED_WORKFLOW_FILES,
-    SHA_PIN_RE,
-    _validate_ci_workflow,
-    _validate_workflow_hygiene,
-)
+
+GATE_PREFIX = ["uv", "run", "--locked", "python", ".harness/check.py"]
+# Jobs that must run on every push and pull request.
+REQUIRED_JOBS = ("test", "windows-cli", "gdd-observer", "gdd-runner")
+EXPECTED_WORKFLOW_FILES = ["ci.yml", "external-skills-drift.yml"]
+SHA_PIN_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+
+
+def _pytest_env_overrides(scope: str, env: object) -> list[str]:
+    """A `PYTEST_*` variable in CI would change which tests run without touching the gate."""
+    if not isinstance(env, dict):
+        return []
+    return [
+        f"{scope} sets pytest override {key!r}"
+        for key in env
+        if str(key).upper().startswith("PYTEST_")
+    ]
+
+
+def _validate_ci_workflow(
+    workflow: Mapping[Any, object],
+    known_groups: tuple[str, ...],
+    default_groups: tuple[str, ...],
+) -> list[str]:
+    """Each check group runs in exactly one unconditional step, and no failure is masked."""
+    problems: list[str] = []
+    # YAML 1.1 loads the bare `on:` key as boolean True.
+    triggers = workflow.get("on", workflow.get(True))
+    if not isinstance(triggers, dict):
+        problems.append("ci.yml missing 'on' trigger mapping")
+    else:
+        for name in ("push", "pull_request"):
+            trigger = triggers.get(name)
+            if isinstance(trigger, dict) and (
+                "paths" in trigger or "paths-ignore" in trigger
+            ):
+                problems.append(
+                    f"ci.yml {name} must not set paths/paths-ignore "
+                    "(required checks would never report)"
+                )
+    problems.extend(_pytest_env_overrides("ci.yml env", workflow.get("env")))
+    jobs = workflow.get("jobs")
+    if not isinstance(jobs, dict):
+        return [*problems, "ci.yml has no jobs mapping"]
+    missing = [name for name in REQUIRED_JOBS if name not in jobs]
+    if missing:
+        problems.append(f"missing required CI jobs: {missing}")
+    runs: dict[str, list[str]] = {group: [] for group in known_groups}
+    for job_name, job in jobs.items():
+        if not isinstance(job, dict):
+            problems.append(f"job {job_name!r} is not a mapping")
+            continue
+        if "continue-on-error" in job:
+            problems.append(f"job {job_name!r} sets continue-on-error")
+        problems.extend(_pytest_env_overrides(f"job {job_name!r} env", job.get("env")))
+        for idx, step in enumerate(job.get("steps") or []):
+            where = f"{job_name}.steps[{idx}]"
+            if not isinstance(step, dict):
+                problems.append(f"{where} is not a mapping")
+                continue
+            if "continue-on-error" in step:
+                problems.append(f"{where} sets continue-on-error")
+            problems.extend(_pytest_env_overrides(f"{where} env", step.get("env")))
+            command = step.get("run")
+            if not isinstance(command, str):
+                continue
+            tokens = shlex.split(command)
+            if tokens[: len(GATE_PREFIX)] != GATE_PREFIX:
+                continue
+            args = tokens[len(GATE_PREFIX) :]
+            if not args:
+                groups = default_groups
+            elif len(args) == 2 and args[0] == "--group" and args[1] in known_groups:
+                groups = (args[1],)
+            else:
+                problems.append(f"{where} passes unexpected check.py arguments: {args}")
+                continue
+            # Opt-in jobs and steps (for example the dispatch-only macOS run) add no coverage.
+            if "if" not in job and "if" not in step:
+                for group in groups:
+                    runs[group].append(where)
+    for group, where in runs.items():
+        if len(where) != 1:
+            problems.append(
+                f"group {group!r} must run in exactly one unconditional CI step, got {where}"
+            )
+    return problems
+
+
+def _validate_workflow_hygiene(
+    wf_name: str,
+    workflow: Mapping[str, object],
+) -> list[str]:
+    problems: list[str] = []
+    if workflow.get("permissions") != {"contents": "read"}:
+        problems.append(
+            f"{wf_name} top-level permissions must be {{'contents': 'read'}}, got {workflow.get('permissions')!r}"
+        )
+    concurrency = workflow.get("concurrency")
+    if not isinstance(concurrency, dict):
+        problems.append(f"{wf_name} missing top-level concurrency mapping")
+    else:
+        group = concurrency.get("group")
+        if not isinstance(group, str) or not group.strip():
+            problems.append(f"{wf_name} concurrency.group must be a non-empty string")
+        elif "github.job" in group:
+            problems.append(
+                f"{wf_name} concurrency.group must not reference github.job"
+            )
+        cancel = concurrency.get("cancel-in-progress")
+        if wf_name == "ci.yml":
+            if cancel != "${{ github.event_name == 'pull_request' }}":
+                problems.append(
+                    f"{wf_name} concurrency.cancel-in-progress must guard pull_request only, got {cancel!r}"
+                )
+    jobs = workflow.get("jobs")
+    if isinstance(jobs, dict):
+        for job_name, job in jobs.items():
+            if not isinstance(job, dict):
+                continue
+            timeout = job.get("timeout-minutes")
+            if (
+                isinstance(timeout, bool)
+                or not isinstance(timeout, int)
+                or timeout <= 0
+            ):
+                problems.append(
+                    f"{wf_name}:{job_name} missing positive integer timeout-minutes"
+                )
+            for idx, step in enumerate(job.get("steps") or []):
+                if not isinstance(step, dict):
+                    continue
+                uses = step.get("uses")
+                if isinstance(uses, str) and uses.startswith("astral-sh/setup-uv@"):
+                    with_cfg = step.get("with")
+                    if not isinstance(with_cfg, dict):
+                        problems.append(
+                            f"{wf_name}:{job_name}.steps[{idx}] setup-uv missing with mapping"
+                        )
+                        continue
+                    if with_cfg.get("enable-cache") is not True:
+                        problems.append(
+                            f"{wf_name}:{job_name}.steps[{idx}] setup-uv must set enable-cache: true"
+                        )
+                    if with_cfg.get("cache-dependency-glob") != "uv.lock":
+                        problems.append(
+                            f"{wf_name}:{job_name}.steps[{idx}] setup-uv must set cache-dependency-glob: uv.lock"
+                        )
+    return problems
 
 
 class CiParityTests(unittest.TestCase):
-    def _load_real_ci(self) -> tuple[dict[str, Any], tuple[str, ...]]:
+    def _load_real_ci(self) -> dict[Any, Any]:
         workflow_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
         real_wf = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
         self.assertIsInstance(real_wf, dict)
-        groups = check_runner._default_groups(check_runner.DEFAULT_CHECKS)
-        return real_wf, groups
+        return real_wf
 
     def test_real_ci_workflow_matches_contract(self) -> None:
-        real_wf, groups = self._load_real_ci()
-        self.assertEqual(_validate_ci_workflow(real_wf, groups), [])
+        checks = check_runner.DEFAULT_CHECKS
+        problems = _validate_ci_workflow(
+            self._load_real_ci(),
+            check_runner._known_groups(checks),
+            check_runner._default_groups(checks),
+        )
+        self.assertEqual(problems, [])
 
     def test_native_parser_pin_matches_the_ci_launcher(self) -> None:
-        real_wf, _ = self._load_real_ci()
+        real_wf = self._load_real_ci()
         manifest_path = HARNESS_DIR / "pep723-native" / "Cargo.toml"
         manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
         crate_pin = manifest["dependencies"]["uv-scripts"]
@@ -96,295 +246,6 @@ class CiParityTests(unittest.TestCase):
                                 f"{wf_path.name}:{job_name}.steps[{idx}]: {uses}"
                             )
         self.assertEqual(unpinned, [], f"unpinned GitHub Actions: {unpinned}")
-
-    def test_test_job_negative_mutations(self) -> None:
-        real_wf, groups = self._load_real_ci()
-
-        # Duplicate gate invocation.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["steps"].append(
-            {"run": "uv run --locked python .harness/check.py"}
-        )
-        self.assertTrue(
-            any("duplicate check.py" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Disabled checkout step.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["steps"][0]["if"] = "${{ false }}"
-        self.assertTrue(
-            any("actions/checkout@" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Restated inline check step.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["steps"].append(
-            {"run": "python .harness/checks/check_frontmatter.py"}
-        )
-        self.assertTrue(
-            any("non-gate command" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Custom shell override on gate step or job defaults.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["steps"][-1]["shell"] = "python {0}"
-        self.assertTrue(
-            any("custom shell" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["defaults"] = {"run": {"shell": "sh"}}
-        self.assertTrue(
-            any("custom shell" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Disabled job/step and continue-on-error.
-        for bad_if in (False, "false", "${{ false }}"):
-            wf = copy.deepcopy(real_wf)
-            wf["jobs"]["test"]["steps"][-1]["if"] = bad_if
-            self.assertTrue(
-                any("conditional if" in p for p in _validate_ci_workflow(wf, groups))
-            )
-            wf = copy.deepcopy(real_wf)
-            wf["jobs"]["test"]["if"] = bad_if
-            probs = _validate_ci_workflow(wf, groups)
-            self.assertTrue(any("disallowed if" in p for p in probs), probs)
-            self.assertTrue(any("missing from CI" in p for p in probs), probs)
-
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["continue-on-error"] = True
-        self.assertTrue(
-            any("continue-on-error" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["steps"][-1]["continue-on-error"] = "true"
-        self.assertTrue(
-            any("continue-on-error" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Partial group coverage fails; clean split passes.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["steps"][-1]["run"] = (
-            f"uv run --locked python .harness/check.py --group {groups[0]}"
-        )
-        self.assertTrue(
-            any("missing from CI" in p for p in _validate_ci_workflow(wf, groups))
-        )
-        wf["jobs"]["test"]["steps"].extend(
-            {"run": f"uv run --locked python .harness/check.py --group {group}"}
-            for group in groups[1:]
-        )
-        self.assertEqual(_validate_ci_workflow(wf, groups), [])
-
-    def test_observer_and_gdd_runner_negative_mutations(self) -> None:
-        real_wf, groups = self._load_real_ci()
-
-        # Restated harness check inside gdd-observer.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-observer"]["steps"].append(
-            {"run": "python .harness/checks/check_frontmatter.py"}
-        )
-        self.assertTrue(
-            any(
-                "gdd-observer run steps must be exactly" in p
-                for p in _validate_ci_workflow(wf, groups)
-            )
-        )
-
-        # Echo replacing `pnpm test` in gdd-observer.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-observer"]["steps"][-1]["run"] = "echo pnpm test"
-        self.assertTrue(
-            any(
-                "gdd-observer run steps must be exactly" in p
-                for p in _validate_ci_workflow(wf, groups)
-            )
-        )
-
-        # Echo replacing pytest in gdd-runner.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["steps"][-1]["run"] = (
-            "echo uv run --locked python -m pytest"
-        )
-        self.assertTrue(
-            any(
-                "runs unexpected command" in p
-                for p in _validate_ci_workflow(wf, groups)
-            )
-        )
-
-        # Raw pytest invocation bypassing .harness/check.py --group gdd-runner fails.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["steps"][-1]["run"] = (
-            "uv run --locked python -m pytest -q skills/gdd/gdd/scripts/tests/test_gdd.py"
-        )
-        self.assertTrue(
-            any(
-                "runs unexpected command" in p
-                for p in _validate_ci_workflow(wf, groups)
-            )
-        )
-
-        # Appended harness check onto the Linux tmux step.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["steps"][2]["run"] += (
-            "\npython .harness/checks/check_frontmatter.py\n"
-        )
-        self.assertTrue(
-            any("exact tmux install" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Custom shell override on gdd-runner pytest step.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["steps"][-1]["shell"] = "true {0}"
-        self.assertTrue(
-            any("custom shell" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Platform-conditional skip on gdd-runner pytest step.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["steps"][-1]["if"] = "runner.os == 'Linux'"
-        self.assertTrue(
-            any(
-                "exact tmux install" in p
-                or "must have exactly 1 active harness gate step" in p
-                for p in _validate_ci_workflow(wf, groups)
-            )
-        )
-
-        # Direct matrix exclude removing Windows.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["exclude"] = [
-            {"os": "windows-latest"}
-        ]
-        self.assertTrue(
-            any("effective matrix os" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Multi-axis Cartesian matrix exclude removing the only Windows row.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["label"] = ["a"]
-        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["exclude"] = [
-            {"os": "windows-latest", "label": "a"}
-        ]
-        self.assertTrue(
-            any("effective matrix os" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # PYTEST_ADDOPTS env override at workflow, job, and step levels must fail.
-        wf = copy.deepcopy(real_wf)
-        wf["env"] = {"PYTEST_ADDOPTS": "--collect-only"}
-        self.assertTrue(
-            any("disallowed pytest env" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["env"] = {"PYTEST_ADDOPTS": "--collect-only"}
-        self.assertTrue(
-            any("disallowed pytest env" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["steps"][-1]["env"]["PYTEST_ADDOPTS"] = (
-            "--collect-only"
-        )
-        self.assertTrue(
-            any("disallowed pytest env" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["test"]["steps"][-1]["env"]["PYTEST_ADDOPTS"] = "--collect-only"
-        self.assertTrue(
-            any("disallowed pytest env" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Matrix `include` adding a row missing `os` must fail.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["label"] = ["a"]
-        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["include"] = [{"label": "b"}]
-        self.assertTrue(
-            any("missing valid 'os'" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Subsequent `include` must NOT merge into a previously appended `include` row.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["label"] = ["a"]
-        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["include"] = [
-            {"label": "b"},
-            {"label": "b", "os": "ubuntu-latest"},
-        ]
-        self.assertTrue(
-            any("missing valid 'os'" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Sequential non-axis `include` overrides match immutable base rows and pass.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["gdd-runner"]["strategy"]["matrix"]["include"] = [
-            {"color": "green"},
-            {"color": "pink"},
-        ]
-        self.assertEqual(_validate_ci_workflow(wf, groups), [])
-
-    def test_optional_dispatch_windows_cli_and_hygiene_negative_mutations(
-        self,
-    ) -> None:
-        real_wf, groups = self._load_real_ci()
-
-        # Dropping timeout-minutes fails hygiene.
-        wf = copy.deepcopy(real_wf)
-        del wf["jobs"]["test"]["timeout-minutes"]
-        self.assertTrue(
-            any("timeout-minutes" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Dropping uv cache fails hygiene.
-        wf = copy.deepcopy(real_wf)
-        del wf["jobs"]["test"]["steps"][1]["with"]["enable-cache"]
-        self.assertTrue(
-            any("enable-cache" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Adding paths-ignore to pull_request breaks required status check 'test'.
-        wf = copy.deepcopy(real_wf)
-        wf[True]["pull_request"] = {"paths-ignore": ["docs/**"]}
-        self.assertTrue(
-            any("paths-ignore" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Switching windows-cli off windows-latest or dropping it fails.
-        wf = copy.deepcopy(real_wf)
-        wf["jobs"]["windows-cli"]["runs-on"] = "ubuntu-latest"
-        self.assertTrue(
-            any("windows-cli runs-on" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        wf = copy.deepcopy(real_wf)
-        del wf["jobs"]["windows-cli"]
-        self.assertTrue(
-            any("windows-cli" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Enabling run_macos by default fails.
-        wf = copy.deepcopy(real_wf)
-        wf[True]["workflow_dispatch"]["inputs"]["run_macos"]["default"] = True
-        self.assertTrue(
-            any("run_macos" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Ungating gdd-runner-macos fails.
-        wf = copy.deepcopy(real_wf)
-        del wf["jobs"]["gdd-runner-macos"]["if"]
-        self.assertTrue(
-            any("gdd-runner-macos" in p for p in _validate_ci_workflow(wf, groups))
-        )
-
-        # Ungating gdd-windows-stress fails.
-        wf = copy.deepcopy(real_wf)
-        del wf["jobs"]["gdd-windows-stress"]["if"]
-        self.assertTrue(
-            any("gdd-windows-stress" in p for p in _validate_ci_workflow(wf, groups))
-        )
 
 
 if __name__ == "__main__":

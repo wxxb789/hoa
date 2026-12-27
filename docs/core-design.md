@@ -260,5 +260,6 @@ records what the consolidation resolved and what it retained.
      `pytest-evals`. Run `--group cli-harness` where targeted.
   2. Each goal's own observable `Done when` evidence and **must-fail control** (proving the test
      or gate fails when the invariant is violated).
-  3. Independent exact-head code review (different model from author, zero unresolved findings,
-     exact 40-hex `commit_sha` marker) and green GitHub CI before squash merge.
+  3. Independent exact-head code review (different model from author, 0 unresolved P0/P1 findings;
+     P2 findings recorded and non-blocking; exact 40-hex `commit_sha` marker) and green GitHub CI
+     before squash merge.

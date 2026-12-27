@@ -74,13 +74,16 @@ def print_human(facts, reasons):
         marker = facts.get("marker") or DEFAULT_MARKER
         if review["found"]:
             findings = review["has_any_findings"]
+            blocking = review.get("has_blocking_findings")
             findings_text = "-" if findings is None else json.dumps(findings)
+            blocking_text = "-" if blocking is None else json.dumps(blocking)
             print(
-                "review: marker={} status={} findings={} sha={} head_match={} comment={} "
+                "review: marker={} status={} findings={} blocking={} sha={} head_match={} comment={} "
                 "model={} provider={} report_hash={} reason={}".format(
                     marker,
                     review["status"],
                     findings_text,
+                    blocking_text,
                     str(review["commit_sha"])[:7] if review["commit_sha"] else "-",
                     "yes" if review["head_match"] else "no",
                     review["comment_id"] if review["comment_id"] is not None else "-",
@@ -127,13 +130,16 @@ def run_selftest(gate):
     other = "5a6d4ea" + "0" * 33
     ref = "feat/x"
     marker_ok = make_evidence(
-        b"No findings.\n", head, "fixture-model", "fixture-provider", False
+        b"No findings.\n", head, "fixture-model", "fixture-provider", False, False
     )
     marker_findings = make_evidence(
-        b"One finding.\n", head, "fixture-model", "fixture-provider", True
+        b"P1: one blocking finding.\n", head, "fixture-model", "fixture-provider", True, True
+    )
+    marker_advisory = make_evidence(
+        b"P2: one non-blocking finding.\n", head, "fixture-model", "fixture-provider", True, False
     )
     marker_old = make_evidence(
-        b"No findings.\n", other, "fixture-model", "fixture-provider", False
+        b"No findings.\n", other, "fixture-model", "fixture-provider", False, False
     )
     custom_marker = "alt-review-state:v2"
     marker_cases = [
@@ -159,7 +165,15 @@ def run_selftest(gate):
             DEFAULT_MARKER,
             False,
             False,
-            "findings",
+            "blocking_findings",
+        ),
+        (
+            "marker-with-p2-only",
+            [{"id": 31, "body": DEFAULT_MARKER + "\n" + json.dumps(marker_advisory)}],
+            DEFAULT_MARKER,
+            False,
+            True,
+            "ok",
         ),
         (
             "marker-unparsable",

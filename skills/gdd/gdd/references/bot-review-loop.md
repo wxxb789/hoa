@@ -58,12 +58,15 @@ Do not assume a push triggers a hosted bot, or use an unpinned hosted verdict as
 
 ## Generate complete, hash-bound evidence
 
-Read the report. Set `REVIEW_FINDINGS` to `true` or `false` explicitly according to its verdict:
-`true` records a completed review with findings and **blocks merge**. A failed/incomplete run is not
-a completed review. The generator does not infer the verdict, invoke a model, or post anything.
+Read the report. Set `REVIEW_FINDINGS` (`true` when the report lists any finding, including P2/P3)
+and `REVIEW_BLOCKING_FINDINGS` (`true` only when unresolved P0/P1 findings remain) explicitly.
+`has_blocking_findings: true` **blocks merge**; P2/P3 findings alone do not block merge — fix them
+only when cheap and in scope, otherwise record them as a PR comment or a follow-up issue and
+resolve the thread with that disposition. A failed/incomplete run is not a completed review. The
+generator does not infer either flag, invoke a model, or post anything.
 
 ```text
-uv run "$GDD_SKILL/scripts/review-evidence.py" --report "$REVIEW_REPORT" --head "$REVIEW_HEAD" --model "$REVIEW_MODEL" --provider "$REVIEW_PROVIDER" --findings "$REVIEW_FINDINGS" --session-dir "$REVIEW_SESSION_DIR" --route pi --transport "$REVIEW_TRANSPORT" --api-id "$REVIEW_API" --output "$REVIEW_COMMENT"
+uv run "$GDD_SKILL/scripts/review-evidence.py" --report "$REVIEW_REPORT" --head "$REVIEW_HEAD" --model "$REVIEW_MODEL" --provider "$REVIEW_PROVIDER" --findings "$REVIEW_FINDINGS" --blocking-findings "$REVIEW_BLOCKING_FINDINGS" --session-dir "$REVIEW_SESSION_DIR" --route pi --transport "$REVIEW_TRANSPORT" --api-id "$REVIEW_API" --output "$REVIEW_COMMENT"
 ```
 
 Passing `--session-dir` wires runtime-receipt validation directly into `review-evidence.py` so an
@@ -76,7 +79,7 @@ envelope). No preamble or HTML delimiter precedes the token, avoiding custom-tok
 
 ```text
 machine-review-state:v1 {"code_review":{
-  "status":"completed","has_any_findings":false,
+  "status":"completed","has_any_findings":false,"has_blocking_findings":false,
   "commit_sha":"<exact full 40-hex PR head>",
   "model":"<operator-selected model>","provider":"<configured provider>",
   "report":"<entire exact UTF-8 report>","report_sha256":"<lowercase SHA256>"
@@ -86,18 +89,20 @@ machine-review-state:v1 {"code_review":{
 JSON escapes are lossless: the hash is over the report string re-encoded as UTF-8, identical to the
 source file bytes, **not** over JSON serialization, a filename, a summary, or normalized newlines.
 Whitespace-only reports, invalid UTF-8, missing/blank model/provider, abbreviated or stale SHAs,
-wrong types, duplicate JSON keys, and hash mismatches block. Do not truncate a report to fit a comment;
-if GitHub refuses its size, retain the report and report a blocker or scope a new complete review.
-The digest proves integrity, not reviewer identity, invocation provenance, or the truth of a verdict;
-the operator must verify registry/runtime receipts before stamping the flags. Another adapter must
+wrong types, duplicate JSON keys, hash mismatches, and missing or true `has_blocking_findings` block.
+`has_any_findings: true` with `has_blocking_findings: false` records a P2/P3-only report that permits
+merge after its findings are dispositioned. Do not truncate a report to fit a comment; if GitHub
+refuses its size, retain the report and report a blocker or scope a new complete review. The digest
+proves integrity, not reviewer identity, invocation provenance, or the truth of a verdict; the
+operator must verify registry/runtime receipts before stamping the flags. Another adapter must
 expose the actual resolved provider/model receipt too; a requested CLI pattern is insufficient.
 
 `--marker TOKEN` is available on both generator and merge gate for another installation, but it
 changes **only the token**, never the schema or validation. The default is
 `machine-review-state:v1`. The gate reads **all pages** of issue comments, ignores marker comments
 from untrusted authors (requiring repo write/maintain/admin permission or `--allowed-review-authors`),
-and checks the newest trusted matching comment: malformed newest trusted evidence blocks older clean
-evidence, even with `--allow-no-machine-review`. That opt-out applies only when no trusted selected
+and checks the newest trusted matching comment: malformed newest trusted evidence blocks older
+passing evidence, even with `--allow-no-machine-review`. That opt-out applies only when no trusted selected
 marker exists, for a project whose profile explicitly declares no machine-review lane; it is not a
 repair for broken evidence.
 ## Post from a file and read back the exact target
@@ -117,16 +122,25 @@ Require exit 0 from both commands, then check the PR head against `REVIEW_HEAD` 
 
 Then run the project gates and follow [Phase 6](phases/06-merge.md), passing the full reviewed head
 and the same `--marker` if customized. A successful post alone is not merge permission. Both paths
-require valid completed clean evidence, zero unresolved threads, and verified local gates; only
-the manual path reads all checks from gh's structured output and requires them to be green.
+require valid completed evidence with `has_blocking_findings: false` (0 unresolved P0/P1), zero
+unresolved threads, and verified local gates; only the manual path reads all checks from gh's
+structured output and requires them to be green.
 
 ## Finding dispositions and threads
 
 For each report finding, reproduce it on the current tree and retain a disposition table:
 finding id/severity, file/line, probe and measured result, fixed/dismissed/deferred, reason, fixing
-SHA or owner-approved follow-up. Post the table from a file and read back that exact comment too.
-Do not flip `has_any_findings` to false on a dirty report: after fixes or evidence-backed dismissals,
-request a **new complete review** that explicitly confirms no findings at the current head.
+SHA, or PR-comment/follow-up-issue link for a P2 disposition. Post the table from a file and read
+back that exact comment too.
+For P0/P1 findings, fix and re-review the new head or record an evidence-backed dismissal, then
+obtain a fresh complete review that confirms zero unresolved P0/P1 findings. P2 findings may
+instead be recorded as a PR comment or follow-up issue and their thread resolved with that
+disposition. Do not flip `has_any_findings` or `has_blocking_findings` on a dirty report.
+
+Cap the re-review loop at **5 re-reviews after the initial review** (6 review runs total). If
+unresolved P0/P1 findings remain after the fifth re-review, stop and ask the owner rather than
+starting another round or relaxing the gate. This is the PR merge-review loop, separate from
+GDD's Phase-4 authoring `review→fix` stage cap.
 
 Inline findings, if the selected adapter creates them, are a separate surface. Read all pages:
 
@@ -137,8 +151,9 @@ gh api --paginate "repos/$GH_REPO/pulls/$PR/comments?per_page=100"
 `commit_id` can reflect GitHub re-anchoring rather than the round that raised a finding. Compare
 creation timestamps against the review request and reproduce on the current tree. A push does not
 answer or resolve a thread, and `isOutdated` does not mean resolved. Reply with the fixing SHA and
-measured result (or evidence-backed dismissal); resolve only after the disposition is justified and
-the fixing commit's CI is green. A clean report does not close old threads automatically.
+measured result, an evidence-backed dismissal, or the P2 PR-comment/follow-up link; resolve only
+after the disposition is justified and, for a fixing commit, its CI is green. A passing report
+(0 unresolved P0/P1) does not close old threads automatically.
 
 List thread ids through GraphQL `reviewThreads(first:100,after:$cursor)` with
 `pageInfo{hasNextPage endCursor}` and `nodes{id isResolved isOutdated path}`. Continue until
@@ -174,7 +189,8 @@ not success. Finally let the merge gate recount **all** threads before accepting
   `git worktree list`, and live launcher `state.json` PIDs (`os.kill(pid, 0)`). Serialize writes
   after active read-only review lanes exit so a reviewer never grades a moving tree.
 - Hosted connector inline findings count equally toward the merge gate's unresolved-thread total
-  even when the pinned machine-review lane is clean; fix known inline threads **before** spending a
-  new machine-review round so the round runs on the merge candidate head.
+  even when the pinned machine-review lane has `has_blocking_findings: false`; fix known P0/P1
+  inline threads (or disposition P2 threads) **before** spending a new machine-review round so the
+  round runs on the merge candidate head.
 - Never hand-transcribe diff/LOC tables or restate one rule in two files without a pointer: paste
   verbatim command output (`git diff --numstat <base>`) and keep one canonical rule home.

@@ -58,13 +58,14 @@ or mutate runtime settings as part of review.
 Specify the prompt/base-ref selection, actual full-report artifact path, invocation/exit log, finding
 disposition table, and re-review procedure after a head change. Generate the comment with
 `review-evidence.py --report <file> --head <full-40-hex-sha> --model <selected-model> --provider
-<configured-provider> --findings <true|false> --output <comment-file>`. Post from the file and verify
-the exact comment body by id readback. The default token is `machine-review-state:v1`; customized
-`--marker` values must be identical on generator and gate and never relax the schema (completed,
-clean, exact full head, nonempty model/provider, full UTF-8 report with matching SHA256).
+<configured-provider> --findings <true|false> --blocking-findings <true|false> --output
+<comment-file>`. Post from the file and verify the exact comment body by id readback. The default
+token is `machine-review-state:v1`; customized `--marker` values must be identical on generator and
+gate and never relax the schema (completed, 0 unresolved P0/P1 findings, exact full head, nonempty
+model/provider, full UTF-8 report with matching SHA256).
 
 Declare how findings are reproduced/disposed and inline threads answered/resolved. Malformed newest
-evidence blocks older clean evidence. If there is **no review lane**, state `none` and pass
+evidence blocks older passing evidence. If there is **no review lane**, state `none` and pass
 `--allow-no-machine-review` explicitly; it accepts only absence, not broken/dirty/stale evidence.
 
 ## 9. Evidence conventions

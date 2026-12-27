@@ -13,27 +13,22 @@ from ..proposal_record import (
     record_digest,
     validate_proposal_record,
 )
-from ..skill_rules import (
-    EMPTY_PREFERENCES,
-    PROTECTED_HEADING_RE,
-    PersonalError,
-    bounded_line,
-)
-from .compose_render import _sync_trigger_description
+from ..skill_rules import EMPTY_PREFERENCES, PersonalError, bounded_line
+from .entry import refresh_description
 from .graph import check_skills_root
 from .mutation import PersonalWrite, plan_skill_change, run_personal_write
 from .routing import extract_trigger_terms, prompt_matches_terms
 from .skillfile import (
     BLOCK_OWNERS,
-    BLOCK_RE,
     Block,
     append_to_section,
     detect_newline,
-    editable_structure,
     entry_path,
     load_manifest,
     parse_blocks,
+    protected_structure,
     read_text_file,
+    replace_block_body,
     replace_section_body,
     sha256_text,
     split_frontmatter,
@@ -66,32 +61,6 @@ def _validate_triggers(record: dict[str, Any], skill_text: str, skill_md: Path) 
             )
 
 
-def _structure(text: str, source: Path) -> list[tuple[str, str]]:
-    """Capture headings and gate bodies; neither may change during a proposal."""
-    markers = editable_structure(text, source)
-    result = []
-    for index, marker in enumerate(markers):
-        gate = ""
-        if marker.kind == "heading" and PROTECTED_HEADING_RE.search(marker.title):
-            end = next(
-                (
-                    following.start
-                    for following in markers[index + 1 :]
-                    if following.kind == "heading"
-                    and following.level <= marker.level
-                    and following.nesting <= marker.nesting
-                ),
-                len(text),
-            )
-            gate = text[marker.end : end]
-        # Appending at EOF may terminate the last marker's line without changing the block.
-        source_text = (
-            text[marker.start : marker.end].removesuffix("\n").removesuffix("\r")
-        )
-        result.append((source_text, gate))
-    return result
-
-
 def _protected_lines(original: str, replacement: str, section: str) -> Counter[str]:
     protected = Counter(
         line
@@ -103,7 +72,7 @@ def _protected_lines(original: str, replacement: str, section: str) -> Counter[s
     return protected - Counter(replacement.split("\n"))
 
 
-def _proposed_text(
+def proposed_text(
     record: dict[str, Any],
     body: str,
     *,
@@ -174,19 +143,8 @@ def _proposed_text(
         # Explicit adoption can retain manual content, not infer what it is safe to remove.
         updated = block.body + "\n\n" + updated
         mode = "append"
-    # Edit only the body and the hash token, retaining the original ownership markers.
-    marker = BLOCK_RE.match(body, block.start)
-    assert marker is not None  # parse_blocks found this same span.
-    digest = sha256_text(updated)
-    return (
-        body[: marker.start("sha")]
-        + digest
-        + body[marker.end("sha") : marker.start("body")]
-        + updated
-        + body[marker.end("body") :],
-        {block.id: {"owner": block.owner, "sha256": digest}},
-        {"mode": mode, "block_id": block.id},
-    )
+    edited, record = replace_block_body(body, block, updated)
+    return edited, {block.id: record}, {"mode": mode, "block_id": block.id}
 
 
 def _unified_diff(old_text: str, new_text: str, relative_path: str) -> str:
@@ -262,8 +220,8 @@ def _plan_proposal(
     block_changes: dict[str, dict[str, str]] = {}
     placement: dict[str, str] = {}
     if not already_adopted:
-        original_structure = _structure(body, skill_md)
-        new_body, block_changes, placement = _proposed_text(
+        original_structure = protected_structure(body, skill_md)
+        new_body, block_changes, placement = proposed_text(
             record,
             body,
             blocks=blocks,
@@ -272,13 +230,13 @@ def _plan_proposal(
             adopt_user_blocks=adopt_user_blocks,
         )
         if new_body != body:
-            if _structure(new_body, skill_md) != original_structure:
+            if protected_structure(new_body, skill_md) != original_structure:
                 raise PersonalError(
                     f"{skill_md}: proposal changes headings, Must-hold rules, or protected checks"
                 )
             new_text = old_text[: len(old_text) - len(body)] + new_body
             if record["target_section"] == "Triggers":
-                new_text, triggers = _sync_trigger_description(
+                new_text, triggers = refresh_description(
                     new_text, skill_md, manifest["base_refs"]
                 )
     _validate_triggers(record, new_text, skill_md)

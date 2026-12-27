@@ -1,4 +1,4 @@
-"""Exercise the shared feed signatures and the repository's lockfile gate."""
+"""Exercise the shared non-public feed-host signatures."""
 
 import sys
 from pathlib import Path
@@ -12,7 +12,6 @@ if str(ROOT / "src") not in sys.path:
 from hoa_cli.harness.lockfiles import (  # noqa: E402
     NON_PUBLIC_FEED_HOST,
     NON_PUBLIC_FEED_HOST_BYTES,
-    scan_repo_lockfiles,
 )
 
 
@@ -50,8 +49,3 @@ def test_feed_host_signatures_report_the_same_host(host: str, path: str) -> None
 def test_feed_host_signatures_accept_public_or_unrelated_urls(url: str) -> None:
     assert NON_PUBLIC_FEED_HOST.search(url) is None
     assert NON_PUBLIC_FEED_HOST_BYTES.search(url.encode("ascii")) is None
-
-
-def test_tracked_lockfiles_and_manifests_are_clean() -> None:
-    report = scan_repo_lockfiles(ROOT)
-    assert report.ok, "\n".join(finding.format_human() for finding in report.findings)

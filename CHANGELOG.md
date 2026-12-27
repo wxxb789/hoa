@@ -6,6 +6,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-27
 
+- **Pre-merge review gate (owner policy):** independent exact-head review evidence now blocks merge
+  only on unresolved P0/P1 findings; P2 findings are non-blocking (fix only when cheap and in scope,
+  otherwise record a PR comment or follow-up issue and resolve the thread with that disposition).
+  The re-review loop caps at 5 rounds before asking the owner. `review-evidence.py` and
+  `land-queue.py` require an explicit `--blocking-findings true|false` verdict alongside
+  `--findings`, `pr-merge-check.py` checks `has_blocking_findings: false`, and the FROZEN gate counts
+  only open P0/P1 findings; queued land-queue entries created before this change lack
+  `blocking_findings` and must be re-enqueued; `gdd` revision 75 -> 76.
+
 - `hoa mirror analyze` / `hoa mirror compare`: retire the unsourced Cursor usage source (Goal 0020).
   `--cursor-root` is now an unknown argument and a cohort `cursor/` directory is no longer parsed;
   the report names it in an `unsupported_source` warning instead. Support can return once Cursor

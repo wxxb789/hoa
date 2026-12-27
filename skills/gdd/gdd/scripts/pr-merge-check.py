@@ -27,10 +27,11 @@ Checks:
      pass, skip or be neutral; unknown buckets block. An unreadable response
      exits 2. `--allow-no-checks` accepts only a confirmed zero-check result.
   2. Newest --marker comment from a trusted author (repository admin/maintain/write
-     or explicitly named via --allowed-review-authors): completed, no findings, full
-     40-hex commit_sha equal to the PR head, nonempty model/provider, and full UTF-8
-     report with matching SHA256. Untrusted authors' marker comments are ignored;
-     a trusted author's malformed newest marker blocks older evidence.
+     or explicitly named via --allowed-review-authors): completed, 0 unresolved P0/P1
+     findings (has_blocking_findings: false), full 40-hex commit_sha equal to the PR
+     head, nonempty model/provider, and full UTF-8 report with matching SHA256.
+     Untrusted authors' marker comments are ignored; a trusted author's malformed
+     newest marker blocks older evidence.
      --allow-no-machine-review accepts only the absence of a trusted marker.
   3. Base branch currency and mergeability: PR must not be CONFLICTING/DIRTY/BEHIND,
      and remote base must be an ancestor of headRefOid (unless --allow-behind-base).
@@ -232,6 +233,7 @@ def evaluate_review(
                 "pass": False,
                 "status": None,
                 "has_any_findings": None,
+                "has_blocking_findings": None,
                 "commit_sha": None,
                 "head_match": False,
                 "comment_id": comment.get("id"),
@@ -253,6 +255,7 @@ def evaluate_review(
         "pass": bool(allow_no_machine_review),
         "status": None,
         "has_any_findings": None,
+        "has_blocking_findings": None,
         "commit_sha": None,
         "head_match": False,
         "comment_id": None,

@@ -8,7 +8,7 @@ from typing import Any
 
 from ..markdown import structure
 from ..skill_rules import PROTECTED_HEADING_RE, validate_lines
-from .proposal import _proposed_text, _structure
+from .proposal import proposed_text
 from .skillfile import (
     BLOCK_OWNERS,
     BLOCK_RE,
@@ -16,8 +16,9 @@ from .skillfile import (
     PersonalError,
     append_section_body,
     parse_blocks,
+    protected_structure,
+    replace_block_body,
     section_body,
-    sha256_text,
     split_frontmatter,
 )
 
@@ -49,22 +50,6 @@ def _section_span(body: str, name: str, path: Path) -> tuple[int, int]:
         len(body),
     )
     return markers[index].end, end
-
-
-def _replace_block_body(
-    body: str, block: Block, updated: str
-) -> tuple[str, dict[str, str]]:
-    marker = BLOCK_RE.match(body, block.start)
-    assert marker is not None
-    digest = sha256_text(updated)
-    return (
-        body[: marker.start("sha")]
-        + digest
-        + body[marker.end("sha") : marker.start("body")]
-        + updated
-        + body[marker.end("body") :],
-        {"owner": block.owner, "sha256": digest},
-    )
 
 
 def _replace_exact(
@@ -108,7 +93,7 @@ def _replace_exact(
             elif left > begin:
                 left -= 1
         updated = body[begin:left] + replacement + body[right:finish]
-        edited, block_record = _replace_block_body(body, block, updated)
+        edited, block_record = replace_block_body(body, block, updated)
         return edited, {block.id: block_record}
     if not replacement and body[right : right + 1] == "\n":
         right += 1
@@ -127,9 +112,9 @@ def edit_markdown(
     section = record["target_section"]
     if action == "promote_to_check":
         return text, {}, {"mode": "check"}
-    original_structure = _structure(body, path)
+    original_structure = protected_structure(body, path)
     if action is None:
-        updated, block_changes, placement = _proposed_text(
+        updated, block_changes, placement = proposed_text(
             record,
             body,
             blocks=blocks,
@@ -163,7 +148,7 @@ def edit_markdown(
                 body, start, end, section, target, replacement, blocks, path
             )
             placement = {"mode": action}
-    if _structure(updated, path) != original_structure:
+    if protected_structure(updated, path) != original_structure:
         raise PersonalError(
             f"{path}: proposal changes headings or protected gate content"
         )
