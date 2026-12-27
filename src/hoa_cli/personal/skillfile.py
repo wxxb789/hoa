@@ -15,7 +15,7 @@ import yaml
 from ..io import atomic_write_bytes
 from ..markdown import Marker, section_span, structure
 from ..markdown import normalize_newlines as normalize_newlines
-from ..skill_rules import MUST_HOLD_HEADING
+from ..skill_rules import MUST_HOLD_HEADING, PROTECTED_HEADING_RE
 from ..skill_rules import AUXILIARY_DIR_NAMES as AUXILIARY_DIR_NAMES
 from ..skill_rules import SLUG_RE as SLUG_RE
 from ..skill_rules import PersonalError as PersonalError
@@ -236,6 +236,23 @@ def apply_block_updates(
     return raw
 
 
+def replace_block_body(
+    body: str, block: Block, updated: str
+) -> tuple[str, dict[str, str]]:
+    """Replace one block's body and hash token, keeping its original ownership markers."""
+    marker = BLOCK_RE.match(body, block.start)
+    assert marker is not None  # parse_blocks found this same span.
+    digest = sha256_text(updated)
+    return (
+        body[: marker.start("sha")]
+        + digest
+        + body[marker.end("sha") : marker.start("body")]
+        + updated
+        + body[marker.end("body") :],
+        {"owner": block.owner, "sha256": digest},
+    )
+
+
 def section_body(text: str, heading: str) -> str | None:
     bounds = section_span(text, heading)
     return text[bounds[0] : bounds[1]] if bounds is not None else None
@@ -257,6 +274,32 @@ def editable_structure(text: str, source: Path) -> list[Marker]:
             )
 
     return structure(text, on_absorbed_heading=reject_protected_heading)
+
+
+def protected_structure(text: str, source: Path) -> list[tuple[str, str]]:
+    """Capture headings and gate bodies; neither may change during a proposal."""
+    markers = editable_structure(text, source)
+    result = []
+    for index, marker in enumerate(markers):
+        gate = ""
+        if marker.kind == "heading" and PROTECTED_HEADING_RE.search(marker.title):
+            end = next(
+                (
+                    following.start
+                    for following in markers[index + 1 :]
+                    if following.kind == "heading"
+                    and following.level <= marker.level
+                    and following.nesting <= marker.nesting
+                ),
+                len(text),
+            )
+            gate = text[marker.end : end]
+        # Appending at EOF may terminate the last marker's line without changing the block.
+        source_text = (
+            text[marker.start : marker.end].removesuffix("\n").removesuffix("\r")
+        )
+        result.append((source_text, gate))
+    return result
 
 
 def _section_newline(text: str, body_start: int) -> str:

@@ -11,7 +11,7 @@ from os.path import abspath
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .graph import REFERENCE_RE, _clean_token, check_skills_root, inspect_root
+from .graph import REFERENCE_RE, check_skills_root, clean_token, inspect_root
 from .skillfile import (
     MANIFEST_NAME,
     SNAPSHOT_DIR,
@@ -354,7 +354,7 @@ def _check_rollback_sibling_references(
                     f"{snapshot_dir / 'SKILL.md'}: invalid snapshot UTF-8 ({error})"
                 ) from error
             refs.update(
-                (match[2], _clean_token(match[0]).removeprefix("../"))
+                (match[2], clean_token(match[0]).removeprefix("../"))
                 for match in REFERENCE_RE.finditer(snapshot_text)
                 if match[1] == "../"
             )

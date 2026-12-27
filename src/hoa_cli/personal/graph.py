@@ -19,7 +19,7 @@ from .routing import (
     routing_check_findings,
     visibility_findings,
 )
-from .skill_tree import _absolute, _SkillsTree
+from .skill_tree import SkillsTree, absolute
 from .skillfile import (
     AUXILIARY_DIR_NAMES,
     MANIFEST_NAME,
@@ -102,7 +102,7 @@ def _has_hoa_metadata_signature(metadata: object) -> bool:
 
 
 def discover_skill_dirs(root: Path) -> list[Path]:
-    return _SkillsTree(root).discover()
+    return SkillsTree(root).discover()
 
 
 def _metadata_findings(skill_md: Path, frontmatter: dict[str, Any]) -> list[str]:
@@ -193,7 +193,7 @@ def _frontmatter_findings(record: SkillRecord, *, strict_metadata: bool) -> list
     return findings
 
 
-def _clean_token(token: str) -> str:
+def clean_token(token: str) -> str:
     if token.endswith("..."):
         token = token[:-3]
     while token and token[-1] in ".,;:":
@@ -218,7 +218,7 @@ class ReferenceEdge:
     targets_skill: bool
 
 
-def _skill_files(record: SkillRecord, tree: _SkillsTree) -> Iterator[tuple[Path, str]]:
+def _skill_files(record: SkillRecord, tree: SkillsTree) -> Iterator[tuple[Path, str]]:
     yield record.skill_md, record.raw
     references = record.dir / "references"
     payload = tree.data(references)
@@ -253,7 +253,7 @@ def skill_path_status(lexical: Path, physical: Path) -> tuple[bool, bool, str]:
 
 
 def _sibling_target(
-    tree: _SkillsTree, sibling: Path, suffix: str
+    tree: SkillsTree, sibling: Path, suffix: str
 ) -> tuple[Path, Path] | None:
     """Resolve a sibling tail without letting it climb above the package boundary."""
     relative = Path(suffix)
@@ -263,7 +263,7 @@ def _sibling_target(
     if ".." in relative.parts:
         lexical, real = sibling, real_sibling
         for part in relative.parts:
-            lexical = _absolute(lexical / part)
+            lexical = absolute(lexical / part)
             real = tree.realpath(real / part)
             if not lexical.is_relative_to(sibling) or not real.is_relative_to(
                 real_sibling
@@ -278,22 +278,22 @@ def _sibling_target(
 
 def _reference_edges(
     record: SkillRecord,
-    tree: _SkillsTree,
+    tree: SkillsTree,
 ) -> tuple[list[ReferenceEdge], list[str]]:
     edges: list[ReferenceEdge] = []
     findings: list[str] = []
     seen: set[tuple[str, str, str]] = set()
-    lexical_base = _absolute(record.dir)
+    lexical_base = absolute(record.dir)
     physical_base = tree.realpath(lexical_base)
     for source, text in _skill_files(record, tree):
-        lexical_source = _absolute(source.parent)
+        lexical_source = absolute(source.parent)
         physical_source = tree.realpath(lexical_source)
         depth = len(source.relative_to(record.dir).parts) - 1
         for number, line in enumerate(text.splitlines(), start=1):
             for match in REFERENCE_RE.finditer(line):
-                token = _clean_token(match.group(0))
+                token = clean_token(match.group(0))
                 name = match.group(2)
-                rest = _clean_token(match.group(3))
+                rest = clean_token(match.group(3))
                 if "<" in token or ">" in token or "*" in token or "..." in token:
                     continue
                 if any(ch in rest for ch in "<>*{}"):
@@ -303,8 +303,8 @@ def _reference_edges(
                 if key in seen:
                     continue
                 seen.add(key)
-                lexical = _absolute(lexical_source / token)
-                physical = _absolute(physical_source / token)
+                lexical = absolute(lexical_source / token)
+                physical = absolute(physical_source / token)
                 if is_snapshot_path(Path(token)):
                     findings.append(
                         f"{source}:{number}: {token} references internal {SNAPSHOT_DIR}"
@@ -342,7 +342,7 @@ def _reference_edges(
                     lexical.is_relative_to(lexical_sibling)
                     and lexical_target is not None
                     and lexical_real.is_relative_to(lexical_target[0])
-                    and _absolute(physical_source / match.group(1))
+                    and absolute(physical_source / match.group(1))
                     == physical_sibling.parent
                     and physical.is_relative_to(physical_sibling)
                     and physical_target is not None
@@ -568,7 +568,7 @@ def inspect_root(
 ) -> dict[str, Any]:
     """Inspect live or projected packages; catalog_packages attests catalog selections."""
     root = Path(root)
-    tree = _SkillsTree(
+    tree = SkillsTree(
         root, staged=staged, overrides=overrides, restored=restored, removed=removed
     )
     directories = tree.discover()
@@ -606,13 +606,13 @@ def inspect_root(
     edges_by_skill: dict[str, list[ReferenceEdge]] = {}
     entries: set[Path] = set()
     manifests = {
-        _absolute(path): data for path, data in (manifest_overrides or {}).items()
+        absolute(path): data for path, data in (manifest_overrides or {}).items()
     }
     declared_capabilities: set[str] = set()
-    catalog_dirs = {_absolute(path) for path in catalog_packages}
+    catalog_dirs = {absolute(path) for path in catalog_packages}
     provenance: dict[Path, str] = {}
     for record in records:
-        abs_dir = _absolute(record.dir)
+        abs_dir = absolute(record.dir)
         manifest_data = manifests.get(abs_dir)
         manifest_path = record.dir / MANIFEST_NAME
         if manifest_data is None and tree.is_file(manifest_path):
@@ -642,7 +642,7 @@ def inspect_root(
         if not mapping:
             continue
         for path in mapping:
-            abs_path = _absolute(path)
+            abs_path = absolute(path)
             if abs_path.is_relative_to(abs_root) and abs_path != abs_root:
                 targeted_dirs.add(abs_root / abs_path.relative_to(abs_root).parts[0])
 
@@ -652,7 +652,7 @@ def inspect_root(
     for record in records:
         strict_metadata = (
             provenance[record.dir] != "unknown"
-            or _absolute(record.dir) in targeted_dirs
+            or absolute(record.dir) in targeted_dirs
             or record.dir.name in declared_capabilities
         )
         findings.extend(_frontmatter_findings(record, strict_metadata=strict_metadata))
