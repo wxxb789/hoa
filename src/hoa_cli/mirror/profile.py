@@ -354,10 +354,11 @@ def _triage(evidence: Evidence) -> dict:
     for receipt in evidence.review_receipts:
         ref = receipt["evidence_ref"]
         if receipt["kind"] == "posted-review":
-            state = "needs-owner" if receipt["has_any_findings"] else "missing-evidence"
+            blocking = receipt["has_blocking_findings"]
+            state = "needs-owner" if blocking else "missing-evidence"
             rationale = (
-                "Recorded review has findings; an owner must reconcile them."
-                if receipt["has_any_findings"]
+                "Recorded review has blocking findings; an owner must reconcile them."
+                if blocking
                 else "The review receipt alone does not verify the current head or gate state."
             )
         else:
