@@ -202,7 +202,7 @@ def test_omp_pi_usage_normalization_and_subagent_worker_attribution(
     }
 
 
-def test_claude_cache_subsets_not_double_counted_and_result_fallback(
+def test_claude_cache_subsets_not_double_counted_and_stdout_capture_unsupported(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "cohort"
@@ -211,7 +211,7 @@ def test_claude_cache_subsets_not_double_counted_and_result_fallback(
         [
             {
                 "type": "assistant",
-                "session_id": "claude-1",
+                "sessionId": "claude-1",
                 "task_id": "task-claude",
                 "message": {
                     "role": "assistant",
@@ -225,18 +225,6 @@ def test_claude_cache_subsets_not_double_counted_and_result_fallback(
                         "reasoning_tokens": 4,
                     },
                     "latency_ms": 7.5,
-                },
-            },
-            {
-                "type": "result",
-                "subtype": "success",
-                "session_id": "claude-1",
-                "total_cost_usd": 99.0,
-                "usage": {
-                    "input_tokens": 999,
-                    "output_tokens": 999,
-                    "cache_read_input_tokens": 999,
-                    "cache_creation_input_tokens": 999,
                 },
             },
         ],
@@ -253,49 +241,28 @@ def test_claude_cache_subsets_not_double_counted_and_result_fallback(
     assert report["summary"]["cost"]["total_usd"] == pytest.approx(
         (10 * 1.0 + 20 * 0.1 + 5 * 0.5 + 30 * 2.0) / 1e6
     )
-    assert report["sources"][0]["snapshot_modes"] == {
-        "delta": 1,
-        "cumulative_deduped": 0,
-    }
 
-    # A session with only a result aggregate uses it once as cumulative_deduped.
-    only_result = tmp_path / "result_only"
+    # A stream-json stdout capture is not a session log: its result usage and cost are unread.
+    capture = tmp_path / "capture"
     _write_jsonl(
-        only_result / "claude" / "project" / "r1.jsonl",
+        capture / "claude" / "project" / "r1.jsonl",
         [
-            {
-                "type": "system",
-                "subtype": "init",
-                "session_id": "claude-r",
-                "model": "fixture-model",
-                "provider": "acme",
-            },
+            {"type": "system", "subtype": "init", "session_id": "claude-r"},
             {
                 "type": "result",
                 "subtype": "success",
                 "session_id": "claude-r",
-                "usage": {
-                    "input_tokens": 4,
-                    "cache_read_input_tokens": 6,
-                    "cache_creation_input_tokens": 10,
-                    "output_tokens": 2,
-                },
+                "total_cost_usd": 99.0,
+                "usage": {"input_tokens": 4, "output_tokens": 2},
             },
         ],
     )
-    result_report = _analyze(tmp_path, "--logs-root", str(only_result))
-    assert result_report["summary"]["tokens"] == {
-        "input_tokens": 20,
-        "output_tokens": 2,
-        "cache_read_tokens": 6,
-        "cache_write_tokens": 10,
-        "reasoning_tokens": None,
-        "total_tokens": 22,
-    }
-    assert result_report["sources"][0]["snapshot_modes"] == {
-        "delta": 0,
-        "cumulative_deduped": 1,
-    }
+    captured = _analyze(tmp_path, "--logs-root", str(capture))
+    [source] = captured["sources"]
+    assert source["turns_total"] == 0
+    assert source["unsupported"] == [
+        "unsupported: claude stream-json stdout capture is not a session log"
+    ]
 
 
 def test_codex_cumulative_snapshot_keeps_later_deltas_and_sqlite(
@@ -1618,90 +1585,6 @@ def test_nested_subagents_forks_and_new_session_headers(
     assert tasks["second-task"]["sessions"] == ["second-session"]
     assert report["summary"]["turns_total"] == 5
     assert report["summary"]["coverage"]["sessions_pct"] == 100.0
-
-
-@pytest.mark.parametrize(
-    "assistant_usage", [None, {"input_tokens": 0, "output_tokens": 0}]
-)
-def test_claude_positive_result_falls_back_for_missing_or_zero_assistant_usage(
-    tmp_path: Path,
-    assistant_usage: dict | None,
-) -> None:
-    root = tmp_path / "claude"
-    _write_jsonl(
-        root / "project" / "parent.jsonl",
-        [
-            {
-                "type": "assistant",
-                "sessionId": "parent",
-                "task_id": "claude-task",
-                "message": {
-                    "id": "m1",
-                    "provider": "acme",
-                    "model": "fixture-model",
-                    "usage": assistant_usage,
-                },
-            },
-            {
-                "type": "result",
-                "session_id": "parent",
-                "usage": {"input_tokens": 10, "output_tokens": 5},
-            },
-        ],
-    )
-
-    report = _analyze(tmp_path, "--claude-root", str(root))
-    task = report["tasks"][0]
-    assert task["task_id"] == "claude-task"
-    assert task["tokens"]["total_tokens"] == 15
-    assert task["coverage"]["turns_with_usage"] == task["coverage"]["turns_total"] == 1
-    assert task["cost"]["priced"]["records"] == 1
-
-
-@pytest.mark.parametrize("assistant_input", [0, 10])
-@pytest.mark.parametrize("separate_roots", [False, True])
-def test_claude_result_does_not_duplicate_assistant_usage_in_later_file(
-    tmp_path: Path, assistant_input: int, separate_roots: bool
-) -> None:
-    root = tmp_path / "claude"
-    assistant_root = tmp_path / "claude-extra" if separate_roots else root
-    _write_jsonl(
-        root / "a-result.jsonl",
-        [
-            {
-                "type": "result",
-                "session_id": "shared",
-                "usage": {"input_tokens": 40, "output_tokens": 5},
-            },
-        ],
-    )
-    _write_jsonl(
-        assistant_root / "z-assistant.jsonl",
-        [
-            {
-                "type": "assistant",
-                "sessionId": "shared",
-                "task_id": "claude-task",
-                "message": {
-                    "provider": "acme",
-                    "model": "fixture-model",
-                    "usage": {"input_tokens": assistant_input, "output_tokens": 0},
-                },
-            },
-        ],
-    )
-
-    flags = ["--claude-root", str(root)]
-    if separate_roots:
-        flags.extend(["--claude-root", str(assistant_root)])
-    report = _analyze(tmp_path, *flags)
-    (task,) = report["tasks"]
-    assert task["task_id"] == "claude-task"
-    assert task["coverage"]["turns_total"] == task["coverage"]["turns_with_usage"] == 1
-    assert task["tokens"]["total_tokens"] == (10 if assistant_input else 45)
-    assert task["cost"]["total_usd"] == pytest.approx(
-        (10 if assistant_input else 50) / 1e6
-    )
 
 
 def test_claude_deduplicates_assistant_messages_and_overlapping_roots(

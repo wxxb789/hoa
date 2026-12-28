@@ -317,8 +317,7 @@ class HoaCliTests(unittest.TestCase):
                   {"type": "assistant", "message": {"content": [{"type": "text", "text": "Assistant note"}]}},
                   {"type": "system", "hookErrors": ["hook failed"]}]
         self.write("claude/project/main.jsonl", claude, lines=True)
-        self.write("claude/project/sub/journal.jsonl", [{"status": "failed", "agentId": "one"}] * 2, lines=True)
-        self.write("claude/project/sub/agent-one.jsonl", claude[:1], lines=True)
+        self.write("claude/project/main/subagents/agent-one.jsonl", claude[:1], lines=True)
         self.write("omp/project/s.jsonl", [{"type": "session", "parentSession": "parent"},
                    {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "OMP pivot"}]}},
                    {"type": "message", "message": {"role": "toolResult", "isError": True,

@@ -508,9 +508,7 @@ def _native_sessions(
                 evidence.gdd_states[path.parent.name].append(
                     (sid, turns, _ref(kind, path.as_posix(), "Terminal GDD run state."))
                 )
-            if kind == "claude" and len(by_session) == 1:
-                _claude_result_metrics(rows, values)
-            if kind in ("agy", "omp/pi") and len(by_session) == 1:
+            if kind in ("agy", "omp/pi", "claude") and len(by_session) == 1:
                 values.update(stats["session_facts"])
             if kind in ("omp/pi", "claude") and all(
                 record.snapshot_mode == "delta"
@@ -563,19 +561,6 @@ def _native_sessions(
             evidence.signal(signal_id, signal_kind, sid, ref, detector=kind)
             session.update({}, ref)
     return usage
-
-
-def _claude_result_metrics(rows: list[tuple[dict, str]], values: dict) -> None:
-    results = [row for row, _ in rows if row.get("type") == "result"]
-    if len(results) != 1:
-        return
-    result = results[0]
-    duration = _number(result.get("duration_ms"), "Claude duration_ms")
-    if duration is not None:
-        values["wall_seconds"] = duration / 1_000
-    cost = _number(result.get("total_cost_usd"), "Claude total_cost_usd")
-    if cost is not None:
-        values.update(spend_usd=cost, spend_provenance="runtime-reported")
 
 
 def _session_file(evidence: Evidence, path: Path, table: RateTable) -> dict[str, dict]:

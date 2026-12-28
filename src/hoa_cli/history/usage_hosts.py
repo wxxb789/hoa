@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import agy_log, omp_log
+from . import agy_log, claude_log, omp_log
 from .session_events import session_facts
 from .steps import split_model_identity
 from .usage_common import (
@@ -16,75 +15,10 @@ from .usage_common import (
     _iter_jsonl_tolerant,
     _nonneg_int,
     _nonneg_number,
-    _normalize_tokens,
     _record,
     _source_stats,
     session_meta,
 )
-
-
-def _omp_tokens(raw: object) -> tuple[dict, bool]:
-    if not isinstance(raw, dict):
-        return _empty_tokens(), False
-    return _normalize_tokens(
-        raw,
-        input_keys=("input", "input_tokens"),
-        output_keys=("output", "output_tokens"),
-        cache_read_keys=("cacheRead", "cache_read_tokens"),
-        cache_write_keys=("cacheWrite", "cache_write_tokens"),
-        reasoning_keys=("reasoning", "reasoning_tokens"),
-        input_includes_cache=False,
-    )
-
-
-def _claude_tokens(raw: object) -> tuple[dict, bool]:
-    if not isinstance(raw, dict):
-        return _empty_tokens(), False
-    reasoning = _nonneg_int(raw.get("reasoning_tokens"))
-    if reasoning is None:
-        details = raw.get("output_tokens_details")
-        if isinstance(details, dict):
-            reasoning = _nonneg_int(details.get("reasoning_tokens"))
-    effective = dict(raw)
-    if reasoning is not None and "reasoning_tokens" not in effective:
-        effective["reasoning_tokens"] = reasoning
-    cache_read = _nonneg_int(raw.get("cache_read_input_tokens"))
-    if cache_read is None:
-        cache_read = _nonneg_int(raw.get("cache_read_tokens"))
-    cache_write = _nonneg_int(raw.get("cache_creation_input_tokens"))
-    if cache_write is None:
-        cache_write = _nonneg_int(raw.get("cache_write_input_tokens"))
-    if cache_write is None:
-        cache_write = _nonneg_int(raw.get("cache_write_tokens"))
-    if cache_read is not None:
-        effective["cache_read_tokens"] = cache_read
-    if cache_write is not None:
-        effective["cache_write_tokens"] = cache_write
-    return _normalize_tokens(
-        effective,
-        input_keys=("input_tokens", "input"),
-        output_keys=("output_tokens", "output"),
-        cache_read_keys=("cache_read_tokens",),
-        cache_write_keys=("cache_write_tokens",),
-        reasoning_keys=("reasoning_tokens",),
-        input_includes_cache=False,
-    )
-
-
-def _canonical_usage_object(raw: object) -> tuple[dict, bool]:
-    if not isinstance(raw, dict):
-        return _empty_tokens(), False
-    return _normalize_tokens(
-        raw,
-        input_includes_cache=True,
-        cache_read_keys=("cache_read_tokens", "cacheRead", "cached_input_tokens"),
-        cache_write_keys=(
-            "cache_write_tokens",
-            "cacheWrite",
-            "cache_write_input_tokens",
-        ),
-        reasoning_keys=("reasoning_tokens", "reasoning", "reasoning_output_tokens"),
-    )
 
 
 def parse_omp_root(
@@ -256,310 +190,138 @@ def parse_omp_root(
     return records, stats
 
 
-def _read_claude_root(
-    root: Path,
-    label: str,
-    results: dict[str, tuple[dict, int]],
-    root_index: int,
-    files: Iterable[tuple[Path, Path]],
-) -> tuple[list[dict], set[str], dict]:
-    stats = _source_stats("claude", label)
-    if not root.exists():
-        stats["status"] = "not-found"
-        return [], set(), stats
-    records: list[dict] = []
-    sessions: set[str] = set()
-    for path, _ in files:
-        stats["files"] += 1
-        rel = path.relative_to(root).as_posix()
-        rows = _iter_jsonl_tolerant(path, stats)
-        agent_id = next(
-            (value for row in rows if (value := _as_str(row.get("agentId")))),
-            path.stem.removeprefix("agent-")
-            if path.stem.startswith("agent-")
-            else None,
-        )
-        parent_session = None
-        session_id = ""
-        task_id = role = stage = data_origin = None
-        attempt = None
-        init_provider = init_model = ""
-        result_event: dict | None = None
-        file_records = 0
-        first_record = len(records)
-        for row in rows:
-            kind = row.get("type")
-            if agent_id:
-                parent_session = session_meta(row)["parent_session"] or parent_session
-            if kind == "system" and row.get("subtype") == "init":
-                session_id = _as_str(_first(row.get("session_id"), session_id)) or ""
-                init_provider = (
-                    _as_str(_first(row.get("provider"), init_provider)) or ""
-                )
-                init_model = _as_str(_first(row.get("model"), init_model)) or ""
-                continue
-            if kind == "mirror_meta":
-                meta = session_meta(row)
-                session_id = meta["session_id"] or session_id
-                task_id = meta["task_id"] or task_id
-                role = meta["role"] or role
-                stage = meta["stage"] or stage
-                attempt = meta["attempt"] if meta["attempt"] is not None else attempt
-                data_origin = meta["data_origin"] or data_origin
-                continue
-            if kind == "result":
-                result_event = row
-                continue
-            if kind != "assistant":
-                continue
-            message = row.get("message") if isinstance(row.get("message"), dict) else {}
-            message_id = _as_str(
-                _first(message.get("id"), row.get("uuid"), row.get("message_id"))
-            )
-            session_id = (
-                _as_str(
-                    _first(
-                        row.get("session_id"),
-                        row.get("sessionId"),
-                        message.get("session_id"),
-                        session_id,
-                    )
-                )
-                or rel
-            )
-            file_records += 1
-            turn_provider = _as_str(
-                _first(
-                    message.get("provider"), row.get("provider"), init_provider or None
-                )
-            )
-            turn_model = _as_str(
-                _first(message.get("model"), row.get("model"), init_model or None)
-            )
-            if turn_provider:
-                init_provider = turn_provider
-            if turn_model:
-                init_model = turn_model
-            raw_usage = (
-                message.get("usage")
-                if isinstance(message.get("usage"), dict)
-                else row.get("usage")
-            )
-            tokens, has_usage = _claude_tokens(raw_usage)
-            latency = _nonneg_number(
-                _first(
-                    message.get("latency_ms"),
-                    message.get("duration_ms"),
-                    message.get("durationMs"),
-                    row.get("latency_ms"),
-                    row.get("duration_ms"),
-                    row.get("durationMs"),
-                )
-            )
-            row_task = _as_str(
-                _first(message.get("task_id"), row.get("task_id"), task_id)
-            )
-            row_role = _as_str(
-                _first(
-                    message.get("mirror_role"),
-                    row.get("mirror_role"),
-                    row.get("role") if row.get("role") != "assistant" else None,
-                    role,
-                )
-            )
-            row_stage = _as_str(_first(message.get("stage"), row.get("stage"), stage))
-            row_attempt = _nonneg_int(
-                _first(message.get("attempt"), row.get("attempt"), attempt)
-            )
-            row_origin = _as_str(
-                _first(message.get("data_origin"), row.get("data_origin"), data_origin)
-            )
-            records.append(
-                _record(
-                    record_id=f"claude:{rel}:{file_records}",
-                    source="claude",
-                    source_file=rel,
-                    session_id=session_id,
-                    task_id=row_task,
-                    parent_session=None,
-                    role=row_role,
-                    stage=row_stage,
-                    attempt=row_attempt,
-                    is_subagent=False,
-                    provider=turn_provider,
-                    model=turn_model,
-                    tokens=tokens,
-                    latency_ms=latency,
-                    timestamp=_as_str(
-                        _first(message.get("timestamp"), row.get("timestamp"))
-                    ),
-                    snapshot_mode="delta",
-                    has_usage=has_usage,
-                    data_origin=row_origin,
-                )
-            )
-            if message_id is not None:
-                records[-1]["message_id"] = message_id
-        if result_event is not None:
-            session_id = (
-                _as_str(
-                    _first(
-                        result_event.get("session_id"),
-                        result_event.get("sessionId"),
-                        session_id,
-                    )
-                )
-                or rel
-            )
-        session_key = session_id or rel
-        if agent_id:
-            directory = (
-                path.parent.parent if path.parent.name == "subagents" else path.parent
-            )
-            if parent_session is None:
-                parent_session = (
-                    session_id if session_id not in ("", rel, agent_id) else None
-                )
-            if parent_session is None and (
-                path.parent.name == "subagents"
-                or directory.with_name(f"{directory.name}.jsonl").is_file()
-            ):
-                parent_session = directory.name
-            session_key = (
-                f"{parent_session}:agent:{agent_id}"
-                if parent_session
-                else f"agent:{agent_id}"
-            )
-            for index in range(first_record, len(records)):
-                records[index].update(
-                    session_id=session_key,
-                    parent_session=parent_session,
-                    is_subagent=True,
-                )
-        sessions.add(session_key)
-        if result_event is not None:
-            raw_usage = result_event.get("usage")
-            tokens, has_usage = _claude_tokens(raw_usage)
-            previous = results.get(session_key)
-            if has_usage and (
-                previous is None or tokens["total_tokens"] > previous[0]["total_tokens"]
-            ):
-                results[session_key] = (
-                    _record(
-                        record_id=f"claude:{rel}:result",
-                        source="claude",
-                        source_file=rel,
-                        session_id=session_key,
-                        task_id=_as_str(_first(result_event.get("task_id"), task_id)),
-                        parent_session=parent_session,
-                        role=role,
-                        stage=stage,
-                        attempt=attempt,
-                        is_subagent=bool(agent_id),
-                        provider=_as_str(
-                            _first(result_event.get("provider"), init_provider or None)
-                        ),
-                        model=_as_str(
-                            _first(result_event.get("model"), init_model or None)
-                        ),
-                        tokens=tokens,
-                        latency_ms=_nonneg_number(
-                            _first(
-                                result_event.get("latency_ms"),
-                                result_event.get("duration_ms"),
-                            )
-                        ),
-                        timestamp=_as_str(result_event.get("timestamp")),
-                        snapshot_mode="cumulative_deduped",
-                        has_usage=True,
-                        data_origin=_as_str(
-                            _first(result_event.get("data_origin"), data_origin)
-                        ),
-                    ),
-                    root_index,
-                )
-    return records, sessions, stats
+def _claude_session(path: Path, rows: list[dict]) -> tuple[str, str | None]:
+    """(session key, parent key). A session is its records' ``sessionId`` (else the file
+    stem); a Subagent Session is ``<sid>:agent:<id>``, its parent the main session or the
+    subagent that spawned it."""
+    native = next((sid for row in rows if (sid := _as_str(row.get("sessionId")))), None)
+    if (link := claude_log.subagent_link(path)) is None:
+        return native or path.stem, None
+    session, agent, parent_agent = link
+    parent = f"{session}:agent:{parent_agent}" if parent_agent else session
+    return f"{session}:agent:{agent}", parent
 
 
 def parse_claude_roots(
     roots: Iterable[tuple[Path, str, Iterable[tuple[Path, Path]]]],
 ) -> list[tuple[list[dict], dict]]:
-    results: dict[str, tuple[dict, int]] = {}
-    raw = [
-        _read_claude_root(root, label, results, index, files)
-        for index, (root, label, files) in enumerate(roots)
-    ]
-    messages: dict[tuple[str, str], dict] = {}
-    duplicates = False
-    for records, _, _ in raw:
-        for record in records:
-            if message_id := record.get("message_id"):
-                key = record["session_id"], message_id
-                previous = messages.get(key)
-                if previous is not None:
-                    duplicates = True
-                if previous is None or (
-                    record["has_usage"]
-                    and (not previous["has_usage"] or not previous["total_tokens"])
-                ):
-                    messages[key] = record
-    # A result can be aggregated with assistant rows from any file or root.
-    if results:
-        for records, _, _ in raw:
-            for record in records:
-                sid = record["session_id"]
-                candidate = results.get(sid)
-                if candidate is None:
-                    continue
-                result, _ = candidate
-                if record["has_usage"] and (
-                    record["total_tokens"] > 0
-                    or record["reasoning_tokens"]
-                    or result["total_tokens"] == 0
-                ):
-                    del results[sid]
-                    continue
-                for key in (
-                    "task_id",
-                    "role",
-                    "stage",
-                    "attempt",
-                    "provider",
-                    "model",
-                    "data_origin",
-                ):
-                    if result[key] is None:
-                        result[key] = record[key]
-    fallbacks: dict[int, list[dict]] = defaultdict(list)
-    for record, root_index in results.values():
-        fallbacks[root_index].append(record)
+    """Usage from Claude Code session files through the Session Event decoder.
 
+    Usage is the last record per ``message.id`` (streamed records repeat it, and a resumed
+    session copies it); the ``<synthetic>`` model is not a model. A stream-json stdout capture
+    (``system/init`` or ``result``) is reported unsupported and is not read for usage or cost.
+    """
     parsed: list[tuple[list[dict], dict]] = []
-    for index, (records, sessions, stats) in enumerate(raw):
-        if results or duplicates:
-            records = [
-                record
-                for record in records
-                if record["session_id"] not in results
-                and messages.get(
-                    (record["session_id"], record.get("message_id")), record
+    latest: dict[str, tuple[int, int]] = {}
+    for root_index, (root, label, files) in enumerate(roots):
+        stats = _source_stats("claude", label)
+        records: list[dict] = []
+        sessions: set[str] = set()
+        facts = {"user_turns": 0, "tool_calls": 0, "tool_errors": 0}
+        if not root.exists():
+            stats["status"] = "not-found"
+            parsed.append((records, stats))
+            continue
+        for path, _ in files:
+            stats["files"] += 1
+            rel = path.relative_to(root).as_posix()
+            rows = _iter_jsonl_tolerant(path, stats)
+            session_key, parent = _claude_session(path, rows)
+            sessions.add(session_key)
+            labels: dict = {}
+            events = []
+            if any(claude_log.is_stdout_capture(row) for row in rows):
+                stats["errors"].append(f"{path.name}: {claude_log.UNSUPPORTED_STDOUT}")
+                stats.setdefault("unsupported", []).append(
+                    claude_log.UNSUPPORTED_STDOUT
                 )
-                is record
-            ]
-            records.extend(fallbacks.get(index, ()))
-        used_sessions: set[str] = set()
-        for record in records:
-            sid = record["session_id"]
-            sessions.add(sid)
-            if record["has_usage"]:
-                used_sessions.add(sid)
-                stats["turns_with_usage"] += 1
-            stats["snapshot_modes"][record["snapshot_mode"]] += 1
+            for number, row in enumerate(rows, 1):
+                if row.get("type") == "mirror_meta":
+                    labels.update(
+                        {k: v for k, v in session_meta(row).items() if v is not None}
+                    )
+                    continue
+                row_events = claude_log.decode(row, f"{rel}:{number}", number)
+                events.extend(row_events)
+                message = (
+                    row.get("message") if isinstance(row.get("message"), dict) else {}
+                )
+                for event in row_events:
+                    if event.kind != "assistant":
+                        continue
+                    used = next((e for e in row_events if e.kind == "usage"), None)
+                    tokens = used.tokens if used is not None else _empty_tokens()
+                    row_session = (
+                        session_key
+                        if parent is not None
+                        else _as_str(row.get("sessionId")) or session_key
+                    )
+                    record = _record(
+                        record_id=f"claude:{rel}:{number}",
+                        source="claude",
+                        source_file=rel,
+                        session_id=row_session,
+                        task_id=_as_str(
+                            _first(
+                                message.get("task_id"),
+                                row.get("task_id"),
+                                labels.get("task_id"),
+                            )
+                        ),
+                        parent_session=parent,
+                        role=_as_str(
+                            _first(
+                                message.get("mirror_role"),
+                                row.get("mirror_role"),
+                                labels.get("role"),
+                            )
+                        ),
+                        stage=_as_str(_first(row.get("stage"), labels.get("stage"))),
+                        attempt=_nonneg_int(
+                            _first(row.get("attempt"), labels.get("attempt"))
+                        ),
+                        is_subagent=parent is not None,
+                        provider=_as_str(event.provider),
+                        model=_as_str(event.model),
+                        tokens=tokens,
+                        latency_ms=_nonneg_number(
+                            _first(message.get("latency_ms"), row.get("latency_ms"))
+                        ),
+                        timestamp=event.timestamp or None,
+                        snapshot_mode="delta",
+                        has_usage=tokens["total_tokens"] is not None,
+                        data_origin=_as_str(
+                            _first(row.get("data_origin"), labels.get("data_origin"))
+                        ),
+                    )
+                    key = event.call_id and f"{row_session}\0{event.call_id}"
+                    if key:
+                        record["message_id"] = event.call_id
+                        latest[key] = (root_index, len(records))
+                    records.append(record)
+                    sessions.add(row_session)
+            for key, value in session_facts(events).items():
+                facts[key] += value
+        stats["session_facts"] = facts
+        parsed.append((records, stats))
+        stats["_sessions"] = sessions
+    keep = set(latest.values())
+    result: list[tuple[list[dict], dict]] = []
+    for root_index, (records, stats) in enumerate(parsed):
+        sessions = stats.pop("_sessions", set())
+        records = [
+            record
+            for index, record in enumerate(records)
+            if "message_id" not in record or (root_index, index) in keep
+        ]
+        used_sessions = {r["session_id"] for r in records if r["has_usage"]}
         stats["turns_total"] = len(records)
+        stats["turns_with_usage"] = sum(1 for r in records if r["has_usage"])
+        stats["snapshot_modes"]["delta"] = len(records)
         stats["sessions"] = len(sessions)
         stats["sessions_with_usage"] = len(used_sessions)
-        parsed.append((records, stats))
-    return parsed
+        result.append((records, stats))
+    return result
 
 
 def parse_agy_root(
