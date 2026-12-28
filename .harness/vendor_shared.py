@@ -149,18 +149,19 @@ def main(argv=None) -> int:
     ap.add_argument("--root", type=Path, default=ROOT,
                     help="repository root (defaults to parent of .harness/)")
     args = ap.parse_args(argv)
+    ctx = CheckContext(args.root)
 
     if args.check:
-        result = run(CheckContext(args.root))
+        result = run(ctx)
         for line in result.lines or ((result.detail,) if result.status == "FAIL" else ()):
             print(line, file=sys.stderr)
         return 1 if result.status == "FAIL" else 0
     try:
-        expected = render(args.root)
+        expected = render(ctx.root)
     except generated.MissingSource as exc:
         print(f"vendor_shared: {exc}", file=sys.stderr)
         return 1
-    refused, written = generated.sync(args.root, expected, tool="vendor_shared", fix=FIX)
+    refused, written = generated.sync(ctx.root, expected, tool="vendor_shared", fix=FIX)
     for line in refused.values():
         print(line, file=sys.stderr)
     notes = {

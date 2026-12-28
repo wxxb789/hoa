@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import sys
 import tempfile
@@ -117,7 +118,9 @@ class VendorSharedTests(unittest.TestCase):
         result = self.gate()
         self.assertEqual(result.status, "FAIL")
         self.assertTrue(result.setup_error)
-        source = self.tmp / "catalog" / "manifest.yaml"
+        # CheckContext resolves the root, so every mode names the real path even when the temp
+        # directory is reached through a short (8.3) name or a junction, as on Windows CI runners.
+        source = Path(os.path.realpath(self.tmp)) / "catalog" / "manifest.yaml"
         self.assertEqual(result.detail, f"vendor_shared: missing shared source {source}")
         for args in ((), ("--check",)):
             with self.subTest(args=args):
