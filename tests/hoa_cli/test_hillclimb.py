@@ -140,9 +140,10 @@ class HillclimbTests(unittest.TestCase):
         return self.write_rows(name, [{"id": f"record-{i}", "text": text, "expected": want}
                                       for i, (text, want) in enumerate(examples)])
 
-    def command(self, name: str, *args: Path | str, api: str | None = "decisions", status: int = 0) -> tuple[str, str]:
+    def command(self, name: str, *args: Path | str, api: str | None = "decisions", status: int = 0,
+                workers: int = 2) -> tuple[str, str]:
         flags = [] if api is None or name == "split" else [
-            "--base-url", self.url, "--model", "fixture", "--api", api, "--workers", "2", "--max-rps", "0",
+            "--base-url", self.url, "--model", "fixture", "--api", api, "--workers", str(workers), "--max-rps", "0",
         ]
         out, err = io.StringIO(), io.StringIO()
         with patch.dict(os.environ, self.env, clear=True), redirect_stdout(out), redirect_stderr(err):
@@ -335,3 +336,11 @@ class HillclimbTests(unittest.TestCase):
         _, stderr = self.command("eval", "--rubric", self.candidate, "--dataset", dataset, status=2)
         self.assertIn("HTTP endpoint returned status 503", stderr)
         self.assertEqual(attempts("case-positive unavailable"), 1)
+
+    def test_hillclimb_stops_sending_after_the_first_failure(self) -> None:
+        # One worker sends in row order; fail-fast stops the states queued behind the failure.
+        dataset = self.labeled("abort.jsonl", ("case-positive unavailable", True),
+                               *((f"queued-{i}", False) for i in range(3)))
+        _, stderr = self.command("eval", "--rubric", self.candidate, "--dataset", dataset, status=2, workers=1)
+        self.assertIn("HTTP endpoint returned status 503", stderr)
+        self.assertEqual([text for _, _, text in self.server.requests], ["case-positive unavailable"])
