@@ -244,7 +244,7 @@ class OrcaLauncherTests(unittest.TestCase):
         self.assertIsInstance(state["pid"], int)
         if os.name == "nt":
             self.assertTrue(state["spawn"]["creationflags"] & gdd_process.NO_WINDOW, state["spawn"])
-        for filename in ("prompt.md", "run.json", "stderr.log", "events.ndjson", "cli.ndjson"):
+        for filename in ("prompt.md", "run.json", "stderr.log", "cli.ndjson"):
             self.assertTrue((run_dir / filename).exists(), filename)
         self.assertEqual(state["cwd"], str(self.home))
         self.assertEqual(state["environment"], "local")
@@ -489,6 +489,7 @@ class OrcaLauncherTests(unittest.TestCase):
         tail = self.run_adapter("tail", "stage", "1")
         self.assertEqual(tail.returncode, 0, tail.stderr)
         self.assertEqual(json.loads(tail.stdout)["state"], "done")
+        self.assertEqual(sorted(p.name for p in self.run_dir("stage").glob("events*")), [])
 
     def test_duplicate_slug_refuses_without_another_dispatch(self):
         self.start()

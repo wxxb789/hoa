@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 sys.path.insert(0, str(Path(__file__).absolute().parent))
-from runner_cases import PROMPT, RunnerCase, fold_fixture, route_fixture, wait_for_json
+from runner_cases import PROMPT, RunnerCase, fold_fixture, wait_for_json
 from agent_run import finalize, fold_line, load_route, new_acc
 
 
@@ -123,13 +123,12 @@ def test_default_fold_observes_provider_without_collecting_optional_telemetry():
     assert "copilot_usage" not in acc
 
 
-def test_refold_reconstructs_telemetry_from_the_run_plan(tmp_path, isolated_config):
-    (tmp_path / "state.json").write_text('{"agent":"copilot"}', encoding="utf-8")
+def test_recovery_keeps_the_telemetry_the_last_progress_tick_wrote(tmp_path, isolated_config):
+    telemetry = {"mcp_server_status": {"tickets": "needs-auth"}, "copilot_usage": {"premiumRequests": 0.25}}
+    (tmp_path / "state.json").write_text(json.dumps({"agent": "copilot", "telemetry": telemetry}), encoding="utf-8")
     (tmp_path / "run.json").write_text('{"telemetry":true}', encoding="utf-8")
-    (tmp_path / "events.ndjson").write_bytes(Path(route_fixture("copilot")).read_bytes())
     state = finalize(tmp_path, -1, recovered=True)
-    assert state["telemetry"]["mcp_server_status"]["tickets"] == "needs-auth"
-    assert state["telemetry"]["copilot_usage"]["premiumRequests"] == 0.25
+    assert state["telemetry"] == telemetry
 
 
 class CopilotRunnerTests(RunnerCase):

@@ -132,10 +132,10 @@ not against a real macOS/BSD service restart.
   rather than `--release` unless the stage specifically builds a release artifact.
 - **Never run `git stash` in linked worktrees.** The stash stack is shared across all worktrees of
   the repository and cross-contaminates parallel lanes.
-- **Detect stalls by event growth, not process liveness or wrapper exit.** A background waiter
+- **Detect stalls by event progress, not process liveness or wrapper exit.** A background waiter
   killed by a shell timeout does not mean the detached stage exited; conversely, a hung stream can
-  keep the process alive for hours without emitting events. Poll `events` byte growth with an idle
-  threshold larger than the slowest build/test gate (for example 1800 s when compiling).
+  keep the process alive for hours without emitting events. Poll `state.json`'s `last_event_at`
+  with an idle threshold larger than the slowest build/test gate (for example 1800 s when compiling).
 
 ## 10. Pipe hangs, unchecked pipeline exits, and unbounded retry loops
 

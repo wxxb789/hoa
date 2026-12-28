@@ -175,7 +175,6 @@ def refresh_locked(run_dir):
                 "error": "missing or non-Paseo state.json"}
     if os.path.exists(os.path.join(run_dir, "finalized")):
         return state
-    previous = state.get("state"), state.get("paseo_status")
     try:
         agent = json_cli(state, ["inspect", state["agent_id"], "--json"])
         if not isinstance(agent, dict) or agent.get("Id") != state["agent_id"]:
@@ -197,10 +196,6 @@ def refresh_locked(run_dir):
     except (RuntimeError, KeyError) as exc:
         state.update(state="unknown", exit=None, paseo_status=None, error=str(exc))
     state["observed_at"] = support.now_iso()
-    if previous != (state["state"], state.get("paseo_status")):
-        with open(os.path.join(run_dir, "events.ndjson"), "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"type": "paseo_status", "at": state["observed_at"],
-                                     "state": state["state"], "status": state.get("paseo_status")}) + "\n")
     if state["state"] in EXITS:
         fetch_answer(state)
         finalize(state)
@@ -273,7 +268,7 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
                  "paseo_argv": prefix, "run_dir": run_dir, "pid": None, "agent_id": None,
                  "session_id": "", "model": args.model, "thinking": args.thinking,
                  "result_schema": schema}
-        for file, text in (("prompt.md", prompt), ("stderr.log", ""), ("events.ndjson", "")):
+        for file, text in (("prompt.md", prompt), ("stderr.log", "")):
             text_file(run_dir, file, text)
         if parent := inherited_parent():
             text_file(run_dir, LINEAGE_FILE, json.dumps({"parentAgentId": parent}) + "\n")
@@ -410,8 +405,8 @@ def main(argv=None):
     if args.command == "kill" and (problem := support.cleanup_supervisor(run_dir, state)):
         raise RuntimeError(problem)
     if args.command == "tail":
-        with open(os.path.join(run_dir, "events.ndjson"), encoding="utf-8") as handle:
-            sys.stdout.write("".join(handle.readlines()[-max(1, args.lines):]))
+        # The run's state, as state.json records it; no events file is kept.
+        print(json.dumps({key: state.get(key) for key in ("state", "paseo_status", "observed_at")}))
         return 0
     if args.command == "answer":
         answer = Path(run_dir, "answer.md")

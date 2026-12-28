@@ -1,6 +1,6 @@
 # Goal 0024 — GDD stops saving Host stdout
 
-Status: provisional — revalidate before activation
+Status: ready (revalidated 2026-12-29: Goal 0022 merged as #343, Goal 0023 is #345, and no other reader of `events*.ndjson` appeared; the adapter change stays in this goal, well under 8h)
 Cycle Budget: 4-8h (justified: the writer, the crash refold, and the byte fields each assume the file the others maintain, so they go together; max 24h full cycle)
 Prerequisite: 0022, 0023
 Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md) §3

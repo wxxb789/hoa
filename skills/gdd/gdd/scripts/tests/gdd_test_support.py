@@ -127,7 +127,7 @@ def wait_for_json(path, predicate, deadline):
         if time.monotonic() >= deadline:
             tails = []
             directories = [path.parent, *sorted(path.parent.glob("runs/*/*"), reverse=True)[:2]]
-            names = ("runner.log", "stderr.log", "events.ndjson", "cli.ndjson", "argv.ndjson")
+            names = ("runner.log", "stderr.log", "cli.ndjson", "argv.ndjson")
             for log in (directory / name for directory in directories for name in names):
                 try:
                     with log.open("rb") as handle:

@@ -85,7 +85,7 @@ describe("mapRun", () => {
 
   it("ignores the retired events_* fields and the event log entirely", () => {
     const summary = mapRun(
-      { files: files({}, { events_bytes: 99, events_truncated: true, events_dropped_bytes: 7 }), verdicts: verdicts([222]) },
+      { files: files({}, Object.fromEntries(["bytes", "truncated", "dropped_bytes"].map((key) => [`events_${key}`, key === "truncated" ? true : 7]))), verdicts: verdicts([222]) },
       NOW,
     );
     expect(summary.countersPartial).toBe(false);

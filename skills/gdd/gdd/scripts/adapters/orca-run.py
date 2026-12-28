@@ -245,7 +245,6 @@ def refresh_locked(run_dir):
                 "error": "missing or non-Orca state.json"}
     if os.path.exists(os.path.join(run_dir, "finalized")):
         return state
-    previous = state.get("state"), state.get("orca_state"), state.get("waiting_on_human")
     try:
         if not state.get("dispatch_id"):
             raise RuntimeError("missing dispatch identity; the start outcome is unconfirmed")
@@ -287,12 +286,6 @@ def refresh_locked(run_dir):
         state.update(state="unknown", exit=None, orca_state=None, error=str(exc))
         state.pop("waiting_on_human", None)
     state["observed_at"] = support.now_iso()
-    if previous != (state["state"], state.get("orca_state"), state.get("waiting_on_human")):
-        with open(os.path.join(run_dir, "events.ndjson"), "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"type": "orca_status", "at": state["observed_at"],
-                                     "state": state["state"], "status": state.get("orca_state"),
-                                     "waiting_on_human": state.get("waiting_on_human")},
-                                    ensure_ascii=False) + "\n")
     if state["state"] in EXITS:
         fetch_answer(state)
         finalize(state)
@@ -392,7 +385,7 @@ def start_locked(args, slug, prefix, cwd, prompt, schema, run_dir, mode, launche
                  "keep_open": keep_open, "run_dir": run_dir, "pid": None, "dispatch_id": None,
                  "task_id": None, "run_id": None, "terminal": None, "session_id": "",
                  "model": args.model, "thinking": args.thinking, "result_schema": schema}
-        for file, text in (("prompt.md", prompt), ("stderr.log", ""), ("events.ndjson", "")):
+        for file, text in (("prompt.md", prompt), ("stderr.log", "")):
             text_file(run_dir, file, text)
         publish(state)
         support.write_json(os.path.join(run_dir, "run.json"),
@@ -579,8 +572,9 @@ def main(argv=None):
     if args.command == "kill" and (problem := support.cleanup_supervisor(run_dir, state)):
         raise RuntimeError(problem)
     if args.command == "tail":
-        with open(os.path.join(run_dir, "events.ndjson"), encoding="utf-8") as handle:
-            sys.stdout.write("".join(handle.readlines()[-max(1, args.lines):]))
+        # The run's state, as state.json records it; no events file is kept.
+        print(json.dumps({key: state.get(key) for key in ("state", "orca_state", "waiting_on_human", "observed_at")},
+                         ensure_ascii=False))
         return 0
     if args.command == "answer":
         answer = Path(run_dir, "answer.md")

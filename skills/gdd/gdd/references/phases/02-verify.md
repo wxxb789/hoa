@@ -11,7 +11,7 @@ The agent's report is a claim, never evidence:
   the resolved value with the gate evidence, so two runs of one commit can be compared honestly.
 - If an interrupted gate did not reach its `restore` step, the artifact directory is dirty (a half-built
   `dist/`); restore it before re-running.
-- Read model and provider metadata early before `events.ndjson` truncates (`events_truncated`); when the
+- Read model and provider metadata from `state.json` (`observed_provider`, `observed_model`); when the
   run record says `model: null`, cite the CLI config's default as config default, never as the run's fact.
 - Run the repo's gates yourself and read real exit codes.
 - **Exit 0 means the process ended, not that the phase finished.** Require terminal gate results

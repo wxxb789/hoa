@@ -13,7 +13,6 @@ only in the environment, not the config file. Other keys resolve from the enviro
 | `DSH_RUN_PROFILE` | launcher `--profile` | `headless` |
 | `DSH_PERMISSION_MODE` | app `--permission-mode`; verify the resulting write boundary | `workspace-write` |
 | `DSH_APPROVAL_POLICY` | app `--approval-policy`; any other value is refused | `never` |
-| `GDD_RUN_EVENTS_MAX_BYTES` | retained event-log bound | `8388608` |
 | `GDD_RUN_START_GRACE_SECONDS` | how long a run with no recorded PID is still starting | `60` |
 | `GDD_RUN_STOP_WAIT_SECONDS` | how long `kill` waits for the run to finalize itself | `20` |
 | `GDD_RUN_DRAIN_TIMEOUT_SECONDS` | how long the runner waits for dsh's stdout to reach EOF after dsh exits | `30` |

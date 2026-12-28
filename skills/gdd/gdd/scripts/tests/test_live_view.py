@@ -116,20 +116,14 @@ class LiveViewTests(RunnerCase):
                             for entry in final["activity"]))
         self.assertEqual(stage_result.error(final, SCHEMA), "")
 
-    def test_tail_reads_state_json_even_after_events_ndjson_is_deleted(self):
+    def test_tail_reads_state_json_while_running_and_after_finalize(self):
         path, release = self.paused("tail-live", "omp", 9)
         self.wait_state(path, lambda s: s.get("current_tool"))
-        log = path.parent / "events.ndjson"
-        try:
-            log.unlink()
-        except PermissionError:  # Windows: the runner holds the log open, so empty it instead
-            log.write_bytes(b"")
         lines = self.cli("tail", "tail-live", "3").stdout.splitlines()
         self.assertEqual(lines[-1], "tool_execution_start: bash: Running requested echo")
         self.assertEqual(len(lines), 3)
         release.touch()
         self.finished("tail-live")
-        log.unlink(missing_ok=True)
         lines = self.cli("tail", "tail-live", "100").stdout.splitlines()
         self.assertEqual(len(lines), len(events("omp")))
         self.assertEqual(lines[-1], "agent_end")
