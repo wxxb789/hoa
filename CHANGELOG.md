@@ -6,6 +6,13 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **`hoa mirror analyze` usage tests table-driven (tests):** the 2,527-line
+  `tests/hoa_cli/test_mirror_usage.py` becomes `test_mirror_usage_codex.py` (Codex rollouts, exec
+  streams, SQLite, reconciliation) and `test_mirror_usage.py` (OMP, Pi, Claude, AGY, GDD
+  attribution, root overlap), 1,726 formatted lines in all. Log rows come from one set of builders
+  in `tests/hoa_cli/mirror_usage_support.py` instead of nested JSON literals. All 104 cases stay;
+  the covered arcs are unchanged and no seeded mutant the old file killed survives the new one.
+
 - **`hoa personal` tests split by behavior (tests):** the 3,879-line `tests/hoa_cli/test_personal.py`
   becomes five files under 1000 lines each (catalog/init/update, proposals, third-party graph,
   filesystem safety, recovery) sharing `tests/hoa_cli/personal_support.py`. Nineteen tests whose

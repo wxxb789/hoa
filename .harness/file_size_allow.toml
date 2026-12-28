@@ -21,10 +21,6 @@ due = 2027-02-28
 reason = "GDD runner module; split by behavior after the session-log and live-view goals land"
 due = 2027-02-28
 
-[allow."tests/hoa_cli/test_mirror_usage.py"]
-reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-due = 2027-01-31
-
 [allow."tests/test_gdd_nonconvergence.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
 due = 2027-01-31

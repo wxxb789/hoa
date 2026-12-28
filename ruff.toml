@@ -162,7 +162,6 @@ mypy-init-return = true
 "tests/hoa_cli/test_mine_bridge.py" = ["ANN"]
 "tests/hoa_cli/test_mirror_compare.py" = ["ANN"]
 "tests/hoa_cli/test_mirror_report.py" = ["ANN"]
-"tests/hoa_cli/test_mirror_usage.py" = ["ANN"]
 "tests/hoa_cli/test_personal_snapshots_and_routing.py" = ["ANN"]
 "tests/hoa_cli/test_python_floor.py" = ["ANN"]
 "tests/hoa_cli/test_redact.py" = ["ANN"]

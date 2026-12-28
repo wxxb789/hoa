@@ -4385,20 +4385,6 @@
         "lineCount": 1
       }
     ],
-    "tests/hoa_cli/test_mirror_usage.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 2
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 2
-      }
-    ],
     "tests/hoa_cli/test_personal_snapshots_and_routing.py": [
       {
         "rule": "missing-attribute",
