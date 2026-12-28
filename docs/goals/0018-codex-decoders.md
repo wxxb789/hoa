@@ -1,6 +1,6 @@
 # Goal 0018 — Codex decoders: rollout (plain and zstd) and thread store
 
-Status: provisional — revalidate before activation
+Status: ready — revalidated 2026-12-29 against local rollouts (key names and counts only)
 Cycle Budget: 8-16h (justified: rollout and thread store share one double-count rule that must be proven in a single fixture, and the exec-stream parser and its reconciliation are deleted; max 24h full cycle)
 Prerequisite: 0015, 0017
 Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md)

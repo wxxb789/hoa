@@ -6,6 +6,8 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 
+from .codex_log import open_binary
+
 ROLES = ("parent", "worker", "stages", "retries", "review", "rework")
 SNAPSHOT_MODES = ("delta", "cumulative_deduped")
 _TOKEN_FIELDS = (
@@ -69,7 +71,7 @@ def _iter_jsonl_tolerant(path: Path, stats: dict) -> list[dict]:
     skipped = 0
     origins = set(stats.get("data_origins", ()))
     try:
-        with path.open("rb") as handle:
+        with open_binary(path) as handle:
             for line in handle:
                 if not line.strip():
                     continue
@@ -245,14 +247,19 @@ def session_meta(record: dict) -> dict:
 def usage_files(
     root: Path, source: str, seen: set[Path]
 ) -> Iterable[tuple[Path, Path]]:
-    pattern = "state.json" if source == "gdd-runs" else "*.jsonl"
+    patterns = {"gdd-runs": ("state.json",), "codex": ("*.jsonl", "*.jsonl.zst")}
     skip_name = {
         "omp": "changes.jsonl",
         "pi": "changes.jsonl",
         "claude": "journal.jsonl",
     }.get(source)
     paths = sorted(
-        p for p in root.rglob(pattern) if p.name != skip_name and p.is_file()
+        {
+            p
+            for pattern in patterns.get(source, ("*.jsonl",))
+            for p in root.rglob(pattern)
+            if p.name != skip_name and p.is_file()
+        }
     )
     if source == "codex":
         for name in ("state_5.sqlite", "state.sqlite"):

@@ -6,6 +6,21 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Codex decoders (Goal 0018):** `hoa_cli.history.codex_log` reads Codex rollouts into **Session
+  Events**; `history extract`, `mirror analyze`, and `mirror profile --session` share it. Behaviour
+  changes:
+  - `rollout-*.jsonl.zst` is read (stdlib `compression.zstd`) by every consumer; older Codex
+    history was invisible before.
+  - Only the first `session_meta` describes the thread. A subagent rollout's later
+    `session_meta` is the inherited parent prefix; the parent is
+    `source.subagent.thread_spawn.parent_thread_id`.
+  - With paginated history, tool events and user input come from `item_completed` only; a tool
+    error is `status: failed`, a non-zero `exit_code`, or an MCP `isError`. The `EXIT_ERR_RE`
+    output heuristic is gone; pre-pagination outputs read the exit-code header.
+  - The `codex exec --json` stdout parsers in usage and Mirror profile, and the rollout ↔ exec
+    reconciliation, are deleted. A stdout capture is reported `unsupported`.
+  - `mirror analyze` reports Codex `session_facts`.
+
 - **Typed gdd routes and skill scripts (annotation debt):** the eight gdd route modules, `land-queue`,
   `review-evidence`, `review-receipt`, `gdd-consolidate`'s `batch_audit`, and five `writing` scripts
   are fully annotated and leave both debt lists (`ruff.toml` waivers 164 -> 148 files, `ty` baseline

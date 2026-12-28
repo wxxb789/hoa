@@ -2125,12 +2125,6 @@
         "startColumn": 33,
         "endColumn": 57,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 39,
-        "endColumn": 65,
-        "lineCount": 1
       }
     ],
     "src/hoa_cli/history/usage_common.py": [

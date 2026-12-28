@@ -9,6 +9,7 @@ from itertools import batched, groupby
 from operator import itemgetter
 from pathlib import Path
 
+from .codex_log import is_rollout, rollouts
 from .codex_rollout import (
     _codex_clean_thread,
     _codex_project,
@@ -181,11 +182,7 @@ def extract_codex_root(
                     continue
                 include_clean = _codex_clean_thread(source, role)
                 rollout = root / rollout_path if rollout_path else None
-                if (
-                    rollout is not None
-                    and rollout.suffix.lower() == ".jsonl"
-                    and rollout.is_file()
-                ):
+                if rollout is not None and is_rollout(rollout) and rollout.is_file():
                     parsed = _read_codex_rollout_with_cursor(
                         rollout,
                         scope,
@@ -306,7 +303,7 @@ def extract_codex_root(
                         )
             coverage["skipped_threads"] += len(pending)
     else:
-        for rollout in sorted(root.rglob("rollout-*.jsonl")):
+        for rollout in rollouts(root):
             if rollout.is_file():
                 if scope.cursor is not None and scope.cursor.is_json:
                     stat_now = rollout.stat()

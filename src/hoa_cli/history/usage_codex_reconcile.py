@@ -87,7 +87,6 @@ def _select_codex_representation(
     alternate: list[dict],
     *,
     stats: dict | None = None,
-    alternate_view: bool = False,
 ) -> list[dict]:
     """Merge identifiable responses; keep one view of anonymous overlapping usage."""
 
@@ -115,97 +114,16 @@ def _select_codex_representation(
                 if record["has_usage"] and not record.get("response_id")
             )
 
-        def same_exec_file(record: dict, anonymous: dict) -> bool:
-            return (
-                anonymous["record_id"].startswith("codex-stream:")
-                and record["root_index"] == anonymous["root_index"]
-                and record["source_file"] == anonymous["source_file"]
-            )
-
         current_anonymous = next(anonymous_usage(current), None)
-        overlapping_views = False
-        if alternate_view and current_rank[0] and alternate_rank[0]:
-            alternate_anonymous = next(anonymous_usage(alternate), None)
-            anonymous = current_anonymous or alternate_anonymous
-            overlapping_views = anonymous is not None
-            if (
-                anonymous is not None
-                and anonymous["record_id"].startswith("codex-stream:")
-                and (current_anonymous is None or alternate_anonymous is None)
-            ):
-                mixed, keyed = (
-                    (current, alternate)
-                    if current_anonymous is not None
-                    else (alternate, current)
-                )
-                # An exec file emits anonymous usage only for turns without keyed
-                # responses. Match the IDs even when their usage is incomplete.
-                stream_ids = {
-                    rid
-                    for record in mixed
-                    if (rid := record.get("response_id"))
-                    and same_exec_file(record, anonymous)
-                }
-                if all(
-                    rid in stream_ids
-                    for record in keyed
-                    if (rid := record.get("response_id"))
-                ):
-                    current, alternate = mixed, keyed
-                    current_anonymous = None  # Retained, but not overlapping.
-                    overlapping_views = False
-
-        ambiguous = False
-        if overlapping_views:
-
-            def observed(
-                records: list[dict],
-            ) -> tuple[int, int, dict[str, tuple[int, int]]]:
-                input_tokens = output_tokens = 0
-                responses: dict[str, tuple[int, int]] = {}
-                for record in records:
-                    if record["has_usage"]:
-                        input_count = record["input_tokens"]
-                        output_count = record["output_tokens"]
-                        input_tokens += input_count
-                        output_tokens += output_count
-                        if response_id := record.get("response_id"):
-                            responses[response_id] = (input_count, output_count)
-                return input_tokens, output_tokens, responses
-
-            # Compare whole views when anonymous usage might already cover the
-            # other view's response IDs, rather than unioning their responses.
-            identified, other = (
-                (alternate, current)
-                if current_anonymous is not None
-                else (current, alternate)
-            )
-            identified_input, identified_output, responses = observed(identified)
-            other_input, other_output, other_responses = observed(other)
-            if (
-                len(responses) == len(identified)
-                and identified_input >= other_input
-                and identified_output >= other_output
-                and all(
-                    responses.get(rid) == usage
-                    for rid, usage in other_responses.items()
-                )
-            ):
-                current, alternate = identified, other
-                current_anonymous = None
-            else:
-                ambiguous = (
-                    identified_input != other_input
-                    or identified_output != other_output
-                    or responses != other_responses
-                )
-        elif not alternate_view and current_rank[0] and alternate_rank[0]:
-            ambiguous = any(
+        ambiguous = (
+            current_rank[0]
+            and alternate_rank[0]
+            and any(
                 record["snapshot_mode"] == "delta" or current_rank[3]
                 for group in (current, alternate)
                 for record in anonymous_usage(group)
             )
-
+        )
         if ambiguous:
             stats["errors"].append(
                 f"{alternate[0]['session_id']}: ambiguous Codex usage overlap between "
@@ -223,14 +141,11 @@ def _select_codex_representation(
                 continue
             index = exact.get(response_id)
             if index is None:
-                anonymous_overlap = current_anonymous is not None or overlapping_views
-            elif current_anonymous is not None:
-                previous = current[index]
-                anonymous_overlap = not previous["has_usage"] and not same_exec_file(
-                    previous, current_anonymous
-                )
+                anonymous_overlap = current_anonymous is not None
             else:
-                anonymous_overlap = False
+                anonymous_overlap = (
+                    current_anonymous is not None and not current[index]["has_usage"]
+                )
             if anonymous_overlap and record["has_usage"]:
                 continue
             _append_codex_record(
