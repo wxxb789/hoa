@@ -23,3 +23,9 @@ _Avoid_: host format, transcript type, schema
 **Session Event**:
 One normalized fact read from a single record of a **Session Log Format**, such as a user turn, a tool call, a tool result, an error, or token usage, together with its locator in the log.
 _Avoid_: step, row, observation
+
+## Rubric scoring
+
+**Rubric Stage**:
+A set of typed questions that a decision endpoint answers about one text, such as a span of a **Session**, plus the axes that score those answers: a mechanism choice with its routine labels and one novel label, and an ordered score. It is neither a GDD stage nor a skill of kind `stage`.
+_Avoid_: stage (unqualified), stage config
