@@ -164,8 +164,14 @@ def parse_omp_root(
         for row, row_events in entries:
             if row.get("type") == "model_change":
                 current_provider, current_model = split_model_identity(
-                    _as_str(row.get("provider")) or "",
-                    _as_str(_first(row.get("modelId"), row.get("model"))) or "",
+                    _as_str(_first(row.get("provider"), current_provider or None))
+                    or "",
+                    _as_str(
+                        _first(
+                            row.get("modelId"), row.get("model"), current_model or None
+                        )
+                    )
+                    or "",
                 )
                 continue
             if row.get("type") == "session" and row is not header:
@@ -173,6 +179,8 @@ def parse_omp_root(
                 meta = session_meta(row)
                 session_id = meta["session_id"] or rel
                 sessions.setdefault(session_id, False)
+                current_provider = meta["provider"] or ""
+                current_model = meta["model"] or ""
                 continue
             # HOA cohort labels (task, role, stage, attempt, latency, origin) may annotate a row.
             message = row.get("message") if isinstance(row.get("message"), dict) else {}
@@ -228,9 +236,7 @@ def parse_omp_root(
                         model=model or None,
                         tokens=event.tokens if event is not None else _empty_tokens(),
                         latency_ms=latency,
-                        timestamp=(event.timestamp or None)
-                        if event is not None
-                        else None,
+                        timestamp=source_event.timestamp or _as_str(row.get("ts")),
                         snapshot_mode="delta",
                         has_usage=has_usage,
                         data_origin=_as_str(label["data_origin"]),
