@@ -8,7 +8,7 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 - **Type hints required (harness):** Ruff now enforces the `ANN` rules, so every new or edited
   Python function needs parameter and return annotations, and `Any` in a signature needs a
-  `# noqa: ANN401` with a reason. The 197 files that predate the rule are listed under
+  `# noqa: ANN401` with a reason. The 198 files that predate the rule are listed under
   `[lint.per-file-ignores]` in `ruff.toml`. The new `type-hint-debt` check keeps that list
   honest and shrinking: it runs Ruff's `ANN` rules with no configuration and no `# noqa` over every
   tracked Python file (only `# noqa: ANN401` keeps its effect), so nothing can hide a missing
