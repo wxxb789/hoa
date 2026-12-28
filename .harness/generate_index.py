@@ -35,6 +35,7 @@ if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 import yaml
 from checks import check_skill_links as links
+from lib import generated
 from lib import skill_metadata as sm
 from lib.result import CheckContext, CheckResult
 
@@ -421,6 +422,10 @@ def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
     return "".join(out)
 
 
+FIX = "uv run python .harness/generate_index.py"
+INDEXES = (("en", "index.md"), ("zh", "index.zh-CN.md"))
+
+
 def _catalog(ctx: CheckContext) -> tuple[list[dict], list[str]]:
     rows = collect(ctx=ctx)
     retired = retired_names(
@@ -436,15 +441,8 @@ def run(ctx: CheckContext) -> CheckResult:
     except ValueError as exc:
         return CheckResult("FAIL", f"generate_index: {exc}")
 
-    stale: list[str] = []
-    for lang, filename in (("en", "index.md"), ("zh", "index.zh-CN.md")):
-        content = render(rows, lang, retired)
-        target = ctx.root / filename
-        if not target.is_file() or target.read_text(encoding="utf-8") != content:
-            stale.append(
-                f"generate_index: {filename} is stale; run "
-                "uv run python .harness/generate_index.py"
-            )
+    expected = {filename: render(rows, lang, retired) for lang, filename in INDEXES}
+    stale = generated.check(ctx.root, expected, tool="generate_index", fix=FIX)
     if stale:
         return CheckResult("FAIL", f"{len(stale)} catalog index file(s) stale", tuple(stale))
     return CheckResult("PASS", f"catalog indexes up to date ({len(rows)} artifacts)")
@@ -472,15 +470,14 @@ def main(argv=None) -> int:
         print(f"generate_index: {e}", file=sys.stderr)
         return 1
 
-    for lang, filename in (("en", "index.md"), ("zh", "index.zh-CN.md")):
-        content = render(rows, lang, retired)
-        target = ctx.root / filename
-        # Preserve the existing checkout's line-ending style.
-        if target.exists() and b"\r\n" in target.read_bytes()[:2048]:
-            content = content.replace("\n", "\r\n")
-        target.write_bytes(content.encode("utf-8"))
-        print(f"wrote {filename} ({len(rows)} artifacts)")
-    return 0
+    expected = {filename: render(rows, lang, retired) for lang, filename in INDEXES}
+    refused, _ = generated.sync(ctx.root, expected, tool="generate_index", fix=FIX)
+    for filename in expected:
+        if filename in refused:
+            print(refused[filename], file=sys.stderr)
+        else:
+            print(f"wrote {filename} ({len(rows)} artifacts)")
+    return 1 if refused else 0
 
 
 if __name__ == "__main__":
