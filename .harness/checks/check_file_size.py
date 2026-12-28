@@ -25,7 +25,8 @@ from hoa_cli.harness.loc_scan import (  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ALLOW_FILE = ".harness/file_size_allow.toml"
-TODO_DATE = re.compile(r"^\d{4}-\d{2}$")
+TODO_DATE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+TODO_ITEM = re.compile(r"^- \*\*(\d{4}-\d{2}):", re.M)
 
 
 def _load_allow(root: Path) -> tuple[dict[str, str], list[str]]:
@@ -36,6 +37,8 @@ def _load_allow(root: Path) -> tuple[dict[str, str], list[str]]:
         table = tomllib.loads(path.read_text(encoding="utf-8")).get("allow", {})
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         return {}, [f"{ALLOW_FILE}: {error}"]
+    if not isinstance(table, dict):
+        return {}, [f"{ALLOW_FILE}: [allow] must be a table of paths"]
     allow: dict[str, str] = {}
     problems: list[str] = []
     for rel, entry in table.items():
@@ -50,6 +53,21 @@ def _load_allow(root: Path) -> tuple[dict[str, str], list[str]]:
     return allow, problems
 
 
+def _todo_items(root: Path) -> tuple[dict[str, str], list[str]]:
+    """Map each `- **YYYY-MM:` TODO.md item to its text, up to the next `- ` line."""
+    path = root / "TODO.md"
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    except UnicodeDecodeError as error:
+        return {}, [f"TODO.md: {error}"]
+    items: dict[str, str] = {}
+    for match in TODO_ITEM.finditer(text):
+        end = text.find("\n- ", match.end())
+        body = text[match.start() : len(text) if end < 0 else end]
+        items[match[1]] = items.get(match[1], "") + body
+    return items, []
+
+
 def run(ctx: CheckContext) -> CheckResult:
     root = ctx.root
     try:
@@ -57,8 +75,8 @@ def run(ctx: CheckContext) -> CheckResult:
     except LocScanError as error:
         return CheckResult("FAIL", f"loc-scan: {error}")
     allow, problems = _load_allow(root)
-    todo_path = root / "TODO.md"
-    todo_text = todo_path.read_text(encoding="utf-8") if todo_path.is_file() else ""
+    todo_items, todo_problems = _todo_items(root)
+    problems += todo_problems
     over = {item.path: item.loc for item in report.violations}
     for rel, loc in sorted(over.items()):
         if rel not in allow:
@@ -71,7 +89,7 @@ def run(ctx: CheckContext) -> CheckResult:
             problems.append(
                 f"{ALLOW_FILE}: {rel} is gone or within {DEFAULT_THRESHOLD} lines; drop its entry"
             )
-        elif f"**{todo}:" not in todo_text or rel not in todo_text:
+        elif rel not in todo_items.get(todo, ""):
             problems.append(
                 f"{ALLOW_FILE}: {rel} needs a TODO.md item dated **{todo}: naming the file"
             )

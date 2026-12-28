@@ -35,6 +35,7 @@ def _allow(rel: str, todo: str = "2027-01") -> str:
 
 BIG = "x = 1\n" * 1001
 TODO = "- **2027-01: Split big.py.**\n"
+OTHER = "- **2027-01: Split other.py.**\n- **2027-02: Split big.py.**\n"
 
 
 @pytest.mark.parametrize(
@@ -60,10 +61,21 @@ TODO = "- **2027-01: Split big.py.**\n"
             'todo = "YYYY-MM"',
         ),
         (
+            {"big.py": BIG, ALLOW: _allow("big.py"), "TODO.md": OTHER},
+            "FAIL",
+            "needs a TODO.md item dated **2027-01:",
+        ),
+        (
+            {"big.py": BIG, ALLOW: _allow("big.py", "2027-13"), "TODO.md": TODO},
+            "FAIL",
+            'todo = "YYYY-MM"',
+        ),
+        (
             {"small.py": "x = 1\n", ALLOW: _allow("small.py")},
             "FAIL",
             "small.py is gone or within",
         ),
+        ({ALLOW: "allow = []\n"}, "FAIL", "[allow] must be a table"),
         ({ALLOW: "[allow\n"}, "FAIL", ALLOW),
     ],
     ids=[
@@ -74,7 +86,10 @@ TODO = "- **2027-01: Split big.py.**\n"
         "allowed",
         "no-todo",
         "bad-date",
+        "file-named-under-another-month",
+        "month-13",
         "stale",
+        "allow-not-table",
         "bad-toml",
     ],
 )
