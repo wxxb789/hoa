@@ -13,7 +13,7 @@ from tests.hoa_cli.mirror_usage_support import (
     ACME,
     ACME_CODEX,
     GDD_COLUMNS,
-    Json,
+    LogRow,
     analyze,
     assistant,
     event,
@@ -41,8 +41,8 @@ def _agy_transcript(root: Path, conversation: str) -> Path:
     )
 
 
-def _claude(session: str | None = None, **message: object) -> Json:
-    row: Json = {"type": "assistant", "message": message}
+def _claude(session: str | None = None, **message: object) -> LogRow:
+    row: LogRow = {"type": "assistant", "message": message}
     if session is not None:
         row["sessionId"] = session
     return row
@@ -190,7 +190,7 @@ def test_nested_subagents_forks_and_new_session_headers(
     project = root / source / "project"
     parent = project / "parent.session.jsonl"
 
-    def turn(entry_id: str) -> Json:
+    def turn(entry_id: str) -> LogRow:
         row = assistant(usage={"input": 7, "output": 3})
         return {**row, "id": entry_id, "timestamp": "2026-12-01T10:00:00Z"}
 

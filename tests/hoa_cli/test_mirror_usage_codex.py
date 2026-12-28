@@ -13,7 +13,8 @@ from tests.hoa_cli.mirror_usage_support import (
     ACME,
     ACME_CODEX,
     Digest,
-    Json,
+    LogRow,
+    Report,
     analyze,
     digest,
     errors,
@@ -40,7 +41,7 @@ def _sqlite_threads(path: Path, columns: str, *rows: tuple[object, ...]) -> None
         db.commit()
 
 
-def _dual(tmp: Path, rollout: list[Json], stream: list[Json]) -> Json:
+def _dual(tmp: Path, rollout: list[LogRow], stream: list[LogRow]) -> Report:
     """Analyze a rollout and an exec stream of one thread from two Codex roots."""
     write_jsonl(tmp / "rollout" / "rollout.jsonl", [meta("shared-thread"), *rollout])
     write_jsonl(tmp / "exec" / "exec.jsonl", stream)
@@ -163,8 +164,8 @@ def test_codex_duplicate_legacy_snapshots_do_not_repeat_the_last_delta(
 def test_codex_checkpoint_registers_turn_count_without_replaying_its_delta(
     tmp_path: Path, delta_before_checkpoint: bool, count_at: str
 ) -> None:
-    def update(turn_count: int, input_tokens: int, cumulative: int = 0) -> Json:
-        info: Json = {"last_token_usage": usage(input_tokens, 10)}
+    def update(turn_count: int, input_tokens: int, cumulative: int = 0) -> LogRow:
+        info: LogRow = {"last_token_usage": usage(input_tokens, 10)}
         if cumulative:
             info["total_token_usage"] = usage(cumulative, 20)
         row = token_count(**info)
@@ -256,7 +257,7 @@ def test_codex_response_records_and_exec_stream_are_one_thread(
     ],
 )
 def test_codex_mixed_rollout_is_not_added_to_identified_stream_usage(
-    tmp_path: Path, first: Json, total: int, complete: bool
+    tmp_path: Path, first: LogRow, total: int, complete: bool
 ) -> None:
     second = usage(50, 10)
     root = tmp_path / "codex"
@@ -298,7 +299,7 @@ def test_codex_dual_views_merge_subsets_of_the_same_response(
 ) -> None:
     second = usage(50, 10)
     subsets = {"cache_read_tokens": 40, "cache_write_tokens": 0, "reasoning_tokens": 4}
-    exec_second: Json = {**second, "cache_read_tokens": None}
+    exec_second: LogRow = {**second, "cache_read_tokens": None}
     if conflict is not None:
         exec_second[conflict[0]] = conflict[1]
     report = _dual(
@@ -335,7 +336,10 @@ def test_codex_dual_views_merge_subsets_of_the_same_response(
     ],
 )
 def test_codex_dual_views_report_conflicting_response_token_counts(
-    tmp_path: Path, rollout_usage: Json, stream_usage: Json, conflicts: tuple[str, ...]
+    tmp_path: Path,
+    rollout_usage: LogRow,
+    stream_usage: LogRow,
+    conflicts: tuple[str, ...],
 ) -> None:
     root = tmp_path / "codex"
     write_jsonl(
@@ -446,7 +450,7 @@ def test_codex_turn_summary_uses_complementary_response_counts(
 def test_codex_reconciles_anonymous_turn_and_keyed_response(
     tmp_path: Path, rollout_complete: bool, checkpoint_extra: int | None
 ) -> None:
-    payload: Json = {"usage": usage(100, 20 if rollout_complete else None)}
+    payload: LogRow = {"usage": usage(100, 20 if rollout_complete else None)}
     if checkpoint_extra is not None:
         payload["thread_token_usage"] = usage(103 + checkpoint_extra, 22)
     report = _dual(
@@ -523,7 +527,7 @@ def test_codex_partial_responses_do_not_double_count_anonymous_usage(
     ],
 )
 def test_codex_anonymous_turn_summary_reports_unexplained_response_usage(
-    tmp_path: Path, turn_usage: Json, field: str | None, delta: int
+    tmp_path: Path, turn_usage: LogRow, field: str | None, delta: int
 ) -> None:
     response = usage(
         100, 20, cache_read_tokens=10, cache_write_tokens=1, reasoning_tokens=2
@@ -633,7 +637,7 @@ def test_codex_explicit_response_without_usage_counts_until_replayed(
     if event_type == "response.completed":
         prefix.append(event("turn.started"))
 
-    def response(response_id: str, **fields: object) -> Json:
+    def response(response_id: str, **fields: object) -> LogRow:
         if rollout:
             return record(response_id, **fields)
         return event(event_type, response_id=response_id, **fields)
@@ -666,7 +670,7 @@ def test_codex_explicit_response_without_usage_counts_until_replayed(
 def test_codex_anonymous_token_record_cannot_replace_an_identified_response(
     tmp_path: Path, anonymous_delta: bool
 ) -> None:
-    anonymous: Json = {"thread_token_usage": usage(200, 40)}
+    anonymous: LogRow = {"thread_token_usage": usage(200, 40)}
     if anonymous_delta:
         anonymous["usage"] = U100
     write_jsonl(
@@ -679,7 +683,7 @@ def test_codex_anonymous_token_record_cannot_replace_an_identified_response(
     assert summary["coverage"]["turns_pct"] == (100.0 if anonymous_delta else None)
 
 
-SQLITE_LOGS: dict[str, list[Json]] = {
+SQLITE_LOGS: dict[str, list[LogRow]] = {
     "empty": [],
     "header": [meta("sqlite-thread")],
     "failure": [

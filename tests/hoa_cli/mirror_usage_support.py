@@ -7,13 +7,137 @@ import json
 import os
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, NotRequired, TypedDict, cast
 from unittest.mock import patch
 
 from hoa_cli.cli import main
 
-# A decoded JSON object: a log row written to a fixture or a report read back.
-Json = dict[str, Any]
+# A host log row as a fixture writes it. Rows are deliberately loose: tests feed the analyzer
+# partial, malformed and mixed-family input, so they are not a domain type.
+LogRow = dict[str, Any]
+
+
+class Tokens(TypedDict):
+    input_tokens: int | None
+    output_tokens: int | None
+    cache_read_tokens: int | None
+    cache_write_tokens: int | None
+    reasoning_tokens: int | None
+    total_tokens: int | None
+
+
+class UnknownCost(TypedDict):
+    records: int
+    usd: float | None
+    reasons: dict[str, int]
+
+
+class PricedCost(TypedDict):
+    records: int
+
+
+class Cost(TypedDict):
+    complete: bool
+    total_usd: float | None
+    total_known_usd: float | None
+    provenance: str
+    priced: PricedCost
+    unknown: UnknownCost
+
+
+class Coverage(TypedDict):
+    turns_pct: float | None
+    sessions_pct: float | None
+
+
+class TaskCoverage(TypedDict):
+    turns_total: int
+    turns_with_usage: int
+    turns_with_token_breakdown: int
+    pct: float | None
+
+
+class Latency(TypedDict):
+    records_with_latency: int
+    total_ms: float | None
+
+
+class Breakdown(TypedDict):
+    """One provider's or model's share of a summary."""
+
+    records: int
+    tokens: Tokens
+    cost: Cost
+
+
+class Summary(TypedDict):
+    turns_total: int
+    turns_with_usage: int
+    sessions: int
+    tokens: Tokens
+    coverage: Coverage
+    cost: Cost
+    latency_ms: Latency
+    providers: dict[str, Breakdown]
+    models: dict[str, Breakdown]
+
+
+class Role(TypedDict):
+    tokens: Tokens
+    coverage: TaskCoverage
+
+
+class Stage(TypedDict):
+    attempts: int
+    roles: list[str]
+
+
+class Task(TypedDict):
+    task_id: str
+    sessions: list[str]
+    tokens: Tokens
+    coverage: TaskCoverage
+    cost: Cost
+    roles: dict[str, Role]
+    stages: dict[str, Stage]
+    retry_attempts: int
+
+
+class Source(TypedDict):
+    source: str
+    root: str
+    files: int
+    turns_total: int
+    turns_with_usage: int
+    skipped_lines: int
+    errors: list[str]
+    unsupported: NotRequired[list[str]]
+    snapshot_modes: dict[str, int]
+
+
+class Warning_(TypedDict):
+    code: str
+    source: str
+    path: str
+    reason: str
+
+
+class Distribution(TypedDict):
+    n: int
+    excluded_unknown: int
+
+
+class Report(TypedDict):
+    """The `mirror analyze --format json` fields these tests read."""
+
+    data_origin: str
+    token_schema: dict[str, str]
+    summary: Summary
+    tasks: list[Task]
+    sources: list[Source]
+    warnings: list[Warning_]
+    distributions: dict[str, Distribution]
+
 
 RATES = {
     "schema_version": "hoa.mirror.rates.v1",
@@ -53,55 +177,55 @@ def run_cli(argv: list[str], *, expected: int = 0) -> tuple[str, str]:
     return out.getvalue(), err.getvalue()
 
 
-def analyze(tmp: Path, *flags: str | Path) -> Json:
+def analyze(tmp: Path, *flags: str | Path) -> Report:
     """Run `mirror analyze` on synthetic logs priced by RATES; return the JSON report."""
     rates = tmp / "rates.json"
     rates.write_text(json.dumps(RATES), encoding="utf-8")
     argv = ["mirror", "analyze", "--data-origin", "synthetic", *map(str, flags)]
     out, _ = run_cli([*argv, "--rates-file", str(rates), "--format", "json"])
-    return json.loads(out)
+    return cast("Report", json.loads(out))
 
 
-def write_jsonl(path: Path, rows: list[Json]) -> Path:
+def write_jsonl(path: Path, rows: list[LogRow]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     return path
 
 
-def event(kind: str, **fields: object) -> Json:
+def event(kind: str, **fields: object) -> LogRow:
     """A flat row: Codex exec stream, Claude, OMP/Pi session header, or AGY step."""
     return {"type": kind, **fields}
 
 
-def wrapped(kind: str, **payload: object) -> Json:
+def wrapped(kind: str, **payload: object) -> LogRow:
     """A Codex rollout row whose fields sit under `payload`."""
     return {"type": kind, "payload": payload}
 
 
-def meta(thread: str, **fields: object) -> Json:
+def meta(thread: str, **fields: object) -> LogRow:
     return wrapped("session_meta", id=thread, **fields)
 
 
-def token_count(**info: object) -> Json:
+def token_count(**info: object) -> LogRow:
     """A Codex rollout `token_count` event (`last_token_usage` / `total_token_usage`)."""
     return wrapped("event_msg", type="token_count", info=info)
 
 
-def record(response_id: str | None = None, **payload: object) -> Json:
+def record(response_id: str | None = None, **payload: object) -> LogRow:
     """A Codex rollout `token_usage_record`; omit `response_id` for an anonymous one."""
     if response_id is not None:
         payload = {"response_id": response_id, **payload}
     return wrapped("token_usage_record", **payload)
 
 
-def assistant(**message: object) -> Json:
+def assistant(**message: object) -> LogRow:
     """An OMP/Pi assistant message; usage uses the `input`/`output` spelling."""
     return {"type": "message", "message": {"role": "assistant", **message}}
 
 
 def usage(
     input_tokens: int | None = None, output_tokens: int | None = None, **more: int
-) -> Json:
+) -> LogRow:
     """An OpenAI-style usage object holding only the counts that are given."""
     counts = {"input_tokens": input_tokens, "output_tokens": output_tokens, **more}
     return {key: value for key, value in counts.items() if value is not None}
@@ -114,7 +238,7 @@ def tokens(
     cache_write: int | None = None,
     reasoning: int | None = None,
     total: int | None = None,
-) -> Json:
+) -> Tokens:
     """The report's six-field token object; None is an unmeasured field."""
     return {
         "input_tokens": input_tokens,
@@ -136,7 +260,7 @@ class Digest(NamedTuple):
     complete: bool
 
 
-def digest(report: Json) -> Digest:
+def digest(report: Report) -> Digest:
     summary = report["summary"]
     return Digest(
         summary["turns_total"],
@@ -147,11 +271,11 @@ def digest(report: Json) -> Digest:
     )
 
 
-def errors(report: Json) -> list[str]:
+def errors(report: Report) -> list[str]:
     return [error for source in report["sources"] for error in source["errors"]]
 
 
-def task(report: Json, task_id: str) -> Json:
+def task(report: Report, task_id: str) -> Task:
     return next(t for t in report["tasks"] if t["task_id"] == task_id)
 
 
@@ -175,7 +299,7 @@ def gdd_state(
     run_name: str,
     session_id: str | None,
     *,
-    usage: Json | None,
+    usage: LogRow | None,
     day: str = "2026-01-01",
     start_second: int = 0,
     duration_s: float = 1,
