@@ -6,6 +6,12 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Anchor check fails closed on an unscored anchor (bug found by `ty`):** `hoa mine anchor-check`
+  crashed with `TypeError: unsupported operand type(s) for +: 'int' and 'NoneType'` when the judge
+  returned an anchor's score head as anything but a finite number, because `composite_score` returns
+  `None` there and `_anchor_scores` summed it. Such an anchor is now listed under `failed_anchors`,
+  which fails the check.
+
 - **`hoa mirror analyze` usage tests table-driven (tests):** the 2,527-line
   `tests/hoa_cli/test_mirror_usage.py` becomes `test_mirror_usage_codex.py` (Codex rollouts, exec
   streams, SQLite, reconciliation) and `test_mirror_usage.py` (OMP, Pi, Claude, AGY, GDD
