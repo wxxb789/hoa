@@ -106,6 +106,8 @@ def test_mining_usage_and_profile_agree_on_omp_and_pi_sessions(
             )
         )
         [session] = profile["proof"]["session_observations"]
+        # One identity in all three consumers: the mined key is the profile's key.
+        assert session["session_id"] == mined[name]["id"]
         assert {k: session["metrics"][k] for k in FACT_KEYS} == facts
         # The same failed command on two branches of one tree is not a retry.
         assert profile["proof"]["signals"] == []

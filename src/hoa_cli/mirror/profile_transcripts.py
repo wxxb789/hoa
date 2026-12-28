@@ -293,12 +293,17 @@ def _agy_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
                 transcript.assistant(locator, error, locator)
 
 
-def _host_key(native: str, usage_sessions: Mapping[str, dict]) -> str:
-    """The usage key for a native id read from OMP/Pi transcript metadata. Mirror profile
-    parses an OMP/Pi file as ``omp`` usage, so a session without usage is ``omp`` too."""
+def _host_key(sid: str, host: str, usage_sessions: Mapping[str, dict]) -> str:
+    """The usage key for an id read from transcript metadata: the usage session with the same
+    native part (a Subagent Session's ``…:agent:…`` key included), else ``host``'s key."""
+    native = native_id(sid)
     return next(
-        (key for key in usage_sessions if native_id(key) == native),
-        session_key("omp", native),
+        (
+            key
+            for key in usage_sessions
+            if native_id(key) == native or native_id(key).startswith(f"{native}:agent:")
+        ),
+        session_key(host, native),
     )
 
 
@@ -336,13 +341,12 @@ def observe_transcript(
             if not usage_sessions and (
                 sid := _string(row.get("session_id") or row.get("sessionId"))
             ):
-                ids.add(session_key("claude", sid))
+                ids.add(_host_key(sid, "claude", usage_sessions))
     if kind != "codex":
         for row in metadata:
             if sid := session_meta(row)["session_id"]:
-                ids.add(
-                    sid if sid in usage_sessions else _host_key(sid, usage_sessions)
-                )
+                host = "claude" if kind == "claude" else omp_log.omp_host(Path(path))
+                ids.add(_host_key(sid, host, usage_sessions))
     if len(ids) > 1:
         return None  # No single session can own this file's observations safely.
     coverage = [row["complete"] for row in metadata if "complete" in row]

@@ -455,8 +455,8 @@ def parse_omp_steps(
         if record_type == "session":
             if parent := record.get("parentSession"):
                 parent_session = str(parent)
-            if isinstance(native := record.get("id"), str) and native:
-                session_native = native
+            if not session_native and isinstance(native := record.get("id"), str):
+                session_native = native  # usage also keys a file by its first header
             continue
         if omp_log.entry_key(record) in copied:
             continue  # a fork's copy of its parent's entry belongs to the parent
@@ -665,11 +665,10 @@ def _extract_agent_root(
             relative = path.relative_to(project).with_suffix("")
             meta["is_subagent"] = len(relative.parts) > 1
             parent = None
-            if meta["is_subagent"]:
-                parent_file = path.parent.with_name(f"{path.parent.name}.jsonl")
-                if parent_file.is_file():
-                    parent = omp_log.header_id(parent_file)
-            elif lineage := meta.get("parent_session"):
+            parent_file = path.parent.with_name(f"{path.parent.name}.jsonl")
+            if meta["is_subagent"] and parent_file.is_file():
+                parent = omp_log.header_id(parent_file)
+            if parent is None and (lineage := meta.get("parent_session")):
                 # A fork names its parent by path or by id; the key uses the parent's id.
                 found = omp_log.parent_file(path, lineage)
                 parent = omp_log.header_id(found) if found else lineage

@@ -91,13 +91,14 @@ class _Origins:
 
     def __init__(self) -> None:
         self.parents: dict[_Session, set[str]] = defaultdict(set)
-        self.by_id: dict[tuple[str, str], _Session] = {}
+        self.by_id: dict[str, _Session] = {}
         self.fingerprints: dict[_Session, str] = {}
         self.resolved: dict[_Session, str] = {}
 
     def add(self, session: _Session, row: dict) -> None:
         runtime, _, session_id = session
-        self.by_id.setdefault((runtime, session_id), session)
+        # A {host}:{native} key is global; anything else is only unique within its runtime.
+        self.by_id.setdefault(self._global(runtime, session_id), session)
         if fingerprint := _text(row.get("origin_fingerprint")):
             self.fingerprints.setdefault(session, fingerprint)
         if parent := _text(row.get("parent_session")):
@@ -107,7 +108,12 @@ class _Origins:
         runtime, project, session_id = session
         host = session_id.partition(":")[0]
         key = session_key(host, parent) if host in HOSTS else parent
-        return self.by_id.get((runtime, key), (runtime, project, key))
+        return self.by_id.get(self._global(runtime, key), (runtime, project, key))
+
+    @staticmethod
+    def _global(runtime: str, session_id: str) -> str:
+        host = session_id.partition(":")[0]
+        return session_id if host in HOSTS else f"{runtime}\0{session_id}"
 
     def get(self, session: _Session) -> str:
         root = session

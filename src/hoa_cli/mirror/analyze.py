@@ -406,10 +406,11 @@ def _task_parent_map(records: list[UsageRecord]) -> dict[str, str]:
         parent_session_key = (record.source, record.parent_session)
         if parent_session_key not in session_task:
             # Match across sources by session id if unique.
+            parent_native = native_id(record.parent_session)
             matches = [
                 task
                 for (source, sid), task in session_task.items()
-                if sid == record.parent_session
+                if native_id(sid) == parent_native
             ]
             if len(matches) == 1:
                 parent_task = matches[0]
