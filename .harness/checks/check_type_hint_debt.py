@@ -1,14 +1,15 @@
 """Ratchet the annotation debt list in `ruff.toml` so it only shrinks.
 
 Ruff's `ANN` rules require type hints everywhere. Files that predate the rule are listed under
-`[lint.per-file-ignores]` with `["ANN"]`. This check fails when:
+`[lint.per-file-ignores]` as annotation debt. The check measures debt directly: it runs Ruff's
+`ANN` rules `--isolated` (no configuration, so no exclude, ignore, or option can hide a finding)
+over every tracked Python file, then fails when:
 
-- a listed file is already fully annotated (delete its line), or is no longer tracked;
-- a pull request adds a file to the list (annotate it instead), whatever ANN code or prefix the
-  new entry names and whether it sits in `per-file-ignores` or `extend-per-file-ignores`;
-- `ANN` is not selected, a global `ignore`/`extend-ignore` names an ANN code or `ALL`, or a file
-  waives ANN with a file-level `# ruff: noqa` comment;
-- on a pull request, `ruff.toml` at `PR_BASE_SHA` cannot be read.
+- a file has `ANN` findings but no debt entry (annotate it);
+- a debt entry names a file with no `ANN` finding (delete the entry) or an untracked file;
+- on a pull request, a debt entry is new relative to `ruff.toml` at `PR_BASE_SHA`, or that base
+  cannot be read;
+- `ANN` is not selected, or a file-level `# ruff: noqa` / `# flake8: noqa` covers `ANN`.
 """
 
 from __future__ import annotations
@@ -31,9 +32,12 @@ from lib.result import CheckContext, CheckResult  # noqa: E402
 CONFIG = "ruff.toml"
 RULE = "ANN"
 _PER_FILE_KEYS = ("per-file-ignores", "extend-per-file-ignores")
-_GLOBAL_KEYS = ("ignore", "extend-ignore")
-# A file-level ruff noqa directive, bare or naming an ANN code, waives a whole file.
-_FILE_NOQA = re.compile(r"^#\s*ruff\s*:\s*noqa(?::\s*(?P<codes>.*))?$", re.IGNORECASE)
+# A file-level ruff or flake8 noqa directive, bare or naming an ANN code, waives a whole file.
+_FILE_NOQA = re.compile(
+    r"^#\s*(?:ruff|flake8)\s*:\s*noqa(?::\s*(?P<codes>.*))?$", re.IGNORECASE
+)
+# Ruff's own `extend-exclude` in ruff.toml; isolated runs do not read it.
+_EXCLUDED_PREFIXES = ("ref/",)
 
 
 @dataclass(frozen=True)
@@ -42,7 +46,6 @@ class Waivers:
 
     selected: bool
     files: frozenset[str]
-    global_codes: tuple[str, ...]
 
 
 def _waives(code: str) -> bool:
@@ -67,18 +70,11 @@ def parse_waivers(config_text: str) -> Waivers:
         for path, codes in table.get(key, {}).items()
         if any(_waives(code) for code in codes)
     }
-    global_codes = tuple(
-        code
-        for table in tables
-        for key in _GLOBAL_KEYS
-        for code in table.get(key, [])
-        if _waives(code)
-    )
-    return Waivers(selected, frozenset(files), global_codes)
+    return Waivers(selected, frozenset(files))
 
 
 def _file_noqa(root: Path, files: list[str]) -> list[str]:
-    """Tracked Python files that waive ANN with a file-level `# ruff: noqa` comment."""
+    """Python files that waive ANN with a file-level noqa comment."""
     found: list[str] = []
     for rel in files:
         try:
@@ -102,8 +98,8 @@ def _file_noqa(root: Path, files: list[str]) -> list[str]:
     return found
 
 
-def _annotated(root: Path, files: list[str]) -> set[str]:
-    """Return the listed files that have no `ANN` finding once the waiver is lifted."""
+def _dirty(root: Path, files: list[str]) -> set[str]:
+    """Files with an `ANN` finding when no configuration applies."""
     proc = subprocess.run(
         [
             sys.executable,
@@ -127,11 +123,10 @@ def _annotated(root: Path, files: list[str]) -> set[str]:
         encoding="utf-8",
         check=True,
     )
-    dirty = {
+    return {
         Path(os.path.relpath(item["filename"], root)).as_posix()
         for item in json.loads(proc.stdout)
     }
-    return set(files) - dirty
 
 
 class BaseError(Exception):
@@ -168,26 +163,31 @@ def run(ctx: CheckContext) -> CheckResult:
         return CheckResult("FAIL", f"{CONFIG}: lint.select must include {RULE!r}")
     listed = set(waivers.files)
     tracked = set(ctx.tracked_files())
+    python = sorted(
+        path
+        for path in tracked
+        if path.endswith(".py") and not path.startswith(_EXCLUDED_PREFIXES)
+    )
+    try:
+        dirty = _dirty(root, python) if python else set()
+        base = _base_waivers(root)
+    except (OSError, subprocess.CalledProcessError, ValueError, BaseError) as error:
+        return CheckResult("FAIL", f"type-hint-debt: {error}")
     problems = [
-        f"{CONFIG}: global ignore {code!r} silences {RULE}; waive per file instead"
-        for code in waivers.global_codes
+        f"{path}: file-level noqa silences {RULE}; list it in {CONFIG} instead"
+        for path in _file_noqa(root, python)
     ]
     problems += [
-        f"{path}: file-level `# ruff: noqa` silences {RULE}; list it in {CONFIG} instead"
-        for path in _file_noqa(root, sorted(p for p in tracked if p.endswith(".py")))
+        f"{path}: missing type hints; annotate it (ruff check --select {RULE} {path})"
+        for path in sorted(dirty - listed)
     ]
     problems += [
         f"{path}: listed in {CONFIG} but not tracked"
         for path in sorted(listed - tracked)
     ]
-    present = sorted(listed & tracked)
-    try:
-        clean = _annotated(root, present) if present else set()
-        base = _base_waivers(root)
-    except (OSError, subprocess.CalledProcessError, ValueError, BaseError) as error:
-        return CheckResult("FAIL", f"type-hint-debt: {error}")
     problems += [
-        f"{path}: fully annotated; delete its {CONFIG} waiver" for path in sorted(clean)
+        f"{path}: fully annotated; delete its {CONFIG} waiver"
+        for path in sorted((listed & tracked) - dirty)
     ]
     if (
         base is not None and base.selected

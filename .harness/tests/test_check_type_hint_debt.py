@@ -76,15 +76,28 @@ def test_listed_untyped_file_passes(
         ),
         pytest.param(
             '[lint]\nselect = ["F", "ANN"]\nignore = ["ANN001"]\n',
-            {"x.py": TYPED},
-            "ruff.toml: global ignore 'ANN001'",
+            {"x.py": UNTYPED},
+            "x.py: missing type hints",
             id="global-ignore",
         ),
         pytest.param(
-            '[lint]\nselect = ["ANN"]\nextend-ignore = ["ALL"]\n',
-            {"x.py": TYPED},
-            "ruff.toml: global ignore 'ALL'",
-            id="global-all",
+            'extend = "other.toml"\n[lint]\nselect = ["ANN"]\n',
+            {"x.py": UNTYPED},
+            "x.py: missing type hints",
+            id="extend",
+        ),
+        pytest.param(
+            'extend-exclude = ["x.py"]\n[lint]\nselect = ["ANN"]\n',
+            {"x.py": UNTYPED},
+            "x.py: missing type hints",
+            id="exclude",
+        ),
+        pytest.param(
+            '[lint]\nselect = ["ANN"]\n'
+            "[lint.flake8-annotations]\nignore-fully-untyped = true\n",
+            {"x.py": UNTYPED},
+            "x.py: missing type hints",
+            id="ignore-fully-untyped",
         ),
         pytest.param(
             BASE,
@@ -94,9 +107,15 @@ def test_listed_untyped_file_passes(
         ),
         pytest.param(
             BASE,
-            {"old.py": UNTYPED, "x.py": "# ruff: noqa: E501, ANN001\n" + UNTYPED},
+            {"old.py": UNTYPED, "x.py": "# ruff: noqa: E501, ANN001\n" + TYPED},
             "x.py: file-level",
             id="file-noqa-ann",
+        ),
+        pytest.param(
+            BASE,
+            {"old.py": UNTYPED, "x.py": "# flake8: noqa\n" + TYPED},
+            "x.py: file-level",
+            id="flake8-noqa",
         ),
     ],
 )
