@@ -134,7 +134,7 @@ def decode(record: dict, locator: str, line: int) -> list[SessionEvent]:
                 status=status,
             )
         ]
-    if rtype == "ERROR" or failed or interrupted:
+    if rtype == "ERROR" or (rtype == "SYSTEM_MESSAGE" and (failed or interrupted)):
         return [
             SessionEvent(
                 "error",

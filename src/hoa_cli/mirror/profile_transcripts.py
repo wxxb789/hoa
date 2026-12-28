@@ -453,9 +453,7 @@ def _agy_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
             elif event.kind == "tool_result":
                 call, _ = pairs.add(event)
                 if call is not None:
-                    transcript.result(
-                        call.call_id, event.failed or event.interrupted, locator
-                    )
+                    transcript.result(call.call_id, event.failed, locator)
             elif event.kind == "assistant":
                 error = event.status if event.failed else ""
                 transcript.assistant(locator, error, locator)

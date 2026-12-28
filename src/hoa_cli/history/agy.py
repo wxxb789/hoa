@@ -285,14 +285,15 @@ def parse_agy_transcript_steps(
                     if call is not None
                     else (line, "tool", is_read_only_tool_call("tool", {}))
                 )
-                is_err = event.failed or event.interrupted
+                # An interrupted step is not a tool error; only ERROR is.
+                is_err = event.failed
                 if not in_window:
                     pre_window_read_streak = (
                         pre_window_read_streak + 1 if read_only and not is_err else 0
                     )
                     continue
                 content = event.text
-                if is_err:
+                if event.failed or event.interrupted:
                     status = f"status={event.status.lower()}"
                     content = f"{status} {content}" if content else status
                 step = tool_result_step(

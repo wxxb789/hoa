@@ -6,3 +6,5 @@
 {"step_index": 5, "type": "GENERIC", "status": "ERROR", "source": "SYSTEM", "created_at": "2026-12-01T10:00:05Z", "content": "1 failed"}
 {"step_index": 6, "type": "USER_INPUT", "status": "DONE", "source": "USER", "created_at": "2026-12-01T10:00:06Z", "content": "Stop there and summarize."}
 {"step_index": 7, "type": "PLANNER_RESPONSE", "status": "DONE", "source": "MODEL", "created_at": "2026-12-01T10:00:07Z", "model": "example-model", "response_id": "r3", "input_tokens": 10, "cache_read_tokens": 700, "output_tokens": 5, "content": "One test still fails."}
+{"step_index": 8, "type": "PLANNER_RESPONSE", "status": "DONE", "source": "MODEL", "created_at": "2026-12-01T10:00:08Z", "model": "example-model", "response_id": "r4", "input_tokens": 0, "cache_read_tokens": 0, "output_tokens": 0, "content": "Listing again.", "tool_calls": [{"name": "list_dir", "args": {"path": "."}}]}
+{"step_index": 9, "type": "GENERIC", "status": "CANCELED", "source": "SYSTEM", "created_at": "2026-12-01T10:00:09Z", "content": "stopped"}

@@ -20,9 +20,10 @@ TRANSCRIPT = (
     / "logs"
     / "transcript_full.jsonl"
 )
-# 3 PLANNER_RESPONSE records: fresh input 160, cache 1,700 (additive), output 55.
+# 4 PLANNER_RESPONSE records: fresh input 160, cache 1,700 (additive), output 55.
+# The last tool result is CANCELED: an interruption, not a tool error.
 TOKENS = {"input_tokens": 1860, "output_tokens": 55, "total_tokens": 1915}
-FACTS = {"user_turns": 2, "tool_calls": 3, "tool_errors": 2}
+FACTS = {"user_turns": 2, "tool_calls": 4, "tool_errors": 2}
 
 
 def _run(argv: list[str]) -> str:
