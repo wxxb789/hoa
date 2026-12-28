@@ -80,7 +80,9 @@ def parse_claude_steps(
                 pre_window_read_streak = 0
             continue
         events = claude_log.decode(record, f"{locator}:{line}", line)
-        pending_tool = any(event.kind == "tool_call" for event in events)
+        pending_tool = any(event.kind == "tool_call" for event in events) or any(
+            event.kind == "assistant" and event.status == "tool_use" for event in events
+        )
         for event in events:
             if event.kind == "user":
                 if not in_window:

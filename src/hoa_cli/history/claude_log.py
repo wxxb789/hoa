@@ -184,7 +184,10 @@ def decode(record: dict, locator: str, line: int) -> list[SessionEvent]:
             **base,
         )
     ]
-    if (used := tokens(message.get("usage"))) is not None:
+    used = tokens(message.get("usage"))
+    if model == SYNTHETIC_MODEL:
+        used = None  # a client-side error stub: no model ran, so there is no usage
+    if used is not None:
         events.append(
             SessionEvent(
                 "usage",
@@ -254,16 +257,32 @@ def subagent_link(path: Path) -> tuple[str, str, str | None] | None:
     tool_use = meta.get("toolUseId") if isinstance(meta, dict) else None
     parent = None
     if isinstance(tool_use, str) and tool_use:
-        needle = f'"id": "{tool_use}"'
-        compact = f'"id":"{tool_use}"'
         for candidate in sorted((session_dir / "subagents").rglob("agent-*.jsonl")):
-            if candidate == path:
-                continue
-            try:
-                text = candidate.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if needle in text or compact in text:
+            if candidate != path and tool_use in _issued_tool_ids(candidate):
                 parent = candidate.stem.removeprefix("agent-")
                 break
     return session_dir.name, agent_id, parent
+
+
+def _issued_tool_ids(path: Path) -> set[str]:
+    """Ids of the tool calls a transcript's own assistant records issued."""
+    ids: set[str] = set()
+    try:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for raw in stream:
+                if '"tool_use"' not in raw:
+                    continue
+                try:
+                    record = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict) or record.get("type") != "assistant":
+                    continue
+                message = record.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                for block in content if isinstance(content, list) else ():
+                    if isinstance(block, dict) and block.get("type") == "tool_use":
+                        ids.add(_text(block.get("id")))
+    except OSError:
+        pass
+    return ids

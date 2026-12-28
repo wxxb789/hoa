@@ -17,6 +17,8 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   - A user turn is a `user` record without `isMeta`/`isCompactSummary`, whose `origin` is absent or
     `human`, with text not starting `<` or `[Request interrupted by user`; `queued_command`
     attachments count. Task notifications and compaction summaries no longer count.
+  - A `<synthetic>` API-error stub is not a model turn: it no longer leaves a usage-less record
+    that made the session's spend unknown.
   - Tool errors are `is_error` only (no `EXIT_ERR_RE`); `isApiErrorMessage` is an assistant error;
     the `<synthetic>` model is not a model.
   - Usage keeps the last record per `message.id`. A `stream-json` stdout capture (`system/init`,

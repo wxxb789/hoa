@@ -246,9 +246,10 @@ def parse_claude_roots(
                 message = (
                     row.get("message") if isinstance(row.get("message"), dict) else {}
                 )
+                synthetic = message.get("model") == claude_log.SYNTHETIC_MODEL
                 for event in row_events:
-                    if event.kind != "assistant":
-                        continue
+                    if event.kind != "assistant" or synthetic:
+                        continue  # a <synthetic> error stub is not a model turn
                     used = next((e for e in row_events if e.kind == "usage"), None)
                     tokens = used.tokens if used is not None else _empty_tokens()
                     row_session = (

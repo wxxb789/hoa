@@ -123,3 +123,64 @@ def test_mining_usage_and_profile_agree_on_a_session_and_its_subagents(
         [session] = profile["proof"]["session_observations"]
         assert session["session_id"] == sid
         assert {k: session["metrics"][k] for k in FACT_KEYS} == facts
+
+
+def test_an_api_error_stub_does_not_make_session_spend_unknown(tmp_path: Path) -> None:
+    rows = [
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "message": {
+                "id": "m1",
+                "model": "example-model",
+                "provider": "acme",
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+        },
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "isApiErrorMessage": True,
+            "message": {
+                "id": "m2",
+                "model": "<synthetic>",
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+            },
+        },
+    ]
+    session = tmp_path / "project" / "s1.jsonl"
+    session.parent.mkdir()
+    session.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    rates = tmp_path / "rates.json"
+    rates.write_text(
+        json.dumps(
+            {
+                "schema_version": "hoa.mirror.rates.v1",
+                "source": "fixture",
+                "effective_date": "2026-12-01",
+                "currency": "USD",
+                "unit": "per_million_tokens",
+                "models": {"acme/example-model": {"input": 1.0, "output": 1.0}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = json.loads(
+        _run(
+            [
+                "mirror",
+                "analyze",
+                "--data-origin",
+                "synthetic",
+                "--claude-root",
+                str(tmp_path),
+                "--rates-file",
+                str(rates),
+                "--format",
+                "json",
+            ]
+        )
+    )
+    assert report["summary"]["cost"]["total_usd"] is not None
