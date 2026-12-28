@@ -1,59 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { mapRun as mapRunInputs, type RunFiles, type RunInputs } from "../state";
-import type { CounterSnapshot } from "../events";
+import { activityOf, mapRun as mapRunInputs, type RunFiles, type RunInputs } from "../state";
 import type { PidVerdict } from "../liveness";
 
 const NOW = Date.parse("2026-11-14T00:30:00.000Z");
 const DIR = "C:\\runs\\2026-11-14\\stage-implement";
 
-/** Every fixture here describes a log the counters could read unless it says otherwise. */
 function mapRun(inputs: Partial<RunInputs> & Pick<RunInputs, "files">, nowMs: number) {
-  return mapRunInputs({ counters: null, logReadable: true, verdicts: new Map(), ...inputs }, nowMs);
+  return mapRunInputs({ verdicts: new Map(), ...inputs }, nowMs);
 }
 
-function files(overrides: Partial<RunFiles> = {}): RunFiles {
+const LIVE = {
+  name: "stage-implement",
+  state: "running",
+  started: "2026-11-14T00:00:00+00:00",
+  model: "provider/model",
+  thinking: "max",
+  pid: 111,
+  agent_pid: 222,
+  turns: 3,
+  tool_calls: 7,
+  cost_usd: 0.25,
+  last_event_at: "2026-11-14T00:29:30.000Z",
+  current_tool: { name: "bash", detail: "Running checks", since: "2026-11-14T00:29:00.000Z" },
+};
+
+function files(overrides: Partial<RunFiles> = {}, values: Record<string, unknown> = {}): RunFiles {
   return {
     dir: DIR,
     date: "2026-11-14",
     slug: "stage-implement",
-    state: {
-      present: true,
-      readable: true,
-      values: {
-        name: "stage-implement",
-        state: "running",
-        started: "2026-11-14T00:00:00+00:00",
-        model: "provider/model",
-        thinking: "max",
-        pid: 111,
-        agent_pid: 222,
-      },
-    },
+    state: { present: true, readable: true, values: { ...LIVE, ...values } },
     lock: { pid: 111, agentPid: 222 },
     finalized: { present: false, exitCode: null },
-    stats: null,
     answer: { exists: false, bytes: null },
-    events: { exists: true, bytes: 4096 },
     sessionIdFromFile: null,
     dirModifiedAt: "2026-11-14T00:29:00.000Z",
-    ...overrides,
-  };
-}
-
-function counters(overrides: Partial<CounterSnapshot> = {}): CounterSnapshot {
-  return {
-    turns: 3,
-    toolCalls: 7,
-    costUsd: 0.25,
-    errorCount: 0,
-    lastError: null,
-    currentTool: null,
-    models: [],
-    lastEventAt: "2026-11-14T00:29:30.000Z",
-    lines: 120,
-    badLines: 0,
-    truncated: false,
-    droppedBytes: 0,
     ...overrides,
   };
 }
@@ -63,26 +44,27 @@ function verdicts(alive: number[]): Map<number, PidVerdict> {
 }
 
 describe("mapRun", () => {
-  it("reports a live process as running with counters derived from the event log", () => {
-    const summary = mapRun({ files: files(), counters: counters(), verdicts: verdicts([222]) }, NOW);
+  it("reads a live run's counters, open tool and last event time from state.json", () => {
+    const summary = mapRun({ files: files(), verdicts: verdicts([222]) }, NOW);
     expect(summary.state).toBe("running");
     expect(summary.liveness).toBe("running");
     expect(summary.livePids).toEqual([222]);
-    expect(summary.countersFrom).toBe("events");
-    expect(summary.turns).toBe(3);
-    expect(summary.toolCalls).toBe(7);
-    expect(summary.costUsd).toBe(0.25);
+    expect(summary.countersFrom).toBe("state");
+    expect([summary.turns, summary.toolCalls, summary.costUsd]).toEqual([3, 7, 0.25]);
+    expect([summary.currentTool, summary.currentToolIntent]).toEqual(["bash", "Running checks"]);
+    expect(summary.lastEventAt).toBe("2026-11-14T00:29:30.000Z");
     expect(summary.elapsedS).toBe(1800);
     expect(summary.warnings).toEqual([]);
   });
 
-  it("splits the requested model and keeps every model the run's events observed", () => {
-    const observed = [
-      { provider: "ghc", model: "gpt-6.1-sol", api: "openai-responses", messages: 12 },
-      { provider: "tencent-litellm", model: "GLM-5.3", api: "openai-completions", messages: 2 },
-    ];
+  it("shows no open tool once the run finalized", () => {
+    const summary = mapRun({ files: files({ finalized: { present: true, exitCode: 0 } }) }, NOW);
+    expect(summary.currentTool).toBeNull();
+  });
+
+  it("splits the requested model and reports the observed model state.json records", () => {
     const summary = mapRun(
-      { files: files(), counters: counters({ models: observed }), verdicts: verdicts([222]) },
+      { files: files({}, { observed_provider: "ghc", observed_model: "gpt-6.1-sol", observed_api: "openai-responses" }) },
       NOW,
     );
     expect(summary.model).toEqual({
@@ -90,41 +72,39 @@ describe("mapRun", () => {
       requestedProvider: "provider",
       requestedModel: "model",
       thinking: "max",
-      observed,
+      observed: [{ provider: "ghc", model: "gpt-6.1-sol", api: "openai-responses" }],
     });
   });
 
-  it("keeps a requested link whole and reports the model the log named instead", () => {
-    const summary = mapRun(
-      {
-        files: files({
-          state: {
-            present: true,
-            readable: true,
-            values: { name: "link-run", state: "running", model: "@flash_max", pid: 111 },
-          },
-        }),
-        counters: counters({
-          models: [
-            {
-              provider: "tencent-litellm",
-              model: "deepseek-v4.1-flash-fast",
-              api: "openai-completions",
-              messages: 3,
-            },
-          ],
-        }),
-        verdicts: verdicts([111]),
-      },
-      NOW,
-    );
+  it("keeps a requested link whole", () => {
+    const summary = mapRun({ files: files({}, { model: "@flash_max" }) }, NOW);
     expect(summary.model.requested).toBe("@flash_max");
     expect(summary.model.requestedProvider).toBeNull();
     expect(summary.model.requestedModel).toBeNull();
-    expect(summary.model.thinking).toBeNull();
-    expect(summary.model.observed.map((usage) => usage.model)).toEqual([
-      "deepseek-v4.1-flash-fast",
-    ]);
+  });
+
+  it("ignores the retired events_* fields and the event log entirely", () => {
+    const summary = mapRun(
+      { files: files({}, { events_bytes: 99, events_truncated: true, events_dropped_bytes: 7 }), verdicts: verdicts([222]) },
+      NOW,
+    );
+    expect(summary.countersPartial).toBe(false);
+    expect(summary.warnings).toEqual([]);
+    expect(Object.keys(summary).filter((key) => key.startsWith("event"))).toEqual([]);
+  });
+
+  it("flags an unreadable state.json", () => {
+    const summary = mapRun(
+      { files: files({ state: { present: true, readable: false, values: {} }, lock: null }) },
+      NOW,
+    );
+    expect(summary.warnings).toContain("state-unreadable");
+  });
+
+  it("takes the state error list for the last error and the count", () => {
+    const summary = mapRun({ files: files({}, { errors: ["older failure", "newest failure"] }) }, NOW);
+    expect(summary.lastError).toBe("newest failure");
+    expect(summary.errorCount).toBe(2);
   });
 
   it("reads an id without a provider as the model, and no model at all as the tool default", () => {
@@ -137,7 +117,6 @@ describe("mapRun", () => {
             values: { state: "running", model: "GLM-5.3", pid: 111 },
           },
         }),
-        counters: counters(),
         verdicts: verdicts([111]),
       },
       NOW,
@@ -151,7 +130,6 @@ describe("mapRun", () => {
         files: files({
           state: { present: true, readable: true, values: { state: "running", pid: 111 } },
         }),
-        counters: counters(),
         verdicts: verdicts([111]),
       },
       NOW,
@@ -160,47 +138,10 @@ describe("mapRun", () => {
     expect(unspecified.model.requestedModel).toBeNull();
   });
 
-  it("prefers launcher counters once the run finalized", () => {
-    const summary = mapRun(
-      {
-        files: files({
-          state: {
-            present: true,
-            readable: true,
-            values: {
-              name: "stage-implement",
-              state: "done",
-              exit: 0,
-              duration_s: 90.5,
-              turns: 9,
-              tool_calls: 21,
-              cost_usd: 0.5,
-              answer_chars: 42,
-            },
-          },
-          finalized: { present: true, exitCode: 0 },
-          answer: { exists: true, bytes: 42 },
-        }),
-        counters: counters({ turns: 1, toolCalls: 2, costUsd: 0.01 }),
-        verdicts: new Map(),
-      },
-      NOW,
-    );
-    expect(summary.state).toBe("done");
-    expect(summary.liveness).toBe("settled");
-    expect(summary.countersFrom).toBe("state");
-    expect(summary.turns).toBe(9);
-    expect(summary.toolCalls).toBe(21);
-    expect(summary.durationS).toBe(90.5);
-    expect(summary.answerChars).toBe(42);
-    expect(summary.hasAnswer).toBe(true);
-  });
-
   it("treats finalized as authoritative over a stale running state", () => {
     const summary = mapRun(
       {
         files: files({ finalized: { present: true, exitCode: 130 } }),
-        counters: counters(),
         verdicts: new Map(),
       },
       NOW,
@@ -217,7 +158,6 @@ describe("mapRun", () => {
           state: { present: true, readable: true, values: { name: "x", state: "running" } },
           finalized: { present: true, exitCode: 2 },
         }),
-        counters: null,
         verdicts: new Map(),
       },
       NOW,
@@ -231,7 +171,6 @@ describe("mapRun", () => {
     const summary = mapRun(
       {
         files: files(),
-        counters: counters(),
         verdicts: new Map([
           [111, "dead"],
           [222, "dead"],
@@ -248,7 +187,6 @@ describe("mapRun", () => {
     const summary = mapRun(
       {
         files: files(),
-        counters: counters(),
         verdicts: new Map([[111, "dead"], [222, "unknown"]]),
       },
       NOW,
@@ -263,9 +201,7 @@ describe("mapRun", () => {
         files: files({
           state: { present: false, readable: false, values: {} },
           lock: null,
-          events: { exists: true, bytes: 0 },
         }),
-        counters: null,
         verdicts: new Map(),
       },
       NOW,
@@ -275,102 +211,6 @@ describe("mapRun", () => {
     expect(summary.exitCode).toBeNull();
     expect(summary.warnings).toContain("state-missing");
     expect(summary.warnings).toContain("no-pids");
-  });
-
-  it("flags an unreadable state.json and an unreadable log", () => {
-    const summary = mapRun(
-      {
-        files: files({
-          state: { present: true, readable: false, values: {} },
-          events: { exists: true, bytes: 12 },
-          lock: null,
-        }),
-        counters: null,
-        logReadable: false,
-        verdicts: new Map(),
-      },
-      NOW,
-    );
-    expect(summary.warnings).toContain("state-unreadable");
-    expect(summary.warnings).toContain("log-unreadable");
-  });
-
-  it("accounts for truncation from state, stats sidecar, and the splice marker", () => {
-    const summary = mapRun(
-      {
-        files: files({
-          state: {
-            present: true,
-            readable: true,
-            values: { name: "x", state: "running", pid: 111, events_dropped_bytes: 1000 },
-          },
-          stats: { totalBytes: 9000, retainedBytes: 8000, droppedBytes: 2500, truncated: true },
-        }),
-        counters: counters({ truncated: true, droppedBytes: 1500, currentTool: { name: "bash", intent: "Run tests" } }),
-        verdicts: verdicts([111]),
-      },
-      NOW,
-    );
-    expect(summary.eventsTruncated).toBe(true);
-    expect(summary.eventsDroppedBytes).toBe(2500);
-    expect(summary.countersPartial).toBe(true);
-    expect(summary.warnings).toContain("log-truncated");
-    expect(summary.currentTool).toBe("bash");
-    expect(summary.currentToolIntent).toBe("Run tests");
-  });
-
-  it("keeps launcher counters complete when the launcher counted the whole run", () => {
-    const summary = mapRun(
-      {
-        files: files({
-          state: {
-            present: true,
-            readable: true,
-            values: {
-              name: "stage-implement",
-              state: "done",
-              exit: 0,
-              events_truncated: true,
-              turns: 416,
-              tool_calls: 774,
-              cost_usd: 16.2854,
-              turns_partial: false,
-              tool_calls_partial: false,
-              cost_partial: false,
-            },
-          },
-          finalized: { present: true, exitCode: 0 },
-        }),
-        counters: counters({ truncated: true, turns: 1, toolCalls: 2, costUsd: 0.01 }),
-        verdicts: new Map(),
-      },
-      NOW,
-    );
-    expect(summary.countersFrom).toBe("state");
-    expect(summary.turns).toBe(416);
-    expect(summary.eventsTruncated).toBe(true);
-    expect(summary.countersPartial).toBe(false);
-  });
-
-  it("marks log-derived counters partial when the log was spliced or held a bad line", () => {
-    const spliced = mapRun(
-      { files: files(), counters: counters({ truncated: true }), verdicts: verdicts([222]) },
-      NOW,
-    );
-    expect(spliced.countersFrom).toBe("events");
-    expect(spliced.countersPartial).toBe(true);
-
-    const unparsable = mapRun(
-      { files: files(), counters: counters({ badLines: 1 }), verdicts: verdicts([222]) },
-      NOW,
-    );
-    expect(unparsable.countersPartial).toBe(true);
-
-    const intact = mapRun(
-      { files: files(), counters: counters(), verdicts: verdicts([222]) },
-      NOW,
-    );
-    expect(intact.countersPartial).toBe(false);
   });
 
   it("takes a launcher-written partial flag as the last word", () => {
@@ -384,32 +224,12 @@ describe("mapRun", () => {
           },
           finalized: { present: true, exitCode: 0 },
         }),
-        counters: counters({ turns: 999 }),
         verdicts: new Map(),
       },
       NOW,
     );
     expect(summary.countersFrom).toBe("state");
     expect(summary.countersPartial).toBe(true);
-  });
-
-  it("exposes the last error from counters over the state file", () => {
-    const summary = mapRun(
-      {
-        files: files({
-          state: {
-            present: true,
-            readable: true,
-            values: { name: "x", state: "running", pid: 111, errors: ["older failure"] },
-          },
-        }),
-        counters: counters({ errorCount: 2, lastError: "newest failure" }),
-        verdicts: verdicts([111]),
-      },
-      NOW,
-    );
-    expect(summary.lastError).toBe("newest failure");
-    expect(summary.errorCount).toBe(2);
   });
 
   it("falls back to the state error list when no log was parsed", () => {
@@ -422,7 +242,6 @@ describe("mapRun", () => {
             values: { name: "x", state: "failed", errors: ["first", "last"], duration_s: 12 },
           },
         }),
-        counters: null,
         verdicts: new Map(),
       },
       NOW,
@@ -439,7 +258,6 @@ describe("mapRun", () => {
           lock: { pid: 4242, agentPid: null },
           finalized: { present: true, exitCode: 0 },
         }),
-        counters: null,
         verdicts: new Map(),
       },
       NOW,
@@ -457,7 +275,6 @@ describe("mapRun", () => {
         files: files({
           state: { present: true, readable: true, values: { name: "x", session_id: "abc", pid: 1 } },
         }),
-        counters: null,
         verdicts: verdicts([1]),
       },
       NOW,
@@ -467,11 +284,24 @@ describe("mapRun", () => {
     const fromSidecar = mapRun(
       {
         files: files({ sessionIdFromFile: "def", lock: null }),
-        counters: null,
         verdicts: new Map(),
       },
       NOW,
     );
     expect(fromSidecar.sessionId).toBe("def");
+  });
+});
+
+describe("activityOf", () => {
+  it("returns the newest entries state.json holds, bounded by the request and by the runner's limit", () => {
+    const activity = Array.from({ length: 60 }, (_, index) => ({ kind: "tool", at: `t${index}`, summary: `step ${index}` }));
+    expect(activityOf({ activity }, 3).map((event) => event.detail)).toEqual(["step 57", "step 58", "step 59"]);
+    expect(activityOf({ activity }, 500)).toHaveLength(50);
+    expect(activityOf({ activity: [{ kind: "text", at: "t", summary: "hi" }, { bad: true }] }, 10))
+      .toEqual([{ type: "text", at: "t", tool: null, intent: null, detail: "hi", role: null }]);
+  });
+
+  it("returns nothing for a run that finished before the live view existed", () => {
+    expect(activityOf({ turns: 3 }, 10)).toEqual([]);
   });
 });

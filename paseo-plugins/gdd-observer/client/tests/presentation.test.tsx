@@ -47,7 +47,7 @@ function model(overrides: Partial<RunModel> = {}): RunModel {
 }
 
 function usage(overrides: Partial<RunModelUsage> = {}): RunModelUsage {
-  return { provider: null, model: null, api: null, messages: 0, ...overrides };
+  return { provider: null, model: null, api: null, ...overrides };
 }
 
 function styleEntries(style: unknown): Array<Record<string, unknown>> {
@@ -331,13 +331,10 @@ describe("label derivation", () => {
       "no-lock": "warning.no-lock",
       "no-pids": "warning.no-pids",
       "liveness-unknown": "warning.liveness-unknown",
-      "log-unreadable": "warning.log-unreadable",
-      "log-truncated": "warning.log-truncated",
     };
     for (const warning of RUN_WARNINGS) expect(warningKey(warning)).toBe(warningKeys[warning]);
 
     expect(counterSourceKey("state")).toBe("counter.fromState");
-    expect(counterSourceKey("events")).toBe("counter.fromEvents");
     expect(counterSourceKey("none")).toBeNull();
   });
 
@@ -349,7 +346,7 @@ describe("model chip", () => {
       <ModelChip
         model={model({
           requested: "link/@sol_high",
-          observed: [usage({ provider: "anthropic", model: "claude-opus-4", api: "messages", messages: 5 })],
+          observed: [usage({ provider: "anthropic", model: "claude-opus-4", api: "messages" })],
         })}
         theme={theme}
         layout={layout}
@@ -363,7 +360,7 @@ describe("model chip", () => {
       <ModelChip
         model={model({
           requested: "anthropic/claude-opus-4",
-          observed: [usage({ provider: "anthropic", model: "claude-opus-4", messages: 1 })],
+          observed: [usage({ provider: "anthropic", model: "claude-opus-4" })],
         })}
         theme={theme}
         layout={layout}
@@ -399,7 +396,7 @@ describe("model chip", () => {
 });
 
 describe("model card", () => {
-  it("lists first-observed facts, requested values and remaining models in first-seen order", async () => {
+  it("lists the observed model's facts and the requested values", async () => {
     const view = await renderClient(
       <ModelCard
         model={model({
@@ -408,9 +405,7 @@ describe("model card", () => {
           requestedModel: "gpt-5",
           thinking: "high",
           observed: [
-            usage({ provider: "anthropic", model: "claude-opus-4", api: "messages", messages: 5 }),
-            usage({ provider: "google", model: "gemini-3-pro", api: "generateContent", messages: 1 }),
-            usage({ provider: "openai", model: "gpt-5", api: "responses", messages: 2 }),
+            usage({ provider: "anthropic", model: "claude-opus-4", api: "messages" }),
           ],
         })}
         theme={theme}
@@ -429,8 +424,6 @@ describe("model card", () => {
       "@sol_high",
       "Thinking",
       "high",
-      "Also used: google/gemini-3-pro (1 message)",
-      "Also used: openai/gpt-5 (2 messages)",
     ]);
   });
 
@@ -469,12 +462,12 @@ describe("model card", () => {
     ]);
   });
 
-  it("suppresses empty and null facts while a zero message count stays visible", async () => {
+  it("suppresses empty and null facts", async () => {
     const view = await renderClient(
       <ModelCard
         model={model({
           requested: "",
-          observed: [usage({ provider: "x", model: "y" }), usage({ api: "messages", messages: 0 })],
+          observed: [usage({ provider: "x", model: "y" })],
         })}
         theme={theme}
         layout={layout}
@@ -488,19 +481,16 @@ describe("model card", () => {
       "x",
       "Thinking",
       "tool default",
-      "Also used: messages (0 messages)",
     ]);
   });
 
-  it("keeps first-seen ordering and message plurals in Chinese", async () => {
+  it("renders the observed model in Chinese", async () => {
     const view = await renderClient(
       <ModelCard
         model={model({
           requestedProvider: "openai",
           observed: [
-            usage({ provider: "anthropic", model: "claude-opus-4", api: "messages", messages: 5 }),
-            usage({ provider: "google", model: "gemini-3-pro", api: "generateContent", messages: 1 }),
-            usage({ provider: "openai", model: "gpt-5", api: "responses", messages: 2 }),
+            usage({ provider: "anthropic", model: "claude-opus-4", api: "messages" }),
           ],
         })}
         theme={theme}
@@ -520,8 +510,6 @@ describe("model card", () => {
       "工具默认",
       "思考等级",
       "工具默认",
-      "另外使用：google/gemini-3-pro（1 条消息）",
-      "另外使用：openai/gpt-5（2 条消息）",
       "启动器没有请求具体模型，改由工具自身的默认 link 决定；“实际使用”即该默认解析出的模型。",
     ]);
   });

@@ -454,16 +454,14 @@ describe("liveness probe", () => {
       state: { present: true, readable: true, values: { state: "running", pid: 777 } },
       lock: null,
       finalized: { present: false, exitCode: null },
-      stats: null,
       answer: { exists: false, bytes: null },
-      events: { exists: false, bytes: 0 },
       sessionIdFromFile: null,
       dirModifiedAt: null,
     };
     const scans: Array<{ at: number; liveness: string }> = [];
     function scan(): string {
       const { liveness } = mapRun(
-        { files, counters: null, logReadable: true, verdicts: probe.verdicts([777]) },
+        { files, verdicts: probe.verdicts([777]) },
         Date.now(),
       );
       scans.push({ at: Date.now(), liveness });

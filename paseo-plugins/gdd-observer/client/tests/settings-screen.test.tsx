@@ -218,13 +218,13 @@ describe("observer settings screen", () => {
     { locale: "en" as const, saved: "Saved" },
     { locale: "zh-CN" as const, saved: "已保存" },
   ])("saves the trimmed root as a full document against the edit revision in $locale", async ({ locale, saved }) => {
-    const { save } = readyHost({ values: { runRoot: "", pollIntervalMs: 2000, tailLines: 80 } });
+    const { save } = readyHost({ values: { runRoot: "", pollIntervalMs: 2000, tailLines: 20 } });
     const view = await renderClient(rootScreen(), { locale });
     await typeRoot(view, "  /host/gdd/runs  ");
     await press(view, 0);
     expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledWith(
-      { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 80 },
+      { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 20 },
       "revision-1",
     );
     expect(testHost.toast.show).toHaveBeenCalledWith(saved, { variant: "success" });
@@ -239,7 +239,7 @@ describe("observer settings screen", () => {
     await view.update(rootScreen());
     await press(view, 0);
     expect(second.save).toHaveBeenCalledWith(
-      { runRoot: "/host/gdd/runs-2", pollIntervalMs: 2000, tailLines: 80 },
+      { runRoot: "/host/gdd/runs-2", pollIntervalMs: 2000, tailLines: 20 },
       "revision-1",
     );
     expect(first.save).not.toHaveBeenCalled();
@@ -251,7 +251,7 @@ describe("observer settings screen", () => {
     const second = readyHost({ values: { runRoot: "/host/gdd/runs" }, revision: "revision-2" });
     await view.update(rootScreen());
     await press(view, 0);
-    expect(second.save).toHaveBeenCalledWith({ runRoot: "", pollIntervalMs: 2000, tailLines: 80 }, "revision-2");
+    expect(second.save).toHaveBeenCalledWith({ runRoot: "", pollIntervalMs: 2000, tailLines: 20 }, "revision-2");
   });
 
   it.each([
@@ -274,7 +274,7 @@ describe("observer settings screen", () => {
       const view = await renderClient(rootScreen());
       await typeRoot(view, path);
       await press(view, 0);
-      expect(save).toHaveBeenCalledWith({ runRoot: path, pollIntervalMs: 2000, tailLines: 80 }, "revision-1");
+      expect(save).toHaveBeenCalledWith({ runRoot: path, pollIntervalMs: 2000, tailLines: 20 }, "revision-1");
       expect(testHost.toast.show).toHaveBeenCalledWith("Saved", { variant: "success" });
       expect(testHost.toast.error).not.toHaveBeenCalled();
     },
@@ -285,7 +285,7 @@ describe("observer settings screen", () => {
     const view = await renderClient(rootScreen());
     await press(view, 1);
     expect(rootInput(view).props.value).toBe("");
-    expect(save).toHaveBeenCalledWith({ runRoot: "", pollIntervalMs: 2000, tailLines: 80 }, "revision-1");
+    expect(save).toHaveBeenCalledWith({ runRoot: "", pollIntervalMs: 2000, tailLines: 20 }, "revision-1");
     expect(testHost.toast.show).toHaveBeenCalledWith("Saved", { variant: "success" });
   });
 
@@ -331,48 +331,54 @@ describe("observer settings screen", () => {
     pollLabel,
     pollLabels,
   }) => {
-    readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 5000, tailLines: 200 } });
+    readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 5000, tailLines: 50 } });
     const view = await renderClient(rootScreen(), { locale });
     const [poll, tail] = selects(view);
     expect(poll.props.label).toBe(pollLabel);
     expect(poll.props.value).toBe("5000");
-    expect(tail.props.value).toBe("200");
+    expect(tail.props.value).toBe("50");
     const pollOptions: { label: string; value: string }[] = poll.props.options;
     const tailOptions: { label: string; value: string }[] = tail.props.options;
     expect(pollOptions.map((option) => option.label)).toEqual(pollLabels);
     expect(pollOptions.map((option) => option.value)).toEqual(["1000", "2000", "5000", "15000", "30000"]);
-    expect(tailOptions.map((option) => option.value)).toEqual(["40", "80", "200", "500"]);
+    expect(tailOptions.map((option) => option.value)).toEqual(["10", "20", "50"]);
     expect(poll.props.disabled).toBe(false);
     expect(tail.props.disabled).toBe(false);
   });
 
   it("persists a poll interval choice as a full document against the current revision", async () => {
-    const { save } = readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 200 } });
+    const { save } = readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 50 } });
     const view = await renderClient(rootScreen());
     await choose(view, 0, "15000");
     expect(save).toHaveBeenCalledWith(
-      { runRoot: "/host/gdd/runs", pollIntervalMs: 15000, tailLines: 200 },
+      { runRoot: "/host/gdd/runs", pollIntervalMs: 15000, tailLines: 50 },
       "revision-1",
     );
     expect(testHost.toast.show).not.toHaveBeenCalled();
     expect(testHost.toast.error).not.toHaveBeenCalled();
   });
 
+  it.each([[40, "50"], [80, "50"], [15, "20"]] as const)("shows a tail of %s saved by an earlier version as the %s option", async (stored, shown) => {
+    readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: stored } });
+    const view = await renderClient(rootScreen());
+    expect(selects(view)[1].props.value).toBe(shown);
+  });
+
   it("persists a tail length choice as a full document and keeps the stored value on failure", async () => {
-    const { save } = readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 80 } });
+    const { save } = readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 20 } });
     const view = await renderClient(rootScreen());
     save.mockResolvedValue(false);
-    await choose(view, 1, "500");
+    await choose(view, 1, "50");
     expect(save).toHaveBeenCalledWith(
-      { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 500 },
+      { runRoot: "/host/gdd/runs", pollIntervalMs: 2000, tailLines: 50 },
       "revision-1",
     );
     expect(testHost.toast.error).toHaveBeenCalledWith("Could not save settings.");
-    expect(selects(view)[1].props.value).toBe("80");
+    expect(selects(view)[1].props.value).toBe("20");
   });
 
   it("disables both root actions and both choices while a save is in flight", async () => {
-    readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 5000, tailLines: 200 }, saving: true });
+    readyHost({ values: { runRoot: "/host/gdd/runs", pollIntervalMs: 5000, tailLines: 50 }, saving: true });
     const view = await renderClient(rootScreen());
     const [saveRoot, clear] = actions(view);
     expect(saveRoot.props.label).toBe("Save root");

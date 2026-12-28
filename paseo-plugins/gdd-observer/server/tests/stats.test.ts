@@ -37,10 +37,6 @@ function run(overrides: Partial<RunSummary> = {}): RunSummary {
     errorCount: 0,
     answerChars: null,
     hasAnswer: false,
-    eventsBytes: 0,
-    eventsDroppedBytes: 0,
-    eventsTruncated: false,
-    eventLines: 0,
     pids: { pid: null, agentPid: null },
     livePids: [],
     lastEventAt: null,
@@ -91,7 +87,7 @@ describe("summarizeRuns", () => {
     const stats = summarizeRuns([
       run(),
       run({ warnings: ["state-missing"] }),
-      run({ warnings: ["log-truncated", "no-pids"] }),
+      run({ warnings: ["liveness-unknown", "no-pids"] }),
     ]);
     expect(stats.flagged).toBe(2);
   });

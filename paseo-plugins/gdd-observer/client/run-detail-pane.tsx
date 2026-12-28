@@ -141,7 +141,7 @@ function RunSummaryHeader({
     countersLine(summary, (key, value) => t(key, { value }), locale),
   ]);
   const countersSource = counterSourceKey(summary.countersFrom);
-  const warnings = summary.warnings.filter((warning) => warning !== "log-truncated");
+  const warnings = summary.warnings;
   return (
     <View style={styles.header}>
       <Text style={styles.title}>{summary.name}</Text>
@@ -157,7 +157,6 @@ function RunSummaryHeader({
         {counterLine([
           countersSource === null ? null : t(countersSource),
           summary.countersPartial ? t("counter.partial") : null,
-          summary.eventsTruncated ? t("warning.log-truncatedShort") : null,
         ])}
       </Text>
       {summary.currentTool ? (
@@ -211,7 +210,6 @@ function RunFacts({
     [t("detail.ended"), clockOf(summary.endedAt, locale)],
     [t("detail.maxTime"), summary.maxTime],
     [t("detail.exit"), summary.exitCode === null ? null : String(summary.exitCode)],
-    [t("detail.events"), formatBytes(summary.eventsBytes)],
     [
       t("detail.answer"),
       summary.answerChars === null

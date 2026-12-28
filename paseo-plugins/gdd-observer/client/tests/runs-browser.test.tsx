@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ReactTestInstance } from "react-test-renderer";
 import type { FollowRunOutput, ListRunsUpdate, RunEvent, RunSummary } from "../../shared/runs";
 import { RunsScreen } from "../runs-browser";
+import { OBSERVER_DEFAULTS } from "../../shared/settings";
 import {
   hostProps,
   makeEvent,
@@ -64,7 +65,7 @@ function factValue(root: ReactTestInstance, label: string): string {
 
 async function replaceEvents(view: RenderedClient, run: RunSummary, events: RunEvent[]) {
   await view.change(() => {
-    view.query.setQueryData<FollowRunOutput>(["gddRuns", "follow", run.id, 80], {
+    view.query.setQueryData<FollowRunOutput>(["gddRuns", "follow", run.id, 20], {
       found: true, summary: run, events, answerTail: null,
     });
   });
@@ -101,7 +102,7 @@ describe("run browser surfaces", () => {
     expect(view.texts()).toContain(peer.name);
     expect(view.texts()).not.toContain(run.name);
     await view.change(() => {
-      view.query.setQueryData(["gddRuns", "follow", peer.id, 80], { found: true, summary: peer, events: [], answerTail: null });
+      view.query.setQueryData(["gddRuns", "follow", peer.id, 20], { found: true, summary: peer, events: [], answerTail: null });
     });
     await view.update(<RunsScreen {...compactProps} params={{ parentAgentId: "sibling", runId: peer.id }} />);
     expect(view.texts()).toContain(peer.name);
@@ -202,8 +203,8 @@ describe("run browser surfaces", () => {
   ])("keeps state, liveness, model, counters and navigation accessible in $locale", async ({ locale, label, back, counters, duration, stale }) => {
     const run = makeRun({ liveness: "stale", turns: 1234, toolCalls: 5678, costUsd: 0.004, elapsedS: 61,
       model: { requested: "@requested", requestedProvider: null, requestedModel: null, thinking: null,
-        observed: [{ provider: "observed", model: "actual", api: null, messages: 2 }] },
-      currentTool: "bash", currentToolIntent: "Running checks", eventsTruncated: true,
+        observed: [{ provider: "observed", model: "actual", api: null }] },
+      currentTool: "bash", currentToolIntent: "Running checks",
     });
     const view = await renderClient(<RunsScreen {...compactProps} params={{}} />, {
       locale, scan: makeScan({ runs: [run] }), follow: { found: true, summary: run, events: [], answerTail: null },
@@ -244,11 +245,11 @@ describe("run browser surfaces", () => {
   });
 
   it.each([
-    { locale: "en" as const, provenance: "counters from events.ndjson · partial · partial log", warnings: ["state.json is missing, so this run is unknown rather than successful.", "state.json could not be parsed.", "No lock file and no recorded pid.", "No pid is recorded, so liveness cannot be checked.", "Liveness is unproven for this run.", "events.ndjson could not be read."], suppressed: "The launcher spliced the event log; counters cover the retained part only." },
-    { locale: "zh-CN" as const, provenance: "计数来自 events.ndjson · 不完整 · 部分日志", warnings: ["缺少 state.json，该运行状态未知，不能视为成功。", "state.json 无法解析。", "没有 lock 文件，也没有记录进程号。", "没有记录进程号，无法检查存活性。", "该运行的存活性无法确认。", "events.ndjson 无法读取。"], suppressed: "启动器已对事件日志做拼接裁剪，计数仅覆盖保留部分。" },
+    { locale: "en" as const, provenance: "counters from state.json · partial", warnings: ["state.json is missing, so this run is unknown rather than successful.", "state.json could not be parsed.", "No lock file and no recorded pid.", "No pid is recorded, so liveness cannot be checked.", "Liveness is unproven for this run."], suppressed: "The launcher spliced the event log; counters cover the retained part only." },
+    { locale: "zh-CN" as const, provenance: "计数来自 state.json · 不完整", warnings: ["缺少 state.json，该运行状态未知，不能视为成功。", "state.json 无法解析。", "没有 lock 文件，也没有记录进程号。", "没有记录进程号，无法检查存活性。", "该运行的存活性无法确认。"], suppressed: "启动器已对事件日志做拼接裁剪，计数仅覆盖保留部分。" },
   ])("reads warning labels in supplied order after provenance and partial qualifications in $locale", async ({ locale, provenance, warnings, suppressed }) => {
-    const run = makeRun({ countersFrom: "events", countersPartial: true, eventsTruncated: true,
-      warnings: ["state-missing", "state-unreadable", "no-lock", "no-pids", "liveness-unknown", "log-unreadable", "log-truncated"],
+    const run = makeRun({ countersFrom: "state", countersPartial: true,
+      warnings: ["state-missing", "state-unreadable", "no-lock", "no-pids", "liveness-unknown"],
       currentTool: "read", currentToolIntent: "Inspecting fixture", lastError: "fixture error",
     });
     const view = await detailView(run, { locale });
@@ -260,22 +261,21 @@ describe("run browser surfaces", () => {
     expect(view.texts()).toContain(locale === "en" ? "Last error: fixture error" : "最近错误: fixture error");
   });
 
-  it.each([["state", "counters from state.json"], ["events", "counters from events.ndjson"], ["none", ""]] as const)(
+  it.each([["state", "counters from state.json"], ["none", ""]] as const)(
     "shows only the available %s counter provenance", async (countersFrom, expected) => {
       const view = await detailView(makeRun({ countersFrom }));
       if (expected !== "") expect(view.texts()).toContain(expected);
-      for (const other of ["counters from state.json", "counters from events.ndjson"].filter((value) => value !== expected)) {
-        expect(view.texts()).not.toContain(other);
-      }
+      else expect(view.texts()).not.toContain("counters from state.json");
+      expect(view.texts().some((text) => text.includes("events.ndjson"))).toBe(false);
     },
   );
 
   it("shows only populated bookkeeping facts, retaining zero exit and answer counts", async () => {
-    const view = await detailView(makeRun({ exitCode: 0, answerChars: 0, eventsBytes: 1024,
+    const view = await detailView(makeRun({ exitCode: 0, answerChars: 0,
       maxTime: "", sessionId: "", pids: { pid: null, agentPid: null },
     }));
-    expect(view.texts()).toEqual(expect.arrayContaining(["Exit", "0", "Events", "1.0 KB", "Answer", "0 answer chars"]));
-    for (const absent of ["Started", "Ended", "Max time", "Session", "PIDs"]) expect(view.texts()).not.toContain(absent);
+    expect(view.texts()).toEqual(expect.arrayContaining(["Exit", "0", "Answer", "0 answer chars"]));
+    for (const absent of ["Started", "Ended", "Max time", "Session", "PIDs", "Events"]) expect(view.texts()).not.toContain(absent);
   });
 
   it("shows populated run times, process IDs, session, limit, directory and last update", async () => {
@@ -298,19 +298,29 @@ describe("run browser surfaces", () => {
     expect(factValue(view.root, agent)).toBe("parent-fixture");
     expect(factValue(view.root, session)).toBe("session-fixture");
     await view.change(() => {
-      view.query.setQueryData<FollowRunOutput>(["gddRuns", "follow", run.id, 80], {
+      view.query.setQueryData<FollowRunOutput>(["gddRuns", "follow", run.id, 20], {
         found: true, summary: run, events: [], answerTail: null,
         lineage: { goal: "goal-fixture", stage: "stage-fixture" },
       });
     });
     expect(factValue(view.root, agent)).toBe(notRecorded);
     await view.change(() => {
-      view.query.setQueryData<FollowRunOutput>(["gddRuns", "follow", run.id, 80], {
+      view.query.setQueryData<FollowRunOutput>(["gddRuns", "follow", run.id, 20], {
         found: true, summary: run, events: [], answerTail: null,
       });
     });
     expect(view.texts()).toContain(missing);
     expect(view.texts()).not.toContain(notRecorded);
+  });
+
+  it("follows and labels a tail length saved by an earlier version as the option it maps to", async () => {
+    const run = makeRun();
+    testHost.settings = { ...testHost.settings, values: { ...OBSERVER_DEFAULTS, tailLines: 80 } } as typeof testHost.settings;
+    const view = await renderClient(<RunsScreen {...compactProps} params={{ runId: run.id }} />, {
+      scan: makeScan({ runs: [run] }),
+    });
+    expect(view.texts()).toContain("Recent activity · up to 50 items");
+    expect(view.invoke).toHaveBeenCalledWith("runs.follow", { id: run.id, tailLines: 50 });
   });
 
   it("shows meaningful activity without placeholder clocks or raw protocol labels", async () => {
@@ -320,7 +330,7 @@ describe("run browser surfaces", () => {
         makeEvent({ type: "command_execution_failed", role: null, tool: "command", at: "2026-11-14T12:34:56Z", detail: "Exit 1" })],
       answerTail: "# Fixture answer",
     });
-    expect(view.texts()).toEqual(expect.arrayContaining(["Recent activity · up to 80 items", "bash", "Running test", "Assistant", "Checking the output", "12:34:56 PM", "command · Error", "Exit 1"]));
+    expect(view.texts()).toEqual(expect.arrayContaining(["Recent activity · up to 20 items", "bash", "Running test", "Assistant", "Checking the output", "12:34:56 PM", "command · Error", "Exit 1"]));
     expect(nodes(view.root, "Markdown")[0].props.children).toBe("# Fixture answer");
     expect(view.texts().join("\n")).not.toContain("not the intent");
     expect(view.texts().join("\n")).not.toMatch(/--:--:--|tool_execution_start|command_execution_failed/);
@@ -333,11 +343,11 @@ describe("run browser surfaces", () => {
     expect(view.texts()).toContain(locale === "en" ? "No activity yet" : "尚无活动记录");
     expect(view.texts()).toContain(locale === "en" ? "answer.md appears when the run finalizes." : "运行收尾时会写入 answer.md。");
     await view.change(() => {
-      view.query.setQueryData(["gddRuns", "follow", run.id, 80], { found: false, summary: null, events: [], answerTail: null });
+      view.query.setQueryData(["gddRuns", "follow", run.id, 20], { found: false, summary: null, events: [], answerTail: null });
     });
     expect(view.texts()).toContain(locale === "en" ? "This run is no longer on disk." : "该运行已不在磁盘上。");
     await view.change(() => {
-      view.query.getQueryCache().find({ queryKey: ["gddRuns", "follow", run.id, 80] })!.setState({ status: "error", error: new Error("fixture denied") });
+      view.query.getQueryCache().find({ queryKey: ["gddRuns", "follow", run.id, 20] })!.setState({ status: "error", error: new Error("fixture denied") });
     });
     expect(view.texts()).toContain(locale === "en" ? "Could not read this run: fixture denied" : "无法读取该运行：fixture denied");
   });

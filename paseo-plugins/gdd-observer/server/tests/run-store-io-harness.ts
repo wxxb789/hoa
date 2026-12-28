@@ -178,6 +178,7 @@ export const STATE_RUNNING = JSON.stringify({
   model: "provider/model",
   pid: 111,
   agent_pid: 222,
+  turns: 1,
 });
 export const LOCK = JSON.stringify({ pid: 111, agent_pid: 222 });
 

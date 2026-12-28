@@ -1,12 +1,12 @@
 import {
+  ACTIVITY_LIMIT,
   RUN_STATES,
-  type EventStats,
+  type RunEvent,
   type RunLiveness,
   type RunState,
   type RunSummary,
   type RunWarning,
 } from "../shared/runs";
-import { asNumber, asString, type CounterSnapshot } from "./events";
 import type { PidVerdict } from "./liveness";
 
 export type RunStateFile = { present: boolean; readable: boolean; values: Record<string, unknown> };
@@ -16,7 +16,6 @@ export type RunLock = {
 };
 export type RunFinalized = { present: boolean; exitCode: number | null };
 export type RunAnswer = { exists: boolean; bytes: number | null };
-export type RunEventLog = { exists: boolean; bytes: number; rotated?: boolean };
 
 export type RunFiles = {
   dir: string;
@@ -26,53 +25,37 @@ export type RunFiles = {
   state: RunStateFile;
   lock: RunLock | null;
   finalized: RunFinalized;
-  stats: EventStats;
   answer: RunAnswer;
-  events: RunEventLog;
   sessionIdFromFile: string | null;
   dirModifiedAt: string | null;
 };
 
 export type RunInputs = {
   files: RunFiles;
-  counters: CounterSnapshot | null;
-  /** Whether the counting pass could read the event log at all. */
-  logReadable: boolean;
   verdicts: Map<number, PidVerdict>;
 };
 
 export function mapRun(inputs: RunInputs, nowMs: number): RunSummary {
-  const { files, counters, logReadable, verdicts } = inputs;
+  const { files, verdicts } = inputs;
   const values = files.state.values;
   const pids = pidsOf(values, files.lock);
   const liveness = livenessOf(files.finalized, pids, verdicts);
   const state = stateOf(values, files.finalized);
-  const truncated =
-    values.events_truncated === true ||
-    files.stats?.truncated === true ||
-    counters?.truncated === true;
-  const { from: countersFrom, partial: countersPartial } = countersOf(
-    files,
-    counters,
-    truncated,
-  );
-  const fromState = countersFrom === "state";
-  const droppedBytes = Math.max(
-    asNumber(values.events_dropped_bytes) ?? 0,
-    files.stats?.droppedBytes ?? 0,
-    counters?.droppedBytes ?? 0,
-  );
+  const hasCounters = asNumber(values.turns) !== null ||
+    asNumber(values.tool_calls) !== null ||
+    asNumber(values.cost_usd) !== null;
+  const countersPartial = hasCounters &&
+    (values.turns_partial === true || values.tool_calls_partial === true || values.cost_partial === true);
   const startedAt = asString(values.started);
   const durationS = asNumber(values.duration_s) ?? elapsedFromTimestamps(startedAt, asString(values.ended));
   const warnings: RunWarning[] = [];
   if (!files.state.present) warnings.push("state-missing");
   else if (!files.state.readable) warnings.push("state-unreadable");
   if (pids.length === 0) warnings.push(values.pid === undefined ? "no-pids" : "no-lock");
-  if (!files.events.exists || !logReadable) warnings.push("log-unreadable");
-  if (truncated) warnings.push("log-truncated");
   if (liveness === "unknown" && !files.finalized.present) warnings.push("liveness-unknown");
   const stateErrorList = stateErrors(values);
-  const currentTool = files.finalized.present ? null : counters?.currentTool;
+  const openTool = asRecord(values.current_tool);
+  const currentTool = files.finalized.present || !openTool ? null : openTool;
 
   return {
     id: `${files.date}/${files.slug}`,
@@ -92,27 +75,23 @@ export function mapRun(inputs: RunInputs, nowMs: number): RunSummary {
       liveness === "running" && startedAt
         ? elapsedFromTimestamps(startedAt, new Date(nowMs).toISOString())
         : durationS,
-    model: modelOf(values, counters),
+    model: modelOf(values),
     maxTime: asString(values.max_time),
     sessionId: asString(values.session_id) ?? files.sessionIdFromFile,
-    turns: fromState ? asNumber(values.turns) : (counters?.turns ?? null),
-    toolCalls: fromState ? asNumber(values.tool_calls) : (counters?.toolCalls ?? null),
-    costUsd: fromState ? asNumber(values.cost_usd) : (counters?.costUsd ?? null),
-    countersFrom,
+    turns: asNumber(values.turns),
+    toolCalls: asNumber(values.tool_calls),
+    costUsd: asNumber(values.cost_usd),
+    countersFrom: hasCounters ? "state" : "none",
     countersPartial,
-    currentTool: currentTool?.name ?? null,
-    currentToolIntent: currentTool?.intent ?? null,
-    lastError: counters?.lastError ?? stateErrorList[stateErrorList.length - 1] ?? null,
-    errorCount: Math.max(counters?.errorCount ?? 0, stateErrorList.length),
+    currentTool: currentTool ? asString(currentTool.name) : null,
+    currentToolIntent: currentTool ? asString(currentTool.detail) : null,
+    lastError: stateErrorList[stateErrorList.length - 1] ?? null,
+    errorCount: stateErrorList.length,
     answerChars: asNumber(values.answer_chars) ?? files.answer.bytes,
     hasAnswer: files.answer.exists,
-    eventsBytes: files.events.bytes,
-    eventsDroppedBytes: droppedBytes,
-    eventsTruncated: truncated,
-    eventLines: counters?.lines ?? 0,
     pids: { pid: pids[0] ?? null, agentPid: pids[1] ?? null },
     livePids: pids.filter((pid) => verdicts.get(pid) === "alive"),
-    lastEventAt: counters?.lastEventAt ?? null,
+    lastEventAt: asString(values.last_event_at),
     dirModifiedAt: files.dirModifiedAt,
     warnings,
   };
@@ -159,39 +138,6 @@ function stateFromExit(exitCode: number | null): RunState {
     : "failed";
 }
 
-export function stateCountersTakePrecedence(files: RunFiles, eventsHaveCounters = true): boolean {
-  const values = files.state.values;
-  const stateHasCounters = asNumber(values.turns) !== null ||
-    asNumber(values.tool_calls) !== null ||
-    asNumber(values.cost_usd) !== null;
-  if (!stateHasCounters) return false;
-  if (files.finalized.present || files.events.rotated || !eventsHaveCounters) return true;
-  const agent = asString(values.agent);
-  return agent !== null && agent !== "omp" && agent !== "pi";
-}
-
-function countersOf(
-  files: RunFiles,
-  counters: CounterSnapshot | null,
-  truncated: boolean,
-): { from: RunSummary["countersFrom"]; partial: boolean } {
-  const eventsHaveCounters = counters !== null && counters.lines > 0;
-  if (stateCountersTakePrecedence(files, eventsHaveCounters)) {
-    const values = files.state.values;
-    return {
-      from: "state",
-      partial:
-        values.turns_partial === true ||
-        values.tool_calls_partial === true ||
-        values.cost_partial === true,
-    };
-  }
-  if (eventsHaveCounters) {
-    return { from: "events", partial: truncated || files.events.rotated === true || counters.badLines > 0 };
-  }
-  return { from: "none", partial: false };
-}
-
 function stateErrors(values: Record<string, unknown>): string[] {
   const raw = values.errors;
   if (!Array.isArray(raw)) return [];
@@ -199,13 +145,29 @@ function stateErrors(values: Record<string, unknown>): string[] {
 }
 
 /**
- * Model attribution: what the launcher asked for, and what the run's own events prove it used.
- * A run that recorded no `model` used the tool's own default, which the event log then names.
+ * The run's activity entries from `state.json`, newest last, at most `limit` of them. A run the
+ * runner recorded no activity for (one that finished before the live view existed) has none.
  */
-function modelOf(
-  values: Record<string, unknown>,
-  counters: CounterSnapshot | null,
-): RunSummary["model"] {
+export function activityOf(values: Record<string, unknown>, limit: number): RunEvent[] {
+  const raw = Array.isArray(values.activity) ? values.activity : [];
+  const events: RunEvent[] = [];
+  for (const entry of raw.slice(-Math.min(Math.max(Math.trunc(limit), 1), ACTIVITY_LIMIT))) {
+    const record = asRecord(entry);
+    const type = record ? asString(record.kind) : null;
+    if (!record || type === null) continue;
+    events.push({ type, at: asString(record.at), tool: null, intent: null, detail: asString(record.summary), role: null });
+  }
+  return events;
+}
+
+/**
+ * Model attribution: what the launcher asked for, and what the runner observed the run using.
+ * A run that recorded no `model` used the tool's own default, which the observed model then names.
+ */
+function modelOf(values: Record<string, unknown>): RunSummary["model"] {
+  const provider = asString(values.observed_provider);
+  const model = asString(values.observed_model);
+  const api = asString(values.observed_api);
   const requested = asString(values.model);
   const split = requested === null || requested.startsWith("@") ? null : splitModelId(requested);
   return {
@@ -213,7 +175,7 @@ function modelOf(
     requestedProvider: split?.provider ?? null,
     requestedModel: split?.model ?? null,
     thinking: asString(values.thinking),
-    observed: counters?.models ?? [],
+    observed: provider || model || api ? [{ provider, model, api }] : [],
   };
 }
 
@@ -229,4 +191,18 @@ function elapsedFromTimestamps(startedAt: string | null, endedAt: string | null)
   const ended = Date.parse(endedAt);
   if (Number.isNaN(started) || Number.isNaN(ended)) return null;
   return Math.max(0, Math.round((ended - started) / 100) / 10);
+}
+
+export function asString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+export function asNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }

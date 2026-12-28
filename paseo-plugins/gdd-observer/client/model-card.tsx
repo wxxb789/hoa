@@ -37,7 +37,6 @@ export function ModelCard({ model, theme, layout }: ModelProps) {
   const styles = useObserverStyles(theme, layout);
   const { t } = useTranslation(messages);
   const observed = firstUsage(model);
-  const rest = model.observed.slice(1);
   return (
     <FactsCard
       title={t("model.title")}
@@ -55,17 +54,6 @@ export function ModelCard({ model, theme, layout }: ModelProps) {
         [t("model.thinking"), model.thinking ?? t("model.default")],
       ]}
     >
-      {rest.map((usage, index) => {
-        const label = usageLabel(usage) ?? usage.api ?? "";
-        return (
-          <Text key={`${index}:${label}`} style={styles.muted}>
-            {t("model.also", {
-              value: label,
-              messages: t("model.messages", { count: usage.messages }),
-            })}
-          </Text>
-        );
-      })}
       {model.requested === null ? <Text style={styles.note}>{t("model.defaultNote")}</Text> : null}
     </FactsCard>
   );

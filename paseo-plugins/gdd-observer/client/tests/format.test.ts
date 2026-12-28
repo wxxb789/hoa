@@ -199,7 +199,6 @@ describe("usageLabel", () => {
     provider: null,
     model: null,
     api: null,
-    messages: 0,
     ...overrides,
   });
 
@@ -212,20 +211,20 @@ describe("usageLabel", () => {
   });
 
   it("returns null when the usage names neither side and for no usage at all", () => {
-    expect(usageLabel(usage({ api: "messages", messages: 3 }))).toBeNull();
+    expect(usageLabel(usage({ api: "messages" }))).toBeNull();
     expect(usageLabel(null)).toBeNull();
   });
 });
 
 describe("firstUsage", () => {
   it("returns the first observed usage and null when none was observed", () => {
-    const first: RunModelUsage = { provider: "anthropic", model: "claude-opus-4", api: null, messages: 5 };
+    const first: RunModelUsage = { provider: "anthropic", model: "claude-opus-4", api: null };
     const model: RunModel = {
       requested: null,
       requestedProvider: null,
       requestedModel: null,
       thinking: null,
-      observed: [first, { provider: "openai", model: "gpt-5", api: null, messages: 2 }],
+      observed: [first, { provider: "openai", model: "gpt-5", api: null }],
     };
     expect(firstUsage(model)).toEqual(first);
     expect(firstUsage({ ...model, observed: [] })).toBeNull();

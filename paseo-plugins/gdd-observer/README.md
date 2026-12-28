@@ -43,9 +43,7 @@ Each run is `<root>/<YYYY-MM-DD>/<slug>/`:
 
 | File                 | Meaning                                                                                                |
 | -------------------- | ------------------------------------------------------------------------------------------------------ |
-| `state.json`         | `state` (`running`, `done`, `killed`, `failed`), `exit`, `cwd`, `started`, `ended`, `duration_s`, `model`, `thinking`, `max_time`, `session_id`, `pid`, `agent_pid`, counters, loss accounting. `model` is what the launcher requested: `provider/model`, a link such as `@sol_high`, or absent when it left the choice to the tool's own default. |
-| `events.ndjson`, `events.1.ndjson` | Current event segment and, after rotation, the previous segment. The observer tails the current segment; assistant events can identify the model that actually ran. |
-| `events.stats.json`  | Legacy byte-accounting file (`total_bytes`, `retained_bytes`, `dropped_bytes`, `truncated`). The shared runner records loss in `state.json`. |
+| `state.json`         | `state` (`running`, `done`, `killed`, `failed`), `exit`, `cwd`, `started`, `ended`, `duration_s`, `model`, `thinking`, `max_time`, `session_id`, `pid`, `agent_pid`, counters, and the live view (`current_tool`, `last_event_at`, up to 50 `activity` entries, `observed_provider`/`observed_model`/`observed_api`). `model` is what the launcher requested: `provider/model`, a link such as `@sol_high`, or absent when it left the choice to the tool's own default. |
 | `answer.md`          | Final assistant text, written when the run finalizes.                                                   |
 | `lock`               | Legacy `{pid, agent_pid, backend, started_at}` fallback for liveness.                                     |
 | `finalized`          | Present once the run ended; holds the exit code.                                                        |
@@ -65,26 +63,20 @@ Derived per run:
 - **liveness**: `settled` when `finalized` exists; otherwise `running` while any recorded pid is
   alive, `stale` when every recorded pid is confirmed gone, `unknown` while unproven. Absence of
   `finalized` with a dead pid is reported `stale`, never `done`.
-- **counters**: `turns` counts `turn_end`, `tool_calls` counts every `*tool*start*` event, `cost`
-  sums assistant `message_end` usage. Live OMP and Pi runs can use the current event segment until
-  it rotates. The launcher's `state.json` counters take precedence after rotation or finalization,
-  and for other headless routes. The UI labels the source. Event-derived counters are partial if
-  the log rotated, was spliced, or contains an unusable line; launcher counters follow the
-  launcher's partial flags.
-- **current tool**: the last `tool_execution_start` without a matching `tool_execution_end` in
-  a run that has not finalized.
+- **counters**: `turns`, `tool_calls`, and `cost_usd` from `state.json`, which the runner updates
+  on each progress tick; the runner's partial flags mark them partial.
+- **current tool**: `state.json`'s `current_tool` while the run has not finalized.
+- **activity**: the last `tailLines` entries of `state.json`'s `activity`. The observer never opens
+  `events.ndjson`; runs that finished before the runner wrote `activity` show counters and the
+  answer but no activity.
 - **model attribution**: `requested` is `state.json`'s `model` verbatim, with a concrete
-  `provider/model` split at the first `/` and a link (`@flash_max`) kept whole. `observed` is every
-  model the retained assistant events name, with the number of messages each answered, in first-seen
-  order. Finalized runs with launcher counters show the requested model on a cold list; observed
-  models become available after following the run or from a fold already cached at the same log
-  revision. A run that requested nothing shows a tool default next to the observed model, when known.
+  `provider/model` split at the first `/` and a link (`@flash_max`) kept whole. `observed` is the
+  model the runner recorded in `state.json`, when it recorded one. A run that requested nothing
+  shows a tool default next to the observed model, when known.
 - **status summary**: the whole scan folded into counts per state and per liveness verdict, plus the
   totals of turns, tool calls, and cost over the runs that report them. It also reports how many
   runs supplied counters, how many are partial, and how many carry a warning, so a total is never
   read as complete when it is only what was reported.
-- **loss accounting**: `eventsTruncated` and `eventsDroppedBytes` take the largest value reported by
-  `state.json`, `events.stats.json`, and the splice marker when the event log has been folded.
 
 ### Liveness details
 
@@ -112,7 +104,7 @@ never turn uncertainty into `stale`.
 | ---------------- | ------- | ------------- | ---------------------------------------------------- |
 | `runRoot`        | `""`    | 32,767 UTF-16 code units | Absolute path on the daemon host; empty resolves the order above. |
 | `pollIntervalMs` | `2000`  | 500–60000     | Scan interval for the list and the selected run's tail. |
-| `tailLines`      | `80`    | 10–500        | Maximum activity items and answer lines shown from their respective byte windows. |
+| `tailLines`      | `20`    | 10–500        | Maximum activity entries and answer lines shown. `state.json` holds at most 50 activity entries, so a larger value reads as 50. |
 
 Each plugin installation stores one bounded settings document on its daemon. Observation does not
 append history or persist run data; per-poll diagnostics are not forwarded to the daemon log.

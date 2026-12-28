@@ -58,10 +58,7 @@
     "default": "工具默认",
     "none": "未命名模型",
     "unknown": "该运行的事件尚未给出模型",
-    "also": "另外使用：{{value}}（{{messages}}）",
     "requestedChip": "请求 {{value}}",
-    "messages_one": "{{count}} 条消息",
-    "messages_other": "{{count}} 条消息",
     "defaultNote": "启动器没有请求具体模型，改由工具自身的默认 link 决定；“实际使用”即该默认解析出的模型。"
   },
   "counter": {
@@ -70,7 +67,6 @@
     "cost": "{{value}}",
     "answer": "{{value}} 字符回答",
     "fromState": "计数来自 state.json",
-    "fromEvents": "计数来自 events.ndjson",
     "partial": "不完整",
     "none": "等待计数"
   },
@@ -116,7 +112,6 @@
     "lineageAgentMissing": "未记录",
     "openInitiatingAgent": "打开发起 agent",
     "lineageMissing": "该运行未记录血缘信息。此前的运行和直接通过适配器启动的运行均无记录。",
-    "events": "事件",
     "answer": "回答",
     "files": "文件",
     "answerTail": "回答末尾",
@@ -132,7 +127,6 @@
     "copyPath": "复制路径",
     "copied": "已复制路径",
     "copyFailed": "无法复制路径。",
-    "truncated": "日志中丢弃了 {{bytes}}",
     "maxTime": "时间上限",
     "updated": "更新于 {{time}}",
     "tailLines": "最多 {{count}} 条",
@@ -144,10 +138,7 @@
     "state-unreadable": "state.json 无法解析。",
     "no-lock": "没有 lock 文件，也没有记录进程号。",
     "no-pids": "没有记录进程号，无法检查存活性。",
-    "liveness-unknown": "该运行的存活性无法确认。",
-    "log-unreadable": "events.ndjson 无法读取。",
-    "log-truncated": "事件日志中的部分早期事件已不再保留。",
-    "log-truncatedShort": "部分日志"
+    "liveness-unknown": "该运行的存活性无法确认。"
   },
   "source": {
     "setting": "插件设置",
@@ -157,7 +148,9 @@
     "localappdata": "LOCALAPPDATA",
     "default": "文档默认值"
   },
-  "error": { "list": "无法读取运行列表：{{error}}" },
+  "error": {
+    "list": "无法读取运行列表：{{error}}"
+  },
   "settingsScreen": {
     "title": "GDD 运行观察器",
     "root": "运行根目录",
