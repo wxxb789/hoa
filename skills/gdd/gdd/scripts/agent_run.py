@@ -890,7 +890,8 @@ def run_agent(args):
         drain = knob("GDD_RUN_DRAIN_TIMEOUT_SECONDS", 30)
         reader.join(min(drain, 5) if stop else drain)
         with lock:
-            extra = {**live.snapshot(), **({"stream_incomplete": True} if reader.is_alive() else {})}
+            # A finished run has no open tool, even when its end event never arrived.
+            extra = {**live.snapshot(), "current_tool": None, **({"stream_incomplete": True} if reader.is_alive() else {})}
             final = finalize(run_dir, exit_code, dict(acc), note=note, extra=extra, spec=spec)
     print(f"[finalize] {final.get('name')} state={final.get('state')} exit={exit_code}", flush=True)
     return 0
@@ -950,7 +951,8 @@ def tool_signal(event):
     if kind in ("item.started", "item.completed") and item.get("type") in (
             "command_execution", "file_change", "mcp_tool_call", "web_search"):  # codex
         if kind == "item.started":
-            return [(item.get("id"), item.get("type"), _detail(item.get("command") or item.get("query")))], [], True
+            return [(item.get("id"), item.get("tool") or item.get("type"),
+                     _detail(item.get("command") or item.get("query") or item.get("arguments") or item.get("changes")))], [], True
         return [], [item.get("id")], True
     if kind == "tool_call":  # dsh
         return [(event.get("callId"), event.get("tool"), _detail(event.get("input")))], [], True
@@ -983,6 +985,9 @@ class LiveView:
         if kind == "truncated":
             return
         starts, ends, paired = tool_signal(event)
+        # A malformed id must not kill the reader thread: an unhashable id is treated as no id.
+        starts = [(c if isinstance(c, (str, int)) else None, n, d) for c, n, d in starts]
+        ends = [c if isinstance(c, (str, int)) else None for c in ends]
         for call, name, detail in starts if paired else ():
             self.open[call] = {"name": str(name or "?"), "detail": _line(detail or ""), "since": self.last_event_at}
         for call in ends:

@@ -60,6 +60,23 @@ class LiveViewTests(RunnerCase):
                 self.assertEqual([entry["kind"] for entry in final["activity"]],
                                  [json.loads(raw)["type"] for raw in events(route)])
 
+    def test_a_run_killed_inside_a_tool_finalizes_with_no_open_tool(self):
+        path, _release = self.paused("killed-open", "claude", PAIRED["claude"][0])
+        self.wait_state(path, lambda s: s.get("current_tool"))
+        self.cli("kill", "killed-open")
+        final = self.finished("killed-open")
+        self.assertIsNone(final["current_tool"])
+        self.assertIn("Bash: Print hi", [entry["summary"] for entry in final["activity"]])
+
+    def test_malformed_tool_ids_do_not_stop_the_fold(self):
+        live = agent_run.LiveView()
+        live.observe(json.dumps({"type": "tool_execution_start", "toolCallId": {"bad": 1}, "toolName": "bash"}))
+        live.observe(json.dumps({"type": "tool_execution_end", "toolCallId": [1]}))
+        live.observe(json.dumps({"type": "item.started", "item": {"id": "m1", "type": "mcp_tool_call",
+                                                                    "tool": "search", "arguments": {"q": "x"}}}))
+        self.assertEqual(live.snapshot()["current_tool"]["name"], "search")
+        self.assertEqual(len(live.snapshot()["activity"]), 3)
+
     def test_last_event_time_advances_with_the_stream_and_holds_while_it_pauses(self):
         path, release = self.paused("pause", "omp", 3)
         first = self.wait_state(path, lambda s: s.get("last_event_at") and len(s.get("activity") or []) == 3)
