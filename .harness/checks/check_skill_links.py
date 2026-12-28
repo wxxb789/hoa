@@ -15,7 +15,6 @@ import os
 import re
 import sys
 from collections.abc import Iterable
-from graphlib import CycleError, TopologicalSorter
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
@@ -28,7 +27,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
 
 import skill_paths  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
-from shared.skill_dependencies import DECLARATION, is_dependency_file, read_dependencies  # noqa: E402
+from lib import catalog  # noqa: E402
 from shell_tokens import (  # noqa: E402
     POWERSHELL_DIALECTS,
     PYTHON_NAMES,
@@ -92,51 +91,6 @@ def skill_files(skill_dir: Path) -> list[Path]:
             )
         )
     return files
-
-
-def dependency_graph(
-    packages: Iterable[Path], *, require_declarations: bool
-) -> tuple[dict[Path, set[Path]], list[str]]:
-    """Resolve the declared graph without inferring edges from consumer Markdown."""
-    packages = list(packages)
-    by_category = {(pkg.parent, pkg.name): pkg for pkg in packages}
-    declared_names = {pkg.name for pkg in packages}
-    graph: dict[Path, set[Path]] = {pkg: set() for pkg in packages}
-    unavailable: set[Path] = set()
-    required = set(packages) if require_declarations else set()
-    errors: list[str] = []
-    for package in packages:
-        source = package / DECLARATION
-        try:
-            dependencies = read_dependencies(package)
-        except ValueError as error:
-            errors.append(str(error))
-            continue
-        if dependencies is None:
-            unavailable.add(package)
-            continue
-        for dependency in dependencies:
-            sibling = by_category.get((package.parent, dependency.skill))
-            if sibling is None:
-                reason = ("belongs to a different category" if dependency.skill in declared_names
-                          else "is missing")
-                errors.append(f"{source}: sibling skill {dependency.skill!r} {reason}")
-                continue
-            required.add(sibling)
-            target = sibling.joinpath(*dependency.path.parts)
-            if not is_dependency_file(target, sibling):
-                errors.append(f"{source}: sibling target {dependency.skill}/{dependency.path} "
-                              "must be an existing file inside the sibling skill")
-                continue
-            graph[package].add(sibling)
-    for package in sorted(required & unavailable):
-        errors.append(f"{package / DECLARATION}: missing dependency declaration (use dependencies = [] for a leaf)")
-    try:
-        TopologicalSorter(graph).prepare()
-    except CycleError as error:
-        cycle = " -> ".join(package.name for package in reversed(error.args[1]))
-        errors.append(f"skill dependency cycle: {cycle}")
-    return graph, errors
 
 
 def _code_spans_with_dialect(path: Path) -> list[tuple[int, str, str]]:
@@ -349,7 +303,7 @@ def check(
     """Return diagnostics; repo checks require explicit evidence for every package."""
     dirs = skill_paths.skill_dirs(skills_root) if packages is None else packages
     valid = [pkg for pkg in dirs if (pkg / "SKILL.md").is_file()]
-    _, errors = dependency_graph(valid, require_declarations=require_declarations)
+    _, errors = catalog.dependency_graph(valid, require_declarations=require_declarations)
     for skill_dir in valid:
         errors.extend(script_errors(skill_dir, skills_root))
         errors.extend(shebang_errors(skill_dir, skills_root))

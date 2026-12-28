@@ -6,6 +6,16 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-28
 
+- **Catalog rules in one module (harness):** `.harness/lib/catalog.py` now owns the catalog note
+  rule, the retired-skill registry reader, the strict external-skills manifest reader, and the
+  sibling dependency graph. `check_frontmatter` reports an invalid `retired_skills.toml` or
+  `external-skills.yaml` (bad TOML or YAML, duplicate keys, a retired name that is still a skill,
+  an entry without a replacement and reason) as a finding where it used to crash or pass, and
+  rejects a `name` padded with spaces. The trigger-eval gate rejects a manifest with duplicate
+  keys. For a skill without `metadata.summary`, `llms.txt` now uses the same first sentence as
+  `index.md` (keeping its final punctuation and any `;`); every current skill sets `summary`, so
+  no generated file changes.
+
 - **Rubric answers and strict JSON (#329):** scored rubric rows are read only from each answer's
   `value`. `hoa mine` `filter-spans`, `select-survivors`, `residuals`, `disagreements`, `contrast`,
   `digest`, and `bridge-retro` exit 2 on an answer without `value` and name `path:line` and the

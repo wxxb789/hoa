@@ -264,7 +264,7 @@ class ParsedSkill:
             if not isinstance(value, str) or not value.strip():
                 findings.append(f"{source}: {key} must be a non-empty string")
         name = self.data.get("name")
-        if isinstance(name, str) and name.strip() != source.parent.name:
+        if isinstance(name, str) and name != source.parent.name:
             findings.append(f"{source}: name {name!r} does not match directory {source.parent.name!r}")
         description = self.data.get("description")
         cap = DESCRIPTION_MAX if self.hidden else VISIBLE_DESCRIPTION_MAX

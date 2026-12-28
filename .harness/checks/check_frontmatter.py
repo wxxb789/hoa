@@ -20,6 +20,11 @@ A model-visible description over 350 characters is an error: every host lists vi
 descriptions in one shared, size-limited catalog. A hidden skill is not listed, so only
 the 1024-character agentskills spec cap applies to it.
 
+Dead references: a description may not name a retired or excluded skill, and a retired
+entry's replacement may not be one. Both registries go through the strict readers in
+`lib/catalog.py` that the index generator and trigger evals use; a registry they reject is a
+finding.
+
 Usage:
     uv run python .harness/checks/check_frontmatter.py [--root <repo>]
 
@@ -30,17 +35,14 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-import tomllib
 from pathlib import Path
-
-import yaml
 
 # Keep the check read-only, including helper import caches.
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
-from lib import skill_metadata as sm, skill_paths
+from lib import catalog, skill_metadata as sm, skill_paths
 from lib.result import CheckContext, CheckResult
 
 ROOT = HARNESS_DIR.parent
@@ -100,45 +102,20 @@ def layout_findings(
     return findings, packages
 
 
-def _dead_skill_sets(repo_root: Path, active_curated: set[str]) -> tuple[set[str], set[str], dict[str, str]]:
-    """Return (dead_exact, dead_hyphenated, retired_replacements) from repo registries."""
-    retired_path = repo_root / ".harness" / "retired_skills.toml"
-    retired_names: set[str] = set()
-    retired_replacements: dict[str, str] = {}
-    if retired_path.is_file():
-        data = tomllib.loads(retired_path.read_text(encoding="utf-8")).get("retired", {})
-        if isinstance(data, dict):
-            for name, entry in data.items():
-                retired_names.add(str(name))
-                if isinstance(entry, dict) and isinstance(entry.get("replacement"), str):
-                    retired_replacements[str(name)] = entry["replacement"].strip()
-
-    ext_path = repo_root / "catalog" / "external-skills.yaml"
-    included: set[str] = set()
-    excluded: set[str] = set()
-    if ext_path.is_file():
-        ext_data = yaml.safe_load(ext_path.read_text(encoding="utf-8")) or {}
-        sources = ext_data.get("sources") if isinstance(ext_data, dict) else {}
-        if isinstance(sources, dict):
-            for spec in sources.values():
-                if not isinstance(spec, dict):
-                    continue
-                included.update(Path(k).name for k in (spec.get("include") or {}))
-                excluded.update(Path(k).name for k in (spec.get("exclude") or {}))
-
-    active = active_curated | included
-    dead_exact = (retired_names | excluded) - active
-    dead_hyphenated = {name for name in dead_exact if "-" in name}
-    return dead_exact, dead_hyphenated, retired_replacements
-
-
 def _dead_references(ctx: CheckContext, packages: list[Path]) -> list[str]:
-    """Reject retired or excluded skill names in curated descriptions and retired_skills.toml."""
+    """Reject retired or excluded skill names in curated descriptions and retired_skills.toml.
+
+    A registry that cannot be read is the finding; dead names are not judged without it.
+    """
     active_curated = {pkg.name for pkg in packages}
-    dead_exact, dead_hyphenated, retired_replacements = _dead_skill_sets(
-        ctx.root, active_curated
-    )
+    try:
+        retired_replacements = catalog.retired_skills(ctx.root, active_curated)
+        included, excluded = catalog.external_skills(ctx.root)
+    except ValueError as error:
+        return [str(error)]
     findings: list[str] = []
+    dead_exact = (set(retired_replacements) | excluded) - (active_curated | set(included))
+    dead_hyphenated = {name for name in dead_exact if "-" in name}
     if dead_hyphenated:
         pattern = re.compile(
             r"(?<![A-Za-z0-9_-])("
@@ -156,7 +133,7 @@ def _dead_references(ctx: CheckContext, packages: list[Path]) -> list[str]:
                 findings.append(
                     f"{skill_md}: description references retired or excluded skill {hit!r}"
                 )
-    retired_path = ctx.root / ".harness" / "retired_skills.toml"
+    retired_path = ctx.root / catalog.RETIRED_REGISTRY
     for rname, replacement in sorted(retired_replacements.items()):
         if replacement in dead_exact:
             findings.append(

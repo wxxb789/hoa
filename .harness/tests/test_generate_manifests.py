@@ -246,6 +246,30 @@ class GenerateManifestsTests(unittest.TestCase):
             finally:
                 pkg_path.write_bytes(saved_pkg)
 
+    def test_llms_txt_and_index_share_one_note_rule(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="hoa-manifests-note-") as tmp_str:
+            tmp = Path(tmp_str)
+            _write_minimal_repo(tmp)
+            skill_md = tmp / "skills/engineering/alpha-tool/SKILL.md"
+            skill_md.write_text(
+                skill_md.read_text(encoding="utf-8")
+                .replace("Run alpha verification.", "Use when X; not for Y. Then more.")
+                .replace('"run alpha verification"', '"  "'),
+                encoding="utf-8",
+            )
+            for package in ("engineering/alpha-tool", "productivity/hidden-tool"):
+                (tmp / "skills" / package / "skill-dependencies.toml").write_text(
+                    "dependencies = []\n", encoding="utf-8"
+                )
+            with patch.object(generate_index, "LIBRARY_FOLDERS", {}):
+                rows = generate_index.collect(tmp)
+            note = next(row["note_en"] for row in rows if row["name"] == "alpha-tool")
+            self.assertEqual(note, "Use when X; not for Y.")
+            self.assertIn(
+                f"/skills/engineering/alpha-tool/SKILL.md): {note}\n",
+                generate_manifests.render_all(tmp)["llms.txt"],
+            )
+
     def test_hermes_and_unfettered_never_leak_and_hidden_omitted_from_llms_txt(
         self,
     ) -> None:

@@ -6,8 +6,9 @@ bilingual notes `metadata.summary` / `metadata.summary_zh`. Legacy HTML
 index annotations are rejected for skills; library files retain their
 `<!-- index: ... -->` comments, which also carry `summary` / `summary_zh`.
 There is no per-skill note table in this file: a missing English summary
-falls back to the first sentence of the frontmatter description, and a
-missing Chinese summary falls back to the English one. Missing or invalid
+falls back to the first sentence of the frontmatter description (the rule
+`lib/catalog.py` shares with llms.txt), and a missing Chinese summary falls
+back to the English one. Missing or invalid
 catalog metadata is a hard error.
 
 Each declared transitive sibling closure becomes one `npx skills add`
@@ -25,7 +26,6 @@ import argparse
 import json
 import re
 import sys
-import tomllib
 from pathlib import Path
 
 # Keep --check read-only, including helper/dependency import caches.
@@ -34,8 +34,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 import yaml
-from checks import check_skill_links as links
-from lib import generated
+from lib import catalog, generated
 from lib import skill_metadata as sm
 from lib.result import CheckContext, CheckResult
 
@@ -59,12 +58,8 @@ INDEX_COMMENT = re.compile(
 )
 
 
-def _fallback_note(text: str, description: str | None) -> str:
-    """First sentence of the frontmatter description; else the first
-    non-empty Markdown line that is not a heading or comment."""
-    if description:
-        desc = " ".join(description.split())
-        return re.split(r"(?<=[.!?])\s", desc, maxsplit=1)[0]
+def _first_body_line(text: str) -> str:
+    """First non-empty Markdown line that is not a heading or comment."""
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith(("#", "<!--", "---")):
@@ -151,10 +146,13 @@ def _resolve_notes(
     meta: dict[str, str], text: str, description: str | None, kind: str, name: str
 ) -> tuple[str, str]:
     """Bilingual note from the artifact's own metadata: summary / summary_zh,
-    else the first sentence of the description. The Chinese note falls back to
-    the English note, never to a translation of it."""
-    note_en = meta.pop("summary", None) or _fallback_note(text, description)
-    note_zh = meta.pop("summary_zh", None) or note_en
+    else the catalog note rule (the description's first sentence), else, with no
+    description, the first body line. The Chinese note falls back to the English
+    note, never to a translation of it."""
+    note_en = catalog.note(meta.pop("summary", None), description)
+    if not note_en and not description:
+        note_en = _first_body_line(text)
+    note_zh = catalog.note(meta.pop("summary_zh", None)) or note_en
     if not note_en:
         raise ValueError(f"no note for {kind} {name!r}: no summary metadata "
                          f"and no usable description")
@@ -173,32 +171,12 @@ def closure(graph: dict[Path, set[Path]], package: Path) -> list[str]:
     return sorted(sibling.name for sibling in found)
 
 
-def retired_names(path: Path, current: set[str]) -> list[str]:
-    """Sorted names in the retired registry; absent file is empty."""
-    if not path.is_file():
-        return []
-    try:
-        with path.open("rb") as handle:
-            table = tomllib.load(handle).get("retired", {})
-    except tomllib.TOMLDecodeError as error:
-        raise ValueError(f"{path}: invalid TOML ({error})") from error
-    for name, entry in table.items():
-        if name in current:
-            raise ValueError(f"{path}: retired.{name} is a current skill")
-        fields = entry if isinstance(entry, dict) else {}
-        if not all(isinstance(fields.get(key), str) and fields[key].strip()
-                   for key in ("replacement", "reason")):
-            raise ValueError(f"{path}: retired.{name} needs non-empty replacement and reason, "
-                             f"got {entry!r}")
-    return sorted(table)
-
-
 def collect(root: Path | None = None, *, ctx: CheckContext | None = None) -> list[dict]:
     if ctx is None:
         ctx = CheckContext(ROOT if root is None else root)
     rows = []
     dirs = ctx.skill_dirs()
-    graph, errors = links.dependency_graph(
+    graph, errors = catalog.dependency_graph(
         (pkg for pkg in dirs if (pkg / "SKILL.md").is_file()), require_declarations=True
     )
     if errors:
@@ -262,7 +240,7 @@ def _collect_library(root: Path) -> list[dict]:
             text = doc.read_text(encoding="utf-8")
             meta = parse_metadata(doc, text=text)
             description = None
-            if not meta.get("summary") and text.startswith("---"):
+            if not catalog.note(meta.get("summary")) and text.startswith("---"):
                 try:
                     _, fields = sm.parse_frontmatter(text)
                     value = fields.get("description")
@@ -428,11 +406,8 @@ INDEXES = (("en", "index.md"), ("zh", "index.zh-CN.md"))
 
 def _catalog(ctx: CheckContext) -> tuple[list[dict], list[str]]:
     rows = collect(ctx=ctx)
-    retired = retired_names(
-        ctx.root / ".harness" / "retired_skills.toml",
-        {row["name"] for row in rows if row["type"] == "skill"},
-    )
-    return rows, retired
+    current = {row["name"] for row in rows if row["type"] == "skill"}
+    return rows, sorted(catalog.retired_skills(ctx.root, current))
 
 
 def run(ctx: CheckContext) -> CheckResult:
