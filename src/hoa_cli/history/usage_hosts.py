@@ -17,7 +17,6 @@ from .usage_common import (
     _record,
     _source_stats,
     session_meta,
-    usage_files,
 )
 
 
@@ -258,10 +257,6 @@ def parse_omp_root(
     stats["sessions"] = len(sessions)
     stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
     return records, stats
-
-
-def parse_claude_root(root: Path, *, label: str = "claude") -> tuple[list[dict], dict]:
-    return parse_claude_roots(((root, label, usage_files(root, "claude", set())),))[0]
 
 
 def _read_claude_root(

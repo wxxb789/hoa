@@ -19,7 +19,6 @@ from .usage_gdd import (
 )
 from .usage_hosts import (
     parse_agy_root,
-    parse_claude_root,
     parse_claude_roots,
     parse_omp_root,
 )
@@ -33,7 +32,6 @@ __all__ = [
     "codex_meta",
     "gdd_roles_for_rows",
     "parse_agy_root",
-    "parse_claude_root",
     "parse_claude_roots",
     "parse_codex_roots",
     "parse_omp_root",
