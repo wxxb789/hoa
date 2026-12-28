@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from runner_cases import STAGE_RESULT, RunnerCase, route_fixture
+from runner_cases import RunnerCase, route_fixture
 import agent_run
 import gdd_process
 from gdd_test_support import finalized, stop_headless, wait_for_json

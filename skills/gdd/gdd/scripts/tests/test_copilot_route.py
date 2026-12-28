@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 sys.path.insert(0, str(Path(__file__).absolute().parent))
-from runner_cases import PROMPT, RunnerCase, fold_fixture, route_fixture, wait_for_json
+from runner_cases import PROMPT, RunnerCase, fold_fixture, wait_for_json
 from agent_run import finalize, fold_line, load_route, new_acc
 
 
