@@ -27,9 +27,10 @@ def fold_dsh(acc: Acc, event: Event) -> None:
         acc["turns"] += event.get("phase") == "turn_end"
         usage = event.get("usage")
         if isinstance(usage, dict):
-            acc["usage"] = {key: int(usage.get(source) or 0) for key, source in (
-                ("input_tokens", "inputTokens"), ("output_tokens", "outputTokens"),
-                ("cache_read_tokens", "cacheReadTokens"), ("total_tokens", "totalTokens"))}
+            acc["usage"] = {"input_tokens": int(usage.get("inputTokens") or 0),
+                            "output_tokens": int(usage.get("outputTokens") or 0),
+                            "cache_read_tokens": int(usage.get("cacheReadTokens") or 0),
+                            "total_tokens": int(usage.get("totalTokens") or 0)}
     elif kind == "text" and acc["success_marker"] is None and event.get("text"):
         acc["answer"] = str(event["text"])
     elif kind == "final":

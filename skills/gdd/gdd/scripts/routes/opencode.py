@@ -1,7 +1,7 @@
 """opencode CLI route for gdd's shared runner."""
 from __future__ import annotations
 
-from agent_run import Route, die, flags, obj, sanitize, tokens
+from agent_run import Route, add_usage, die, flags, obj, sanitize, tokens
 
 from typing import TYPE_CHECKING
 
@@ -36,7 +36,7 @@ def fold_opencode(acc: Acc, event: Event) -> None:
         cache = obj(count, "cache")
         usage = tokens({**count, "cache_read": cache.get("read"), "cache_write": cache.get("write")}, "input",
                        "output", "cache_read", "reasoning", "cache_read", "cache_write")
-        acc["usage"] = {key: acc["usage"][key] + usage[key] for key in usage}
+        add_usage(acc, usage)
         if isinstance(part.get("cost"), (int, float)):
             acc["cost_usd"] = round((acc["cost_usd"] or 0) + part["cost"], 6)
     elif kind == "error":

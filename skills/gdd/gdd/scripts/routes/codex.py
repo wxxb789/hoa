@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from agent_run import Route, flags, obj, tokens
+from agent_run import Route, add_usage, flags, obj, tokens
 
 from typing import TYPE_CHECKING
 
@@ -28,7 +28,7 @@ def fold_codex(acc: Acc, event: Event) -> None:
     elif kind == "turn.completed":
         acc["turns"], acc["success_marker"] = acc["turns"] + 1, kind
         usage = tokens(event.get("usage"), "input_tokens", "output_tokens", "cached_input_tokens")
-        acc["usage"] = {key: acc["usage"][key] + usage[key] for key in usage}
+        add_usage(acc, usage)
     elif kind in ("turn.failed", "error"):
         acc["success_marker"] = kind
         acc["error"] = str(event.get("message") or (event.get("error") or {}).get("message") or kind)
