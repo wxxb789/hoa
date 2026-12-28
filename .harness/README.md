@@ -53,6 +53,10 @@ fails too, so delete it in the change that shrinks the file.
 - `.harness/check.py` — data-driven Tier B runner (in-process static checks + shared `CheckContext`)
 - `.harness/checks/` — check modules (`check_*.py`, including `check_secrets.py` using `.gitleaks.toml`
   and `check_type_hint_debt.py`, which keeps the `ANN` waivers in `ruff.toml` shrinking)
+- `ty-baseline.json` — existing `ty` errors; the `type-check` gate fails on a new error or a stale
+  entry. Refresh with `uv run --locked python -m ty check --update-baseline` after fixing errors.
+  Entries carry a rule and columns but no line number, so a fix and a new error of the same rule at
+  the same columns in one file cancel out; the gate cannot tell them apart.
 - `.harness/lib/` — shared plumbing (`proc.py`, `result.py`, `worktree.py`, `shell_tokens.py`, `skill_paths.py`, `skill_metadata.py`, `catalog.py` for the catalog rules that generators, checks, and trigger evals share, `markdown_doc.py`, the Markdown citations with line numbers that the link checks read, and `generated.py`, the drift check and write mode shared by the three generators)
 - `.harness/shared/` — canonical vendored sources copied into skills by `.harness/vendor_shared.py`
 - `.harness/tests/` — harness self-tests (runner, real-YAML CI parity, wheel exclusion proof, lockfile hygiene)
