@@ -28,6 +28,7 @@ from checks import (  # noqa: E402
     check_secrets,
     check_skill_hygiene,
     check_skill_links,
+    check_type_hint_debt,
 )
 from hoa_cli.harness.git_evidence import (  # noqa: E402
     GitEvidenceError,
@@ -475,6 +476,12 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
         required_when=on_pull_request,
     ),
     CheckSpec("ruff-lint", "Ruff lint passes", "core", _check_ruff_lint),
+    CheckSpec(
+        "type-hint-debt",
+        "Annotation debt list only shrinks",
+        "core",
+        check_type_hint_debt.run,
+    ),
     CheckSpec("ruff-format", "Ruff formatting matches", "core", _check_ruff_format),
     CheckSpec("eol", "Tracked text files use LF", "core", _check_eol),
     CheckSpec("lockfiles", "Lockfile and manifest hygiene", "core", _check_lockfiles),
