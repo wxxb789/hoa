@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 
+from ..history import agy_log
 from ..history.redact import (
     EXIT_ERR_RE,
     redact_text,
@@ -15,6 +16,7 @@ from ..history.redact import (
     strip_omp_reminders,
     text_blocks,
 )
+from ..history.session_events import ToolPairs
 from ..history.usage import codex_meta, session_meta
 
 _CORRECTION = re.compile(
@@ -438,6 +440,27 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     transcript.observable.difference_update(transcript.incomplete_detectors)
 
 
+def _agy_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
+    pairs = ToolPairs(agy_log.PAIRING)
+    for row, locator in rows:
+        line = int(locator.rpartition(":")[2] or 0)
+        for event in agy_log.decode(row, locator, line):
+            if event.kind == "user":
+                transcript.user(event.text, locator)
+            elif event.kind == "tool_call":
+                pairs.add(event)
+                transcript.call(event.call_id, event.name, event.args)
+            elif event.kind == "tool_result":
+                call, _ = pairs.add(event)
+                if call is not None:
+                    transcript.result(
+                        call.call_id, event.failed or event.interrupted, locator
+                    )
+            elif event.kind == "assistant":
+                error = event.status if event.failed else ""
+                transcript.assistant(locator, error, locator)
+
+
 def observe_transcript(
     kind: str,
     rows: list[tuple[dict, str]],
@@ -447,8 +470,14 @@ def observe_transcript(
     clean: bool,
 ) -> Transcript | None:
     """An explicit coverage assertion on native session metadata is required for absence."""
-    if not rows or kind not in ("omp/pi", "claude", "codex"):
+    if not rows or kind not in ("omp/pi", "claude", "codex", "agy"):
         return None
+    if kind == "agy":
+        transcript = Transcript(
+            next(iter(usage_sessions), path), False, incomplete=not clean
+        )
+        _agy_steps(transcript, rows)
+        return transcript
     metadata = []
     ids = set(usage_sessions) - {path}
     for row, _ in rows:

@@ -50,6 +50,17 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
     path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
 
 
+def _agy_transcript(root: Path, conversation: str) -> Path:
+    return (
+        root
+        / "brain"
+        / conversation
+        / ".system_generated"
+        / "logs"
+        / "transcript_full.jsonl"
+    )
+
+
 def _write_rates(tmp: Path) -> Path:
     path = tmp / "rates.json"
     path.write_text(json.dumps(RATES), encoding="utf-8")
@@ -2441,9 +2452,10 @@ def test_overlapping_usage_roots_count_each_file_once(
     usage = {"input_tokens": 900, "output_tokens": 100}
     if source in ("omp", "pi"):
         row = {"type": "message", "message": {"role": "assistant", "usage": usage}}
+        _write_jsonl(child / "logs" / "session.jsonl", [row])
     else:
-        row = {"type": "PLANNER_RESPONSE", "usage": usage}
-    _write_jsonl(child / "logs" / "session.jsonl", [row])
+        row = {"type": "PLANNER_RESPONSE", **usage}
+        _write_jsonl(_agy_transcript(child, "conversation-1"), [row])
 
     first, second = (child, root) if child_first else (root, child)
     flag = f"--{source}-root"
@@ -2472,14 +2484,8 @@ def test_nested_omp_and_agy_roots_preserve_both_sources(tmp_path: Path) -> None:
         ],
     )
     _write_jsonl(
-        agy_root / "session.jsonl",
-        [
-            {
-                "type": "PLANNER_RESPONSE",
-                "task_id": "agy-task",
-                "usage": {"input_tokens": 50, "output_tokens": 25},
-            },
-        ],
+        _agy_transcript(agy_root, "agy-task"),
+        [{"type": "PLANNER_RESPONSE", "input_tokens": 50, "output_tokens": 25}],
     )
 
     report = _analyze(tmp_path, "--omp-root", str(root), "--agy-root", str(agy_root))
@@ -2492,7 +2498,7 @@ def test_nested_omp_and_agy_roots_preserve_both_sources(tmp_path: Path) -> None:
     totals = {
         task["task_id"]: task["tokens"]["total_tokens"] for task in report["tasks"]
     }
-    assert totals == {"omp-task": 120, "agy-task": 75}
+    assert totals == {"omp-task": 120, "agy:agy-task": 75}
 
 
 @pytest.mark.parametrize(
@@ -2566,19 +2572,14 @@ def test_cursor_usage_is_retired_from_mirror_analyze(tmp_path: Path) -> None:
         ],
     )
     _write_jsonl(
-        root / "agy" / "brain" / "conversation.jsonl",
+        _agy_transcript(root / "agy", "task-agy"),
         [
             {"type": "USER_INPUT", "content": "review"},
             {
                 "type": "PLANNER_RESPONSE",
-                "provider": "acme",
                 "model": "fixture-model",
-                "task_id": "task-agy",
-                "usage": {
-                    "input_tokens": 20,
-                    "output_tokens": 10,
-                    "reasoning_tokens": 2,
-                },
+                "input_tokens": 20,
+                "output_tokens": 10,
             },
         ],
     )
@@ -2591,13 +2592,13 @@ def test_cursor_usage_is_retired_from_mirror_analyze(tmp_path: Path) -> None:
 
     report = _analyze(tmp_path, "--logs-root", str(root))
     assert [entry["source"] for entry in report["sources"]] == ["agy"]
-    assert [task["task_id"] for task in report["tasks"]] == ["task-agy"]
+    assert [task["task_id"] for task in report["tasks"]] == ["agy:task-agy"]
     assert report["summary"]["tokens"] == {
         "input_tokens": 20,
         "output_tokens": 10,
         "cache_read_tokens": None,
         "cache_write_tokens": None,
-        "reasoning_tokens": 2,
+        "reasoning_tokens": None,
         "total_tokens": 30,
     }
     assert report["summary"]["coverage"]["turns_pct"] == 100.0
@@ -2623,7 +2624,7 @@ def test_cursor_usage_is_retired_from_mirror_analyze(tmp_path: Path) -> None:
         for entry in report["sources"]
         if entry["source"] == "omp"
     ] == [("omp", 0)]
-    assert [task["task_id"] for task in report["tasks"]] == ["task-agy"]
+    assert [task["task_id"] for task in report["tasks"]] == ["agy:task-agy"]
     assert report["summary"]["tokens"]["total_tokens"] == 30
 
     # A cohort holding only `cursor/` reports the unsupported source, not "no input logs".

@@ -6,6 +6,9 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
+from . import agy_log
+from .session_events import session_facts
+from .steps import split_model_identity
 from .usage_common import (
     _as_str,
     _empty_tokens,
@@ -568,74 +571,72 @@ def parse_claude_roots(
 def parse_agy_root(
     root: Path, files: Iterable[tuple[Path, Path]], *, label: str = "agy"
 ) -> tuple[list[dict], dict]:
+    """Usage from Antigravity ``transcript_full.jsonl`` files; other JSONL copies are skipped."""
     stats = _source_stats("agy", label)
     if not root.exists():
         stats["status"] = "not-found"
         return [], stats
     records: list[dict] = []
     sessions: dict[str, bool] = {}
+    facts = {"user_turns": 0, "tool_calls": 0, "tool_errors": 0}
     for path, _ in files:
+        if not agy_log.is_transcript(path):
+            continue
         stats["files"] += 1
         rel = path.relative_to(root).as_posix()
-        rows = _iter_jsonl_tolerant(path, stats)
-        session_id = rel
-        file_has_usage = False
-        turn_index = 0
-        for row in rows:
-            rtype = str(row.get("type") or "").upper()
-            meta = session_meta(row)
-            session_id = (
-                _as_str(
-                    _first(
-                        row.get("session_id"),
-                        row.get("conversation_id"),
-                        meta["session_id"],
-                        session_id,
-                    )
-                )
-                or session_id
+        sid = agy_log.session_id(path)
+        malformed: list[int] = []
+        try:
+            events = list(agy_log.read(path, malformed))
+        except OSError as exc:
+            stats["errors"].append(f"{path.name}: unreadable JSONL ({exc.strerror})")
+            stats["skipped_lines"] += 1
+            continue
+        if malformed:
+            stats["errors"].append(
+                f"{path.name}: skipped {len(malformed)} malformed JSONL rows"
             )
-            if rtype not in ("PLANNER_RESPONSE", "ASSISTANT", "ASSISTANT_RESPONSE"):
-                continue
-            raw_usage = row.get("usage")
-            if not isinstance(raw_usage, dict):
-                raw_usage = (
-                    row.get("tokens")
-                    if isinstance(row.get("tokens"), dict)
-                    else row.get("token_usage")
-                )
-            tokens, has_usage = _canonical_usage_object(raw_usage)
-            turn_index += 1
+            stats["skipped_lines"] += len(malformed)
+        for key, value in session_facts(events).items():
+            facts[key] += value
+        usage = {event.line: event for event in events if event.kind == "usage"}
+        has_any = False
+        for turn_index, event in enumerate(
+            (event for event in events if event.kind == "assistant"), start=1
+        ):
+            used = usage.get(event.line)
+            tokens = used.tokens if used is not None else _empty_tokens()
+            has_usage = used is not None
+            provider, model = split_model_identity(event.provider, event.model)
             records.append(
                 _record(
                     record_id=f"agy:{rel}:{turn_index}",
                     source="agy",
                     source_file=rel,
-                    session_id=session_id,
-                    task_id=meta["task_id"],
-                    parent_session=meta["parent_session"],
-                    role=meta["role"],
-                    stage=meta["stage"],
-                    attempt=meta["attempt"],
+                    session_id=sid,
+                    task_id=None,
+                    parent_session=None,
+                    role=None,
+                    stage=None,
+                    attempt=None,
                     is_subagent=False,
-                    provider=_as_str(_first(row.get("provider"), meta["provider"])),
-                    model=_as_str(_first(row.get("model"), meta["model"])),
+                    provider=provider or None,
+                    model=model or None,
                     tokens=tokens,
-                    latency_ms=_nonneg_number(
-                        _first(row.get("latency_ms"), row.get("duration_ms"))
-                    ),
-                    timestamp=_as_str(_first(row.get("timestamp"), row.get("ts"))),
+                    latency_ms=None,
+                    timestamp=None,
                     snapshot_mode="delta",
                     has_usage=has_usage,
-                    data_origin=meta["data_origin"],
+                    data_origin=None,
                 )
             )
-            file_has_usage = file_has_usage or has_usage
+            has_any = has_any or has_usage
             stats["turns_total"] += 1
-            if has_usage:
-                stats["turns_with_usage"] += 1
+            stats["turns_with_usage"] += int(has_usage)
             stats["snapshot_modes"]["delta"] += 1
-        sessions[session_id] = sessions.get(session_id, False) or file_has_usage
+        sessions[sid] = sessions.get(sid, False) or has_any
     stats["sessions"] = len(sessions)
     stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
+    stats["session_facts"] = facts
+    stats["unsupported"] = list(agy_log.UNSUPPORTED)
     return records, stats

@@ -39,7 +39,7 @@ including the data-origin banner, distributions, frontier, and profile summary.
 | `pi/` | Pi session JSONL |
 | `claude/` | Claude Code JSONL (per-assistant messages, `result` fallback) |
 | `codex/` | Codex rollout JSONL and `state_5.sqlite` / `state.sqlite` threads |
-| `agy/` | Agy transcript JSONL |
+| `agy/` | Antigravity `brain/<id>/.system_generated/logs/transcript_full.jsonl` only; other JSONL copies are skipped |
 | `ledger.tsv` | GDD stage ledger |
 | `gdd-runs/` | GDD run `state.json` files |
 | `outcomes.jsonl` | Verified outcome records |

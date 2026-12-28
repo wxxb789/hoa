@@ -535,7 +535,7 @@ class StreamingAndAgyHistoryTests(unittest.TestCase):
                 / "conv-jsonl-1"
                 / ".system_generated"
                 / "logs"
-                / "transcript.jsonl"
+                / "transcript_full.jsonl"
             )
             tr_path.parent.mkdir(parents=True)
             tr_path.write_text(
@@ -564,8 +564,7 @@ class StreamingAndAgyHistoryTests(unittest.TestCase):
                             {
                                 "step_index": 2,
                                 "type": "GENERIC",
-                                "status": "DONE",
-                                "exit_code": 1,
+                                "status": "ERROR",
                                 "content": "FAILED test_parser.py",
                             },
                             {
@@ -671,7 +670,7 @@ class StreamingAndAgyHistoryTests(unittest.TestCase):
                 / "conv-readable"
                 / ".system_generated"
                 / "logs"
-                / "transcript.jsonl"
+                / "transcript_full.jsonl"
             )
             transcript.parent.mkdir(parents=True, exist_ok=True)
             transcript.write_text(
@@ -700,9 +699,7 @@ class StreamingAndAgyHistoryTests(unittest.TestCase):
                         {
                             "step_index": 2,
                             "type": "GENERIC",
-                            "status": "DONE",
-                            "tool_name": "run_command",
-                            "exit_code": 1,
+                            "status": "ERROR",
                             "content": "FAILED tests/test_demo.py::test_case",
                         },
                         {
@@ -714,8 +711,7 @@ class StreamingAndAgyHistoryTests(unittest.TestCase):
                         {
                             "step_index": 4,
                             "type": "PLANNER_RESPONSE",
-                            "status": "ABORTED",
-                            "error": "interrupted by user",
+                            "status": "INTERRUPTED",
                             "content": "Stopping before retry.",
                         },
                     ]
@@ -750,14 +746,12 @@ class StreamingAndAgyHistoryTests(unittest.TestCase):
             self.assertIn("L2\t[ASSISTANT] Running targeted test suite.", readable)
             self.assertIn("L2\t[TOOL_CALL] run_command(command)", readable)
             self.assertIn(
-                "L3\t[TOOL_ERR run_command] exit=1 FAILED tests/test_demo.py::test_case",
+                "L3\t[TOOL_ERR] status=error FAILED tests/test_demo.py::test_case",
                 readable,
             )
             self.assertIn("L4\t[SYS:error] Backend transport timeout", readable)
             self.assertIn("L5\t[ASSISTANT] Stopping before retry.", readable)
-            self.assertIn(
-                "L5\t[ASST_STOP stop=aborted] (interrupted by user)", readable
-            )
+            self.assertIn("L5\t[ASST_STOP stop=aborted] (interrupted)", readable)
 
     def test_readable_record_has_no_paseo_coupling_and_supports_custom_skip_prefixes(
         self,

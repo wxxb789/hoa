@@ -6,14 +6,15 @@ import os
 import re
 import sqlite3
 import sys
-from collections import deque
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from .redact import EXIT_ERR_RE, RegexPatterns, _summarize_tool, redact_text
+from . import agy_log
+from .redact import RegexPatterns, _summarize_tool, redact_text
+from .session_events import ToolPairs
 from .sources import (
     EmitSession,
     Scope,
@@ -33,9 +34,7 @@ from .steps import (
 )
 
 AGY_DIR_ENV = "HOA_HISTORY_AGY_DIR"
-_ABNORMAL_AGY_STATUSES = frozenset(
-    {"ERROR", "FAILED", "ABORTED", "CANCELLED", "CANCELED"}
-)
+_ABNORMAL_AGY_STATUSES = agy_log.ABNORMAL_STATUSES
 _URI_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
 
@@ -177,10 +176,11 @@ def parse_agy_transcript_steps(
     prefetched_lines: list[bytes] | None = None,
     stream_stats: dict[str, object] | None = None,
 ) -> tuple[dict, list[dict]]:
-    """Stream an AGY JSONL transcript into normalized steps and metadata."""
-    pending_calls: deque[tuple[int, str, bool]] = deque()
+    """Stream an AGY transcript through the Session Event decoder into mining steps."""
+    pairs = ToolPairs(agy_log.PAIRING)
+    calls: dict[str, tuple[int, str, bool]] = {}
     steps: list[dict] = []
-    raw_lines = user_turns = tool_errors = stop_anomalies = 0
+    raw_lines = user_turns = tool_calls = tool_errors = stop_anomalies = 0
     models: set[str] = set()
     providers: set[str] = set()
     model_turns: list[tuple[str | None, str | None]] = []
@@ -189,6 +189,7 @@ def parse_agy_transcript_steps(
     saw_pre_window_user = False
     had_in_window_assistant = False
     pre_window_read_streak = 0
+    locator = path.as_posix()
 
     for raw_lines, record in numbered_records(
         path,
@@ -198,164 +199,129 @@ def parse_agy_transcript_steps(
     ):
         line = raw_lines
         in_window = line >= start_line
-        rtype = str(record.get("type") or "").upper()
-        status = str(record.get("status") or "").upper()
-
-        if rtype == "USER_INPUT":
-            text = str(record.get("content") or "").strip()
-            if not in_window:
-                if text:
+        events = agy_log.decode(record, f"{locator}:{line}", line)
+        pending_tool = any(event.kind == "tool_call" for event in events)
+        for event in events:
+            if event.kind == "user":
+                if not event.text:
+                    continue
+                if not in_window:
                     pre_window_read_streak = 0
                     saw_pre_window_user = True
                     if not pre_window_brief:
                         pre_window_brief = prepare_user_text(
-                            text, extra_redact, strip_prefixes
+                            event.text, extra_redact, strip_prefixes
                         )
-                continue
-            if text:
+                    continue
                 step = user_step(
-                    line, text, extra_redact, strip_prefixes=strip_prefixes
+                    line, event.text, extra_redact, strip_prefixes=strip_prefixes
                 )
                 if step is not None:
                     steps.append(step)
                     user_turns += 1
-            continue
-
-        if rtype == "PLANNER_RESPONSE":
-            msg_provider, msg_model = split_model_identity(
-                str(record.get("provider") or ""),
-                str(record.get("model") or ""),
-            )
-            provider = msg_provider or (
-                last_provider if not msg_model or msg_model == last_model else ""
-            )
-            model = msg_model or (
-                last_model if not msg_provider or msg_provider == last_provider else ""
-            )
-            tool_calls = record.get("tool_calls") or []
-            has_tools = isinstance(tool_calls, list) and bool(tool_calls)
-            if has_tools:
-                for call in tool_calls:
-                    if not isinstance(call, dict):
-                        continue
-                    cname = str(call.get("name") or "tool")
-                    cargs = call.get("args") or call.get("arguments") or {}
-                    pending_calls.append(
-                        (
+            elif event.kind == "assistant":
+                msg_provider, msg_model = split_model_identity(
+                    event.provider, event.model
+                )
+                provider = msg_provider or (
+                    last_provider if not msg_model or msg_model == last_model else ""
+                )
+                model = msg_model or (
+                    last_model
+                    if not msg_provider or msg_provider == last_provider
+                    else ""
+                )
+                abnormal = event.failed or event.interrupted
+                if not in_window:
+                    if provider:
+                        last_provider = provider
+                    if model:
+                        last_model = model
+                    if abnormal:
+                        pre_window_read_streak = 0
+                    continue
+                had_in_window_assistant = True
+                if provider:
+                    providers.add(provider)
+                if model:
+                    models.add(model)
+                if provider or model:
+                    model_turns.append((provider or None, model or None))
+                note = (
+                    stop_note(
+                        "error" if event.failed else "aborted",
+                        event.status.lower(),
+                        extra_redact,
+                    )
+                    if abnormal
+                    else ""
+                )
+                stop_anomalies += int(bool(note))
+                if event.text:
+                    steps.append(
+                        assistant_step(
                             line,
-                            _summarize_tool(cname, cargs),
-                            is_read_only_tool_call(cname, cargs),
+                            event.text,
+                            extra_redact,
+                            pivot=bool(note),
+                            note=note,
+                            pending_tool=pending_tool,
                         )
                     )
-            is_bad = status in _ABNORMAL_AGY_STATUSES
-            err_msg = str(
-                record.get("error") or record.get("error_message") or ""
-            ).strip()
-            if not in_window:
-                if provider:
-                    last_provider = provider
-                if model:
-                    last_model = model
-                if is_bad or err_msg:
-                    pre_window_read_streak = 0
-                continue
-            had_in_window_assistant = True
-            if provider:
-                providers.add(provider)
-            if model:
-                models.add(model)
-            if provider or model:
-                model_turns.append((provider or None, model or None))
-            if is_bad:
-                mapped_reason = (
-                    "aborted"
-                    if status in ("ABORTED", "CANCELLED", "CANCELED")
-                    else "error"
-                )
-                if status in ("FAILED", "CANCELLED", "CANCELED"):
-                    detail = (
-                        f"{status.lower()}: {err_msg}" if err_msg else status.lower()
-                    )
-                else:
-                    detail = err_msg
-                note = stop_note(mapped_reason, detail, extra_redact)
-            else:
-                note = stop_note("", err_msg, extra_redact)
-            anomalous = bool(note)
-            stop_anomalies += int(anomalous)
-            text = str(
-                record.get("content")
-                or record.get("response")
-                or record.get("text")
-                or ""
-            ).strip()
-            if text:
-                steps.append(
-                    assistant_step(
-                        line,
-                        text,
-                        extra_redact,
-                        pivot=anomalous,
-                        note=note,
-                        pending_tool=has_tools,
-                    )
-                )
-            elif anomalous:
-                steps.append(assistant_stop_step(line, note))
-            continue
-
-        if rtype == "GENERIC":
-            if pending_calls:
-                call_line, summary, read_only = pending_calls.popleft()
-            else:
-                tname = str(record.get("tool_name") or record.get("name") or "tool")
-                call_line, summary, read_only = (
+                elif note:
+                    steps.append(assistant_stop_step(line, note))
+            elif event.kind == "tool_call":
+                pairs.add(event)
+                tool_calls += int(in_window)
+                calls[event.call_id] = (
                     line,
-                    tname,
-                    is_read_only_tool_call(tname, {}),
+                    _summarize_tool(event.name, event.args),
+                    is_read_only_tool_call(event.name, event.args),
                 )
-            exit_code = record.get("exit_code")
-            content = str(record.get("content") or "")
-            is_err = (exit_code not in (0, None)) or (status in _ABNORMAL_AGY_STATUSES)
-            if not in_window:
-                if read_only and not is_err and not EXIT_ERR_RE.search(content):
-                    pre_window_read_streak += 1
-                else:
+            elif event.kind == "tool_result":
+                call, _ = pairs.add(event)
+                call_line, summary, read_only = (
+                    calls.pop(call.call_id)
+                    if call is not None
+                    else (line, "tool", is_read_only_tool_call("tool", {}))
+                )
+                is_err = event.failed or event.interrupted
+                if not in_window:
+                    pre_window_read_streak = (
+                        pre_window_read_streak + 1 if read_only and not is_err else 0
+                    )
+                    continue
+                content = event.text
+                if is_err:
+                    status = f"status={event.status.lower()}"
+                    content = f"{status} {content}" if content else status
+                step = tool_result_step(
+                    line,
+                    call_line,
+                    summary,
+                    content,
+                    is_err,
+                    extra_redact,
+                    extra_high_signal,
+                    read_only=read_only,
+                    text_errors=False,
+                )
+                tool_errors += int(step["pivot"])
+                steps.append(step)
+            elif event.kind == "error":
+                if not in_window:
                     pre_window_read_streak = 0
-                continue
-            if exit_code not in (0, None) and content:
-                content = f"exit={exit_code} {content}"
-            elif exit_code not in (0, None):
-                content = f"exit={exit_code}"
-            step = tool_result_step(
-                line,
-                call_line,
-                summary,
-                content,
-                is_err,
-                extra_redact,
-                extra_high_signal,
-                read_only=read_only,
-            )
-            tool_errors += int(step["pivot"])
-            steps.append(step)
-            continue
-
-        if rtype in ("SYSTEM_MESSAGE", "ERROR"):
-            is_bad = rtype == "ERROR" or status in _ABNORMAL_AGY_STATUSES
-            if not in_window:
-                if is_bad:
-                    pre_window_read_streak = 0
-                continue
-            if is_bad:
+                    continue
                 stop_anomalies += 1
-                text = redact_text(str(record.get("content") or ""), extra_redact)[:320]
+                text = redact_text(event.text or event.status.lower(), extra_redact)[
+                    :320
+                ]
                 steps.append(
                     {
                         "line": line,
                         "pivot": True,
                         "kind": "sys_warn",
-                        "text": f"[L{line} SYS:{rtype.lower()}] {text}",
+                        "text": f"[L{line} SYS:{event.status.lower()}] {text}",
                     }
                 )
 
@@ -374,9 +340,11 @@ def parse_agy_transcript_steps(
     return {
         "raw_lines": raw_lines,
         "user_turns": user_turns,
+        "tool_calls": tool_calls,
         "tool_errors": tool_errors,
         "hook_errors": 0,
         "parent_session": None,
+        "unsupported": list(agy_log.UNSUPPORTED),
         "models": models,
         "providers": providers,
         "model_turns": model_turns,
@@ -601,7 +569,7 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                             / cid
                             / ".system_generated"
                             / "logs"
-                            / "transcript.jsonl"
+                            / agy_log.TRANSCRIPT
                         )
                         if transcript.is_file():
                             parsed = parse_with_cursor(
@@ -684,11 +652,11 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                                     int(coverage["sqlite_backed"]) + 1
                                 )
 
-        # Also pick up standalone brain/<conv_id>/.system_generated/logs/transcript.jsonl not in SQLite.
+        # Also pick up standalone brain/<conv_id>/.system_generated/logs/transcript_full.jsonl not in SQLite.
         brain_dir = store / "brain"
         if brain_dir.is_dir():
             for transcript in sorted(
-                brain_dir.glob("*/.system_generated/logs/transcript.jsonl")
+                brain_dir.glob(f"*/.system_generated/logs/{agy_log.TRANSCRIPT}")
             ):
                 if not transcript.is_file():
                     continue
