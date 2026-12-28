@@ -510,7 +510,7 @@ def _native_sessions(
                 )
             if kind == "claude" and len(by_session) == 1:
                 _claude_result_metrics(rows, values)
-            if kind == "agy":
+            if kind in ("agy", "omp/pi") and len(by_session) == 1:
                 values.update(stats["session_facts"])
             if kind in ("omp/pi", "claude") and all(
                 record.snapshot_mode == "delta"

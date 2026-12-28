@@ -1,20 +1,15 @@
 """Extract OMP and Pi sessions, retaining parent links, models, and stop anomalies."""
 
 import ast
-import json
 import re
 import tokenize
 from collections.abc import Mapping
 from io import StringIO
 from pathlib import Path
 
-from .redact import (
-    EXIT_ERR_RE,
-    RegexPatterns,
-    _summarize_tool,
-    _text_blocks,
-    strip_omp_reminders,
-)
+from . import omp_log
+from .redact import RegexPatterns, _summarize_tool
+from .session_events import ToolPairs
 from .sources import EmitSession, Scope, numbered_records, project_dirs, project_logs
 from .steps import (
     assistant_step,
@@ -426,9 +421,12 @@ def parse_omp_steps(
     stream_stats: dict[str, object] | None = None,
     collect_eval_telemetry: bool = False,
 ) -> tuple[dict, list[dict]]:
-    tool_calls: dict[str, tuple[int, str, bool]] = {}
+    """Stream an OMP or Pi session file through the Session Event decoder into mining steps."""
+    pairs = ToolPairs(omp_log.PAIRING)
+    calls: dict[str, tuple[int, str, bool]] = {}
     steps: list[dict] = []
-    raw_lines = user_turns = tool_errors = stop_anomalies = 0
+    raw_lines = user_turns = tool_calls = tool_errors = stop_anomalies = 0
+    stdout_lines = 0
     eval_counts = empty_omp_eval_counts() if collect_eval_telemetry else None
     parent_session = None
     models: set[str] = set()
@@ -441,6 +439,8 @@ def parse_omp_steps(
     saw_pre_window_user = False
     had_in_window_assistant = False
     pre_window_read_streak = 0
+    locator = path.as_posix()
+    copied = omp_log.copied_keys(path)
 
     for raw_lines, record in numbered_records(
         path,
@@ -455,6 +455,11 @@ def parse_omp_steps(
             if parent := record.get("parentSession"):
                 parent_session = str(parent)
             continue
+        if omp_log.entry_key(record) in copied:
+            continue  # a fork's copy of its parent's entry belongs to the parent
+        if omp_log.is_stdout_capture(record):
+            stdout_lines += 1
+            continue
         if record_type == "model_change":
             changed_provider, changed_model = _model_change_identity(record)
             if in_window and changed_provider:
@@ -468,51 +473,57 @@ def parse_omp_steps(
                 if in_window:
                     thinking_levels.add(level)
             continue
-        if record_type != "message" or not isinstance(
-            message := record.get("message"), dict
-        ):
-            continue
-        role = message.get("role")
-        content = message.get("content")
-        if role == "user":
-            text = strip_omp_reminders(_text_blocks(content)).strip()
-            if (
-                text.startswith("<chat-history-summary>")
-                and "</chat-history-summary>" in text
-            ):
-                text = text.split("</chat-history-summary>", 1)[1].strip()
-            if not in_window:
+        events = omp_log.decode(record, f"{locator}:{line}", line)
+        pending_tool = any(event.kind == "tool_call" for event in events) or (
+            isinstance(record.get("message"), dict)
+            and str(record["message"].get("stopReason") or "").casefold() == "tooluse"
+        )
+        text_emitted = False
+        for event in events:
+            if event.kind == "user":
+                text = event.text
+                if not in_window:
+                    if text:
+                        pre_window_read_streak = 0
+                        saw_pre_window_user = True
+                        if not pre_window_brief:
+                            pre_window_brief = prepare_user_text(
+                                text, extra_redact, strip_prefixes
+                            )
+                    continue
                 if text:
-                    pre_window_read_streak = 0
-                    saw_pre_window_user = True
-                    if not pre_window_brief:
-                        pre_window_brief = prepare_user_text(
-                            text, extra_redact, strip_prefixes
-                        )
-                continue
-            if text:
-                step = user_step(
-                    line, text, extra_redact, strip_prefixes=strip_prefixes
+                    step = user_step(
+                        line, text, extra_redact, strip_prefixes=strip_prefixes
+                    )
+                    if step is not None:
+                        steps.append(step)
+                        user_turns += 1
+            elif event.kind == "assistant":
+                message = record["message"]
+                msg_provider, msg_model = split_model_identity(
+                    event.provider, event.model
                 )
-                if step is not None:
-                    steps.append(step)
-                    user_turns += 1
-        elif role == "assistant":
-            msg_provider, msg_model = split_model_identity(
-                str(message.get("provider") or ""),
-                str(message.get("model") or message.get("modelId") or ""),
-            )
-            provider = msg_provider or (
-                changed_provider if not msg_model or msg_model == changed_model else ""
-            )
-            model = msg_model or (
-                changed_model
-                if not msg_provider or msg_provider == changed_provider
-                else ""
-            )
-            if level := str(message.get("thinkingLevel") or "").strip():
-                last_thinking_level = level
-            if in_window:
+                provider = msg_provider or (
+                    changed_provider
+                    if not msg_model or msg_model == changed_model
+                    else ""
+                )
+                model = msg_model or (
+                    changed_model
+                    if not msg_provider or msg_provider == changed_provider
+                    else ""
+                )
+                if level := str(message.get("thinkingLevel") or "").strip():
+                    last_thinking_level = level
+                error = event.args if isinstance(event.args, str) else ""
+                if not in_window:
+                    if provider:
+                        changed_provider = provider
+                    if model:
+                        changed_model = model
+                    if is_abnormal_stop(event.status, error):
+                        pre_window_read_streak = 0
+                    continue
                 had_in_window_assistant = True
                 if provider:
                     providers.add(provider)
@@ -522,118 +533,60 @@ def parse_omp_steps(
                     thinking_levels.add(last_thinking_level)
                 if provider or model:
                     model_turns.append((provider or None, model or None))
-                note = stop_note(
-                    str(message.get("stopReason") or ""),
-                    str(message.get("errorMessage") or ""),
-                    extra_redact,
-                )
-                anomalous = bool(note)
-                stop_anomalies += int(anomalous)
-            else:
-                # Track last active model/provider across resumed turns when no new model_change occurred.
-                if provider:
-                    changed_provider = provider
-                if model:
-                    changed_model = model
-                if is_abnormal_stop(
-                    str(message.get("stopReason") or ""),
-                    str(message.get("errorMessage") or ""),
-                ):
-                    pre_window_read_streak = 0
-                note = ""
-                anomalous = False
-            stop_reason_low = (
-                str(message.get("stopReason") or message.get("stop_reason") or "")
-                .strip()
-                .casefold()
-            )
-            text_emitted = False
-            emitted_indices: list[int] = []
-            saw_tool_call = stop_reason_low in ("tooluse", "tool_use", "tool_calls")
-            if isinstance(content, str):
-                if in_window and (text := content.strip()):
-                    steps.append(
-                        assistant_step(
-                            line,
-                            text,
-                            extra_redact,
-                            pivot=anomalous,
-                            note=note,
-                            pending_tool=saw_tool_call,
-                        )
-                    )
-                    text_emitted = True
-            elif isinstance(content, list):
-                for block in (block for block in content if isinstance(block, dict)):
-                    kind = block.get("type")
-                    if kind == "toolCall" and (call_id := str(block.get("id") or "")):
-                        saw_tool_call = True
-                        name = str(block.get("name") or "tool")
-                        args = block.get("arguments")
-                        if isinstance(args, str):
-                            try:
-                                args = json.loads(args)
-                            except json.JSONDecodeError:
-                                args = {}
-                        raw_args = args or {}
-                        tool_calls[call_id] = (
-                            line,
-                            _summarize_tool(name, raw_args),
-                            is_read_only_tool_call(name, raw_args),
-                        )
-                        if in_window and eval_counts is not None:
-                            _classify_omp_tool_call(name, raw_args, eval_counts)
-                    elif (
-                        in_window
-                        and kind == "text"
-                        and (text := str(block.get("text", "")).strip())
-                    ):
-                        emitted_indices.append(len(steps))
+                note = stop_note(event.status, error, extra_redact)
+                stop_anomalies += int(bool(note))
+                for text in event.parts:
+                    if text:
                         steps.append(
                             assistant_step(
-                                line, text, extra_redact, pivot=anomalous, note=note
+                                line,
+                                text,
+                                extra_redact,
+                                pivot=bool(note),
+                                note=note,
+                                pending_tool=pending_tool,
                             )
                         )
                         text_emitted = True
-                if saw_tool_call and emitted_indices:
-                    for idx in emitted_indices:
-                        steps[idx]["pending_tool"] = True
-            if in_window and anomalous and not text_emitted:
-                steps.append(assistant_stop_step(line, note))
-        elif role == "toolResult":
-            if not in_window:
-                call_id = str(message.get("toolCallId") or "")
-                name = str(message.get("toolName") or "tool")
-                _, _, read_only = tool_calls.get(
-                    call_id, (line, name, is_read_only_tool_call(name, {}))
+                if note and not text_emitted:
+                    steps.append(assistant_stop_step(line, note))
+            elif event.kind == "tool_call":
+                pairs.add(event)
+                tool_calls += int(in_window)
+                calls[event.call_id] = (
+                    line,
+                    _summarize_tool(event.name, event.args),
+                    is_read_only_tool_call(event.name, event.args),
                 )
-                is_err = bool(message.get("isError"))
-                if (
-                    read_only
-                    and not is_err
-                    and not EXIT_ERR_RE.search(_text_blocks(content).strip())
-                ):
-                    pre_window_read_streak += 1
-                else:
-                    pre_window_read_streak = 0
-                continue
-            call_id = str(message.get("toolCallId") or "")
-            name = str(message.get("toolName") or "tool")
-            call_line, summary, read_only = tool_calls.get(
-                call_id, (line, name, is_read_only_tool_call(name, {}))
-            )
-            step = tool_result_step(
-                line,
-                call_line,
-                summary,
-                content,
-                bool(message.get("isError")),
-                extra_redact,
-                extra_high_signal,
-                read_only=read_only,
-            )
-            tool_errors += int(step["pivot"])
-            steps.append(step)
+                if in_window and eval_counts is not None:
+                    _classify_omp_tool_call(event.name, event.args, eval_counts)
+            elif event.kind == "tool_result":
+                call, _ = pairs.add(event)
+                call_line, summary, read_only = (
+                    calls.get(call.call_id)
+                    if call is not None and call.call_id in calls
+                    else (line, event.name, is_read_only_tool_call(event.name, {}))
+                )
+                if not in_window:
+                    pre_window_read_streak = (
+                        pre_window_read_streak + 1
+                        if read_only and not event.failed
+                        else 0
+                    )
+                    continue
+                step = tool_result_step(
+                    line,
+                    call_line,
+                    summary,
+                    event.text,
+                    event.failed,
+                    extra_redact,
+                    extra_high_signal,
+                    read_only=read_only,
+                    text_errors=False,
+                )
+                tool_errors += int(step["pivot"])
+                steps.append(step)
 
     # If an incremental slice contains only resumed user/toolResult lines (no assistant message yet),
     # retain the active pre-window model/provider so --model-regex/--provider-regex remain accurate.
@@ -652,9 +605,15 @@ def parse_omp_steps(
     return {
         "raw_lines": raw_lines,
         "user_turns": user_turns,
+        "tool_calls": tool_calls,
         "tool_errors": tool_errors,
         "hook_errors": 0,
         "parent_session": parent_session,
+        **(
+            {"unsupported": [omp_log.UNSUPPORTED_STDOUT.format(fmt="omp/pi")]}
+            if stdout_lines
+            else {}
+        ),
         "models": models,
         "providers": providers,
         "thinking_levels": thinking_levels,

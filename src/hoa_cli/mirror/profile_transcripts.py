@@ -16,7 +16,8 @@ from ..history.redact import (
     strip_omp_reminders,
     text_blocks,
 )
-from ..history.session_events import ToolPairs
+from ..history import omp_log
+from ..history.session_events import Branches, ToolPairs
 from ..history.usage import codex_meta, session_meta
 
 _CORRECTION = re.compile(
@@ -206,50 +207,35 @@ def _failed_output(output: object) -> bool:
     return bool(EXIT_ERR_RE.search(text_blocks(output)))
 
 
-def _agent_steps(
-    transcript: Transcript, rows: list[tuple[dict, str]], *, claude: bool
-) -> None:
-    omp_message = (
-        "message"
-        if any(row.get("type") == "message" for row, _ in rows)
-        else "message_end"
-    )
-    previous_id = ""
+def _claude_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     for row, locator in rows:
         kind = row.get("type")
-        if not row or claude and kind == "result":
+        if not row or kind == "result":
             transcript.boundary()
-        if claude and kind == "system" and row.get("subtype") == "api_error":
+        if kind == "system" and row.get("subtype") == "api_error":
             attempt = row.get("retryAttempt")
             if type(attempt) is int and attempt > 0:
                 identifier = _string(row.get("uuid")) or locator
                 transcript.assistant(identifier, _error(row.get("error")), locator)
-        # Do not compare retries across branches of an append-only session tree.
-        if not claude and "parentId" in row:
-            if _string(row["parentId"]) != previous_id:
-                transcript.boundary()
-            previous_id = _string(row.get("id"))
-        if kind not in (("user", "assistant") if claude else (omp_message,)):
+        if kind not in ("user", "assistant"):
             continue
         message = _mapping(row.get("message"))
-        role = kind if claude else message.get("role")
         content = message.get("content", row.get("content"))
-        if role == "user":
+        if kind == "user":
             if not any(
                 row.get(key)
                 for key in ("isMeta", "isSynthetic", "isReplay", "isCompactSummary")
             ):
                 transcript.user(content, locator)
-            if claude:
-                for block in _blocks(content):
-                    if block.get("type") == "tool_result":
-                        transcript.result(
-                            _string(block.get("tool_use_id")),
-                            block.get("is_error") is True
-                            or _failed_output(block.get("content")),
-                            locator,
-                        )
-        elif role == "assistant":
+            for block in _blocks(content):
+                if block.get("type") == "tool_result":
+                    transcript.result(
+                        _string(block.get("tool_use_id")),
+                        block.get("is_error") is True
+                        or _failed_output(block.get("content")),
+                        locator,
+                    )
+        else:
             error = _error(row.get("error")) or _string(message.get("errorMessage"))
             stop = message.get("stopReason", message.get("stop_reason"))
             if stop not in ("aborted", "length", "max_tokens"):
@@ -261,18 +247,12 @@ def _agent_steps(
                 # Persisted message rows are unique attempts even when no ID is emitted.
                 transcript.assistant(identifier or locator, error, locator)
             for block in _blocks(content):
-                if block.get("type") == ("tool_use" if claude else "toolCall"):
+                if block.get("type") == "tool_use":
                     transcript.call(
                         _string(block.get("id")),
                         _string(block.get("name")),
-                        block.get("input" if claude else "arguments"),
+                        block.get("input"),
                     )
-        elif role == "toolResult":
-            transcript.result(
-                _string(message.get("toolCallId")),
-                message.get("isError") is True or _failed_output(content),
-                locator,
-            )
 
 
 def _codex_items(rows: list[tuple[dict, str]]) -> Iterator[tuple[str, dict, str, bool]]:
@@ -440,6 +420,35 @@ def _codex_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     transcript.observable.difference_update(transcript.incomplete_detectors)
 
 
+def _omp_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
+    branches = Branches()
+    for row, locator in rows:
+        if not row:
+            transcript.boundary()
+            continue
+        line = int(locator.rpartition(":")[2] or 0)
+        events = omp_log.decode(row, locator, line)
+        if not events:
+            branches.note(str(row.get("id") or ""), str(row.get("parentId") or ""))
+            continue
+        # Do not compare retries across branches of an append-only session tree.
+        if "parentId" in row and branches.switched(
+            events[0].entry_id, events[0].parent_id
+        ):
+            transcript.boundary()
+        for event in events:
+            if event.kind == "user":
+                transcript.user(row["message"].get("content"), locator)
+            elif event.kind == "assistant":
+                if not event.interrupted and event.status != "length":
+                    error = event.args if isinstance(event.args, str) else ""
+                    transcript.assistant(event.entry_id or locator, error, locator)
+            elif event.kind == "tool_call":
+                transcript.call(event.call_id, event.name, event.args)
+            elif event.kind == "tool_result":
+                transcript.result(event.call_id, event.failed, locator)
+
+
 def _agy_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     pairs = ToolPairs(agy_log.PAIRING)
     for row, locator in rows:
@@ -513,8 +522,10 @@ def observe_transcript(
     )
     if kind == "codex":
         _codex_steps(transcript, rows)
+    elif kind == "omp/pi":
+        _omp_steps(transcript, rows)
     else:
-        _agent_steps(transcript, rows, claude=kind == "claude")
+        _claude_steps(transcript, rows)
         if transcript.complete and transcript._calls:
             transcript.complete = False
             transcript.incomplete = True

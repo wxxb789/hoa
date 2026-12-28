@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import agy_log
+from . import agy_log, omp_log
 from .session_events import session_facts
 from .steps import split_model_identity
 from .usage_common import (
@@ -94,171 +94,143 @@ def parse_omp_root(
     source: str = "omp",
     label: str | None = None,
 ) -> tuple[list[dict], dict]:
+    """Usage from OMP or Pi session files through the Session Event decoder.
+
+    A fork copies its parent's entries with their ids and timestamps; those entries belong to
+    the parent and are skipped in the fork. A session is a subagent only when it sits in
+    ``<session>/`` beside its parent's ``<session>.jsonl``.
+    """
     label = label or source
     stats = _source_stats(source, label)
     if not root.exists():
         stats["status"] = "not-found"
         return [], stats
+    parsed = []
+    for path, _ in files:
+        stats["files"] += 1
+        malformed: list[int] = []
+        stdout: list[int] = []
+        try:
+            entries = list(omp_log.read(path, malformed, stdout))
+        except OSError as exc:
+            stats["errors"].append(f"{path.name}: unreadable JSONL ({exc.strerror})")
+            stats["skipped_lines"] += 1
+            continue
+        if malformed:
+            stats["errors"].append(
+                f"{path.name}: skipped {len(malformed)} malformed JSONL rows"
+            )
+            stats["skipped_lines"] += len(malformed)
+        if stdout:
+            message = omp_log.UNSUPPORTED_STDOUT.format(fmt=source)
+            stats["errors"].append(f"{path.name}: {message}")
+            stats.setdefault("unsupported", []).append(message)
+        header = next((row for row, _ in entries if row.get("type") == "session"), {})
+        parsed.append((path, header, entries))
+    file_ids = {
+        path.resolve(): session_meta(header)["session_id"] for path, header, _ in parsed
+    }
     records: list[dict] = []
     sessions: dict[str, bool] = {}
-    path_sessions: dict[Path, set[str]] = defaultdict(set)
-    for path, realpath in files:
-        stats["files"] += 1
+    facts = {"user_turns": 0, "tool_calls": 0, "tool_errors": 0}
+    origins = set(stats.get("data_origins", ()))
+    for path, header, entries in parsed:
         rel = path.relative_to(root).as_posix()
-        rel_parts = path.relative_to(root).parts
-        rows = _iter_jsonl_tolerant(path, stats)
-        current_provider = current_model = ""
-        meta = session_meta({})
-        seen_ids: set[str] = set()
+        meta = session_meta(header)
+        session_id = meta["session_id"] or rel
+        sessions.setdefault(session_id, False)
+        # A subagent lives in `<parent>/` beside its parent's `<parent>.jsonl`.
+        parent_file = path.parent.with_name(f"{path.parent.name}.jsonl")
+        is_subagent = parent_file.is_file()
+        parent_session = (
+            file_ids.get(parent_file.resolve()) or meta["parent_session"]
+            if is_subagent
+            else None
+        )
+        if origin := meta["data_origin"]:
+            origins.add(origin)
+        copied = omp_log.copied_keys(path)
+        entries = [
+            (row, row_events)
+            for row, row_events in entries
+            if omp_log.entry_key(row) not in copied
+        ]
+        events = [event for _, row_events in entries for event in row_events]
+        for key, value in session_facts(events).items():
+            facts[key] += value
         turn_index = 0
-        session_id = ""
-        file_sessions = path_sessions[realpath]
-        for row in rows:
-            kind = row.get("type")
-            if kind == "session":
+        for row, row_events in entries:
+            if row.get("type") == "session" and row is not header:
+                # A file can hold more than one session header (HOA cohort fixtures).
                 meta = session_meta(row)
-                current_provider = meta["provider"] or ""
-                current_model = meta["model"] or ""
                 session_id = meta["session_id"] or rel
-                file_sessions.add(session_id)
                 sessions.setdefault(session_id, False)
-                seen_ids.clear()
                 continue
-            if kind == "model_change":
-                current_provider = (
-                    _as_str(_first(row.get("provider"), current_provider)) or ""
-                )
-                current_model = (
-                    _as_str(_first(row.get("modelId"), row.get("model"), current_model))
-                    or ""
-                )
-                continue
-            if kind not in ("message", "message_end"):
-                continue
-            message = row.get("message")
-            if not isinstance(message, dict) or message.get("role") != "assistant":
-                continue
-            message_id = _as_str(message.get("id"))
-            if message_id is not None:
-                if message_id in seen_ids:
-                    continue
-                seen_ids.add(message_id)
-            session_id = session_id or meta["session_id"] or rel
-            turn_index += 1
-            provider = _as_str(
-                _first(
-                    message.get("provider"),
-                    row.get("provider"),
-                    current_provider or None,
-                    meta["provider"],
-                )
+            # HOA cohort labels (task, role, stage, attempt, latency, origin) may annotate a row.
+            message = row.get("message") if isinstance(row.get("message"), dict) else {}
+            label = {
+                key: _first(message.get(key), row.get(key), meta.get(key))
+                for key in ("task_id", "stage", "attempt", "data_origin")
+            }
+            label["role"] = _first(
+                message.get("mirror_role"), row.get("mirror_role"), meta["role"]
             )
-            model = _as_str(
-                _first(
-                    message.get("model"),
-                    message.get("modelId"),
-                    row.get("model"),
-                    current_model or None,
-                    meta["model"],
-                )
-            )
-            if provider:
-                current_provider = provider
-            if model:
-                current_model = model
-            tokens, has_usage = _omp_tokens(message.get("usage"))
             latency = _nonneg_number(
                 _first(
                     message.get("latency_ms"),
                     message.get("duration_ms"),
-                    message.get("durationMs"),
                     row.get("latency_ms"),
-                    row.get("duration_ms"),
-                    row.get("durationMs"),
+                    row.get("duration"),
                 )
             )
-            timestamp = _as_str(
-                _first(message.get("timestamp"), row.get("timestamp"), row.get("ts"))
-            )
-            role = _as_str(
-                _first(
-                    message.get("mirror_role"),
-                    row.get("mirror_role"),
-                    row.get("role"),
-                    meta["role"],
+            usage_events = [event for event in row_events if event.kind == "usage"]
+            assistant = next((e for e in row_events if e.kind == "assistant"), None)
+            if not usage_events and assistant is not None:
+                usage_events = [None]  # an assistant turn without usage stays visible
+            for event in usage_events:
+                turn_index += 1
+                has_usage = (
+                    event is not None and event.tokens["total_tokens"] is not None
                 )
-            )
-            task_id = _as_str(
-                _first(message.get("task_id"), row.get("task_id"), meta["task_id"])
-            )
-            stage = _as_str(
-                _first(message.get("stage"), row.get("stage"), meta["stage"])
-            )
-            attempt = _nonneg_int(
-                _first(message.get("attempt"), row.get("attempt"), meta["attempt"])
-            )
-            is_subagent = bool(meta["parent_session"]) or len(rel_parts) > 2
-            data_origin = _as_str(
-                _first(
-                    message.get("data_origin"),
-                    row.get("data_origin"),
-                    meta["data_origin"],
+                source_event = event if event is not None else assistant
+                provider, model = split_model_identity(
+                    source_event.provider, source_event.model
                 )
-            )
-            records.append(
-                _record(
-                    record_id=f"{source}:{rel}:{turn_index}",
-                    source=source,
-                    source_file=rel,
-                    session_id=session_id,
-                    task_id=task_id,
-                    parent_session=meta["parent_session"],
-                    role=role,
-                    stage=stage,
-                    attempt=attempt,
-                    is_subagent=is_subagent,
-                    provider=provider,
-                    model=model,
-                    tokens=tokens,
-                    latency_ms=latency,
-                    timestamp=timestamp,
-                    snapshot_mode="delta",
-                    has_usage=has_usage,
-                    data_origin=data_origin,
+                records.append(
+                    _record(
+                        record_id=f"{source}:{rel}:{turn_index}",
+                        source=source,
+                        source_file=rel,
+                        session_id=session_id,
+                        task_id=_as_str(label["task_id"]),
+                        parent_session=parent_session,
+                        role=_as_str(label["role"]),
+                        stage=_as_str(label["stage"]),
+                        attempt=_nonneg_int(label["attempt"]),
+                        is_subagent=is_subagent,
+                        provider=provider or None,
+                        model=model or None,
+                        tokens=event.tokens if event is not None else _empty_tokens(),
+                        latency_ms=latency,
+                        timestamp=(event.timestamp or None)
+                        if event is not None
+                        else None,
+                        snapshot_mode="delta",
+                        has_usage=has_usage,
+                        data_origin=_as_str(label["data_origin"]),
+                    )
                 )
-            )
-            file_sessions.add(session_id)
-            sessions[session_id] = sessions.get(session_id, False) or has_usage
-            if has_usage:
-                stats["turns_with_usage"] += 1
-            stats["turns_total"] += 1
-            stats["snapshot_modes"]["delta"] += 1
-        if not file_sessions:
-            file_sessions.add(rel)
-            sessions.setdefault(rel, False)
-    for record in records:
-        if not record["is_subagent"]:
-            continue
-        parent = record["parent_session"]
-        if parent in sessions:
-            continue
-        path = root / record["source_file"]
-        if parent and (parent.endswith(".jsonl") or "/" in parent or "\\" in parent):
-            parent_path = Path(parent.replace("\\", "/"))
-            candidates = (path.parent / parent_path, root / parent_path)
-        elif not parent:
-            candidates = (path.parent.with_name(f"{path.parent.name}.jsonl"),)
-        else:
-            continue  # An opaque parent session ID may be outside the supplied corpus.
-        record["parent_session"] = None
-        for candidate in candidates:
-            parent_ids = path_sessions.get(candidate.resolve())
-            if parent_ids is not None:
-                if len(parent_ids) == 1:
-                    (record["parent_session"],) = parent_ids
-                break
+                if origin := _as_str(label["data_origin"]):
+                    origins.add(origin)
+                sessions[session_id] = sessions[session_id] or has_usage
+                stats["turns_total"] += 1
+                stats["turns_with_usage"] += int(has_usage)
+                stats["snapshot_modes"]["delta"] += 1
+    if origins:
+        stats["data_origins"] = sorted(origins)
     stats["sessions"] = len(sessions)
     stats["sessions_with_usage"] = sum(1 for value in sessions.values() if value)
+    stats["session_facts"] = facts
     return records, stats
 
 

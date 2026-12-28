@@ -320,8 +320,9 @@ class HoaCliTests(unittest.TestCase):
         self.write("claude/project/sub/journal.jsonl", [{"status": "failed", "agentId": "one"}] * 2, lines=True)
         self.write("claude/project/sub/agent-one.jsonl", claude[:1], lines=True)
         self.write("omp/project/s.jsonl", [{"type": "session", "parentSession": "parent"},
-                   *({"type": "message", "message": {"role": role, "content": [{"type": "text", "text": text}]}}
-                     for role, text in (("user", "OMP pivot"), ("toolResult", "Exit code 2")))], lines=True)
+                   {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "OMP pivot"}]}},
+                   {"type": "message", "message": {"role": "toolResult", "isError": True,
+                                                   "content": [{"type": "text", "text": "Exit code 2"}]}}], lines=True)
         self.write("codex/logs/rollout-one.jsonl", [{"type": "session_meta", "payload": {"id": "one", "cwd": "project"}},
                    {"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "text": "Codex pivot"}}},
                    {"type": "event_msg", "payload": {"type": "item_completed", "item": {

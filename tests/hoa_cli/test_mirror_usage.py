@@ -116,9 +116,8 @@ def test_omp_pi_usage_normalization_and_subagent_worker_attribution(
                 },
             },
             {
-                "type": "message_end",
+                "type": "message",
                 "message": {
-                    "id": "m2",
                     "role": "assistant",
                     "provider": "acme",
                     "model": "fixture-model",
@@ -128,7 +127,7 @@ def test_omp_pi_usage_normalization_and_subagent_worker_attribution(
         ],
     )
     _write_jsonl(
-        root / "omp" / "project" / "subagent.jsonl",
+        root / "omp" / "project" / "parent" / "subagent.jsonl",
         [
             {
                 "type": "session",
@@ -1557,54 +1556,64 @@ def test_codex_partial_usage_does_not_invent_missing_input(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("source", ["omp", "pi"])
-def test_message_agent_file_parents_and_new_session_headers(
+def test_nested_subagents_forks_and_new_session_headers(
     tmp_path: Path, source: str
 ) -> None:
     root = tmp_path / "cohort"
     project = root / source / "project"
     parent = project / "parent.session.jsonl"
-    assistant = {
-        "type": "message",
-        "message": {
-            "id": "same-id",
-            "role": "assistant",
-            "usage": {"input": 7, "output": 3},
-        },
-    }
+
+    def assistant(entry_id: str) -> dict:
+        return {
+            "type": "message",
+            "id": entry_id,
+            "timestamp": "2026-12-01T10:00:00Z",
+            "message": {"role": "assistant", "usage": {"input": 7, "output": 3}},
+        }
+
     _write_jsonl(
         parent,
-        [{"type": "session", "id": "parent-id", "task_id": "parent-task"}, assistant],
+        [
+            {"type": "session", "id": "parent-id", "task_id": "parent-task"},
+            assistant("a1"),
+        ],
     )
+    # A fork copies the parent's entries with their ids; its header names the parent.
+    # It is not a subagent, and the copied entry is counted once.
     _write_jsonl(
-        project / "explicit-worker.jsonl",
+        project / "fork.jsonl",
         [
             {
                 "type": "session",
-                "id": "explicit-worker",
+                "id": "fork-id",
+                "task_id": "fork-task",
                 "parentSession": str(parent) if source == "omp" else parent.name,
             },
-            assistant,
+            assistant("a1"),
+            assistant("a2"),
         ],
     )
+    # A subagent lives in `<parent>/` beside the parent's file.
     _write_jsonl(
         project / "parent.session" / "nested.jsonl",
-        [{"type": "session", "id": "nested-worker"}, assistant],
+        [{"type": "session", "id": "nested-worker"}, assistant("w1")],
     )
     _write_jsonl(
         project / "multi.jsonl",
         [
             {"type": "session", "id": "first-session", "task_id": "first-task"},
-            assistant,
+            assistant("m1"),
             {"type": "session", "id": "second-session", "task_id": "second-task"},
-            assistant,
+            assistant("m1"),
         ],
     )
 
     report = _analyze(tmp_path, "--logs-root", str(root))
     tasks = {task["task_id"]: task for task in report["tasks"]}
-    assert set(tasks) == {"parent-task", "first-task", "second-task"}
-    assert tasks["parent-task"]["roles"]["worker"]["tokens"]["total_tokens"] == 20
-    assert tasks["parent-task"]["tokens"]["total_tokens"] == 30
+    assert set(tasks) == {"parent-task", "fork-task", "first-task", "second-task"}
+    assert tasks["parent-task"]["roles"]["worker"]["tokens"]["total_tokens"] == 10
+    assert tasks["parent-task"]["tokens"]["total_tokens"] == 20
+    assert tasks["fork-task"]["tokens"]["total_tokens"] == 10
     assert tasks["first-task"]["sessions"] == ["first-session"]
     assert tasks["second-task"]["sessions"] == ["second-session"]
     assert report["summary"]["turns_total"] == 5
@@ -2451,7 +2460,8 @@ def test_overlapping_usage_roots_count_each_file_once(
     child = root / "project"
     usage = {"input_tokens": 900, "output_tokens": 100}
     if source in ("omp", "pi"):
-        row = {"type": "message", "message": {"role": "assistant", "usage": usage}}
+        omp_usage = {"input": 900, "output": 100}
+        row = {"type": "message", "message": {"role": "assistant", "usage": omp_usage}}
         _write_jsonl(child / "logs" / "session.jsonl", [row])
     else:
         row = {"type": "PLANNER_RESPONSE", **usage}
@@ -2463,8 +2473,6 @@ def test_overlapping_usage_roots_count_each_file_once(
     assert sum(entry["files"] for entry in report["sources"]) == 1
     assert report["summary"]["turns_total"] == 1
     assert report["summary"]["tokens"]["total_tokens"] == 1000
-    if source in ("omp", "pi"):
-        assert report["tasks"][0]["roles"]["worker"]["tokens"]["total_tokens"] == 1000
 
 
 def test_nested_omp_and_agy_roots_preserve_both_sources(tmp_path: Path) -> None:
@@ -2474,12 +2482,9 @@ def test_nested_omp_and_agy_roots_preserve_both_sources(tmp_path: Path) -> None:
         root / "project" / "session.jsonl",
         [
             {
-                "type": "message_end",
+                "type": "message",
                 "task_id": "omp-task",
-                "message": {
-                    "role": "assistant",
-                    "usage": {"input_tokens": 100, "output_tokens": 20},
-                },
+                "message": {"role": "assistant", "usage": {"input": 100, "output": 20}},
             },
         ],
     )

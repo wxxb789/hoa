@@ -1,6 +1,6 @@
 # Goal 0019 — OMP and Pi decoders
 
-Status: provisional — revalidate before activation
+Status: ready (revalidated 2026-12-29: upstream OMP `docs/session.md` gained only the optional `model_usage.conversationReadAt`; Pi `session-format.md` and `message-types.md` are unchanged since 2026-12-27)
 Cycle Budget: 8-16h (justified: the two formats share a tree model and dedupe rule, and proving one without the other leaves the shared branch-boundary aggregation unverified; max 24h full cycle)
 Prerequisite: 0015
 Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md)

@@ -21,6 +21,9 @@ class SessionEvent:
     locator: str
     line: int
     text: str = ""
+    parts: tuple[
+        str, ...
+    ] = ()  # separate text blocks of one record, when it has several
     name: str = ""
     args: object = None
     call_id: str = ""
@@ -30,6 +33,9 @@ class SessionEvent:
     provider: str = ""
     model: str = ""
     tokens: dict | None = None
+    entry_id: str = ""
+    parent_id: str = ""
+    timestamp: str = ""
 
 
 class ToolPairs:
@@ -67,3 +73,32 @@ def session_facts(events: Iterable[SessionEvent]) -> dict[str, int]:
         elif event.kind == "tool_result" and event.failed:
             facts["tool_errors"] += 1
     return facts
+
+
+class Branches:
+    """Detect a branch switch in a ``parentId`` tree: a conversation entry whose nearest
+    conversation ancestor is not the previous conversation entry. Interleaved bookkeeping
+    entries (usage journals, custom records) do not count as a branch."""
+
+    def __init__(self) -> None:
+        self._parents: dict[str, str] = {}
+        self._conversation: set[str] = set()
+        self._last = ""
+
+    def note(self, entry_id: str, parent_id: str) -> None:
+        if entry_id:
+            self._parents.setdefault(entry_id, parent_id)
+
+    def switched(self, entry_id: str, parent_id: str) -> bool:
+        self.note(entry_id, parent_id)
+        ancestor, seen = parent_id, set()
+        while ancestor and ancestor not in self._conversation and ancestor not in seen:
+            seen.add(ancestor)
+            ancestor = self._parents.get(ancestor, "")
+        switched = (
+            bool(self._last) and ancestor != self._last and entry_id != self._last
+        )
+        if entry_id:
+            self._conversation.add(entry_id)
+            self._last = entry_id
+        return switched
