@@ -4,12 +4,13 @@ Sibling dependencies are package declarations, not references inferred from pros
 The standalone repo check requires a declaration for every curated package.
 
 Usage:
-    uv run python .harness/checks/check_skill_links.py
+    uv run python .harness/checks/check_skill_links.py [--root <repo>]
 
 Exit codes: 0 every sibling reference and script command is valid, 1 at least one error.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import sys
@@ -39,7 +40,6 @@ from shell_tokens import (  # noqa: E402
 )
 
 ROOT = HARNESS_DIR.parent
-SKILLS = ROOT / "skills"
 
 PLACEHOLDER = re.compile(r"[<>*]|\.\.\.")
 TEST_FILE = re.compile(r"test[_-]")
@@ -358,7 +358,7 @@ def check(
 
 
 def run(ctx: CheckContext) -> CheckResult:
-    skills_root = ctx.root / "skills"
+    skills_root = ctx.skills_root
     if not skills_root.is_dir():
         return CheckResult("FAIL", f"no skills directory at {skills_root}")
     errors = check(skills_root, packages=ctx.skill_dirs(), require_declarations=True)
@@ -368,16 +368,16 @@ def run(ctx: CheckContext) -> CheckResult:
 
 
 def main(argv=None) -> int:
-    if not SKILLS.is_dir():
-        print(f"check_skill_links: no skills directory at {SKILLS}", file=sys.stderr)
-        return 1
-    errors = check(SKILLS, require_declarations=True)
-    for error in errors:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=ROOT,
+                        help="repository root (defaults to parent of .harness/)")
+    result = run(CheckContext(parser.parse_args(argv).root))
+    for error in result.lines:
         print(error)
-    if errors:
-        print(f"check_skill_links: {len(errors)} error(s)", file=sys.stderr)
+    if result.status == "FAIL":
+        print(f"check_skill_links: {result.detail}", file=sys.stderr)
         return 1
-    print("check_skill_links: declared sibling dependencies OK; script commands OK")
+    print(f"check_skill_links: {result.detail}")
     return 0
 
 

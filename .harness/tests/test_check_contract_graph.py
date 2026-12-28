@@ -14,7 +14,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -277,14 +276,12 @@ class ContractGraphTests(unittest.TestCase):
         make_skill(self.tmp, "plain", kind="entry")
         write_registry(self.tmp, external=["gate-spec"],
                        terminal={"gate-result": "the operator reads it"})
-        with patch.object(cg, "ROOT", self.tmp), \
-             contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(cg.main([]), 0)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cg.main(["--root", str(self.tmp)]), 0)
         self.assertEqual(out.getvalue(),
                          "contract graph: 2 skills, 2 artifacts, ok\n")
-        with patch.object(cg, "ROOT", self.tmp), \
-             contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(cg.main(["--list"]), 0)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cg.main(["--list", "--root", str(self.tmp)]), 0)
         self.assertEqual(out.getvalue(),
                          "plain → entry → - → -\n"
                          "runner → mechanism → gate-spec → gate-result\n")

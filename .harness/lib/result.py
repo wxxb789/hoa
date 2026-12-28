@@ -42,11 +42,9 @@ class CheckResult:
 class CheckContext:
     """Per-run shared state and lazy caches passed to every in-process check."""
 
-    def __init__(
-        self, root: Path, *, ci: bool | None = None, skills_root: Path | None = None
-    ) -> None:
+    def __init__(self, root: Path, *, ci: bool | None = None) -> None:
         self.root = Path(os.path.realpath(root))
-        self.skills_root = self.root / "skills" if skills_root is None else skills_root
+        self.skills_root = self.root / "skills"
         if ci is None:
             self.ci = os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
         else:
