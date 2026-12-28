@@ -81,13 +81,21 @@ def _project_floor(root: Path) -> tuple[int, ...] | None:
 
 
 def _header_metadata(text: str, start: int) -> dict:
-    """TOML inside the PEP 723 block that begins at byte offset ``start``."""
-    lines = text.encode("utf-8")[start:].decode("utf-8").splitlines()
-    body = []
-    for line in lines[1:]:
-        if line.rstrip() == "# ///":
+    """TOML inside the PEP 723 block that begins at byte offset ``start``.
+
+    Per PEP 723, the block runs over consecutive comment lines and closes at the last
+    ``# ///`` among them, so a ``# ///`` inside a TOML multiline string does not close it.
+    """
+    lines = text.encode("utf-8")[start:].decode("utf-8").splitlines()[1:]
+    comments = []
+    for line in lines:
+        if not line.startswith("#"):
             break
-        body.append(line[2:] if line.startswith("# ") else line[1:])
+        comments.append(line)
+    closing = max(i for i, line in enumerate(comments) if line.rstrip() == "# ///")
+    body = [
+        line[2:] if line.startswith("# ") else line[1:] for line in comments[:closing]
+    ]
     return tomllib.loads("\n".join(body))
 
 

@@ -267,3 +267,17 @@ def test_single_quoted_project_floor_still_enforces(tmp_path):
         START + "# requires-python = '>=3.13'\n# dependencies = []\n" + END + ENTRYPOINT
     )
     assert _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: low}).status == "FAIL"
+
+
+def test_floor_reads_past_a_delimiter_inside_a_toml_string(tmp_path):
+    floor = '[project]\nname = "x"\nrequires-python = ">=3.14"\n'
+    header = (
+        START
+        + '# requires-python = ">=3.14"\n# dependencies = []\n'
+        + '# [tool.example]\n# notes = """\n# ///\n# """\n'
+        + END
+    )
+    assert (
+        _gate(tmp_path, {"pyproject.toml": floor, SCRIPT: header + ENTRYPOINT}).status
+        == "PASS"
+    )
