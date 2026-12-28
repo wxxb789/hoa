@@ -15,10 +15,10 @@ from ..decisions.rubric import (
     require_answer_values,
 )
 from ..history.enrich import (
-    _record_field,
-    _session_matches_join_key,
-    _span_target_rank,
+    link_outcomes,
     load_outcomes,
+    record_field,
+    span_target_rank,
 )
 from ..history.redact import redact_text
 from ..io import atomic_write_bytes, canonical_json_text, sha256_canonical_json
@@ -73,12 +73,12 @@ def span_fingerprints(text: str) -> tuple[str, str]:
 
 
 def _session(row: dict, *, fallback: str = "id") -> _Session:
-    session_id = _record_field(row, "session_id") or _record_field(row, fallback)
+    session_id = record_field(row, "session_id") or record_field(row, fallback)
     if session_id is None:
         raise ValueError(f"expected a non-empty session_id or {fallback}")
     return (
         _text(row.get("agent")) or _text(row.get("runtime")) or "unknown",
-        _record_field(row, "project") or "unknown",
+        record_field(row, "project") or "unknown",
         session_id,
     )
 
@@ -189,21 +189,15 @@ def _linked_outcomes(
     sessions = defaultdict(list)
     for session, row in rows:
         sessions[session].append(row)
-    by_session_id = defaultdict(list)
-    for key in sessions:
-        by_session_id[key[2]].append(key)
-    linked = defaultdict(list)
-    for outcome in load_outcomes(path):
-        session_id = outcome.join_key.get("session_id")
-        keys = sessions if session_id is None else by_session_id.get(session_id, ())
-        for key in keys:
-            records = sessions[key]
-            if _session_matches_join_key(records, outcome.join_key):
-                row = max(
-                    records,
-                    key=lambda record: (*_span_target_rank(0, record), record["id"]),
-                )
-                linked[key, row["id"]].append(outcome.to_metadata())
+    outcomes = load_outcomes(path)
+    linked = {}
+    for key, indices in link_outcomes(
+        sessions, outcomes, session_id=lambda key: key[2]
+    ).items():
+        row = max(
+            sessions[key], key=lambda record: (*span_target_rank(record), record["id"])
+        )
+        linked[key, row["id"]] = [outcomes[index].to_metadata() for index in indices]
     return linked
 
 

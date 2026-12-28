@@ -247,6 +247,21 @@ class HistoryEnrichTests(_HistoryEnrichBase):
             self.assertEqual(enriched[1]["pivot_kinds"], ["external_outcome"])
             self.assertNotIn("external_outcomes", enriched[2])
 
+    def test_equally_ranked_spans_attach_the_outcome_to_the_later_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            spans_path, outcomes_path, out_path = (tmp / name for name in ("spans.jsonl", "outcomes.jsonl", "out.jsonl"))
+            _write_jsonl(spans_path, [
+                {"id": f"s1@{tag}", "session_id": "s1", "l_start": 5, "l_end": 9, "has_pivot": False, "text": tag}
+                for tag in ("first", "second")
+            ])
+            _write_jsonl(outcomes_path, [{"join_key": {"session_id": "s1"}, "outcome": "ci_failed", "summary": "CI failed."}])
+            self._run("history", "enrich", "--spans", str(spans_path), "--outcomes", str(outcomes_path),
+                      "--out", str(out_path))
+            enriched = _read_jsonl(out_path)
+            self.assertNotIn("external_outcomes", enriched[0])
+            self.assertIn("external_outcomes", enriched[1])
+
     def test_multi_field_join_key_and_matching_pr_and_commit_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_s:
             tmp = Path(tmp_s)
