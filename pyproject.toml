@@ -18,6 +18,7 @@ dev = [
     "pytest-timeout>=2.5,<3",
     "pytest-xdist>=3.8,<4",
     "ruff==0.17.5",
+    "ty==1.5.0",
 ]
 
 [tool.hatch.build]
@@ -44,6 +45,46 @@ dev-mode-dirs = ["src"]
 "skills/gdd/gdd" = "hoa_cli/data/personal-skills/gdd"
 "skills/productivity/spec-convergence" = "hoa_cli/data/personal-skills/spec-convergence"
 "skills/skill-authoring/hoa-skill-create" = "hoa_cli/data/personal-skills/hoa-skill-create"
+
+# Type checker gate (`.harness/check.py` check `type-check`). The baseline lists existing errors;
+# it only shrinks: new errors fail, and a fixed error must be removed from it.
+[tool.ty]
+baseline = ".harness/ty-baseline.json"
+
+[tool.ty.environment]
+python-version = "3.14"
+python-platform = "all"
+# Script directories that import their siblings by name, as each script runs with its own folder
+# on sys.path.
+extra-paths = [
+    "src",
+    ".harness",
+    ".harness/lib",
+    ".harness/checks",
+    ".harness/shared",
+    "evals",
+    "skills/gdd/gdd/scripts/tests",
+    "skills/engineering/accept-handoff/scripts",
+    "skills/engineering/inference-latency/scripts",
+    "skills/engineering/secret-leak-audit/scripts",
+    "skills/engineering/ssh-access-forensics/scripts",
+    "skills/engineering/tmux-agent-control/scripts",
+    "skills/engineering/upstream-tree-carry/scripts",
+    "skills/engineering/verification-probes/scripts",
+    "skills/gdd/gdd-consolidate/scripts",
+    "skills/gdd/gdd/scripts",
+    "skills/productivity/agent-contract/scripts",
+    "skills/productivity/revise-candidate/scripts",
+    "skills/productivity/spin-breaker/scripts",
+    "skills/research-writing/ghc-search/scripts",
+    "skills/research-writing/writing/scripts",
+    "skills/skill-authoring/hoa-retro/scripts",
+    "skills/skill-authoring/hoa-skill-audit/scripts",
+    "skills/skill-authoring/hoa-skill-curate/scripts",
+]
+
+[tool.ty.src]
+exclude = ["ref"]
 
 [[tool.uv.index]]
 name = "pypi"

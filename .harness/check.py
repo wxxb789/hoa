@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -259,6 +260,45 @@ def _check_ruff_format(ctx: CheckContext) -> CheckResult:
     return _outcome_to_result(outcome, ok_fallback="ruff format clean")
 
 
+TY_BASELINE = ".harness/ty-baseline.json"
+
+
+def _check_type_check(ctx: CheckContext) -> CheckResult:
+    """Run ty against its baseline; a fixed error must also leave the baseline."""
+    committed = ctx.root / TY_BASELINE
+    try:
+        before = committed.read_bytes()
+    except OSError as error:
+        return CheckResult("FAIL", f"{TY_BASELINE}: {error}")
+    ty = [sys.executable, "-m", "ty", "check", "--python", sys.prefix]
+    outcome = _run_cmd(ty, cwd=ctx.root)
+    if outcome.returncode != 0:
+        return _outcome_to_result(outcome, ok_fallback="ty check clean", tail=True)
+    # The check passed, so the baseline holds every current error. Pruning it shows any it lists
+    # that no longer occur.
+    with tempfile.TemporaryDirectory(prefix="hoa-ty-") as tmp:
+        pruned = Path(tmp) / "baseline.json"
+        pruned.write_bytes(before)
+        update = _run_cmd(
+            [*ty, "--baseline", str(pruned), "--update-baseline"], cwd=ctx.root
+        )
+        if update.returncode != 0:
+            return _outcome_to_result(
+                update, ok_fallback="ty baseline update", tail=True
+            )
+        after = pruned.read_bytes()
+    if json.loads(after) != json.loads(before):
+        return CheckResult(
+            "FAIL",
+            f"{TY_BASELINE} lists errors that are fixed",
+            (
+                "Remove them: uv run --locked python -m ty check --update-baseline",
+                "(that rewrites the baseline; review that it only lost entries)",
+            ),
+        )
+    return CheckResult("PASS", "ty check clean against its baseline")
+
+
 def _check_pytest_core(ctx: CheckContext) -> CheckResult:
     # Run non-eval pytest suites in parallel (evals/ tests live in --group evals).
     workers = "4" if sys.platform == "win32" else "auto"
@@ -480,6 +520,9 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
         required_when=on_pull_request,
     ),
     CheckSpec("ruff-lint", "Ruff lint passes", "core", _check_ruff_lint),
+    CheckSpec(
+        "type-check", "ty type check against its baseline", "core", _check_type_check
+    ),
     CheckSpec(
         "type-hint-debt",
         "Annotation debt list only shrinks",

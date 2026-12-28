@@ -6,6 +6,13 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Type checker gate (harness):** `ty` 1.5.0 (dev dependency) checks every tracked Python file
+  in CI through the new `type-check` check, configured under `[tool.ty]` in `pyproject.toml`
+  (Python 3.14, all platforms, each skill's `scripts/` folder on the search path). The 758 errors it
+  reports today are recorded in `.harness/ty-baseline.json`. A new error fails the check, and so
+  does a baseline entry for an error that no longer occurs, so the baseline only shrinks. After
+  fixing errors, run `uv run --locked python -m ty check --update-baseline`.
+
 - **1000-line cap on code files (harness):** the new `file-size` core check runs `hoa harness loc-scan`
   over the repository and fails on any tracked code file, tests included, over 1000 lines. Current
   offenders are declared in `.harness/file_size_allow.toml` with a reason and a `due` date:
