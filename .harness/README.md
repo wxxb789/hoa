@@ -45,7 +45,7 @@ See [LOC scanner declarations](shared/loc-scan-inputs.md) for carried inputs, hi
 
 The `file-size` check runs the same scanner over the whole repository: a tracked code file, tests
 included, over 1000 lines fails unless `.harness/file_size_allow.toml` declares it with a `reason` and a
-`due` month (YYYY-MM); the matching dated item in `TODO.md` is for people, not parsed. An entry whose file is back under the cap
+`due` date (an unquoted TOML date); the matching dated item in `TODO.md` is for people, not parsed. An entry whose file is back under the cap
 fails too, so delete it in the change that shrinks the file.
 
 ## Layout

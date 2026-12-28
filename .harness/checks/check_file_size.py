@@ -1,15 +1,15 @@
 """Gate `hoa harness loc-scan`: tracked code files (tests included) stay within 1000 lines.
 
 A file over the cap fails unless `.harness/file_size_allow.toml` declares it with a
-`reason` and a `due` month (YYYY-MM). An entry whose file is gone or back under the cap
+`reason` and a `due` date (a TOML date, YYYY-MM-DD). An entry whose file is gone or back under the cap
 also fails, so the list only shrinks.
 """
 
 from __future__ import annotations
 
-import re
 import sys
 import tomllib
+import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple
@@ -27,7 +27,6 @@ from hoa_cli.harness.loc_scan import (  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 ALLOW_FILE = ".harness/file_size_allow.toml"
-DUE = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 
 
 class Kind(StrEnum):
@@ -62,8 +61,10 @@ def _allowlist(root: Path) -> tuple[set[str], list[Finding]]:
         reason, due = entry.get("reason"), entry.get("due")
         if not isinstance(reason, str) or not reason.strip():
             problems.append(Finding(rel, Kind.BAD_ENTRY, "needs a non-empty reason"))
-        elif not isinstance(due, str) or not DUE.fullmatch(due):
-            problems.append(Finding(rel, Kind.BAD_ENTRY, 'needs due = "YYYY-MM"'))
+        elif type(due) is not datetime.date:
+            problems.append(
+                Finding(rel, Kind.BAD_ENTRY, "needs due = YYYY-MM-DD (a TOML date)")
+            )
         else:
             allowed.add(rel)
     return allowed, problems

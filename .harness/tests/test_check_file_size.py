@@ -29,8 +29,8 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
     return tmp_path
 
 
-def _allow(rel: str, due: str = "2027-01", reason: str = "being split") -> str:
-    return f'[allow."{rel}"]\nreason = "{reason}"\ndue = "{due}"\n'
+def _allow(rel: str, due: str = "2027-01-31", reason: str = "being split") -> str:
+    return f'[allow."{rel}"]\nreason = "{reason}"\ndue = {due}\n'
 
 
 @pytest.mark.parametrize(
@@ -69,9 +69,9 @@ def _allow(rel: str, due: str = "2027-01", reason: str = "being split") -> str:
                 {"big.py": BIG, ALLOW_FILE: _allow("big.py", due)},
                 {("big.py", Kind.BAD_ENTRY), ("big.py", Kind.OVER_CAP)},
                 0,
-                id=f"due-{due}",
+                id=f"due-{due.strip('"')}",
             )
-            for due in ("soon", "2027-13", "2027-00", "2027-1")
+            for due in ('"2027-01-31"', "2027-01-31T00:00:00", "20270131", '"soon"')
         ],
         pytest.param(
             {"small.py": "x = 1\n", ALLOW_FILE: _allow("small.py")},
@@ -90,6 +90,12 @@ def _allow(rel: str, due: str = "2027-01", reason: str = "being split") -> str:
             {(ALLOW_FILE, Kind.BAD_ALLOWLIST)},
             0,
             id="allow-not-table",
+        ),
+        pytest.param(
+            {ALLOW_FILE: _allow("x.py", "2027-02-30")},
+            {(ALLOW_FILE, Kind.BAD_ALLOWLIST)},
+            0,
+            id="not-a-calendar-day",
         ),
         pytest.param(
             {ALLOW_FILE: "[allow\n"},

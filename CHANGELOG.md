@@ -8,7 +8,7 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 - **1000-line cap on code files (harness):** the new `file-size` core check runs `hoa harness loc-scan`
   over the repository and fails on any tracked code file, tests included, over 1000 lines. Current
-  offenders are declared in `.harness/file_size_allow.toml` with a reason and a `due` month:
+  offenders are declared in `.harness/file_size_allow.toml` with a reason and a `due` date:
   three GDD runner modules and thirteen test files. A listed file that drops back under the cap
   fails the check until its entry is removed.
 
