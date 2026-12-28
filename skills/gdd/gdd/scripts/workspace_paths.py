@@ -24,7 +24,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,59 +83,12 @@ def sanitize_slug(raw: str) -> str:
     return cleaned
 
 
-def _env_home(env: Mapping[str, str]) -> Path:
-    home = env.get("HOME", "").strip()
-    if home:
-        return Path(home)
-    profile = env.get("USERPROFILE", "").strip()
-    if profile:
-        return Path(profile)
-    return Path.home()
-
-
-def _expand_user(raw: str, env: Mapping[str, str]) -> Path:
-    if raw == "~":
-        return _env_home(env)
-    if raw.startswith(("~/", "~\\")):
-        return _env_home(env) / raw[2:]
-    return Path(raw).expanduser()
-
-
 def workspace_config_path(*, root: Path | str | None = None, env: Mapping[str, str] | None = None) -> Path:
     """Return `$XDG_CONFIG_HOME/hoa/workspace.{toml,json,yaml,yml}` (defaulting to `workspace.toml`)."""
     env_map = os.environ if env is None else env
-    if root is not None:
-        base = _expand_user(os.fspath(root), env_map)
-    else:
-        xdg = env_map.get("XDG_CONFIG_HOME", "").strip()
-        base = _expand_user(xdg, env_map) if xdg else _env_home(env_map) / ".config"
+    base = (skill_config.expand_user(os.fspath(root), env_map) if root is not None
+            else skill_config.xdg_config_home(env_map))
     return skill_config.stem_path(base / CONFIG_DIR_NAME, CONFIG_STEM)
-
-
-def _default_xdg_cache(env: Mapping[str, str]) -> Path:
-    xdg = env.get("XDG_CACHE_HOME", "").strip()
-    if xdg:
-        return _expand_user(xdg, env)
-    if os.name == "nt":
-        local_app_data = env.get("LOCALAPPDATA", "").strip()
-        if local_app_data:
-            return Path(local_app_data) / "cache"
-    return _env_home(env) / ".cache"
-
-
-def _default_xdg_state(env: Mapping[str, str]) -> Path:
-    xdg = env.get("XDG_STATE_HOME", "").strip()
-    if xdg:
-        return _expand_user(xdg, env)
-    return _env_home(env) / ".local" / "state"
-
-
-def _default_os_temp(env: Mapping[str, str]) -> Path:
-    for var in ("TMPDIR", "TEMP", "TMP"):
-        val = env.get(var, "").strip()
-        if val:
-            return Path(val)
-    return Path(tempfile.gettempdir())
 
 
 def _resolve_raw(
@@ -193,9 +145,9 @@ def resolve_all(
         "repo": repo_name,
         "slug": safe_slug,
         "repo_parent": repo_parent,
-        "os_temp": str(_default_os_temp(env_map)),
-        "xdg_cache": str(_default_xdg_cache(env_map)),
-        "xdg_state": str(_default_xdg_state(env_map)),
+        "os_temp": str(skill_config.os_temp(env_map)),
+        "xdg_cache": str(skill_config.xdg_cache_home(env_map)),
+        "xdg_state": str(skill_config.xdg_state_home(env_map)),
     }
 
     results: dict[str, PathResolution] = {}
