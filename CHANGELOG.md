@@ -6,6 +6,13 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Typed `hoa_cli` modules (annotation debt):** ten `src/hoa_cli` modules are fully annotated and
+  leave both debt lists (`ruff.toml` waivers 198 -> 188, `ty` baseline 758 -> 745). Shapes that
+  hid behind untyped values now have names: the adoption triple in `personal.evolve_commands`,
+  the per-round severity maps in `reflex.sentinel`, and the write status attached to a failed
+  Personal write (`personal.mutation.attach_status` / `write_status`, read by the CLI instead of a
+  bare `getattr`). No behaviour change.
+
 - **Type checker gate (harness):** `ty` 1.5.0 (dev dependency) checks every Python file git does
   not ignore, in CI through the new `type-check` check, configured under `[tool.ty]` in
   `pyproject.toml` (Python 3.14, all platforms, each skill's `scripts/` folder on the search

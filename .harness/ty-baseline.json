@@ -1531,18 +1531,6 @@
         "startColumn": 5,
         "endColumn": 19,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 12,
-        "endColumn": 15,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 12,
-        "endColumn": 15,
-        "lineCount": 1
       }
     ],
     "src/hoa_cli/decisions/commands.py": [
@@ -2018,14 +2006,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 29,
         "endColumn": 61,
-        "lineCount": 1
-      }
-    ],
-    "src/hoa_cli/history/sources.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 33,
-        "endColumn": 72,
         "lineCount": 1
       }
     ],
@@ -2859,45 +2839,9 @@
     ],
     "src/hoa_cli/personal/mutation.py": [
       {
-        "rule": "missing-attribute",
-        "startColumn": 24,
-        "endColumn": 51,
-        "lineCount": 1
-      },
-      {
         "rule": "deprecated",
         "startColumn": 1,
         "endColumn": 15,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 20,
-        "endColumn": 47,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 16,
-        "endColumn": 29,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 19,
-        "endColumn": 25,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 43,
         "lineCount": 1
       }
     ],
@@ -2906,32 +2850,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 32,
         "endColumn": 47,
-        "lineCount": 1
-      }
-    ],
-    "src/hoa_cli/reflex/sentinel.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 19,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 21,
-        "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 11,
-        "endColumn": 25,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 34,
-        "endColumn": 41,
         "lineCount": 1
       }
     ],

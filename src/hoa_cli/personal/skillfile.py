@@ -132,7 +132,7 @@ def _frontmatter_bounds(text: str, source: Path) -> tuple[int, int, int]:
 
 
 class _FrontmatterLoader(yaml.SafeLoader):
-    def compose_node(self, parent, index):
+    def compose_node(self, parent: yaml.Node | None, index: object) -> yaml.Node | None:
         event = self.peek_event()
         if (
             isinstance(event, yaml.AliasEvent)
@@ -143,7 +143,7 @@ class _FrontmatterLoader(yaml.SafeLoader):
             )
         return super().compose_node(parent, index)
 
-    def compose_mapping_node(self, anchor):
+    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
         node = super().compose_mapping_node(anchor)
         keys = set()
         for key, _ in node.value:

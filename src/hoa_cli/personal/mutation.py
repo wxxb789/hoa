@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import tempfile
 from collections.abc import Callable, Iterator
@@ -10,7 +11,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 from ..io import (
     advisory_file_lock,
@@ -36,14 +37,21 @@ from .skillfile import (
 from .snapshots import plan_snapshot, read_tracked_files, verify_sibling_digest
 
 
-def _entry_stat(path: Path):
+def _entry_stat(path: Path) -> os.stat_result | None:
     try:
         return path.lstat()
     except FileNotFoundError:
         return None
 
 
-def _identity(st):
+type _Identity = tuple[int, int, int]
+
+
+@overload
+def _identity(st: os.stat_result) -> _Identity: ...
+@overload
+def _identity(st: os.stat_result | None) -> _Identity | None: ...
+def _identity(st: os.stat_result | None) -> _Identity | None:
     return (st.st_dev, st.st_ino, stat.S_IFMT(st.st_mode)) if st is not None else None
 
 
@@ -354,12 +362,15 @@ class PersonalWrite:
                     warnings.append(f"{path}: {format_exception_with_notes(error)}")
                 if isinstance(error, KeyboardInterrupt) and not recovering:
                     if self.write:
-                        error.personal_write_status = WriteStatus(
-                            "committed-with-cleanup-failure"
-                            if self._committed
-                            else "not-committed",
-                            path,
-                            tuple(warnings),
+                        attach_status(
+                            error,
+                            WriteStatus(
+                                "committed-with-cleanup-failure"
+                                if self._committed
+                                else "not-committed",
+                                path,
+                                tuple(warnings),
+                            ),
                         )
                     for warning in warnings[:-1]:
                         error.add_note(warning)
@@ -405,6 +416,16 @@ def _skill_writer_lock(root: Path, *, create: bool = False) -> Iterator[None]:
         yield
 
 
+def attach_status(error: BaseException, status: WriteStatus) -> None:
+    """Record how far a failed write got on the exception the CLI reports."""
+    error.personal_write_status = status  # ty: ignore[missing-attribute]
+
+
+def write_status(error: BaseException) -> WriteStatus | None:
+    status = getattr(error, "personal_write_status", None)
+    return status if isinstance(status, WriteStatus) else None
+
+
 def run_personal_write(
     root: Path,
     verb: str,
@@ -436,7 +457,7 @@ def run_personal_write(
                         operation._staging if details else None,
                         tuple(details),
                     )
-                    error.personal_write_status = status
+                    attach_status(error, status)
                     for detail in details:
                         error.add_note(
                             f"{status.status}: {status.recovery_path}: {detail}"
@@ -452,13 +473,12 @@ def run_personal_write(
                 None,
                 tuple(warnings),
             )
-            if callable(result):
-                result = result()
+            report = result if isinstance(result, dict) else result()
             if write or warnings:
-                result.update(status.fields())
-            return result
+                report.update(status.fields())
+            return report
     except BaseException as error:
-        if write and not hasattr(error, "personal_write_status"):
+        if write and write_status(error) is None:
             if operation._committed:
                 if status is None:
                     warning = "post-commit cleanup did not report completion"
@@ -468,9 +488,9 @@ def run_personal_write(
                     error.add_note(
                         f"{warning}; inspect {operation._staging} before retrying"
                     )
-                error.personal_write_status = status
+                attach_status(error, status)
             else:
-                error.personal_write_status = WriteStatus("not-committed")
+                attach_status(error, WriteStatus("not-committed"))
         raise
 
 

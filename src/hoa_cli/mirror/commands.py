@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from .analyze import CohortInputs
     from .paths import BundlePaths
@@ -25,7 +25,9 @@ IDLE_OVERHEAD = {
 }
 
 
-def _measured(operation, turns_fn) -> tuple[dict, dict]:
+def _measured(
+    operation: Callable[[], dict], turns_fn: Callable[[dict], int]
+) -> tuple[dict, dict]:
     import time
     import tracemalloc
 

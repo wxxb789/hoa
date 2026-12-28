@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from io import BufferedReader
+from typing import BinaryIO
 
 from .cursor import CursorState, bytes_head_sha256
 from .redact import RegexPatterns, _dir_allowed, _modified_since
@@ -67,7 +69,7 @@ def json_object(raw: object) -> dict:
 
 
 def _iter_bounded_stream(
-    stream,
+    stream: BinaryIO,
     max_bytes: int,
     stream_stats: dict[str, object] | None = None,
 ) -> Iterator[tuple[int, dict]]:
@@ -138,6 +140,7 @@ def numbered_records(
 
     borrowed = stream_stats.pop("_stream", None) if stream_stats is not None else None
     if borrowed is not None:
+        assert isinstance(borrowed, BufferedReader), type(borrowed)
         yield from _iter_bounded_stream(borrowed, max_bytes, stream_stats)
         return
     with path.open("rb") as stream:
@@ -266,7 +269,8 @@ def parse_with_cursor(
                 total_lines = int(meta.get("raw_lines") or 0)
                 action = "full"
                 cached_brief = ""
-            consumed_bytes = int(stream_stats.get("consumed_bytes") or 0)
+            consumed = stream_stats.get("consumed_bytes")
+            consumed_bytes = consumed if isinstance(consumed, int) else 0
             head_hash = str(stream_stats.get("head_sha256") or "")
         # If a partial trailing line was withheld (consumed_bytes < stat_before.st_size),
         # store consumed_bytes so the next run sees size > prev.size and picks up that line once flushed.

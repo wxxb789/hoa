@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from ..proposal_record import load_proposal
 from ..skill_rules import PREFERENCE_HELP, TRIGGER_HELP
 from .commands import emit, proposal_input, source_path
+
+if TYPE_CHECKING:
+    from .mutation import PersonalWrite
+
+# An active adoption: (receipt index, receipt, snapshot) as `evolve.adoption_receipt` returns it.
+type _Adoption = tuple[int, dict[str, Any], dict[str, Any]]
 
 
 def _plan(args: argparse.Namespace) -> int:
@@ -82,7 +89,9 @@ def _plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def _load_adoption(args: argparse.Namespace, root: Path):
+def _load_adoption(
+    args: argparse.Namespace, root: Path
+) -> tuple[Path, dict[str, Any], _Adoption]:
     from .evolve import adoption_receipt, target_name
     from .skillfile import PersonalError, entry_path, load_manifest, validate_slug
 
@@ -147,7 +156,7 @@ def _measure(args: argparse.Namespace) -> int:
     return 0
 
 
-def _measure_adoption(args: argparse.Namespace, operation) -> dict:
+def _measure_adoption(args: argparse.Namespace, operation: PersonalWrite) -> dict:
     from ..mirror.recurrence import read_recurrence_profile
     from .skillfile import PersonalError, verify_manifest
     from .snapshots import ensure_evolution_state
