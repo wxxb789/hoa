@@ -6,7 +6,8 @@ from pathlib import Path
 
 import agent_run
 import stage_result
-from gdd_test_support import route_fixture, wait_for_json
+from test_agent_run import force_kill
+from gdd_test_support import exited, route_fixture, wait_for_json
 from runner_cases import HERE, RunnerCase, read, write
 
 SCHEMA = json.loads(read(os.path.join(HERE, "state.schema.json")))
@@ -67,6 +68,16 @@ class LiveViewTests(RunnerCase):
         final = self.finished("killed-open")
         self.assertIsNone(final["current_tool"])
         self.assertIn("Bash: Print hi", [entry["summary"] for entry in final["activity"]])
+
+    def test_stale_recovery_clears_the_open_tool(self):
+        path, _release = self.paused("stale-open", "claude", PAIRED["claude"][0])
+        state = self.wait_state(path, lambda s: s.get("current_tool"))
+        for key in ("pid", "agent_pid"):
+            force_kill(state[key], state[f"{key}_identity"])
+        self.assertTrue(agent_run.wait_until(lambda: all(exited(state[key], state[f"{key}_identity"])
+                                                         for key in ("pid", "agent_pid")), 10))
+        self.assertIn("stale_recovered: true", self.cli("status", "stale-open").stdout)
+        self.assertIsNone(json.loads(read(str(path)))["current_tool"])
 
     def test_malformed_tool_ids_do_not_stop_the_fold(self):
         live = agent_run.LiveView()

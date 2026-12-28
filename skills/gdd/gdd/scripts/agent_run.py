@@ -533,7 +533,8 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
     if recovered:
         state["stale_recovered"] = True
         note = f"runner/agent pids {state.get('pid')}/{state.get('agent_pid')} died without finalizing"
-    state.update({"note": note} if note else {}, **(extra or {}))
+    # A finished run has no open tool, even when its end event never arrived.
+    state.update({"note": note} if note else {}, **(extra or {}), current_tool=None)
     if schema := plan.get("schema"):
         state.update(stage_result.record(run_dir, acc["answer"], acc["structured"], schema))
     # a native structured result is the JSON alone: keep the report written before it in answer.md
@@ -890,8 +891,7 @@ def run_agent(args):
         drain = knob("GDD_RUN_DRAIN_TIMEOUT_SECONDS", 30)
         reader.join(min(drain, 5) if stop else drain)
         with lock:
-            # A finished run has no open tool, even when its end event never arrived.
-            extra = {**live.snapshot(), "current_tool": None, **({"stream_incomplete": True} if reader.is_alive() else {})}
+            extra = {**live.snapshot(), **({"stream_incomplete": True} if reader.is_alive() else {})}
             final = finalize(run_dir, exit_code, dict(acc), note=note, extra=extra, spec=spec)
     print(f"[finalize] {final.get('name')} state={final.get('state')} exit={exit_code}", flush=True)
     return 0
