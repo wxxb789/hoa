@@ -10,9 +10,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..history import agy_log
 from ..history.gdd_artifacts import MACHINE_REVIEW_MARKER
 from ..history.redact import redact_text
 from ..history.usage import (
+    parse_agy_root,
     parse_claude_roots,
     parse_codex_roots,
     parse_omp_root,
@@ -457,6 +459,8 @@ def _native_sessions(
         [(raw, stats)] = parse_claude_roots([(path.parent, path.name, files)])
     elif kind == "codex":
         [(raw, stats)] = parse_codex_roots([(path.parent, path.name, files)])
+    elif kind == "agy":
+        raw, stats = parse_agy_root(path.parent, files)
     else:
         raw, stats = read_gdd_run_states(path.parent, files)
     errors = [*stats["errors"], *row_errors]
@@ -506,6 +510,8 @@ def _native_sessions(
                 )
             if kind == "claude" and len(by_session) == 1:
                 _claude_result_metrics(rows, values)
+            if kind == "agy":
+                values.update(stats["session_facts"])
             if kind in ("omp/pi", "claude") and all(
                 record.snapshot_mode == "delta"
                 and record.has_usage
@@ -596,6 +602,8 @@ def _session_file(evidence: Evidence, path: Path, table: RateTable) -> dict[str,
                     rows.append(({}, locator))
     else:
         rows = _json_rows(path)
+    if agy_log.is_transcript(path):
+        return _native_sessions(evidence, path, "agy", table, rows, errors)
     if (
         path.name == "state.json"
         and len(rows) == 1

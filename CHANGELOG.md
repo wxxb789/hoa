@@ -6,6 +6,25 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Session Event seam, Antigravity first (Goal 0015):** a new decoder
+  (`hoa_cli.history.agy_log`) reads each Antigravity transcript record into **Session Events**
+  (`hoa_cli.history.session_events`), and `history extract`, `history show --format readable`,
+  `mirror analyze`, and `mirror profile --session` all read Antigravity through it. Behaviour
+  changes:
+  - Only `brain/<id>/.system_generated/logs/transcript_full.jsonl` is read. Usage no longer counts
+    `transcript.jsonl`, the chunk copies, or `history.jsonl` (one session used to count four or five
+    times), and mining no longer reads the truncated `transcript.jsonl`.
+  - Usage reads the top-level `input_tokens` / `cache_read_tokens` / `output_tokens` integers on
+    `PLANNER_RESPONSE` (it used to look for a nested `usage` dict and found none), with cache
+    added to input. The usage session id is the conversation id.
+  - Step status follows the upstream enum: `ERROR` is a failure; `CANCELED`, `INTERRUPTED`, and
+    `HALTED` are interruptions. `FAILED`, `ABORTED`, `CANCELLED`, `exit_code`, `error`, and the
+    `EXIT_ERR_RE` text heuristic no longer mark Antigravity errors.
+  - Tool results pair with calls by record order through one shared aggregation (`ToolPairs`).
+  - `mirror profile --session` accepts an Antigravity transcript and reports user turns, tool calls,
+    tool errors, tokens, and tool-retry signals. Skeletons and usage sources gain `tool_calls`,
+    `session_facts`, and `unsupported: antigravity lacks subagent link`.
+
 - **Python 3.14 floor:** `requires-python`, every PEP 723 header, Ruff's `target-version`, and every
   CI job move from 3.13 to 3.14, so Codex's compressed `.jsonl.zst` rollouts can be read with stdlib
   `compression.zstd`. `check_pep723_imports` now fails a PEP 723 header whose `requires-python`

@@ -383,7 +383,7 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                     / cid
                     / ".system_generated"
                     / "logs"
-                    / "transcript.jsonl"
+                    / "transcript_full.jsonl"
                 )
                 tr.parent.mkdir(parents=True)
                 tr.write_text(
@@ -415,7 +415,7 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 / "conv-old-2009"
                 / ".system_generated"
                 / "logs"
-                / "transcript.jsonl"
+                / "transcript_full.jsonl"
             )
             os.utime(old_tr, (1_234_567_890, 1_234_567_890))
 
@@ -439,8 +439,8 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
             self.assertTrue(sk["id"].endswith(":conv-fresh"))
             self.assertNotIn("OLD_2009_CONTENT", sk["text"])
 
-    def test_agy_failed_and_cancelled_statuses_emit_anomaly_pivot_notes(self) -> None:
-        """AGY PLANNER_RESPONSE FAILED and CANCELLED statuses must produce anomaly pivot notes."""
+    def test_agy_error_and_interruption_statuses_emit_anomaly_pivot_notes(self) -> None:
+        """Upstream step status: ERROR is a failure; CANCELED, INTERRUPTED, HALTED interrupt."""
         with tempfile.TemporaryDirectory() as tmp_s:
             tmp = Path(tmp_s)
             tr = tmp / "anomalies.jsonl"
@@ -458,19 +458,23 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                             {
                                 "step_index": 1,
                                 "type": "PLANNER_RESPONSE",
-                                "status": "FAILED",
+                                "status": "ERROR",
                                 "content": "Partial output",
                             },
                             {
                                 "step_index": 2,
                                 "type": "PLANNER_RESPONSE",
-                                "status": "CANCELLED",
+                                "status": "INTERRUPTED",
                             },
                             {
                                 "step_index": 3,
                                 "type": "PLANNER_RESPONSE",
                                 "status": "CANCELED",
-                                "error": "user stop",
+                            },
+                            {
+                                "step_index": 4,
+                                "type": "PLANNER_RESPONSE",
+                                "status": "FAILED",
                             },
                         ],
                     )
@@ -484,12 +488,14 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
             cancelled_step = next(s for s in steps if s["line"] == 3)
             canceled_step = next(s for s in steps if s["line"] == 4)
             self.assertTrue(failed_step["pivot"])
-            self.assertIn("stop=error: failed", failed_step["text"])
+            self.assertIn("stop=error: error", failed_step["text"])
             self.assertTrue(cancelled_step["pivot"])
             self.assertEqual(cancelled_step["kind"], "assistant_stop")
-            self.assertIn("stop=aborted: cancelled", cancelled_step["text"])
+            self.assertIn("stop=aborted: interrupted", cancelled_step["text"])
             self.assertTrue(canceled_step["pivot"])
-            self.assertIn("stop=aborted: canceled: user stop", canceled_step["text"])
+            self.assertIn("stop=aborted: canceled", canceled_step["text"])
+            # FAILED is not an upstream step status.
+            self.assertFalse(any(s["line"] == 5 for s in steps))
 
     def test_agy_show_minimal_schema_without_preview_and_ordinal_bounds(self) -> None:
         """read_agy_evidence / show must work on minimal schemas missing preview and respect start..end."""
@@ -509,7 +515,7 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 db.execute(
                     "INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, status) "
                     "VALUES (?, ?, ?, ?)",
-                    ("conv-min", "Minimal title", "file:///repos/min-app", "FAILED"),
+                    ("conv-min", "Minimal title", "file:///repos/min-app", "ERROR"),
                 )
                 db.commit()
 
@@ -533,14 +539,14 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 span["id"],
             )
             self.assertIn("0\tTITLE\tMinimal title", show_out)
-            self.assertIn("1\tSTATUS\tFAILED", show_out)
+            self.assertIn("1\tSTATUS\tERROR", show_out)
             self.assertEqual(
                 list(agy_mod.read_agy_evidence(db_path, "conv-min", 0, 0)),
                 [(0, "TITLE", "Minimal title")],
             )
             self.assertEqual(
                 list(agy_mod.read_agy_evidence(db_path, "conv-min", 1, 1)),
-                [(1, "STATUS", "FAILED")],
+                [(1, "STATUS", "ERROR")],
             )
             self.assertEqual(
                 list(agy_mod.read_agy_evidence(db_path, "conv-min", 2, 2)),
@@ -576,7 +582,7 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 db.execute(
                     "INSERT INTO conversation_summaries (conversation_id, workspace_uris, status) "
                     "VALUES (?, ?, ?)",
-                    ("conv-status-only", "file:///repos/status-app", "CANCELLED"),
+                    ("conv-status-only", "file:///repos/status-app", "CANCELED"),
                 )
                 db.commit()
 
@@ -601,10 +607,10 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 str(out / "spans.jsonl"),
                 span["id"],
             )
-            self.assertIn("0\tSTATUS\tCANCELLED", show_out)
+            self.assertIn("0\tSTATUS\tCANCELED", show_out)
             self.assertEqual(
                 list(agy_mod.read_agy_evidence(db_path, "conv-status-only", 0, 0)),
-                [(0, "STATUS", "CANCELLED")],
+                [(0, "STATUS", "CANCELED")],
             )
 
     def test_agy_explicit_since_immutable_fallback_lowers_watermark_for_cursor_recovery(

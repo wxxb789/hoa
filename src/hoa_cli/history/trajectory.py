@@ -10,7 +10,8 @@ from itertools import groupby, islice
 from pathlib import Path
 
 from ..io import iter_jsonl, write_json, write_jsonl
-from .agy import _ABNORMAL_AGY_STATUSES, extract_agy_root, read_agy_evidence
+from . import agy_log
+from .agy import extract_agy_root, read_agy_evidence
 from .claude import extract_claude_memories, extract_claude_root
 from .codex import extract_codex_memories, extract_codex_root, read_codex_evidence
 from .cursor import CursorState, load_cursor
@@ -21,7 +22,6 @@ from .omp import (
     finalize_omp_eval_telemetry,
 )
 from .redact import (
-    EXIT_ERR_RE,
     RegexPatterns,
     _summarize_tool,
     _text_blocks,
@@ -229,6 +229,8 @@ def build_skeleton_and_spans(
         "user_turns": meta["user_turns"],
         "tool_errors": meta["tool_errors"],
         "hook_errors": meta["hook_errors"],
+        **({"tool_calls": meta["tool_calls"]} if "tool_calls" in meta else {}),
+        **({"unsupported": meta["unsupported"]} if meta.get("unsupported") else {}),
         **session_meta,
     }
     if brief_excerpt:
@@ -660,75 +662,33 @@ def _format_readable_record(
             if text:
                 lines.append(f"L{line}\t[SYS:{obj.get('subtype')}] {text}")
     else:
-        agy_type = str(rtype or "").upper()
-        agy_status = str(obj.get("status") or "").upper()
-        if agy_type == "USER_INPUT":
-            text = strip_omp_reminders(str(obj.get("content") or "")).strip()
-            if text and not any(text.startswith(prefix) for prefix in skip_prefixes):
-                lines.append(f"L{line}\t[USER] {text}")
-        elif agy_type == "PLANNER_RESPONSE":
-            text = str(
-                obj.get("content") or obj.get("response") or obj.get("text") or ""
-            ).strip()
-            if text:
-                lines.append(f"L{line}\t[ASSISTANT] {text}")
-            tool_calls = obj.get("tool_calls") or []
-            if isinstance(tool_calls, list):
-                for call in tool_calls:
-                    if isinstance(call, dict):
-                        cname = str(call.get("name") or "tool")
-                        cargs = call.get("args") or call.get("arguments") or {}
-                        lines.append(
-                            f"L{line}\t[TOOL_CALL] {_summarize_tool(cname, cargs)}"
-                        )
-            err_msg = str(obj.get("error") or obj.get("error_message") or "").strip()
-            if err_msg or agy_status in _ABNORMAL_AGY_STATUSES:
-                mapped = (
-                    "aborted"
-                    if agy_status in ("ABORTED", "CANCELLED", "CANCELED")
-                    else "error"
-                )
-                if agy_status in ("FAILED", "CANCELLED", "CANCELED"):
-                    detail_text = (
-                        f"{agy_status.lower()}: {err_msg}"
-                        if err_msg
-                        else agy_status.lower()
+        for event in agy_log.decode(obj, f"L{line}", line):
+            if event.kind == "user":
+                text = strip_omp_reminders(event.text).strip()
+                if text and not any(text.startswith(p) for p in skip_prefixes):
+                    lines.append(f"L{line}\t[USER] {text}")
+            elif event.kind == "assistant":
+                if event.text:
+                    lines.append(f"L{line}\t[ASSISTANT] {event.text}")
+                if event.failed or event.interrupted:
+                    mapped = "error" if event.failed else "aborted"
+                    lines.append(
+                        f"L{line}\t[ASST_STOP stop={mapped}] ({event.status.lower()})"
                     )
-                else:
-                    detail_text = err_msg
-                detail = f" ({detail_text})" if detail_text else ""
-                lines.append(f"L{line}\t[ASST_STOP stop={mapped}]{detail}")
-        elif agy_type == "GENERIC":
-            exit_code = obj.get("exit_code")
-            content = str(obj.get("content") or "").strip()
-            tname = str(obj.get("tool_name") or obj.get("name") or "").strip()
-            is_err = (
-                exit_code not in (0, None)
-                or agy_status in _ABNORMAL_AGY_STATUSES
-                or bool(EXIT_ERR_RE.search(content))
-            )
-            if is_err:
-                label = f"[TOOL_ERR {tname}]" if tname else "[TOOL_ERR]"
-                parts = []
-                if exit_code not in (0, None):
-                    parts.append(f"exit={exit_code}")
-                elif agy_status in _ABNORMAL_AGY_STATUSES:
-                    parts.append(f"status={agy_status.lower()}")
-                if content:
-                    parts.append(content)
-                if parts:
-                    lines.append(f"L{line}\t{label} {' '.join(parts)}")
-            elif content:
-                label = f"[TOOL {tname}]" if tname else "[TOOL]"
-                lines.append(f"L{line}\t{label} {content}")
-        elif agy_type in ("SYSTEM_MESSAGE", "ERROR"):
-            text = str(
-                obj.get("content") or obj.get("error") or obj.get("error_message") or ""
-            ).strip()
-            if agy_type == "ERROR" or agy_status in _ABNORMAL_AGY_STATUSES:
-                detail = text or agy_status.lower()
-                if detail:
-                    lines.append(f"L{line}\t[SYS:{agy_type.lower()}] {detail}")
+            elif event.kind == "tool_call":
+                lines.append(
+                    f"L{line}\t[TOOL_CALL] {_summarize_tool(event.name, event.args)}"
+                )
+            elif event.kind == "tool_result":
+                content = event.text.strip()
+                if event.failed or event.interrupted:
+                    status = f"status={event.status.lower()}"
+                    lines.append(f"L{line}\t[TOOL_ERR] {status} {content}".rstrip())
+                elif content:
+                    lines.append(f"L{line}\t[TOOL] {content}")
+            elif event.kind == "error":
+                detail = event.text or event.status.lower()
+                lines.append(f"L{line}\t[SYS:{event.status.lower()}] {detail}")
     return lines
 
 

@@ -335,7 +335,7 @@ class HistoryRound3RegressionTests(unittest.TestCase):
                         "Fallback preview text",
                         "2026-12-10T10:00:00Z",
                         "file:///repos/strip-app",
-                        "FAILED",
+                        "ERROR",
                         "proj-strip",
                         "",
                         0,
@@ -346,7 +346,7 @@ class HistoryRound3RegressionTests(unittest.TestCase):
                         "Preview with agent",
                         "2026-12-10T10:01:00Z",
                         "file:///repos/strip-app",
-                        "FAILED",
+                        "ERROR",
                         "proj-strip",
                         "",
                         0,
@@ -403,7 +403,7 @@ class HistoryRound3RegressionTests(unittest.TestCase):
             # conv-strip-only-user: FTS had 1 raw row (ordinal 0), so STATUS is at ordinal 1 in both span and show.
             sp_only = spans["conv-strip-only-user"]
             self.assertEqual((sp_only["l_start"], sp_only["l_end"]), (1, 1))
-            self.assertIn("[L1 ASST_STOP stop=failed]", sp_only["text"])
+            self.assertIn("[L1 ASST_STOP stop=error]", sp_only["text"])
             show_only, _ = self._run(
                 "history",
                 "show",
@@ -411,14 +411,14 @@ class HistoryRound3RegressionTests(unittest.TestCase):
                 str(out / "spans.jsonl"),
                 sp_only["id"],
             )
-            self.assertIn("1\tSTATUS\tFAILED", show_only)
+            self.assertIn("1\tSTATUS\tERROR", show_only)
 
             # conv-strip-user-with-agent: FTS had 2 raw rows (USER_BODY at 0, AGENT_BODY at 0),
             # so STATUS is at ordinal 2 in both span and show.
             sp_agent = spans["conv-strip-user-with-agent"]
             self.assertEqual((sp_agent["l_start"], sp_agent["l_end"]), (0, 2))
             self.assertIn("[L0 ASST] Surviving agent reply", sp_agent["text"])
-            self.assertIn("[L2 ASST_STOP stop=failed]", sp_agent["text"])
+            self.assertIn("[L2 ASST_STOP stop=error]", sp_agent["text"])
             show_agent, _ = self._run(
                 "history",
                 "show",
@@ -427,7 +427,7 @@ class HistoryRound3RegressionTests(unittest.TestCase):
                 sp_agent["id"],
             )
             self.assertIn("0\tAGENT_BODY\tSurviving agent reply", show_agent)
-            self.assertIn("2\tSTATUS\tFAILED", show_agent)
+            self.assertIn("2\tSTATUS\tERROR", show_agent)
 
 
 if __name__ == "__main__":

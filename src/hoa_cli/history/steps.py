@@ -275,12 +275,13 @@ def tool_result_step(
     extra_high_signal: RegexPatterns = (),
     *,
     read_only: bool | None = None,
+    text_errors: bool = True,
 ) -> dict:
     text = _text_blocks(content).strip()
     special = matches_high_signal(summary, extra_high_signal)
     is_ro = is_read_only_tool(summary) if read_only is None else read_only
     summary = redact_text(summary, extra_redact)
-    if error or EXIT_ERR_RE.search(text):
+    if error or (text_errors and EXIT_ERR_RE.search(text)):
         text = redact_text(text, extra_redact)
         snippet = text[:340] + (" ... " + text[-220:] if len(text) > 600 else "")
         return {

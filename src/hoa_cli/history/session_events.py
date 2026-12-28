@@ -1,0 +1,69 @@
+"""Session Events: normalized facts read from one record of a Session Log Format.
+
+A decoder turns each record into events with a ``file:line`` locator. Consumers (mining,
+usage, Mirror profile) aggregate the events themselves; the only shared aggregations are
+tool call/result pairing and the per-session fact counts below.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Literal
+
+EventKind = Literal["user", "assistant", "tool_call", "tool_result", "error", "usage"]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionEvent:
+    kind: EventKind
+    locator: str
+    line: int
+    text: str = ""
+    name: str = ""
+    args: object = None
+    call_id: str = ""
+    failed: bool = False
+    interrupted: bool = False
+    status: str = ""
+    provider: str = ""
+    model: str = ""
+    tokens: dict | None = None
+
+
+class ToolPairs:
+    """Pair each tool result with its call: by ``call_id``, or by record order when the
+    format has no call id. Feed every event; a result returns ``(call or None, result)``."""
+
+    def __init__(self, by: Literal["order", "id"]) -> None:
+        self.by = by
+        self._queue: deque[SessionEvent] = deque()
+        self._ids: dict[str, SessionEvent] = {}
+
+    def add(
+        self, event: SessionEvent
+    ) -> tuple[SessionEvent | None, SessionEvent] | None:
+        if event.kind == "tool_call":
+            if self.by == "id":
+                self._ids[event.call_id] = event
+            else:
+                self._queue.append(event)
+        elif event.kind == "tool_result":
+            if self.by == "id":
+                return self._ids.pop(event.call_id, None), event
+            return (self._queue.popleft() if self._queue else None), event
+        return None
+
+
+def session_facts(events: Iterable[SessionEvent]) -> dict[str, int]:
+    """User turns, tool calls, and tool errors: the facts every consumer must agree on."""
+    facts = {"user_turns": 0, "tool_calls": 0, "tool_errors": 0}
+    for event in events:
+        if event.kind == "user" and event.text.strip():
+            facts["user_turns"] += 1
+        elif event.kind == "tool_call":
+            facts["tool_calls"] += 1
+        elif event.kind == "tool_result" and event.failed:
+            facts["tool_errors"] += 1
+    return facts
