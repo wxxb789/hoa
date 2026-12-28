@@ -70,7 +70,9 @@ def load(run: Path) -> tuple[dict, dict, list]:
         for i, row in enumerate(entries(path, "findings", FINDING, errors)):
             ident = row.get("id")
             if not isinstance(ident, str) or not ident:
-                continue  # `entries` already reported the missing id
+                if ident not in (None, "", []):  # `entries` reported those as missing
+                    errors.append(f"{path.name}:[{i}].id: {ident!r} is not a string")
+                continue
             if ident in findings:
                 errors.append(f"{path.name}:[{i}].id: duplicate {ident!r}")
             findings[ident] = {**row, "dim": path.stem[5:], "where": f"{path.name}:[{i}].id"}
