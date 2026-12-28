@@ -11,7 +11,7 @@ from pathlib import Path
 from run_necessity_eval import EVALS, PI_ENV_MODEL, PI_ENV_PROVIDER, pi_provider, pi_target, run_process, wsl_pi
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wsl-distro", default=wsl_pi.DISTRO)
     parser.add_argument("--pi-version", default="1.6.0")

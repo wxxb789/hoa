@@ -66,6 +66,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -200,7 +201,7 @@ def route_questions(names: list[str]) -> list[dict]:
     }]
 
 
-def parse_answer(payload) -> str:
+def parse_answer(payload: object) -> str:
     """Pull the artifact name out of one chat-completions reply."""
     if not isinstance(payload, dict):
         raise ValueError("response is not a JSON object")
@@ -251,7 +252,7 @@ def judge_one(base_url: str, model: str, effort: str, api_key: str | None,
     return parse_answer(payload)
 
 
-def resolve_settings(args, env=None):
+def resolve_settings(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> config.Endpoint:
     """Resolve the endpoint through the shared HOA_EVALS_*/HOA_DECISION_* chain."""
     environ = os.environ if env is None else env
     return config.resolve_endpoint(
@@ -262,7 +263,7 @@ def resolve_settings(args, env=None):
     )
 
 
-def unconfigured_message(env=None) -> str:
+def unconfigured_message(env: Mapping[str, str] | None = None) -> str:
     environ = os.environ if env is None else env
     path = config.config_path(SKILL, env=environ)
     rows = [
@@ -285,7 +286,8 @@ def unconfigured_message(env=None) -> str:
     ]
     return "\n".join(lines)
 
-def baseline_record(cases, model, effort, base_url, results, *, api: str = DEFAULT_API) -> dict:
+def baseline_record(cases: Sequence[object], model: str, effort: str, base_url: str,
+                    results: Sequence[dict], *, api: str = DEFAULT_API) -> dict:
     return {
         "case_count": len(cases),
         "model": RECORDED_MODEL_LABEL,
@@ -301,7 +303,7 @@ def baseline_record(cases, model, effort, base_url, results, *, api: str = DEFAU
         ],
     }
 
-def record_baseline(record: dict, *, path=None, force: bool = False) -> Path:
+def record_baseline(record: dict, *, path: str | Path | None = None, force: bool = False) -> Path:
     """Write the record atomically; never replace an earlier one without force."""
     target = Path(BASELINE_PATH if path is None else path)
     if target.exists() and not force:
@@ -329,7 +331,7 @@ def load_cases() -> list[dict]:
     return cases
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,

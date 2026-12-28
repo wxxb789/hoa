@@ -156,11 +156,11 @@ def filter_cases_for_catalog(
     return eligible, skipped
 
 
-def _is_int(value) -> bool:
+def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def load_baseline(path=None) -> dict | None:
+def load_baseline(path: str | Path | None = None) -> dict | None:
     """The recorded baseline, or None when no record exists yet."""
     target = BASELINE if path is None else Path(path)
     if not target.exists():

@@ -6,6 +6,12 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Typed eval runners (annotation debt):** six `evals/` scripts are fully annotated and leave both
+  debt lists (`ruff.toml` waivers 174 -> 168 files, `ty` baseline 718 -> 713). The sibling loader
+  raises `ImportError` naming the file when Python cannot build a spec for it, where it used to fail
+  with an `AttributeError` on `None`. The eval task fixtures under `evals/tasks/fixtures/` stay on
+  the debt list: they are material an agent under test reads, so editing them changes the task.
+
 - **Claude Code decoder and Subagent Sessions (Goal 0016):** `hoa_cli.history.claude_log` reads
   Claude Code session records into **Session Events**; `history extract`, `mirror analyze`, and
   `mirror profile --session` read Claude through it. Behaviour changes:

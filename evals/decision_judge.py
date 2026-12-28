@@ -29,7 +29,7 @@ def load_rubrics(path: Path | str | None = None) -> dict[str, dict]:
     return load_presets(Path(path) if path is not None else None)
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--preset", required=True, help="preset name from the bundled rubrics")
     state = parser.add_mutually_exclusive_group(required=True)
