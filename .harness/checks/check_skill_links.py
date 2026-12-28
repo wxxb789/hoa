@@ -237,7 +237,7 @@ def run(ctx: CheckContext) -> CheckResult:
     return CheckResult("PASS", "declared sibling dependencies OK; script commands OK")
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT,
                         help="repository root (defaults to parent of .harness/)")

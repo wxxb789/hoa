@@ -6,6 +6,13 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Typed harness modules (annotation debt):** eleven `.harness` modules (and the three vendored
+  copies of `worktree-scope.py` / `findings.py`) are fully annotated and leave both debt lists.
+  The type checker found a real crash in the findings validator (`findings.py check`): a finding
+  without an `id` was reported as missing, then crashed `load` with `KeyError: 'id'` (two such rows)
+  or stored under the key `None`. It now reports the missing id and skips the row. Revisions:
+  `accept-handoff` 4 -> 5, `gdd` 80 -> 81, `hoa-retro` 3 -> 4.
+
 - **Typed `hoa_cli` modules (annotation debt):** ten `src/hoa_cli` modules are fully annotated and
   leave both debt lists (`ruff.toml` waivers 198 -> 188, `ty` baseline 758 -> 745). Shapes that
   hid behind untyped values now have names: the adoption triple in `personal.evolve_commands`,

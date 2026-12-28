@@ -16,7 +16,7 @@ if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
 from lib import worktree  # noqa: E402
-from lib.proc import failure_lines, resolve_executable, run_cmd  # noqa: E402
+from lib.proc import CmdOutcome, failure_lines, resolve_executable, run_cmd  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 CONFIG_NAME = ".gitleaks.toml"
@@ -41,7 +41,9 @@ def _leak_lines(report_path: Path) -> tuple[str, ...] | None:
     return tuple(lines)
 
 
-def _redacted_diagnostic_lines(outcome, leaks: tuple[str, ...]) -> tuple[str, ...]:
+def _redacted_diagnostic_lines(
+    outcome: CmdOutcome, leaks: tuple[str, ...]
+) -> tuple[str, ...]:
     """Combine structured `file:line: rule` findings with gitleaks redacted verbose lines."""
     verbose = failure_lines(outcome)
     if not verbose:

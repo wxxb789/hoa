@@ -68,14 +68,21 @@ def load(run: Path) -> tuple[dict, dict, list]:
     verdicts: dict[str, list] = {}
     for path in sorted(run.glob("find-*.json")):
         for i, row in enumerate(entries(path, "findings", FINDING, errors)):
-            if row.get("id") in findings:
-                errors.append(f"{path.name}:[{i}].id: duplicate {row['id']!r}")
-            findings[row.get("id")] = {**row, "dim": path.stem[5:], "where": f"{path.name}:[{i}].id"}
+            ident = row.get("id")
+            if not isinstance(ident, str) or not ident:
+                if ident not in (None, "", []):  # `entries` reported those as missing
+                    errors.append(f"{path.name}:[{i}].id: {ident!r} is not a string")
+                continue
+            if ident in findings:
+                errors.append(f"{path.name}:[{i}].id: duplicate {ident!r}")
+            findings[ident] = {**row, "dim": path.stem[5:], "where": f"{path.name}:[{i}].id"}
     for path in sorted(run.glob("verify-*.json")):
         for i, row in enumerate(entries(path, "verdicts", VERDICT, errors)):
-            if row.get("id") not in findings:
-                errors.append(f"{path.name}:[{i}].id: no finding {row.get('id')!r}")
-            verdicts.setdefault(row.get("id"), []).append(row)
+            ident = row.get("id")
+            if not isinstance(ident, str) or ident not in findings:
+                errors.append(f"{path.name}:[{i}].id: no finding {ident!r}")
+                continue
+            verdicts.setdefault(ident, []).append(row)
     errors += [f"{f['where']}: no verdict for {i!r}" for i, f in findings.items() if i not in verdicts]
     return findings, verdicts, errors
 
@@ -159,7 +166,7 @@ def decide(run: Path, finding_id: str, decision: str, reason: str) -> int:
     return 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check").add_argument("run", type=Path)
