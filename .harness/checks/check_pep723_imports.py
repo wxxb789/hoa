@@ -17,10 +17,10 @@ import codecs
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tokenize
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
@@ -51,27 +51,53 @@ DIST_TO_MODULES: dict[str, set[str]] = {
 }
 
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
-FLOOR = re.compile(r'>=\s*(\d+)\.(\d+)')
-HEADER_FLOOR = re.compile(r'^# requires-python\s*=\s*"([^"]*)"', re.MULTILINE)
 
 
-def _project_floor(root: Path) -> tuple[int, int] | None:
-    """The `requires-python` lower bound in the repo's pyproject.toml, if any."""
+def _floor(spec: str, where: str) -> tuple[int, ...] | None:
+    """The lowest version a PEP 440 specifier set admits, from its `>=` / `==` / `~=` clauses."""
+    floors = []
+    for clause in spec.split(","):
+        clause = clause.strip()
+        for operator in (">=", "~=", "=="):
+            if clause.startswith(operator):
+                version = clause[len(operator) :].strip().removesuffix(".*")
+                try:
+                    floors.append(tuple(int(part) for part in version.split(".")))
+                except ValueError:
+                    raise ValueError(f"{where}: unparsable requires-python {spec!r}")
+                break
+    return max(floors) if floors else None
+
+
+def _project_floor(root: Path) -> tuple[int, ...] | None:
+    """The `requires-python` floor in the repo's pyproject.toml, if it declares one."""
     try:
-        text = (root / "pyproject.toml").read_text(encoding="utf-8")
+        with (root / "pyproject.toml").open("rb") as handle:
+            project = tomllib.load(handle).get("project", {})
     except FileNotFoundError:
         return None
-    spec = re.search(r'^requires-python\s*=\s*"([^"]*)"', text, re.MULTILINE)
-    match = FLOOR.search(spec.group(1)) if spec else None
-    return (int(match[1]), int(match[2])) if match else None
+    spec = project.get("requires-python")
+    return _floor(spec, "pyproject.toml") if isinstance(spec, str) else None
 
 
-def _floor_error(text: str, start: int, floor: tuple[int, int]) -> str | None:
-    header = HEADER_FLOOR.search(text.encode("utf-8")[start:].decode("utf-8"))
-    match = FLOOR.search(header.group(1)) if header else None
-    if match is None or (int(match[1]), int(match[2])) < floor:
-        found = header.group(1) if header else "no requires-python"
-        return f"PEP 723 requires-python {found!r} is below the project floor >={floor[0]}.{floor[1]}"
+def _header_metadata(text: str, start: int) -> dict:
+    """TOML inside the PEP 723 block that begins at byte offset ``start``."""
+    lines = text.encode("utf-8")[start:].decode("utf-8").splitlines()
+    body = []
+    for line in lines[1:]:
+        if line.rstrip() == "# ///":
+            break
+        body.append(line[2:] if line.startswith("# ") else line[1:])
+    return tomllib.loads("\n".join(body))
+
+
+def _floor_error(text: str, start: int, floor: tuple[int, ...]) -> str | None:
+    spec = _header_metadata(text, start).get("requires-python")
+    found = _floor(spec, "PEP 723 header") if isinstance(spec, str) else None
+    if found is None or found < floor:
+        shown = repr(spec) if isinstance(spec, str) else "no requires-python"
+        wanted = ".".join(map(str, floor))
+        return f"PEP 723 requires-python {shown} is below the project floor >={wanted}"
     return None
 
 
@@ -330,7 +356,9 @@ def run(ctx: CheckContext) -> CheckResult:
 
     floor = _project_floor(ctx.root)
     checked = len(errors)
-    for (rel, tree), (start, text), names in zip(parsed, requests, results, strict=True):
+    for (rel, tree), (start, text), names in zip(
+        parsed, requests, results, strict=True
+    ):
         path = ctx.root.joinpath(*rel.parts)
         try:
             if names is None:
@@ -347,7 +375,7 @@ def run(ctx: CheckContext) -> CheckResult:
             needed = _third_party_imports(
                 path, tree, root=ctx.root, eval_script=rel.parts[0] == "evals"
             )
-        except (OSError, ValueError, SyntaxError) as error:
+        except (OSError, ValueError, SyntaxError, tomllib.TOMLDecodeError) as error:
             checked += 1
             errors.append(f"{rel}: {error}")
             continue
