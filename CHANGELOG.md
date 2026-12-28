@@ -6,6 +6,12 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **`hoa personal` tests split by behavior (tests):** the 3,879-line `tests/hoa_cli/test_personal.py`
+  becomes five files under 1000 lines each (catalog/init/update, proposals, third-party graph,
+  filesystem safety, recovery) sharing `tests/hoa_cli/personal_support.py`. Nineteen tests whose
+  covered arcs and mutant kills are all held by other tests are deleted; every remaining test is
+  fully annotated. No arc that only these tests covered is lost.
+
 - **Harness CLI tests table-driven (tests):** `tests/hoa_cli/test_harness_cmd.py` (1,201 lines) becomes
   `test_harness_cmd.py` for `loc-scan` (575) and `test_scan_lockfiles.py` (485), with one fixture
   builder and case tables instead of near-identical functions. Same covered lines and arcs in
