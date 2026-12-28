@@ -94,11 +94,12 @@ def lint_prompt_paths(prompt_bytes):
         if not os.path.exists(candidate):
             missing.append(candidate)
     return sorted(missing)
-_RENAMED = ("EVENTS_MAX_BYTES", "START_GRACE_SECONDS", "STOP_WAIT_SECONDS", "DRAIN_TIMEOUT_SECONDS")
+_RENAMED = ("START_GRACE_SECONDS", "STOP_WAIT_SECONDS", "DRAIN_TIMEOUT_SECONDS")
 RETIRED = {
     "OMP_RUN_ROOT": "GDD_RUN_ROOT", "DSH_RUN_ROOT": "GDD_RUN_ROOT",
     "OMP_LEDGER": "nothing (no runner ledger; `list` shows every run)",
     "OMP_RUN_BACKEND": "GDD_RUN_DETACH", "DSH_RUN_SETTLE_WAIT_SECONDS": "nothing",
+    **{f"{p}_RUN_EVENTS_MAX_BYTES": "nothing (run directories keep no stdout copy)" for p in ("OMP", "DSH", "GDD")},
     **{f"{p}_RUN_{k}": f"GDD_RUN_{k}" for p in ("OMP", "DSH") for k in _RENAMED},
 }
 
@@ -479,7 +480,7 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
     if failure or (verdict != "done" and acc["error"]):
         state["error"] = ": ".join(filter(None, (failure, acc["error"])))
         state["errors"] = [state["error"]]  # the observer reads `errors`
-    if recorded:
+    if recorded and state.get("last_event_at"):  # the Host ran: the counters are the last tick's, not the whole run's
         state.update(turns_partial=True, tool_calls_partial=True, cost_partial=True)
     if recovered:
         state["stale_recovered"] = True

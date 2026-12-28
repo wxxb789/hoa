@@ -257,7 +257,7 @@ def test_stale_status_recovers_codex_after_route_uninstall(tmp_path, snapshot):
                 artifact = finished_dir / name
                 if artifact.exists():
                     shutil.copyfile(artifact, run / name)
-        recorded = {"session_id": "recorded", "turns": 7, "tool_calls": 3,
+        recorded = {"session_id": "recorded", "turns": 7, "tool_calls": 3, "last_event_at": "2000-01-01T00:00:01+00:00",
                     "usage": {"input_tokens": 44}, "answer_chars": len("Recorded answer")}
         state = {"name": "stale", "agent": "codex", "started": "2000-01-01T00:00:00+00:00",
                  "state": "running", "pid": None, "agent_pid": None, **recorded}

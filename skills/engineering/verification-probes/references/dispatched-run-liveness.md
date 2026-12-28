@@ -4,17 +4,19 @@ Use when a delegated run (agent CLI, batch harness, sub-agent fan-out) has produ
 minutes and "is it still working?" must be answered with evidence rather than a guess. Probe in this
 order; each step is independent evidence, and step 1 alone usually decides it.
 
-## 1. Event file: mtime and totals, never size alone
+## 1. Last event time, or event-file mtime and totals
+
+Where the harness records the time of the last event (a GDD run's `state.json` has `last_event_at`),
+sample it twice, 30-60 s apart; a value that advances means the run is producing events. Where it keeps
+an event file instead, sample that file's mtime:
 
 ```bash
-stat -c '%n %s %y' <run>/events.ndjson    # sample twice, 30-60 s apart
-cat <run>/events.stats.json               # total_bytes / retained_bytes / dropped_bytes / max_bytes
+stat -c '%n %s %y' <run>/<events file>    # sample twice, 30-60 s apart
 ```
 
 - Advancing mtime = the run is producing events.
-- **Shrinking bytes is a ring buffer, not a hang.** Harnesses cap the retained stream (8 MB is a common
-  default, with an env knob such as `<TOOL>_RUN_EVENTS_MAX_BYTES`); the total keeps climbing while the
-  oldest events are dropped. Judge progress from the totals file, not from `ls -l`.
+- **Shrinking bytes is a ring buffer, not a hang.** Harnesses that cap the retained stream keep a
+  climbing total while the oldest events are dropped. Judge progress from the total, not from `ls -l`.
 - A fan-out run (5 parallel read-only reviewers) legitimately emits tens of MB in minutes — a >100 MB
   stream in ~11 minutes was healthy.
 

@@ -693,7 +693,7 @@ sys.exit(agent_run.main())
     def test_t11b_recovery_keeps_the_last_tick_counters_and_writes_an_empty_answer(self):
         state = {"name": "dead", "agent": "omp", "state": "running", "exit": None, "pid": os.getpid(),
                  "pid_identity": different_identity(agent_run.identity(os.getpid())), "agent_pid": None,
-                 "turns": 3, "tool_calls": 5, "cost_usd": 0.25, "session_id": "s-1",
+                 "turns": 3, "tool_calls": 5, "cost_usd": 0.25, "session_id": "s-1", "last_event_at": "t",
                  "current_tool": {"name": "bash", "detail": "x", "since": "t"}}
         run_dir = self.craft("dead", state)
         self.assertIn("stale_recovered: true", self.cli("status", "dead").stdout)
@@ -704,6 +704,11 @@ sys.exit(agent_run.main())
         self.assertTrue(final["turns_partial"] and final["tool_calls_partial"] and final["cost_partial"])
         self.assertIsNone(final["current_tool"])
         self.assertEqual(read(os.path.join(run_dir, "answer.md")), "")
+        never = {**state, "name": "never", "turns": 0, "tool_calls": 0, "cost_usd": None}
+        never.pop("last_event_at")
+        self.craft("never", never)
+        self.cli("status", "never")
+        self.assertNotIn("turns_partial", self.state("never"))  # no event ever arrived: zero is exact
 
     @contextmanager
     def stdout_holder(self, name, *, flags=(), **env):

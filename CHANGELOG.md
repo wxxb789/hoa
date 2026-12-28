@@ -11,11 +11,13 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
   copy and its rotation, `GDD_RUN_EVENTS_MAX_BYTES`, the `events_bytes`, `events_bytes_total`,
   `events_truncated`, and `events_dropped_bytes` state fields, and the crash refold. A reader that
   settles a run whose runner died now keeps the counters, `session_id`, and telemetry from the
-  last progress tick, marks the counters partial, and writes an empty `answer.md` (it used to
+  last progress tick, marks the counters partial once any event had arrived, and writes an empty `answer.md` (it used to
   rebuild the answer from the saved stream; the Host's session still holds it). Recovery no
   longer needs the route, so an uninstalled route cannot block it. The Orca and Paseo adapters
   stop writing status-change lines; their `tail` prints the run's state from `state.json`.
-  Existing run directories keep their files. `gdd` revision 79 -> 80.
+  Setting `GDD_RUN_EVENTS_MAX_BYTES` now prints a retired warning. Stall detection in the docs polls
+  `state.json`'s `last_event_at`. Existing run directories keep their files. `gdd` revision 79 -> 80,
+  `verification-probes` 5 -> 6.
 
 - **The Paseo `gdd-observer` reads the live view from `state.json` (Goal 0023):** run counters,
   the open tool, the last event time, the observed model, and the activity list now come from
