@@ -27,6 +27,7 @@ spec.loader.exec_module(sc)
 _wp_spec = importlib.util.spec_from_file_location(
     "workspace_paths", HARNESS_DIR / "shared" / "workspace_paths.py")
 workspace_paths = importlib.util.module_from_spec(_wp_spec)
+sys.modules["workspace_paths"] = workspace_paths  # dataclass field resolution needs it registered
 _wp_spec.loader.exec_module(workspace_paths)  # imports skill_config, registered above
 
 
