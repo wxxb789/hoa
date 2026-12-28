@@ -58,7 +58,9 @@ See [LOC scanner declarations](shared/loc-scan-inputs.md) for carried inputs, hi
 - `PASS` — invariant holds
 - `FAIL` — invariant violated (any non-`PASS` on a required check rewrites to `FAIL`)
 - `SKIP` — optional check could not run; emits `GATE: PASS (partial: <ids>)`
-- `secrets` (`gitleaks`) is optional locally (`SKIP` if absent) and required under `CI=true`; missing `.gitleaks.toml` fails closed (exit `2`).
+- `secrets` (`gitleaks`) is optional locally (`SKIP` if absent) and required under `CI=true` or `--ci`; missing `.gitleaks.toml` fails closed (exit `2`).
+- Each `CheckSpec` declares when it is required with `required_when(ctx)` (default: always). `CheckContext` reads `CI` and
+  `GITHUB_EVENT_NAME` once; `--list` and the verdict both use the same predicate.
 - Exit codes: `0` pass, `1` check failure (or zero executed checks), `2` usage or harness setup error
 
 ## CI Wiring & Platform Limits

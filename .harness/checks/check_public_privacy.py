@@ -396,7 +396,7 @@ def scan_introduced_blobs(
 
 
 def run(ctx: CheckContext) -> CheckResult:
-    event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip()
+    event_name = ctx.event
     pr_base = os.environ.get("PR_BASE_SHA", "").strip()
     pr_head = os.environ.get("PR_HEAD_SHA", "").strip() or "HEAD"
     push_before = os.environ.get("PUSH_BEFORE", "").strip()

@@ -42,13 +42,19 @@ class CheckResult:
 class CheckContext:
     """Per-run shared state and lazy caches passed to every in-process check."""
 
-    def __init__(self, root: Path, *, ci: bool | None = None) -> None:
+    def __init__(
+        self, root: Path, *, ci: bool | None = None, event: str | None = None
+    ) -> None:
         self.root = Path(os.path.realpath(root))
         self.skills_root = self.root / "skills"
         if ci is None:
             self.ci = os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
         else:
             self.ci = ci
+        # The GitHub Actions event (`pull_request`, `push`, ...); empty outside Actions.
+        self.event = (
+            os.environ.get("GITHUB_EVENT_NAME", "") if event is None else event
+        ).strip()
         self._tracked_files: tuple[str, ...] | None = None
         self._working_tree_files: tuple[str, ...] | None = None
         self._skill_dirs: tuple[Path, ...] | None = None
@@ -96,13 +102,27 @@ class CheckContext:
         return entry
 
 
+def always(_ctx: CheckContext) -> bool:
+    return True
+
+
+def in_ci(ctx: CheckContext) -> bool:
+    return ctx.ci
+
+
+def on_pull_request(ctx: CheckContext) -> bool:
+    return ctx.event == "pull_request"
+
+
 @dataclass(frozen=True)
 class CheckSpec:
+    """One gate check. `required_when` says when a non-PASS result fails the gate."""
+
     id: str
     title: str
     group: str
     run: Callable[[CheckContext], CheckResult]
-    required: bool = True
+    required_when: Callable[[CheckContext], bool] = always
 
 
 @dataclass(frozen=True)

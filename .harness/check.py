@@ -53,6 +53,8 @@ from lib.result import (  # noqa: E402
     CheckSpec,
     ExecutedCheck,
     Status,
+    in_ci,
+    on_pull_request,
     outcome_to_result as _outcome_to_result,
 )
 
@@ -207,7 +209,7 @@ def _py_script_check(
 
 
 def _check_skill_revisions(ctx: CheckContext) -> CheckResult:
-    if os.environ.get("GITHUB_EVENT_NAME", "").strip() != "pull_request":
+    if not on_pull_request(ctx):
         return CheckResult("SKIP", "not a pull_request event")
     return _run_py_script(
         ctx.root,
@@ -434,7 +436,7 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
         "Secret scan (gitleaks)",
         "core",
         check_secrets.run,
-        required=False,
+        required_when=in_ci,
     ),
     CheckSpec("frontmatter", "Skill frontmatter", "core", check_frontmatter.run),
     CheckSpec("contract-graph", "Contract graph", "core", check_contract_graph.run),
@@ -468,7 +470,7 @@ DEFAULT_CHECKS: tuple[CheckSpec, ...] = (
         "PR bumps changed skills revision",
         "core",
         _check_skill_revisions,
-        required=False,
+        required_when=on_pull_request,
     ),
     CheckSpec("ruff-lint", "Ruff lint passes", "core", _check_ruff_lint),
     CheckSpec("ruff-format", "Ruff formatting matches", "core", _check_ruff_format),
@@ -611,20 +613,6 @@ def _usage() -> str:
     return "usage: check.py [--group <name>] [--list] [--json] [--ci]"
 
 
-def _ci_from_env() -> bool:
-    return os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
-
-
-def _is_required(spec: CheckSpec, *, ci: bool | None = None) -> bool:
-    if spec.required:
-        return True
-    if spec.id == "skill-revisions":
-        return os.environ.get("GITHUB_EVENT_NAME", "").strip() == "pull_request"
-    if spec.id == "secrets":
-        return _ci_from_env() if ci is None else ci
-    return False
-
-
 def execute_checks(
     checks: Sequence[CheckSpec], root: Path | CheckContext
 ) -> tuple[bool, bool, list[str], list[ExecutedCheck]]:
@@ -652,7 +640,7 @@ def execute_checks(
         if raw.setup_error:
             setup_error = True
             status = "FAIL"
-        elif _is_required(spec, ci=ctx.ci) and status != "PASS":
+        elif spec.required_when(ctx) and status != "PASS":
             if status == "SKIP":
                 detail = f"required check returned SKIP: {detail}"
             status = "FAIL"
@@ -745,7 +733,7 @@ def main(
         print(f"error: {err}\n{_usage()}", file=sys.stderr)
         return 2
 
-    effective_ci = True if force_ci else _ci_from_env()
+    ctx = CheckContext(root, ci=True if force_ci else None)
     default_groups = set(_default_groups(checks))
     selected = [
         c
@@ -762,7 +750,7 @@ def main(
                         "id": c.id,
                         "group": c.group,
                         "title": c.title,
-                        "required": _is_required(c, ci=effective_ci),
+                        "required": c.required_when(ctx),
                     }
                     for c in selected
                 ],
@@ -770,11 +758,10 @@ def main(
             print(json.dumps(payload, indent=2))
         else:
             for c in selected:
-                req = "required" if _is_required(c, ci=effective_ci) else "optional"
+                req = "required" if c.required_when(ctx) else "optional"
                 print(f"{c.id}\t{c.group}\t{req}\t{c.title}")
         return 0
 
-    ctx = CheckContext(root, ci=effective_ci)
     ok, setup_error, partial, executed = execute_checks(selected, ctx)
     if as_json:
         print(_render_json(ok, partial, executed))

@@ -23,6 +23,10 @@ from lib import proc as harness_proc  # noqa: E402
 from lib.result import CheckContext  # noqa: E402
 
 
+def optional(_ctx: CheckContext) -> bool:
+    return False
+
+
 def _capture_main(
     argv: list[str],
     *,
@@ -212,7 +216,7 @@ class CheckRunnerTests(unittest.TestCase):
                 "Optional skipped",
                 "core",
                 lambda _r: check_runner.CheckResult("SKIP", "tool absent"),
-                required=False,
+                required_when=optional,
             ),
         )
         rc, out, err = _capture_main(["--json"], checks=specs)
@@ -273,7 +277,7 @@ class CheckRunnerTests(unittest.TestCase):
             rev_spec.title,
             "core",
             lambda _r: check_runner.CheckResult("SKIP", "unexpected skip"),
-            required=rev_spec.required,
+            required_when=rev_spec.required_when,
         )
         with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}):
             rc_pl, out_pl, _ = _capture_main(["--list"], checks=(ok_spec, rev_spec))
@@ -300,7 +304,6 @@ class CheckRunnerTests(unittest.TestCase):
                 "Required skipped check",
                 "core",
                 lambda _r: check_runner.CheckResult("SKIP", "missing binary"),
-                required=True,
             ),
         )
         rc, out, _ = _capture_main(["--json"], checks=specs)
@@ -335,14 +338,14 @@ class CheckRunnerTests(unittest.TestCase):
                 "Optional skip",
                 "core",
                 lambda _r: check_runner.CheckResult("SKIP", "missing tool"),
-                required=False,
+                required_when=optional,
             ),
             check_runner.CheckSpec(
                 "opt-b",
                 "Optional skip on another platform",
                 "core",
                 lambda _r: check_runner.CheckResult("SKIP", "wrong OS"),
-                required=False,
+                required_when=optional,
             ),
         )
         rc, human, _ = _capture_main([], checks=specs)
@@ -673,13 +676,17 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(ci_res.status, "FAIL")
         self.assertIn("CI=true", ci_res.detail)
 
-    def test_secrets_check_required_only_under_ci_env(self) -> None:
+    def test_secrets_check_required_only_under_ci(self) -> None:
         sec_spec = next(c for c in check_runner.DEFAULT_CHECKS if c.id == "secrets")
         clean_env = {k: v for k, v in os.environ.items() if k != "CI"}
         with mock.patch.dict(os.environ, clean_env, clear=True):
-            self.assertFalse(check_runner._is_required(sec_spec))
+            _, local, _ = _capture_main(["--list"], checks=(sec_spec,))
+            _, forced, _ = _capture_main(["--list", "--ci"], checks=(sec_spec,))
         with mock.patch.dict(os.environ, {"CI": "true"}):
-            self.assertTrue(check_runner._is_required(sec_spec))
+            _, ci_env, _ = _capture_main(["--list"], checks=(sec_spec,))
+        self.assertIn("secrets\tcore\toptional\t", local)
+        self.assertIn("secrets\tcore\trequired\t", forced)
+        self.assertIn("secrets\tcore\trequired\t", ci_env)
 
     def test_unexpected_exception_and_failure_lines_surfaced_in_json(self) -> None:
         def boom(_ctx: CheckContext) -> check_runner.CheckResult:
