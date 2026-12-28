@@ -24,7 +24,6 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
 import mdurl
-from markdown_it import MarkdownIt
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR, HARNESS_DIR.parent / "src"):
@@ -32,6 +31,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR, HARNESS_DIR.parent / "src"):
         sys.path.insert(0, str(_p))
 
 from hoa_cli.harness.git_evidence import GitEvidenceError, check_ignored_paths  # noqa: E402
+from lib import markdown_doc  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
 
 DEFAULT_MAX_AGENT_LINES = 180
@@ -55,34 +55,6 @@ CODE_PATH_RE = re.compile(
     r"^(?:\./|\.\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|ts|tsx|js|jsx|sh|ps1|yaml|yml|toml|json|rs|go|rb|txt)$"
 )
 PLACEHOLDER_RE = re.compile(r"[<>*{}]|\.\.\.")
-
-
-def _make_markdown_parser() -> MarkdownIt:
-    """Build a CommonMark+table parser that preserves raw targets and exact inline source offsets."""
-    md = MarkdownIt("commonmark").enable("table")
-    # Keep original link destinations in diagnostics; URI decoding happens during resolution.
-    md.normalizeLink = lambda url: url
-
-    def _wrap_rule(rule_fn):
-        def _wrapped(state, silent):
-            start_pos = state.pos
-            before = len(state.tokens)
-            ok = rule_fn(state, silent)
-            if ok and not silent and len(state.tokens) > before:
-                for tok in state.tokens[before:]:
-                    if "src_pos" not in tok.meta:
-                        tok.meta["src_pos"] = start_pos
-            return ok
-        return _wrapped
-
-    for rule in md.inline.ruler.__rules__:
-        if rule.name in ("backticks", "link", "image", "autolink"):
-            rule.fn = _wrap_rule(rule.fn)
-    md.inline.ruler.__cache__ = None
-    return md
-
-
-_MD = _make_markdown_parser()
 
 
 @dataclass(frozen=True)
@@ -269,70 +241,6 @@ def _discover_scan_files(repo: Path, scan_paths: list[str]) -> list[Path]:
     return _dedupe_paths(found)
 
 
-def _iter_markdown_citations(
-    text: str,
-) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
-    """Parse Markdown via markdown-it-py and return (links, code_spans) as (1-based line, value)."""
-    links: list[tuple[int, str]] = []
-    code_spans: list[tuple[int, str]] = []
-    seen_ref_defs: set[tuple[int, str]] = set()
-
-    def _token_line(tok, base_line: int, raw: str) -> int:
-        pos = tok.meta.get("src_pos")
-        return base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
-
-    def _walk_inline(children: list, base_line: int, raw: str) -> None:
-        for child in children:
-            ctype = child.type
-            if ctype == "code_inline":
-                code_spans.append((_token_line(child, base_line, raw), child.content))
-            elif ctype == "link_open":
-                href = str(child.attrGet("href") or "").strip()
-                if href:
-                    links.append((_token_line(child, base_line, raw), href))
-            elif ctype == "image":
-                img_line = _token_line(child, base_line, raw)
-                src = str(child.attrGet("src") or "").strip()
-                if src:
-                    links.append((img_line, src))
-                if child.children:
-                    _walk_inline(child.children, img_line, child.content or "")
-
-    env: dict[str, object] = {}
-    for token in _MD.parse(text, env):
-        if token.type != "inline" or not token.children:
-            continue
-        base_line = (token.map[0] + 1) if token.map else 1
-        _walk_inline(token.children, base_line, token.content or "")
-
-    # Also inspect link reference definitions (including unused and duplicate definitions).
-    refs = env.get("references")
-    if isinstance(refs, dict):
-        for ref in refs.values():
-            if not isinstance(ref, dict):
-                continue
-            href = str(ref.get("href") or "").strip()
-            ref_map = ref.get("map")
-            lineno = (ref_map[0] + 1) if isinstance(ref_map, list) and ref_map else 1
-            if href and (lineno, href) not in seen_ref_defs:
-                seen_ref_defs.add((lineno, href))
-                links.append((lineno, href))
-    dup_refs = env.get("duplicate_refs")
-    if isinstance(dup_refs, list):
-        for ref in dup_refs:
-            if not isinstance(ref, dict):
-                continue
-            href = str(ref.get("href") or "").strip()
-            ref_map = ref.get("map")
-            lineno = (ref_map[0] + 1) if isinstance(ref_map, list) and ref_map else 1
-            if href and (lineno, href) not in seen_ref_defs:
-                seen_ref_defs.add((lineno, href))
-                links.append((lineno, href))
-
-    links.sort(key=lambda item: (item[0], item[1]))
-    return links, code_spans
-
-
 def _link_path(target: str) -> PurePosixPath | None:
     # Encode like Markdown-it before urllib can discard literal URI controls.
     encoded_target = mdurl.encode(target)
@@ -394,7 +302,12 @@ def _check_doc_citations(
     for path in scan_files:
         source_rel = _rel_posix(path, repo)
         text = path.read_text(encoding="utf-8", errors="replace")
-        links, code_spans = _iter_markdown_citations(text)
+        document = markdown_doc.parse(text)
+        links = sorted(
+            (line, target.strip())
+            for line, target in (*document.links, *document.images, *document.references)
+            if target.strip()
+        )
         for lineno, target in links:
             try:
                 destination = _link_path(target)
@@ -415,7 +328,7 @@ def _check_doc_citations(
                 missing.append(("broken-link", source_rel, lineno, target, target_rel))
 
         if check_code_citations:
-            for lineno, raw_code in code_spans:
+            for lineno, raw_code in document.code_spans:
                 token = raw_code.strip()
                 if not CODE_PATH_RE.match(token) or PLACEHOLDER_RE.search(token):
                     continue

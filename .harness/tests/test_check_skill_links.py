@@ -173,6 +173,26 @@ class CheckSkillLinksTests(unittest.TestCase):
         ])
         self.assertIn("8 error(s)", err)
 
+    def test_indented_code_and_uppercase_fence_info_are_checked(self):
+        # The fence dialect is case-insensitive: in PowerShell a backtick escapes the `;`.
+        self.skill("tool", "Para.\n\n    python3 scripts/run.py\n\n"
+                           "```PowerShell\necho `; python scripts/run.py\n```\n",
+                   files={"scripts/run.py": self.PEP_723})
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertEqual(out.splitlines(), [
+            "skills/engineering/tool/SKILL.md:6: bare python runs skills/engineering/tool/scripts/run.py; "
+            "write uv run scripts/run.py",
+        ])
+
+    def test_link_destination_is_normalized_before_url_parsing(self):
+        # urlsplit deletes a raw tab, which would turn the link into one to the existing ab.md.
+        self.skill("tool", "See [guide](<references/a\tb.md>).",
+                   files={"references/ab.md": "ok\n"})
+        code, out, err = self.run_main()
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("link references missing references/a\tb.md", out)
+
     def test_script_broken_reference_link_fails(self):
         self.skill("tool", "",
                    files={"references/real.md": "ok\n",

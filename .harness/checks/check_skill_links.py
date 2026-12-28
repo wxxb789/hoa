@@ -18,8 +18,6 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
-from markdown_it import MarkdownIt
-
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
     if str(_p) not in sys.path:
@@ -27,7 +25,7 @@ for _p in (HARNESS_DIR / "lib", HARNESS_DIR):
 
 import skill_paths  # noqa: E402
 from lib.result import CheckContext, CheckResult  # noqa: E402
-from lib import catalog  # noqa: E402
+from lib import catalog, markdown_doc  # noqa: E402
 from shell_tokens import (  # noqa: E402
     POWERSHELL_DIALECTS,
     PYTHON_NAMES,
@@ -52,92 +50,25 @@ SCRIPT_REF_LINK = re.compile(r"(?<![\w./-])(references/[A-Za-z0-9][A-Za-z0-9._/-
 PEP_723 = re.compile(r"^# /// script\s*$", re.M)
 
 
-def _make_markdown_parser() -> MarkdownIt:
-    """Build a CommonMark+table parser that records exact source offsets on inline tokens."""
-    md = MarkdownIt("commonmark").enable("table")
-
-    def _wrap_rule(rule_fn):
-        def _wrapped(state, silent):
-            start_pos = state.pos
-            before = len(state.tokens)
-            ok = rule_fn(state, silent)
-            if ok and not silent and len(state.tokens) > before:
-                for tok in state.tokens[before:]:
-                    if "src_pos" not in tok.meta:
-                        tok.meta["src_pos"] = start_pos
-            return ok
-        return _wrapped
-
-    for rule in md.inline.ruler.__rules__:
-        if rule.name in ("backticks", "link", "image"):
-            rule.fn = _wrap_rule(rule.fn)
-    md.inline.ruler.__cache__ = None
-    return md
+Documents = list[tuple[Path, markdown_doc.Document]]
 
 
-_MD = _make_markdown_parser()
+def _documents(skill_dir: Path) -> Documents:
+    """SKILL.md and references/**/*.md with their parsed citations, each read and parsed once."""
+    manifest = [skill_dir / "SKILL.md"] if (skill_dir / "SKILL.md").is_file() else []
+    return [(path, markdown_doc.parse(path.read_text(encoding="utf-8")))
+            for path in [*manifest, *skill_paths.reference_documents(skill_dir)]]
 
 
-def skill_files(skill_dir: Path) -> list[Path]:
-    """The files whose `../` references count: SKILL.md and references/**/*.md."""
-    files = [skill_dir / "SKILL.md"] if (skill_dir / "SKILL.md").is_file() else []
-    references_dir = skill_dir / "references"
-    if references_dir.is_dir():
-        files.extend(
-            sorted(
-                path
-                for path in references_dir.rglob("*")
-                if path.is_file() and path.suffix.lower() == ".md"
-            )
-        )
-    return files
-
-
-def _code_spans_with_dialect(path: Path) -> list[tuple[int, str, str]]:
-    """Return sorted (1-based line, text, dialect) for fenced, indented, and inline code."""
-    text = path.read_text(encoding="utf-8")
-    spans: list[tuple[int, str, str]] = []
-
-    def _walk_inline(children: list, base_line: int, raw: str) -> None:
-        for child in children:
-            if child.type == "code_inline":
-                pos = child.meta.get("src_pos")
-                span_line = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
-                spans.append((span_line, child.content.replace("\n", " "), ""))
-            elif child.children:
-                pos = child.meta.get("src_pos")
-                nested_base = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
-                _walk_inline(child.children, nested_base, child.content or "")
-
-    for token in _MD.parse(text):
-        if token.type == "fence":
-            info_parts = (token.info or "").strip().split(None, 1)
-            dialect = info_parts[0].casefold() if info_parts else ""
-            start_line = (token.map[0] + 2) if token.map else 1
-            fence_body = (
-                strip_powershell_block_comments(token.content)
-                if dialect in POWERSHELL_DIALECTS
-                else token.content
-            )
-            for offset, line in enumerate(fence_body.splitlines()):
-                spans.append((start_line + offset, line, dialect))
-        elif token.type == "code_block":
-            start_line = (token.map[0] + 1) if token.map else 1
-            for offset, line in enumerate(token.content.splitlines()):
-                spans.append((start_line + offset, line, ""))
-        elif token.type == "inline" and token.children:
-            base_line = (token.map[0] + 1) if token.map else 1
-            _walk_inline(token.children, base_line, token.content or "")
-
-    return sorted(spans, key=lambda item: (item[0], item[1]))
-
-
-def code_spans(path: Path) -> list[tuple[int, str]]:
-    """(line, text) of every fenced-code line and inline code span in a Markdown file.
-
-    An inline span may wrap inside its paragraph; it is reported at its first line.
-    """
-    return [(line, text) for line, text, _ in _code_spans_with_dialect(path)]
+def _code_lines(document: markdown_doc.Document) -> list[tuple[int, str, str]]:
+    """Sorted (1-based line, text, dialect) for fenced and indented code lines and code spans."""
+    lines = [(line, text.replace("\n", " "), "") for line, text in document.code_spans]
+    for block in document.code_blocks:
+        body = (strip_powershell_block_comments(block.text)
+                if block.dialect in POWERSHELL_DIALECTS else block.text)
+        lines.extend((block.line + offset, text, block.dialect)
+                     for offset, text in enumerate(body.splitlines()))
+    return sorted(lines, key=lambda item: (item[0], item[1]))
 
 
 def resolve_script(token: str, source: Path, skill_dir: Path, skills_root: Path) -> Path | None:
@@ -155,13 +86,14 @@ def resolve_script(token: str, source: Path, skill_dir: Path, skills_root: Path)
     return None
 
 
-def script_errors(skill_dir: Path, skills_root: Path) -> list[str]:
+def script_errors(skill_dir: Path, skills_root: Path,
+                  documents: Documents | None = None) -> list[str]:
     """Errors for `uv run` and bare-python commands that run scripts in skill Markdown."""
     errors = []
     repo = skills_root.resolve().parent
-    for path in skill_files(skill_dir):
+    for path, document in _documents(skill_dir) if documents is None else documents:
         where_file = path.relative_to(skills_root.parent).as_posix()
-        for number, code, dialect in _code_spans_with_dialect(path):
+        for number, code, dialect in _code_lines(document):
             where = f"{where_file}:{number}"
             for raw_segment in iter_shell_segments(code, dialect=dialect):
                 segment = strip_command_prefixes(raw_segment)
@@ -231,7 +163,8 @@ def shebang_errors(skill_dir: Path, skills_root: Path) -> list[str]:
     return errors
 
 
-def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
+def script_reference_errors(skill_dir: Path, skills_root: Path,
+                            documents: Documents | None = None) -> list[str]:
     """Errors for broken `references/*.md` links in non-test scripts and Markdown links."""
     errors = []
     for path in _skill_scripts(skill_dir):
@@ -251,29 +184,11 @@ def script_reference_errors(skill_dir: Path, skills_root: Path) -> list[str]:
                         f"{skill_dir.relative_to(skills_root.parent).as_posix()}/"
                     )
 
-    def _walk_links(children: list, base_line: int, raw: str, out: list[tuple[int, str]]) -> None:
-        for child in children:
-            if child.type == "link_open":
-                href = str(child.attrGet("href") or "")
-                pos = child.meta.get("src_pos")
-                line_no = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
-                out.append((line_no, href))
-            if child.children:
-                pos = child.meta.get("src_pos")
-                nested = base_line + (raw.count("\n", 0, pos) if isinstance(pos, int) else 0)
-                _walk_links(child.children, nested, child.content or "", out)
-
-    for path in skill_files(skill_dir):
+    for path, document in _documents(skill_dir) if documents is None else documents:
         where = path.relative_to(skills_root.parent).as_posix()
-        text = path.read_text(encoding="utf-8")
-        links: list[tuple[int, str]] = []
-        for tok in _MD.parse(text):
-            if tok.type == "inline" and tok.children:
-                base_line = (tok.map[0] + 1) if tok.map else 1
-                _walk_links(tok.children, base_line, tok.content or "", links)
-        for number, href in links:
+        for number, href in document.links:
             try:
-                parsed = urlsplit(href.strip())
+                parsed = urlsplit(markdown_doc.normalize_link(href).strip())
             except ValueError:
                 # An invalid URL authority cannot refer to a file in the skill.
                 continue
@@ -305,9 +220,10 @@ def check(
     valid = [pkg for pkg in dirs if (pkg / "SKILL.md").is_file()]
     _, errors = catalog.dependency_graph(valid, require_declarations=require_declarations)
     for skill_dir in valid:
-        errors.extend(script_errors(skill_dir, skills_root))
+        documents = _documents(skill_dir)
+        errors.extend(script_errors(skill_dir, skills_root, documents))
         errors.extend(shebang_errors(skill_dir, skills_root))
-        errors.extend(script_reference_errors(skill_dir, skills_root))
+        errors.extend(script_reference_errors(skill_dir, skills_root, documents))
     return errors
 
 

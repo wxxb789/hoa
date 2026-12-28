@@ -138,8 +138,7 @@ def _inspect(
         findings.extend(
             _scan_markdown_for_forbidden_paths(skill_name, rel_skill_md, lines)
         )
-        refs_dir = skill_dir / "references"
-        for md_file in sorted(refs_dir.rglob("*.md")):
+        for md_file in skill_paths.reference_documents(skill_dir):
             findings.extend(
                 _scan_markdown_for_forbidden_paths(
                     skill_name,

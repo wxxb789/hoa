@@ -414,6 +414,36 @@ class CheckDocHygieneTests(unittest.TestCase):
                 },
             )
 
+    def test_images_nested_images_autolinks_and_links_inside_image_text_are_citations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_repo(root)
+            (root / "docs" / "images.md").write_text(
+                "\n".join(
+                    [
+                        "# Images",
+                        "",
+                        "![outer ![inner](missing-inner.png)](missing-outer.png)",
+                        "![alt [inside](missing-inside.md) text](guide.md)",
+                        "<https://example.com/kept-external> and [ok](guide.md)",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("--repo", str(root), "--json")
+            self.assertEqual(proc.returncode, 1)
+            data = json.loads(proc.stdout)
+            got = {(f["target"], f["line"]) for f in data["findings"]}
+            self.assertEqual(
+                got,
+                {
+                    ("missing-inner.png", 3),
+                    ("missing-outer.png", 3),
+                    ("missing-inside.md", 4),
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

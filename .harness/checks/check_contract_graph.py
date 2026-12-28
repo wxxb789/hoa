@@ -148,7 +148,7 @@ def analyze(root: Path | None = None, *, ctx: CheckContext | None = None) -> Res
         if not candidates:
             continue
         referenced.update(candidates.intersection(SKILL_NAME.findall(ctx.get_frontmatter(skill_md).text)))
-        for document in (skill_md.parent / "references").rglob("*.md"):
+        for document in skill_paths.reference_documents(skill_md.parent):
             referenced.update(candidates.intersection(
                 SKILL_NAME.findall(document.read_text(encoding="utf-8"))))
 

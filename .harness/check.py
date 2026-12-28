@@ -73,6 +73,7 @@ RUFF_FORMAT_TARGETS: tuple[str, ...] = (
     ".harness/check.py",
     ".harness/lib/catalog.py",
     ".harness/lib/generated.py",
+    ".harness/lib/markdown_doc.py",
     ".harness/lib/proc.py",
     ".harness/lib/result.py",
     ".harness/lib/worktree.py",
