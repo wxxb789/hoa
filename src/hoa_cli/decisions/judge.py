@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import threading
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TypedDict
@@ -61,8 +63,14 @@ def is_marked_local(value: object) -> bool:
     return False
 
 
+_BATCH_TIMEOUT = 35.0
+_ABORTED = "aborted after earlier batch failure"
+
+
 @dataclass(frozen=True, slots=True)
 class HttpDecisionJudge:
+    """Score states on an endpoint; batches share one pacer, a 429 cooldown, and retry budgets."""
+
     endpoint: Endpoint
     cache_dir: Path | None = None
     cache_backend: str | None = None
@@ -71,6 +79,7 @@ class HttpDecisionJudge:
     rate_limit_retries: int | None = None
     fail_fast: bool = False
     limiter: client.BatchRateLimiter | None = None
+    transport: client.Transport | None = None  # None sends through client.post_json
 
     is_live = True
 
@@ -80,7 +89,7 @@ class HttpDecisionJudge:
         return cls(endpoint, limiter=client.BatchRateLimiter(max_rps=endpoint.max_rps))
 
     def enforce_privacy(self, rubric: dict, records: Iterable[object]) -> None:
-        if client._direct_loopback(self.endpoint.base_url):
+        if client.direct_loopback(self.endpoint.base_url):
             return
         inputs = {
             field: rubric[field]
@@ -113,6 +122,7 @@ class HttpDecisionJudge:
             limiter=self.limiter,
             input_json=input_json,
             advisory_metadata=advisory_metadata,
+            transport=self.transport,
             **self.endpoint.request_options(),
         )
 
@@ -124,24 +134,70 @@ class HttpDecisionJudge:
         cache_namespace: str | None = None,
         workers: int | None = None,
     ) -> list[dict]:
-        return client.evaluate_batch(
-            self.endpoint.base_url,
-            self.endpoint.model,
-            questions,
-            states,
-            workers=self.endpoint.workers if workers is None else workers,
-            max_rps=self.endpoint.max_rps,
-            retries=self.retries,
-            rate_limit_retries=self.rate_limit_retries,
-            fail_fast=self.fail_fast,
-            limiter=self.limiter,
-            cache_dir=self.cache_dir,
-            cache_backend=self.cache_backend,
-            cache_namespace=self.cache_namespace
-            if cache_namespace is None
-            else cache_namespace,
-            **self.endpoint.request_options(),
+        workers = self.endpoint.workers if workers is None else workers
+        if workers < 1:
+            raise ValueError("workers must be a positive integer")
+        if self.retries < 0:
+            raise ValueError("retries must be non-negative")
+        max_429_retries = (
+            self.retries if self.rate_limit_retries is None else self.rate_limit_retries
         )
+        if max_429_retries < 0:
+            raise ValueError("rate_limit_retries must be non-negative")
+        # Validate the cache once and keep the backend detected from the path for every state.
+        store = client.cache_store(self.cache_dir, self.cache_backend)
+        limiter = (
+            self.limiter
+            if self.limiter is not None
+            else client.BatchRateLimiter(max_rps=self.endpoint.max_rps)
+        )
+        abort = threading.Event() if self.fail_fast else None
+        namespace = self.cache_namespace if cache_namespace is None else cache_namespace
+
+        def attempt(state: object) -> dict:
+            return client.evaluate_one(
+                self.endpoint.base_url,
+                self.endpoint.model,
+                questions,
+                state,
+                timeout=_BATCH_TIMEOUT,
+                cache_dir=self.cache_dir,
+                cache_namespace=namespace,
+                cache_backend=None if store is None else store.backend,
+                limiter=limiter,
+                abort=abort,
+                transport=self.transport,
+                **self.endpoint.request_options(),
+            )
+
+        def fail(error: Exception) -> dict:
+            if abort is not None:
+                abort.set()
+            return {"ok": False, "error": str(error)}
+
+        def evaluate(state: object) -> dict:
+            retried = rate_limited = 0
+            while True:
+                if abort is not None and abort.is_set():
+                    return {"ok": False, "error": _ABORTED}
+                try:
+                    return {"ok": True, **attempt(state)}
+                except client.RetryableEndpointError as exc:
+                    if exc.status_code == 429:
+                        limiter.record_rate_limit(exc.retry_after)
+                        if rate_limited >= max_429_retries:
+                            return fail(exc)
+                        rate_limited += 1
+                    elif retried >= self.retries:
+                        return fail(exc)
+                    else:
+                        limiter.sleep_retry(retried, retry_after=exc.retry_after)
+                        retried += 1
+                except client.REQUEST_ERRORS as exc:
+                    return fail(exc)
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(evaluate, states))
 
     def evaluate_record(self, questions: list[dict], record: dict) -> dict:
         _require_native_probabilities(self.endpoint)

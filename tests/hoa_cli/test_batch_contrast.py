@@ -520,19 +520,16 @@ class BatchDecideAndContrastTests(unittest.TestCase):
         partial_rows = {r["id"]: r for r in self.read_jsonl(mixed_fail_out)}
         self.assertNotIn("judgment", partial_rows["good-row"])
 
-        # --if-configured skips cleanly when the probe cannot reach the endpoint.
-        with patch(
-            "hoa_cli.decisions.client._post",
-            side_effect=ConnectionRefusedError("connection refused"),
-        ):
-            unreachable_out = self.root / "should-not-write.jsonl"
-            skipped = self.invoke(
-                "decide", "--if-configured", "--rubrics-file", self.rubrics, "--preset", "batch-fixture",
-                "--input-jsonl", mixed_fail, "--output-jsonl", unreachable_out,
-                *self.endpoint,
-            )
-            self.assertTrue(skipped["skipped"])
-            self.assertFalse(unreachable_out.exists())
+        # --if-configured skips cleanly when the probe cannot reach the endpoint (no listener on port 0).
+        unreachable_out = self.root / "should-not-write.jsonl"
+        skipped = self.invoke(
+            "decide", "--if-configured", "--rubrics-file", self.rubrics, "--preset", "batch-fixture",
+            "--input-jsonl", mixed_fail, "--output-jsonl", unreachable_out,
+            "--base-url", "http://127.0.0.1:0/v1", "--model", "fixture-model", "--max-rps", "0",
+        )
+        self.assertTrue(skipped["skipped"])
+        self.assertIn("request failed", skipped["reason"])
+        self.assertFalse(unreachable_out.exists())
 
     def test_mine_contrast_zero_focal_boundary_stage_and_empty_markdown(self):
         # Zero-focal (control_only) has finite continuity-corrected upper bound (NOT [>=0.00, inf))

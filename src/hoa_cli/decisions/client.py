@@ -1,3 +1,10 @@
+"""Send rubric questions to a decision endpoint and cache the answers.
+
+Each wire API is one `WireFormat`, each cache backend is one store (`JsonCache`, `SqliteCache`),
+and every request goes through a `Transport`; `post_json` is the default one. `HttpDecisionJudge`
+runs batches, with retries and shared pacing, on top of `evaluate_one`.
+"""
+
 import hashlib
 import http.client
 import json
@@ -6,9 +13,9 @@ import random
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import cache, partial
@@ -50,6 +57,8 @@ _RETRYABLE_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _MAX_BACKOFF_SECONDS = 30.0
 _SQLITE_TIMEOUT = 5.0
+# The failures that `evaluate_one` reports for one state; a batch records them per row.
+REQUEST_ERRORS = (OSError, RuntimeError, ValueError, sqlite3.Error)
 
 
 class RetryableEndpointError(RuntimeError):
@@ -181,44 +190,12 @@ def systemone_url(base_url: str) -> str:
     return _endpoint_url(base_url, "systemone")
 
 
-def _resolve_api_url(base_url: str, api: str) -> str:
-    if api == DEFAULT_API:
-        return decisions_url(base_url)
-    if api == "gemini-decisions":
-        return gemini_decisions_url(base_url)
-    if api == "systemone":
-        return systemone_url(base_url)
-    if api == "chat-completions":
-        return chat_completions_url(base_url)
-    raise ValueError(f"unsupported api {api!r}")
-
-
 def _state_text(state: object) -> str:
     return (
         state
         if isinstance(state, str)
         else json.dumps(state, ensure_ascii=False, indent=2)
     )
-
-
-def build_decisions_payload(
-    model: str,
-    state: object,
-    questions: list[dict],
-    *,
-    prompt_cache_key: str | None = None,
-    prompt_cache_options: dict | None = None,
-    input_json: object | None = None,
-) -> dict:
-    if input_json is None:
-        payload = {"model": model, "input": _state_text(state), "questions": questions}
-    else:
-        payload = {"model": model, "input_json": input_json, "questions": questions}
-    if prompt_cache_key is not None:
-        payload["prompt_cache_key"] = prompt_cache_key
-    if prompt_cache_options is not None:
-        payload["prompt_cache_options"] = prompt_cache_options
-    return payload
 
 
 def _named_questions(questions: list[dict]) -> dict[str, dict]:
@@ -251,24 +228,6 @@ def _named_questions(questions: list[dict]) -> dict[str, dict]:
             raise ValueError(f"unsupported question type {kind!r}")
         converted[name] = entry
     return converted
-
-
-def build_gemini_decisions_payload(
-    model: str, state: object, questions: list[dict]
-) -> dict:
-    return {
-        "model": model,
-        "input": _state_text(state),
-        "questions": _named_questions(questions),
-    }
-
-
-def build_systemone_payload(model: str, state: object, questions: list[dict]) -> dict:
-    return {
-        "model": model,
-        "state": _state_text(state),
-        "questions": _named_questions(questions),
-    }
 
 
 def build_chat_prompt(state: object, questions: list[dict]) -> str:
@@ -328,7 +287,8 @@ def _parse_retry_after(
     return delay if delay >= 0 else None
 
 
-def _direct_loopback(base_url: str) -> bool:
+def direct_loopback(base_url: str) -> bool:
+    """Whether requests to ``base_url`` stay on this host: an exact loopback URL that no proxy relays."""
     if not isinstance(base_url, str) or any(
         c.isspace() or ord(c) < 32 or ord(c) == 127 or c == "\\" for c in base_url
     ):
@@ -364,7 +324,14 @@ def _loopback_opener():
     return build_opener(ProxyHandler({}), _NoRedirect())
 
 
-def _post(request: Request, timeout: float) -> dict:
+# A Transport sends one request within a timeout and returns the JSON object it answers with.
+# It raises ModelRefusal for a refusal error body and RetryableEndpointError for a failure that
+# may succeed on retry.
+Transport = Callable[[Request, float], dict]
+
+
+def post_json(request: Request, timeout: float) -> dict:
+    """The default Transport, over urllib; requests that pass no transport resolve it per call."""
     # A direct loopback request may contain local_only input or credentials. Never relay it.
     open_request = (
         _loopback_opener().open
@@ -411,12 +378,108 @@ def _post(request: Request, timeout: float) -> dict:
     return payload
 
 
-def _auth_headers(api: str, api_key: str | None) -> dict[str, str]:
-    if not api_key:
-        return {}
-    if api == "gemini-decisions":
-        return {"x-goog-api-key": api_key}
-    return {"Authorization": f"Bearer {api_key}"}
+@dataclass(frozen=True, slots=True)
+class WireFormat:
+    """One wire API: its URL, request body, credential header, and answer parser.
+
+    ``body(model, state, questions, effort, controls)`` builds the request; ``controls`` holds the
+    decisions-only options that were set.
+    """
+
+    api: str
+    url: Callable[[str], str]
+    body: Callable[[str, object, list[dict], str, dict], dict]
+    parse: Callable[[dict, list[dict]], dict[str, dict]]
+    api_key_header: str | None = None  # None sends the key as a bearer token
+    sends_effort: bool = (
+        False  # legacy JSON cache keys include the effort only when it is sent
+    )
+
+    def headers(self, api_key: str | None) -> dict[str, str]:
+        if not api_key:
+            return {}
+        if self.api_key_header is None:
+            return {"Authorization": f"Bearer {api_key}"}
+        return {self.api_key_header: api_key}
+
+
+def _decisions_body(
+    model: str, state: object, questions: list[dict], effort: str, controls: dict
+) -> dict:
+    body: dict = {"model": model}
+    if "input_json" in controls:
+        body["input_json"] = controls["input_json"]
+    else:
+        body["input"] = _state_text(state)
+    body["questions"] = questions
+    for name in ("prompt_cache_key", "prompt_cache_options"):
+        if name in controls:
+            body[name] = controls[name]
+    return body
+
+
+def _named_body(
+    model: str,
+    state: object,
+    questions: list[dict],
+    effort: str,
+    controls: dict,
+    *,
+    state_field: str,
+) -> dict:
+    return {
+        "model": model,
+        state_field: _state_text(state),
+        "questions": _named_questions(questions),
+    }
+
+
+def _chat_body(
+    model: str, state: object, questions: list[dict], effort: str, controls: dict
+) -> dict:
+    return {
+        "model": model,
+        "messages": [{"role": "user", "content": build_chat_prompt(state, questions)}],
+        "max_tokens": MAX_TOKENS,
+        "reasoning_effort": effort,
+    }
+
+
+_WIRE_FORMATS = {
+    wire.api: wire
+    for wire in (
+        WireFormat(
+            "decisions", decisions_url, _decisions_body, parse_decisions_response
+        ),
+        WireFormat(
+            "gemini-decisions",
+            gemini_decisions_url,
+            partial(_named_body, state_field="input"),
+            partial(parse_named_answers, source="gemini-decisions"),
+            api_key_header="x-goog-api-key",
+        ),
+        WireFormat(
+            "systemone",
+            systemone_url,
+            partial(_named_body, state_field="state"),
+            partial(parse_named_answers, source="systemone"),
+        ),
+        WireFormat(
+            "chat-completions",
+            chat_completions_url,
+            _chat_body,
+            parse_chat_response,
+            sends_effort=True,
+        ),
+    )
+}
+
+
+def _wire_format(api: str) -> WireFormat:
+    wire = _WIRE_FORMATS.get(api)
+    if wire is None:
+        raise ValueError(f"unsupported api {api!r}")
+    return wire
 
 
 def _first_usage_count(*values: int | None) -> int | None:
@@ -488,8 +551,8 @@ def _cache_key(
     backend: str = "json",
     request_body: dict | None = None,
 ) -> str:
-    resolved_url = _resolve_api_url(base_url, api)
-    parsed = urlsplit(resolved_url)
+    wire = _wire_format(api)
+    parsed = urlsplit(wire.url(base_url))
     host = parsed.hostname or ""
     if request_body is None:
         port = f":{parsed.port}" if parsed.port else ""
@@ -500,7 +563,7 @@ def _cache_key(
             "url": normalized_url,
             "model": model,
             "api": api,
-            "effort": effort if api == "chat-completions" else None,
+            "effort": effort if wire.sends_effort else None,
             "questions": questions,
             "state": _state_text(state),
         }
@@ -525,18 +588,26 @@ def _cache_key(
     return hashlib.sha256(material).hexdigest()
 
 
-def _resolve_cache_backend(cache_dir: Path | None, backend: str | None) -> str | None:
-    if backend is not None:
-        if backend not in CACHE_BACKENDS:
-            raise ValueError(f"unsupported cache backend {backend!r}")
-        if cache_dir is None:
-            raise ValueError("cache_backend requires a cache path")
-        return backend
-    if cache_dir is None:
+@dataclass(frozen=True, slots=True)
+class JsonCache:
+    """One ``<key>.json`` file per result in a directory."""
+
+    path: Path
+    backend = "json"
+
+    def read(self, key: str) -> str | None:
+        if self.path.is_file():
+            raise ValueError(
+                f"JSON cache path is a file: {self.path}; use --cache-backend sqlite for SQLite"
+            )
+        try:
+            return (self.path / f"{key}.json").read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            return None
+
+    def write(self, key: str, result: str) -> str | None:
+        atomic_write_bytes(self.path / f"{key}.json", result.encode("utf-8"))
         return None
-    if cache_dir.suffix.lower() in (".sqlite", ".db") and not cache_dir.is_dir():
-        return "sqlite"
-    return "json"
 
 
 def _enable_wal(db: sqlite3.Connection) -> None:
@@ -558,68 +629,65 @@ def _enable_wal(db: sqlite3.Connection) -> None:
             return
 
 
-@contextmanager
-def _sqlite_cache(cache_path: Path) -> Iterator[sqlite3.Connection]:
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(
-        sqlite3.connect(cache_path, timeout=_SQLITE_TIMEOUT, isolation_level=None)
-    ) as db:
-        _enable_wal(db)
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS decision_cache (key TEXT PRIMARY KEY, result TEXT NOT NULL)"
-        )
-        yield db
+@dataclass(frozen=True, slots=True)
+class SqliteCache:
+    """A ``decision_cache`` table in one SQLite file, shared by concurrent writers through WAL."""
 
+    path: Path
+    backend = "sqlite"
 
-def _read_cache(
-    cache_path: Path,
-    key: str,
-    backend: str,
-    questions: list[dict],
-    *,
-    allow_legacy_predicate: bool,
-) -> dict | None:
-    if backend == "sqlite":
-        with _sqlite_cache(cache_path) as db:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(
+            sqlite3.connect(self.path, timeout=_SQLITE_TIMEOUT, isolation_level=None)
+        ) as db:
+            _enable_wal(db)
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS decision_cache (key TEXT PRIMARY KEY, result TEXT NOT NULL)"
+            )
+            yield db
+
+    def read(self, key: str) -> str | None:
+        with self._connect() as db:
             row = db.execute(
                 "SELECT result FROM decision_cache WHERE key = ?", (key,)
             ).fetchone()
-        if row is None:
-            return None
-        raw = row[0]
-    else:
-        if cache_path.is_file():
-            raise ValueError(
-                f"JSON cache path is a file: {cache_path}; use --cache-backend sqlite for SQLite"
-            )
-        path = cache_path / f"{key}.json"
+        return None if row is None else row[0]
+
+    def write(self, key: str, result: str) -> str | None:
+        """Store ``result``; return the reason instead of raising when another writer holds the lock."""
         try:
-            raw = path.read_text(encoding="utf-8")
-        except (OSError, ValueError):
-            return None
-    if not isinstance(raw, str):
+            with self._connect() as db:
+                db.execute(
+                    "INSERT OR REPLACE INTO decision_cache (key, result) VALUES (?, ?)",
+                    (key, result),
+                )
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode & 0xFF not in (
+                sqlite3.SQLITE_BUSY,
+                sqlite3.SQLITE_LOCKED,
+            ):
+                raise
+            return f"{exc.sqlite_errorname}: {exc}"
         return None
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return None
-    if isinstance(data, dict) and valid_cached_answers(
-        data.get("answers"), questions, allow_legacy_predicate=allow_legacy_predicate
-    ):
-        return data
-    return None
 
 
-def _write_cache(cache_path: Path, key: str, result: dict, backend: str) -> None:
-    payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
-    if backend == "sqlite":
-        with _sqlite_cache(cache_path) as db:
-            db.execute(
-                "INSERT OR REPLACE INTO decision_cache (key, result) VALUES (?, ?)",
-                (key, payload),
-            )
+def cache_store(
+    path: Path | None, backend: str | None
+) -> JsonCache | SqliteCache | None:
+    if backend is not None:
+        if backend not in CACHE_BACKENDS:
+            raise ValueError(f"unsupported cache backend {backend!r}")
+        if path is None:
+            raise ValueError("cache_backend requires a cache path")
+    elif path is None:
+        return None
+    elif path.suffix.lower() in (".sqlite", ".db") and not path.is_dir():
+        backend = "sqlite"
     else:
-        atomic_write_bytes(cache_path / f"{key}.json", payload.encode("utf-8"))
+        backend = "json"
+    return SqliteCache(path) if backend == "sqlite" else JsonCache(path)
 
 
 def evaluate_one(
@@ -641,54 +709,30 @@ def evaluate_one(
     limiter: BatchRateLimiter | None = None,
     abort: threading.Event | None = None,
     advisory_metadata: bool = False,
+    transport: Transport | None = None,
 ) -> dict:
-    has_decisions_controls = (
-        prompt_cache_key is not None
-        or prompt_cache_options is not None
-        or input_json is not None
-    )
-    if has_decisions_controls and api != DEFAULT_API:
+    controls = {
+        name: value
+        for name, value in (
+            ("prompt_cache_key", prompt_cache_key),
+            ("prompt_cache_options", prompt_cache_options),
+            ("input_json", input_json),
+        )
+        if value is not None
+    }
+    if controls and api != DEFAULT_API:
         raise ValueError(
             "prompt_cache_key, prompt_cache_options, and input_json require the decisions API"
         )
-    if api == DEFAULT_API:
-        url = decisions_url(base_url)
-        body = build_decisions_payload(
-            model,
-            state,
-            questions,
-            prompt_cache_key=prompt_cache_key,
-            prompt_cache_options=prompt_cache_options,
-            input_json=input_json,
-        )
-        parse = parse_decisions_response
-    elif api == "gemini-decisions":
-        url = gemini_decisions_url(base_url)
-        body = build_gemini_decisions_payload(model, state, questions)
-        parse = partial(parse_named_answers, source="gemini-decisions")
-    elif api == "systemone":
-        url = systemone_url(base_url)
-        body = build_systemone_payload(model, state, questions)
-        parse = partial(parse_named_answers, source="systemone")
-    elif api == "chat-completions":
-        url = chat_completions_url(base_url)
-        body = {
-            "model": model,
-            "messages": [
-                {"role": "user", "content": build_chat_prompt(state, questions)}
-            ],
-            "max_tokens": MAX_TOKENS,
-            "reasoning_effort": effort,
-        }
-        parse = parse_chat_response
-    else:
-        raise ValueError(f"unsupported api {api!r}")
-    backend = _resolve_cache_backend(cache_dir, cache_backend)
+    wire = _wire_format(api)
+    url = wire.url(base_url)
+    body = wire.body(model, state, questions, effort, controls)
+    store = cache_store(cache_dir, cache_backend)
     key = None
-    if cache_dir is not None and backend is not None:
+    if store is not None:
         if advisory_metadata:
             cache_namespace = f"advisory:{cache_namespace}"
-        legacy_key = backend == "json" and not has_decisions_controls
+        legacy_key = store.backend == "json" and not controls
         key = _cache_key(
             base_url,
             model,
@@ -697,29 +741,32 @@ def evaluate_one(
             questions,
             state,
             cache_namespace,
-            backend=backend,
+            backend=store.backend,
             request_body=None if legacy_key else body,
         )
-        cached = _read_cache(
-            cache_dir, key, backend, questions, allow_legacy_predicate=legacy_key
-        )
-        if cached is not None:
+        raw = store.read(key)
+        try:
+            cached = json.loads(raw) if isinstance(raw, str) else None
+        except ValueError:
+            cached = None
+        if isinstance(cached, dict) and valid_cached_answers(
+            cached.get("answers"), questions, allow_legacy_predicate=legacy_key
+        ):
             return {**cached, "cached": True}
     if limiter is not None and not limiter.acquire(abort):
         raise RuntimeError("aborted after earlier batch failure")
-    headers = {"Content-Type": "application/json", **_auth_headers(api, api_key)}
     request = Request(
         url,
         data=json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8"),
-        headers=headers,
+        headers={"Content-Type": "application/json", **wire.headers(api_key)},
         method="POST",
     )
     started = time.perf_counter()
     payload = {}
     refusal_payload = None
     try:
-        payload = _post(request, timeout)
-        answers = parse(payload, questions)
+        payload = (post_json if transport is None else transport)(request, timeout)
+        answers = wire.parse(payload, questions)
     except ModelRefusal as exc:
         refusal_payload = exc.payload
         answers = {q["name"]: {"type": "refusal", "value": None} for q in questions}
@@ -735,109 +782,11 @@ def evaluate_one(
     }
     if advisory_metadata:
         result.update(parse_advisory_metadata(refusal_payload or payload))
-    if cache_dir is not None and backend is not None and key is not None:
-        try:
-            _write_cache(cache_dir, key, result, backend)
-        except sqlite3.OperationalError as exc:
-            if backend != "sqlite" or exc.sqlite_errorcode & 0xFF not in (
-                sqlite3.SQLITE_BUSY,
-                sqlite3.SQLITE_LOCKED,
-            ):
-                raise
-            result["cache_write_error"] = f"{exc.sqlite_errorname}: {exc}"
+    if store is not None:
+        write_error = store.write(
+            key, json.dumps(result, ensure_ascii=False, allow_nan=False)
+        )
+        if write_error is not None:
+            result["cache_write_error"] = write_error
         result["cached"] = False
     return result
-
-
-def evaluate_batch(
-    base_url: str,
-    model: str,
-    questions: list[dict],
-    states: Iterable[object],
-    *,
-    api: str = DEFAULT_API,
-    effort: str = DEFAULT_EFFORT,
-    api_key: str | None = None,
-    workers: int = DEFAULT_WORKERS,
-    retries: int = DEFAULT_RETRIES,
-    rate_limit_retries: int | None = None,
-    max_rps: float | None = DEFAULT_MAX_RPS,
-    limiter: BatchRateLimiter | None = None,
-    timeout: float = 35.0,
-    fail_fast: bool = False,
-    cache_dir: Path | None = None,
-    cache_namespace: str = "default",
-    cache_backend: str | None = None,
-    prompt_cache_key: str | None = None,
-    prompt_cache_options: dict | None = None,
-) -> list[dict]:
-    if workers < 1:
-        raise ValueError("workers must be a positive integer")
-    if retries < 0:
-        raise ValueError("retries must be non-negative")
-    max_429_retries = retries if rate_limit_retries is None else rate_limit_retries
-    if max_429_retries < 0:
-        raise ValueError("rate_limit_retries must be non-negative")
-    cache_backend = _resolve_cache_backend(cache_dir, cache_backend)
-    if api != DEFAULT_API and (
-        prompt_cache_key is not None or prompt_cache_options is not None
-    ):
-        raise ValueError(
-            "prompt_cache_key and prompt_cache_options require the decisions API"
-        )
-    shared_limiter = (
-        limiter if limiter is not None else BatchRateLimiter(max_rps=max_rps)
-    )
-    abort = threading.Event()
-
-    def evaluate(state: object) -> dict:
-        if fail_fast and abort.is_set():
-            return {"ok": False, "error": "aborted after earlier batch failure"}
-        non_429_attempts = 0
-        rate_limit_attempts = 0
-        while True:
-            if fail_fast and abort.is_set():
-                return {"ok": False, "error": "aborted after earlier batch failure"}
-            try:
-                result = evaluate_one(
-                    base_url,
-                    model,
-                    questions,
-                    state,
-                    api=api,
-                    effort=effort,
-                    api_key=api_key,
-                    timeout=timeout,
-                    cache_dir=cache_dir,
-                    cache_namespace=cache_namespace,
-                    cache_backend=cache_backend,
-                    prompt_cache_key=prompt_cache_key,
-                    prompt_cache_options=prompt_cache_options,
-                    limiter=shared_limiter,
-                    abort=abort if fail_fast else None,
-                )
-                return {"ok": True, **result}
-            except RetryableEndpointError as exc:
-                if exc.status_code == 429:
-                    shared_limiter.record_rate_limit(exc.retry_after)
-                    if rate_limit_attempts >= max_429_retries:
-                        if fail_fast:
-                            abort.set()
-                        return {"ok": False, "error": str(exc)}
-                    rate_limit_attempts += 1
-                    continue
-                if non_429_attempts >= retries:
-                    if fail_fast:
-                        abort.set()
-                    return {"ok": False, "error": str(exc)}
-                shared_limiter.sleep_retry(
-                    non_429_attempts, retry_after=exc.retry_after
-                )
-                non_429_attempts += 1
-            except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
-                if fail_fast:
-                    abort.set()
-                return {"ok": False, "error": str(exc)}
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(evaluate, states))

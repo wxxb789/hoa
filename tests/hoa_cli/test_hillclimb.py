@@ -316,6 +316,7 @@ class HillclimbTests(unittest.TestCase):
 
     def test_hillclimb_retries_429_but_fails_fast_on_non_429_errors(self) -> None:
         from argparse import Namespace
+        from dataclasses import replace
 
         from hoa_cli.decisions.client import RetryableEndpointError
         from hoa_cli.rubrics.hillclimb_commands import _judge
@@ -345,9 +346,7 @@ class HillclimbTests(unittest.TestCase):
                 ],
             }
 
-        with patch("hoa_cli.decisions.client._post", side_effect=flaky_429), \
-                patch("hoa_cli.decisions.client.time.sleep"):
-            preds = predict(rows, stage_cfg, judge)
+        preds = predict(rows, stage_cfg, replace(judge, transport=flaky_429))
         self.assertEqual([p.choice for p in preds], ["alpha", "routine"])
         self.assertEqual(seen["case-positive"], 2)
 
@@ -358,8 +357,6 @@ class HillclimbTests(unittest.TestCase):
             calls_503["n"] += 1
             raise RetryableEndpointError("HTTP endpoint returned status 503", status_code=503)
 
-        with patch("hoa_cli.decisions.client._post", side_effect=fail_503), \
-                patch("hoa_cli.decisions.client.time.sleep"):
-            with self.assertRaisesRegex(ValueError, "503"):
-                predict([rows[0]], stage_cfg, judge)
+        with self.assertRaisesRegex(ValueError, "503"):
+            predict([rows[0]], stage_cfg, replace(judge, transport=fail_503))
         self.assertEqual(calls_503["n"], 1)

@@ -64,7 +64,7 @@ def test_digest_collapses_replayed_origins_and_groups_incidents_without_endpoint
     def offline(*args):
         pytest.fail("offline commands must not use the decision endpoint")
 
-    monkeypatch.setattr(client, "_post", offline)
+    monkeypatch.setattr(client, "post_json", offline)
     source, output, outcomes = (tmp_path / name for name in ("l3-scored.jsonl", "signals.jsonl", "outcomes.jsonl"))
     breach = _scored("a", "s1", status="already_covered", rule_id="fixture:overlay")
     copy = {**breach, "id": "a-copy", "l1_taxonomy": " CONFIG_OWNERSHIP_DRIFT ",
@@ -436,7 +436,7 @@ def test_mine_judge_retains_provider_usage_elapsed_and_local_cache_status(tmp_pa
                           "input_tokens_details": {"cached_tokens": 20}},
                 "answers": [{"choice": "target_gap"}, {"choice": "no_matching_rule"}, {"score": 2}]}
 
-    monkeypatch.setattr(client, "_post", post)
+    monkeypatch.setattr(client, "post_json", post)
     command = ("judge", "--stage", "l3-novelty", "--base-url", "http://127.0.0.1:1", "--model", "fixture",
                "--workers", "1", "--max-rps", "0", "--cache-dir", cache, "--cache-backend", "sqlite",
                "--input", source, "--output", scored)
@@ -462,7 +462,7 @@ def test_mine_judge_writes_value_answers_that_offline_commands_read(tmp_path, mo
     def post(request, timeout):
         return {"answers": [{"choice": "target_gap"}, {"choice": "no_matching_rule"}, {"score": 2}]}
 
-    monkeypatch.setattr(client, "_post", post)
+    monkeypatch.setattr(client, "post_json", post)
     assert _run("judge", "--stage", "l3-novelty", "--base-url", "http://127.0.0.1:1", "--model", "fixture",
                 "--workers", "1", "--max-rps", "0", "--input", source, "--output", scored) == 0
     answers = read_jsonl(scored)[0]["judgment"]["answers"]
