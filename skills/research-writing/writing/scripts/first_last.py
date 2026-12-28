@@ -30,7 +30,7 @@ BOILER = [
 DATE_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}|[A-Z][a-z]{2} \d{1,2}, \d{4})\s*")
 
 
-def paragraphs(path: Path):
+def paragraphs(path: Path) -> list[str]:
     t = path.read_text()
     t = re.sub(r"─+ \[TRUNCATED\].*", "", t, flags=re.S)
     t = re.sub(r"```.*?```", "", t, flags=re.S)      # code blocks out
@@ -58,7 +58,7 @@ def paragraphs(path: Path):
     return out
 
 
-def main():
+def main() -> None:
     d = Path(sys.argv[1])
     prefix = sys.argv[2] if len(sys.argv) > 2 else ""
     files = [f for f in sorted(d.glob(f"{prefix}*.md")) if f.stat().st_size > 800]

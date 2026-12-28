@@ -43,6 +43,7 @@ import shlex
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Generator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -129,7 +130,7 @@ def default_queue_file() -> Path:
 
 
 @contextlib.contextmanager
-def queue_lock(path: Path, timeout: float = LOCK_WAIT_SECONDS):
+def queue_lock(path: Path, timeout: float = LOCK_WAIT_SECONDS) -> Generator[None]:
     """Cross-platform exclusive lock file for queue read-modify-write operations."""
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_suffix(path.suffix + ".lock")
@@ -724,8 +725,8 @@ def process_one_cycle(
     starve_threshold: int,
     max_blocked_attempts: int,
     no_progress_deadline: float = DEFAULT_NO_PROGRESS_DEADLINE_S,
-    attempter=attempt_land_entry,
-    **attempt_kwargs,
+    attempter: Callable[..., tuple[str, str]] = attempt_land_entry,
+    **attempt_kwargs: object,
 ) -> tuple[QueueEntry | None, str, bool]:
     """Pick at most one eligible entry, attempt to land it, and return (entry, line, persist)."""
     entry = select_next_entry(

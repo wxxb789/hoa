@@ -25,7 +25,7 @@ from machine_review import (
 )
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True, help="completed UTF-8 report file")
     parser.add_argument("--head", required=True, help="exact full 40-hex reviewed PR head SHA")

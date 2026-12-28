@@ -26,7 +26,7 @@ CONCL = r"(这说明|这意味着|也就是说|关键在于|道理很简单|换�
 SCENE = r"(屏幕|翻到|读到|打开|关掉|运行|报错|提交|改完|跑通)"
 
 
-def stats(body):
+def stats(body: str) -> dict[str, float]:
     chars = len(re.sub(r"\s", "", body))
     nums = re.findall(r"\d[\d,\.]*", body)
     sents = [s for s in re.split(r"[。！？]", body) if len(s.strip()) > 1]
@@ -48,7 +48,7 @@ def stats(body):
     )
 
 
-def main():
+def main() -> None:
     text = Path(sys.argv[1]).read_text(encoding="utf-8")
     text = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.S)
     code = re.findall(r"```.*?```", text, flags=re.S)
