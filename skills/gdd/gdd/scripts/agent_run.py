@@ -534,7 +534,7 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
         state["stale_recovered"] = True
         note = f"runner/agent pids {state.get('pid')}/{state.get('agent_pid')} died without finalizing"
     # A finished run has no open tool, even when its end event never arrived.
-    state.update({"note": note} if note else {}, **(extra or {}), current_tool=None)
+    state.update({"note": note} if note else {}, **{**(extra or {}), "current_tool": None})
     if schema := plan.get("schema"):
         state.update(stage_result.record(run_dir, acc["answer"], acc["structured"], schema))
     # a native structured result is the JSON alone: keep the report written before it in answer.md
