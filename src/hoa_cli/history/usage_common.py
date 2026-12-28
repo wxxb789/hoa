@@ -267,6 +267,14 @@ def usage_files(
             if path.is_file():
                 paths.append(path)
                 break
+    if source == "codex":
+        # Mid-compression a rollout exists as .jsonl and .jsonl.zst; read it once.
+        names = set(paths)
+        paths = [
+            p
+            for p in paths
+            if not (p.name.endswith(".zst") and p.with_name(p.name[:-4]) in names)
+        ]
     for path in paths:
         realpath = path.resolve()
         if realpath not in seen:

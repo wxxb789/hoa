@@ -526,7 +526,7 @@ def _parse_codex_sqlite(
         parsed_id = tid
         if rollout_raw:
             try:
-                rollout_path = (db_path.parent / rollout_raw).resolve()
+                rollout_path = codex_log.resolve(db_path.parent / rollout_raw).resolve()
             except OSError, ValueError:
                 pass
             else:

@@ -43,16 +43,31 @@ def is_rollout(path: Path) -> bool:
     )
 
 
+def resolve(path: Path) -> Path:
+    """The rollout on disk: Codex compresses ``.jsonl`` to ``.jsonl.zst`` in place, and an
+    index may still name the uncompressed path."""
+    zst = path.with_name(path.name + ".zst")
+    return zst if not path.is_file() and zst.is_file() else path
+
+
 def rollouts(root: Path) -> list[Path]:
+    """Every rollout under ``root``; mid-compression, the ``.jsonl`` wins over its ``.zst``."""
+    found = {p for pattern in ROLLOUT_GLOBS for p in root.rglob(pattern) if p.is_file()}
     return sorted(
-        {p for pattern in ROLLOUT_GLOBS for p in root.rglob(pattern) if p.is_file()}
+        p
+        for p in found
+        if p.with_name(p.name.removesuffix(".zst")) not in found
+        or not p.name.endswith(".zst")
     )
 
 
 def open_binary(path: Path) -> io.BufferedIOBase:
     """A binary stream of the rollout's JSONL bytes, decompressing ``.zst``."""
     if path.name.endswith(".zst"):
-        return io.BytesIO(zstd.decompress(path.read_bytes()))
+        try:
+            return io.BytesIO(zstd.decompress(path.read_bytes()))
+        except zstd.ZstdError as exc:
+            raise OSError(f"{path.name}: unreadable zstd ({exc})") from exc
     return path.open("rb")
 
 
@@ -125,15 +140,26 @@ def is_tool_item(item_type: str) -> bool:
 def tool_failed(item: dict) -> bool:
     """A completed tool item failed: ``status: failed``, a non-zero exit code, or an MCP error."""
     exit_code = item.get("exit_code", item.get("exitCode"))
-    result = raw if isinstance(raw := item.get("result"), dict) else {}
+    raw = item.get("result")
+    if isinstance(raw, str):  # a pre-pagination MCP output is a JSON string
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    result = raw if isinstance(raw, dict) else {}
     if isinstance(ok := result.get("Ok"), dict):
         result = ok
+    structured = result.get("structuredContent", result.get("structured_content"))
     return (
         item.get("status") == "failed"
         or (type(exit_code) is int and exit_code != 0)
-        or result.get("isError") is True
         or "Err" in result
         or bool(item.get("error"))
+        or any(
+            isinstance(part, dict)
+            and (part.get("isError") is True or part.get("is_error") is True)
+            for part in (result, structured)
+        )
     )
 
 

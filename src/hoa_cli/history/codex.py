@@ -9,7 +9,7 @@ from itertools import batched, groupby
 from operator import itemgetter
 from pathlib import Path
 
-from .codex_log import is_rollout, rollouts
+from .codex_log import is_rollout, resolve, rollouts
 from .codex_rollout import (
     _codex_clean_thread,
     _codex_project,
@@ -181,20 +181,24 @@ def extract_codex_root(
                     coverage["skipped_threads"] += 1
                     continue
                 include_clean = _codex_clean_thread(source, role)
-                rollout = root / rollout_path if rollout_path else None
+                rollout = resolve(root / rollout_path) if rollout_path else None
                 if rollout is not None and is_rollout(rollout) and rollout.is_file():
-                    parsed = _read_codex_rollout_with_cursor(
-                        rollout,
-                        scope,
-                        check_mtime=False,
-                        models=(row_model,) if row_model else (),
-                        providers=(row_provider,) if row_provider else (),
-                    )
+                    try:
+                        parsed = _read_codex_rollout_with_cursor(
+                            rollout,
+                            scope,
+                            check_mtime=False,
+                            models=(row_model,) if row_model else (),
+                            providers=(row_provider,) if row_provider else (),
+                        )
+                    except OSError as exc:
+                        print(f"codex: skipped {exc}", file=sys.stderr)
+                        parsed = None  # counted as skipped below
                     if parsed is None:
                         coverage["skipped_threads"] += 1
                         continue
                     meta, steps = parsed
-                    meta["is_subagent"] = source == "subagent"
+                    meta["is_subagent"] = meta["is_subagent"] or source == "subagent"
                     emit_thread(
                         tid,
                         project,
@@ -314,9 +318,13 @@ def extract_codex_root(
                         and stat_now.st_mtime_ns == prev.mtime_ns
                     ):
                         continue
-                parsed = _read_codex_rollout_with_cursor(
-                    rollout, scope, check_project=True
-                )
+                try:
+                    parsed = _read_codex_rollout_with_cursor(
+                        rollout, scope, check_project=True
+                    )
+                except OSError as exc:
+                    print(f"codex: skipped {exc}", file=sys.stderr)
+                    parsed = None  # counted as skipped below
                 if parsed is None:
                     if scope.cursor is None or not scope.cursor.is_json:
                         if scope.modified_since(rollout):
