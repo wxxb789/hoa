@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Callable
+from typing import Any
 from pathlib import Path
 
 import pytest
@@ -35,6 +37,9 @@ from tests.hoa_cli.personal_support import (
     HOSTS,
     AUXILIARY_NAMES,
 )
+
+# A decoded hoa.proposal.v1 record; json.loads gives no narrower type.
+JsonObject = dict[str, Any]
 
 
 def test_host_policy_parity_and_expanded_discovery(tmp_path: Path) -> None:
@@ -393,7 +398,7 @@ def test_hoa_proposal_v1_contract_validation() -> None:
     assert normalized["schema_version"] == "hoa.proposal.v1"
     assert normalized["weakens_gate"] is False
 
-    def rejected(mutator: object, expected: str) -> None:
+    def rejected(mutator: Callable[[JsonObject], object], expected: str) -> None:
         changed = json.loads(json.dumps(record))
         mutator(changed)
         with pytest.raises(P.PersonalError) as caught:
@@ -717,7 +722,7 @@ def test_adopting_block_replacement_keeps_appends_and_other_sections(
     "operation", [P.plan_proposal, P.apply_proposal], ids=["plan", "apply"]
 )
 def test_public_proposal_operations_reject_invalid_record(
-    tmp_path: Path, operation: str
+    tmp_path: Path, operation: Callable[..., object]
 ) -> None:
     _, host = _init_host(tmp_path, "alpha-cap")
     invalid = dict(json.loads(FIXTURE.read_bytes()), weakens_gate=True)
@@ -758,7 +763,7 @@ def test_section_ranges_ignore_fences_and_preserve_original_source(
     ids=["blockquote", "list", "html", "bom"],
 )
 def test_apply_refuses_to_target_a_heading_only_inside_an_example(
-    tmp_path: Path, fake: str, bom: bool
+    tmp_path: Path, fake: bytes, bom: bytes
 ) -> None:
     _, host = _init_host(tmp_path, "alpha-cap")
     skill = host / "my-flow" / "SKILL.md"
@@ -798,7 +803,7 @@ def test_apply_refuses_to_target_a_heading_only_inside_an_example(
     ids=["lazy-paragraph", "indented-code", "html-setext", "pre-canonical"],
 )
 def test_apply_refuses_protected_headings_absorbed_by_non_heading_blocks(
-    tmp_path: Path, absorbed: object, container: object, title: str
+    tmp_path: Path, absorbed: bytes, container: str, title: str
 ) -> None:
     _, host = _init_host(tmp_path, "alpha-cap")
     skill = host / "my-flow" / "SKILL.md"
@@ -826,7 +831,7 @@ def test_apply_refuses_protected_headings_absorbed_by_non_heading_blocks(
     ids=["script", "comment", "pre"],
 )
 def test_apply_preserves_a_closed_html_example_with_gate_words(
-    tmp_path: Path, literal: str
+    tmp_path: Path, literal: bytes
 ) -> None:
     _, host = _init_host(tmp_path, "alpha-cap")
     skill = host / "my-flow" / "SKILL.md"
@@ -881,7 +886,7 @@ def test_proposal_can_fill_a_heading_at_eof_without_terminator(tmp_path: Path) -
 )
 @pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
 def test_proposal_can_append_after_unterminated_eof_block(
-    tmp_path: Path, marker: str, eol: str
+    tmp_path: Path, marker: bytes, eol: bytes
 ) -> None:
     _, host = _init_host(tmp_path, "alpha-cap")
     skill = host / "my-flow" / "SKILL.md"

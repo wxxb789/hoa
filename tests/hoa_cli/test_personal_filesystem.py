@@ -336,12 +336,12 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
         real_unlink = os.unlink
         unlink_attempts = 0
 
-        def always_deny_unlink(path: object, *args: object, **kwargs: object) -> None:
+        def always_deny_unlink(path: str, *, dir_fd: int | None = None) -> None:
             nonlocal unlink_attempts
             if os.fsdecode(path).endswith("held.txt"):
                 unlink_attempts += 1
                 raise PermissionError(errno.EACCES, "file held open by another process")
-            real_unlink(path, *args, **kwargs)
+            real_unlink(path, dir_fd=dir_fd)
 
         with monkeypatch.context() as mp:
             mp.setattr(os, "unlink", always_deny_unlink)
@@ -487,12 +487,12 @@ def test_readonly_staged_files_cleanup_across_init_discover_and_rollback(
         real_rmdir = os.rmdir
         rmdir_attempts = 0
 
-        def always_deny_rmdir(path: object, *args: object, **kwargs: object) -> None:
+        def always_deny_rmdir(path: str, *, dir_fd: int | None = None) -> None:
             nonlocal rmdir_attempts
             if os.fsdecode(path).endswith("sub"):
                 rmdir_attempts += 1
                 raise PermissionError(errno.EACCES, "directory handle locked")
-            real_rmdir(path, *args, **kwargs)
+            real_rmdir(path, dir_fd=dir_fd)
 
         with monkeypatch.context() as mp:
             mp.setattr(os, "rmdir", always_deny_rmdir)
@@ -639,7 +639,7 @@ def test_rollback_refuses_historical_reference_with_distinct_lexical_and_physica
 
 @pytest.mark.parametrize("relative", [False, True])
 def test_personal_writes_accept_parent_components_in_dest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: bool
 ) -> None:
     source = _source(tmp_path, "alpha-cap", "beta-cap", hidden=("beta-cap",))
     cwd = tmp_path / "work"
@@ -776,12 +776,14 @@ def test_rollback_continues_tracked_file_recovery_after_first_restore_is_locked(
             raise OSError("interrupted after manifest replacement")
         return replace(path, target)
 
-    def fail_restore(path: Path, data: object, **kwargs: object) -> object:
+    def fail_restore(
+        path: Path, data: bytes, *, retries: int = 5, retry_delay: float = 0.02
+    ) -> None:
         if path == _manifest(host):
             raise PermissionError("manifest locked on restore")
         if path == sidecar:
             raise PermissionError("sidecar locked on restore")
-        return write(path, data, **kwargs)
+        write(path, data, retries=retries, retry_delay=retry_delay)
 
     monkeypatch.setattr(Path, "replace", fail_manifest)
     monkeypatch.setattr(mutation, "atomic_write_bytes", fail_restore)
@@ -811,15 +813,17 @@ def test_snapshot_parent_recovery_removes_only_owned_directories(
     before = _tree_hash(host)
     mkdir, rmdir, replace = Path.mkdir, Path.rmdir, Path.replace
 
-    def race(path: Path, *args: object, **kwargs: object) -> object:
+    def race(
+        path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
         if path == parent and fault != "parent-cleanup":
             if fault != "before-mkdir":
-                mkdir(path, *args, **kwargs)
+                mkdir(path, mode, parents, exist_ok)
             if fault == "external-mkdir":
                 (path / "user-data").write_bytes(b"external data")
                 raise PermissionError("external parent appeared")
             raise KeyboardInterrupt("interrupted while creating parent")
-        return mkdir(path, *args, **kwargs)
+        return mkdir(path, mode, parents, exist_ok)
 
     def abort_apply(path: Path, target: Path) -> object:
         if target == _manifest(host):
@@ -863,7 +867,7 @@ def test_snapshot_parent_recovery_removes_only_owned_directories(
 
 @pytest.mark.parametrize("command", ["update", "rollback"])
 def test_locked_first_tracked_file_can_be_retried_without_orphaning_a_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: object
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
     source, host = _init_host(tmp_path, "alpha-cap")
     _write_skill(source / "skills", "engineering", "beta-cap")

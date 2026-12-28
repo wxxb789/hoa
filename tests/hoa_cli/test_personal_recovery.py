@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+from collections.abc import Callable
+from typing import IO, Any
 from pathlib import Path
 
 import pytest
@@ -21,6 +24,9 @@ from tests.hoa_cli.personal_support import (
     FIXTURE,
 )
 
+StrPath = str | os.PathLike[str]
+OnExc = Callable[[Callable[..., object], str, BaseException], object]
+
 
 @pytest.mark.parametrize("as_json", [False, True])
 def test_committed_rollback_cleanup_failure_matches_manifest(
@@ -36,12 +42,14 @@ def test_committed_rollback_cleanup_failure_matches_manifest(
     retired = host / "my-flow" / ".hoa-snapshots" / snapshot["id"]
     rmtree = shutil.rmtree
 
-    def fail_cleanup(path: Path, *args: object, **kwargs: object) -> object:
+    def fail_cleanup(
+        path: StrPath, ignore_errors: bool = False, onexc: OnExc | None = None
+    ) -> None:
         if Path(path) == retired:
             error = FileNotFoundError("retired snapshot cleanup failed")
             error.add_note("cleanup detail must not be lost")
             raise error
-        return rmtree(path, *args, **kwargs)
+        rmtree(path, ignore_errors, onexc=onexc)
 
     monkeypatch.setattr(shutil, "rmtree", fail_cleanup)
     rc, out, err = _personal(host, "rollback", *(("--json",) if as_json else ()))
@@ -98,7 +106,7 @@ def test_interrupted_publish_never_removes_an_uncertain_live_package(
 
 @pytest.mark.parametrize("substitute", [False, True])
 def test_manifest_replace_interrupt_requires_observed_candidate_identity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, substitute: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, substitute: bool
 ) -> None:
     _, host = _init_host(tmp_path, "alpha-cap")
     manifest_path = _manifest(host)
@@ -383,18 +391,27 @@ def test_post_commit_failures_keep_the_published_manifest(
     apply, open_file, rmtree = mutation.PersonalWrite._apply, Path.open, shutil.rmtree
     retired_backups = set()
 
-    def interrupt_on_return(operation: str) -> None:
-        apply(operation)
+    def interrupt_on_return(self: mutation.PersonalWrite) -> None:
+        apply(self)
         raise KeyboardInterrupt("after successful apply")
 
-    def inspect(path: Path, *args: object, **kwargs: object) -> object:
+    def inspect(
+        path: Path,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[Any]:
         if path.parent in retired_backups:
             if fault == "backup-denied":
                 raise PermissionError("backup inspection denied")
             raise KeyboardInterrupt("backup inspection interrupted")
-        return open_file(path, *args, **kwargs)
+        return open_file(path, mode, buffering, encoding, errors, newline)
 
-    def dispose(path: Path, *args: object, **kwargs: object) -> object:
+    def dispose(
+        path: StrPath, ignore_errors: bool = False, onexc: OnExc | None = None
+    ) -> None:
         selected = (
             Path(path) == first
             if fault == "snapshot-cleanup"
@@ -402,7 +419,7 @@ def test_post_commit_failures_keep_the_published_manifest(
         )
         if selected:
             raise KeyboardInterrupt("post-commit cleanup interrupted")
-        return rmtree(path, *args, **kwargs)
+        rmtree(path, ignore_errors, onexc=onexc)
 
     if fault == "exit-apply":
         monkeypatch.setattr(mutation.PersonalWrite, "_apply", interrupt_on_return)

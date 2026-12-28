@@ -244,9 +244,9 @@ def _harness_checks(
     ):
         if str(path) not in sys.path:
             sys.path.insert(0, str(path))
-    import check_contract_graph  # type: ignore
-    import check_frontmatter  # type: ignore
-    import check_skill_links  # type: ignore
+    import check_contract_graph
+    import check_frontmatter
+    import check_skill_links
 
     repo = tmp_path / "harness-repo"
     skills = repo / "skills" / "gdd"
