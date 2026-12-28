@@ -139,7 +139,8 @@ def numbered_records(
         return
 
     borrowed = stream_stats.pop("_stream", None) if stream_stats is not None else None
-    if isinstance(borrowed, BufferedReader):
+    if borrowed is not None:
+        assert isinstance(borrowed, BufferedReader), type(borrowed)
         yield from _iter_bounded_stream(borrowed, max_bytes, stream_stats)
         return
     with path.open("rb") as stream:
