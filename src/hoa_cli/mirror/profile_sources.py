@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..history import agy_log, codex_log
+from ..history.omp_log import omp_host
+from ..history.session_events import HOSTS, native_id, session_key
 from ..history.gdd_artifacts import MACHINE_REVIEW_MARKER
 from ..history.redact import redact_text
 from ..history.usage import (
@@ -455,7 +457,7 @@ def _native_sessions(
     evidence.paths.add(path)
     files = [(path, path)]
     if kind == "omp/pi":
-        raw, stats = parse_omp_root(path.parent, files)
+        raw, stats = parse_omp_root(path.parent, files, source=omp_host(path))
     elif kind == "claude":
         [(raw, stats)] = parse_claude_roots([(path.parent, path.name, files)])
     elif kind == "codex":
@@ -471,8 +473,11 @@ def _native_sessions(
         evidence.origin(row.get("data_origin"))
         # Some adapters fall back to the bare filename. It is not a cross-file identity.
         sid = row["session_id"]
-        if sid == path.name:
+        if native_id(sid) == path.name:
             sid = path.as_posix()
+        elif kind == "gdd-run" and (agent := str(row.get("agent") or "")) in HOSTS:
+            # A GDD state stores the Host's native id; its session is the Host's key.
+            sid = session_key(agent, sid)
         by_session[sid].append(price_record(record_from_mapping(row), table))
     usage = {}
     for sid, records in by_session.items():

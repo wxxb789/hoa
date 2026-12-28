@@ -21,6 +21,7 @@ from ..history.enrich import (
     span_target_rank,
 )
 from ..history.redact import redact_text
+from ..history.session_events import HOSTS, session_key
 from ..io import atomic_write_bytes, canonical_json_text, sha256_canonical_json
 
 _FEEDBACK = {"accepted", "rejected", "done", "deferred", "rolled_back"}
@@ -84,16 +85,20 @@ def _session(row: dict, *, fallback: str = "id") -> _Session:
 
 
 class _Origins:
+    """Resolve a session to its root's origin fingerprint. Session ids are global
+    ``{host}:{native}`` keys (``session_events.session_key``), so a ``parent_session`` names
+    its parent directly; a bare native parent gets the child's host prefix."""
+
     def __init__(self) -> None:
         self.parents: dict[_Session, set[str]] = defaultdict(set)
-        self.conversations: dict[tuple[str, str], set[_Session]] = defaultdict(set)
+        self.by_id: dict[str, _Session] = {}
         self.fingerprints: dict[_Session, str] = {}
         self.resolved: dict[_Session, str] = {}
 
     def add(self, session: _Session, row: dict) -> None:
         runtime, _, session_id = session
-        if session_id.startswith("agy:"):
-            self.conversations[runtime, session_id.rsplit(":", 1)[-1]].add(session)
+        # A {host}:{native} key is global; anything else is only unique within its runtime.
+        self.by_id.setdefault(self._global(runtime, session_id), session)
         if fingerprint := _text(row.get("origin_fingerprint")):
             self.fingerprints.setdefault(session, fingerprint)
         if parent := _text(row.get("parent_session")):
@@ -101,34 +106,14 @@ class _Origins:
 
     def _parent_key(self, session: _Session, parent: str) -> _Session:
         runtime, project, session_id = session
-        if session_id.startswith("agy:"):
-            if parent.startswith("agy:"):
-                parent_project, separator, _ = parent.removeprefix("agy:").rpartition(
-                    ":"
-                )
-                if separator:
-                    return runtime, parent_project, parent
-            matches = self.conversations.get((runtime, parent))
-            if not matches:
-                return runtime, project, f"agy:{project}:{parent}"
-            if len(matches) != 1:
-                raise ValueError(
-                    f"ambiguous parent_session {parent!r} for {session_id}"
-                )
-            return next(iter(matches))
+        host = session_id.partition(":")[0]
+        key = session_key(host, parent) if host in HOSTS else parent
+        return self.by_id.get(self._global(runtime, key), (runtime, project, key))
 
-        prefix = f"{session_id.partition(':')[0]}:{project}:"
-        if session_id.startswith(prefix) and not parent.startswith(prefix):
-            path = parent.replace("\\", "/")
-            if path.endswith(".jsonl"):
-                _, separator, relative = f"/{path}".rpartition(f"/{project}/")
-                parent = (
-                    (relative if separator else path)
-                    .removesuffix(".jsonl")
-                    .replace("/", ":")
-                )
-            parent = prefix + parent
-        return runtime, project, parent
+    @staticmethod
+    def _global(runtime: str, session_id: str) -> str:
+        host = session_id.partition(":")[0]
+        return session_id if host in HOSTS else f"{runtime}\0{session_id}"
 
     def get(self, session: _Session) -> str:
         root = session

@@ -225,8 +225,8 @@ def test_nested_subagents_forks_and_new_session_headers(
     assert tasks["parent-task"]["roles"]["worker"]["tokens"]["total_tokens"] == 10
     assert tasks["parent-task"]["tokens"]["total_tokens"] == 20
     assert tasks["fork-task"]["tokens"]["total_tokens"] == 10
-    assert tasks["first-task"]["sessions"] == ["first-session"]
-    assert tasks["second-task"]["sessions"] == ["second-session"]
+    assert tasks["first-task"]["sessions"] == [f"{source}:first-session"]
+    assert tasks["second-task"]["sessions"] == [f"{source}:second-session"]
     assert report["summary"]["turns_total"] == 5
     assert report["summary"]["coverage"]["sessions_pct"] == 100.0
 
@@ -371,7 +371,7 @@ def test_gdd_codex_dispatch_uses_one_inclusive_run_or_raw_session(
 
     (gdd,) = analyze(tmp_path, "--logs-root", root)["tasks"]
     assert gdd["task_id"] == "gdd:demo:0002"
-    assert gdd["sessions"] == ["codex-thread"]
+    assert gdd["sessions"] == ["codex:codex-thread"]
     assert gdd["stages"]["implement"] == {"attempts": 1, "roles": ["stages"]}
     assert gdd["retry_attempts"] == 0
     assert gdd["coverage"]["turns_with_usage"] == gdd["coverage"]["turns_total"] == 1
@@ -409,7 +409,7 @@ def test_gdd_resumed_codex_attempts_count_each_run_not_the_overlapping_raw_threa
     report = analyze(tmp_path, "--logs-root", root)
     (gdd,) = report["tasks"]
     assert gdd["task_id"] == "gdd:demo:0002"
-    assert gdd["sessions"] == ["codex-thread"]
+    assert gdd["sessions"] == ["codex:codex-thread"]
     assert gdd["retry_attempts"] == 1
     assert gdd["coverage"]["turns_total"] == gdd["coverage"]["turns_with_usage"] == 2
     assert gdd["roles"]["stages"]["tokens"]["total_tokens"] == 120

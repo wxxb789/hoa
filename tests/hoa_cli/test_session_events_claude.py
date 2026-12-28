@@ -69,7 +69,7 @@ def test_mining_usage_and_profile_agree_on_a_session_and_its_subagents(
         ]
     )
     mined = {
-        (sk := json.loads(line))["id"].removeprefix("claude:project:"): sk
+        (sk := json.loads(line))["id"].removeprefix("claude:"): sk
         for line in (tmp_path / "skeletons.jsonl")
         .read_text(encoding="utf-8")
         .splitlines()
@@ -78,7 +78,7 @@ def test_mining_usage_and_profile_agree_on_a_session_and_its_subagents(
         sid: facts for sid, (facts, _) in EXPECTED.items()
     }
     assert {sid: sk["parent_session"] for sid, sk in mined.items()} == {
-        sid: parent and f"claude:project:{parent}"
+        sid: parent and f"claude:{parent}"
         for sid, (_, parent) in EXPECTED.items()
     }
     assert {model for sk in mined.values() for model in sk["models"]} == {
@@ -121,7 +121,7 @@ def test_mining_usage_and_profile_agree_on_a_session_and_its_subagents(
             )
         )
         [session] = profile["proof"]["session_observations"]
-        assert session["session_id"] == sid
+        assert session["session_id"] == f"claude:{sid}"
         assert {k: session["metrics"][k] for k in FACT_KEYS} == facts
 
 

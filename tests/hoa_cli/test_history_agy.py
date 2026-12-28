@@ -616,7 +616,7 @@ class StreamingAndAgyHistoryTests(unittest.TestCase):
             self.assertNotIn(FAKE_TOKEN, jsonl_sk["text"])
             self.assertIn("<REDACTED_GH_TOKEN>", jsonl_sk["text"])
             self.assertIn("TOOL_ERR", jsonl_sk["text"])
-            self.assertEqual(sqlite_sk["parent_session"], "conv-jsonl-1")
+            self.assertEqual(sqlite_sk["parent_session"], "agy:conv-jsonl-1")
             self.assertTrue(sqlite_sk["is_subagent"])
             self.assertIn("Audit cache invalidation", sqlite_sk["text"])
 

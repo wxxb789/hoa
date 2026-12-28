@@ -102,3 +102,21 @@ class Branches:
             self._conversation.add(entry_id)
             self._last = entry_id
         return switched
+
+
+HOSTS = frozenset({"claude", "codex", "omp", "pi", "agy"})
+
+
+def session_key(host: str, native: str, agent: str | None = None) -> str:
+    """The one **Session** identity every consumer uses: ``{host}:{native_session_id}``, and
+    ``…:agent:{agentId}`` for a **Subagent Session** that shares its parent's native id. A key
+    that already carries ``{host}:`` is returned unchanged."""
+    key = native if native.startswith(f"{host}:") else f"{host}:{native}"
+    return f"{key}:agent:{agent}" if agent else key
+
+
+def native_id(key: str) -> str:
+    """The native part of a key from :func:`session_key` (everything after ``{host}:``); a
+    string without a host prefix is already native."""
+    host, sep, native = key.partition(":")
+    return native if sep and host in HOSTS else key

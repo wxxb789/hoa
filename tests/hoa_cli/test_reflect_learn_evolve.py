@@ -820,10 +820,10 @@ def test_evolve_measures_only_the_adopted_signal(tmp_path, personal_skill, case)
             coverage = profile["proof"]["recurrence"]["coverage"]
             paired = before or case == "codex-paired"
             assert coverage["native"].get("tool_retry", {}).get("codex", []) == (
-                [sid] if paired else []
+                [f"codex:{sid}"] if paired else []
             )
             assert coverage.get("incomplete_detectors", {}) == (
-                {} if paired else {"tool_retry": [sid]}
+                {} if paired else {"tool_retry": [f"codex:{sid}"]}
             )
             if before:
                 (signal,) = profile["proof"]["recurrence"]["signals"]
@@ -863,13 +863,14 @@ def test_evolve_measures_only_the_adopted_signal(tmp_path, personal_skill, case)
         assert before["rate"] == after["rate"] == 0.5
         assert measured["outcome"] == "unchanged"
     else:
+        post_id = "codex:post" if case.startswith("codex-") else "post"
         assert before["rate"] == 1.0
-        assert after["population"] == ["post"]
+        assert after["population"] == [post_id]
         if case == "codex-paired":
             assert after["rate"] == 0.0 and measured["outcome"] == "reduced"
         else:
             assert after["rate"] is None and measured["outcome"] == "unknown"
-            assert after["uncertain_sessions"] == ([] if case == "absent" else ["post"])
+            assert after["uncertain_sessions"] == ([] if case == "absent" else [post_id])
 
 
 def test_preference_ttl_cannot_be_rolled_back_into_active_resolution(
@@ -1110,13 +1111,13 @@ def test_native_transcripts_supply_corrections_and_retries_not_false_absence(tmp
     ]
     assert correction_fact["distinct_observed_origins"] == 2
     assert {item["session_id"] for item in proof["session_observations"]} >= {
-        "native-a",
-        "native-b",
+        "omp:native-a",
+        "omp:native-b",
     }
     recurrence = proof["recurrence"]
-    assert recurrence["population"] == ["native-a"]
+    assert recurrence["population"] == ["omp:native-a"]
     correction_evidence = recurrence["signals"][correction_fact["id"]]["correction"]
-    assert correction_evidence["sessions"] == ["native-a"]
+    assert correction_evidence["sessions"] == ["omp:native-a"]
     assert any("waste" in item["kinds"] for item in proof["signals"])
     assert {item["kind"] for item in profile["recommendations"]} >= {
         "repeat-correction",

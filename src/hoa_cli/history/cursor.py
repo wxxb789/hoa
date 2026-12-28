@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..io import atomic_write_text
 
-CURSOR_VERSION = 2
+CURSOR_VERSION = 3  # 3: span ids are {host}:{native} Session keys (Goal 0021)
 _HEAD_HASH_BYTES = 512
 
 

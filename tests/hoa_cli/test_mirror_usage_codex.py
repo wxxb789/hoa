@@ -122,7 +122,7 @@ def test_codex_cumulative_snapshot_keeps_later_deltas_and_sqlite(
     assert task(report, "task-stream")["tokens"] == tokens(
         1000, 200, 400, 100, 80, 1200
     )
-    (sqlite_task,) = [t for t in report["tasks"] if "sql-1" in t["sessions"]]
+    (sqlite_task,) = [t for t in report["tasks"] if "codex:sql-1" in t["sessions"]]
     assert sqlite_task["tokens"]["input_tokens"] is None
     assert sqlite_task["tokens"]["total_tokens"] == 500
     assert sqlite_task["coverage"]["turns_with_usage"] == 1
@@ -314,7 +314,7 @@ def test_codex_sqlite_fills_absent_usage_without_erasing_failed_turns(
     )
 
     (only,) = analyze(tmp_path, "--codex-root", root)["tasks"]
-    assert only["sessions"] == ["sqlite-thread"]
+    assert only["sessions"] == ["codex:sqlite-thread"]
     assert only["tokens"]["total_tokens"] == total
     assert only["tokens"]["input_tokens"] is None
     assert only["coverage"]["turns_with_usage"] == int(total is not None)

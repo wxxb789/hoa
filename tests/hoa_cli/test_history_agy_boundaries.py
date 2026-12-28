@@ -277,7 +277,7 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 cursor = tmp / "cursor.json"
                 prior_wm = "2026-12-05T00:00:00+00:00"
                 cursor.write_text(
-                    json.dumps({"version": 2, "last_run_at": prior_wm, "files": {}})
+                    json.dumps({"version": 3, "last_run_at": prior_wm, "files": {}})
                     + "\n",
                     encoding="utf-8",
                 )
@@ -677,7 +677,7 @@ class HistoryAgyBoundaryRegressionTests(unittest.TestCase):
                 newer_wm = "2026-12-10T00:00:00+00:00"
                 backfill_since = "2026-12-01T00:00:00+00:00"
                 cursor.write_text(
-                    json.dumps({"version": 2, "last_run_at": newer_wm, "files": {}})
+                    json.dumps({"version": 3, "last_run_at": newer_wm, "files": {}})
                     + "\n",
                     encoding="utf-8",
                 )

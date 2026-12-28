@@ -153,8 +153,8 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
 
             focal_scored = tmp / "focal.jsonl"
             control_scored = tmp / "control.jsonl"
-            _write_jsonl(focal_scored, [_scored_row("omp:proj-default:sess1@L1-8")])
-            _write_jsonl(control_scored, [_scored_row("omp:proj-default:sess1@L1-8")])
+            _write_jsonl(focal_scored, [_scored_row("omp:sess1@L1-8")])
+            _write_jsonl(control_scored, [_scored_row("omp:sess1@L1-8")])
             contrast_json, _ = self._run(
                 "mine", "contrast",
                 "--focal", str(focal_scored),
@@ -413,7 +413,7 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
             by_id = {sk["id"]: sk for sk in self._rows(out / "skeletons.jsonl")}
 
             self.assertEqual(
-                by_id["omp:proj-zero:s1"]["omp_eval_telemetry"],
+                by_id["omp:z1"]["omp_eval_telemetry"],
                 {
                     "eval_bypass_ratio": None,
                     "ptc_adoption": 0.0,
@@ -426,7 +426,7 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                 },
             )
             self.assertEqual(
-                by_id["omp:proj-zero:s2"]["omp_eval_telemetry"],
+                by_id["omp:z2"]["omp_eval_telemetry"],
                 {
                     "eval_bypass_ratio": None,
                     "ptc_adoption": None,
@@ -521,8 +521,8 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
 
             focal_scored = tmp / "focal.jsonl"
             control_scored = tmp / "control.jsonl"
-            _write_jsonl(focal_scored, [_scored_row("omp:proj:o1@L1-8", "patch_thrash")])
-            _write_jsonl(control_scored, [_scored_row("pi:proj:p1@L1-6", "patch_thrash")])
+            _write_jsonl(focal_scored, [_scored_row("omp:o1@L1-8", "patch_thrash")])
+            _write_jsonl(control_scored, [_scored_row("pi:p1@L1-6", "patch_thrash")])
 
             contrast_json_str, _ = self._run(
                 "mine", "contrast",

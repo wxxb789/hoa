@@ -11,6 +11,7 @@ from . import codex_log
 from .session_events import session_facts
 from .usage_codex_reconcile import _append_codex_record, _select_codex_representation
 from .usage_common import (
+    keyed,
     ROLES,
     _as_str,
     _empty_tokens,
@@ -658,6 +659,7 @@ def parse_codex_roots(
             records.append(record)
             stats["snapshot_modes"][record["snapshot_mode"]] += 1
     for records, stats in parsed:
+        keyed(records, "codex")
         stats["turns_total"] = len(records)
         stats["turns_with_usage"] = sum(record["has_usage"] for record in records)
         stats["sessions"] = len({record["session_id"] for record in records})

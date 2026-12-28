@@ -259,7 +259,7 @@ class SessionHistoryMiningTests(unittest.TestCase):
                 root / "out", "--codex-root", str(root), "--allow-regex", r"^C:\\src\\Demo",
                 "--deny-regex", r"\\Excluded$",
             )
-            self.assertEqual(sk["id"], "codex:C-src-Demo:r1")
+            self.assertEqual(sk["id"], "codex:r1")
             self.assertEqual(sk["runtime"], "codex")
             self.assertEqual(sk["user_turns"], 1)
             self.assertEqual(sk["tool_errors"], 1)
@@ -291,7 +291,7 @@ class SessionHistoryMiningTests(unittest.TestCase):
             manifest, skeletons, spans = self._extract_codex(
                 root / "out", "--codex-root", str(root / "first"), "--codex-root", str(root / "second"),
             )
-            self.assertEqual({sk["id"] for sk in skeletons}, {"codex:src-demo:first", "codex:src-demo:second"})
+            self.assertEqual({sk["id"] for sk in skeletons}, {"codex:first", "codex:second"})
             self.assertEqual([entry["jsonl_backed"] for entry in manifest["coverage"]["codex"]], [1, 1])
             self.assertEqual([(sp["l_start"], sp["l_end"]) for sp in spans], [(2, 5), (2, 5)])
             for sk in skeletons:
@@ -388,7 +388,7 @@ class SessionHistoryMiningTests(unittest.TestCase):
             manifest, skeletons, spans = self._extract_codex(tmp / "out", "--codex-root", str(root))
             coverage, = manifest["coverage"]["codex"]
             self.assertEqual((coverage["sqlite_backed"], coverage["skipped_threads"]), (502, 1))
-            self.assertEqual({sk["id"] for sk in skeletons}, {f"codex:repo:{tid}" for tid in ids[:-1]})
+            self.assertEqual({sk["id"] for sk in skeletons}, {f"codex:{tid}" for tid in ids[:-1]})
             self.assertEqual({(sp["l_start"], sp["l_end"]) for sp in spans}, {(7, 7)})
             self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, before)
 
@@ -427,7 +427,7 @@ class SessionHistoryMiningTests(unittest.TestCase):
                 out, "--claude-root", str(tmp / "claude"), "--codex-root", str(codex), "--since", since,
             )
             self.assertEqual(manifest["since"], since)
-            self.assertEqual({sk["id"] for sk in skeletons}, {"claude:C--repos-demo:new", "codex:C-repos-demo:fresh"})
+            self.assertEqual({sk["id"] for sk in skeletons}, {"claude:new", "codex:fresh"})
 
             claude_span = next(sp for sp in spans if sp["runtime"] == "claude-code")
             codex_span = next(sp for sp in spans if sp["runtime"] == "codex")
@@ -536,7 +536,7 @@ class SessionHistoryMiningTests(unittest.TestCase):
             }
             spans = [json.loads(line) for line in (out / "spans.jsonl").read_text(encoding="utf-8").splitlines()]
 
-            pi = skeletons["pi:--C--repos-demo--:pi1"]
+            pi = skeletons["pi:pi1"]
             self.assertEqual(
                 (pi["models"], pi["providers"]),
                 (["/models/big-model", "big-model", "small-model"], ["hosted", "local"]),
@@ -552,14 +552,14 @@ class SessionHistoryMiningTests(unittest.TestCase):
                 (["/models/big-model", "big-model", "small-model"], 2),
             )
 
-            main_sk = skeletons["omp:--C--repos-demo--:2026-01-01T12-00-00.123Z_abc"]
+            main_sk = skeletons["omp:abc"]
             self.assertFalse(main_sk["is_subagent"])
             self.assertIsNone(main_sk["parent_session"])
             self.assertEqual((main_sk["models"], main_sk["providers"]), (["deep-model"], ["acme"]))
 
-            sub_sk = skeletons["omp:--C--repos-demo--:2026-01-01T12-00-00.123Z_abc:Reviewer.Judge"]
+            sub_sk = skeletons["omp:2026-01-01T12-00-00.123Z_abc:Reviewer.Judge"]
             self.assertTrue(sub_sk["is_subagent"])
-            self.assertEqual(sub_sk["parent_session"], str(main))
+            self.assertEqual(sub_sk["parent_session"], "omp:abc")
             self.assertEqual(sub_sk["stop_anomalies"], 1)
             self.assertIn("stop=error", sub_sk["text"])
             self.assertIn("context window exceeded", sub_sk["text"])
@@ -568,9 +568,10 @@ class SessionHistoryMiningTests(unittest.TestCase):
             self.assertTrue(sub_span["is_subagent"])
             self.assertTrue(sub_span["has_pivot"])
 
-            deep_sk = skeletons["omp:--C--repos-demo--:2026-01-01T12-00-00.123Z_abc:Reviewer.Judge:Leaf"]
+            deep_sk = skeletons["omp:2026-01-01T12-00-00.123Z_abc:Reviewer.Judge:Leaf"]
             self.assertTrue(deep_sk["is_subagent"])
-            self.assertEqual(deep_sk["parent_session"], str(session / "Reviewer.Judge.jsonl"))
+            # A parent without a header id has no native identity to point to.
+            self.assertIsNone(deep_sk["parent_session"])
             self.assertEqual((deep_sk["models"], deep_sk["providers"]), (["judge-model"], ["acme"]))
             self.assertNotIn("CHANGES_NOISE", (out / "skeletons.jsonl").read_text(encoding="utf-8"))
 
@@ -620,14 +621,14 @@ class SessionHistoryMiningTests(unittest.TestCase):
                 return json.loads(stdout), ids
 
             manifest, ids = extract("all")
-            self.assertEqual((manifest["skeleton_count"], ids), (3, ["omp:proj:big", "omp:proj:mixed", "omp:proj:small"]))
+            self.assertEqual((manifest["skeleton_count"], ids), (3, ["omp:big", "omp:mixed", "omp:small"]))
             self.assertEqual(manifest["filtered_session_count"], 0)
 
             manifest, ids = extract("model", "--model-regex", "small")
-            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (1, 2, ["omp:proj:small"]))
+            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (1, 2, ["omp:small"]))
 
             manifest, ids = extract("provider", "--provider-regex", "hosted")
-            self.assertEqual((manifest["skeleton_count"], ids), (1, ["omp:proj:big"]))
+            self.assertEqual((manifest["skeleton_count"], ids), (1, ["omp:big"]))
 
             manifest, ids = extract("both", "--model-regex", "small", "--provider-regex", "hosted")
             self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (0, 3, []))
@@ -637,7 +638,7 @@ class SessionHistoryMiningTests(unittest.TestCase):
             self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (0, 3, []))
 
             manifest, ids = extract("repeat", "--model-regex", "small", "--model-regex", "big")
-            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (2, 1, ["omp:proj:big", "omp:proj:small"]))
+            self.assertEqual((manifest["skeleton_count"], manifest["filtered_session_count"], ids), (2, 1, ["omp:big", "omp:small"]))
 
             # Missing provider on a turn must not satisfy --provider-regex '.*'
             manifest, ids = extract("require-present-provider", "--model-regex", "other-model", "--provider-regex", ".*")
@@ -694,13 +695,13 @@ class SessionHistoryMiningTests(unittest.TestCase):
             }
             spans = [json.loads(line) for line in (out / "spans.jsonl").read_text(encoding="utf-8").splitlines()]
 
-            claude_sk = skeletons["claude:proj:c1"]
+            claude_sk = skeletons["claude:c1"]
             self.assertEqual((claude_sk["models"], claude_sk["providers"], claude_sk["stop_anomalies"]), (["claude-x"], ["proxy"], 3))
             self.assertIn("stop=max_tokens", claude_sk["text"])
             self.assertIn("429", claude_sk["text"])
             self.assertTrue(next(span for span in spans if span["session_id"] == claude_sk["id"])["has_pivot"])
 
-            codex_sk = skeletons["codex:work-demo:one"]
+            codex_sk = skeletons["codex:one"]
             self.assertEqual((codex_sk["models"], codex_sk["providers"]), (["codex-model"], ["<REDACTED_SCOPE>"]))
             self.assertNotIn("gateway", codex_sk["text"])
             self.assertEqual(codex_sk["stop_anomalies"], 2)
@@ -735,7 +736,7 @@ class SessionHistoryMiningTests(unittest.TestCase):
                 "--out-dir", str(out_db),
             )
             db_sk, = [json.loads(line) for line in (out_db / "skeletons.jsonl").read_text(encoding="utf-8").splitlines()]
-            self.assertEqual(db_sk["id"], "codex:work-demo:sub-aborted")
+            self.assertEqual(db_sk["id"], "codex:sub-aborted")
             self.assertTrue(db_sk["is_subagent"])
             self.assertEqual((db_sk["models"], db_sk["providers"], db_sk["stop_anomalies"]), (["db-model"], ["db-provider"], 1))
             db_span, = [json.loads(line) for line in (out_db / "spans.jsonl").read_text(encoding="utf-8").splitlines()]

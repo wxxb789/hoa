@@ -9,6 +9,7 @@ from itertools import batched, groupby
 from operator import itemgetter
 from pathlib import Path
 
+from .session_events import session_key
 from .codex_log import is_rollout, resolve, rollouts
 from .codex_rollout import (
     _codex_clean_thread,
@@ -125,7 +126,9 @@ def extract_codex_root(
         ):
             coverage["skipped_threads"] += 1
             return
-        emitted = emit(f"codex:{project}:{tid}", "codex", project, path, meta, steps)
+        if parent := meta.get("parent_session"):
+            meta["parent_session"] = session_key("codex", parent)
+        emitted = emit(session_key("codex", tid), "codex", project, path, meta, steps)
         if emitted is False:
             coverage["skipped_threads"] += 1
             return

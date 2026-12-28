@@ -134,10 +134,10 @@ def test_digest_excludes_failed_and_refused_judgments_from_rates_and_signals(tmp
 
 def test_digest_recovers_legacy_failure_identity_without_using_line_numbers_or_generic_pivots(tmp_path):
     scored, spans, output = (tmp_path / name for name in ("l3-scored.jsonl", "spans.jsonl", "signals.jsonl"))
-    write_jsonl(scored, [_scored(span, f"omp:fixture-project:{session}", runtime="omp", error_signature=" ",
+    write_jsonl(scored, [_scored(span, f"omp:{session}", runtime="omp", error_signature=" ",
                                 pivot_kinds=["settlement"], **fields)
                          for span, session, fields in (("a", "s1", {}), ("b", "s2", {}), ("c", "s3", {}), (
-                             "child", "s1:worker", {"parent_session": "store/fixture-project/s1.jsonl"},
+                             "child", "s1-worker", {"parent_session": "omp:s1"},
                          ))])
     write_jsonl(spans, [{"id": span, "text": text} for span, text in (
         ("a", "SPAN a\n[L3 USER] Edit the template instead.\n[L6 ASST] Understood."),
@@ -154,22 +154,23 @@ def test_digest_recovers_legacy_failure_identity_without_using_line_numbers_or_g
     assert {row["span_id"] for row in repeated["evidence"]} == {"a", "b"}
 
 
+# A parent is a {host}:{native} key, or a bare native id that takes the child's host.
 @pytest.mark.parametrize(("runtime", "projects", "child_parent", "nested_parent"), [
-    ("agy", ("fixture-project",) * 3, "root", "agy:fixture-project:child"),
-    ("agy", ("repos-demo", "store-01", "store-02"), "root", "agy:store-01:child"),
-    ("agy", ("repos-demo", "store-01", "store-02"), "agy:repos-demo:root", "child"),
-    ("omp", ("fixture-project",) * 3, "store\\fixture-project\\root.jsonl", "store/fixture-project/child.jsonl"),
+    ("agy", ("fixture-project",) * 3, "root", "agy:child"),
+    ("agy", ("repos-demo", "store-01", "store-02"), "agy:root", "child"),
+    ("omp", ("fixture-project",) * 3, "omp:root", "omp:child"),
     ("codex", ("fixture-project",) * 3, "root", "child"),
+    ("claude", ("fixture-project",) * 3, "claude:root", "claude:child"),
 ])
 def test_digest_and_bridge_canonicalize_multilevel_session_origins(tmp_path, runtime, projects, child_parent, nested_parent):
     scored, signals, spans, bundle = (tmp_path / name for name in ("scored.jsonl", "signals.jsonl", "spans.jsonl", "retro.json"))
     root_project, child_project, nested_project = projects
     shared = {"runtime": runtime, "target": "fixture-target"}
-    root = _scored("root-span", f"{runtime}:{root_project}:root", project=root_project, span_evidence_hash="root-evidence",
+    root = _scored("root-span", f"{runtime}:root", project=root_project, span_evidence_hash="root-evidence",
                    origin_fingerprint="root-origin", **shared)
-    child = _scored("child-span", f"{runtime}:{child_project}:child", project=child_project, parent_session=child_parent,
+    child = _scored("child-span", f"{runtime}:child", project=child_project, parent_session=child_parent,
                     span_evidence_hash="child-evidence", **shared)
-    nested = _scored("nested-span", f"{runtime}:{nested_project}:nested", project=nested_project,
+    nested = _scored("nested-span", f"{runtime}:nested", project=nested_project,
                      parent_session=nested_parent, span_evidence_hash="nested-evidence", **shared)
     write_jsonl(spans, [{**row, "text": row["id"]} for row in (nested, child, root)])
     for rows, extra in (([nested, child, root], ()), ([nested, root], ("--spans", spans))):
@@ -187,31 +188,6 @@ def test_digest_and_bridge_canonicalize_multilevel_session_origins(tmp_path, run
         record, = read_json(bundle)["records"]
         assert record["origin_fingerprint"] == origin
         assert record["text_or_summary"] == "nested-span"
-
-
-def test_digest_requires_qualified_ambiguous_agy_parent(tmp_path, capsys):
-    scored, output = (tmp_path / name for name in ("scored.jsonl", "signals.jsonl"))
-    shared = {"runtime": "agy", "target": "fixture-target"}
-    roots = [_scored(project, f"agy:{project}:root", project=project, origin_fingerprint=project,
-                     span_evidence_hash=project, **shared) for project in ("repos-demo", "store-01")]
-    child = _scored("child", "agy:store-01:child", project="store-01", parent_session="root",
-                    span_evidence_hash="child-evidence", **shared)
-    write_jsonl(scored, [child, *roots])
-    assert _run("digest", "--scored", scored, "--output", output) == 2
-    assert "ambiguous parent_session 'root' for agy:store-01:child" in capsys.readouterr().err
-
-    qualified = {**child, "parent_session": "agy:repos-demo:root"}
-    write_jsonl(scored, [qualified, *roots])
-    assert _run("digest", "--scored", scored, "--output", output) == 0
-    signal, = read_jsonl(output)
-    assert {row["span_id"]: row["origin_fingerprint"] for row in signal["evidence"]} == {
-        "child": "repos-demo", "repos-demo": "repos-demo", "store-01": "store-01",
-    }
-
-    write_jsonl(scored, [qualified, roots[1]])
-    assert _run("digest", "--scored", scored, "--output", output) == 0
-    signal, = read_jsonl(output)
-    assert signal["recurrence_count"] == 2
 
 
 def test_digest_ignores_line_number_edits_for_feedback_and_outcomes_for_incident_identity(tmp_path):

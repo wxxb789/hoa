@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlparse
 
 from . import agy_log
 from .redact import RegexPatterns, _summarize_tool, redact_text
-from .session_events import ToolPairs
+from .session_events import ToolPairs, session_key
 from .sources import (
     EmitSession,
     Scope,
@@ -305,7 +305,6 @@ def parse_agy_transcript_steps(
                     extra_redact,
                     extra_high_signal,
                     read_only=read_only,
-                    text_errors=False,
                 )
                 tool_errors += int(step["pivot"])
                 steps.append(step)
@@ -586,10 +585,12 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                                 )
                                 continue
                             meta, steps = parsed
-                            meta["parent_session"] = parent_id
+                            meta["parent_session"] = (
+                                session_key("agy", parent_id) if parent_id else None
+                            )
                             meta["is_subagent"] = is_subagent
                             emitted = emit(
-                                f"agy:{project}:{cid}",
+                                session_key("agy", cid),
                                 "agy",
                                 project,
                                 str(transcript),
@@ -631,10 +632,12 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                                     int(coverage["skipped_conversations"]) + 1
                                 )
                                 continue
-                            meta["parent_session"] = parent_id
+                            meta["parent_session"] = (
+                                session_key("agy", parent_id) if parent_id else None
+                            )
                             meta["is_subagent"] = is_subagent
                             emitted = emit(
-                                f"agy:{project}:{cid}",
+                                session_key("agy", cid),
                                 "agy",
                                 project,
                                 f"{db_path}#conversation={cid}",
@@ -683,7 +686,7 @@ def extract_agy_root(root: Path, scope: Scope, emit: EmitSession) -> dict:
                     continue
                 meta, steps = parsed
                 emitted = emit(
-                    f"agy:{project}:{cid}",
+                    session_key("agy", cid),
                     "agy",
                     project,
                     str(transcript),

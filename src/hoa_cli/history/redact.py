@@ -341,7 +341,6 @@ def _make_code_mask_md() -> MarkdownIt:
 
 
 _CODE_MASK_MD = _make_code_mask_md()
-EXIT_ERR_RE = re.compile(r"(?:Exit code|exit status|exited with code)[:\s]+([1-9]\d*)")
 HIGH_SIGNAL_CMD_RE = re.compile(
     r"(?i)(memory|AGENTS\.md|CLAUDE\.md|gh\s+pr|git\s+worktree|git\s+branch|"
     r"tmux|doctor|install|junction|symlink|wsl|hook)"
