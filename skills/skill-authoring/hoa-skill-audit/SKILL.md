@@ -9,7 +9,7 @@ description: >-
   practices (the explicit hoa-reckon shortcut), or editing skills.
 disable-model-invocation: true
 metadata:
-  revision: "3"
+  revision: "4"
   areas: "software-development,self-management"
   targets: "runtime-agnostic"
   summary: "audit the whole offered skill set: per-skill quality, overlap, shadowing, contradictions, same-name drift, visibility, declared dependency closure, listing budget; report-only"

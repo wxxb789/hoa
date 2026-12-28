@@ -7,7 +7,7 @@ description: >-
   sites (perfect-docs), agent prompts (writing-for-agents), sourced briefs (sourced-analysis), or
   word-count packets (exact-deliverable).
 metadata:
-  revision: "14"
+  revision: "15"
   areas: "work-management,self-management"
   targets: "runtime-agnostic"
   summary: "draft and verify publishable prose for its audience and channel; use style measurements as diagnostics, not quotas"

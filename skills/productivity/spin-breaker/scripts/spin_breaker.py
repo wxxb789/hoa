@@ -22,6 +22,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TextIO
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -136,7 +137,7 @@ code { white-space: pre-wrap; overflow-wrap: anywhere; }
 """
 
 
-def _emit(stream, text: str) -> None:
+def _emit(stream: TextIO, text: str) -> None:
     """Write text as UTF-8 bytes, bypassing the console codepage."""
     buffer = getattr(stream, "buffer", None)
     if buffer is None:
@@ -160,7 +161,7 @@ def _has_surrogate(text: str) -> bool:
     return any(0xD800 <= ord(character) <= 0xDFFF for character in text)
 
 
-def _field_value(value, flag: str) -> str:
+def _field_value(value: object, flag: str) -> str:
     """Require one non-empty single-line field and keep its exact spacing."""
     text = value if isinstance(value, str) else ""
     if "\n" in text or "\r" in text:
@@ -172,7 +173,7 @@ def _field_value(value, flag: str) -> str:
     return text
 
 
-def _optional_field(value, flag: str) -> str | None:
+def _optional_field(value: object, flag: str) -> str | None:
     return None if value is None else _field_value(value, flag)
 
 
@@ -247,7 +248,8 @@ def _resolve_bundle_dir(artifacts: Path, bundle: str) -> Path:
     return target
 
 
-def _side_quest_entry(timestamp: str, title: str, why_deferred, origin_outcome, locator) -> str:
+def _side_quest_entry(timestamp: str, title: str, why_deferred: str | None,
+                      origin_outcome: str | None, locator: str | None) -> str:
     lines = [f"## Side quest — {title}", "", f"- when: {timestamp}"]
     optional = (("why deferred", why_deferred), ("origin outcome", origin_outcome),
                 ("locator", locator))
@@ -438,7 +440,7 @@ def run_park(args: argparse.Namespace) -> int:
     return EXIT_EXTERNAL_FAILED if receipt["external_status"] == "failed" else 0
 
 
-def _require_text(value, where: str) -> str:
+def _require_text(value: object, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{where} must be a non-empty string")
     if _has_surrogate(value):
@@ -446,13 +448,13 @@ def _require_text(value, where: str) -> str:
     return value
 
 
-def _string_list(value, where: str) -> list[str]:
+def _string_list(value: object, where: str) -> list[str]:
     if not isinstance(value, list):
         raise ValueError(f"{where} must be a list of strings")
     return [_require_text(item, f"{where}[{index}]") for index, item in enumerate(value)]
 
 
-def _validate_hypotheses(value) -> list[dict]:
+def _validate_hypotheses(value: object) -> list[dict]:
     if not isinstance(value, list):
         raise ValueError("hypotheses must be a list")
     items = []
@@ -476,7 +478,7 @@ def _validate_hypotheses(value) -> list[dict]:
     return items
 
 
-def _validate_probe(value) -> dict | None:
+def _validate_probe(value: object) -> dict | None:
     if value is None:
         return None
     if isinstance(value, str):
@@ -495,7 +497,7 @@ def _validate_probe(value) -> dict | None:
     return probe
 
 
-def _validate_side_quests(value) -> list[dict]:
+def _validate_side_quests(value: object) -> list[dict]:
     if not isinstance(value, list):
         raise ValueError("side_quests must be a list")
     items = []
@@ -515,7 +517,7 @@ def _validate_side_quests(value) -> list[dict]:
     return items
 
 
-def _validate_board(data) -> dict:
+def _validate_board(data: object) -> dict:
     if not isinstance(data, dict):
         raise ValueError("input must be a JSON object")
     unknown = sorted(set(data) - set(BOARD_KEYS))
@@ -530,7 +532,7 @@ def _validate_board(data) -> dict:
     }
 
 
-def _esc(value) -> str:
+def _esc(value: object) -> str:
     return html.escape(str(value))
 
 

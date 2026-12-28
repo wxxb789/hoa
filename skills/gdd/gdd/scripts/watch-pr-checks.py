@@ -22,6 +22,8 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from types import FrameType
+from typing import Literal
 
 SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if SCRIPT_DIR not in sys.path:
@@ -34,7 +36,7 @@ PR_FIELDS = "headRefOid,mergeable,mergeStateStatus,statusCheckRollup,url"
 PASS_CONCLUSIONS = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 
 
-def env_seconds(key, default):
+def env_seconds(key: str, default: float) -> float:
     raw = (os.environ.get(key) or "").strip()
     try:
         value = float(raw)
@@ -43,7 +45,7 @@ def env_seconds(key, default):
     return value if value > 0 else float(default)
 
 
-def run(argv, cwd=None):
+def run(argv: list[str], cwd: str | None = None) -> subprocess.CompletedProcess[str]:
     """Run a helper, capturing everything; never inherits the caller's console state."""
     return gdd_process.run(
         argv,
@@ -54,7 +56,11 @@ def run(argv, cwd=None):
     )
 
 
-def check_state(row):
+# (bucket, raw status or conclusion, check name, details URL)
+type CheckState = tuple[Literal["pass", "fail", "pending"], str, object, object]
+
+
+def check_state(row: object) -> CheckState:
     if not isinstance(row, dict):
         raise ValueError("expected a check object in statusCheckRollup")
     kind = row.get("__typename")
@@ -87,7 +93,7 @@ def check_state(row):
     raise ValueError(f"unrecognized statusCheckRollup type: {kind!r}")
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pr", metavar="PR")
     parser.add_argument("--max-polls", type=int, default=40)
@@ -122,7 +128,7 @@ def main(argv=None) -> int:
     head = revision.stdout.strip()
     log_path = args.logfile or os.path.join(repo_root, f"ci-watch-{head[:7]}.log")
 
-    def log(message):
+    def log(message: str) -> None:
         line = f"[{datetime.now().astimezone().isoformat(timespec='seconds')}] {message}"
         print(line, flush=True)
         try:
@@ -187,7 +193,7 @@ def main(argv=None) -> int:
     return 2
 
 
-def _interrupt(_signum, _frame):
+def _interrupt(_signum: int, _frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 

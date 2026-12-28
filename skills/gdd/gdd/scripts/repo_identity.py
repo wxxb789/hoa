@@ -4,10 +4,13 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
+# A filesystem path as callers hold it.
+type StrPath = str | os.PathLike[str]
+
 import gdd_process
 
 
-def _git_output(path, *args) -> bytes | None:
+def _git_output(path: StrPath, *args: str) -> bytes | None:
     try:
         proc = gdd_process.run(["git", "-C", path, *args], capture_output=True)
     except OSError:
@@ -15,7 +18,7 @@ def _git_output(path, *args) -> bytes | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
-def _git_path(path, *args) -> Path | None:
+def _git_path(path: StrPath, *args: str) -> Path | None:
     output = _git_output(path, *args)
     if not output:
         return None
@@ -26,7 +29,7 @@ def _git_path(path, *args) -> Path | None:
     return Path(os.fsdecode(name)).resolve() if name else None
 
 
-def repo_common_root(path) -> str:
+def repo_common_root(path: StrPath) -> str:
     """Return the resolved Git common root, independent of the active worktree."""
     expanded = os.path.expanduser(path)
     common = _git_path(expanded, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -36,7 +39,7 @@ def repo_common_root(path) -> str:
     return str(toplevel if toplevel is not None else Path(expanded).resolve())
 
 
-def _listed_worktrees(path) -> Iterator[Path]:
+def _listed_worktrees(path: StrPath) -> Iterator[Path]:
     output = _git_output(path, "worktree", "list", "--porcelain", "-z")
     if not output:
         return
@@ -52,7 +55,7 @@ def _listed_worktrees(path) -> Iterator[Path]:
             yield worktree.resolve()
 
 
-def repo_worktree_paths(path) -> list[Path]:
+def repo_worktree_paths(path: StrPath) -> list[Path]:
     """List live worktrees in Git's order, including the resolved input path."""
     expanded = os.path.expanduser(path)
     paths = dict.fromkeys(_listed_worktrees(expanded))
@@ -60,7 +63,7 @@ def repo_worktree_paths(path) -> list[Path]:
     return list(paths)
 
 
-def _repo_candidate(value, default_root):
+def _repo_candidate(value: str, default_root: StrPath | None) -> str | None:
     path = os.path.expanduser(value)
     if os.path.isdir(path):
         return path
@@ -73,14 +76,14 @@ def _repo_candidate(value, default_root):
     return None
 
 
-def normalize_repo(value, *, default_root=None):
+def normalize_repo(value: StrPath, *, default_root: StrPath | None = None) -> str:
     """Resolve a local checkout to its common repo name; keep unresolved names."""
     value = os.fspath(value)
     candidate = _repo_candidate(value, default_root)
     return Path(repo_common_root(candidate)).name if candidate is not None else value
 
 
-def repo_legacy_names(value, *, default_root=None) -> tuple[str, ...]:
+def repo_legacy_names(value: StrPath, *, default_root: StrPath | None = None) -> tuple[str, ...]:
     """Return the canonical name, then the distinct names of live checkouts."""
     value = os.fspath(value)
     candidate = _repo_candidate(value, default_root)
