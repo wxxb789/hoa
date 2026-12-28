@@ -4,7 +4,9 @@ Modes:
     uv run python .harness/checks/check_external_skills.py
         Validate schema, disjointness (include ∩ exclude == ∅), non-empty reasons,
         optional metadata fields (`group`, `role`, `used_by`), and render-install
-        determinism. Runs with zero local `ref/` submodules required.
+        determinism. Runs with zero local `ref/` submodules required. The gate's
+        `run(ctx)` also renders the install commands, so an install token the CLI
+        rejects fails CI too.
         (Packaged data sync is enforced by `.harness/vendor_shared.py`.)
 
     uv run python .harness/checks/check_external_skills.py --check-upstream
@@ -903,6 +905,11 @@ def run(ctx: CheckContext) -> CheckResult:
         return CheckResult("FAIL", f"error: {exc}", setup_error=True)
     errors = validate_manifest(data)
     sources = data.get("sources") or {}
+    if not errors:
+        try:
+            render_install_commands(data)
+        except ValueError as exc:
+            errors.append(f"render-install: {exc}")
     if errors:
         return CheckResult(
             "FAIL",

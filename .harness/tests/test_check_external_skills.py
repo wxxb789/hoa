@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -17,6 +18,10 @@ from unittest import mock
 HARNESS_DIR = Path(__file__).resolve().parents[1]
 ROOT = HARNESS_DIR.parent
 SCRIPT = HARNESS_DIR / "checks" / "check_external_skills.py"
+_SPEC = importlib.util.spec_from_file_location("check_external_skills", SCRIPT)
+ces = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = ces
+_SPEC.loader.exec_module(ces)
 
 
 def _write_manifest(directory: Path, content: str) -> Path:
@@ -838,6 +843,30 @@ sources:
                 proc = self.run_cli("--manifest", str(manifest))
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertIn(expected, proc.stderr)
+
+    def test_gate_rejects_the_tokens_the_cli_rejects(self) -> None:
+        manifests = {
+            "install_source": VALID_MANIFEST.replace(
+                "install_source: example/alpha", 'install_source: "bad source"'),
+            "skill name": VALID_MANIFEST.replace(
+                'keep-one: "Used in Semi-Auto mode."', '"bad name": "Used in Semi-Auto mode."'),
+        }
+        for token, content in manifests.items():
+            with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "catalog").mkdir()
+                manifest = _write_manifest(root / "catalog", content)
+                cli = self.run_cli("--manifest", str(manifest))
+                self.assertEqual(cli.returncode, 2, cli.stdout + cli.stderr)
+                self.assertIn(f"invalid {token} token", cli.stderr)
+                result = ces.run(ces.CheckContext(root))
+                self.assertEqual((result.status, len(result.lines)), ("FAIL", 1), result)
+                self.assertIn(f"render-install: invalid {token} token", result.lines[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "catalog").mkdir()
+            _write_manifest(root / "catalog", VALID_MANIFEST)
+            self.assertEqual(ces.run(ces.CheckContext(root)).status, "PASS")
 
     def test_render_install_rejects_unsupported_agent(self) -> None:
         proc = self.run_cli("render-install", "--agent", "omp")
