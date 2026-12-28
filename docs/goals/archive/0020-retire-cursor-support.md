@@ -1,9 +1,9 @@
 # Goal 0020 — Retire Cursor support
 
-Status: ready
+Status: completed
 Cycle Budget: 1-2h (max 24h full cycle)
 Prerequisite: none
-Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md)
+Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../../plans/2026-12-27-session-log-decoders-design.md)
 
 ## Purpose & Intended Advance
 

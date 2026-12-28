@@ -6,6 +6,16 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-28
 
+- **Rubric answers and strict JSON (#329):** scored rubric rows are read only from each answer's
+  `value`. `hoa mine` `filter-spans`, `select-survivors`, `residuals`, `disagreements`, `contrast`,
+  `digest`, and `bridge-retro` exit 2 on an answer without `value` and name `path:line` and the
+  legacy key found; re-run `hoa mine judge` to regenerate older scored files. `hoa mine judge`
+  writes `value` for choice and score answers. Strict JSON readers also reject numbers that
+  overflow to a non-finite float, such as `1e999`; `hoa hillclimb` strict reads and `hoa personal`
+  proposal files now reject NaN and Infinity as well. The `hoa decide` privacy preflight exits 2
+  on JSON-looking record text containing `1e999` instead of skipping the `local_only` check.
+  `hoa history enrich` rejects hard-linked and symlinked output aliases.
+
 - **Review gate follow-up:** `hoa mirror profile` triage and `hoa decide export-outcomes`
   recommendations now key on blocking review findings (`has_blocking_findings`), matching the merge
   gate threshold: P2/P3 findings are advisory and do not request owner reconciliation. Legacy
