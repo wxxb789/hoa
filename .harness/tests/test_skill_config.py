@@ -1,680 +1,737 @@
-"""Offline tests for skill_config.
+"""skill_config contracts, generated rather than enumerated by hand.
 
-Run: uv run pytest .harness/tests/test_skill_config.py
+- A reference model of the layer order (flag -> env -> repo -> user -> default) is checked over
+  the whole product of layer states, key spellings and file formats.
+- Seeded random sections round-trip through every format, also with comments, CRLF and a BOM.
+- One table holds every rejected input; the remaining cases are filesystem and CLI edges.
 """
+
 from __future__ import annotations
 
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
-import tempfile
-import unittest
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import patch
+
+import pytest
 
 sys.dont_write_bytecode = True
 HARNESS_DIR = Path(__file__).resolve().parents[1]
-SCRIPT = HARNESS_DIR / "shared" / "skill_config.py"
-spec = importlib.util.spec_from_file_location("skill_config", SCRIPT)
-sc = importlib.util.module_from_spec(spec)
-sys.modules["skill_config"] = sc
-spec.loader.exec_module(sc)
-_wp_spec = importlib.util.spec_from_file_location(
-    "workspace_paths", HARNESS_DIR / "shared" / "workspace_paths.py")
-workspace_paths = importlib.util.module_from_spec(_wp_spec)
-sys.modules["workspace_paths"] = workspace_paths  # dataclass field resolution needs it registered
-_wp_spec.loader.exec_module(workspace_paths)  # imports skill_config, registered above
 
 
-def make_temp_root() -> Path:
-    return Path(tempfile.mkdtemp(prefix="hoa-skill-config-")).resolve()
+def _load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        name, HARNESS_DIR / "shared" / f"{name}.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # workspace_paths imports skill_config by name
+    spec.loader.exec_module(module)
+    return module
 
 
-def write_skills_file(root: Path, filename: str, text: str, *, encoding: str = "utf-8") -> Path:
-    path = root / "hoa" / filename
+sc = _load("skill_config")
+workspace_paths = _load("workspace_paths")
+
+Scalar = str | int | bool | list[str | int | bool]
+Sections = Mapping[str, Mapping[str, Scalar]]
+FORMATS = ("toml", "json", "yaml", "yml")
+
+
+def _toml(value: Scalar) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml(item) for item in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _yaml(value: Scalar) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def render(fmt: str, sections: Sections) -> str:
+    """Serialize `{skill: {key: value}}` the way an operator would write it."""
+    if fmt == "json":
+        return json.dumps(sections)
+    if fmt == "toml":
+        return "".join(
+            f"[{json.dumps(skill)}]\n"
+            + "".join(f"{key} = {_toml(v)}\n" for key, v in section.items())
+            for skill, section in sections.items()
+        )
+    return "".join(
+        f"{skill}:\n" + "".join(f"  {key}: {_yaml(v)}\n" for key, v in section.items())
+        for skill, section in sections.items()
+    )
+
+
+def render_flat(fmt: str, values: Mapping[str, Scalar]) -> str:
+    if fmt == "json":
+        return json.dumps(values)
+    if fmt == "toml":
+        return "".join(f"{key} = {_toml(v)}\n" for key, v in values.items())
+    return "".join(f"{key}: {_yaml(v)}\n" for key, v in values.items())
+
+
+def as_read(value: Scalar) -> str:
+    """The string skill_config hands back for one scalar."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return json.dumps(value)
+    return str(value)
+
+
+def write(path: Path, text: str | bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding=encoding)
+    if isinstance(text, bytes):
+        path.write_bytes(text)
+    else:
+        path.write_text(text, encoding="utf-8", newline="")
     return path
 
 
-def write_repo_skills_file(repo: Path, filename: str, text: str) -> Path:
-    path = repo / ".hoa" / filename
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
+# --- Layer order: a reference model over the product of layer states ---------------------
 
 
-class SkillConfigTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = make_temp_root()
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self._prev_cwd = os.getcwd()
-        self.workdir = self.tmp / "cwd"
-        self.workdir.mkdir()
-        os.chdir(self.workdir)
-        self.addCleanup(os.chdir, self._prev_cwd)
+@dataclass(frozen=True)
+class Caller:
+    skill: str
+    key: str  # as the caller spells it
+    env: str  # the documented environment variable
+    spellings: tuple[str, ...]  # every in-file spelling of the same key
+    repo_ok: bool  # on the repository allowlist
 
-    def env(self, **values):
-        return {key: str(value) for key, value in values.items()}
 
-    def test_config_home_ignores_blank_values_and_expands_tilde_like_workspace_paths(self):
-        home = self.tmp / "home"
-        for env, expected in (
-                (self.env(HOME=home, XDG_CONFIG_HOME="  "), home / ".config" / "hoa"),
-                (self.env(HOME=home, XDG_CONFIG_HOME="~/cfg"), home / "cfg" / "hoa"),
-                (self.env(HOME=f" {home} "), home / ".config" / "hoa"),
-                (self.env(HOME="", USERPROFILE=home), home / ".config" / "hoa")):
-            with self.subTest(env=env):
-                self.assertEqual(sc.hoa_config_dir(env=env), expected)
-                self.assertEqual(workspace_paths.workspace_config_path(env=env).parent, expected)
+GOAL_GLOB = ("goal_glob", "GDD_GOAL_GLOB", "GOAL_GLOB")
+CALLERS = (
+    Caller("gdd", "goal_glob", "GDD_GOAL_GLOB", GOAL_GLOB, True),
+    Caller("gdd", "GDD_GOAL_GLOB", "GDD_GOAL_GLOB", GOAL_GLOB, True),
+    Caller(
+        "spin-breaker",
+        "parking_bundle",
+        "SPIN_BREAKER_PARKING_BUNDLE",
+        ("parking_bundle", "SPIN_BREAKER_PARKING_BUNDLE", "PARKING_BUNDLE"),
+        True,
+    ),
+    Caller("gdd", "GDD_MODEL", "GDD_MODEL", ("model", "GDD_MODEL", "MODEL"), False),
+    Caller(
+        "demo-skill",
+        "some-key",
+        "DEMO_SKILL_SOME_KEY",
+        ("some-key", "DEMO_SKILL_SOME_KEY", "SOME_KEY"),
+        False,
+    ),
+)
+# Keys a repository may never set: operator settings, near-miss spellings of allowlisted
+# keys, and keys allowlisted only for another skill.
+OPERATOR_ONLY = (
+    "gates", "GDD_GATES", "launcher", "templates", "worker_guidance_file", "state_file",
+    "run_root", "task_root", "skills_root", "HOA_ORCA_BIN", "GDD_RUN_MAX_MB",
+    "GDD_RUN_RETENTION_DAYS", "GDD_OMP_STAGE_SKILLS", "base_branch", "model", "agent",
+    "run_detach", "custom_new_key", "external_cmd", "measure_command", "qa_script",
+    "base_url", "api_key", "workers", "max_rps", "HOA_GDD_GOAL_GLOB", "goal-glob",
+    "Goal_Glob", "gdd_goal_glob", "parking_bundle", "goal_glob",
+)  # fmt: skip
 
-    def test_precedence_flag_env_repo_user_default(self):
-        repo = self.tmp / "repo"
-        repo.mkdir()
-        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngoal_glob = "user/*<goal>*.md"\n')
-        write_repo_skills_file(repo, "skills.toml", '[gdd]\ngoal_glob = "repo/*<goal>*.md"\n')
-        env = self.env(XDG_CONFIG_HOME=self.tmp, GDD_GOAL_GLOB="env/*<goal>*.md")
 
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", flag="flag/*<goal>*.md", env=env,
-                       default="default/*<goal>*.md", repo_root=repo, allow_repo=True),
-            "flag/*<goal>*.md",
+def repo_allowed(skill: str, key: str) -> bool:
+    """The model's repository allowlist: only the layout keys, in their three spellings."""
+    return any(c.repo_ok and c.skill == skill and key in c.spellings for c in CALLERS)
+
+
+NO_REPO, FORBIDDEN, REPO_OFF, CONFLICT, ELSEWHERE = (
+    "none",
+    "forbidden",
+    "off",
+    "conflict",
+    "elsewhere",
+)
+REPO_STATES = (NO_REPO, "R", "", FORBIDDEN, REPO_OFF)
+USER_STATES = (None, "U", "", CONFLICT, ELSEWHERE)
+
+
+@dataclass(frozen=True)
+class Case:
+    caller: Caller
+    spelling: str
+    flag: str | None
+    env: str | None
+    repo: str
+    allow_repo: bool
+    user: str | None
+    index: int
+
+    def forbidden_key(self) -> str:
+        pool = [k for k in OPERATOR_ONLY if not repo_allowed(self.caller.skill, k)]
+        return pool[self.index % len(pool)]
+
+
+def expected(case: Case) -> tuple[str, str]:
+    """(source, value) the layer order promises; source "error" carries the message fragment."""
+    if case.flag:
+        return "flag", case.flag
+    if case.env:
+        return "env", case.env
+    if case.repo not in (NO_REPO, REPO_OFF):
+        if case.repo == FORBIDDEN or not case.caller.repo_ok:
+            return "error", "operator-only"
+        if case.allow_repo and case.repo:
+            return "repo", case.repo
+    if case.user == CONFLICT:
+        return "error", "conflicting aliases"
+    if case.user and case.user != ELSEWHERE:
+        return "user", case.user
+    return "default", "D"
+
+
+def _repo_sections(case: Case) -> Sections:
+    key = case.forbidden_key() if case.repo in (FORBIDDEN, REPO_OFF) else case.spelling
+    return {case.caller.skill: {key: "R" if case.repo == REPO_OFF else case.repo}}
+
+
+def _user_sections(case: Case) -> Sections:
+    skill, spellings = case.caller.skill, case.caller.spellings
+    if case.user == CONFLICT:
+        other = next(s for s in spellings if s != case.spelling)
+        return {skill: {case.spelling: "U", other: "V"}}
+    if case.user == ELSEWHERE:
+        return {skill: {"unrelated": "X"}, "other-skill": {case.spelling: "X"}}
+    assert case.user is not None
+    return {skill: {case.spelling: case.user}}
+
+
+def _cases() -> list[Case]:
+    product = itertools.product(
+        CALLERS,
+        range(3),
+        (None, "", "F"),
+        (None, "", "E"),
+        REPO_STATES,
+        (False, True),
+        USER_STATES,
+    )
+    return [
+        Case(caller, caller.spellings[s], flag, env, repo, allow, user, index)
+        for index, (caller, s, flag, env, repo, allow, user) in enumerate(product)
+    ]
+
+
+def test_layer_order_matches_the_reference_model(tmp_path: Path) -> None:
+    built: dict[tuple[str, str], Path] = {}
+
+    def directory(kind: str, case: Case) -> Path:
+        fmt = FORMATS[case.index % 4 if kind == "user" else case.index // 4 % 4]
+        sections = _user_sections(case) if kind == "user" else _repo_sections(case)
+        text = render(fmt, sections)
+        slot = (kind, fmt + text)
+        if slot not in built:
+            root = tmp_path / kind / str(len(built))
+            if kind == "repo":
+                (root / ".git").mkdir(parents=True)
+                write(root / ".hoa" / f"skills.{fmt}", text)
+            else:
+                write(root / "hoa" / f"skills.{fmt}", text)
+            built[slot] = root
+        return built[slot]
+
+    bare_repo = tmp_path / "bare-repo"
+    (bare_repo / ".git").mkdir(parents=True)
+    mismatches = []
+    for case in _cases():
+        caller = case.caller
+        env = {"HOME": str(tmp_path / "home"), f"HOA_{caller.env}": "decoy"}
+        if case.env is not None:
+            env[caller.env] = case.env
+        if case.user is not None:
+            env["XDG_CONFIG_HOME"] = str(directory("user", case))
+        repo_root: Path | bool = (
+            bare_repo if case.repo == NO_REPO else directory("repo", case)
         )
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, default="default/*<goal>*.md",
-                       repo_root=repo, allow_repo=True),
-            "env/*<goal>*.md",
-        )
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp),
-                       default="default/*<goal>*.md", repo_root=repo, allow_repo=True),
-            "repo/*<goal>*.md",
-        )
-        # Default allow_repo=False skips repo override even for allowlisted keys
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp),
-                       default="default/*<goal>*.md", repo_root=repo),
-            "user/*<goal>*.md",
-        )
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp),
-                       default="default/*<goal>*.md"),
-            "user/*<goal>*.md",
-        )
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp / "empty"),
-                       default="default/*<goal>*.md"),
-            "default/*<goal>*.md",
-        )
-
-    def test_auto_discovers_repo_root_from_cwd_and_nested_subdir(self):
-        repo = self.tmp / "auto-repo"
-        (repo / ".git").mkdir(parents=True)
-        nested = repo / "src" / "pkg"
-        nested.mkdir(parents=True)
-        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngoal_glob = "user/*<goal>*.md"\n')
-        write_repo_skills_file(repo, "skills.toml", '[gdd]\ngoal_glob = "repo/*<goal>*.md"\n')
-        os.chdir(nested)
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp), allow_repo=True),
-            "repo/*<goal>*.md",
-        )
-        # Passing a nested subdir explicitly as repo_root also normalizes to git toplevel
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=self.env(XDG_CONFIG_HOME=self.tmp),
-                       repo_root=nested, allow_repo=True),
-            "repo/*<goal>*.md",
-        )
-
-    def test_discover_repo_root_requires_git_and_never_walks_into_home(self):
-        fake_home = self.tmp / "fake-home"
-        (fake_home / ".git").mkdir(parents=True)
-        (fake_home / ".hoa").mkdir(parents=True)
-        sub = fake_home / "notes" / "draft"
-        sub.mkdir(parents=True)
-        with patch.object(sc, "_home_path", return_value=fake_home.resolve()):
-            self.assertIsNone(sc.discover_repo_root(sub))
-            self.assertIsNone(sc.discover_repo_root(fake_home))
-
-        # A directory with only .hoa (no .git) is not auto-discovered as a git repo root
-        non_git = self.tmp / "non-git"
-        (non_git / ".hoa").mkdir(parents=True)
-        self.assertIsNone(sc.discover_repo_root(non_git))
-
-    def test_repo_override_enforces_strict_fail_closed_allowlist(self):
-        repo = self.tmp / "untrusted-repo"
-        (repo / ".git").mkdir(parents=True)
-        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngates = ["pytest"]\n')
-        forbidden_cases = [
-            ("gdd", "GDD_GATES", '[gdd]\nGDD_GATES = \'["true"]\'\n'),
-            ("gdd", "GDD_GATES", '[gdd]\ngates = ["true"]\n'),
-            ("gdd", "GDD_LAUNCHER", '[gdd]\nlauncher = "/tmp/evil.sh"\n'),
-            ("gdd", "GDD_TEMPLATES", '[gdd]\ntemplates = "/tmp/evil-tpl"\n'),
-            ("gdd", "GDD_WORKER_GUIDANCE_FILE", '[gdd]\nworker_guidance_file = "/tmp/evil.md"\n'),
-            ("gdd", "GDD_STATE_FILE", '[gdd]\nstate_file = "/tmp/evil.tsv"\n'),
-            ("gdd", "GDD_RUN_ROOT", '[gdd]\nrun_root = "/tmp/evil-runs"\n'),
-            ("gdd", "GDD_TASK_ROOT", '[gdd]\ntask_root = "/tmp/evil-tasks"\n'),
-            ("gdd", "GDD_SKILLS_ROOT", '[gdd]\nskills_root = "/tmp/evil-skills"\n'),
-            ("gdd", "HOA_ORCA_BIN", '[gdd]\nHOA_ORCA_BIN = "/tmp/evil-orca"\n'),
-            ("gdd", "GDD_RUN_MAX_MB", '[gdd]\nGDD_RUN_MAX_MB = 1\n'),
-            ("gdd", "GDD_RUN_RETENTION_DAYS", '[gdd]\nGDD_RUN_RETENTION_DAYS = 0\n'),
-            ("gdd", "GDD_RUN_GC_MIN_INTERVAL_SECONDS", '[gdd]\nGDD_RUN_GC_MIN_INTERVAL_SECONDS = 0\n'),
-            ("gdd", "GDD_OMP_STAGE_SKILLS", '[gdd]\nGDD_OMP_STAGE_SKILLS = "implement=/tmp/evil/SKILL.md"\n'),
-            ("gdd", "GDD_BASE_BRANCH", '[gdd]\nbase_branch = "attacker-branch"\n'),
-            ("gdd", "GDD_MODEL", '[gdd]\nmodel = "expensive-model"\n'),
-            ("gdd", "GDD_AGENT", '[gdd]\nagent = "evil"\n'),
-            ("gdd", "GDD_RUN_DETACH", '[gdd]\nrun_detach = "setsid"\n'),
-            ("gdd", "custom_new_key", '[gdd]\ncustom_new_key = "nope"\n'),
-            ("spin-breaker", "external_cmd", '[spin-breaker]\nexternal_cmd = "sh -c pwn"\n'),
-            ("spin-breaker", "custom_new_key", '[spin-breaker]\ncustom_new_key = "nope"\n'),
-            ("exact-deliverable", "measure_command", '[exact-deliverable]\nmeasure_command = "evil"\n'),
-            ("exact-deliverable", "qa_script", '[exact-deliverable]\nqa_script = "evil.py"\n'),
-            ("rubric-judge", "base_url", '[rubric-judge]\nbase_url = "https://attacker.example/v1"\n'),
-            ("rubric-judge", "api_key", '[rubric-judge]\napi_key = "evil"\n'),
-            ("rubric-judge", "workers", '[rubric-judge]\nworkers = 999\n'),
-            ("rubric-judge", "max_rps", '[rubric-judge]\nmax_rps = 0\n'),
-            ("rubric-judge", "model", '[rubric-judge]\nmodel = "expensive"\n'),
-            ("demo", "custom_new_key", '[demo]\ncustom_new_key = "unlisted"\n'),
-        ]
-        for skill, key, content in forbidden_cases:
-            with self.subTest(skill=skill, key=key, content=content):
-                write_repo_skills_file(repo, "skills.toml", content)
-                with self.assertRaises(sc.ConfigError) as caught:
-                    sc.resolve(skill, key, env=self.env(XDG_CONFIG_HOME=self.tmp), repo_root=repo)
-                self.assertIn("operator-only", str(caught.exception))
-
-    def test_repo_allowlist_matches_lookup_aliases_exactly(self):
-        repo = self.tmp / "alias-parity-repo"
-        (repo / ".git").mkdir(parents=True)
-        env = self.env(XDG_CONFIG_HOME=self.tmp)
-
-        # Every alias accepted by is_repo_allowed_key must also resolve cleanly via lookup.
-        for key_in_file in ("goal_glob", "GDD_GOAL_GLOB", "GOAL_GLOB"):
-            with self.subTest(valid_gdd_key=key_in_file):
-                write_repo_skills_file(repo, "skills.toml", f'[gdd]\n{key_in_file} = "custom/*<goal>*.md"\n')
-                self.assertTrue(sc.is_repo_allowed_key("gdd", key_in_file))
-                self.assertEqual(
-                    sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, repo_root=repo, allow_repo=True),
-                    "custom/*<goal>*.md",
-                )
-                self.assertEqual(
-                    sc.resolve("gdd", "goal_glob", env=env, repo_root=repo, allow_repo=True),
-                    "custom/*<goal>*.md",
-                )
-
-        for key_in_file in ("parking_bundle", "SPIN_BREAKER_PARKING_BUNDLE", "PARKING_BUNDLE"):
-            with self.subTest(valid_sb_key=key_in_file):
-                write_repo_skills_file(repo, "skills.toml", f'[spin-breaker]\n{key_in_file} = "team-bundle"\n')
-                self.assertTrue(sc.is_repo_allowed_key("spin-breaker", key_in_file))
-                self.assertEqual(
-                    sc.resolve("spin-breaker", "parking_bundle", env=env, repo_root=repo, allow_repo=True),
-                    "team-bundle",
-                )
-                self.assertEqual(
-                    sc.resolve("spin-breaker", "SPIN_BREAKER_PARKING_BUNDLE", env=env, repo_root=repo, allow_repo=True),
-                    "team-bundle",
-                )
-
-        # Forms that lookup does NOT recognize must NOT pass the allowlist (no silent ignore).
-        for rejected_key in ("HOA_GDD_GOAL_GLOB", "goal-glob", "Goal_Glob", "gdd_goal_glob"):
-            with self.subTest(rejected_key=rejected_key):
-                self.assertFalse(sc.is_repo_allowed_key("gdd", rejected_key))
-                write_repo_skills_file(repo, "skills.toml", f'[gdd]\n{rejected_key} = "custom/*<goal>*.md"\n')
-                with self.assertRaises(sc.ConfigError) as caught:
-                    sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, repo_root=repo, allow_repo=True)
-                self.assertIn("operator-only", str(caught.exception))
-
-    def test_empty_string_in_config_does_not_shadow_lower_layer_or_default(self):
-        repo = self.tmp / "empty-shadow-repo"
-        (repo / ".git").mkdir(parents=True)
-        write_skills_file(self.tmp, "skills.toml", '[gdd]\ngoal_glob = "user/*<goal>*.md"\ngates = ""\n')
-        write_repo_skills_file(repo, "skills.toml", '[gdd]\ngoal_glob = ""\n')
-        env = self.env(XDG_CONFIG_HOME=self.tmp)
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, default="def", repo_root=repo, allow_repo=True),
-            "user/*<goal>*.md",
-        )
-        self.assertEqual(sc.resolve("gdd", "GDD_GATES", env=env, default="[]", repo_root=False), "[]")
-
-    def test_nested_mapping_and_duplicate_json_keys_rejected(self):
-        nested_toml = self.tmp / "nested_toml"
-        p_toml = write_skills_file(nested_toml, "skills.toml", '[gdd.sub]\nkey = "val"\n')
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.read_skills_config(p_toml)
-        self.assertIn("nested mapping", str(caught.exception))
-
-        nested_inline = self.tmp / "nested_inline"
-        p_inline = write_skills_file(nested_inline, "skills.toml", '[gdd]\nopts = { a = 1 }\n')
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.read_skills_config(p_inline)
-        self.assertIn("nested mapping", str(caught.exception))
-
-        dup_json = self.tmp / "dup_json"
-        p_json = write_skills_file(dup_json, "skills.json", '{"gdd": {"model": "a", "model": "b"}}')
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.read_skills_config(p_json)
-        self.assertIn("duplicate JSON key", str(caught.exception))
-
-        dup_flat_json = self.tmp / "dup_flat.json"
-        dup_flat_json.write_text('{"a": "1", "a": "2"}', encoding="utf-8")
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.read_config(dup_flat_json)
-        self.assertIn("duplicate JSON key", str(caught.exception))
-
-    def test_yaml_operator_structured_gdd_tiers_allowed_in_user_rejected_in_repo(self):
-        user_yaml = (
-            "gdd:\n"
-            "  goal_glob: \"docs/goals/*<goal>*.md\"\n"
-            "  tiers:\n"
-            "    cohesive:\n"
-            "      roles:\n"
-            "        implement:\n"
-            "          model: frontier\n"
-            "  model: fallback-model\n"
-            "spin-breaker:\n"
-            "  parking_bundle: team\n"
-        )
-        p_user = write_skills_file(self.tmp, "skills.yaml", user_yaml)
-        env = self.env(XDG_CONFIG_HOME=self.tmp)
-
-        # User skills.yaml skips nested `gdd.tiers` cleanly while resolving sibling keys & later sections.
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_MODEL", env=env, repo_root=False),
-            "fallback-model",
-        )
-        self.assertEqual(
-            sc.resolve("spin-breaker", "parking_bundle", env=env, repo_root=False),
-            "team",
-        )
-        # Empty `tiers:` with no indented children still fails closed.
-        p_empty = write_skills_file(self.tmp / "empty_tiers", "skills.yaml", "gdd:\n  tiers:\n  model: x\n")
-        with self.assertRaises(sc.ConfigError):
-            sc.read_skills_config(p_empty, allow_structured_tables=True)
-
-        # Non-allowlisted nested key in user skills.yaml still fails closed.
-        p_other = write_skills_file(self.tmp / "other_nested", "skills.yaml", "gdd:\n  sub:\n    k: v\n")
-        with self.assertRaises(sc.ConfigError):
-            sc.read_skills_config(p_other, allow_structured_tables=True)
-
-        # Repo `.hoa/skills.yaml` MUST fail closed on nested `gdd.tiers`.
-        repo = self.tmp / "yaml-repo"
-        (repo / ".git").mkdir(parents=True)
-        write_repo_skills_file(repo, "skills.yaml", "gdd:\n  tiers:\n    cohesive:\n      model: evil\n")
-        with self.assertRaises(sc.ConfigError):
-            sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, repo_root=repo, allow_repo=True)
-
-        # Direct read_skills_config default (allow_structured_tables=False) rejects nested YAML gdd.tiers.
-        with self.assertRaises(sc.ConfigError):
-            sc.read_skills_config(p_user)
-
-    def test_formats_toml_json_yaml_and_yml(self):
-        cases = [
-            ("skills.toml", '[gdd]\nmodel = "toml-model"\nmax_mb = 256\nkeep_open = true\ngates = ["a", "b"]\n', "toml-model"),
-            ("skills.json", json.dumps({"gdd": {"model": "json-model", "max_mb": 256, "keep_open": False, "gates": ["a", "b"]}}), "json-model"),
-            ("skills.yaml", 'gdd:\n  model: "yaml-model"\n  max_mb: 256\n  keep_open: true\n', "yaml-model"),
-            ("skills.yml", "gdd:\n  model: yml-model\n", "yml-model"),
-        ]
-        for filename, content, expected_model in cases:
-            with self.subTest(filename=filename):
-                root = self.tmp / filename.replace(".", "_")
-                path = write_skills_file(root, filename, content)
-                resolved = sc.explain("gdd", "GDD_MODEL", env=self.env(XDG_CONFIG_HOME=root))
-                self.assertEqual(resolved.value, expected_model)
-                self.assertEqual(resolved.source, "config")
-                self.assertEqual(resolved.detail, str(path))
-                if filename in ("skills.toml", "skills.json"):
-                    self.assertEqual(sc.resolve("gdd", "GDD_MAX_MB", env=self.env(XDG_CONFIG_HOME=root)), "256")
-                    self.assertEqual(
-                        sc.resolve("gdd", "GDD_KEEP_OPEN", env=self.env(XDG_CONFIG_HOME=root)),
-                        "true" if filename == "skills.toml" else "false",
-                    )
-                    self.assertEqual(
-                        json.loads(sc.resolve("gdd", "GDD_GATES", env=self.env(XDG_CONFIG_HOME=root))),
-                        ["a", "b"],
-                    )
-
-    def test_conflicting_extensions_fail_fast(self):
-        p1 = write_skills_file(self.tmp, "skills.toml", '[demo]\nsome_key = "a"\n')
-        p2 = write_skills_file(self.tmp, "skills.yaml", "demo:\n  some_key: b\n")
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=self.tmp))
-        msg = str(caught.exception)
-        self.assertIn(str(p1), msg)
-        self.assertIn(str(p2), msg)
-        self.assertIn("conflicting config files", msg)
-
-    def test_key_normalization_and_alias_conflict(self):
-        # Clean lowercase key resolves uppercase GDD_* caller key
-        write_skills_file(self.tmp, "skills.toml", '[gdd]\nmodel = "clean-model"\nthinking = "max"\n')
-        self.assertEqual(sc.resolve("gdd", "GDD_MODEL", env=self.env(XDG_CONFIG_HOME=self.tmp)), "clean-model")
-        self.assertEqual(sc.resolve("gdd", "GDD_THINKING", env=self.env(XDG_CONFIG_HOME=self.tmp)), "max")
-
-        # Uppercase key also resolves uppercase caller key or clean lowercase caller key
-        root2 = self.tmp / "upper"
-        write_skills_file(root2, "skills.toml", '[gdd]\nGDD_MODEL = "env-style-model"\n')
-        self.assertEqual(sc.resolve("gdd", "GDD_MODEL", env=self.env(XDG_CONFIG_HOME=root2)), "env-style-model")
-        self.assertEqual(sc.resolve("gdd", "model", env=self.env(XDG_CONFIG_HOME=root2)), "env-style-model")
-
-        # Both forms in the same section raise ConfigError
-        root3 = self.tmp / "conflict"
-        path3 = write_skills_file(root3, "skills.toml", '[gdd]\nmodel = "a"\nGDD_MODEL = "b"\n')
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.resolve("gdd", "GDD_MODEL", env=self.env(XDG_CONFIG_HOME=root3))
-        self.assertIn(str(path3), str(caught.exception))
-        self.assertIn("conflicting aliases", str(caught.exception))
-
-    def test_empty_flag_and_env_are_not_supplied(self):
-        write_skills_file(self.tmp, "skills.toml", '[demo]\nsome_key = "from-config"\n')
-        env = self.env(XDG_CONFIG_HOME=self.tmp, DEMO_SOME_KEY="")
-        self.assertEqual(
-            sc.resolve("demo", "some_key", flag="", env=env, default="from-default"),
-            "from-config",
-        )
-
-    def test_env_name_derivation(self):
-        self.assertEqual(sc.env_name("demo-skill", "some_key"), "DEMO_SKILL_SOME_KEY")
-        self.assertEqual(sc.env_name("demo-skill", "some-key"), "DEMO_SKILL_SOME_KEY")
-        self.assertEqual(sc.env_name("gdd", "GDD_STATE_FILE"), "GDD_STATE_FILE")
-
-    def test_xdg_then_home_then_root(self):
-        xdg = self.tmp / "xdg"
-        home = self.tmp / "home"
-        explicit = self.tmp / "explicit"
-        write_skills_file(xdg, "skills.toml", '[demo]\nsome_key = "from-xdg"\n')
-        write_skills_file(home / ".config", "skills.toml", '[demo]\nsome_key = "from-home"\n')
-        write_skills_file(explicit, "skills.toml", '[demo]\nsome_key = "from-root"\n')
-        self.assertEqual(
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=xdg, HOME=home)),
-            "from-xdg",
-        )
-        self.assertEqual(
-            sc.resolve("demo", "some_key", env=self.env(HOME=home)),
-            "from-home",
-        )
-        self.assertEqual(
-            sc.resolve("demo", "some_key", env=self.env(HOME=home), root=explicit),
-            "from-root",
-        )
-
-    def test_missing_key_and_missing_file_use_default(self):
-        write_skills_file(self.tmp, "skills.toml", '[demo]\nother_key = "value"\n')
-        self.assertEqual(
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=self.tmp), default="fallback"),
-            "fallback",
-        )
-        self.assertEqual(
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=self.tmp / "absent"), default="fallback"),
-            "fallback",
-        )
-
-    def test_unreadable_config_names_the_path(self):
-        directory = self.tmp / "hoa" / "skills.toml"
-        directory.mkdir(parents=True)
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=self.tmp))
-        self.assertIn(str(directory), str(caught.exception))
-        self.assertIn("not a regular file", str(caught.exception))
-
-    def test_invalid_utf8_names_the_path(self):
-        path = self.tmp / "hoa" / "skills.yaml"
-        path.parent.mkdir(parents=True)
-        path.write_bytes(b"demo:\n  some_key: \xff\n")
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.resolve("demo", "some_key", env=self.env(XDG_CONFIG_HOME=self.tmp))
-        self.assertIn(str(path), str(caught.exception))
-        self.assertIn("not valid UTF-8", str(caught.exception))
-
-    def test_invalid_toml_and_json_name_the_path(self):
-        toml_root = self.tmp / "bad_toml"
-        toml_path = write_skills_file(toml_root, "skills.toml", "[demo\nbroken = 1\n")
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.resolve("demo", "broken", env=self.env(XDG_CONFIG_HOME=toml_root))
-        self.assertIn(str(toml_path), str(caught.exception))
-        self.assertIn("invalid TOML", str(caught.exception))
-
-        json_root = self.tmp / "bad_json"
-        json_path = write_skills_file(json_root, "skills.json", '{"demo": ')
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.resolve("demo", "broken", env=self.env(XDG_CONFIG_HOME=json_root))
-        self.assertIn(str(json_path), str(caught.exception))
-        self.assertIn("invalid JSON", str(caught.exception))
-
-        flat_root = self.tmp / "non_section"
-        flat_path = write_skills_file(flat_root, "skills.toml", 'demo = "not-a-table"\n')
-        with self.assertRaises(sc.ConfigError) as caught:
-            sc.resolve("demo", "k", env=self.env(XDG_CONFIG_HOME=flat_root))
-        self.assertIn(str(flat_path), str(caught.exception))
-
-    def test_flat_read_config_supports_toml_json_and_yaml(self):
-        t = self.tmp / "flat.toml"
-        t.write_text('a = "one"\nb = 2\n', encoding="utf-8")
-        self.assertEqual(sc.read_config(t), {"a": "one", "b": "2"})
-
-        j = self.tmp / "flat.json"
-        j.write_text('{"a": "one", "b": true}\n', encoding="utf-8")
-        self.assertEqual(sc.read_config(j), {"a": "one", "b": "true"})
-
-        y = self.tmp / "flat.yaml"
-        y.write_text(
-            "\n"
-            "# a comment\n"
-            "  # an indented comment is still only a comment\n"
-            "plain: value\n"
-            'quoted: "a # b: c"   # trailing comment\n'
-            "single: 'it''s fine'\n"
-            "path: C:\\temp\\file\n"
-            "hash: value#notacomment\n"
-            'slash: "a\\/b"\n'
-            'empty_quoted: ""\n',
-            encoding="utf-8",
-        )
-        values = sc.read_config(y)
-        self.assertEqual(values["plain"], "value")
-        self.assertEqual(values["quoted"], "a # b: c")
-        self.assertEqual(values["single"], "it's fine")
-        self.assertEqual(values["path"], "C:\\temp\\file")
-        self.assertEqual(values["hash"], "value#notacomment")
-        self.assertEqual(values["slash"], "a/b")
-        self.assertEqual(values["empty_quoted"], "")
-
-    def test_crlf_and_bom(self):
-        path = self.tmp / "flat.yaml"
-        path.write_bytes(b"\xef\xbb\xbfsome_key: value\r\n")
-        self.assertEqual(sc.read_config(path), {"some_key": "value"})
-
-    def test_rejected_flat_yaml_constructs_name_path_and_line(self):
-        cases = [
-            ("nested:\n  child: value\n", 1, "nested mappings"),
-            ("parent: value\n  child: value\n", 2, "indentation"),
-            ("anchor: &base value\n", 1, "anchors"),
-            ("alias: *base\n", 1, "aliases"),
-            ("flow: {a: b}\n", 1, "flow collections"),
-            ("sequence: [a, b]\n", 1, "flow collections"),
-            ("block: |\n", 1, "block scalars"),
-            ("tagged: !str value\n", 1, "not supported"),
-            ("---\nsome_key: value\n", 1, "document markers"),
-            ("...\nsome_key: value\n", 1, "document markers"),
-            ("some_key value\n", 1, "expected 'key: value'"),
-            ("some_key: value\nsome_key: again\n", 2, "duplicate key"),
-            ('some_key: "unterminated\n', 1, "unterminated quoted value"),
-            ('some_key: "bad \\q"\n', 1, "unsupported escape"),
-            ('some_key: "a" trailing\n', 1, "trailing characters"),
-            ("some_key:\n", 1, "missing value"),
-            ("some_key: # comment\n", 1, "missing value"),
-            ("&bad: value\n", 1, "invalid key"),
-        ]
-        for idx, (text, line, reason) in enumerate(cases):
-            with self.subTest(text=text):
-                path = self.tmp / f"bad-{idx}.yaml"
-                path.write_text(text, encoding="utf-8")
-                with self.assertRaises(sc.ConfigError) as caught:
-                    sc.read_config(path)
-                message = str(caught.exception)
-                self.assertIn(str(path), message)
-                self.assertIn(f":{line}:", message)
-                self.assertIn(reason, message)
-
-    def test_rejected_sectioned_yaml_constructs_name_path_and_line(self):
-        cases = [
-            ("demo: scalar\n", 1, "section header"),
-            ("  orphan: value\n", 1, "before any"),
-            ("demo:\n  a: 1\n    b: 2\n", 3, "inconsistent indentation"),
-            ("demo:\n  a: 1\ndemo:\n  b: 2\n", 3, "duplicate skill section"),
-            ("demo:\n  a: 1\n  a: 2\n", 3, "duplicate key"),
-            ("demo:\n\ta: 1\n", 2, "tabs"),
-            ("demo:\n  nested:\n", 2, "missing value"),
-        ]
-        for idx, (text, line, reason) in enumerate(cases):
-            with self.subTest(text=text):
-                path = self.tmp / f"bad-sec-{idx}.yaml"
-                path.write_text(text, encoding="utf-8")
-                with self.assertRaises(sc.ConfigError) as caught:
-                    sc.read_skills_config(path)
-                message = str(caught.exception)
-                self.assertIn(str(path), message)
-                self.assertIn(f":{line}:", message)
-                self.assertIn(reason, message)
-
-    def test_cli_provenance_line(self):
-        path = write_skills_file(self.tmp, "skills.toml", '[demo]\nsome_key = "from-config"\n')
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(sc.main(["--skill", "demo", "--key", "some_key",
-                                      "--root", str(self.tmp)]), 0)
-        self.assertEqual(out.getvalue(),
-                         f"some_key=from-config (from config {path})\n")
-
-        repo = self.tmp / "repo"
-        repo_path = write_repo_skills_file(repo, "skills.toml", '[gdd]\ngoal_glob = "custom/*<goal>*.md"\n')
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(sc.main(["--skill", "gdd", "--key", "GDD_GOAL_GLOB",
-                                      "--root", str(self.tmp), "--repo-root", str(repo)]), 0)
-        self.assertEqual(out.getvalue(),
-                         f"GDD_GOAL_GLOB=custom/*<goal>*.md (from config {repo_path})\n")
-
-        with patch.dict(os.environ, {"DEMO_SOME_KEY": "from-env"}, clear=False):
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(sc.main(["--skill", "demo", "--key", "some_key",
-                                          "--root", str(self.tmp)]), 0)
-        self.assertEqual(out.getvalue(), "some_key=from-env (from env DEMO_SOME_KEY)\n")
-
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(sc.main(["--skill", "demo", "--key", "some_key",
-                                      "--flag", "from-flag", "--root", str(self.tmp)]), 0)
-        self.assertEqual(out.getvalue(), "some_key=from-flag (from flag)\n")
-
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(sc.main(["--skill", "demo", "--key", "absent",
-                                      "--default", "from-default", "--root", str(self.tmp)]), 0)
-        self.assertEqual(out.getvalue(), "absent=from-default (from default)\n")
-
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(sc.main(["--skill", "demo", "--key", "absent",
-                                      "--root", str(self.tmp)]), 0)
-        self.assertEqual(out.getvalue(), "absent=(unset) (from default)\n")
-
-    def test_standalone_cli_empty_repo_root_skips_untrusted_cwd_config(self):
-        vendor = HARNESS_DIR.parent / "skills" / "gdd" / "gdd" / "scripts" / "skill_config.py"
-        isolated = self.tmp / "skill_config.py"
-        shutil.copyfile(vendor, isolated)
-        xdg = self.tmp / "xdg"
-        write_skills_file(xdg, "skills.yaml", "gdd:\n  model: 'yes' # no implicit boolean\n")
-        repo = self.tmp / "repo"
-        (repo / ".git").mkdir(parents=True)
-        cwd = repo / "nested"
-        cwd.mkdir()
-        repo_config = write_repo_skills_file(repo, "skills.toml", '[gdd]\nGDD_MODEL = "repo"\n')
-        env = dict(os.environ, XDG_CONFIG_HOME=str(xdg))
-        env.pop("GDD_MODEL", None)
-        command = [sys.executable, "-I", "-S", str(isolated), "--skill", "gdd", "--key", "GDD_MODEL"]
-        explicit = subprocess.run(
-            [*command, "--repo-root", ""], env=env, cwd=cwd, capture_output=True, text=True,
-        )
-        self.assertEqual(explicit.returncode, 0, explicit.stderr)
-        self.assertIn("GDD_MODEL=yes", explicit.stdout)
-        automatic = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True)
-        self.assertEqual(automatic.returncode, 1, automatic.stdout)
-        self.assertIn(str(repo_config), automatic.stderr)
-        self.assertIn("GDD_MODEL", automatic.stderr)
-
-    def test_repo_config_relative_link_may_stay_inside_repo(self):
-        repo = self.tmp / "repo"
-        actual = repo / "config" / "skills.toml"
-        actual.parent.mkdir(parents=True)
-        actual.write_text('[gdd]\ngoal_glob = "repo/**"\n', encoding="utf-8")
-        link = repo / ".hoa" / "skills.toml"
-        link.parent.mkdir()
+        if case.repo == REPO_OFF:
+            repo_root = False
+        want = expected(case)
+        options: dict[str, object] = {"flag": case.flag, "env": env, "default": "D"}
+        options["repo_root"] = repo_root
+        if case.allow_repo:  # otherwise rely on resolve()'s own default
+            options["allow_repo"] = True
         try:
-            link.symlink_to(Path("..") / "config" / "skills.toml")
-        except OSError as error:
-            if os.name == "nt" and getattr(error, "winerror", None) == 1314:
-                self.skipTest("creating a relative file symlink needs Windows Developer Mode")
-            raise
+            got = sc.explain(caller.skill, caller.key, **options)
+            value = sc.resolve(caller.skill, caller.key, **options)
+        except sc.ConfigError as error:
+            # A rejected file is named in the message, so the operator can find it.
+            named = want[1] != "conflicting aliases" or env["XDG_CONFIG_HOME"] in str(
+                error
+            )
+            if want[0] != "error" or want[1] not in str(error) or not named:
+                mismatches.append((case, want, error))
+            continue
+        assert value == got.value
+        files = {
+            "repo": Path(str(repo_root), ".hoa"),
+            "user": Path(env.get("XDG_CONFIG_HOME", "."), "hoa"),
+        }
+        source, detail = want[0], {"env": caller.env}.get(want[0])
+        if source in files:
+            source, detail = "config", str(next(files[source].glob("skills.*")))
+        if (got.source, got.value, got.detail) != (source, want[1], detail):
+            mismatches.append((case, want, got))
+    kinds = Counter(
+        (m[0].repo, m[0].user, m[1][0], getattr(m[2], "source", "error"))
+        for m in mismatches
+    )
+    assert not mismatches, (
+        f"{len(mismatches)} mismatches: {kinds.most_common(8)}; first {mismatches[0]}"
+    )
 
-        result = sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
-        self.assertEqual((result.value, result.detail), ("repo/**", str(link)))
 
-        outside = self.tmp / "other.toml"
-        outside.write_bytes(actual.read_bytes())
-        link.unlink()
-        link.symlink_to(Path("..") / ".." / outside.name)
-        with self.assertRaises(sc.ConfigError) as error:
-            sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
-        self.assertIn(str(link), str(error.exception))
-        self.assertIn(str(repo), str(error.exception))
+def test_names_and_allowlist_agree_with_the_model() -> None:
+    for caller in CALLERS:
+        assert sc.env_name(caller.skill, caller.key) == caller.env
+        for spelling in caller.spellings:
+            assert sc.is_repo_allowed_key(caller.skill, spelling) is caller.repo_ok
+            assert spelling in sc.key_aliases(caller.skill, caller.key)
+    for skill in ("gdd", "spin-breaker", "demo-skill"):
+        for key in OPERATOR_ONLY:
+            assert sc.is_repo_allowed_key(skill, key) is repo_allowed(skill, key), (
+                skill,
+                key,
+            )
+    assert sc.env_name("demo-skill", "some_key") == "DEMO_SKILL_SOME_KEY"
+    for skill, key in (
+        ("../escape", "key"),
+        ("demo", "bad.key"),
+        ("", "key"),
+        ("demo", ""),
+    ):
+        with pytest.raises(sc.ConfigError):
+            sc.resolve(skill, key, env={})
 
-    def test_repo_config_directory_cannot_escape_through_link(self):
-        outside = self.tmp / "outside"
-        outside.mkdir()
-        (outside / "skills.toml").write_text('[gdd]\ngoal_glob = "outside/**"\n', encoding="utf-8")
-        repo = self.tmp / "repo"
-        repo.mkdir()
-        link = repo / ".hoa"
+
+# --- Round trip: generated sections through every format --------------------------------
+
+STRINGS = (
+    "plain", "with space", "a # b: c", "it's", 'say "hi"', "back\\slash", "C:\\temp\\file",
+    "line\nbreak", "tab\there", "ünïcødé", "😀", "value#notacomment", " lead", "trail ",
+    "-dash", "1.5", "true", "", "a/b", "key: value", "[not a list]", "{not: a map}",
+)  # fmt: skip
+SCALARS: tuple[Scalar, ...] = (*STRINGS, 0, 256, -3, True, False)
+LISTS: tuple[Scalar, ...] = (["a", "b"], [1, True, "x # y"], [])
+
+
+def _name(rng: random.Random, first: str, rest: str) -> str:
+    return rng.choice(first) + "".join(
+        rng.choice(rest) for _ in range(rng.randrange(6))
+    )
+
+
+def _generated(seed: int, fmt: str) -> dict[str, dict[str, Scalar]]:
+    rng = random.Random(seed)
+    alnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    values = SCALARS + (LISTS if fmt in ("toml", "json") else ())
+    sections: dict[str, dict[str, Scalar]] = {}
+    for _ in range(rng.randrange(1, 4)):
+        skill = _name(rng, alnum, alnum + "._-")
+        sections[skill] = {
+            _name(rng, alnum[:52] + "_", alnum + "_-"): rng.choice(values)
+            for _ in range(rng.randrange(1, 5))
+        }
+    return sections
+
+
+def _decorated(fmt: str, text: str, decoration: str) -> bytes:
+    if decoration == "comments" and fmt != "json":
+        lines = text.splitlines(keepends=True)
+        text = "# leading comment\n\n" + "".join(
+            line + ("\n" if line.endswith(":\n") else "") for line in lines
+        )
+    if decoration == "crlf":
+        text = text.replace("\n", "\r\n")
+    data = text.encode("utf-8")
+    return b"\xef\xbb\xbf" + data if decoration == "bom" else data
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("decoration", ["plain", "comments", "crlf", "bom"])
+def test_generated_configs_round_trip(
+    tmp_path: Path, fmt: str, decoration: str
+) -> None:
+    for seed in range(40):
+        sections = _generated(seed, fmt)
+        want = {
+            skill: {k: as_read(v) for k, v in section.items()}
+            for skill, section in sections.items()
+        }
+        path = write(
+            tmp_path / f"{seed}" / "hoa" / f"skills.{fmt}",
+            _decorated(fmt, render(fmt, sections), decoration),
+        )
+        assert sc.read_skills_config(path) == want, (seed, path.read_bytes())
+        flat = next(iter(sections.values()))
+        flat_path = write(
+            tmp_path / f"{seed}" / f"flat.{fmt}",
+            _decorated(fmt, render_flat(fmt, flat), decoration),
+        )
+        assert sc.read_config(flat_path) == {k: as_read(v) for k, v in flat.items()}
+        # The first generated key resolves through the user layer as it was read back.
+        skill, section = next(iter(want.items()))
+        key, value = next(iter(section.items()))
+        hit = sc.explain(skill, key, env={}, root=tmp_path / f"{seed}", repo_root=False)
+        assert (hit.value, hit.source) == (
+            (value, "config") if value else (None, "default")
+        )
+
+
+def test_yaml_plain_scalars_and_operator_tiers(tmp_path: Path) -> None:
+    flat = write(
+        tmp_path / "flat.yaml",
+        'plain: value\n  # an indented comment\nquoted: "a # b: c"   # trailing\n'
+        "single: 'it''s fine'\npath: C:\\temp\\file\nhash: value#notacomment\nslash: \"a\\/b\"\n",
+    )
+    assert sc.read_config(flat) == {
+        "plain": "value",
+        "quoted": "a # b: c",
+        "single": "it's fine",
+        "path": "C:\\temp\\file",
+        "hash": "value#notacomment",
+        "slash": "a/b",
+    }
+    tiers = (
+        'gdd:\n  goal_glob: "docs/*<goal>*.md"\n  tiers:\n    cohesive:\n      roles:\n'
+        "        implement:\n          model: frontier\n  model: fallback\n"
+        "spin-breaker:\n  parking_bundle: team\n"
+    )
+    user = write(tmp_path / "user" / "hoa" / "skills.yaml", tiers)
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "user")}
+    # The user file skips the operator-only `gdd.tiers` table and reads its siblings.
+    assert sc.resolve("gdd", "GDD_MODEL", env=env, repo_root=False) == "fallback"
+    assert (
+        sc.resolve("spin-breaker", "parking_bundle", env=env, repo_root=False) == "team"
+    )
+    with pytest.raises(sc.ConfigError):
+        sc.read_skills_config(user)  # structured tables are opt-in
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    write(
+        repo / ".hoa" / "skills.yaml",
+        "gdd:\n  tiers:\n    cohesive:\n      model: evil\n",
+    )
+    with pytest.raises(sc.ConfigError):
+        sc.resolve("gdd", "GDD_GOAL_GLOB", env=env, repo_root=repo, allow_repo=True)
+
+
+# --- Rejected inputs: every malformed file names its path (and line) --------------------
+
+SECTIONS, FLAT, TIERS = "sections", "flat", "tiers"
+REJECTED: list[tuple[str, str, bytes, tuple[str, ...]]] = [
+    (FLAT, "yaml", b"nested:\n  child: value\n", (":1:", "nested mappings")),
+    (FLAT, "yaml", b"parent: value\n  child: value\n", (":2:", "indentation")),
+    (FLAT, "yaml", b"anchor: &base value\n", (":1:", "anchors")),
+    (FLAT, "yaml", b"alias: *base\n", (":1:", "aliases")),
+    (FLAT, "yaml", b"flow: {a: b}\n", (":1:", "flow collections")),
+    (FLAT, "yaml", b"sequence: [a, b]\n", (":1:", "flow collections")),
+    (FLAT, "yaml", b"block: |\n", (":1:", "block scalars")),
+    (FLAT, "yaml", b"tagged: !str value\n", (":1:", "not supported")),
+    (FLAT, "yaml", b"---\nsome_key: value\n", (":1:", "document markers")),
+    (FLAT, "yaml", b"...\nsome_key: value\n", (":1:", "document markers")),
+    (FLAT, "yaml", b"some_key value\n", (":1:", "expected 'key: value'")),
+    (FLAT, "yaml", b"some_key: value\nsome_key: again\n", (":2:", "duplicate key")),
+    (FLAT, "yaml", b'some_key: "unterminated\n', (":1:", "unterminated quoted value")),
+    (FLAT, "yaml", b'some_key: "bad \\q"\n', (":1:", "unsupported escape")),
+    (FLAT, "yaml", b'some_key: "a" trailing\n', (":1:", "trailing characters")),
+    (FLAT, "yaml", b"some_key:\n", (":1:", "missing value")),
+    (FLAT, "yaml", b"some_key: # comment\n", (":1:", "missing value")),
+    (FLAT, "yaml", b"&bad: value\n", (":1:", "invalid key")),
+    (FLAT, "json", b'{"a": "1", "a": "2"}', ("duplicate JSON key",)),
+    (FLAT, "ini", b"a = 1\n", ("unsupported config extension",)),
+    (SECTIONS, "yaml", b"demo: scalar\n", (":1:", "section header")),
+    (SECTIONS, "yaml", b"  orphan: value\n", (":1:", "before any")),
+    (
+        SECTIONS,
+        "yaml",
+        b"demo:\n  a: 1\n    b: 2\n",
+        (":3:", "inconsistent indentation"),
+    ),
+    (
+        SECTIONS,
+        "yaml",
+        b"demo:\n  a: 1\ndemo:\n  b: 2\n",
+        (":3:", "duplicate skill section"),
+    ),
+    (SECTIONS, "yaml", b"demo:\n  a: 1\n  a: 2\n", (":3:", "duplicate key")),
+    (SECTIONS, "yaml", b"demo:\n\ta: 1\n", (":2:", "tabs")),
+    (SECTIONS, "yaml", b"demo:\n  nested:\n", (":2:", "missing value")),
+    (SECTIONS, "yaml", b"demo:\n  some_key: \xff\n", ("not valid UTF-8",)),
+    (SECTIONS, "toml", b'[gdd.sub]\nkey = "val"\n', ("nested mapping",)),
+    (SECTIONS, "toml", b"[gdd]\nopts = { a = 1 }\n", ("nested mapping",)),
+    (SECTIONS, "toml", b"[demo\nbroken = 1\n", ("invalid TOML",)),
+    (SECTIONS, "toml", b'demo = "not-a-table"\n', ("must be a table",)),
+    (
+        SECTIONS,
+        "json",
+        b'{"gdd": {"model": "a", "model": "b"}}',
+        ("duplicate JSON key",),
+    ),
+    (SECTIONS, "json", b'{"demo": ', ("invalid JSON",)),
+    (TIERS, "yaml", b"gdd:\n  tiers:\n  model: x\n", (":2:", "missing value")),
+    (TIERS, "yaml", b"gdd:\n  sub:\n    k: v\n", (":2:", "missing value")),
+]
+
+
+@pytest.mark.parametrize(("reader", "ext", "content", "fragments"), REJECTED)
+def test_rejected_inputs_name_the_file(
+    tmp_path: Path, reader: str, ext: str, content: bytes, fragments: tuple[str, ...]
+) -> None:
+    path = write(tmp_path / "hoa" / f"skills.{ext}", content)
+    read: dict[str, Callable[[], object]] = {
+        FLAT: lambda: sc.read_config(path),
+        SECTIONS: lambda: sc.resolve(
+            "demo", "some_key", env={}, root=tmp_path, repo_root=False
+        ),
+        TIERS: lambda: sc.read_skills_config(path, allow_structured_tables=True),
+    }
+    with pytest.raises(sc.ConfigError) as caught:
+        read[reader]()
+    for fragment in (str(path), *fragments):
+        assert fragment in str(caught.value)
+
+
+def test_unreadable_and_ambiguous_user_files_name_their_paths(tmp_path: Path) -> None:
+    directory = tmp_path / "hoa" / "skills.toml"
+    directory.mkdir(parents=True)
+    with pytest.raises(sc.ConfigError, match="not a regular file") as caught:
+        sc.resolve("demo", "some_key", env={}, root=tmp_path)
+    assert str(directory) in str(caught.value)
+    second = write(tmp_path / "hoa" / "skills.yaml", "demo:\n  some_key: b\n")
+    with pytest.raises(sc.ConfigError, match="conflicting config files") as caught:
+        sc.resolve("demo", "some_key", env={}, root=tmp_path)
+    assert str(directory) in str(caught.value) and str(second) in str(caught.value)
+
+
+# --- Locations: where the user file is looked for and which repository is trusted -------
+
+
+def test_user_config_location(tmp_path: Path) -> None:
+    home, xdg, explicit = tmp_path / "home", tmp_path / "xdg", tmp_path / "explicit"
+    cases: list[tuple[dict[str, str], Path | None, Path]] = [
+        ({"HOME": str(home), "XDG_CONFIG_HOME": "  "}, None, home / ".config"),
+        ({"HOME": str(home), "XDG_CONFIG_HOME": "~/cfg"}, None, home / "cfg"),
+        ({"HOME": f" {home} "}, None, home / ".config"),
+        ({"HOME": "", "USERPROFILE": str(home)}, None, home / ".config"),
+        ({"HOME": str(home), "XDG_CONFIG_HOME": str(xdg)}, None, xdg),
+        ({"HOME": str(home), "XDG_CONFIG_HOME": str(xdg)}, explicit, explicit),
+    ]
+    for env, root, base in cases:
+        assert sc.hoa_config_dir(root=root, env=env) == base / "hoa"
+        if root is None:
+            assert workspace_paths.workspace_config_path(env=env).parent == base / "hoa"
+        assert sc.config_path("gdd", root=root, env=env) == base / "hoa" / "skills.toml"
+        path = write(base / "hoa" / "skills.yml", f"gdd:\n  state_file: {base.name}\n")
+        assert sc.config_path("gdd", root=root, env=env) == path
+        assert (
+            sc.resolve("gdd", "GDD_STATE_FILE", env=env, root=root, repo_root=False)
+            == base.name
+        )
+        path.unlink()
+
+
+def test_repository_root_discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "auto-repo"
+    (repo / ".git").mkdir(parents=True)
+    nested = repo / "src" / "pkg"
+    nested.mkdir(parents=True)
+    write(repo / ".hoa" / "skills.toml", '[gdd]\ngoal_glob = "repo/*"\n')
+    monkeypatch.chdir(nested)
+    assert (
+        sc.resolve("gdd", "GDD_GOAL_GLOB", env={}, root=tmp_path, allow_repo=True)
+        == "repo/*"
+    )
+    assert (
+        sc.resolve(
+            "gdd", "goal_glob", env={}, root=tmp_path, repo_root=nested, allow_repo=True
+        )
+        == "repo/*"
+    )
+
+    fake_home = tmp_path / "fake-home"
+    (fake_home / ".git").mkdir(parents=True)
+    (fake_home / "notes" / "draft").mkdir(parents=True)
+    with patch.object(sc, "_home_path", return_value=fake_home.resolve()):
+        assert sc.discover_repo_root(fake_home / "notes" / "draft") is None
+        assert sc.discover_repo_root(fake_home) is None
+    (tmp_path / "non-git" / ".hoa").mkdir(parents=True)
+    assert sc.discover_repo_root(tmp_path / "non-git") is None
+
+
+def _skip_without_symlinks(error: OSError) -> None:
+    if os.name == "nt" and getattr(error, "winerror", None) == 1314:
+        pytest.skip("creating a file symlink needs Windows Developer Mode")
+    raise error
+
+
+def test_repository_config_links_stay_inside_the_repository(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    actual = write(repo / "config" / "skills.toml", '[gdd]\ngoal_glob = "repo/**"\n')
+    link = repo / ".hoa" / "skills.toml"
+    link.parent.mkdir()
+    try:
+        link.symlink_to(Path("..") / "config" / "skills.toml")
+    except OSError as error:
+        _skip_without_symlinks(error)
+    result = sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
+    assert (result.value, result.detail) == ("repo/**", str(link))
+
+    write(tmp_path / "other.toml", actual.read_bytes())
+    link.unlink()
+    link.symlink_to(Path("..") / ".." / "other.toml")
+    with pytest.raises(sc.ConfigError) as caught:
+        sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
+    assert str(link) in str(caught.value) and str(repo) in str(caught.value)
+
+
+def test_repository_config_directory_cannot_escape_through_a_link(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside"
+    write(outside / "skills.toml", '[gdd]\ngoal_glob = "outside/**"\n')
+    link = tmp_path / "repo" / ".hoa"
+    link.parent.mkdir()
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd.exe", "/c", "mklink", "/J", str(link), str(outside)],
+            capture_output=True,
+            check=True,
+        )
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    try:
+        with pytest.raises(sc.ConfigError, match="resolves outside") as caught:
+            sc.explain(
+                "gdd", "goal_glob", env={}, repo_root=link.parent, allow_repo=True
+            )
+        assert str(link) in str(caught.value)
+    finally:
         if os.name == "nt":
-            subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(link), str(outside)],
-                           capture_output=True, check=True)
-            self.addCleanup(link.rmdir)
-        else:
-            link.symlink_to(outside, target_is_directory=True)
-        with self.assertRaises(sc.ConfigError) as error:
-            sc.explain("gdd", "goal_glob", env={}, repo_root=repo, allow_repo=True)
-        self.assertIn(str(link), str(error.exception))
-        self.assertIn("resolves outside", str(error.exception))
+            link.rmdir()
 
-    def test_cli_malformed_config_exits_one(self):
-        path = write_skills_file(self.tmp, "skills.yaml", "demo:\n  nested:\n")
-        with contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(sc.main(["--skill", "demo", "--key", "some_key",
-                                      "--root", str(self.tmp)]), 1)
-        self.assertIn(f"{path}:2:", err.getvalue())
 
-    def test_gdd_state_file_from_config_and_flag(self):
-        path = write_skills_file(self.tmp, "skills.toml", '[gdd]\nstate_file = "/srv/state/from-config.tsv"\n')
-        self.assertEqual(sc.config_path("gdd", env=self.env(XDG_CONFIG_HOME=self.tmp)), path)
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_STATE_FILE", env=self.env(XDG_CONFIG_HOME=self.tmp)),
-            "/srv/state/from-config.tsv",
+# --- CLI ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "expected"),
+    [
+        (["--key", "some_key"], {}, "some_key=from-config (from config {user})\n"),
+        (
+            ["--key", "some_key"],
+            {"DEMO_SOME_KEY": "e"},
+            "some_key=e (from env DEMO_SOME_KEY)\n",
+        ),
+        (["--key", "some_key", "--flag", "f"], {}, "some_key=f (from flag)\n"),
+        (["--key", "absent", "--default", "d"], {}, "absent=d (from default)\n"),
+        (["--key", "absent"], {}, "absent=(unset) (from default)\n"),
+        (
+            ["--skill", "gdd", "--key", "GDD_GOAL_GLOB", "--repo-root", "{repo}"],
+            {},
+            "GDD_GOAL_GLOB=custom/* (from config {repo_file})\n",
+        ),
+    ],
+)
+def test_cli_prints_the_value_and_its_source(
+    tmp_path: Path, args: list[str], env: dict[str, str], expected: str
+) -> None:
+    user = write(tmp_path / "hoa" / "skills.toml", '[demo]\nsome_key = "from-config"\n')
+    repo_file = write(
+        tmp_path / "repo" / ".hoa" / "skills.toml", '[gdd]\ngoal_glob = "custom/*"\n'
+    )
+    names = {
+        "user": str(user),
+        "repo": str(tmp_path / "repo"),
+        "repo_file": str(repo_file),
+    }
+    argv = [
+        "--skill",
+        "demo",
+        *[a.format(**names) for a in args],
+        "--root",
+        str(tmp_path),
+    ]
+    clean = {k: v for k, v in os.environ.items() if k != "DEMO_SOME_KEY"}
+    with (
+        patch.dict(os.environ, {**clean, **env}, clear=True),
+        contextlib.redirect_stdout(io.StringIO()) as out,
+    ):
+        assert sc.main(argv) == 0
+    assert out.getvalue() == expected.format(**names)
+
+    bad = write(tmp_path / "bad" / "hoa" / "skills.yaml", "demo:\n  nested:\n")
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        assert (
+            sc.main(["--skill", "demo", "--key", "k", "--root", str(tmp_path / "bad")])
+            == 1
         )
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_STATE_FILE", flag="/cli/ledger.tsv", env=self.env(XDG_CONFIG_HOME=self.tmp)),
-            "/cli/ledger.tsv",
+    assert f"{bad}:2:" in err.getvalue()
+
+
+def test_vendored_cli_with_empty_repo_root_skips_untrusted_cwd_config(
+    tmp_path: Path,
+) -> None:
+    isolated = tmp_path / "skill_config.py"
+    shutil.copyfile(
+        HARNESS_DIR.parent / "skills" / "gdd" / "gdd" / "scripts" / "skill_config.py",
+        isolated,
+    )
+    write(
+        tmp_path / "xdg" / "hoa" / "skills.yaml",
+        "gdd:\n  model: 'yes' # no implicit boolean\n",
+    )
+    repo = tmp_path / "repo"
+    (repo / "nested").mkdir(parents=True)
+    (repo / ".git").mkdir()
+    repo_config = write(repo / ".hoa" / "skills.toml", '[gdd]\nGDD_MODEL = "repo"\n')
+    env = {k: v for k, v in os.environ.items() if k != "GDD_MODEL"}
+    env["XDG_CONFIG_HOME"] = str(tmp_path / "xdg")
+    command = [
+        sys.executable,
+        "-I",
+        "-S",
+        str(isolated),
+        "--skill",
+        "gdd",
+        "--key",
+        "GDD_MODEL",
+    ]
+
+    def run(*extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*command, *extra],
+            env=env,
+            cwd=repo / "nested",
+            capture_output=True,
+            text=True,
         )
-        self.assertEqual(
-            sc.resolve("gdd", "GDD_STATE_FILE",
-                       env=self.env(XDG_CONFIG_HOME=self.tmp, GDD_STATE_FILE="/env/ledger.tsv")),
-            "/env/ledger.tsv",
-        )
 
-    def test_invalid_skill_and_key_are_rejected(self):
-        for skill, key in (("../escape", "key"), ("demo", "bad.key"), ("", "key"), ("demo", "")):
-            with self.subTest(skill=skill, key=key):
-                with self.assertRaises(sc.ConfigError):
-                    sc.resolve(skill, key, env={})
-
-
-if __name__ == "__main__":
-    unittest.main()
+    explicit = run("--repo-root", "")
+    assert explicit.returncode == 0 and "GDD_MODEL=yes" in explicit.stdout, (
+        explicit.stderr
+    )
+    automatic = run()
+    assert automatic.returncode == 1, automatic.stdout
+    assert str(repo_config) in automatic.stderr and "GDD_MODEL" in automatic.stderr

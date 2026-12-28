@@ -241,44 +241,6 @@
         "lineCount": 1
       }
     ],
-    ".harness/tests/test_skill_config.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 37,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 0,
-        "endColumn": 11,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 0,
-        "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 50,
-        "endColumn": 58,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 0,
-        "endColumn": 15,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 0,
-        "endColumn": 27,
-        "lineCount": 1
-      }
-    ],
     "evals/ablation_eval.py": [
       {
         "rule": "invalid-argument-type",

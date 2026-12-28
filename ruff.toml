@@ -26,7 +26,6 @@ mypy-init-return = true
 ".harness/tests/test_generate_index.py" = ["ANN"]
 ".harness/tests/test_generate_manifests.py" = ["ANN"]
 ".harness/tests/test_no_window_guard.py" = ["ANN"]
-".harness/tests/test_skill_config.py" = ["ANN"]
 ".harness/tests/test_vendor_shared.py" = ["ANN"]
 ".harness/tests/test_version.py" = ["ANN"]
 "evals/_change_evidence.py" = ["ANN"]
