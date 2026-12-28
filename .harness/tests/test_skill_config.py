@@ -24,6 +24,11 @@ spec = importlib.util.spec_from_file_location("skill_config", SCRIPT)
 sc = importlib.util.module_from_spec(spec)
 sys.modules["skill_config"] = sc
 spec.loader.exec_module(sc)
+_wp_spec = importlib.util.spec_from_file_location(
+    "workspace_paths", HARNESS_DIR / "shared" / "workspace_paths.py")
+workspace_paths = importlib.util.module_from_spec(_wp_spec)
+sys.modules["workspace_paths"] = workspace_paths  # dataclass field resolution needs it registered
+_wp_spec.loader.exec_module(workspace_paths)  # imports skill_config, registered above
 
 
 def make_temp_root() -> Path:
@@ -56,6 +61,17 @@ class SkillConfigTests(unittest.TestCase):
 
     def env(self, **values):
         return {key: str(value) for key, value in values.items()}
+
+    def test_config_home_ignores_blank_values_and_expands_tilde_like_workspace_paths(self):
+        home = self.tmp / "home"
+        for env, expected in (
+                (self.env(HOME=home, XDG_CONFIG_HOME="  "), home / ".config" / "hoa"),
+                (self.env(HOME=home, XDG_CONFIG_HOME="~/cfg"), home / "cfg" / "hoa"),
+                (self.env(HOME=f" {home} "), home / ".config" / "hoa"),
+                (self.env(HOME="", USERPROFILE=home), home / ".config" / "hoa")):
+            with self.subTest(env=env):
+                self.assertEqual(sc.hoa_config_dir(env=env), expected)
+                self.assertEqual(workspace_paths.workspace_config_path(env=env).parent, expected)
 
     def test_precedence_flag_env_repo_user_default(self):
         repo = self.tmp / "repo"

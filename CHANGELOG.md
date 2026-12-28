@@ -6,6 +6,8 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-28
 
+- **One home/XDG resolver:** `skill_config` now owns the home and XDG directory rules, and `workspace_paths` and `hoa mirror` read them from it. `skills.toml` and `decision.toml` are now found the same way `workspace.toml` already was: a blank `XDG_CONFIG_HOME` or `HOME` counts as unset, surrounding spaces are ignored, and a leading `~` in `XDG_CONFIG_HOME` expands to the home directory instead of a literal `~` directory. `gdd` revision 76 -> 77, `inference-latency` 4 -> 5, `spin-breaker` 11 -> 12 (vendored `skill_config.py` / `workspace_paths.py`).
+
 - **Catalog rules in one module (harness):** `.harness/lib/catalog.py` now owns the catalog note
   rule, the retired-skill registry reader, the strict external-skills manifest reader, and the
   sibling dependency graph. `check_frontmatter` reports an invalid `retired_skills.toml` or

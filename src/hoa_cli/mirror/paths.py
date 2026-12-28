@@ -6,12 +6,12 @@ import os
 import re
 import stat
 import subprocess
-import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from subprocess import TimeoutExpired as _TimeoutExpired
 
+from .._skill_config import os_temp, xdg_cache_home, xdg_config_home, xdg_state_home
 from ..config import find_stem_file, read_config
 from ..io import reject_output_aliases
 
@@ -32,55 +32,8 @@ def sanitize_slug(raw: str) -> str:
     return cleaned or "default"
 
 
-def _env_home(env: dict) -> Path:
-    home = env.get("HOME", "").strip()
-    if home:
-        return Path(home)
-    profile = env.get("USERPROFILE", "").strip()
-    if profile:
-        return Path(profile)
-    return Path.home()
-
-
-def _expand_user(raw: str, env: dict) -> Path:
-    if raw == "~":
-        return _env_home(env)
-    if raw.startswith(("~/", "~\\")):
-        return _env_home(env) / raw[2:]
-    return Path(raw).expanduser()
-
-
-def _xdg_config_home(env: dict) -> Path:
-    xdg = env.get("XDG_CONFIG_HOME", "").strip()
-    return _expand_user(xdg, env) if xdg else _env_home(env) / ".config"
-
-
-def _xdg_cache_home(env: dict) -> Path:
-    xdg = env.get("XDG_CACHE_HOME", "").strip()
-    if xdg:
-        return _expand_user(xdg, env)
-    if os.name == "nt":
-        local = env.get("LOCALAPPDATA", "").strip()
-        if local:
-            return Path(local) / "cache"
-    return _env_home(env) / ".cache"
-
-
-def _xdg_state_home(env: dict) -> Path:
-    xdg = env.get("XDG_STATE_HOME", "").strip()
-    return _expand_user(xdg, env) if xdg else _env_home(env) / ".local" / "state"
-
-
-def _os_temp(env: dict) -> Path:
-    for var in ("TMPDIR", "TEMP", "TMP"):
-        value = env.get(var, "").strip()
-        if value:
-            return Path(value)
-    return Path(tempfile.gettempdir())
-
-
 def _workspace_config(env: dict) -> dict[str, str]:
-    path = find_stem_file(_xdg_config_home(env) / "hoa", "workspace")
+    path = find_stem_file(xdg_config_home(env) / "hoa", "workspace")
     return read_config(path) if path is not None else {}
 
 
@@ -186,9 +139,9 @@ def resolve_bundle_paths(
         "repo": sanitize_slug(repo_path.name),
         "slug": safe_bundle,
         "repo_parent": str(repo_path.parent),
-        "os_temp": str(_os_temp(env_map)),
-        "xdg_cache": str(_xdg_cache_home(env_map)),
-        "xdg_state": str(_xdg_state_home(env_map)),
+        "os_temp": str(os_temp(env_map)),
+        "xdg_cache": str(xdg_cache_home(env_map)),
+        "xdg_state": str(xdg_state_home(env_map)),
     }
     scratch_template = _resolve_raw(
         "scratch_root", flag=None, env=env_map, config=config

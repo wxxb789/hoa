@@ -37,6 +37,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -124,20 +125,62 @@ def env_name(skill: str, key: str) -> str:
     return f"{prefix}_{big_snake(key)}" if prefix else big_snake(key)
 
 
-def _config_root(*, root=None, env: Mapping[str, str] | None = None) -> Path:
-    if root is not None:
-        return Path(os.fspath(root))
-    environ = os.environ if env is None else env
-    base = environ.get("XDG_CONFIG_HOME")
-    if base:
-        return Path(base)
-    home = environ.get("HOME") or environ.get("USERPROFILE") or os.path.expanduser("~")
-    return Path(home) / ".config"
+def home_dir(env: Mapping[str, str]) -> Path:
+    """HOME, else USERPROFILE, else the account's home; blank values count as unset."""
+    for var in ("HOME", "USERPROFILE"):
+        value = env.get(var, "").strip()
+        if value:
+            return Path(value)
+    return Path.home()
+
+
+def expand_user(raw: str, env: Mapping[str, str]) -> Path:
+    """Expand a leading ``~`` against `home_dir`, so an injected environment is honoured."""
+    if raw == "~":
+        return home_dir(env)
+    if raw.startswith(("~/", "~\\")):
+        return home_dir(env) / raw[2:]
+    return Path(raw).expanduser()
+
+
+def _xdg(env: Mapping[str, str], var: str) -> Path | None:
+    value = env.get(var, "").strip()
+    return expand_user(value, env) if value else None
+
+
+def xdg_config_home(env: Mapping[str, str]) -> Path:
+    """$XDG_CONFIG_HOME, else ``~/.config``."""
+    return _xdg(env, "XDG_CONFIG_HOME") or home_dir(env) / ".config"
+
+
+def xdg_cache_home(env: Mapping[str, str]) -> Path:
+    """$XDG_CACHE_HOME, else ``%LOCALAPPDATA%/cache`` on Windows, else ``~/.cache``."""
+    found = _xdg(env, "XDG_CACHE_HOME")
+    if found is not None:
+        return found
+    local = env.get("LOCALAPPDATA", "").strip() if os.name == "nt" else ""
+    return Path(local) / "cache" if local else home_dir(env) / ".cache"
+
+
+def xdg_state_home(env: Mapping[str, str]) -> Path:
+    """$XDG_STATE_HOME, else ``~/.local/state``."""
+    return _xdg(env, "XDG_STATE_HOME") or home_dir(env) / ".local" / "state"
+
+
+def os_temp(env: Mapping[str, str]) -> Path:
+    """TMPDIR, TEMP, or TMP, else the platform temp directory."""
+    for var in ("TMPDIR", "TEMP", "TMP"):
+        value = env.get(var, "").strip()
+        if value:
+            return Path(value)
+    return Path(tempfile.gettempdir())
 
 
 def hoa_config_dir(*, root=None, env: Mapping[str, str] | None = None) -> Path:
     """``<root>/hoa``; root defaults to XDG_CONFIG_HOME then ``~/.config``."""
-    return _config_root(root=root, env=env) / HOA_DIR
+    if root is not None:
+        return Path(os.fspath(root)) / HOA_DIR
+    return xdg_config_home(os.environ if env is None else env) / HOA_DIR
 
 
 def find_stem_file(directory: Path, stem: str) -> Path | None:
