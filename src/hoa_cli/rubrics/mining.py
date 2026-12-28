@@ -14,6 +14,7 @@ from ..decisions.rubric import (
     normalize_score,
     normalized_choice_probabilities,
     overlap,
+    score_head,
     summarize_distribution,
 )
 from ..history.redact import redact_text
@@ -184,8 +185,7 @@ def filter_spans(
     max_clean: float = 0.80,
     strict: bool = False,
 ) -> tuple[list[dict], dict]:
-    score_name = stage_cfg["score_question"]
-    question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
+    question = score_head(stage_cfg)
     all_spans = list(spans)
     external_negative_sessions = {
         span["session_id"] for span in all_spans if _has_negative_external_outcome(span)
@@ -212,7 +212,7 @@ def filter_spans(
         answers = judgment["answers"]
         anomaly = answers.get("anomaly_probe", {}).get("probability", 0.0)
         correction = answers.get("user_correction_probe", {}).get("probability", 0.0)
-        answer = answers.get(score_name)
+        answer = answers.get(question["name"])
         durability = (
             normalize_score(answer["value"], question) if answer is not None else 0.0
         )
@@ -326,9 +326,7 @@ def select_survivors(
     min_anomaly: float | None = None,
 ) -> list[dict]:
     source = {span["id"]: span for span in spans}
-    score_question = next(
-        q for q in stage_cfg["questions"] if q["name"] == stage_cfg["score_question"]
-    )
+    score_question = score_head(stage_cfg)
     rows = []
     for row in scored:
         judgment = row.get("judgment") or {}
@@ -360,9 +358,7 @@ def compute_residuals(
     top_k: int = 12,
 ) -> dict:
     source = {span["id"]: span for span in spans}
-    question = next(
-        q for q in stage_cfg["questions"] if q["name"] == stage_cfg["score_question"]
-    )
+    question = score_head(stage_cfg)
     routine, novel = set(stage_cfg["routine_labels"]), stage_cfg["novel_label"]
     refusals, failed_rows, ood, gray, strong, neg_audit = [], [], [], [], [], []
     overlaps = Counter()

@@ -151,6 +151,12 @@ def load_stage(
     )
 
 
+def score_head(stage_cfg: Mapping) -> dict:
+    """The question that a stage's ``score_question`` names: the ordered score head."""
+    name = stage_cfg["score_question"]
+    return next(q for q in stage_cfg["questions"] if q["name"] == name)
+
+
 def normalize_score(raw_score: float, question_def: dict) -> float:
     return float(raw_score) / max(1, len(question_def["levels"]) - 1)
 
@@ -263,9 +269,8 @@ def normalized_choice_probabilities(answer: dict) -> dict[str, float] | None:
 def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | None:
     if has_refusal(answers):
         return None
-    score_name = stage_cfg["score_question"]
-    question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
-    raw_score = answers[score_name]["value"]
+    question = score_head(stage_cfg)
+    raw_score = answers[question["name"]]["value"]
     if not _is_finite_number(raw_score):
         return None
     score = normalize_score(raw_score, question)
@@ -335,8 +340,7 @@ def is_admitted_positive(
     raw_score = score_ans.get("value")
     if not _is_finite_number(raw_score):
         return False
-    score_question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
-    norm_score = normalize_score(raw_score, score_question)
+    norm_score = normalize_score(raw_score, score_head(stage_cfg))
     if score_threshold is not None:
         comp = composite_score(answers, stage_cfg)
         if comp is None or not _is_finite_number(comp) or comp < score_threshold:

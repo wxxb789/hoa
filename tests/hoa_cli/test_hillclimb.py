@@ -55,6 +55,13 @@ class Stub(BaseHTTPRequestHandler):
             text, questions = body["input"], body["questions"]
             variant = next(q["instructions"] for q in questions if q["name"] == "mechanism")
         self.server.requests.append((self.path, variant, text))
+        attempt = sum(seen == text for _, _, seen in self.server.requests)
+        if text.endswith(" unavailable") or (text.endswith(" rate-limited-once") and attempt == 1):
+            self.send_response(503 if text.endswith(" unavailable") else 429)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if text.startswith("endpoint-error"):
             result = {"error": {"message": text}}
         elif text.startswith("short-answer"):
@@ -315,48 +322,16 @@ class HillclimbTests(unittest.TestCase):
         self.assertFalse(sampled["disagreement_pool"][0]["candidate_positive"])
 
     def test_hillclimb_retries_429_but_fails_fast_on_non_429_errors(self) -> None:
-        from argparse import Namespace
-        from dataclasses import replace
+        def attempts(text: str) -> int:
+            return sum(seen == text for _, _, seen in self.server.requests)
 
-        from hoa_cli.decisions.client import RetryableEndpointError
-        from hoa_cli.rubrics.hillclimb_commands import _judge
-        from hoa_cli.rubrics.hillclimb_scoring import predict
-
-        stage_cfg = rubric("candidate")
-        rows = [{"id": "r1", "text": "case-positive"}, {"id": "r2", "text": "ordinary"}]
-        judge = _judge(
-            Namespace(base_url="http://127.0.0.1:9/v1", model="fixture", workers=2, max_rps=0)
-        )
-        seen: dict[str, int] = {}
-
-        def flaky_429(request, _timeout):
-            body = json.loads(request.data.decode("utf-8"))
-            text = body["input"]
-            seen[text] = seen.get(text, 0) + 1
-            if text == "case-positive" and seen[text] == 1:
-                raise RetryableEndpointError("HTTP endpoint returned status 429", status_code=429, retry_after=0.0)
-            top = "alpha" if text == "case-positive" else "routine"
-            return {
-                "model": "fixture",
-                "answers": [
-                    {"name": "anomaly_probe", "type": "predicate", "probability": 0.9 if top == "alpha" else 0.1},
-                    {"name": "mechanism", "type": "choice", "choice": top,
-                     "probabilities": [{"value": top, "probability": 1.0}]},
-                    {"name": "strength", "type": "score", "score": 2},
-                ],
-            }
-
-        preds = predict(rows, stage_cfg, replace(judge, transport=flaky_429))
-        self.assertEqual([p.choice for p in preds], ["alpha", "routine"])
-        self.assertEqual(seen["case-positive"], 2)
+        dataset = self.labeled("rate.jsonl", ("case-positive rate-limited-once", True), ("ordinary", False))
+        result = self.evaluate(dataset, rubric_path=self.candidate)
+        self.assertEqual((result["false_negatives"], result["false_positives"]), (0, 0))
+        self.assertEqual(attempts("case-positive rate-limited-once"), 2)
 
         # Non-429 retryable errors (e.g. 503) still fail fast without retrying in hillclimb.
-        calls_503 = {"n": 0}
-
-        def fail_503(_request, _timeout):
-            calls_503["n"] += 1
-            raise RetryableEndpointError("HTTP endpoint returned status 503", status_code=503)
-
-        with self.assertRaisesRegex(ValueError, "503"):
-            predict([rows[0]], stage_cfg, replace(judge, transport=fail_503))
-        self.assertEqual(calls_503["n"], 1)
+        dataset = self.labeled("unavailable.jsonl", ("case-positive unavailable", True))
+        _, stderr = self.command("eval", "--rubric", self.candidate, "--dataset", dataset, status=2)
+        self.assertIn("HTTP endpoint returned status 503", stderr)
+        self.assertEqual(attempts("case-positive unavailable"), 1)
