@@ -1,6 +1,6 @@
 # Goal 0016 — Claude Code decoder and Subagent Sessions
 
-Status: provisional — revalidate before activation
+Status: ready (revalidated 2026-12-29 on key names and counts: local Claude Code logs still write `origin.kind` `task-notification`, `isCompactSummary`, `queued_command` attachments, `isApiErrorMessage`, `<synthetic>`, and `subagents/[workflows/wf_*/]agent-<id>.jsonl` with `.meta.json` `toolUseId`; kept as one goal because the fixture proves both rules together)
 Cycle Budget: 8-16h (justified: the user-turn rule and subagent discovery change the same records and cannot be verified apart; max 24h full cycle)
 Prerequisite: 0015
 Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md)

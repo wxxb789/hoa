@@ -6,6 +6,25 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **Claude Code decoder and Subagent Sessions (Goal 0016):** `hoa_cli.history.claude_log` reads
+  Claude Code session records into **Session Events**; `history extract`, `mirror analyze`, and
+  `mirror profile --session` read Claude through it. Behaviour changes:
+  - Every `<session>/subagents/**/agent-<id>.jsonl` is mined as a **Subagent Session**
+    `claude:<project>:<session>:agent:<id>` (the old `journal.jsonl` failure heuristic matched none).
+    Its parent is the main session, or the subagent whose tool call has the `.meta.json`
+    `toolUseId`; workflow agents belong to the session that started the run. Usage keys
+    subagents the same way.
+  - A user turn is a `user` record without `isMeta`/`isCompactSummary`, whose `origin` is absent or
+    `human`, with text not starting `<` or `[Request interrupted by user`; `queued_command`
+    attachments count. Task notifications and compaction summaries no longer count.
+  - A `<synthetic>` API-error stub is not a model turn: it no longer leaves a usage-less record
+    that made the session's spend unknown.
+  - Tool errors are `is_error` only (no `EXIT_ERR_RE`); `isApiErrorMessage` is an assistant error;
+    the `<synthetic>` model is not a model.
+  - Usage keeps the last record per `message.id`. A `stream-json` stdout capture (`system/init`,
+    `result`) is reported `unsupported` and its `result` usage and cost are no longer read; the
+    `isSynthetic`/`isReplay` branches are gone.
+
 - **Typed harness modules (annotation debt):** eleven `.harness` modules (and the three vendored
   copies of `worktree-scope.py` / `findings.py`) are fully annotated and leave both debt lists.
   The type checker found a real crash in the findings validator (`findings.py check`): a finding

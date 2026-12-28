@@ -17,7 +17,7 @@ from ..history.redact import (
     strip_omp_reminders,
     text_blocks,
 )
-from ..history import omp_log
+from ..history import claude_log, omp_log
 from ..history.session_events import Branches, ToolPairs
 from ..history.usage import codex_meta, session_meta
 
@@ -210,50 +210,27 @@ def _failed_output(output: object) -> bool:
 
 def _claude_steps(transcript: Transcript, rows: list[tuple[dict, str]]) -> None:
     for row, locator in rows:
-        kind = row.get("type")
-        if not row or kind == "result":
+        if not row:
             transcript.boundary()
-        if kind == "system" and row.get("subtype") == "api_error":
-            attempt = row.get("retryAttempt")
-            if type(attempt) is int and attempt > 0:
-                identifier = _string(row.get("uuid")) or locator
-                transcript.assistant(identifier, _error(row.get("error")), locator)
-        if kind not in ("user", "assistant"):
             continue
-        message = _mapping(row.get("message"))
-        content = message.get("content", row.get("content"))
-        if kind == "user":
-            if not any(
-                row.get(key)
-                for key in ("isMeta", "isSynthetic", "isReplay", "isCompactSummary")
-            ):
-                transcript.user(content, locator)
-            for block in _blocks(content):
-                if block.get("type") == "tool_result":
-                    transcript.result(
-                        _string(block.get("tool_use_id")),
-                        block.get("is_error") is True
-                        or _failed_output(block.get("content")),
-                        locator,
-                    )
-        else:
-            error = _error(row.get("error")) or _string(message.get("errorMessage"))
-            stop = message.get("stopReason", message.get("stop_reason"))
-            if stop not in ("aborted", "length", "max_tokens"):
-                identifier = (
-                    _string(message.get("id"))
-                    or _string(row.get("uuid"))
-                    or _string(row.get("id"))
+        line = int(locator.rpartition(":")[2] or 0)
+        for event in claude_log.decode(row, locator, line):
+            if event.kind == "user":
+                transcript.user(event.text, locator)
+            elif event.kind == "error" and event.status == "api_error":
+                attempt = row.get("retryAttempt")
+                if type(attempt) is int and attempt > 0:
+                    error = _error(row.get("error"))
+                    transcript.assistant(event.entry_id or locator, error, locator)
+            elif event.kind == "assistant" and not event.interrupted:
+                error = event.args if isinstance(event.args, str) else ""
+                transcript.assistant(
+                    event.call_id or event.entry_id or locator, error, locator
                 )
-                # Persisted message rows are unique attempts even when no ID is emitted.
-                transcript.assistant(identifier or locator, error, locator)
-            for block in _blocks(content):
-                if block.get("type") == "tool_use":
-                    transcript.call(
-                        _string(block.get("id")),
-                        _string(block.get("name")),
-                        block.get("input"),
-                    )
+            elif event.kind == "tool_call":
+                transcript.call(event.call_id, event.name, event.args)
+            elif event.kind == "tool_result":
+                transcript.result(event.call_id, event.failed, locator)
 
 
 def _codex_items(rows: list[tuple[dict, str]]) -> Iterator[tuple[str, dict, str, bool]]:
@@ -501,10 +478,7 @@ def observe_transcript(
             if sid := codex_meta(row)["session_id"]:
                 ids.add(sid)
         elif kind == "claude":
-            if row.get("type") in ("mirror_meta", "result") or (
-                row.get("type"),
-                row.get("subtype"),
-            ) == ("system", "init"):
+            if row.get("type") == "mirror_meta":
                 metadata.append(row)
             if not usage_sessions and (
                 sid := _string(row.get("session_id") or row.get("sessionId"))
