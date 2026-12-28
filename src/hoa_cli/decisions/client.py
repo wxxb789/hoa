@@ -391,9 +391,8 @@ class WireFormat:
     body: Callable[[str, object, list[dict], str, dict], dict]
     parse: Callable[[dict, list[dict]], dict[str, dict]]
     api_key_header: str | None = None  # None sends the key as a bearer token
-    sends_effort: bool = (
-        False  # legacy JSON cache keys include the effort only when it is sent
-    )
+    # Legacy JSON cache keys include the effort only when the request sends it.
+    sends_effort: bool = False
 
     def headers(self, api_key: str | None) -> dict[str, str]:
         if not api_key:

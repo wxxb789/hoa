@@ -69,7 +69,10 @@ _ABORTED = "aborted after earlier batch failure"
 
 @dataclass(frozen=True, slots=True)
 class HttpDecisionJudge:
-    """Score states on an endpoint; batches share one pacer, a 429 cooldown, and retry budgets."""
+    """Score states on an endpoint.
+
+    A batch's states share one pacer and 429 cooldown; each state has its own retry and 429 budgets.
+    """
 
     endpoint: Endpoint
     cache_dir: Path | None = None
