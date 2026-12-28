@@ -6,6 +6,12 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **1000-line cap on code files (harness):** the new `file-size` core check runs `hoa harness loc-scan`
+  over the repository and fails on any tracked code file, tests included, over 1000 lines. Current
+  offenders are declared in `.harness/file_size_allow.toml` with a reason and a `due` date:
+  three GDD runner modules and thirteen test files. A listed file that drops back under the cap
+  fails the check until its entry is removed.
+
 - **Type hints required (harness):** Ruff now enforces the `ANN` rules, so every new or edited
   Python function needs parameter and return annotations, and `Any` in a signature needs a
   `# noqa: ANN401` with a reason. The 198 files that predate the rule are listed under

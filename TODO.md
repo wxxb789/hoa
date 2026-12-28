@@ -18,6 +18,19 @@
   and [dsh/configuration.md](skills/gdd/gdd/references/routes/dsh/configuration.md). Update the default version
   in `SUPERVISOR` and the cases in `test_tmux_version_floor` in
   [test_detach_supervisors.py](skills/gdd/gdd/scripts/tests/test_detach_supervisors.py).
+- **2027-01: Test files over 1000 lines.** Shrink each test file listed with `due = "2027-01"` in
+  [file_size_allow.toml](.harness/file_size_allow.toml) by de-duplication and table-driven cases,
+  then drop its entry: tests/hoa_cli/test_personal.py, tests/hoa_cli/test_mirror_usage.py,
+  tests/test_gdd_nonconvergence.py, skills/gdd/gdd/scripts/tests/test_gdd.py,
+  tests/hoa_cli/test_mirror_compare.py, tests/hoa_cli/test_decision_cascade.py,
+  tests/hoa_cli/test_harness_cmd.py, tests/hoa_cli/test_decisions.py,
+  tests/hoa_cli/test_reflect_learn_evolve.py, tests/hoa_cli/test_reflex_distill_sentinel.py,
+  tests/hoa_cli/test_mirror_report.py, evals/test_judge_trigger_evals.py,
+  skills/gdd/gdd/scripts/tests/test_review_evidence.py.
+- **2027-02: GDD runner modules over 1000 lines.** Split skills/gdd/gdd/scripts/nonconvergence.py,
+  skills/gdd/gdd/scripts/gdd.py and skills/gdd/gdd/scripts/agent_run.py by behavior once the
+  session-log decoder and live-view goals have landed, then drop their entries in
+  [file_size_allow.toml](.harness/file_size_allow.toml).
 - **Managed resume deferred:** `gdd.py stage --resume-run` is not implemented; the design is in the
   2026-11-21 GDD resume-cap pre-review.
 
