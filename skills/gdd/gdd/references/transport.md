@@ -82,8 +82,10 @@ live run. Real agent CLI smoke is opt-in via `GDD_SMOKE_AGENTS`.
 ```
 
 - Detach execution and its artifact monitor from the dispatching session.
-- Use `<run_root>/<YYYY-MM-DD>/<SLUG>/` for `prompt.md`, `run.json`, live
-  events/output, `stderr.log`, `exit.code`, final `answer.md` and `state.json`.
+- Use `<run_root>/<YYYY-MM-DD>/<SLUG>/` for `prompt.md`, `run.json`,
+  `stderr.log`, `exit.code`, final `answer.md` and `state.json`. The run
+  directory keeps no copy of the Host's stdout; each Host keeps its own
+  session history.
   Finish old-layout runs with their old launcher before upgrading; the
   dispatcher no longer finds or reserves those runs.
 - Keep `name`, `state`, `exit`, `cwd`, `started`, `ended` and `duration_s`
@@ -92,10 +94,8 @@ live run. Real agent CLI smoke is opt-in via `GDD_SMOKE_AGENTS`.
   `${XDG_STATE_HOME:-$HOME/.local/state}/hoa/gdd/runs` (under the user profile,
   not LocalAppData, on Windows).
 - Accept `--schema`. If checked, report `result: valid|invalid|missing` and
-  write `result.json` only when valid. If bounding logs, report retained
-  `events_bytes`, total `events_bytes_total`, `events_truncated` and
-  `events_dropped_bytes`; mark counters re-derived from truncated streams
-  as partial (`tool_calls_partial`, `turns_partial`, `cost_partial`).
+  write `result.json` only when valid. Mark counters that may not cover the
+  whole run as partial (`tool_calls_partial`, `turns_partial`, `cost_partial`).
 
 ## Headless runner (`agent_run.py`)
 
@@ -140,15 +140,12 @@ Route documentation (configuration, input, and exit-0 success marker):
   requested. Dispatcher and ledger liveness reads report stale without writing,
   except that an externally owned run keeps its recorded state.
   New runs keep a private snapshot of the validated route for detached startup
-  and event refolding even after uninstall. Keep `GDD_RUN_ROOT` in a trusted
-  location: these artifacts include executable route code. For old runs
-  without a snapshot, if the installed route is unavailable, the reader notes
-  that events could not be refolded and preserves answer and progress. Restore
-  the route to allow a later read to finish recovery.
-- **Events:** rotate to `events.1.ndjson` at half the limit. The current log's
-  truncation marker appears after bytes have been dropped. An observer
-  reading only the active segment treats counts as partial once any
-  rotated segment exists.
+  even after uninstall. Keep `GDD_RUN_ROOT` in a trusted location: these
+  artifacts include executable route code.
+- **Recovery:** a reader that settles a run whose runner died writes
+  `stale_recovered`, keeps the counters and `session_id` from the last
+  progress tick and marks them partial, and writes an empty `answer.md`. The
+  Host's own session still holds the text.
 - **Live view:** each progress write (every 2 s) and the final `state.json`
   carry what the run is doing, folded from the agent's stdout:
   - `current_tool`: `{name, detail, since}` for the open tool call, or `null`.
@@ -165,7 +162,7 @@ Route documentation (configuration, input, and exit-0 success marker):
     160 characters (the tool and its detail, or the first text the event
     carries).
 - **`tail SLUG [N]`** prints the last N (default 20) `activity` entries from
-  `state.json` as `kind: summary`. It does not read `events.ndjson`.
+  `state.json` as `kind: summary`.
 - **Results:** when a route does not use a native schema flag, the stage
   prompts for JSON. Prefer structured output, then the whole answer as
   JSON, then its last JSON fence. Validation does not change run state;
@@ -176,7 +173,6 @@ Route documentation (configuration, input, and exit-0 success marker):
 |---|---|
 | `GDD_SKILLS_ROOT` | lexical sibling skills root; environment then gdd config |
 | `GDD_RUN_DETACH` | `auto`; env then gdd config; also applies to an adapter's monitor |
-| `GDD_RUN_EVENTS_MAX_BYTES` | 8388608 |
 | `GDD_RUN_START_GRACE_SECONDS` | 60 |
 | `GDD_RUN_STOP_WAIT_SECONDS` | 20 |
 | `GDD_RUN_DRAIN_TIMEOUT_SECONDS` | 30 (at most 5 on stop); expiry marks `stream_incomplete` |

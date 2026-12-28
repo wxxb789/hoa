@@ -222,7 +222,7 @@ class PaseoLauncherTests(unittest.TestCase):
         self.assertIsInstance(state["pid"], int)
         if os.name == "nt":
             self.assertTrue(state["spawn"]["creationflags"] & gdd_process.NO_WINDOW, state["spawn"])
-        for filename in ("prompt.md", "run.json", "stderr.log", "events.ndjson"):
+        for filename in ("prompt.md", "run.json", "stderr.log"):
             self.assertTrue((self.run_dir("stage-v1") / filename).exists(), filename)
 
         self.assertEqual(state["cwd"], str(self.home))
@@ -522,6 +522,7 @@ raise SystemExit(int(overlap))
         tail = self.run_adapter("tail", "stage", "1", external=True)
         self.assertEqual(tail.returncode, 0, tail.stderr)
         self.assertEqual(json.loads(tail.stdout)["state"], "done")
+        self.assertEqual(sorted(p.name for p in self.run_dir("stage").glob("events*")), [])
 
     def test_stage_result_in_the_answer_is_checked_against_the_schema(self):
         schema = ADAPTER.parent.parent.parent / "references" / "stage-result.schema.json"

@@ -261,21 +261,21 @@ def test_stale_status_recovers_codex_after_route_uninstall(tmp_path, snapshot):
                     "usage": {"input_tokens": 44}, "answer_chars": len("Recorded answer")}
         state = {"name": "stale", "agent": "codex", "started": "2000-01-01T00:00:00+00:00",
                  "state": "running", "pid": None, "agent_pid": None, **recorded}
-        (run / "answer.md").write_text("Recorded answer", encoding="utf-8")
         (run / "state.json").write_text(json.dumps(state), encoding="utf-8")
-        shutil.copyfile(route_fixture("codex"), run / "events.ndjson")
         removed = installed.with_suffix(".removed")
         installed.rename(removed)
 
+        # Recovery needs no route: it keeps the counters the last progress tick wrote.
         result = cli("status", "stale")
         assert result.returncode == 0, result.stderr
         saved = json.loads((run / "state.json").read_text(encoding="utf-8"))
-        answer = (run / "answer.md").read_text(encoding="utf-8")
+        assert {key: saved[key] for key in ("session_id", "turns", "tool_calls")} == {
+            key: recorded[key] for key in ("session_id", "turns", "tool_calls")}
+        assert saved["stale_recovered"] and saved["turns_partial"]
+        assert (run / "answer.md").read_text(encoding="utf-8") == ""
+        assert (run / "finalized").is_file()
         if snapshot:
-            assert json.loads(answer) == STAGE_RESULT
-            assert (saved["turns"], saved["tool_calls"], saved["usage"]["input_tokens"]) == (1, 1, 25409)
-            assert (run / "finalized").is_file()
-            # Detached startup also uses the snapshot, even with no installed route to resolve.
+            # Detached startup uses the route snapshot, even with no installed route to resolve.
             replay = run.with_name("replay")
             replay.mkdir()
             for name in ("route.py", "run.json", "prompt.md"):
@@ -285,13 +285,6 @@ def test_stale_status_recovers_codex_after_route_uninstall(tmp_path, snapshot):
             result = cli("_run", "--run-dir", str(replay))
             assert result.returncode == 0, result.stderr
             assert json.loads((replay / "state.json").read_text(encoding="utf-8"))["state"] == "done"
-        else:
-            assert answer == "Recorded answer"
-            assert {key: saved[key] for key in recorded} == recorded
-            assert "refold" in saved["note"] and not (run / "finalized").exists()
-            removed.rename(installed)
-            assert cli("status", "stale").returncode == 0
-            assert json.loads((run / "answer.md").read_text(encoding="utf-8")) == STAGE_RESULT
-            assert (run / "finalized").is_file()
+        removed.rename(installed)
     finally:
         stop_headless(root)

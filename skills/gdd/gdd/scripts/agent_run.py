@@ -248,7 +248,7 @@ class Route:
     prepare: Callable[[argparse.Namespace], None] | None = None  # pre-start validation
     legacy: tuple[Literal["backend", "profile", "session_id"], ...] = ()
     windows_native: bool = False  # never cross cmd.exe's batch shim boundary
-    telemetry_key: str | None = None  # operator opt-in, snapshotted for refolding
+    telemetry_key: str | None = None  # operator opt-in, snapshotted into run.json
 
 
 class RouteError(ValueError):
@@ -435,48 +435,6 @@ def child_env(scrub, sanitize_env=None):
     return env
 
 
-class EventLog:
-    """events.ndjson bounded by GDD_RUN_EVENTS_MAX_BYTES: at half, rotate to events.1.ndjson."""
-
-    def __init__(self, run_dir):
-        self.path, self.old = (os.path.join(run_dir, n) for n in ("events.ndjson", "events.1.ndjson"))
-        self.half = max(int(knob("GDD_RUN_EVENTS_MAX_BYTES", 8388608)) // 2, 1)
-        self.dropped, self.handle, self.size = 0, open(self.path, "ab"), 0  # noqa: SIM115 - one handle is owned across writes and closed by close()
-
-    def write(self, raw):
-        raw = raw if raw.endswith(b"\n") else raw + b"\n"
-        if self.size and self.size + len(raw) > self.half:
-            self.handle.close()
-            dropped = os.path.getsize(self.old) if os.path.exists(self.old) else 0
-            try:  # one attempt: a reader holding the file just defers rotation to a later line
-                os.replace(self.path, self.old)
-                self.dropped, self.size = self.dropped + dropped, 0
-            except OSError:
-                pass
-            self.handle = open(self.path, "ab")  # noqa: SIM115 - the same owned handle reopened after rotation
-            if not self.size and self.dropped:
-                self.write(json.dumps({"type": "truncated", "dropped_bytes": self.dropped}).encode())
-        self.handle.write(raw)
-        self.handle.flush()
-        self.size += len(raw)
-
-
-def event_files(run_dir):
-    return [p for p in (os.path.join(run_dir, n) for n in ("events.1.ndjson", "events.ndjson")) if os.path.exists(p)]
-
-
-def event_stats(run_dir):
-    retained, dropped = sum(os.path.getsize(path) for path in event_files(run_dir)), 0
-    try:
-        with open(os.path.join(run_dir, "events.ndjson"), encoding="utf-8", errors="replace") as handle:
-            first = json.loads(handle.readline() or "{}")
-        dropped = int(first.get("dropped_bytes") or 0) if first.get("type") == "truncated" else 0
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
-    return {"events_bytes": retained, "events_bytes_total": retained + dropped,
-            "events_truncated": dropped > 0, "events_dropped_bytes": dropped}
-
-
 def progress(acc):
     out = {key: acc[key] for key in ("turns", "tool_calls", "usage", "cost_usd")}
     # Keep a pre-assigned session ID in state until the CLI reports one.
@@ -487,37 +445,30 @@ def progress(acc):
 
 
 def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=None, *, spec=None):
-    """First terminal state wins. Writes answer.md, state.json, exit.code, then `finalized`."""
+    """First terminal state wins. Writes answer.md, state.json, exit.code, then `finalized`.
+
+    Without `acc` (a reader settling a run whose runner died) the counters are the ones the last
+    progress tick wrote, marked partial, and the answer is empty: the Host's own session keeps the
+    text, and GDD keeps no copy of the stream to rebuild it from.
+    """
     if os.path.exists(os.path.join(run_dir, "finalized")):
         return read_state(run_dir)
     state = read_state(run_dir)
     plan = read_json(os.path.join(run_dir, "run.json"), {})
-    refolded = acc is None
-    if refolded:  # the runner died: re-fold whatever events were retained
-        if spec is None and (agent := state.get("agent")):
-            try:
-                spec = run_route(run_dir, agent, plan)
-            except (RouteError, skill_config.ConfigError) as exc:
-                # Show the dead process outcome, but let a later read retry the refold.
-                unavailable = f"events could not be refolded: {exc}"
-                pending = ": ".join(filter(None, (note, unavailable)))
-                if state.get("note") != pending:
-                    state["note"] = pending
-                    write_json(os.path.join(run_dir, "state.json"), state)
-                return {**state, "state": "killed" if exit_code in KILLED_EXITS else "failed", "exit": exit_code}
+    recorded = acc is None
+    if recorded:
         acc = new_acc(telemetry=plan.get("telemetry") is True)
-        for path in event_files(run_dir) if spec else []:
-            with open(path, "rb") as handle:
-                for raw in handle:
-                    fold_line(spec, acc, raw)
+        for key in ("turns", "tool_calls", "cost_usd", "usage", "session_id",
+                    "observed_provider", "observed_model", "observed_api", "telemetry"):
+            if state.get(key) is not None:
+                acc[key] = state[key]
     marker = acc["success_marker"]
     failure = f"exit 0 but {spec.marker} is {marker!r}" if spec and exit_code == 0 and not spec.succeeded(marker) else ""
     if exit_code == 0 and not (recovered or failure):
         verdict = "done"
     else:
         verdict = "killed" if exit_code in KILLED_EXITS and not recovered else "failed"
-    stats = event_stats(run_dir)
-    state.update(progress(acc), **stats, state=verdict, exit=exit_code, ended=now_iso(),
+    state.update(progress(acc), state=verdict, exit=exit_code, ended=now_iso(),
                  session_id=acc["session_id"] or state.get("session_id") or "")
     if state.get("observed_model"):
         state["model_observed"] = True
@@ -528,7 +479,7 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
     if failure or (verdict != "done" and acc["error"]):
         state["error"] = ": ".join(filter(None, (failure, acc["error"])))
         state["errors"] = [state["error"]]  # the observer reads `errors`
-    if refolded and stats["events_truncated"]:
+    if recorded:
         state.update(turns_partial=True, tool_calls_partial=True, cost_partial=True)
     if recovered:
         state["stale_recovered"] = True
@@ -816,7 +767,7 @@ def run_agent(args):
         prompt = handle.read()
     argv = plan["argv"] + ([prompt.decode("utf-8", "replace")] if spec.prompt == "argv" else [])
     acc = new_acc(telemetry=plan.get("telemetry") is True)
-    log, lock, requested, live = EventLog(run_dir), threading.Lock(), threading.Event(), LiveView()
+    lock, requested, live = threading.Lock(), threading.Event(), LiveView()
     with open(os.path.join(run_dir, "stderr.log"), "ab") as stderr:
         try:
             process = gdd_process.popen(
@@ -824,14 +775,12 @@ def run_agent(args):
                 stdin=subprocess.PIPE if spec.prompt == "stdin" else subprocess.DEVNULL,
                 env=child_env(plan.get("scrub_env") or (), spec.sanitize_env), start_new_session=not IS_WINDOWS)
         except OSError as exc:
-            log.handle.close()
             finalize(run_dir, 127, acc, note=f"agent did not start: {exc}")
             return 1
         state.update(agent_pid=process.pid, agent_pid_identity=identity(process.pid))
         try:
             write_json(state_path, state)
         except OSError:
-            log.handle.close()
             terminate(process.pid, process.poll, recorded=state["agent_pid_identity"])
             process.stdout.close()
             if process.stdin:
@@ -839,15 +788,11 @@ def run_agent(args):
             raise
 
         def read():
-            try:
-                with process.stdout:
-                    for raw in process.stdout:
-                        with lock:
-                            log.write(raw)
-                            fold_line(spec, acc, raw)
-                            live.observe(raw)
-            finally:
-                log.handle.close()
+            with process.stdout:
+                for raw in process.stdout:
+                    with lock:
+                        fold_line(spec, acc, raw)
+                        live.observe(raw)
 
         def feed():
             try:
@@ -875,7 +820,7 @@ def run_agent(args):
                 break
             if time.monotonic() >= next_write:
                 with lock:
-                    state.update(progress(acc), **event_stats(run_dir), **live.snapshot())
+                    state.update(progress(acc), **live.snapshot())
                 try:
                     write_json(state_path, state, progress_tick=True)
                 except OSError as exc:
@@ -1009,7 +954,7 @@ class LiveView:
 
 
 def cmd_tail(args):
-    """The last N activity entries from state.json; events.ndjson is not read."""
+    """The last N activity entries from state.json."""
     run_dir = find_run(args.name, "tail")
     activity = read_state(run_dir).get("activity")
     if not isinstance(activity, list):

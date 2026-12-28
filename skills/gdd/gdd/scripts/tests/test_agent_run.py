@@ -679,18 +679,31 @@ sys.exit(agent_run.main())
             self.assertTrue(agent_run.wait_until(lambda: exited(*descendant), 5),
                             f"Grandchild PID {descendant[0]} survived max-time")
 
-    def test_t11_event_bound_rotates_and_counters_stay_exact(self):
-        self.start("bound", env={"GDD_RUN_EVENTS_MAX_BYTES": "1500"})
-        state = self.finished("bound")
-        run_dir = self.run_dir("bound")
-        self.assertTrue(os.path.exists(os.path.join(run_dir, "events.1.ndjson")))
-        first = json.loads(read(os.path.join(run_dir, "events.ndjson")).splitlines()[0])
-        self.assertEqual(first["type"], "truncated")
-        self.assertGreater(first["dropped_bytes"], 0)
-        self.assertTrue(state["events_truncated"])
-        self.assertEqual(state["events_dropped_bytes"], first["dropped_bytes"])
-        self.assertEqual((state["turns"], state["tool_calls"], state["state"]), (2, 1, "done"))
-        self.assertNotIn("tool_calls_partial", state)
+    def test_t11_a_run_keeps_no_copy_of_the_host_stream(self):
+        for route in ("omp", "claude", "codex", "copilot", "dsh", "omo", "opencode", "pi"):
+            with self.subTest(route=route):
+                self.start(f"nocopy-{route}", route)
+                state = self.finished(f"nocopy-{route}")
+                self.assertEqual(state["state"], "done")
+                self.assertEqual(sorted(p.name for p in Path(self.run_dir(f"nocopy-{route}")).glob("events*")), [])
+                self.assertEqual(stage_result.error(state, SCHEMA), "")  # rejects any retired events_* field
+                self.assertFalse([key for key in state if key.startswith("events")])
+                self.assertNotIn("tool_calls_partial", state)
+
+    def test_t11b_recovery_keeps_the_last_tick_counters_and_writes_an_empty_answer(self):
+        state = {"name": "dead", "agent": "omp", "state": "running", "exit": None, "pid": os.getpid(),
+                 "pid_identity": different_identity(agent_run.identity(os.getpid())), "agent_pid": None,
+                 "turns": 3, "tool_calls": 5, "cost_usd": 0.25, "session_id": "s-1",
+                 "current_tool": {"name": "bash", "detail": "x", "since": "t"}}
+        run_dir = self.craft("dead", state)
+        self.assertIn("stale_recovered: true", self.cli("status", "dead").stdout)
+        final = self.state("dead")
+        self.assertEqual((final["state"], final["exit"], final["stale_recovered"]), ("failed", -1, True))
+        self.assertEqual((final["turns"], final["tool_calls"], final["cost_usd"], final["session_id"]),
+                         (3, 5, 0.25, "s-1"))
+        self.assertTrue(final["turns_partial"] and final["tool_calls_partial"] and final["cost_partial"])
+        self.assertIsNone(final["current_tool"])
+        self.assertEqual(read(os.path.join(run_dir, "answer.md")), "")
 
     @contextmanager
     def stdout_holder(self, name, *, flags=(), **env):
@@ -780,7 +793,7 @@ sys.exit(agent_run.main())
     def test_t16_tail_renders_one_line_per_activity_entry(self):
         self.start("tail")
         self.finished("tail")
-        events = read(os.path.join(self.run_dir("tail"), "events.ndjson")).splitlines()
+        events = [line for line in read(route_fixture("omp")).splitlines() if line.strip() and not line.startswith("#")]
         lines = self.cli("tail", "tail", "100").stdout.splitlines()
         self.assertEqual(len(lines), len(events))
         self.assertIn("message_end: done", lines)
