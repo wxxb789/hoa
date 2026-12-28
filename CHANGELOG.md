@@ -6,6 +6,12 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **`skill_config` tests generated, not enumerated (tests):** `.harness/tests/test_skill_config.py`
+  checks the layer order (flag -> env -> repo -> user -> default) against a small reference model
+  over 6,750 combinations of layer state, key spelling and file format; round-trips seeded random
+  sections through TOML, JSON, YAML and YML with comments, CRLF and a BOM; and keeps every rejected
+  input in one table. 1,031 -> 737 formatted lines; on all 544 seeded mutants of `skill_config.py`
+  it kills 455 where the old file killed 447 (none lost), and reaches 17 more branch arcs.
 - **Anchor check fails closed on an unscored anchor (bug found by `ty`):** `hoa mine anchor-check`
   crashed with `TypeError: unsupported operand type(s) for +: 'int' and 'NoneType'` when the judge
   returned an anchor's score head as anything but a finite number, because `composite_score` returns
