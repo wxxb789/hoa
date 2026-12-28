@@ -13,112 +13,105 @@ HARNESS_DIR = Path(os.path.realpath(__file__)).parents[1]
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
-from checks import check_file_size  # noqa: E402
+from checks.check_file_size import ALLOW_FILE, Kind, findings, run  # noqa: E402
 from lib.result import CheckContext  # noqa: E402
 
-ALLOW = check_file_size.ALLOW_FILE
+BIG = "x = 1\n" * 1001
 
 
-def _repo(tmp_path: Path, files: dict[str, str]) -> CheckContext:
+def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
     for rel, text in files.items():
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
-    return CheckContext(tmp_path)
+    return tmp_path
 
 
-def _allow(rel: str, todo: str = "2027-01") -> str:
-    return f'[allow."{rel}"]\nreason = "being split"\ntodo = "{todo}"\n'
-
-
-BIG = "x = 1\n" * 1001
-TODO = "- **2027-01: Split big.py.**\n"
-OTHER = "- **2027-01: Split other.py.**\n- **2027-02: Split big.py.**\n"
-WRAPPED = "- **2027-01: Split the long files:**\n  other.py,\n  big.py.\n- Unrelated.\n"
-LATER_SECTION = "- **2027-01: Split other.py.**\n\n## Done\nShrunk big.py.\n"
-SUFFIX = "- **2027-01: Split skills/x/tests/big.py.**\n"
+def _allow(rel: str, due: str = "2027-01", reason: str = "being split") -> str:
+    return f'[allow."{rel}"]\nreason = "{reason}"\ndue = "{due}"\n'
 
 
 @pytest.mark.parametrize(
-    ("files", "status", "needle"),
+    ("files", "expected", "allowed"),
     [
-        ({"ok.py": "x = 1\n" * 1000, "notes.md": BIG}, "PASS", "within 1000"),
-        ({"big.py": BIG}, "FAIL", "big.py:1: 1001 lines > 1000"),
-        ({"tests/test_big.py": BIG}, "FAIL", "tests/test_big.py:1: 1001 lines"),
-        ({"big.ts": BIG.rstrip("\n")}, "FAIL", "big.ts:1: 1001 lines"),
-        (
-            {"big.py": BIG, ALLOW: _allow("big.py"), "TODO.md": TODO},
-            "PASS",
-            "1 allowlisted",
+        pytest.param(
+            {"ok.py": "x = 1\n" * 1000, "notes.md": BIG},
+            set(),
+            0,
+            id="at-cap-and-prose",
         ),
-        (
-            {"big.py": BIG, ALLOW: _allow("big.py")},
-            "FAIL",
-            "needs a TODO.md item dated **2027-01:",
+        pytest.param({"big.py": BIG}, {("big.py", Kind.OVER_CAP)}, 0, id="over"),
+        pytest.param(
+            {"tests/test_big.py": BIG},
+            {("tests/test_big.py", Kind.OVER_CAP)},
+            0,
+            id="test-file",
         ),
-        (
-            {"big.py": BIG, ALLOW: _allow("big.py", "soon"), "TODO.md": TODO},
-            "FAIL",
-            'todo = "YYYY-MM"',
+        pytest.param(
+            {"big.ts": BIG.rstrip("\n")},
+            {("big.ts", Kind.OVER_CAP)},
+            0,
+            id="no-final-newline",
         ),
-        (
-            {"big.py": BIG, ALLOW: _allow("big.py"), "TODO.md": OTHER},
-            "FAIL",
-            "needs a TODO.md item dated **2027-01:",
+        pytest.param(
+            {"big.py": BIG, ALLOW_FILE: _allow("big.py")}, set(), 1, id="allowed"
         ),
-        (
-            {"big.py": BIG, ALLOW: _allow("big.py"), "TODO.md": WRAPPED},
-            "PASS",
-            "1 allowlisted",
+        pytest.param(
+            {"big.py": BIG, ALLOW_FILE: _allow("big.py", reason=" ")},
+            {("big.py", Kind.BAD_ENTRY), ("big.py", Kind.OVER_CAP)},
+            0,
+            id="blank-reason",
         ),
-        (
-            {"big.py": BIG, ALLOW: _allow("big.py"), "TODO.md": LATER_SECTION},
-            "FAIL",
-            "needs a TODO.md item dated **2027-01:",
+        *[
+            pytest.param(
+                {"big.py": BIG, ALLOW_FILE: _allow("big.py", due)},
+                {("big.py", Kind.BAD_ENTRY), ("big.py", Kind.OVER_CAP)},
+                0,
+                id=f"due-{due}",
+            )
+            for due in ("soon", "2027-13", "2027-00", "2027-1")
+        ],
+        pytest.param(
+            {"small.py": "x = 1\n", ALLOW_FILE: _allow("small.py")},
+            {("small.py", Kind.STALE_ENTRY)},
+            1,
+            id="stale",
         ),
-        (
-            {"tests/big.py": BIG, ALLOW: _allow("tests/big.py"), "TODO.md": SUFFIX},
-            "FAIL",
-            "needs a TODO.md item dated **2027-01:",
+        pytest.param(
+            {ALLOW_FILE: _allow("gone.py")},
+            {("gone.py", Kind.STALE_ENTRY)},
+            1,
+            id="gone",
         ),
-        (
-            {"big.py": BIG, ALLOW: _allow("big.py", "2027-13"), "TODO.md": TODO},
-            "FAIL",
-            'todo = "YYYY-MM"',
+        pytest.param(
+            {ALLOW_FILE: "allow = []\n"},
+            {(ALLOW_FILE, Kind.BAD_ALLOWLIST)},
+            0,
+            id="allow-not-table",
         ),
-        (
-            {"small.py": "x = 1\n", ALLOW: _allow("small.py")},
-            "FAIL",
-            "small.py is gone or within",
+        pytest.param(
+            {ALLOW_FILE: "[allow\n"},
+            {(ALLOW_FILE, Kind.BAD_ALLOWLIST)},
+            0,
+            id="bad-toml",
         ),
-        ({ALLOW: "allow = []\n"}, "FAIL", "[allow] must be a table"),
-        ({ALLOW: "[allow\n"}, "FAIL", ALLOW),
-    ],
-    ids=[
-        "at-cap",
-        "over",
-        "test-file",
-        "no-final-newline",
-        "allowed",
-        "no-todo",
-        "bad-date",
-        "file-named-under-another-month",
-        "wrapped-item",
-        "name-in-later-section",
-        "name-only-as-path-suffix",
-        "month-13",
-        "stale",
-        "allow-not-table",
-        "bad-toml",
     ],
 )
-def test_cap(tmp_path: Path, files: dict[str, str], status: str, needle: str) -> None:
-    result = check_file_size.run(_repo(tmp_path, files))
-    assert result.status == status
-    assert needle in "\n".join((result.detail, *result.lines))
+def test_cap(
+    tmp_path: Path, files: dict[str, str], expected: set[tuple[str, Kind]], allowed: int
+) -> None:
+    root = _repo(tmp_path, files)
+    _, allowlisted, problems = findings(root)
+    assert {(p.path, p.kind) for p in problems} == expected
+    assert allowlisted == allowed
+    result = run(CheckContext(root))
+    assert result.status == ("FAIL" if expected else "PASS")
+    assert {line.split(":1: ")[0] for line in result.lines} == {
+        path for path, _ in expected
+    }
 
 
 def test_repository_passes() -> None:
-    assert check_file_size.run(CheckContext(HARNESS_DIR.parent)).status == "PASS"
+    assert run(CheckContext(HARNESS_DIR.parent)).status == "PASS"

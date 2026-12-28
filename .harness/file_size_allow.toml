@@ -1,74 +1,74 @@
 # .harness/file_size_allow.toml — data for .harness/checks/check_file_size.py
 #
 # Tracked code files (tests included) may not exceed 1000 lines. Each entry here is
-# a dated exception: `reason` says why it is still over, `todo` (YYYY-MM) points at
-# the TODO.md item that removes it. The check fails when a listed file drops back
-# under the cap, so delete the entry in the change that shrinks the file.
+# a dated exception: `reason` says why it is still over, `due` (YYYY-MM) is the month
+# the matching TODO.md item plans to remove it. The check fails when a listed file
+# drops back under the cap, so delete the entry in the change that shrinks the file.
 #
 #   [allow."<repo-relative path>"]
 #   reason  one line
-#   todo    "YYYY-MM"
+#   due     "YYYY-MM"
 
 [allow."skills/gdd/gdd/scripts/nonconvergence.py"]
 reason = "GDD runner module; split by behavior after the session-log and live-view goals land"
-todo = "2027-02"
+due = "2027-02"
 
 [allow."skills/gdd/gdd/scripts/gdd.py"]
 reason = "GDD runner module; split by behavior after the session-log and live-view goals land"
-todo = "2027-02"
+due = "2027-02"
 
 [allow."skills/gdd/gdd/scripts/agent_run.py"]
 reason = "GDD runner module; split by behavior after the session-log and live-view goals land"
-todo = "2027-02"
+due = "2027-02"
 
 [allow."tests/hoa_cli/test_personal.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/hoa_cli/test_mirror_usage.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/test_gdd_nonconvergence.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."skills/gdd/gdd/scripts/tests/test_gdd.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/hoa_cli/test_mirror_compare.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/hoa_cli/test_decision_cascade.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/hoa_cli/test_harness_cmd.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/hoa_cli/test_decisions.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/hoa_cli/test_reflect_learn_evolve.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/hoa_cli/test_reflex_distill_sentinel.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."tests/hoa_cli/test_mirror_report.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."evals/test_judge_trigger_evals.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
 
 [allow."skills/gdd/gdd/scripts/tests/test_review_evidence.py"]
 reason = "test file in the test-suite ablation queue: de-duplicate and table-drive first"
-todo = "2027-01"
+due = "2027-01"
