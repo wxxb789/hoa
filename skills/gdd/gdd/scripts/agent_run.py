@@ -533,7 +533,8 @@ def finalize(run_dir, exit_code, acc=None, note=None, recovered=False, extra=Non
     if recovered:
         state["stale_recovered"] = True
         note = f"runner/agent pids {state.get('pid')}/{state.get('agent_pid')} died without finalizing"
-    state.update({"note": note} if note else {}, **(extra or {}))
+    # A finished run has no open tool, even when its end event never arrived.
+    state.update({"note": note} if note else {}, **{**(extra or {}), "current_tool": None})
     if schema := plan.get("schema"):
         state.update(stage_result.record(run_dir, acc["answer"], acc["structured"], schema))
     # a native structured result is the JSON alone: keep the report written before it in answer.md
@@ -815,7 +816,7 @@ def run_agent(args):
         prompt = handle.read()
     argv = plan["argv"] + ([prompt.decode("utf-8", "replace")] if spec.prompt == "argv" else [])
     acc = new_acc(telemetry=plan.get("telemetry") is True)
-    log, lock, requested = EventLog(run_dir), threading.Lock(), threading.Event()
+    log, lock, requested, live = EventLog(run_dir), threading.Lock(), threading.Event(), LiveView()
     with open(os.path.join(run_dir, "stderr.log"), "ab") as stderr:
         try:
             process = gdd_process.popen(
@@ -844,6 +845,7 @@ def run_agent(args):
                         with lock:
                             log.write(raw)
                             fold_line(spec, acc, raw)
+                            live.observe(raw)
             finally:
                 log.handle.close()
 
@@ -873,7 +875,7 @@ def run_agent(args):
                 break
             if time.monotonic() >= next_write:
                 with lock:
-                    state.update(progress(acc), **event_stats(run_dir))
+                    state.update(progress(acc), **event_stats(run_dir), **live.snapshot())
                 try:
                     write_json(state_path, state, progress_tick=True)
                 except OSError as exc:
@@ -889,7 +891,7 @@ def run_agent(args):
         drain = knob("GDD_RUN_DRAIN_TIMEOUT_SECONDS", 30)
         reader.join(min(drain, 5) if stop else drain)
         with lock:
-            extra = {"stream_incomplete": True} if reader.is_alive() else {}
+            extra = {**live.snapshot(), **({"stream_incomplete": True} if reader.is_alive() else {})}
             final = finalize(run_dir, exit_code, dict(acc), note=note, extra=extra, spec=spec)
     print(f"[finalize] {final.get('name')} state={final.get('state')} exit={exit_code}", flush=True)
     return 0
@@ -897,27 +899,125 @@ def run_agent(args):
 
 def first_text(event):
     message = event.get("message") if isinstance(event.get("message"), dict) else {}
-    candidates = [event.get("text"), text_parts(message.get("content")), (event.get("item") or {}).get("text"),
-                  (event.get("part") or {}).get("text"), event.get("result")]
+    item = event.get("item") if isinstance(event.get("item"), dict) else {}
+    part = event.get("part") if isinstance(event.get("part"), dict) else {}
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    candidates = [event.get("text"), text_parts(message.get("content")), item.get("text"), part.get("text"),
+                  event.get("result"), data.get("content"), part.get("tool")]
     return next((c for c in candidates if isinstance(c, str) and c), "")
 
 
-def cmd_tail(args):
-    path = os.path.join(find_run(args.name, "tail"), "events.ndjson")
-    if not os.path.exists(path):
-        die(f"tail: no event log at {path}")
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        lines = handle.readlines()[-(args.lines or 20):]
-    for line in lines:
+ACTIVITY_MAX, SUMMARY_MAX = 50, 160  # documented in references/transport.md
+# Argument keys that name what a tool call is doing, in preference order.
+_DETAIL_KEYS = ("description", "command", "file_path", "path", "pattern", "query", "url", "prompt")
+
+
+def _line(text):
+    return " ".join(str(text).split())[:SUMMARY_MAX]
+
+
+def _detail(args):
+    if isinstance(args, str):
+        return _line(args)
+    if not isinstance(args, dict):
+        return ""
+    for key in _DETAIL_KEYS:
+        if isinstance(args.get(key), str) and args[key].strip():
+            return _line(args[key])
+    return _line(json.dumps(args, separators=(",", ":"), default=str)) if args else ""
+
+
+def tool_signal(event):
+    """(starts, ends, paired) for one stream event of a built-in route.
+
+    starts are (call id, name, detail) and ends are call ids. paired is False when the stream
+    reports a call without a matching end: OpenCode reports each tool once, after it finished, and
+    Copilot's end event is not documented. Those calls go to activity and never open a tool.
+    """
+    kind = event.get("type")
+    message = event.get("message") if isinstance(event.get("message"), dict) else {}
+    item = event.get("item") if isinstance(event.get("item"), dict) else {}
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    part = event.get("part") if isinstance(event.get("part"), dict) else {}
+    if kind == "tool_execution_start":  # omp, pi, omo
+        return [(event.get("toolCallId"), event.get("toolName"),
+                 event.get("intent") or _detail(event.get("args")))], [], True
+    if kind == "tool_execution_end":
+        return [], [event.get("toolCallId")], True
+    if kind in ("assistant", "user") and isinstance(message.get("content"), list):  # claude
+        blocks = [b for b in message["content"] if isinstance(b, dict)]
+        return ([(b.get("id"), b.get("name"), _detail(b.get("input"))) for b in blocks if b.get("type") == "tool_use"],
+                [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"], True)
+    if kind in ("item.started", "item.completed") and item.get("type") in (
+            "command_execution", "file_change", "mcp_tool_call", "web_search"):  # codex
+        if kind == "item.started":
+            return [(item.get("id"), item.get("tool") or item.get("type"),
+                     _detail(item.get("command") or item.get("query") or item.get("arguments") or item.get("changes")))], [], True
+        return [], [item.get("id")], True
+    if kind == "tool_call":  # dsh
+        return [(event.get("callId"), event.get("tool"), _detail(event.get("input")))], [], True
+    if kind == "tool_result":
+        return [], [event.get("callId")], True
+    if kind == "tool.execution_start":  # copilot
+        return [(data.get("toolCallId"), data.get("toolName"), _detail(data.get("arguments")))], [], False
+    if kind == "tool_use":  # opencode
+        state = part.get("state") if isinstance(part.get("state"), dict) else {}
+        return [(part.get("callID"), part.get("tool"), _detail(state.get("input")))], [], False
+    return [], [], True
+
+
+class LiveView:
+    """What a run is doing now, folded from its stdout for `state.json` (see references/transport.md)."""
+
+    def __init__(self):
+        self.open, self.activity, self.last_event_at = {}, [], None
+
+    def observe(self, raw):
+        self.last_event_at = now_iso()
         try:
-            event = json.loads(line)
+            event = json.loads(raw)
         except ValueError:
             event = None
         if not isinstance(event, dict):
-            print(line.strip()[:160])
-            continue
-        text = " ".join(first_text(event).split())[:160]
-        print(f"{event.get('type', '?')}: {text}" if text else str(event.get("type", "?")))
+            self._note("text", _line(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw))
+            return
+        kind = str(event.get("type") or "?")
+        if kind == "truncated":
+            return
+        starts, ends, paired = tool_signal(event)
+        # A malformed id must not kill the reader thread: an unhashable id is treated as no id.
+        starts = [(c if isinstance(c, (str, int)) else None, n, d) for c, n, d in starts]
+        ends = [c if isinstance(c, (str, int)) else None for c in ends]
+        for call, name, detail in starts if paired else ():
+            self.open[call] = {"name": str(name or "?"), "detail": _line(detail or ""), "since": self.last_event_at}
+        for call in ends:
+            if call in self.open:
+                del self.open[call]
+            elif call is None and self.open:
+                self.open.popitem()
+        summary = "; ".join(f"{s[1]}: {_line(s[2] or '')}".rstrip(": ") for s in starts) or _line(first_text(event))
+        self._note(kind, summary)
+
+    def _note(self, kind, summary):
+        self.activity.append({"kind": kind, "at": self.last_event_at, "summary": summary[:SUMMARY_MAX]})
+        del self.activity[:-ACTIVITY_MAX]
+
+    def snapshot(self):
+        current = next(reversed(self.open.values()), None)
+        return {"current_tool": dict(current) if current else None, "last_event_at": self.last_event_at,
+                "activity": [dict(entry) for entry in self.activity]}
+
+
+def cmd_tail(args):
+    """The last N activity entries from state.json; events.ndjson is not read."""
+    run_dir = find_run(args.name, "tail")
+    activity = read_state(run_dir).get("activity")
+    if not isinstance(activity, list):
+        die(f"tail: no activity recorded in {os.path.join(run_dir, 'state.json')}")
+    for entry in activity[-(args.lines or 20):]:
+        if isinstance(entry, dict):
+            kind, summary = entry.get("kind", "?"), entry.get("summary", "")
+            print(f"{kind}: {summary}" if summary else str(kind))
     return 0
 
 

@@ -6,6 +6,8 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **GDD live run view in `state.json` (Goal 0022):** the shared runner's stdout fold now also writes `current_tool` (the open tool call's name and intent or main argument), `last_event_at`, and `activity` (the last 50 events, each with its kind, time, and a summary of at most 160 characters) into `state.json` on every 2 s progress write and at finalize. `current_tool` is set on routes whose stream reports a tool's start and end (Claude, Codex, DSH, OMP, Pi, Omo); OpenCode and Copilot calls appear in `activity` only. `tail SLUG [N]` now prints these entries from `state.json` and works without `events.ndjson`; it shows at most the last 50 events, and a run started before this change has no `activity` (`tail` reports that). Tool-call summaries now name the tool and its argument instead of the event's text. `events.ndjson` is still written. The runner clears `current_tool` at every finalize, including stale recovery. `gdd` revision 78 -> 79.
+
 - **Session Event seam, Antigravity first (Goal 0015):** a new decoder
   (`hoa_cli.history.agy_log`) reads each Antigravity transcript record into **Session Events**
   (`hoa_cli.history.session_events`), and `history extract`, `history show --format readable`,
