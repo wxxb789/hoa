@@ -1,4 +1,4 @@
-"""`hoa mirror analyze` on Codex logs: rollouts, exec streams, SQLite state, reconciliation."""
+"""`hoa mirror analyze` on Codex rollouts and the SQLite thread store."""
 
 from __future__ import annotations
 
@@ -10,15 +10,11 @@ from unittest.mock import patch
 import pytest
 
 from tests.hoa_cli.mirror_usage_support import (
-    ACME,
     ACME_CODEX,
     Digest,
     LogRow,
-    Report,
     analyze,
     digest,
-    errors,
-    event,
     meta,
     record,
     task,
@@ -29,8 +25,6 @@ from tests.hoa_cli.mirror_usage_support import (
 )
 
 U100 = usage(100, 20)
-THREAD = event("thread.started", thread_id="shared-thread")
-THREAD_ACME = {**THREAD, **ACME}
 
 
 def _sqlite_threads(path: Path, columns: str, *rows: tuple[object, ...]) -> None:
@@ -39,13 +33,6 @@ def _sqlite_threads(path: Path, columns: str, *rows: tuple[object, ...]) -> None
         marks = ", ".join("?" * len(rows[0]))
         db.executemany(f"INSERT INTO threads VALUES ({marks})", rows)
         db.commit()
-
-
-def _dual(tmp: Path, rollout: list[LogRow], stream: list[LogRow]) -> Report:
-    """Analyze a rollout and an exec stream of one thread from two Codex roots."""
-    write_jsonl(tmp / "rollout" / "rollout.jsonl", [meta("shared-thread"), *rollout])
-    write_jsonl(tmp / "exec" / "exec.jsonl", stream)
-    return analyze(tmp, "--codex-root", tmp / "rollout", "--codex-root", tmp / "exec")
 
 
 def test_codex_cumulative_snapshot_keeps_later_deltas_and_sqlite(
@@ -91,7 +78,7 @@ def test_codex_cumulative_snapshot_keeps_later_deltas_and_sqlite(
             token_count(last_token_usage=usage(20, 6, cached_input_tokens=4)),
         ],
     )
-    # Codex CLI JSON stream delta with inclusive OpenAI token buckets.
+    # A response record with inclusive OpenAI token buckets.
     stream = usage(
         1000,
         200,
@@ -100,8 +87,11 @@ def test_codex_cumulative_snapshot_keeps_later_deltas_and_sqlite(
         reasoning_output_tokens=80,
     )
     write_jsonl(
-        codex / "stream.jsonl",
-        [event("turn.completed", task_id="task-stream", usage=stream, **ACME_CODEX)],
+        codex / "rollout-stream.jsonl",
+        [
+            meta("stream-1", task_id="task-stream", **ACME_CODEX),
+            record("r1", usage=stream),
+        ],
     )
     # A total-only SQLite thread is kept; a thread duplicating a rollout is skipped.
     _sqlite_threads(
@@ -128,7 +118,7 @@ def test_codex_cumulative_snapshot_keeps_later_deltas_and_sqlite(
     delta = task(report, "task-delta")
     assert delta["tokens"] == tokens(120, 101, 6, None, 1, 221)
     assert delta["coverage"]["turns_total"] == 3
-    # OpenAI inclusive stream: total = input + output = 1200 (not 1780).
+    # OpenAI inclusive buckets: total = input + output = 1200 (not 1780).
     assert task(report, "task-stream")["tokens"] == tokens(
         1000, 200, 400, 100, 80, 1200
     )
@@ -184,376 +174,6 @@ def test_codex_checkpoint_registers_turn_count_without_replaying_its_delta(
     assert summary["turns_total"] == summary["turns_with_usage"] == 3
     assert summary["tokens"]["input_tokens"] == 170
     assert summary["tokens"]["total_tokens"] == 200
-
-
-@pytest.mark.parametrize("separate_roots", [False, True])
-@pytest.mark.parametrize("failed_turn", [False, True])
-def test_codex_response_records_and_exec_stream_are_one_thread(
-    tmp_path: Path, separate_roots: bool, failed_turn: bool
-) -> None:
-    root = tmp_path / "codex"
-    exec_root = tmp_path / "codex-exec" if separate_roots else root
-    turn = usage(130, 20, cached_input_tokens=40)
-    response = record(
-        "response-1",
-        thread_id="shared-thread",
-        session_id="process-session",
-        turn_id="turn-1",
-        root_turn_id="turn-1",
-        model="fixture-model",
-        usage=turn,
-        turn_token_usage=turn,
-        thread_token_usage=turn,
-    )
-    write_jsonl(
-        root / "rollout-shared.jsonl",
-        [
-            meta("shared-thread", model_provider="acme"),
-            response,
-            response,
-            token_count(last_token_usage=turn, total_token_usage=usage(240, 50)),
-        ],
-    )
-    failure = [event("turn.started"), event("turn.failed")] if failed_turn else []
-    write_jsonl(
-        exec_root / "exec.jsonl",
-        [
-            THREAD,
-            event("turn.started"),
-            event("turn.completed", usage=turn, task_id="shared-task"),
-            *failure,
-        ],
-    )
-    write_jsonl(
-        exec_root / "other-exec.jsonl",
-        [
-            event("thread.started", thread_id="other-thread"),
-            event("turn.completed", usage=turn),
-        ],
-    )
-
-    flags = ["--codex-root", root]
-    if separate_roots:
-        flags += ["--codex-root", exec_root]
-    report = analyze(tmp_path, *flags)
-    assert report["summary"]["turns_total"] == (3 if failed_turn else 2)
-    assert report["summary"]["tokens"]["total_tokens"] == 300
-    shared = task(report, "shared-task")
-    assert shared["sessions"] == ["shared-thread"]
-    assert shared["tokens"]["total_tokens"] == 150
-    assert shared["cost"]["priced"]["records"] == 1
-    assert shared["coverage"]["pct"] == (50.0 if failed_turn else 100.0)
-    if failed_turn:
-        assert shared["cost"]["total_usd"] is None
-
-
-@pytest.mark.parametrize(
-    ("first", "total", "complete"),
-    [
-        (usage(100, 20), 180, True),
-        (usage(120, 20), 200, True),
-        (usage(90, 20), 180, False),
-        (usage(120, 10), 190, False),
-    ],
-)
-def test_codex_mixed_rollout_is_not_added_to_identified_stream_usage(
-    tmp_path: Path, first: LogRow, total: int, complete: bool
-) -> None:
-    second = usage(50, 10)
-    root = tmp_path / "codex"
-    write_jsonl(
-        root / "rollout.jsonl",
-        [
-            meta("shared-thread"),
-            token_count(last_token_usage=U100),
-            record("r2", usage=second),
-        ],
-    )
-    write_jsonl(
-        root / "exec.jsonl",
-        [
-            {**THREAD, **ACME_CODEX},
-            event("turn.completed", response_id="r1", usage=first),
-            event("turn.completed", response_id="r2", usage=second),
-        ],
-    )
-
-    report = analyze(tmp_path, "--codex-root", root)
-    pct = 100.0 if complete else None
-    assert digest(report) == Digest(2, 2, total, pct, complete)
-    ambiguous = any("ambiguous" in e for e in report["sources"][0]["errors"])
-    assert ambiguous is not complete
-
-
-@pytest.mark.parametrize(
-    "conflict",
-    [
-        None,
-        ("cache_read_tokens", 0),
-        ("cache_write_tokens", 1),
-        ("reasoning_tokens", 5),
-    ],
-)
-def test_codex_dual_views_merge_subsets_of_the_same_response(
-    tmp_path: Path, conflict: tuple[str, int] | None
-) -> None:
-    second = usage(50, 10)
-    subsets = {"cache_read_tokens": 40, "cache_write_tokens": 0, "reasoning_tokens": 4}
-    exec_second: LogRow = {**second, "cache_read_tokens": None}
-    if conflict is not None:
-        exec_second[conflict[0]] = conflict[1]
-    report = _dual(
-        tmp_path,
-        [record("r2", usage={**second, **subsets})],
-        [
-            {**THREAD, **ACME_CODEX},
-            event("response.completed", response_id="r1", usage=U100),
-            event("response.completed", response_id="r2", usage=exec_second),
-        ],
-    )
-
-    summary = report["summary"]
-    if conflict is None:
-        assert digest(report) == Digest(2, 2, 180, 100.0, True)
-        assert summary["tokens"].items() >= subsets.items()
-        assert summary["cost"]["total_usd"] == pytest.approx(0.000174)
-    else:
-        assert digest(report) == Digest(2, 2, 180, None, False)
-        assert summary["cost"]["total_usd"] is None
-        expected = f"response 'r2' has conflicting {conflict[0]}"
-        assert any(expected in error for error in errors(report))
-
-
-@pytest.mark.parametrize(
-    ("rollout_usage", "stream_usage", "conflicts"),
-    [
-        (U100, usage(90, 30), ("input_tokens", "output_tokens")),
-        (
-            usage(100, 20, total_tokens=120),
-            usage(100, 20, total_tokens=130),
-            ("total_tokens",),
-        ),
-    ],
-)
-def test_codex_dual_views_report_conflicting_response_token_counts(
-    tmp_path: Path,
-    rollout_usage: LogRow,
-    stream_usage: LogRow,
-    conflicts: tuple[str, ...],
-) -> None:
-    root = tmp_path / "codex"
-    write_jsonl(
-        root / "rollout.jsonl",
-        [meta("shared-thread"), record("r1", usage=rollout_usage)],
-    )
-    write_jsonl(
-        root / "exec.jsonl",
-        [
-            THREAD,
-            event("response.completed", response_id="r1", usage=stream_usage, **ACME),
-        ],
-    )
-
-    report = analyze(tmp_path, "--codex-root", root)
-    assert digest(report) == Digest(1, 1, 120, None, False)
-    assert report["summary"]["cost"]["total_usd"] is None
-    for field in conflicts:
-        expected = f"response 'r1' has conflicting {field}"
-        assert any(expected in error for error in report["sources"][0]["errors"])
-
-
-@pytest.mark.parametrize("summary_cache_read", [40, 45])
-def test_codex_turn_summary_uses_reconciled_response_fields(
-    tmp_path: Path, summary_cache_read: int
-) -> None:
-    report = _dual(
-        tmp_path,
-        [record("r1", usage={**U100, "cache_read_tokens": 40})],
-        [
-            THREAD_ACME,
-            event("turn.started"),
-            event("response.completed", response_id="r1", usage=U100),
-            event(
-                "turn.completed",
-                usage={**U100, "cache_read_tokens": summary_cache_read},
-            ),
-            event("turn.started"),
-            event(
-                "response.completed",
-                response_id="r2",
-                usage={**U100, "cache_read_tokens": 20},
-            ),
-            event("turn.completed"),
-        ],
-    )
-
-    consistent = summary_cache_read == 40
-    pct = 100.0 if consistent else None
-    assert digest(report) == Digest(2, 2, 240, pct, consistent)
-    assert report["summary"]["tokens"]["cache_read_tokens"] == 60
-    by_root = {source["root"]: source["errors"] for source in report["sources"]}
-    assert not by_root["rollout"]
-    unexplained = (
-        "unexplained delta of 5 tokens over observed responses (cache_read_tokens)"
-    )
-    assert any(unexplained in error for error in by_root["exec"]) is not consistent
-    if consistent:
-        assert not by_root["exec"]
-
-
-@pytest.mark.parametrize(
-    ("input_count", "output_count", "reported_total"),
-    [(100, 20, None), (100, 20, 130), (0, 0, 5000)],
-    ids=["complementary", "conflicting-total", "context-estimate"],
-)
-def test_codex_turn_summary_uses_complementary_response_counts(
-    tmp_path: Path, input_count: int, output_count: int, reported_total: int | None
-) -> None:
-    rollout_usage = usage(input_count)
-    if reported_total is not None:
-        rollout_usage["total_tokens"] = reported_total
-    turn = usage(input_count, output_count, total_tokens=input_count + output_count)
-    report = _dual(
-        tmp_path,
-        [record("r1", usage=rollout_usage)],
-        [
-            THREAD_ACME,
-            event("turn.started"),
-            event(
-                "response.completed", response_id="r1", usage=usage(None, output_count)
-            ),
-            event("turn.completed", usage=turn),
-        ],
-    )
-
-    summary = report["summary"]
-    measured = input_count + output_count > 0
-    assert summary["turns_total"] == 1
-    assert summary["turns_with_usage"] == int(measured)
-    assert summary["tokens"]["input_tokens"] == (input_count if measured else None)
-    assert summary["tokens"]["output_tokens"] == (output_count if measured else None)
-    assert summary["tokens"]["total_tokens"] == (120 if measured else None)
-    if reported_total is None:
-        assert not errors(report)
-        assert summary["coverage"]["turns_pct"] == 100.0
-        assert summary["cost"]["complete"] is True
-    else:
-        expected = "response 'r1' has conflicting total_tokens"
-        assert any(expected in error for error in errors(report))
-        assert summary["cost"]["complete"] is False
-
-
-@pytest.mark.parametrize("rollout_complete", [False, True], ids=["partial", "complete"])
-@pytest.mark.parametrize(
-    "checkpoint_extra", [None, 0, 25], ids=["no-checkpoint", "matching", "gap"]
-)
-def test_codex_reconciles_anonymous_turn_and_keyed_response(
-    tmp_path: Path, rollout_complete: bool, checkpoint_extra: int | None
-) -> None:
-    payload: LogRow = {"usage": usage(100, 20 if rollout_complete else None)}
-    if checkpoint_extra is not None:
-        payload["thread_token_usage"] = usage(103 + checkpoint_extra, 22)
-    report = _dual(
-        tmp_path,
-        [record("r1", **payload)],
-        [
-            THREAD_ACME,
-            event("turn.started"),
-            event("turn.completed", usage=usage(3, 2)),
-            event("turn.started"),
-            event("response.completed", response_id="r1", usage=usage(None, 20)),
-            event("turn.completed", usage=U100),
-        ],
-    )
-
-    summary = report["summary"]
-    assert summary["tokens"]["input_tokens"] == 103
-    assert summary["tokens"]["output_tokens"] == 22
-    gap = bool(checkpoint_extra)
-    assert digest(report) == Digest(2, 2, 125, None if gap else 100.0, not gap)
-    assert len(errors(report)) == int(gap)
-    incomplete = any(w["code"] == "incomplete_source" for w in report["warnings"])
-    assert incomplete is gap
-
-
-def test_codex_overlapping_anonymous_views_count_usage_once(tmp_path: Path) -> None:
-    root = tmp_path / "codex"
-    write_jsonl(root / "rollout.jsonl", [meta("shared-thread"), record(usage=U100)])
-    write_jsonl(root / "exec.jsonl", [THREAD, event("turn.completed", usage=U100)])
-    report = analyze(tmp_path, "--codex-root", root)
-    assert report["summary"]["tokens"]["total_tokens"] == 120
-    assert (
-        report["summary"]["turns_total"] == report["summary"]["turns_with_usage"] == 1
-    )
-    assert not errors(report)
-
-
-def test_codex_partial_responses_do_not_double_count_anonymous_usage(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "codex"
-    write_jsonl(
-        root / "rollout.jsonl",
-        [
-            meta("shared-thread"),
-            token_count(last_token_usage=U100),
-            record("r1", usage=usage(100)),
-        ],
-    )
-    write_jsonl(
-        root / "exec.jsonl",
-        [THREAD, event("response.completed", response_id="r1", usage=usage(None, 20))],
-    )
-
-    summary = analyze(tmp_path, "--codex-root", root)["summary"]
-    assert summary["turns_total"] == 2
-    assert summary["turns_with_usage"] == 1
-    assert summary["tokens"]["input_tokens"] == 100
-    assert summary["tokens"]["output_tokens"] == 20
-    assert summary["tokens"]["total_tokens"] == 120
-
-
-@pytest.mark.parametrize(
-    ("turn_usage", "field", "delta"),
-    [
-        (U100, None, 0),
-        (usage(150, 30), "total_tokens", 60),
-        (usage(total_tokens=180), "total_tokens", 60),
-        (usage(150), "input_tokens", 50),
-        (usage(None, 30), "output_tokens", 10),
-        (usage(cached_input_tokens=15), "cache_read_tokens", 5),
-        (usage(cache_write_input_tokens=4), "cache_write_tokens", 3),
-        (usage(reasoning_output_tokens=7), "reasoning_tokens", 5),
-    ],
-)
-def test_codex_anonymous_turn_summary_reports_unexplained_response_usage(
-    tmp_path: Path, turn_usage: LogRow, field: str | None, delta: int
-) -> None:
-    response = usage(
-        100, 20, cache_read_tokens=10, cache_write_tokens=1, reasoning_tokens=2
-    )
-    write_jsonl(
-        tmp_path / "codex" / "exec.jsonl",
-        [
-            THREAD,
-            event("turn.started"),
-            event("response.completed", response_id="r1", usage=response, **ACME),
-            event("turn.completed", usage=turn_usage),
-        ],
-    )
-
-    report = analyze(tmp_path, "--codex-root", tmp_path / "codex")
-    assert report["summary"]["tokens"] == tokens(100, 20, 10, 1, 2, 120)
-    pct = None if delta else 100.0
-    assert digest(report) == Digest(1, 1, 120, pct, not delta)
-    found = report["sources"][0]["errors"]
-    if delta:
-        expected = (
-            f"unexplained delta of {delta} tokens over observed responses ({field})"
-        )
-        assert any(expected in error for error in found)
-    else:
-        assert not found
 
 
 @pytest.mark.parametrize("separate_roots", [False, True])
@@ -626,31 +246,15 @@ def test_codex_rollout_metadata_requires_the_same_response_id(
 
 @pytest.mark.parametrize("across_files", [False, True])
 @pytest.mark.parametrize("replay", [False, True])
-@pytest.mark.parametrize(
-    "event_type", ["token_usage_record", "turn.completed", "response.completed"]
-)
 def test_codex_explicit_response_without_usage_counts_until_replayed(
-    tmp_path: Path, across_files: bool, replay: bool, event_type: str
+    tmp_path: Path, across_files: bool, replay: bool
 ) -> None:
-    rollout = event_type == "token_usage_record"
-    prefix = [meta("shared-thread")] if rollout else [THREAD]
-    if event_type == "response.completed":
-        prefix.append(event("turn.started"))
-
-    def response(response_id: str, **fields: object) -> LogRow:
-        if rollout:
-            return record(response_id, **fields)
-        return event(event_type, response_id=response_id, **fields)
-
-    missing_usage = {} if event_type == "turn.completed" else {"usage": None}
-    missing = response("r2", latency_ms=420, **missing_usage)
-    checkpoint = usage(150, 30)
-    first = response("r1", usage=U100, thread_token_usage=checkpoint)
-    observed = [first, *[response("r2", usage=usage(50, 10))] * replay]
+    prefix = [meta("shared-thread")]
+    missing = record("r2", latency_ms=420, usage=None)
+    first = record("r1", usage=U100, thread_token_usage=usage(150, 30))
+    observed = [first, *[record("r2", usage=usage(50, 10))] * replay]
     root = tmp_path / "codex"
     if across_files:
-        if event_type == "response.completed":
-            observed.append(event("turn.completed", usage=checkpoint))
         write_jsonl(root / "fragment-1.jsonl", [*prefix, missing])
         write_jsonl(root / "fragment-2.jsonl", [*prefix, *observed])
     else:
@@ -659,9 +263,7 @@ def test_codex_explicit_response_without_usage_counts_until_replayed(
     summary = analyze(tmp_path, "--codex-root", root)["summary"]
     assert summary["turns_total"] == 2
     assert summary["turns_with_usage"] == (2 if replay else 1)
-    discrepancy = across_files and event_type == "response.completed" and not replay
-    expected_pct = None if discrepancy else 100.0 if replay else 50.0
-    assert summary["coverage"]["turns_pct"] == expected_pct
+    assert summary["coverage"]["turns_pct"] == (100.0 if replay else 50.0)
     assert summary["tokens"]["total_tokens"] == (180 if replay else 120)
     assert summary["latency_ms"]["total_ms"] == 420
 
@@ -686,10 +288,6 @@ def test_codex_anonymous_token_record_cannot_replace_an_identified_response(
 SQLITE_LOGS: dict[str, list[LogRow]] = {
     "empty": [],
     "header": [meta("sqlite-thread")],
-    "failure": [
-        event("thread.started", thread_id="sqlite-thread"),
-        event("turn.failed"),
-    ],
     "response": [meta("sqlite-thread"), record("r1", usage=None)],
 }
 
@@ -699,7 +297,6 @@ SQLITE_LOGS: dict[str, list[LogRow]] = {
     [
         ("empty", 73, 1, 100.0),
         ("header", 73, 1, 100.0),
-        ("failure", 73, 2, 50.0),
         ("response", None, 1, 0.0),
     ],
 )
@@ -759,11 +356,8 @@ def test_codex_reads_wal_mode_database_without_creating_sidecars(
 def test_codex_partial_usage_does_not_invent_missing_input(tmp_path: Path) -> None:
     partial = usage(None, 20, cached_input_tokens=30, total_tokens=90)
     write_jsonl(
-        tmp_path / "codex" / "exec.jsonl",
-        [
-            event("thread.started", thread_id="partial"),
-            event("turn.completed", usage=partial, **ACME_CODEX),
-        ],
+        tmp_path / "codex" / "rollout-partial.jsonl",
+        [meta("partial", **ACME_CODEX), record("r1", usage=partial)],
     )
     summary = analyze(tmp_path, "--codex-root", tmp_path / "codex")["summary"]
     assert summary["tokens"] == tokens(None, 20, 30)
@@ -778,8 +372,8 @@ def test_nested_codex_roots_keep_same_named_logs_as_distinct_threads(
     child = root / "project"
     for directory in (root, child):
         write_jsonl(
-            directory / "exec.jsonl",
-            [event("response.completed", response_id="r1", usage=usage(7, 3))],
+            directory / "rollout.jsonl",
+            [record("r1", usage=usage(7, 3))],
         )
 
     report = analyze(tmp_path, "--codex-root", root, "--codex-root", child)
