@@ -48,10 +48,18 @@ def _run(root: Path, monkeypatch: pytest.MonkeyPatch, base: str = "") -> CheckRe
     return check_type_hint_debt.run(CheckContext(root))
 
 
+ANY_WITH_REASON = (
+    "from typing import Any\n\n\n"
+    "def f(x: Any) -> None:  # noqa: ANN401  arbitrary JSON\n    pass\n"
+)
+
+
 def test_listed_untyped_file_passes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _repo(tmp_path, BASE, {"old.py": UNTYPED, "new.py": TYPED})
+    _repo(
+        tmp_path, BASE, {"old.py": UNTYPED, "new.py": TYPED, "any.py": ANY_WITH_REASON}
+    )
     assert _run(tmp_path, monkeypatch).status == "PASS"
 
 
@@ -102,19 +110,31 @@ def test_listed_untyped_file_passes(
         pytest.param(
             BASE,
             {"old.py": UNTYPED, "x.py": "# ruff: noqa\n" + UNTYPED},
-            "x.py: file-level",
+            "x.py: missing type hints",
             id="file-noqa",
         ),
         pytest.param(
             BASE,
-            {"old.py": UNTYPED, "x.py": "# ruff: noqa: E501, ANN001\n" + TYPED},
-            "x.py: file-level",
-            id="file-noqa-ann",
+            {
+                "old.py": UNTYPED,
+                "x.py": "def f(x):  # noqa: ANN001, ANN201\n    pass\n",
+            },
+            "x.py: missing type hints",
+            id="line-noqa",
         ),
         pytest.param(
             BASE,
-            {"old.py": UNTYPED, "x.py": "# flake8: noqa\n" + TYPED},
-            "x.py: file-level",
+            {
+                "old.py": UNTYPED,
+                "x.py": "from typing import Any\n\n\ndef f(x: Any) -> None:\n    pass\n",
+            },
+            "x.py: missing type hints",
+            id="any-without-noqa",
+        ),
+        pytest.param(
+            BASE,
+            {"old.py": UNTYPED, "x.py": "# flake8: noqa\n" + UNTYPED},
+            "x.py: missing type hints",
             id="flake8-noqa",
         ),
     ],

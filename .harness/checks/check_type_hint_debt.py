@@ -2,21 +2,23 @@
 
 Ruff's `ANN` rules require type hints everywhere. Files that predate the rule are listed under
 `[lint.per-file-ignores]` as annotation debt. The check measures debt directly: it runs Ruff's
-`ANN` rules `--isolated` (no configuration, so no exclude, ignore, or option can hide a finding)
-over every tracked Python file, then fails when:
+`ANN` rules `--isolated` over every tracked Python file, with `--ignore-noqa` for missing
+annotations, so no exclude, ignore, option, or `# noqa` comment can hide one, then fails when:
 
 - a file has `ANN` findings but no debt entry (annotate it);
 - a debt entry names a file with no `ANN` finding (delete the entry) or an untracked file;
 - on a pull request, a debt entry is new relative to `ruff.toml` at `PR_BASE_SHA`, or that base
   cannot be read;
-- `ANN` is not selected, or a file-level `# ruff: noqa` / `# flake8: noqa` covers `ANN`.
+- `ANN` is not selected.
+
+`ANN401` (`Any` in a signature) is measured in a second pass that honors `# noqa`, because a
+line-level `# noqa: ANN401  <reason>` is its documented escape.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import tomllib
@@ -32,10 +34,6 @@ from lib.result import CheckContext, CheckResult  # noqa: E402
 CONFIG = "ruff.toml"
 RULE = "ANN"
 _PER_FILE_KEYS = ("per-file-ignores", "extend-per-file-ignores")
-# A file-level ruff or flake8 noqa directive, bare or naming an ANN code, waives a whole file.
-_FILE_NOQA = re.compile(
-    r"^#\s*(?:ruff|flake8)\s*:\s*noqa(?::\s*(?P<codes>.*))?$", re.IGNORECASE
-)
 # Ruff's own `extend-exclude` in ruff.toml; isolated runs do not read it.
 _EXCLUDED_PREFIXES = ("ref/",)
 
@@ -73,45 +71,24 @@ def parse_waivers(config_text: str) -> Waivers:
     return Waivers(selected, frozenset(files))
 
 
-def _file_noqa(root: Path, files: list[str]) -> list[str]:
-    """Python files that waive ANN with a file-level noqa comment."""
-    found: list[str] = []
-    for rel in files:
-        try:
-            lines = (
-                (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
-            )
-        except OSError:
-            continue
-        for line in lines:
-            match = _FILE_NOQA.match(line.strip())
-            if match and (
-                match["codes"] is None
-                or any(
-                    _waives(code)
-                    for code in re.split(r"[\s,]+", match["codes"])
-                    if code
-                )
-            ):
-                found.append(rel)
-                break
-    return found
+# Missing annotations: no configuration and no noqa comment may hide them.
+_MISSING = ("--ignore-noqa", "--select", RULE, "--ignore", "ANN401")
+# `Any` in a signature: a line-level `# noqa: ANN401  <reason>` is its documented escape.
+_ANY = ("--select", "ANN401")
 
 
-def _dirty(root: Path, files: list[str]) -> set[str]:
-    """Files with an `ANN` finding when no configuration applies."""
+def _findings(root: Path, files: list[str], rules: tuple[str, ...]) -> set[str]:
+    """Files with a finding for `rules` when no configuration file applies."""
     proc = subprocess.run(
         [
             sys.executable,
             "-m",
             "ruff",
             "check",
-            # Isolated: no waiver in any config applies; keep the init-return option.
             "--isolated",
             "--config",
             "lint.flake8-annotations.mypy-init-return = true",
-            "--select",
-            RULE,
+            *rules,
             "--output-format",
             "json",
             "--exit-zero",
@@ -127,6 +104,10 @@ def _dirty(root: Path, files: list[str]) -> set[str]:
         Path(os.path.relpath(item["filename"], root)).as_posix()
         for item in json.loads(proc.stdout)
     }
+
+
+def _dirty(root: Path, files: list[str]) -> set[str]:
+    return _findings(root, files, _MISSING) | _findings(root, files, _ANY)
 
 
 class BaseError(Exception):
@@ -174,10 +155,6 @@ def run(ctx: CheckContext) -> CheckResult:
     except (OSError, subprocess.CalledProcessError, ValueError, BaseError) as error:
         return CheckResult("FAIL", f"type-hint-debt: {error}")
     problems = [
-        f"{path}: file-level noqa silences {RULE}; list it in {CONFIG} instead"
-        for path in _file_noqa(root, python)
-    ]
-    problems += [
         f"{path}: missing type hints; annotate it (ruff check --select {RULE} {path})"
         for path in sorted(dirty - listed)
     ]
