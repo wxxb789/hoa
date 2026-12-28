@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from functools import partial
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -37,14 +38,27 @@ def _reject_constant(value: str, *, quoted: bool = False) -> None:
     raise ValueError(f"invalid JSON constant: {value}")
 
 
+def _finite_float(value: str, *, quoted: bool = False) -> float:
+    number = float(value)
+    if math.isfinite(number):
+        return number
+    if quoted:
+        raise ValueError(f"non-finite JSON number {value!r}")
+    raise ValueError(f"non-finite JSON number: {value}")
+
+
+# Strict JSON rejects duplicate keys, NaN/Infinity, and numbers such as 1e999
+# that overflow to a non-finite float.
 STRICT_JSON = json.JSONDecoder(
     object_pairs_hook=partial(unique_json_object, on_duplicate=_duplicate_key),
     parse_constant=_reject_constant,
+    parse_float=_finite_float,
 )
 _quoted_object = partial(
     unique_json_object, on_duplicate=partial(_duplicate_key, quoted=True)
 )
 _quoted_constant = partial(_reject_constant, quoted=True)
+_quoted_float = partial(_finite_float, quoted=True)
 
 
 def loads_strict_json(text: str) -> object:
@@ -52,18 +66,23 @@ def loads_strict_json(text: str) -> object:
 
 
 def read_strict_json(path: Path) -> object:
-    return loads_strict_json(path.read_text(encoding="utf-8"))
+    """Read one strict JSON document; errors name the file, and the line when known."""
+    text = path.read_text(encoding="utf-8")
+    try:
+        return loads_strict_json(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}:{exc.lineno}: {exc.msg}") from exc
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
 
 
-def loads_quoted_strict_json(
-    text: str, *, parse_float: Callable[[str], float] | None = None
-) -> object:
+def loads_quoted_strict_json(text: str) -> object:
     """Read strict JSON with quoted key and constant diagnostics and native BOM errors."""
     return json.loads(
         text,
         object_pairs_hook=_quoted_object,
         parse_constant=_quoted_constant,
-        parse_float=parse_float,
+        parse_float=_quoted_float,
     )
 
 
@@ -117,30 +136,96 @@ def emit_json(
         )
 
 
-def iter_jsonl(path: Path) -> Iterator[dict]:
-    return _iter_jsonl(path, json.loads)
+def iter_jsonl(
+    path: Path, *, check: Callable[[dict], None] | None = None
+) -> Iterator[dict]:
+    """Yield each JSON object line; ``check`` rejects a row by raising ``ValueError``."""
+    return _iter_jsonl(path, json.loads, check)
 
 
-def iter_strict_jsonl(path: Path) -> Iterator[dict]:
-    return _iter_jsonl(path, loads_strict_json)
-
-
-def _iter_jsonl(path: Path, decode: Callable[[str], object]) -> Iterator[dict]:
+def _iter_jsonl(
+    path: Path,
+    decode: Callable[[str], object],
+    check: Callable[[dict], None] | None = None,
+) -> Iterator[dict]:
     with path.open(encoding="utf-8") as source:
         for number, line in enumerate(source, 1):
             if not line.strip():
                 continue
             try:
                 row = decode(line)
+                if not isinstance(row, dict):
+                    raise ValueError("expected a JSON object")
+                if check is not None:
+                    check(row)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"{path}:{number}: invalid JSON") from exc
-            if not isinstance(row, dict):
-                raise ValueError(f"{path}:{number}: expected a JSON object")
+            except ValueError as exc:
+                raise ValueError(f"{path}:{number}: {exc}") from exc
             yield row
 
 
-def read_jsonl(path: Path) -> list[dict]:
-    return list(iter_jsonl(path))
+def read_jsonl(
+    path: Path, *, check: Callable[[dict], None] | None = None
+) -> list[dict]:
+    return list(iter_jsonl(path, check=check))
+
+
+def read_strict_jsonl(path: Path) -> list[dict]:
+    """Read strict JSONL objects; errors name the file and line."""
+    return list(_iter_jsonl(path, loads_strict_json))
+
+
+def _file_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        info = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return info.st_dev, info.st_ino
+
+
+def reject_output_aliases(
+    outputs: Iterable[tuple[str, Path | None]],
+    inputs: Iterable[tuple[str, Path | None]] = (),
+    *,
+    in_place: Iterable[tuple[str, str]] = (),
+    message: str = "{output} must not overwrite {other}: {path}",
+) -> None:
+    """Fail before any write when an output would overwrite an input or another output.
+
+    Outputs collide when they resolve to one path or name one existing file (same
+    device and inode, so hard links and symlinks count). An input collides with an
+    output only when both exist as one file: a missing input has nothing to lose, and
+    no input is stat-ed while every output is still missing. ``in_place`` lists
+    ``(input label, output label)`` pairs that may name one file on purpose, and
+    ``None`` paths are skipped. An input collision formats ``message`` with the
+    ``output`` label and the ``other`` input label and ``path``.
+    """
+    seen: dict[Path, str] = {}
+    existing: dict[tuple[int, int], str] = {}
+    for label, path in outputs:
+        if path is None:
+            continue
+        resolved = Path(path).resolve()
+        identity = _file_identity(resolved)
+        other = seen.get(resolved) or (
+            existing.get(identity) if identity is not None else None
+        )
+        if other is not None:
+            raise ValueError(f"{label} aliases {other}: {path}")
+        seen[resolved] = label
+        if identity is not None:
+            existing[identity] = label
+    if not existing:
+        return
+    allowed = set(in_place)
+    for label, path in inputs:
+        if path is None:
+            continue
+        identity = _file_identity(Path(path))
+        output = existing.get(identity) if identity is not None else None
+        if output is not None and (label, output) not in allowed:
+            raise ValueError(message.format(output=output, other=label, path=path))
 
 
 @contextmanager

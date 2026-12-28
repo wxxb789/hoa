@@ -18,7 +18,7 @@ _SPAN_SUFFIX_RE = re.compile(r"@L\d+-\d+\Z")
 
 
 def _answer_choice(answer: Mapping[str, object]) -> str | None:
-    val = answer.get("value") if "value" in answer else answer.get("choice")
+    val = answer.get("value")
     return val if isinstance(val, str) and val else None
 
 
@@ -37,9 +37,8 @@ def _answer_numeric(answer: Mapping[str, object]) -> float | None:
         if isinstance(val, bool):
             return 1.0 if val else 0.0
         return None
-    if kind == "score" or "score" in answer:
-        raw = answer.get("value") if "value" in answer else answer.get("score")
-        return _finite(raw)
+    if kind == "score":
+        return _finite(answer.get("value"))
     val = answer.get("value")
     if isinstance(val, bool):
         return 1.0 if val else 0.0
@@ -66,9 +65,7 @@ def _infer_category_field(
                     return q["name"]
     for sample in (*focal_answers, *control_answers):
         for name, ans in sample.items():
-            if isinstance(ans, Mapping) and (
-                ans.get("type") == "choice" or "choice" in ans
-            ):
+            if isinstance(ans, Mapping) and ans.get("type") == "choice":
                 return name
     raise ValueError(
         "could not auto-detect a choice category question; supply --field explicitly"
@@ -94,9 +91,7 @@ def _infer_positive_field(
                 return name
     for sample in (*focal_answers, *control_answers):
         for name, ans in sample.items():
-            if isinstance(ans, Mapping) and (
-                ans.get("type") == "score" or "score" in ans
-            ):
+            if isinstance(ans, Mapping) and ans.get("type") == "score":
                 return name
     return None
 

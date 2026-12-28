@@ -16,12 +16,11 @@ from hoa_cli.decisions.rubric import (
     overlap,
     stage_from_document,
 )
-from hoa_cli.io import write_jsonl
+from hoa_cli.io import read_strict_json, write_jsonl
 from .hillclimb_data import (
     output_paths,
     read_anchors,
     read_records,
-    read_strict_json,
     record_step,
 )
 from .hillclimb_scoring import (

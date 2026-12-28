@@ -3,49 +3,16 @@
 import hashlib
 import json
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 
-from hoa_cli.io import atomic_write_bytes, read_json, read_jsonl, unique_json_object
-
-
-class _DuplicateJSONKey(ValueError):
-    pass
-
-
-_unique_object = partial(
-    unique_json_object,
-    on_duplicate=lambda key: _DuplicateJSONKey(f"duplicate JSON key {key!r}"),
+from hoa_cli.io import (
+    atomic_write_bytes,
+    read_json,
+    read_jsonl,
+    read_strict_json,
+    read_strict_jsonl,
+    reject_output_aliases,
 )
-
-
-def _strict_decode(text: str, path: Path, line: int | None = None) -> object:
-    try:
-        return json.loads(text, object_pairs_hook=_unique_object)
-    except _DuplicateJSONKey as exc:
-        location = str(path) if line is None else f"{path}:{line}"
-        raise ValueError(f"{location}: {exc}") from None
-    except json.JSONDecodeError as exc:
-        if line is None:
-            raise ValueError(f"{path}:{exc.lineno}: {exc.msg}") from exc
-        raise ValueError(f"{path}:{line}: invalid JSON") from exc
-
-
-def read_strict_json(path: Path) -> object:
-    return _strict_decode(path.read_text(encoding="utf-8"), path)
-
-
-def read_strict_jsonl(path: Path) -> list[dict]:
-    rows = []
-    with path.open(encoding="utf-8") as source:
-        for line, text in enumerate(source, 1):
-            if not text.strip():
-                continue
-            row = _strict_decode(text, path, line)
-            if not isinstance(row, dict):
-                raise ValueError(f"{path}:{line}: expected a JSON object")
-            rows.append(row)
-    return rows
 
 
 def _records(rows: object, source: Path, *, labeled: bool) -> list[dict]:
@@ -125,20 +92,16 @@ def read_anchors(
 def output_paths(
     out_dir: Path | None, inputs: tuple[Path, ...], *outputs: Path
 ) -> list[Path]:
-    protected = [path.resolve() for path in inputs]
     root = out_dir.resolve() if out_dir is not None else None
     paths = []
     for value in outputs:
         path = value.resolve() if root is None else (root / value).resolve()
         if root is not None and (path == root or not path.is_relative_to(root)):
             raise ValueError(f"{value}: output must be inside --out-dir")
-        if any(
-            path == other or (path.exists() and other.exists() and path.samefile(other))
-            for other in protected
-        ):
-            raise ValueError(f"{value}: output aliases an input or another output")
         paths.append(path)
-        protected.append(path)
+    reject_output_aliases(
+        zip(map(str, outputs), paths), (("an input", path) for path in inputs)
+    )
     return paths
 
 

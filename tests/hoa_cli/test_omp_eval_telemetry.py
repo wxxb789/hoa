@@ -145,8 +145,8 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                     "judgment": {
                         "ok": True,
                         "answers": {
-                            "anomaly_probe": {"type": "predicate", "probability": 0.9},
-                            "failure_mechanism": {"type": "choice", "choice": "patch_thrash"},
+                            "anomaly_probe": {"type": "predicate", "value": True, "probability": 0.9},
+                            "failure_mechanism": {"type": "choice", "value": "patch_thrash"},
                         },
                     },
                 }
@@ -513,8 +513,8 @@ class OmpEvalPtcTelemetryTests(unittest.TestCase):
                     "judgment": {
                         "ok": True,
                         "answers": {
-                            "anomaly_probe": {"type": "predicate", "probability": 0.9},
-                            "failure_mechanism": {"type": "choice", "choice": bucket},
+                            "anomaly_probe": {"type": "predicate", "value": True, "probability": 0.9},
+                            "failure_mechanism": {"type": "choice", "value": bucket},
                         },
                     },
                 }

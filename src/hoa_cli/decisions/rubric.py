@@ -207,8 +207,26 @@ def extract_row_answers(row: Mapping[str, object]) -> tuple[dict | None, str | N
     return None, "missing_answers"
 
 
-def _value(answer: dict, old_key: str) -> object:
-    return answer["value"] if "value" in answer else answer[old_key]
+def require_answer_values(row: Mapping[str, object]) -> None:
+    """Reject a stored row whose scored answers lack ``value``.
+
+    Answers carry their result in ``value``; the legacy ``choice``/``score`` keys are
+    not read, so an old row fails here instead of scoring as missing.
+    """
+    answers, _ = extract_row_answers(row)
+    for name, answer in (answers or {}).items():
+        if isinstance(answer, Mapping) and "value" in answer:
+            continue
+        legacy = next(
+            (
+                key
+                for key in ("choice", "score")
+                if isinstance(answer, Mapping) and key in answer
+            ),
+            None,
+        )
+        found = f"; found legacy key {legacy!r}" if legacy else ""
+        raise ValueError(f"answer {name!r} has no 'value'{found}")
 
 
 def choice_probabilities(answer: dict) -> dict[str, float]:
@@ -224,7 +242,7 @@ def choice_probabilities(answer: dict) -> dict[str, float]:
     )
     total = sum(finite.values())
     if not total or not _is_finite_number(total):
-        return {_value(answer, "choice"): 1.0}
+        return {answer["value"]: 1.0}
     return {label: p / total for label, p in finite.items()} if total != 1 else finite
 
 
@@ -247,7 +265,7 @@ def composite_score(answers: Mapping[str, dict], stage_cfg: dict) -> float | Non
         return None
     score_name = stage_cfg["score_question"]
     question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
-    raw_score = _value(answers[score_name], "score")
+    raw_score = answers[score_name]["value"]
     if not _is_finite_number(raw_score):
         return None
     score = normalize_score(raw_score, question)
@@ -305,7 +323,7 @@ def is_admitted_positive(
     score_ans = answers.get(score_name)
     if not isinstance(mech_ans, Mapping) or not isinstance(score_ans, Mapping):
         return False
-    choice = mech_ans.get("value") if "value" in mech_ans else mech_ans.get("choice")
+    choice = mech_ans.get("value")
     allowed_mech = _declared_choices(stage_cfg, mech_name)
     if (
         not isinstance(choice, str)
@@ -314,9 +332,7 @@ def is_admitted_positive(
         or (allowed_mech is not None and choice not in allowed_mech)
     ):
         return False
-    raw_score = (
-        score_ans.get("value") if "value" in score_ans else score_ans.get("score")
-    )
+    raw_score = score_ans.get("value")
     if not _is_finite_number(raw_score):
         return False
     score_question = next(q for q in stage_cfg["questions"] if q["name"] == score_name)
@@ -342,7 +358,7 @@ def is_admitted_positive(
         q_ans = answers.get(q_name)
         if not isinstance(q_ans, Mapping):
             return False
-        q_val = q_ans.get("value") if "value" in q_ans else q_ans.get("choice")
+        q_val = q_ans.get("value")
         allowed = _declared_choices(stage_cfg, q_name)
         if (
             not isinstance(q_val, str)
@@ -437,14 +453,13 @@ def summarize_distribution(
                 norm = choice_probabilities(choice_ans)
                 if any(v >= 1.0 - 1e-6 for v in norm.values()):
                     choice_onehot += 1
-            val = _value(choice_ans, "choice")
+            val = choice_ans["value"]
             if isinstance(val, str):
                 choice_val = val
 
         norm_score: float | None = None
         if score_question and score_question["name"] in answers:
-            score_ans = answers[score_question["name"]]
-            raw_s = _value(score_ans, "score")
+            raw_s = answers[score_question["name"]]["value"]
             if _is_number(raw_s):
                 norm_score = normalize_score(float(raw_s), score_question)
         elif (
@@ -453,8 +468,7 @@ def summarize_distribution(
             and score_max > 0
             and score_question_name in answers
         ):
-            score_ans = answers[score_question_name]
-            raw_s = _value(score_ans, "score")
+            raw_s = answers[score_question_name]["value"]
             if _is_number(raw_s):
                 norm_score = min(1.0, max(0.0, float(raw_s) / score_max))
 

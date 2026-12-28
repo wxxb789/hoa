@@ -828,8 +828,8 @@ class DecisionsBackendTests(unittest.TestCase):
         # summarize_distribution ignores boolean and huge-int overflow values masquerading as finite numbers
         dist = summarize_distribution(
             [
-                {"ok": True, "answers": {"flag": {"probability": True}, "strength": {"score": True}}},
-                {"ok": True, "answers": {"flag": {"probability": 10**400}, "strength": {"score": 10**400}}},
+                {"ok": True, "answers": {"flag": {"probability": True}, "strength": {"value": True}}},
+                {"ok": True, "answers": {"flag": {"probability": 10**400}, "strength": {"value": 10**400}}},
             ],
             predicate_question="flag",
             score_question_name="strength",

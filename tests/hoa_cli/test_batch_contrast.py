@@ -292,10 +292,10 @@ class BatchDecideAndContrastTests(unittest.TestCase):
             "anomaly_probe": {"type": "predicate", "value": prob >= 0.5, "probability": prob},
             "failure_mechanism": {
                 "type": "choice",
-                "choice" if mine_shape else "value": category,
+                "value": category,
                 "probabilities": {category: 0.9},
             },
-            "severity": {"type": "score", "score" if mine_shape else "value": score},
+            "severity": {"type": "score", "value": score},
         }
         if mine_shape:
             return {"id": row_id, "session_id": session_id, "judgment": {"ok": True, "answers": answers}}

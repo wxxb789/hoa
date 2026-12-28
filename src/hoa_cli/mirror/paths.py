@@ -13,6 +13,7 @@ from pathlib import Path
 from subprocess import TimeoutExpired as _TimeoutExpired
 
 from ..config import find_stem_file, read_config
+from ..io import reject_output_aliases
 
 DEFAULT_TEMPLATES = {
     "scratch_root": "{xdg_cache}/hoa/scratch/{repo}/{slug}",
@@ -222,7 +223,6 @@ def validate_output_paths(
 ) -> None:
     """Check all local writes before any output is created or truncated."""
     seen: dict[Path, str] = {}
-    existing: dict[tuple[int, int], str] = {}
     for label, path in outputs.items():
         for other in seen:
             if path.is_relative_to(other) or other.is_relative_to(path):
@@ -242,17 +242,8 @@ def validate_output_paths(
             continue
         if not stat.S_ISREG(info.st_mode):
             raise ValueError(f"{label} is not a regular file: {path}")
-        key = (info.st_dev, info.st_ino)
-        if key in existing:
-            raise ValueError(f"{label} aliases {existing[key]}: {path}")
-        existing[key] = label
-    if not existing:
-        return
-    for source in input_files:
-        try:
-            info = source.stat()
-        except FileNotFoundError:
-            continue
-        label = existing.get((info.st_dev, info.st_ino))
-        if label is not None:
-            raise ValueError(f"{label} would overwrite an analysis input: {source}")
+    reject_output_aliases(
+        outputs.items(),
+        (("an analysis input", source) for source in input_files),
+        message="{output} would overwrite {other}: {path}",
+    )

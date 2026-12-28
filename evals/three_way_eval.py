@@ -747,19 +747,10 @@ def evaluate_three_way(
     }
 
 
-def _json_float(value: str) -> float:
-    result = float(value)
-    if not math.isfinite(result):
-        raise ValueError(f"out-of-range JSON number {value!r}")
-    return result
-
-
 def load_json_object(path: Path) -> dict:
     """Read a local JSON object with unique keys and finite numbers."""
     try:
-        result = loads_quoted_strict_json(
-            path.read_text(encoding="utf-8"), parse_float=_json_float
-        )
+        result = loads_quoted_strict_json(path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise ValueError(f"{path}: {exc}") from exc
     return _object(result, str(path))
