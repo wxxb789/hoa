@@ -35,8 +35,8 @@ including the data-origin banner, distributions, frontier, and profile summary.
 
 | Path under cohort | Source |
 |---|---|
-| `omp/` | OMP session JSONL |
-| `pi/` | Pi session JSONL |
+| `omp/` | OMP session JSONL (`message` entries plus `model_usage`; a `<session>/` subdirectory holds subagents) |
+| `pi/` | Pi session JSONL (`message` entries plus `usage`, `compaction`, `branch_summary`) |
 | `claude/` | Claude Code JSONL (per-assistant messages, `result` fallback) |
 | `codex/` | Codex rollout JSONL and `state_5.sqlite` / `state.sqlite` threads |
 | `agy/` | Antigravity `brain/<id>/.system_generated/logs/transcript_full.jsonl` only; other JSONL copies are skipped |
