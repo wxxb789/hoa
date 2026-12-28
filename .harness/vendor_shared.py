@@ -140,7 +140,7 @@ def run(ctx: CheckContext) -> CheckResult:
     return CheckResult("PASS", f"vendored shared files up to date ({len(expected)} copies)")
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="verify vendored copies match shared/; exit 1 on drift")

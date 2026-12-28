@@ -37,6 +37,7 @@ Exit codes: 0 success / scope ok, 1 scope drift, 2 missing state or refusal
 from __future__ import annotations
 
 import argparse
+from collections.abc import Collection
 import datetime
 import hashlib
 import json
@@ -205,7 +206,7 @@ def _refuse_unrepresentable(repo: Path, relative: str, mode: str,
             "gitlinks are not supported -- resolve it by hand")
 
 
-def _refuse_prefix_collisions(paths, context: str) -> None:
+def _refuse_prefix_collisions(paths: Collection[str], context: str) -> None:
     """One path cannot be a component prefix of another in a sealed path set."""
     present = set(paths)
     for path in sorted(present):
@@ -335,6 +336,8 @@ def _tree_entries(repo: Path, left: str | None = None, right: str | None = None,
         arguments = [*_TREE_DIFF_ARGS, "--root", root]
         context = f"root commit {root}"
     else:
+        if left is None or right is None:
+            raise ValueError("_tree_entries needs left and right, or root")
         arguments = [*_TREE_DIFF_ARGS, left, right]
         context = f"{left}..{right}"
     raw = _git(repo, *arguments, no_replace=True)
@@ -539,7 +542,7 @@ def _print_json(payload: dict) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True))
 
 
-def _emit(args, payload: dict, lines: list[str]) -> None:
+def _emit(args: argparse.Namespace, payload: dict, lines: list[str]) -> None:
     if args.json:
         _print_json(payload)
     else:
@@ -547,7 +550,7 @@ def _emit(args, payload: dict, lines: list[str]) -> None:
             print(line)
 
 
-def cmd_snapshot(args) -> int:
+def cmd_snapshot(args: argparse.Namespace) -> int:
     repo = repo_root(args.repo)
     state_path = _state_path(repo, args.label, args.state_file)
     baseline = {
@@ -572,7 +575,7 @@ def cmd_snapshot(args) -> int:
     return 0
 
 
-def cmd_diff(args) -> int:
+def cmd_diff(args: argparse.Namespace) -> int:
     repo = repo_root(args.repo)
     state_path = _state_path(repo, args.label, args.state_file)
     state = _load(state_path)
@@ -596,7 +599,7 @@ def cmd_diff(args) -> int:
     return 0
 
 
-def cmd_seal(args) -> int:
+def cmd_seal(args: argparse.Namespace) -> int:
     repo = repo_root(args.repo)
     state_path = _state_path(repo, args.label, args.state_file)
     state = _load(state_path)
@@ -636,7 +639,7 @@ def cmd_seal(args) -> int:
     return 0
 
 
-def _seal_index(args, repo: Path, state_path: Path, state: dict) -> int:
+def _seal_index(args: argparse.Namespace, repo: Path, state_path: Path, state: dict) -> int:
     _refuse_unsupported_history(repo)
     result = _diff(repo, state, no_renames=True, no_replace=True, flag_scope=True)
     overlap = result["overlapping_paths"]
@@ -675,11 +678,10 @@ def _seal_index(args, repo: Path, state_path: Path, state: dict) -> int:
             "the staged index does not match the recomputed scope; an extra staged "
             "path or a scoped path that is not staged breaks the binding:\n"
             + "\n".join(listing))
-    paths = []
-    for path, _oldmode, newmode, _oldoid, newoid, _status in entries:
+    paths: list[dict[str, str | None]] = []
+    for path, _oldmode, newmode, _oldoid, newoid, _status in sorted(entries):
         mode, oid = (None, None) if newmode == "000000" else (newmode, newoid)
         paths.append({"path": path, "mode": mode, "oid": oid})
-    paths.sort(key=lambda entry: entry["path"])
     seal = {
         "base": base,
         "paths": paths,
@@ -697,7 +699,7 @@ def _seal_index(args, repo: Path, state_path: Path, state: dict) -> int:
     return 0
 
 
-def _verify_commit(args, repo: Path, state_path: Path, state: dict) -> int:
+def _verify_commit(args: argparse.Namespace, repo: Path, state_path: Path, state: dict) -> int:
     _refuse_unsupported_history(repo)
     base, sealed, scope = _commit_seal_entries(state, repo, args.label)
     resolved = _git(repo, "rev-parse", "--verify", "--end-of-options",
@@ -745,7 +747,7 @@ def _verify_commit(args, repo: Path, state_path: Path, state: dict) -> int:
     return 0
 
 
-def cmd_verify(args) -> int:
+def cmd_verify(args: argparse.Namespace) -> int:
     repo = repo_root(args.repo)
     state_path = _state_path(repo, args.label, args.state_file)
     state = _load(state_path)
@@ -784,7 +786,7 @@ def cmd_verify(args) -> int:
     return 0
 
 
-def cmd_status(args) -> int:
+def cmd_status(args: argparse.Namespace) -> int:
     repo = repo_root(args.repo)
     state_path = _state_path(repo, args.label, args.state_file)
     state = _load(state_path)
@@ -855,7 +857,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.handler(args)

@@ -9,20 +9,6 @@
         "lineCount": 1
       }
     ],
-    ".harness/generate_index.py": [
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 16,
-        "endColumn": 58,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-parameter-default",
-        "startColumn": 40,
-        "endColumn": 63,
-        "lineCount": 1
-      }
-    ],
     ".harness/lib/catalog.py": [
       {
         "rule": "missing-union-attribute",
@@ -142,34 +128,6 @@
         "rule": "unsupported-operator",
         "startColumn": 12,
         "endColumn": 104,
-        "lineCount": 1
-      }
-    ],
-    ".harness/shared/findings.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 12,
-        "endColumn": 101,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 12,
-        "endColumn": 50,
-        "lineCount": 1
-      }
-    ],
-    ".harness/shared/worktree-scope.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 21,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 4,
-        "endColumn": 47,
         "lineCount": 1
       }
     ],
@@ -682,20 +640,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 0,
         "endColumn": 23,
-        "lineCount": 1
-      }
-    ],
-    "skills/engineering/accept-handoff/scripts/worktree-scope.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 21,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 4,
-        "endColumn": 47,
         "lineCount": 1
       }
     ],
@@ -1283,20 +1227,6 @@
         "lineCount": 1
       }
     ],
-    "skills/gdd/gdd/scripts/worktree-scope.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 21,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 4,
-        "endColumn": 47,
-        "lineCount": 1
-      }
-    ],
     "skills/productivity/agent-contract/scripts/tests/test_no_window.py": [
       {
         "rule": "invalid-argument-type",
@@ -1350,20 +1280,6 @@
         "rule": "invalid-explicit-return",
         "startColumn": 11,
         "endColumn": 29,
-        "lineCount": 1
-      }
-    ],
-    "skills/skill-authoring/hoa-retro/scripts/findings.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 12,
-        "endColumn": 101,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 12,
-        "endColumn": 50,
         "lineCount": 1
       }
     ],

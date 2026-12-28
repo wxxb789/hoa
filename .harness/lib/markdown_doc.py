@@ -12,10 +12,15 @@ reports the target as written. A check that wants markdown-it's normalized form 
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from markdown_it import MarkdownIt
 from markdown_it.common.normalize_url import normalizeLink as normalize_link
+from markdown_it.rules_inline import StateInline
+from markdown_it.token import Token
+
+type _InlineRule = Callable[[StateInline, bool], bool]
 
 __all__ = ["CodeBlock", "Document", "normalize_link", "parse"]
 
@@ -48,8 +53,8 @@ class Document:
     code_blocks: tuple[CodeBlock, ...]
 
 
-def _record_offsets(rule_fn):
-    def wrapped(state, silent):
+def _record_offsets(rule_fn: _InlineRule) -> _InlineRule:
+    def wrapped(state: StateInline, silent: bool) -> bool:
         start = state.pos
         before = len(state.tokens)
         ok = rule_fn(state, silent)
@@ -80,7 +85,7 @@ class _Collector:
         self.images: list[tuple[int, str]] = []
         self.code_spans: list[tuple[int, str]] = []
 
-    def walk(self, children, base: int, raw: str) -> None:
+    def walk(self, children: Sequence[Token], base: int, raw: str) -> None:
         """Visit inline tokens; `raw` is the source their offsets index, starting at `base`."""
         for child in children:
             pos = child.meta.get("src_pos")

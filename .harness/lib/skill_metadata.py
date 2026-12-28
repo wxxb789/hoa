@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 from yaml.events import AliasEvent
-from yaml.nodes import MappingNode, ScalarNode
+from yaml.nodes import MappingNode, Node, ScalarNode
 
 CATEGORIES = ("engineering", "gdd", "productivity", "research-writing", "skill-authoring")
 AREAS = ("software-development", "work-management", "self-management")
@@ -60,14 +60,14 @@ def extract_frontmatter(
 
 
 class _StrictLoader(yaml.SafeLoader):
-    def compose_node(self, parent, index):
+    def compose_node(self, parent: Node | None, index: object) -> Node | None:
         event = self.peek_event()
         if isinstance(event, AliasEvent) or getattr(event, "anchor", None) is not None:
             raise yaml.YAMLError(f"YAML anchors and aliases are not allowed at {event.start_mark}")
         return super().compose_node(parent, index)
 
 
-def _validate_keys(node, location: str) -> None:
+def _validate_keys(node: Node, location: str) -> None:
     if isinstance(node, MappingNode):
         keys = set()
         for key, value in node.value:
@@ -115,7 +115,7 @@ def parse_frontmatter(
     return frontmatter, _load_frontmatter(frontmatter)
 
 
-def _freeze(value: Any) -> Any:
+def _freeze(value: Any) -> Any:  # noqa: ANN401  JSON-shaped YAML in, read-only mirror out
     if isinstance(value, dict):
         return MappingProxyType({key: _freeze(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):

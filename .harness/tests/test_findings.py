@@ -83,3 +83,17 @@ def test_follow_through_and_rejection_suppression(tmp_path):
     panel(third, evidence=("a.py:9",))
     assert cli("report", third).returncode == 0
     assert "**Gate-B**" in (third / "report.md").read_text(encoding="utf-8")
+
+
+def test_check_reports_rows_without_an_id_instead_of_crashing(tmp_path: Path) -> None:
+    rows = [finding("a"), finding("b")]
+    for row in rows:
+        del row["id"]
+    write(tmp_path, "find-gates.json", "findings", rows)
+    write(tmp_path, "verify-gates.json", "verdicts", [{k: v for k, v in verdict("a").items() if k != "id"}])
+    result = cli("check", tmp_path)
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    for expected in ("find-gates.json:[0].id: missing", "find-gates.json:[1].id: missing",
+                     "verify-gates.json:[0].id: missing"):
+        assert expected in result.stderr

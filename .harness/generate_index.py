@@ -26,6 +26,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 # Keep --check read-only, including helper/dependency import caches.
@@ -174,7 +175,7 @@ def closure(graph: dict[Path, set[Path]], package: Path) -> list[str]:
 def collect(root: Path | None = None, *, ctx: CheckContext | None = None) -> list[dict]:
     if ctx is None:
         ctx = CheckContext(ROOT if root is None else root)
-    rows = []
+    rows: list[dict] = []
     dirs = ctx.skill_dirs()
     graph, errors = catalog.dependency_graph(
         (pkg for pkg in dirs if (pkg / "SKILL.md").is_file()), require_declarations=True
@@ -378,7 +379,7 @@ FOOTER_ZH = """
 > reflections 与 eval 结果属于文章 / 知识类，不在此索引。
 """
 
-def render(rows: list[dict], lang: str, retired: list[str] = ()) -> str:
+def render(rows: list[dict], lang: str, retired: Sequence[str] = ()) -> str:
     header, install, removal, footer = (
         (HEADER_EN, INSTALL_EN, RETIRED_EN, FOOTER_EN) if lang == "en"
         else (HEADER_ZH, INSTALL_ZH, RETIRED_ZH, FOOTER_ZH))
@@ -423,7 +424,7 @@ def run(ctx: CheckContext) -> CheckResult:
     return CheckResult("PASS", f"catalog indexes up to date ({len(rows)} artifacts)")
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true",
                     help="verify generated files are up to date; exit 1 on drift")
