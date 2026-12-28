@@ -6,6 +6,15 @@ counts its own iterations in `metadata.revision`. Earlier entries retain the ret
 
 ## 2026-12-29
 
+- **The Paseo `gdd-observer` reads the live view from `state.json` (Goal 0023):** run counters,
+  the open tool, the last event time, the observed model, and the activity list now come from
+  `state.json`, which the runner updates on every progress tick. The observer no longer opens
+  `events.ndjson`, `events.1.ndjson`, or `events.stats.json`, and ignores the `events_*` state
+  fields; its ~400-line stdout fold (`server/events.ts`) and the event-log tailer are deleted. The
+  model card shows the one observed model instead of a per-model message list, and the activity
+  limit setting now defaults to 20 and reads any larger saved value as 50, the most `state.json`
+  holds. Runs that finished before Goal 0022 show counters and the answer but no activity.
+
 - **GDD live run view in `state.json` (Goal 0022):** the shared runner's stdout fold now also writes `current_tool` (the open tool call's name and intent or main argument), `last_event_at`, and `activity` (the last 50 events, each with its kind, time, and a summary of at most 160 characters) into `state.json` on every 2 s progress write and at finalize. `current_tool` is set on routes whose stream reports a tool's start and end (Claude, Codex, DSH, OMP, Pi, Omo); OpenCode and Copilot calls appear in `activity` only. `tail SLUG [N]` now prints these entries from `state.json` and works without `events.ndjson`; it shows at most the last 50 events, and a run started before this change has no `activity` (`tail` reports that). Tool-call summaries now name the tool and its argument instead of the event's text. `events.ndjson` is still written. The runner clears `current_tool` at every finalize, including stale recovery. `gdd` revision 78 -> 79.
 
 - **Session Event seam, Antigravity first (Goal 0015):** a new decoder

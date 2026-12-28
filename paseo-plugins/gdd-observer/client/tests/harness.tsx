@@ -52,7 +52,6 @@ export function makeRun(overrides: Partial<RunSummary> = {}): RunSummary {
     maxTime: null, sessionId: null, turns: null, toolCalls: null, costUsd: null,
     countersFrom: "none", countersPartial: false, currentTool: null, currentToolIntent: null,
     lastError: null, errorCount: 0, answerChars: null, hasAnswer: false,
-    eventsBytes: 0, eventsDroppedBytes: 0, eventsTruncated: false, eventLines: 0,
     pids: { pid: null, agentPid: null }, livePids: [], lastEventAt: null, dirModifiedAt: null,
     warnings: [], ...overrides,
   };
@@ -155,7 +154,7 @@ export async function renderClient(element: ReactElement, options: Options = {})
   if (!options.pending) {
     query.setQueryData(["gddRuns", "list"], scan);
     if (follow.summary) {
-      query.setQueryData(["gddRuns", "follow", follow.summary.id, 80], follow);
+      query.setQueryData(["gddRuns", "follow", follow.summary.id, 20], follow);
       query.setQueryData(["gddRuns", "paths", follow.summary.id], paths);
     }
   }

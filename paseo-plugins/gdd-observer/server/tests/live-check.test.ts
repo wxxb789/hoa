@@ -47,9 +47,9 @@ describe.skipIf(root === "")("live run root", () => {
     for (const run of scan.runs) {
       console.log(
         `[live] ${run.id} state=${run.state} liveness=${run.liveness} turns=${run.turns} tools=${run.toolCalls} ` +
-          `cost=${run.costUsd} tool=${run.currentTool ?? "-"} bytes=${run.eventsBytes} countersFrom=${run.countersFrom} ` +
+          `cost=${run.costUsd} tool=${run.currentTool ?? "-"} countersFrom=${run.countersFrom} ` +
           `requested=${run.model.requested ?? "(tool default)"} thinking=${run.model.thinking ?? "-"} ` +
-          `observed=${run.model.observed.map((usage) => `${usage.provider}/${usage.model}x${usage.messages}`).join(",") || "-"}`,
+          `observed=${run.model.observed.map((usage) => `${usage.provider}/${usage.model}`).join(",") || "-"}`,
       );
     }
     const live = scan.runs.filter((run) => run.liveness === "running");
@@ -66,20 +66,12 @@ describe.skipIf(root === "")("live run root", () => {
         for (const [name, count] of Object.entries({
           turns: run.turns,
           toolCalls: run.toolCalls,
-          eventLines: run.eventLines,
         })) {
           expect(
             count === null || (Number.isInteger(count) && count >= 0),
             `${run.id}: ${name} must be null or a non-negative integer`,
           ).toBe(true);
         }
-      }
-      if (run.countersFrom === "events") {
-        expect(run.eventLines, `${run.id}: event-sourced counters need log lines`).toBeGreaterThan(0);
-        expect(run.eventsBytes, `${run.id}: event-sourced counters need log bytes`).toBeGreaterThan(0);
-      }
-      if (run.eventLines > 0) {
-        expect(run.eventsBytes, `${run.id}: counted log lines need log bytes`).toBeGreaterThan(0);
       }
     }
   }, 60_000);

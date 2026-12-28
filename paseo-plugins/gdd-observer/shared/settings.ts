@@ -1,5 +1,6 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { ACTIVITY_LIMIT } from "./runs";
 
 /** The Windows extended-path ceiling in UTF-16 code units; longer values are not usable OS paths. */
 const RUN_ROOT_MAX_UNITS = 32767;
@@ -17,7 +18,11 @@ export const observerSettingsSchema = z.object({
     })
     .default(""),
   pollIntervalMs: z.number().int().min(500).max(60000).default(2000),
-  tailLines: z.number().int().min(10).max(500).default(80),
+  /**
+   * Activity entries a follow shows. `state.json` holds at most `ACTIVITY_LIMIT`, so a larger value
+   * saved by an earlier version still parses and is read as that limit.
+   */
+  tailLines: z.number().int().min(10).max(500).transform((lines) => Math.min(lines, ACTIVITY_LIMIT)).default(20),
 });
 
 export const observerSettings = defineSettings({

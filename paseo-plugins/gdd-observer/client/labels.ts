@@ -14,7 +14,7 @@ export type LivenessKey = `liveness.${RunLiveness}`;
 export type SourceKey = `source.${RunRootSource}`;
 export type WarningKey = `warning.${RunWarning}`;
 /** Only the two counted sources have copy; `none` has nothing to say about its origin. */
-export type CounterSourceKey = `counter.from${"State" | "Events"}`;
+export type CounterSourceKey = "counter.fromState";
 
 const STATE_RANK: Record<RunState, number> = { running: 0, done: 1, failed: 2, killed: 3, unknown: 4 };
 
@@ -39,9 +39,7 @@ export function warningKey(warning: RunWarning): WarningKey {
 }
 
 export function counterSourceKey(from: RunSummary["countersFrom"]): CounterSourceKey | null {
-  if (from === "state") return "counter.fromState";
-  if (from === "events") return "counter.fromEvents";
-  return null;
+  return from === "state" ? "counter.fromState" : null;
 }
 
 export function stateColor(state: RunState, theme: ObserverTheme): string {

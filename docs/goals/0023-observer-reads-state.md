@@ -1,6 +1,6 @@
 # Goal 0023 — The Paseo `gdd-observer` reads the live view from `state.json`
 
-Status: provisional — revalidate before activation
+Status: ready (revalidated 2026-12-29 against Goal 0022 as shipped: `current_tool {name, detail, since}`, `last_event_at`, `activity` ≤ 50 entries of `{kind, at, summary}`; one observed provider/model/api is enough, so the multi-model list and per-model message counts are dropped; the client also loses the `events.ndjson` labels, the "Events" byte fact, and the truncation chips)
 Cycle Budget: 8-16h (justified: the observer switches its live-view source in one step, keeping the run summary contract confines the client changes, and the review tail is a server test rewrite on Linux and Windows CI; max 24h full cycle)
 Prerequisite: 0022
 Design: [`docs/plans/2026-12-27-session-log-decoders-design.md`](../plans/2026-12-27-session-log-decoders-design.md) §3

@@ -82,37 +82,10 @@ const STATE_RUNNING = JSON.stringify({
   session_id: "session-1",
   pid: 111,
   agent_pid: 222,
-  events_bytes: 10,
-  events_truncated: false,
-  events_dropped_bytes: 0,
+  turns: 1,
 });
 
 describe("run store", () => {
-  it("uses state totals after rotation and labels active-segment-only totals partial", async () => {
-    const active = event({ type: "turn_end" });
-    const files = { "events.ndjson": active, "events.1.ndjson": active.repeat(7) };
-    const state = { ...JSON.parse(STATE_RUNNING), agent: "omp" };
-    const dir = await writeRun("rotated", { ...files, "state.json": JSON.stringify(state) });
-    const runs = store([111]);
-    expect((await runs.listRuns()).runs[0]).toMatchObject({
-      turns: 1, countersFrom: "events", countersPartial: true, eventsTruncated: false,
-    });
-    await writeFile(join(dir, "state.json"), JSON.stringify({ ...state, turns: 8, tool_calls: 0 }));
-    expect((await runs.listRuns()).runs[0]).toMatchObject({
-      turns: 8, countersFrom: "state", countersPartial: false, eventsTruncated: false,
-    });
-  });
-
-  it("uses live DSH state totals instead of generic tool events", async () => {
-    await writeRun("dsh", {
-      "state.json": JSON.stringify({ ...JSON.parse(STATE_RUNNING), agent: "dsh", turns: 3, tool_calls: 5 }),
-      "events.ndjson": event({ type: "tool_call" }),
-    });
-    expect((await store([111]).listRuns()).runs[0]).toMatchObject({
-      turns: 3, toolCalls: 5, countersFrom: "state",
-    });
-  });
-
   it("reports a missing run root instead of failing", async () => {
     const missing = join(root, "absent");
     const result = await createRunStore({
@@ -129,30 +102,18 @@ describe("run store", () => {
 
   it("lists runs newest first with liveness, counters, and the open tool", async () => {
     await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
       lock: JSON.stringify({ pid: 111, agent_pid: 222, backend: "windows", started_at: STARTED }),
-      "events.ndjson":
-        event({ type: "session", id: "session-1", timestamp: "2026-11-14T00:00:01.000Z" }) +
-        event({ type: "turn_end", timestamp: "2026-11-14T00:00:02.000Z" }) +
-        event({ type: "tool_execution_start", toolCallId: "a", toolName: "read", args: { path: "a.md" } }) +
-        event({ type: "tool_execution_end", toolCallId: "a", toolName: "read" }) +
-        event({
-          type: "tool_execution_start",
-          toolCallId: "b",
-          toolName: "bash",
-          intent: "Run tests",
-          args: { command: "npm test" },
-        }) +
-        event({
-          type: "message_end",
-          message: {
-            role: "assistant",
-            provider: "tencent-litellm",
-            model: "GLM-5.3",
-            api: "openai-completions",
-            usage: { cost: { total: 0.02 } },
-          },
-        }),
+      "state.json": JSON.stringify({
+        ...JSON.parse(STATE_RUNNING),
+        turns: 1,
+        tool_calls: 2,
+        cost_usd: 0.02,
+        observed_provider: "tencent-litellm",
+        observed_model: "GLM-5.3",
+        observed_api: "openai-completions",
+        current_tool: { name: "bash", detail: "Run tests", since: "2026-11-14T00:00:03.000Z" },
+        last_event_at: "2026-11-14T00:00:04.000Z",
+      }),
       "answer.md": "partial answer\n",
     });
     await writeRun(
@@ -174,11 +135,11 @@ describe("run store", () => {
     expect(run.costUsd).toBeCloseTo(0.02, 6);
     expect(run.currentTool).toBe("bash");
     expect(run.currentToolIntent).toBe("Run tests");
-    expect(run.countersFrom).toBe("events");
+    expect(run.countersFrom).toBe("state");
+    expect(run.lastEventAt).toBe("2026-11-14T00:00:04.000Z");
     expect(run.elapsedS).toBe(600);
     expect(run.hasAnswer).toBe(true);
     expect(run.answerChars).toBe(15);
-    expect(run.eventLines).toBe(6);
     expect(run.sessionId).toBe("session-1");
     expect(run.pids).toEqual({ pid: 111, agentPid: 222 });
     expect(run.model).toEqual({
@@ -191,7 +152,6 @@ describe("run store", () => {
           provider: "tencent-litellm",
           model: "GLM-5.3",
           api: "openai-completions",
-          messages: 1,
         },
       ],
     });
@@ -212,168 +172,17 @@ describe("run store", () => {
     expect(result.stats.turns).toBe(1);
     expect(result.stats.toolCalls).toBe(2);
     expect(result.stats.costUsd).toBeCloseTo(0.02, 6);
-    expect(result.stats.flagged).toBe(1);
+    expect(result.stats.flagged).toBe(0);
 
     expect(older.liveness).toBe("stale");
-    expect(older.eventsBytes).toBe(0);
     expect(older.countersFrom).toBe("none");
-  });
-
-  it("counts events appended between scans once", async () => {
-    const dir = await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-      "events.ndjson": event({ type: "turn_end" }),
-    });
-    const runs = store([222]);
-    expect((await runs.listRuns()).runs[0].turns).toBe(1);
-
-    await appendFile(join(dir, "events.ndjson"), event({ type: "turn_end" }), "utf8");
-    const second = await runs.listRuns();
-    expect(second.runs[0].turns).toBe(2);
-    expect(second.runs[0].eventLines).toBe(2);
-  });
-
-  it("recounts from scratch when the launcher splices the log", async () => {
-    const dir = await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-      "events.ndjson":
-        event({ type: "turn_end" }) + event({ type: "turn_end" }) + event({ type: "turn_end" }),
-    });
-    const runs = store([222]);
-    expect((await runs.listRuns()).runs[0].turns).toBe(3);
-
-    const spliced =
-      event({ type: "truncated", dropped_bytes: 5000, retained_bytes: 120 }) + event({ type: "turn_end" });
-    await writeFile(join(dir, "events.ndjson"), spliced, "utf8");
-    const summary = (await runs.listRuns()).runs[0];
-    expect(summary.turns).toBe(1);
-    expect(summary.eventLines).toBe(2);
-    expect(summary.eventsTruncated).toBe(true);
-    expect(summary.eventsDroppedBytes).toBe(5000);
-    expect(summary.warnings).toContain("log-truncated");
-  });
-
-  it("counts the replacement log after an atomic replace", async () => {
-    const dir = await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-      "events.ndjson": event({ type: "turn_end" }) + event({ type: "turn_end" }),
-    });
-    const runs = store([222]);
-    expect((await runs.listRuns()).runs[0].turns).toBe(2);
-
-    const replacement = join(dir, "events.ndjson.tmp");
-    await writeFile(
-      replacement,
-      event({ type: "truncated", dropped_bytes: 900, retained_bytes: 60 }) +
-        event({ type: "turn_end" }) +
-        event({
-          type: "message_end",
-          message: { role: "assistant", provider: "ghc", model: "gpt-6.1-sol" },
-        }),
-      "utf8",
-    );
-    await rename(replacement, join(dir, "events.ndjson"));
-
-    const summary = (await runs.listRuns()).runs[0];
-    expect(summary.turns).toBe(1);
-    expect(summary.eventLines).toBe(3);
-    expect(summary.model.observed.map((usage) => usage.model)).toEqual(["gpt-6.1-sol"]);
-  });
-
-  it("does not recount a log whose tail is an unterminated line", async () => {
-    const logs: string[] = [];
-    const runs = createRunStore({
-      probe: fakeProbe([222]),
-      config: () => ({ runRoot: root, tailLines: 20 }),
-      env: {},
-      now: () => NOW,
-      log: (message) => logs.push(message),
-    });
-    const half = JSON.stringify({ type: "turn_end" });
-    const dir = await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-      "events.ndjson": `${event({ type: "turn_end" })}${half.slice(0, 8)}`,
-    });
-    expect((await runs.listRuns()).runs[0].turns).toBe(1);
-
-    logs.length = 0;
-    await appendFile(join(dir, "events.ndjson"), `${half.slice(8)}\n`, "utf8");
-    const summary = (await runs.listRuns()).runs[0];
-    expect(summary.turns).toBe(2);
-    expect(logs.filter((message) => message.includes("recount"))).toEqual([]);
-  });
-
-  it("counts an event that straddles the read chunk boundary exactly once", async () => {
-    const boundary = 256 * 1024;
-    const charged = event({
-      type: "message_end",
-      message: {
-        role: "assistant",
-        provider: "ghc",
-        model: "gpt-6.1-sol",
-        usage: { cost: { total: 0.5 } },
-      },
-    });
-    await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-      "events.ndjson":
-        event({ type: "turn_end", pad: "x".repeat(boundary - 80) }) + charged + event({ type: "turn_end" }),
-    });
-
-    const summary = (await store([222]).listRuns()).runs[0];
-    expect(summary.eventLines).toBe(3);
-    expect(summary.turns).toBe(2);
-    expect(summary.costUsd).toBeCloseTo(0.5, 6);
-    expect(summary.model.observed.map((usage) => usage.model)).toEqual(["gpt-6.1-sol"]);
-  });
-
-  it("counts an appended completion of a half line exactly once", async () => {
-    const dir = await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-      "events.ndjson": `${event({ type: "turn_end" })}${JSON.stringify({ type: "turn_end" }).slice(0, 10)}`,
-    });
-    const runs = store([222]);
-    expect((await runs.listRuns()).runs[0].turns).toBe(1);
-
-    await appendFile(join(dir, "events.ndjson"), `${JSON.stringify({ type: "turn_end" }).slice(10)}\n`, "utf8");
-    const summary = (await runs.listRuns()).runs[0];
-    expect(summary.turns).toBe(2);
-    expect(summary.eventLines).toBe(2);
-  });
-
-  it("does not double count when two scans overlap", async () => {
-    const padding = event({ type: "tool_execution_end", toolCallId: "a", toolName: "read", result: "x".repeat(2000) });
-    await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-      "events.ndjson": Array.from({ length: 200 }, () => padding).join("") + event({ type: "turn_end" }),
-    });
-    const runs = store([222]);
-
-    const scans = await Promise.all([
-      runs.listRuns(),
-      runs.listRuns(),
-      runs.listRuns(),
-      runs.listRuns(),
-    ]);
-    for (const scan of scans) {
-      expect(scan.runs[0].turns).toBe(1);
-      expect(scan.runs[0].eventLines).toBe(201);
-    }
   });
 
   it("reads a run without touching it or logging its content", async () => {
     const marker = "SECRET-MARKER-9f2";
     const dir = await writeRun("stage-implement", {
-      "state.json": JSON.stringify({ ...JSON.parse(STATE_RUNNING), name: marker }),
+      "state.json": JSON.stringify({ ...JSON.parse(STATE_RUNNING), name: marker, activity: [{ kind: "text", at: STARTED, summary: marker }] }),
       lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-      "events.ndjson": `${event({ type: "turn_end" })}${event({ type: "message_end", message: { role: "assistant", content: marker } })}`,
       "answer.md": marker,
     });
     const logs: string[] = [];
@@ -398,7 +207,6 @@ describe("run store", () => {
   it("does not wait for unproven-pid confirmation before answering", async () => {
     await writeRun("stage-implement", {
       "state.json": STATE_RUNNING,
-      "events.ndjson": event({ type: "turn_end" }),
     });
     const runs = createRunStore({
       probe: {
@@ -430,7 +238,6 @@ describe("run store", () => {
         answer_chars: 6,
         pid: 111,
       }),
-      "events.ndjson": event({ type: "turn_end" }),
       finalized: "0",
       "answer.md": "hello\n",
       "events.stats.json": JSON.stringify({
@@ -454,7 +261,6 @@ describe("run store", () => {
   it("never reports success for a run without state.json", async () => {
     await writeRun("crash-without-state", {
       lock: JSON.stringify({ pid: 555 }),
-      "events.ndjson": event({ type: "turn_end" }),
     });
     const summary = (await store([]).listRuns()).runs[0];
     expect(summary.state).toBe("unknown");
@@ -462,16 +268,12 @@ describe("run store", () => {
     expect(summary.warnings).toContain("state-missing");
   });
 
-  it("bounds the event tail and the answer tail to the requested line count", async () => {
-    const events = Array.from({ length: 40 }, (_, index) =>
-      event({ type: "turn_end" }) + event({
-        type: "message_end", timestamp: `2026-11-14T00:00:${String(index).padStart(2, "0")}.000Z`,
-        message: { role: "assistant", content: [{ type: "text", text: `Progress ${index}` }] },
-      }),
-    ).join("");
+  it("follows the activity state.json holds and bounds the answer tail to the requested line count", async () => {
+    const activity = Array.from({ length: 40 }, (_, index) => ({
+      kind: "message_end", at: `2026-11-14T00:00:${String(index).padStart(2, "0")}.000Z`, summary: `Progress ${index}`,
+    }));
     await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      "events.ndjson": events,
+      "state.json": JSON.stringify({ ...JSON.parse(STATE_RUNNING), turns: 40, activity }),
       "answer.md": Array.from({ length: 30 }, (_, index) => `line ${index}`).join("\n"),
       lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
     });
@@ -480,27 +282,32 @@ describe("run store", () => {
     const follow = await runs.follow(id);
     expect(follow.found).toBe(true);
     expect(follow.events).toHaveLength(5);
-    expect(follow.events[4].at).toBe("2026-11-14T00:00:39.000Z");
+    expect(follow.events[4]).toMatchObject({ type: "message_end", at: "2026-11-14T00:00:39.000Z", detail: "Progress 39" });
     expect(follow.answerTail?.split("\n")).toHaveLength(5);
     expect(follow.answerTail?.endsWith("line 29")).toBe(true);
     expect(follow.summary?.turns).toBe(40);
-    expect(follow.summary?.eventLines).toBe(80);
+    expect((await runs.follow(id, 2000)).events).toHaveLength(40);
 
     const paths = await runs.paths(id);
     expect(paths.found).toBe(true);
     expect(paths.paths.find((path) => path.label === "state.json")?.exists).toBe(true);
     expect(paths.paths.find((path) => path.label === "finalized")?.exists).toBe(false);
+    expect(paths.paths.some((path) => path.label.startsWith("events"))).toBe(false);
   });
 
-  it("tolerates garbage lines in the event log", async () => {
-    await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
-      "events.ndjson": `${event({ type: "turn_end" })}not-json\n\n{"type":"turn_end"}\n`,
+  it("shows no activity for a run that holds only an event log", async () => {
+    const dir = await writeRun("log-only", {
+      "state.json": JSON.stringify({ name: "log-only", state: "running", started: STARTED, pid: 111, agent_pid: 222 }),
       lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
+      "events.ndjson": event({ type: "tool_execution_start", toolCallId: "a", toolName: "bash", args: { command: "x" } }),
     });
-    const summary = (await store([222]).listRuns()).runs[0];
-    expect(summary.turns).toBe(2);
-    expect(summary.eventLines).toBe(2);
+    const runs = store([222]);
+    const follow = await runs.follow(`${DATE}/log-only`);
+    expect(follow.events).toEqual([]);
+    expect(follow.summary?.currentTool).toBeNull();
+    expect(follow.summary?.turns).toBeNull();
+    expect(follow.summary?.countersFrom).toBe("none");
+    void dir;
   });
 
   it("reports a malformed and an absent run id as not found", async () => {
@@ -568,7 +375,6 @@ describe("run store", () => {
   it("returns canonical realpath from findRun and blocks escaping file symlinks inside a run", async () => {
     const realRoot = await realpath(root);
     const runDir = await writeRun("symlink-files", {
-      "events.ndjson": event({ type: "turn_end" }),
       lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
     });
     const canonicalRunDir = await realpath(runDir);
@@ -630,7 +436,6 @@ describe("run store", () => {
     const runDir = await writeRun("retargeted-run", {
       "state.json": JSON.stringify({ name: "legit-run", state: "done" }),
       "answer.md": "legit answer\n",
-      "events.ndjson": event({ type: "turn_end" }),
     });
     const boundRealDir = await realpath(runDir);
     const dirStat = await stat(boundRealDir);
@@ -649,7 +454,7 @@ describe("run store", () => {
       const beforeFiles = await reader.readFiles(boundRealDir, DATE, "retargeted-run", dirStat);
       expect(beforeFiles.state.present).toBe(true);
       expect(beforeFiles.state.values.name).toBe("legit-run");
-      expect((await reader.readTails(boundRealDir, 5)).answerTail).toBe("legit answer");
+      expect((await reader.readTails(boundRealDir, beforeFiles.state, 5)).answerTail).toBe("legit answer");
 
       // Replace the bound run directory with a symlink/junction to an outside directory
       await rm(boundRealDir, { recursive: true, force: true });
@@ -660,7 +465,7 @@ describe("run store", () => {
       expect(afterFiles.state.values.name).not.toBe("SECRET-RETARGETED");
       expect(afterFiles.answer.exists).toBe(false);
 
-      const afterTails = await reader.readTails(boundRealDir, 5);
+      const afterTails = await reader.readTails(boundRealDir, afterFiles.state, 5);
       expect(afterTails.answerTail).toBeNull();
       expect(afterTails.events).toEqual([]);
 
@@ -674,12 +479,12 @@ describe("run store", () => {
 
   it("produces payloads that satisfy the published RPC schemas", async () => {
     await writeRun("stage-implement", {
-      "state.json": STATE_RUNNING,
+      "state.json": JSON.stringify({
+        ...JSON.parse(STATE_RUNNING),
+        current_tool: { name: "bash", detail: "Run tests", since: STARTED },
+        activity: [{ kind: "tool_use", at: STARTED, summary: "bash: Run tests" }],
+      }),
       lock: JSON.stringify({ pid: 111, agent_pid: 222, backend: "windows", started_at: STARTED }),
-      "events.ndjson":
-        event({ type: "turn_end" }) +
-        event({ type: "tool_execution_start", toolCallId: "a", toolName: "bash", intent: "Run tests" }) +
-        event({ type: "truncated", dropped_bytes: 12 }),
       "answer.md": "done\n",
     });
     const runs = store([222]);
@@ -753,7 +558,6 @@ describe("run store lineage", () => {
   const BASE_FILES = {
     "state.json": STATE_RUNNING,
     lock: JSON.stringify({ pid: 111, agent_pid: 222 }),
-    "events.ndjson": event({ type: "turn_end" }),
   };
   const LINEAGE = JSON.stringify({
     goal: "  ship the observer lineage  ",

@@ -240,9 +240,6 @@ const RunRow = memo(function RunRow({
         </View>
       ) : null}
       {run.liveness === "stale" ? <Text style={styles.warn}>{t("warning.stale")}</Text> : null}
-      {run.eventsTruncated ? (
-        <Text style={styles.faint}>{t("warning.log-truncatedShort")}</Text>
-      ) : null}
     </Pressable>
   );
 });

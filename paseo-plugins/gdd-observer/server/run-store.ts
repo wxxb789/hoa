@@ -11,12 +11,12 @@ import type {
   RunPathsOutput,
   RunSummary,
 } from "../shared/runs";
-import { MAX_TAIL_LINES } from "../shared/runs";
+import { ACTIVITY_LIMIT } from "../shared/runs";
 import { summarizeRuns } from "../shared/stats";
 import type { LivenessProbe, PidVerdict } from "./liveness";
-import { createRunFileReader, messageOf, revisionOf, type Counted } from "./run-store-reader";
+import { createRunFileReader, messageOf, revisionOf } from "./run-store-reader";
 import { resolveRunRoot, type RunRootResolution } from "./run-root";
-import { mapRun, pidsOf, stateCountersTakePrecedence, type RunFiles } from "./state";
+import { mapRun, pidsOf, type RunFiles } from "./state";
 
 export type StoreConfig = { runRoot: string; tailLines: number };
 
@@ -92,7 +92,7 @@ export function createRunStore(deps: StoreDeps): RunStore {
     return next;
   }
 
-  function summarize(files: RunFiles, derived: Counted): RunSummary {
+  function summarize(files: RunFiles): RunSummary {
     const pids = pidsOf(files.state.values, files.lock);
     const needsLiveness = !files.finalized.present && pids.length > 0;
     const verdicts: Map<number, PidVerdict> = needsLiveness
@@ -106,10 +106,7 @@ export function createRunStore(deps: StoreDeps): RunStore {
         deps.log?.(`liveness refresh failed: ${messageOf(error)}`);
       });
     }
-    return mapRun(
-      { files: { ...files, events: { ...files.events, ...derived.events } }, counters: derived.counters, logReadable: !derived.unreadable, verdicts },
-      now(),
-    );
+    return mapRun({ files, verdicts }, now());
   }
 
   async function findRun(id: string): Promise<{ dir: string; date: string; slug: string; info: Stats } | null> {
@@ -161,11 +158,8 @@ export function createRunStore(deps: StoreDeps): RunStore {
     if (!found) {
       return { found: false, summary: null, events: [], answerTail: null };
     }
-    const [files, counted] = await Promise.all([
-      reader.readFiles(found.dir, found.date, found.slug, found.info),
-      reader.countersFor(found.dir),
-    ]);
-    const summary = summarize(files, counted);
+    const files = await reader.readFiles(found.dir, found.date, found.slug, found.info);
+    const summary = summarize(files);
     // A detail read observes in-place edits immediately. Make them visible to the next list
     // scan too instead of keeping a snapshot we now know is out of date.
     const cachedSummary = finalized.get(found.dir);
@@ -176,7 +170,7 @@ export function createRunStore(deps: StoreDeps): RunStore {
       found: true,
       summary,
       lineage: files.lineage,
-      ...await reader.readTails(found.dir, tailLines),
+      ...await reader.readTails(found.dir, files.state, tailLines),
     };
   }
 
@@ -241,10 +235,9 @@ export function createRunStore(deps: StoreDeps): RunStore {
           }
           const files = await reader.readFiles(dir, date, slug, info);
           if (started !== generation) return null;
-          const counted = await reader.countersFor(dir, files.finalized.present && stateCountersTakePrecedence(files));
-          const run = summarize(files, counted);
+          const run = summarize(files);
           if (started === generation) {
-            if (run.finalized && files.state.readable && !counted.unreadable) {
+            if (run.finalized && files.state.readable) {
               finalized.set(dir, { run, directoryRevision, checkedAt: scanTime });
             } else {
               finalized.delete(dir);
@@ -376,7 +369,7 @@ function compareLists(before: RunSummary[], after: RunSummary[]): ListChanges {
 }
 
 function clampTail(lines: number): number {
-  return Math.min(Math.max(Math.trunc(lines), 1), MAX_TAIL_LINES);
+  return Math.min(Math.max(Math.trunc(lines), 1), ACTIVITY_LIMIT);
 }
 
 function sortKey(run: RunSummary): string {

@@ -59,10 +59,7 @@
     "default": "tool default",
     "none": "no model named",
     "unknown": "the run's events name no model yet",
-    "also": "Also used: {{value}} ({{messages}})",
     "requestedChip": "requested {{value}}",
-    "messages_one": "{{count}} message",
-    "messages_other": "{{count}} messages",
     "defaultNote": "The launcher requested no model, so the tool's own default link chose it; \"Ran on\" is the model that default resolved to."
   },
   "counter": {
@@ -71,7 +68,6 @@
     "cost": "{{value}}",
     "answer": "{{value}} answer chars",
     "fromState": "counters from state.json",
-    "fromEvents": "counters from events.ndjson",
     "partial": "partial",
     "none": "waiting for counters"
   },
@@ -118,7 +114,6 @@
     "lineageAgentMissing": "Not recorded",
     "openInitiatingAgent": "Open initiating agent",
     "lineageMissing": "No lineage recorded for this run. Previous runs and direct adapter starts have none.",
-    "events": "Events",
     "answer": "Answer",
     "files": "Files",
     "answerTail": "Answer tail",
@@ -134,7 +129,6 @@
     "copyPath": "Copy path",
     "copied": "Path copied",
     "copyFailed": "Could not copy the path.",
-    "truncated": "{{bytes}} dropped from the log",
     "maxTime": "Max time",
     "updated": "Updated {{time}}",
     "tailLines": "up to {{count}} items",
@@ -146,10 +140,7 @@
     "state-unreadable": "state.json could not be parsed.",
     "no-lock": "No lock file and no recorded pid.",
     "no-pids": "No pid is recorded, so liveness cannot be checked.",
-    "liveness-unknown": "Liveness is unproven for this run.",
-    "log-unreadable": "events.ndjson could not be read.",
-    "log-truncated": "Some older events are no longer available in the event log.",
-    "log-truncatedShort": "partial log"
+    "liveness-unknown": "Liveness is unproven for this run."
   },
   "source": {
     "setting": "the plugin setting",
@@ -159,7 +150,9 @@
     "localappdata": "LOCALAPPDATA",
     "default": "the documented default"
   },
-  "error": { "list": "Could not read runs: {{error}}" },
+  "error": {
+    "list": "Could not read runs: {{error}}"
+  },
   "settingsScreen": {
     "title": "GDD run observer",
     "root": "Run root",
